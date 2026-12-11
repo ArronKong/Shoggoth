@@ -2205,6 +2205,7 @@ class AgentBackend {
   async getSessionMemoryStatus(_id, _key, _includeTrace = false) { return { supported: false }; }
   async switchSessionRuntime(_id, _key, _input) { throw new Error(`${this.id}: session runtime switching not supported`); }
   /** Connected CLI catalogs for this Agent's conversation; choices retain their Runtime Binding identity.
+   * `defaultRuntime` identifies the Agent default used to compute its readiness, independently of the session selection.
    * A choice may carry `modelProviderRef` when one Binding offers several model sources; it is
    * opaque to the UI and is echoed back on selection (the snapshot reports the current one). */
   async getSessionRuntimeModels(_id, _key) { throw new Error(`${this.id}: session runtime models not supported`); }

@@ -1430,8 +1430,9 @@ export function lastTextPart(parts: Part[]): Part | undefined {
 export function lastText(parts: Part[]): string {
   return lastTextPart(parts)?.text ?? "";
 }
-// pending assistant parts = [live tool cards…, streaming text]. A trailing text part
-// is always present (even empty) so the blinking cursor has somewhere to sit.
+// pending assistant parts = [live tool cards…, streaming text, interaction cards].
+// A text part is always present (even empty) so the blinking cursor has somewhere
+// to sit. Interaction cards follow the text the runtime wrote before requesting them.
 export function composePendingParts(
   tools: ToolEntry[],
   text: string,
@@ -1444,16 +1445,21 @@ export function composePendingParts(
     ...(plan.length ? [{ type: "plan", planEntries: plan } as Part] : []),
     ...(thinking.trim() ? [{ type: "thinking", text: thinking } as Part] : []),
     ...tools.map(toolEntryToPart),
-    ...prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part)),
     ...canvas,
     { type: "text", text },
+    ...prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part)),
   ];
+}
+// The streaming tail: only interaction cards may follow it.
+export function isPendingTailPart(parts: Part[], index: number): boolean {
+  return parts.slice(index + 1).every((part) => part.type === "prompt");
 }
 
 export function applyNativeUiDelta(prev: ChatMsg[], raw: any, tools: ToolEntry[], thinking: string, plan: PlanEntry[], prompts: ChatPromptEntry[], finalReply?: boolean): ChatMsg[] {
   const norm = normalize({ ...raw, role: "assistant" });
-  const process = composePendingParts(tools, "", thinking, plan, prompts).filter(part => part.type !== "text");
-  const message = { ...norm, parts: [...process, ...norm.parts], pending: true, keepLiveLayout: true, finalReplyStreaming: finalReply };
+  const process = composePendingParts(tools, "", thinking, plan).filter(part => part.type !== "text");
+  const cards = prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part));
+  const message = { ...norm, parts: [...process, ...norm.parts, ...cards], pending: true, keepLiveLayout: true, finalReplyStreaming: finalReply };
   const out: ChatMsg[] = []; let inserted = false;
   let boundary = -1;
   for (let index = 0; index < prev.length; index++) if (prev[index].role === "user") boundary = index;
@@ -1507,8 +1513,9 @@ export function applyToolStream(prev: ChatMsg[], tools: ToolEntry[], thinking = 
       const native = out[i].parts.some(part => part.type === "page_artifact");
       const canvas = out[i].parts.filter((part) => part.type === "canvas");
       out[i] = { ...out[i], parts: native
-        ? [...composePendingParts(tools, "", thinking, plan, prompts).filter(part => part.type !== "text"),
-          ...out[i].parts.filter(part => part.type === "text" || part.type === "page_artifact")]
+        ? [...composePendingParts(tools, "", thinking, plan).filter(part => part.type !== "text"),
+          ...out[i].parts.filter(part => part.type === "text" || part.type === "page_artifact"),
+          ...prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part))]
         : composePendingParts(tools, lastText(out[i].parts), thinking, plan, prompts, canvas) };
       return out;
     }

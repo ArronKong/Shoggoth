@@ -50,7 +50,9 @@ function modelOnly(f, fail = false, manager = f.service.workRunCoordinator.runti
   return () => calls;
 }
 
-for (const ledgerFailure of [false, true]) test(`Codex summary usage during a provider change permits ${ledgerFailure ? "/compact with a failed ledger" : "the original chat input"} and the following turn`, async () => {
+for (const scenario of ["the original chat input", "/compact with a failed ledger", "a corrective retry"]) test(`Codex summary usage during a provider change permits ${scenario} and the following turn`, async () => {
+  const ledgerFailure = scenario === "/compact with a failed ledger";
+  const corrective = scenario === "a corrective retry";
   const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model"] }, serviceOptions: { durableChatAcceptance: true } });
   const originalFetch = globalThis.fetch;
   try {
@@ -86,6 +88,7 @@ for (const ledgerFailure of [false, true]) test(`Codex summary usage during a pr
     assert.equal(read().nextRuntimeSelection.modelProviderRef, "fixture-api");
     const host = f.transport.hosts.get("codex");
     const ephemeral = new Set(), sent = [];
+    let formatRejected = false;
     host.configRead = async () => ({ config: {} });
     host.experimentalFeatureList = async () => ({ data: [{ name: "shell_tool", enabled: false }], nextCursor: null });
     host.mcpServerStatusList = async () => ({ data: [], nextCursor: null });
@@ -97,6 +100,9 @@ for (const ledgerFailure of [false, true]) test(`Codex summary usage during a pr
     host.threadStart = async params => {
       const result = await threadStart(params);
       if (!params.ephemeral) return result;
+      assert.equal(params.config.model_provider, require("../app/agent-service/codex-runtime-config")
+        .providerConfigAlias(f.service.productStore.getModelProvider("fixture-api")));
+      assert.equal(params.model, "fixture-model");
       ephemeral.add(result.thread.id);
       return { ...result, model: params.model, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "never" };
     };
@@ -113,7 +119,9 @@ for (const ledgerFailure of [false, true]) test(`Codex summary usage during a pr
       for (const responseId of ["first", "first", "second"]) host.emit({ ...ref, type: "usage", responseId, usage: counts });
       const summary = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []]));
       summary.constraints = ["Preserve SOURCE_0"];
-      host.emit({ ...ref, type: "text", itemId: "summary", text: JSON.stringify(summary), phase: "final_answer" });
+      const text = corrective && !formatRejected ? "Invalid JSON" : JSON.stringify(summary);
+      formatRejected ||= corrective;
+      host.emit({ ...ref, type: "text", itemId: "summary", text, phase: "final_answer" });
       host.emit({ ...ref, type: "complete", status: "completed" });
       return result;
     };
@@ -144,10 +152,11 @@ for (const ledgerFailure of [false, true]) test(`Codex summary usage during a pr
     const summaries = coordinator.dispatcher.listRuns({ source: "compaction" });
     assert.ok(summaries.length > 0);
     assert.ok(summaries.every(summary => summary.status === "completed"));
-    assert.equal(ephemeral.size, summaries.length, "one generation per published summary");
+    assert.equal(ephemeral.size, summaries.length + Number(corrective));
     const records = fs.existsSync(f.paths.tokenUsagePath) ? fs.readFileSync(f.paths.tokenUsagePath, "utf8").trim()
       .split("\n").filter(Boolean).map(line => JSON.parse(line).record).filter(row => row.source === "compaction") : [];
-    assert.equal(records.length, ledgerFailure ? 0 : summaries.length);
+    assert.equal(records.length, ledgerFailure ? 0 : ephemeral.size);
+    for (const row of records) assert.deepEqual([row.model, row.provider], ["fixture-model", "fixture-api"]);
     for (const row of records) for (const [field, count] of Object.entries(counts)) assert.equal(row[field], count * 2, field);
     if (ledgerFailure) assert.ok(coordinator.telemetry.snapshot().events.some(event =>
       event.stage === "summary_usage" && event.code === "TOKEN_USAGE_CAPACITY"));
@@ -488,7 +497,7 @@ test("a failed native compaction renews the thread once and is not replayed acro
 });
 
 test("a smaller Codex model cannot implicitly use Pi and preserves its source session and history", async () => {
-  const f = await openHandoffFixture();
+  const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model", "small-model"] } });
   try {
     enable(f);
     const coordinator = f.service.workRunCoordinator;
@@ -507,11 +516,14 @@ test("a smaller Codex model cannot implicitly use Pi and preserves its source se
       revision: original.revision, clearModelOverride: false });
     const before = f.service.chatSessionStore.getSession(session.sessionKey);
     assert.ok(before.retiredRuntimeSessions.some(item => item.runtimeSessionId === original.runtimeSessionId));
-    await assert.rejects(f.controller.handle("chat.session.runtime.model.set", {
+    await f.controller.handle("chat.session.runtime.model.set", {
       profileId: session.profileId, sessionKey: session.sessionKey, bindingId: before.runtimeBindingId,
       revision: before.revision, model: "small-model", acceptAdjustments: true,
-    }), error => error.code === "CONTEXT_COMPACTION_REQUIRED");
-    assert.deepEqual(f.service.chatSessionStore.getSession(session.sessionKey), before);
+    });
+    const pending = f.service.chatSessionStore.getSession(session.sessionKey);
+    assert.equal(pending.nextRuntimeSelection.model, "small-model");
+    await assert.rejects(f.send(session.sessionKey, "no-pi-after-pick"), { code: "CONTEXT_COMPACTION_REQUIRED" });
+    assert.equal(f.service.chatSessionStore.getSession(session.sessionKey).runtimeBindingId, before.runtimeBindingId);
     assert.equal(coordinator.getRuntimeContext(before).productContext.transfer.errorCode, "CONTEXT_COMPACTION_REQUIRED");
     assert.equal(f.service.transcriptStore.listEvents(session.profileId, session.id)
       .filter(event => event.id.startsWith("large-")).length, 6);
@@ -700,6 +712,64 @@ test("recent history is rechecked after a detached chat has been admitted", asyn
     assert.equal(run.errorCode, "CONTEXT_SOURCE_STALE");
     assert.equal(run.runtimeTurnRef, null);
     assert.equal(f.transport.hosts.get("codex").turnStartCalls, 1);
+  } finally { await f.close(); }
+});
+
+for (const external of [false, true]) test(`a rebuilt Codex thread's own inspiration receipt ${external ? "plus an external append is still stale" : "does not stale its second send guard"}`, async () => {
+  const f = await openHandoffFixture();
+  try {
+    enable(f);
+    const { workRunCoordinator: coordinator, chatSessionStore, transcriptStore } = f.service;
+    coordinator.getRuntimeModelContextWindow = () => SMALL_WINDOW;
+    // Like the Codex app-server, authority is checked before the context
+    // injection frame and again before the turn/start frame.
+    const phases = [];
+    let armed = false;
+    const set = f.transport.hosts.set.bind(f.transport.hosts);
+    f.transport.hosts.set = (name, raw) => {
+      if (name === "codex") {
+        raw.usesRpcSendGuard = true;
+        for (const method of ["threadInjectItems", "turnStart"]) {
+          const call = raw[method].bind(raw);
+          raw[method] = async (params, options) => {
+            if (options?.withSendGuard) await options.withSendGuard(() => { options.beforeSend(); phases.push(method); });
+            if (armed && external && method === "threadInjectItems") transcriptStore.appendEvent({
+              profileId: session.profileId, sessionId: session.id, id: "external-after-injection",
+              kind: "status", contextExcluded: true, content: { transcriptType: "fixture.external" } });
+            return call(params);
+          };
+        }
+      }
+      return set(name, raw);
+    };
+    const session = f.createSession();
+    await f.complete(await f.send(session.sessionKey, "inspiration-guard-before"));
+    const before = chatSessionStore.getSession(session.sessionKey);
+    appendHistory(f, session, 8);
+    chatSessionStore.switchRuntime(session.sessionKey, { bindingId: before.runtimeBindingId,
+      revision: before.revision, clearModelOverride: false });
+    const raw = f.transport.hosts.get("codex");
+    const turnsBefore = raw.turnStartCalls;
+    phases.length = 0;
+    armed = true;
+    const run = await f.send(session.sessionKey, "inspiration-guard-send", "Which model does each watch task use?");
+    const contract = f.transport.acquisitions.at(-1).options.executionContract;
+    assert.equal(contract.contextRequest.recentHistoryOnly, true);
+    assert.equal(contract.inspirationTopicId, run.id);
+    const receipt = transcriptStore.listEvents(session.profileId, session.id)
+      .find(event => event.runId === run.id && event.content?.transcriptType === "inspiration.context.supplied");
+    assert.ok(receipt, "the receipt is anchored before the first frame");
+    if (external) {
+      assert.equal(run.status, "failed");
+      assert.equal(run.errorCode, "CONTEXT_SOURCE_STALE");
+      assert.deepEqual(phases, ["threadInjectItems"]);
+      assert.equal(raw.turnStartCalls, turnsBefore);
+      return;
+    }
+    assert.equal(run.status, "running", run.errorCode);
+    assert.deepEqual(phases, ["threadInjectItems", "turnStart"]);
+    assert.equal(raw.turnStartCalls, turnsBefore + 1);
+    await f.complete(run);
   } finally { await f.close(); }
 });
 
@@ -1266,7 +1336,7 @@ test("one ordinary message that fits above the 80% trigger reaches the native ho
 
 for (const [previousRuntime, description] of [
   ["pi", "continues the queued input once on its selected smaller model with verified recent history"],
-  ["codex", "preserves the original input when a different binding needs a complete transfer"],
+  ["codex", "continues a cross-runtime input on its selected model with verified recent history"],
 ]) test(`a timed-out summary ${description}`, async () => {
   const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model"], pi: ["fixture-model", "small-model"] },
     serviceOptions: { durableChatAcceptance: true } });
@@ -1295,14 +1365,7 @@ for (const [previousRuntime, description] of [
     const kept = f.service.chatSessionStore.getSession(session.sessionKey);
     assert.equal(f.service.transcriptStore.listEvents(session.profileId, session.id)
       .filter(e => e.kind === "user" && e.content.operationId === "carry-original").length, 1);
-    if (previousRuntime !== "pi") {
-      assert.equal(run.status, "failed");
-      assert.equal(run.errorCode, "PRODUCT_COMPACTION_TIMEOUT");
-      assert.equal(kept.runtimeBindingId, f.binding(previousRuntime).id);
-      assert.equal(kept.modelOverride, "fixture-model");
-      assert.equal(targetStarts(), initial);
-      return;
-    }
+    assert.equal(kept.runtimeBindingId, f.binding("pi").id);
     assert.equal(run.status, "running", run.errorCode);
     assert.equal(kept.modelOverride, "small-model");
     assert.equal(targetStarts(), initial + 1);
@@ -1310,6 +1373,139 @@ for (const [previousRuntime, description] of [
     assert.equal(contract.contextRequest.recentHistoryOnly, true);
     assert.equal(contract.contextRequest.exceedsBudget, false);
     await f.complete(run);
+  } finally { await f.close(); }
+});
+
+
+test("stopping a model-switch /compact cancels only its unfinished batch and admits one new message", async () => {
+  const f = await openHandoffFixture({ catalogs: { pi: ["fixture-model", "small-model"] },
+    serviceOptions: { durableChatAcceptance: true } });
+  let releaseGeneration;
+  try {
+    enable(f);
+    const { workRunCoordinator: coordinator, chatSessionStore, transcriptStore, conversationCheckpointStore } = f.service;
+    f.facts.read = async () => ({ installed: true, releaseEnabled: true, authenticated: true,
+      models: ["fixture-model", "small-model"], attachmentKinds: [], permissionEnforcementProven: true });
+    coordinator.getRuntimeModelContextWindow = session => session.modelOverride === "small-model" ? SMALL_WINDOW : 1_000_000;
+    const session = f.createSession();
+    const read = () => chatSessionStore.getSession(session.sessionKey);
+    const events = () => transcriptStore.listEvents(session.profileId, session.id);
+    const checkpoint = () => conversationCheckpointStore.get(session.profileId, session.id);
+    const select = model => f.controller.handle("chat.session.runtime.model.set", { profileId: session.profileId,
+      sessionKey: session.sessionKey, revision: read().revision, bindingId: f.binding("pi").id, model, acceptAdjustments: true });
+    const send = (operationId, prompt) => coordinator.send({ operationId, sessionKey: session.sessionKey, prompt });
+    let activeSignal, generations = 0;
+    modelOnly(f, async input => {
+      assert.equal(input.model, "small-model");
+      if (++generations === 2) {
+        activeSignal = input.signal;
+        await new Promise(resolve => { releaseGeneration = resolve; });
+      }
+    });
+    await select("fixture-model");
+    const initial = await send("start-stop-fixture", "start");
+    await waitUntil(() => coordinator.getRun(initial.run.id).status === "running", 10000, "initial turn");
+    await f.complete(coordinator.getRun(initial.run.id));
+    appendHistory(f, session, 20);
+    const original = events();
+    await select("small-model");
+    const { run } = await send("manual-before-stop", "/compact");
+    await waitUntil(() => !!activeSignal, 15000, "second owned summary batch");
+    const saved = checkpoint();
+    assert.ok(saved?.coveredThroughSeq > 0);
+    const batches = () => coordinator.listRuns({ source: "compaction", sourceId: session.sessionKey });
+    const interrupted = batches().find(r => r.status === "running");
+    assert.ok(interrupted);
+    const turnStarts = f.transport.hosts.get("pi").turnStartCalls;
+    await coordinator.abort({ operationId: "stop-running-summary", sessionKey: session.sessionKey, runId: run.id });
+    assert.equal(activeSignal.aborted, true);
+    const next = await send("one-message-after-stop", "continue from the original history");
+    assert.ok(next.run.id, "the next input is admitted even with a delayed model response");
+    releaseGeneration();
+    await waitUntil(() => coordinator.getRun(next.run.id).status === "running", 15000, "next turn starts");
+    assert.equal(coordinator.getRun(interrupted.id).status, "canceled");
+    assert.equal(coordinator.getRun(run.id).status, "canceled");
+    assert.equal(checkpoint().id, saved.id);
+    assert.equal(f.transport.hosts.get("pi").turnStartCalls, turnStarts + 1);
+    await f.complete(coordinator.getRun(next.run.id));
+    assert.deepEqual(events().slice(0, original.length), original);
+    assert.equal(events().filter(e => e.kind === "user" && e.content.operationId === "one-message-after-stop").length, 1);
+  } finally {
+    releaseGeneration?.();
+    await f.close();
+  }
+});
+
+for (const scenario of ["saved checkpoint", "one new batch", "oversized draft", "oversized runtime output"]) test(
+  `a same-binding model switch sends once with ${scenario} and keeps the native thread for the next turn`, async () => {
+  const f = await openHandoffFixture({ catalogs: { pi: ["fixture-model", "small-model"] },
+    serviceOptions: { durableChatAcceptance: true } });
+  try {
+    enable(f);
+    const { workRunCoordinator: coordinator, transcriptStore, conversationCheckpointStore: checkpoints } = f.service;
+    const { planConversationCompaction, parseConversationSummary } = require("../app/agent-service/conversation-compaction");
+    const summary = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []]));
+    summary.constraints = ["preserve the original history"];
+    const oversized = scenario.startsWith("oversized");
+    if (oversized) summary.state = ["fact ".repeat(7000)];
+    const calls = modelOnly(f, input => {
+      assert.equal(input.model, "small-model");
+      if (scenario === "oversized draft") parseConversationSummary(JSON.stringify(summary));
+      if (scenario === "oversized runtime output") throw require("../app/agent-service/runtime-model-only").modelOnlyOutputError(summary.state[0]);
+    });
+    const binding = f.binding("pi");
+    f.facts.read = async () => ({ installed: true, releaseEnabled: true, authenticated: true,
+      models: ["fixture-model", "small-model"], attachmentKinds: [], permissionEnforcementProven: true });
+    coordinator.getRuntimeModelContextWindow = session => session.modelOverride === "small-model" ? SMALL_WINDOW : 1_000_000;
+    const session = f.createSession();
+    const read = () => f.service.chatSessionStore.getSession(session.sessionKey);
+    const select = model => f.controller.handle("chat.session.runtime.model.set", { profileId: session.profileId,
+      sessionKey: session.sessionKey, revision: read().revision, bindingId: binding.id, model, acceptAdjustments: true });
+    const events = () => transcriptStore.listEvents(session.profileId, session.id);
+    const send = async operationId => {
+      const { run } = await coordinator.send({ sessionKey: session.sessionKey, operationId, prompt: "What was our latest topic?" });
+      await waitUntil(() => ["running", "failed"].includes(coordinator.getRun(run.id)?.status), 15000, operationId);
+      const started = coordinator.getRun(run.id);
+      assert.equal(started.status, "running", started.errorCode);
+      return started;
+    };
+    await select("fixture-model");
+    const beforeSwitch = await send("start-before-same-binding-change");
+    await f.complete(beforeSwitch);
+    appendHistory(f, session, 12);
+    transcriptStore.appendEvent({ profileId: session.profileId, sessionId: session.id,
+      id: "recent-topic", kind: "user", content: { text: "The most recent topic is BLUE_TRIANGLES" } });
+    const original = events();
+    if (scenario === "saved checkpoint") {
+      const plan = planConversationCompaction({ profileId: session.profileId, sessionId: session.id,
+        transcriptStore, checkpointStore: checkpoints, force: true,
+        targetThroughSeq: original.find(event => event.id === "large-0").seq });
+      checkpoints.commit({ ...plan, summary, provenance: { runId: "saved-summary", runtime: binding.runtime,
+        bindingId: binding.id, model: "small-model", method: "model" } });
+    }
+    await select("small-model");
+    assert.equal(read().nextRuntimeSelection?.model, "small-model");
+    const first = await send("first-after-same-binding-change");
+    const snapshot = coordinator.contextCompiler.snapshotStore.get(session.profileId, first.contextSnapshotId);
+    assert.equal(snapshot.report.request.recentHistoryOnly, true);
+    assert.equal(snapshot.report.request.exceedsBudget, false);
+    assert.match(snapshot.dynamicContext, /BLUE_TRIANGLES/u);
+    assert.equal(snapshot.report.request.coverage > 0, !oversized);
+    assert.equal(calls(), scenario === "saved checkpoint" ? 0 : 1);
+    const seeded = events().find(event => event.runId === first.id && event.content.transcriptType === "context.native.seeded");
+    assert.equal(seeded?.content.partial, true);
+    assert.equal(seeded?.content.checkpointCoverage ?? 0, snapshot.report.request.coverage);
+    assert.equal(read().modelOverride, "small-model");
+    await f.complete(first, "Our topic was BLUE_TRIANGLES");
+    const second = await send("second-after-same-binding-change");
+    assert.equal(first.runtimeSessionRef.sessionId, second.runtimeSessionRef.sessionId);
+    assert.equal(calls(), scenario === "saved checkpoint" ? 0 : 1, "idle maintenance uses the seeded thread's occupancy");
+    assert.equal(read().id, session.id);
+    await f.complete(second);
+    assert.deepEqual(events().slice(0, original.length), original);
+    for (const id of ["first-after-same-binding-change", "second-after-same-binding-change"]) {
+      assert.equal(events().filter(event => event.kind === "user" && event.content.operationId === id).length, 1);
+    }
   } finally { await f.close(); }
 });
 
@@ -1377,6 +1573,137 @@ test("a queued input whose next-turn model needs a failed summary fails alone, a
     assert.match(coordinator.getRun(waiting.run.id).errorCode, /^PRODUCT_COMPACTION_/u);
     assert.equal(summaries(), 0, "the restored input reuses its failed summary Run");
     assert.equal(transport.hosts.get("pi").turnStartCalls, startedTurns);
+  } finally { await f.close(); }
+});
+
+for (const invalidated of [false, true]) test(
+  `a queued cross-runtime handoff uses the picked model ${invalidated ? "and rebuilds an invalidated completed summary" : "even with a configured background summary binding"}`,
+  { timeout: 60_000 }, async () => {
+  const sourceModel = "fixture-model", targetModel = "opencode/muse-ember-1.1-free", defaultModel = "magpie/workbuddy/deepseek-v4.1-flash";
+  const facts = async () => ({ installed: true, releaseEnabled: true, authenticated: true,
+    models: [sourceModel, defaultModel, targetModel], attachmentKinds: [], permissionEnforcementProven: true });
+  const f = await openHandoffFixture({ catalogs: { codex: [sourceModel], opencode: [defaultModel, targetModel] },
+    serviceOptions: { durableChatAcceptance: true, runtimeSupportDiscover: facts, memoryCoreConfig: { memory: { search: { provider: "none" } } } } });
+  try {
+    enable(f);
+    f.facts.read = facts;
+    const { productStore, chatSessionStore, transcriptStore, conversationCheckpointStore: checkpoints,
+      workRunCoordinator: coordinator, memoryEngine } = f.service;
+    const session = chatSessionStore.createSession({ operationId: "create-handoff-source", profileId: f.profile.id,
+      defaultBindingId: f.binding("codex").id, workspace: f.workspace, permissionMode: "full-access", createdAt: Date.now() });
+    const { profileId, sessionKey } = session;
+    const { binding } = productStore.addAgentRuntimeBinding(profileId, { runtime: "opencode",
+      runtimeAccountId: require("../app/agent-service/runtime-account").NATIVE_OPENCODE_RUNTIME_ACCOUNT_ID }, { operationId: "handoff-opencode" });
+    productStore.setAgentDefaultModel(profileId, binding.id, { revision: productStore.getAgentRuntimeBindings(profileId).revision,
+      model: defaultModel });
+    const read = () => chatSessionStore.getSession(sessionKey);
+    const pick = (bindingId, model, modelProviderRef) => f.controller.handle("chat.session.runtime.model.set", {
+      profileId, sessionKey, bindingId, revision: read().revision, model,
+      ...(modelProviderRef === undefined ? {} : { modelProviderRef }), acceptAdjustments: true });
+    const send = async (operationId, prompt) => {
+      const { runtimeComposerChoice, buildChatSendParams } = require("./fixtures/load-ui-typescript.cjs").load("lib/chatRuntime.ts");
+      const selected = read().nextRuntimeSelection ?? { bindingId: read().runtimeBindingId, model: read().modelOverride };
+      const runtime = selected.bindingId === binding.id ? "opencode" : "codex";
+      const row = { bindingId: selected.bindingId, id: selected.model, runtime };
+      const choice = runtimeComposerChoice({ selection: { bindingId: row.bindingId, model: row.id, runtime }, models: [row] });
+      const { expectedModel } = JSON.parse(JSON.stringify(buildChatSendParams(sessionKey, prompt, operationId, [], choice.expectedModel)));
+      assert.equal(expectedModel.model, selected.model);
+      const { run } = await coordinator.send({ sessionKey, operationId, prompt, expectedModel });
+      await waitUntil(() => ["running", "failed"].includes(coordinator.getRun(run.id)?.status), 20000, operationId);
+      const admitted = coordinator.getRun(run.id);
+      assert.equal(admitted.status, "running", admitted.errorCode);
+      return admitted;
+    };
+    await pick(f.binding("codex").id, sourceModel, "@chatgpt");
+    const before = await send("before-handoff", "Which model does each watch task use?");
+    await f.complete(before);
+    assert.equal(read().modelProviderRef, "@chatgpt");
+    appendHistory(f, session, 8);
+    coordinator.getRuntimeModelContextWindow = selected => selected.modelOverride === targetModel ? SMALL_WINDOW : 1_000_000;
+    const events = () => transcriptStore.listEvents(profileId, session.id);
+    const note = f.service.inspirationStore.create({ operationId: "handoff-note", body: "The green telescope belongs to Aurora." });
+    const ref = { id: note.id, revision: note.revision, hash: require("../app/agent-service/e5-encoder").hashText(note.body),
+      start: 0, end: note.body.length };
+    assert.equal(coordinator.inspirationChatRecall.isCurrent(ref), true);
+    transcriptStore.appendEvent({ profileId, sessionId: session.id, runId: before.id, id: "verified-note-reference",
+      kind: "status", contextExcluded: true, content: { transcriptType: "inspiration.context.supplied",
+        nativeSessionId: before.runtimeSessionRef.sessionId, refs: [ref] } });
+    const originals = events();
+    let oldSummaryId;
+    if (invalidated) {
+      const fact = { profileId, scope: "user", classification: "explicit", sourceRefs: ["user-edit:project-color"] };
+      const old = await memoryEngine.propose({ ...fact, content: "The project color is blue." });
+      const { planConversationCompaction } = require("../app/agent-service/conversation-compaction");
+      const plan = planConversationCompaction({ profileId, sessionId: session.id, transcriptStore, checkpointStore: checkpoints, force: true });
+      const route = [binding.id, binding.runtime, binding.runtimeProfileId, binding.runtimeAccountId, targetModel];
+      const identity = [profileId, session.id, plan.previousId, plan.throughSeq, plan.coveredHash, null, route];
+      oldSummaryId = "compaction-" + require("node:crypto").createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+      coordinator.dispatcher.enqueue({ id: oldSummaryId, idempotencyKey: oldSummaryId, source: "compaction",
+        sourceId: sessionKey, profileId, workspace: session.workspace });
+      assert.equal(coordinator.dispatcher.admit(oldSummaryId, { writable: false }).disposition, "started");
+      coordinator.dispatcher.transition(oldSummaryId, "running");
+      coordinator.dispatcher.transition(oldSummaryId, "completed");
+      const summary = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []]));
+      summary.constraints = ["STALE_CHECKPOINT"];
+      checkpoints.commit({ ...plan, summary, provenance: { runId: oldSummaryId, bindingId: binding.id,
+        runtime: binding.runtime, model: targetModel, method: "model" } });
+      assert.ok(checkpoints.compatible(profileId, session.id));
+      await memoryEngine.propose({ ...fact, content: "The project color is green.", supersedes: old.id });
+      assert.equal(checkpoints.compatible(profileId, session.id), null);
+    } else {
+      const policy = coordinator.runtimeSelectionPolicyStore.get(profileId);
+      coordinator.runtimeSelectionPolicyStore.set(profileId, { ...policy, compactionBindingId: f.binding("pi").id });
+    }
+    const plans = [];
+    modelOnly(f, input => {
+      assert.equal(read().runtimeSessionId, before.runtimeSessionRef.sessionId,
+        "an isolated summary must leave the source thread bound until the handoff commits");
+      assert.equal(input.model, targetModel);
+      assert.doesNotMatch(input.prompt, /STALE_CHECKPOINT/u);
+      if (!plans.length) {
+        transcriptStore.appendEvent({ profileId, sessionId: session.id, id: "handoff-watch", kind: "assistant",
+          content: { text: "The scheduled watch has new results.", proactiveNotice: { id: "notice-handoff", kind: "condition_watch" } } });
+        const revision = read().revision;
+        chatSessionStore.touchSession(sessionKey, Date.now());
+        assert.equal(read().revision, revision);
+        transcriptStore.appendEvent({ profileId, sessionId: session.id, id: "later-user", kind: "user", content: { text: "Later input" } });
+        input.assertCurrent();
+      }
+      plans.push(coordinator.domainCommands.get(input.operationId).plan);
+      return null;
+    });
+    await pick(binding.id, targetModel);
+    assert.equal(read().nextRuntimeSelection?.model, targetModel);
+    const stale = await coordinator.send({ sessionKey, operationId: "obsolete-pick-before-summary", prompt: "continue",
+      expectedModel: { bindingId: binding.id, model: defaultModel } });
+    await waitUntil(() => coordinator.getRun(stale.run.id)?.status === "failed", 10000, "stale model rejected");
+    assert.equal(coordinator.getRun(stale.run.id).errorCode, "EXECUTION_CONTRACT_STALE");
+    assert.equal(plans.length, 0);
+    assert.equal(read().nextRuntimeSelection.model, targetModel);
+    const forwarded = await send("handoff-after-checkpoint", "What was the project name?");
+    assert.ok(plans.length > 0);
+    if (oldSummaryId) {
+      const first = plans[0];
+      const identity = [profileId, session.id, first.previousId, first.throughSeq, first.coveredHash, null,
+        [binding.id, binding.runtime, binding.runtimeProfileId, binding.runtimeAccountId, targetModel]];
+      assert.equal("compaction-" + require("node:crypto").createHash("sha256").update(JSON.stringify(identity)).digest("hex"), oldSummaryId);
+    }
+    const checkpoint = checkpoints.compatible(profileId, session.id);
+    assert.equal(checkpoint.provenance.model, targetModel);
+    assert.notEqual(checkpoint.provenance.runId, oldSummaryId);
+    assert.ok(f.transport.acquisitions.filter(entry => entry.options.executionContract?.source === "compaction")
+      .every(entry => entry.binding.runtime === "opencode"));
+    assert.equal(read().id, session.id);
+    assert.equal(read().modelOverride, targetModel);
+    assert.equal(read().modelProviderRef, undefined);
+    assert.equal(coordinator.getRuntimeContext(read()).productContext.transfer.state, "accepted");
+    assert.deepEqual(events().slice(0, originals.length), originals);
+    assert.ok(!events().some(event => event.content?.reason === "inspiration-source-changed"));
+    await f.complete(forwarded);
+    const followup = await send("handoff-followup", "Continue that conversation.");
+    assert.equal(followup.runtimeSessionRef.runtime, "opencode");
+    await f.complete(followup);
+    assert.equal(read().id, session.id);
   } finally { await f.close(); }
 });
 
@@ -1601,10 +1928,11 @@ test("Codex input character limit requires a transport summary even when the tok
     const current = f.service.chatSessionStore.getSession(session.sessionKey);
     await f.controller.handle("chat.session.runtime.model.set", { profileId: session.profileId, sessionKey: session.sessionKey,
       bindingId: f.binding("codex").id, revision: current.revision, model: "large-model", acceptAdjustments: true });
+    assert.equal(calls(), 0);
+    const run = await f.send(session.sessionKey, "after-character-limit");
     const switched = f.service.chatSessionStore.getSession(session.sessionKey);
     assert.ok(calls() > 0);
     assert.equal(f.service.workRunCoordinator.getRuntimeContext(switched).productContext.transfer.mode, "transport_summary");
-    const run = await f.send(session.sessionKey, "after-character-limit");
     assert.equal(run.status, "running", run.errorCode);
     const contract = f.transport.acquisitions.at(-1).options.executionContract;
     assert.ok(contract.dynamicContext.length + "fixture prompt".length + 2048 < 1048576);

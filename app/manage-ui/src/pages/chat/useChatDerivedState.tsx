@@ -45,7 +45,7 @@ visibleTimelineSteps,
 agentOf,msgText,isInjectedPrompt,isNoiseForPreview,stripPreviewMd,Group,isErrorTurn,groupSnippet,
 readableGroupPart,messageExcerptSource,chatErrorPresentation,messageImage,
 messageFile,hasMediaLinkCandidate,
-keyThreadGroups
+isPendingTailPart,keyThreadGroups
 } from "./chatMessageModel";
 import {
 renderActivityBubble,QuotedMessageRefs,renderPageArtifactCards
@@ -353,7 +353,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
     ? { ...liveTurn?.activity, live: true, steps: withStartupWait(liveTurn?.activity?.steps ?? [], maintenanceWait) }
     : liveTurn?.activity;
   const livePreview = renderActivityBubble(activeTurnActivity, openTimelineModal);
-  const liveTail = livePending?.parts.at(-1);
+  const liveTail = livePending?.parts.filter((part: any) => part.type !== "prompt").at(-1);
   const liveLoading = !livePending?.finalReplyStreaming && liveTail?.type === "text" && !liveTail.text?.trim()
     && !livePending?.parts.some((part: any) => part.type === "prompt" && part.promptEntry && chatPromptAttentionOf([part.promptEntry]));
   const liveBubble = useMemo(() => (livePreview || liveLoading ? {
@@ -818,7 +818,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
         const reportTaskId = seg.cls === "chat" ? seg.msgs[0].backgroundReport?.taskId : undefined;
         const proactiveNoticeId = seg.cls === "chat" ? seg.msgs[0].proactiveNoticeId : undefined;
         const awaitingPrompt = chatPromptAttentionOf(prompts);
-        const pendingTail = liveMessage?.parts.at(-1);
+        const pendingTail = liveMessage?.parts.filter((part) => part.type !== "prompt").at(-1);
         const loadingReply = !livePreview && !awaitingPrompt && pendingTail?.type === "text" && !pendingTail.text?.trim();
         const standaloneBubbles = isLiveSegment && livePreview ? [] : seg.msgs.flatMap((message, index) => {
           const preview = renderActivityBubble(standaloneActivityFor(message), openTimelineModal);
@@ -872,7 +872,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
                   {quoted && <QuotedMessageRefs message={m} quotes={quoted.quotes} jumpToQuoted={jumpToQuoted} />}
                   {(body.trim() || sentNotes?.length) && <ChatMarkdown text={body} sentNotes={sentNotes} replyNotes={replyByPart.get(p)}
                     inspirationSources={p.inspirationCitations}
-                    excerptSource={messageExcerptSource(activeKey, m, p, pi)} streamingCursor={m.pending && !awaitingPrompt && pi === m.parts.length - 1}
+                    excerptSource={messageExcerptSource(activeKey, m, p, pi)} streamingCursor={m.pending && !awaitingPrompt && isPendingTailPart(m.parts, pi)}
                     htmlArtifactPolicy={g.role === "assistant" ? activeLegacyHtmlPolicy : "source"} className="chat-md" />}
                 </Fragment>];
               }),

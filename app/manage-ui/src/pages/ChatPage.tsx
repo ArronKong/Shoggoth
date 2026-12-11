@@ -70,7 +70,7 @@ chatPromptAttentionOf,type ChatPromptAttention,
 type ChatPromptEntry,
 type ChatPromptResponse
 } from "./ChatPromptCard";
-import { applyPromptHistory,promptHistoryAnchor } from "../lib/chatPromptHistory";
+import { applyPromptHistory, promptHistoryAnchor, promptMessageHasText } from "../lib/chatPromptHistory";
 import { useConfirm,useToast } from "../components/ui";
 import {
 canPinCanvasToBoard,
@@ -84,6 +84,7 @@ import {
 createTimeline,reduceTimeline,type TurnEvent,type TurnStep
 } from "../lib/turnTimeline";
 import { isVisibleSession } from "../lib/sessionKind";
+import { sessionRuntimeReadiness } from "../lib/runtimeVisibility";
 import { createSubagentActivity } from "../lib/chatSubagentActivity";
 import { applyChatSessionAgentNames,mergeLinkedSessionRows,moveRenamedAgentDrafts } from "../lib/chatSessionNavigation";
 import { mergeIncompleteSessionRows } from "../lib/sessionListCompleteness";
@@ -163,7 +164,7 @@ HIDDEN_PREFIX,
 PINNED_PREFIX,
 readIdSet,
 writeIdSet,normalize,
-ToolEntry,applyToolStream,retainLiveLayout,canSteerActiveChat,
+ToolEntry,composePendingParts,applyToolStream,retainLiveLayout,canSteerActiveChat,
 Group,isRealActivity,
 collapseErrorRuns,groupMessages,NativeTurnTimeline,
 absorbTurnTimelines,MessageAttachment,
@@ -328,20 +329,6 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     const readyAgents = status.info?.readyAgentIds;
     return !Array.isArray(readyAgents) || readyAgents.includes(member.agentId);
   }, [backendStatuses, disabledBackends]);
-  const canSendActiveSession = (key: string | null | undefined): boolean =>
-    (!key || isChatAgentListed(agentRoster, backendOfSession(key), agentOf(key)))
-    && !(sessionsRef.current.find(row => row.key === key && row.source === "codex-desktop")?.codexDesktopWriter?.state === "busy")
-    && canSendSessionByReadiness(key, {
-      backendOfSession,
-      agentOfSession: agentOf,
-      readyAgentIds,
-      connected,
-      connectedBackends,
-      disabledBackends,
-    });
-  const sendController = createSendController(canSendActiveSession);
-  const sendControllerRef = useRef<ChatSendController>(sendController);
-  sendControllerRef.current = sendController;
   // WS 的 onmessage 闭包（agents.changed）要触发状态复查 → 把探测函数镜像进 ref。
   const refreshStatusRef = useRef<(() => Promise<void>) | null>(null);
   // 降级窗口里 proxy 本地合成的 sessions.list 会**整段缺掉**不可达后端的行，它自报
@@ -795,6 +782,20 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     return false;
   };
   runtimeModelsRef.current = { key: activeKey, data: runtimeModels.data };
+  const canSendActiveSession = (key: string | null | undefined): boolean => {
+    if (!key || !isChatAgentListed(agentRoster, backendOfSession(key), agentOf(key))) return false;
+    const row = sessionsRef.current.find(session => session.key === key);
+    if (row?.source === "codex-desktop" && row.codexDesktopWriter?.state === "busy") return false;
+    const catalog = key === activeKey && runtimeModels.confirmed ? runtimeModels.data : undefined;
+    return canSendSessionByReadiness(key, {
+      backendOfSession, agentOfSession: agentOf, readyAgentIds, connected, connectedBackends, disabledBackends,
+      sessionRuntimeReady: chatBackendDescriptors.get(backendOfSession(key))?.surfaces.sessionRuntimeSwitch
+        ? sessionRuntimeReadiness(catalog, row?.runtime) : undefined,
+    });
+  };
+  const sendController = createSendController(canSendActiveSession);
+  const sendControllerRef = useRef<ChatSendController>(sendController);
+  sendControllerRef.current = sendController;
   const refreshModelMenu = useCallback(() => {
     if (usesRuntimeModelPicker) void runtimeModels.refreshIfStale();
     else void refreshActiveModelsRef.current?.().catch(() => {});
@@ -1757,7 +1758,19 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           && inFlightRef.current.has(sk) && Array.isArray(receipt?.payload?.messages)
           && receipt.payload.messages.every((message: any) => message?.shoggoth?.runId === entry.runId)) {
           const messages = receipt.payload.messages.map(normalize);
-          updateSessionMessages(sk, previous => applyPromptHistory(previous, entry.requestId!, messages, anchors));
+          const requestId = entry.requestId;
+          // Text written before the request stays above the answer; the rest of
+          // the run continues in a new bubble, like an accepted steer.
+          if (anchors.some(message => promptMessageHasText(message, requestId)))
+            steerTextBaselineRef.current.set(sk, liveTextRef.current.get(sk) || "");
+          updateSessionMessages(sk, previous => applyPromptHistory(previous, requestId, messages, anchors, {
+            freeze: (message) => ({ ...message, pending: false, keepLiveLayout: true,
+              nativeRunId: message.nativeRunId ?? entry.runId,
+              parts: message.parts.filter(part => !["thinking", "toolCall", "toolResult", "plan"].includes(part.type)) }),
+            continuation: () => ({ role: "assistant", nativeRunId: entry.runId, pending: true,
+              parts: composePendingParts(liveToolsRef.current.get(sk) || [], "", pendingThinkingRef.current.get(sk) || "",
+                pendingPlanRef.current.get(sk) || [], displayPromptsFor(sk)) }),
+          }));
         }
         renderLiveStateForSession(sk);
       } catch (e) {
@@ -1768,7 +1781,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         throw secretQuestion ? new Error(t("chat.requestFailed")) : e;
       }
     },
-    [backendOfSession, execApprovals, renderLiveStateForSession, replacePendingPrompts, send, updateSessionMessages],
+    [backendOfSession, displayPromptsFor, execApprovals, renderLiveStateForSession, replacePendingPrompts, send, updateSessionMessages],
   );
 
   // Switch the model — one path for every backend: `sessions.patch {model}`.

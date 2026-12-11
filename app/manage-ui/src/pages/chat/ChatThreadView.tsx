@@ -67,7 +67,7 @@ offersCompactContext,Part,ChatFile,ChatMsg,
 ChatTurnActivity,
 activityOwnerOf,
 visibleTimelineSteps,msgText,attachmentChipTitle,isInjectedPrompt,chatHistoryWindow,rawHistoryId,TFn,relTime,contentToText,planEntriesFromBlock,normalize,
-ToolEntry,formatToolResultSummary,composePendingParts,Group,isErrorTurn,groupMessages,absorbTurnTimelines,
+ToolEntry,formatToolResultSummary,composePendingParts,isPendingTailPart,Group,isErrorTurn,groupMessages,absorbTurnTimelines,
 groupSnippet,messageExcerptSource,lastQuoteableBubble,
 chatErrorPresentation,
 groupCopyText,
@@ -768,7 +768,7 @@ export const ChatThreadView = memo(function ChatThreadView({
                 // also render markdown (so code blocks/lists/bold take shape live), with
                 // the cursor trailing the rendered HTML.
                 if (m.pending) {
-                  const isLoading = !p.text?.trim() && pi === m.parts.length - 1;
+                  const isLoading = !p.text?.trim() && isPendingTailPart(m.parts, pi);
                   if (!p.text?.trim() && (!isLoading || waitingForPrompt || (m === livePending && liveBubble))) return null;
                   return (
                     <div key={k} className="chat-bubble is-streaming" data-qp={pi}>
@@ -777,7 +777,7 @@ export const ChatThreadView = memo(function ChatThreadView({
                           className="chat-md"
                           excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={p.text} replyNotes={replyNotes}
                           htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
-                          streamingCursor={!waitingForPrompt && pi === m.parts.length - 1}
+                          streamingCursor={!waitingForPrompt && isPendingTailPart(m.parts, pi)}
                         />
                       ) : null}
                       {isLoading && <FusionLoader size="sm" ariaLabel={t("chat.liveStatus.running")} />}
@@ -1206,7 +1206,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       sequence.push({ ...run.nativeReply, role: "assistant", nativeRunId: run.id ?? detail.interaction?.runId ?? saved.at(-1)?.nativeRunId,
         pending: active || !!prompt, finalReplyStreaming: run.finalReply,
         parts: run.nativeReply
-          ? [...(prompt ? [{ type: "prompt", promptEntry: prompt } as Part] : []), ...nativeReplyParts(run.nativeReply)]
+          ? [...nativeReplyParts(run.nativeReply), ...(prompt ? [{ type: "prompt", promptEntry: prompt } as Part] : [])]
           : composePendingParts([], run.text, "", [], prompt ? [prompt] : []) });
     }
     return { sequence, active };
