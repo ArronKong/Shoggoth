@@ -181,10 +181,63 @@ export class ApiError extends Error {
   }
 }
 
+const HEALTH_CHECK_THROTTLE_MS = 3_000;
+const healthCheckListeners = new Set<() => void>();
+let lastHealthCheckTriggerAt = -Infinity;
+
+export function subscribeHealthCheckTrigger(listener: () => void): () => void {
+  healthCheckListeners.add(listener);
+  return () => { healthCheckListeners.delete(listener); };
+}
+
+function triggerThrottledHealthCheck(): void {
+  const now = Date.now();
+  if (now - lastHealthCheckTriggerAt < HEALTH_CHECK_THROTTLE_MS) return;
+  lastHealthCheckTriggerAt = now;
+  if (healthCheckListeners.size > 0) {
+    for (const listener of healthCheckListeners) {
+      try { listener(); } catch { /* health probe must not mask original error */ }
+    }
+    return;
+  }
+  const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(10_000)
+    : undefined;
+  void getShoggothProductStatus(signal).catch(() => {});
+}
+
+function isAbortError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "AbortError");
+}
+
 // 所有 JSON 请求共用结构化错误映射，调用方可以稳定定位字段与阶段。
 export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  const text = await res.text();
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    if (!url.startsWith("/__api/shoggoth/status")) {
+      triggerThrottledHealthCheck();
+    }
+    throw new ApiError(i18n.t("common.networkUnavailable"), {
+      status: 0,
+      code: "NETWORK_ERROR",
+    });
+  }
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    if (!url.startsWith("/__api/shoggoth/status")) {
+      triggerThrottledHealthCheck();
+    }
+    throw new ApiError(i18n.t("common.networkUnavailable"), {
+      status: 0,
+      code: "NETWORK_ERROR",
+    });
+  }
   let data: unknown = {};
   try {
     data = text ? JSON.parse(text) : {};

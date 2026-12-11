@@ -130,9 +130,29 @@ test("ordinary resource errors stay generic, and failed lazy pages preserve the 
   assert.equal(f.manager.notices.at(-1).title, f.t("common.uiResourceUnavailable"));
   assert.equal(f.manager.notices.at(-1).id, "system-UI_RESOURCE_UNAVAILABLE");
   assert.equal(f.subscriptions(), 1, "notification bridge remains mounted after page failure");
-  const button = tree.root.findByType("button");
-  assert.equal(button.props.children, f.t("common.reloadPage"));
-  act(() => button.props.onClick()); assert.equal(f.window.reloads, 1);
+  const buttons = tree.root.findAllByType("button");
+  assert.equal(buttons.length, 2, "UiResourceBoundary should render Retry and Reload buttons");
+  const retryButton = buttons.find(b => b.props.children === f.t("common.retry"));
+  const reloadButton = buttons.find(b => b.props.children === f.t("common.reloadPage"));
+  assert.ok(retryButton, "Retry button must be rendered");
+  assert.ok(reloadButton, "Reload button must be rendered");
+  act(() => reloadButton.props.onClick()); assert.equal(f.window.reloads, 1);
+  // In-place Retry should reset the boundary without reloading the page.
+  let shouldCrash = true;
+  function Flaky() {
+    if (shouldCrash) throw new Error("transient view crash");
+    return React.createElement("p", null, "recovered in place");
+  }
+  const origErr = console.error;
+  try {
+    console.error = () => {};
+    act(() => tree.update(render("/models", React.createElement(Flaky))));
+  } finally { console.error = origErr; }
+  shouldCrash = false;
+  const retryFlaky = tree.root.findAllByType("button").find(b => b.props.children === f.t("common.retry"));
+  assert.ok(retryFlaky);
+  act(() => retryFlaky.props.onClick());
+  assert.ok(JSON.stringify(tree.toJSON()).includes("recovered in place"));
   act(() => tree.update(render("/settings", React.createElement(Healthy))));
   assert.ok(JSON.stringify(tree.toJSON()).includes("healthy page"));
   f.notify({ code: "STORAGE_FULL" });
@@ -147,5 +167,78 @@ test("ENOENT API failures do not become a disk-full notice", async () => {
   f.response = { code: "ENOENT", error: "File missing" };
   await assert.rejects(f.api.updateConfig({ theme: "dark" }), error => error.message === "File missing" && error.code === "ENOENT");
   assert.equal(f.manager.notices.length, 0);
+  act(() => tree.unmount());
+});
+
+test("agentServiceRecovering uses 8000ms system-issue toast duration and jsonFetch maps network rejections with throttled health probe", async () => {
+  const f = fixture("en");
+  let tree;
+  act(() => { tree = create(f.render()); });
+  f.toast.error(f.t("common.agentServiceRecovering"));
+  assert.deepEqual(f.manager.notices.at(-1), {
+    id: "system-AGENT_SERVICE_UNAVAILABLE",
+    title: f.t("common.agentServiceRecovering"),
+    type: "error",
+    timeout: 8000,
+  });
+
+  // Load api/client.ts with a rejecting fetch to verify ApiError mapping and throttled health check.
+  let now = 50_000;
+  const fetchedUrls = [];
+  const netApi = load("api/client.ts", name => {
+    if (name === "i18next") return { __esModule: true, default: { t: f.t } };
+    if (name === "../lib/system-issues") return f.issues;
+    if (name === "../lib/dashboardPromptResponses") return load("lib/dashboardPromptResponses.ts");
+    if (name === "./memoryProviderOwnerDto" || name === "../lib/cronVisibility" || name === "../lib/runtimeVisibility") return {};
+    return apiRequire(name);
+  }, {
+    Date: { now: () => now },
+    AbortSignal,
+    fetch: async (url) => {
+      fetchedUrls.push(url);
+      throw new TypeError("Failed to fetch");
+    },
+  });
+
+  let probeTriggers = 0;
+  const unsub = netApi.subscribeHealthCheckTrigger(() => { probeTriggers++; });
+  let err;
+  try { await netApi.jsonFetch("/__api/config"); } catch (e) { err = e; }
+  assert.ok(err instanceof netApi.ApiError);
+  assert.equal(err.status, 0);
+  assert.equal(err.code, "NETWORK_ERROR");
+  assert.equal(err.message, f.t("common.networkUnavailable"));
+  assert.equal(probeTriggers, 1, "first network rejection triggers an out-of-band status probe");
+
+  // Immediate second failure within throttle window must not re-trigger probe.
+  await assert.rejects(netApi.jsonFetch("/__api/config"), e => e instanceof netApi.ApiError && e.code === "NETWORK_ERROR");
+  assert.equal(probeTriggers, 1, "subsequent failure inside throttle window is throttled");
+
+  // After throttle window passes, another failure triggers again.
+  now += 3_500;
+  await assert.rejects(netApi.jsonFetch("/__api/config"), e => e instanceof netApi.ApiError && e.code === "NETWORK_ERROR");
+  assert.equal(probeTriggers, 2, "failure after throttle window triggers a new status probe");
+
+  // Status endpoint itself must not recursively trigger another probe.
+  now += 5_000;
+  await assert.rejects(netApi.jsonFetch("/__api/shoggoth/status"), e => e instanceof netApi.ApiError && e.code === "NETWORK_ERROR");
+  assert.equal(probeTriggers, 2, "status endpoint failure must not recursively trigger probe");
+
+  // Explicit AbortError must pass through unchanged without triggering probe.
+  unsub();
+  const abortApi = load("api/client.ts", name => {
+    if (name === "i18next") return { __esModule: true, default: { t: f.t } };
+    if (name === "../lib/system-issues") return f.issues;
+    if (name === "../lib/dashboardPromptResponses") return load("lib/dashboardPromptResponses.ts");
+    if (name === "./memoryProviderOwnerDto" || name === "../lib/cronVisibility" || name === "../lib/runtimeVisibility") return {};
+    return apiRequire(name);
+  }, {
+    fetch: async () => { throw new DOMException("Aborted", "AbortError"); },
+  });
+  let abortTriggers = 0;
+  abortApi.subscribeHealthCheckTrigger(() => { abortTriggers++; });
+  await assert.rejects(abortApi.jsonFetch("/__api/config"), e => e?.name === "AbortError");
+  assert.equal(abortTriggers, 0, "explicit AbortError must not trigger a health probe");
+
   act(() => tree.unmount());
 });

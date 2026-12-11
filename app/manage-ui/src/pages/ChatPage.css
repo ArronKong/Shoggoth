@@ -74,7 +74,7 @@
   display: grid;
   /* 左侧贴齐导航栏；320 = 300 卡片 + 8 右内边距 + 12 滚动槽。 */
   grid-template-columns: 320px minmax(0, 1fr);
-  height: 100%;
+  flex: 1 1 0%;
   min-height: 0;
   font-family: var(--font-body);
   color: var(--chat-text);

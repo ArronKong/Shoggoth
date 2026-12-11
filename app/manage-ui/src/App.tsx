@@ -21,11 +21,13 @@ import FusionLoader from "./components/FusionLoader";
 import ScrollbarProvider from "./components/ScrollbarProvider";
 import { useToast } from "./components/ui";
 import UiResourceBoundary from "./components/UiResourceBoundary";
-import { getConfig, getShoggothProductStatus } from "./api/client";
+import OverlayBoundary from "./components/OverlayBoundary";
+import { getConfig, getShoggothProductStatus, subscribeHealthCheckTrigger } from "./api/client";
 import { useDebugEnabled } from "./components/debug/store";
 import {
   INITIAL_AGENT_SERVICE_RESTART_STATE,
   observeAgentService,
+  type AgentServiceHealthState,
 } from "./lib/agentServiceRestart";
 import { useNavigationRequest } from "./lib/navigation-guard";
 import { runPageRefresh, useHasPageRefresh, usePageLoading } from "./lib/page-refresh";
@@ -497,13 +499,17 @@ export default function App() {
   const debugOn = useDebugEnabled();
   useEffect(installProductActivityListener, []);
   const agentServiceRestartState = useRef(INITIAL_AGENT_SERVICE_RESTART_STATE);
+  const [agentServiceHealth, setAgentServiceHealth] = useState<AgentServiceHealthState>("healthy");
+  const [retryingServiceStatus, setRetryingServiceStatus] = useState(false);
+  const pollServiceStatusRef = useRef<((options?: { force?: boolean; manual?: boolean }) => Promise<void>) | null>(null);
   const [serviceNeedsApplicationsFolder, setServiceNeedsApplicationsFolder] = useState(false);
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
-    const sample = async () => {
-      if (inFlight || document.visibilityState !== "visible") return;
+    const sample = async (options?: { force?: boolean; manual?: boolean }) => {
+      if (inFlight || (!options?.force && document.visibilityState !== "visible")) return;
       inFlight = true;
+      if (options?.manual) setRetryingServiceStatus(true);
       try {
         const status = await getShoggothProductStatus(AbortSignal.timeout(10_000));
         if (cancelled) return;
@@ -511,27 +517,39 @@ export default function App() {
           && status.background.reason === "unstable-install-location");
         const observed = observeAgentService(agentServiceRestartState.current, status.service, status.background);
         agentServiceRestartState.current = observed.state;
+        setAgentServiceHealth(observed.health);
         if (observed.notice === "recovering") toast.error(t("common.agentServiceRecovering"));
         else if (observed.notice === "restarted") toast.info(t("common.agentServiceRestarted"));
       } catch {
         if (cancelled) return;
         const observed = observeAgentService(agentServiceRestartState.current, null);
         agentServiceRestartState.current = observed.state;
+        setAgentServiceHealth(observed.health);
         if (observed.notice === "recovering") toast.error(t("common.agentServiceRecovering"));
       } finally {
         inFlight = false;
+        if (!cancelled && options?.manual) setRetryingServiceStatus(false);
       }
     };
+    pollServiceStatusRef.current = sample;
     void sample();
     const interval = window.setInterval(() => void sample(), AGENT_SERVICE_STATUS_POLL_MS);
     const onVisible = () => { if (document.visibilityState === "visible") void sample(); };
     document.addEventListener("visibilitychange", onVisible);
+    const stopHealthTrigger = typeof subscribeHealthCheckTrigger === "function"
+      ? subscribeHealthCheckTrigger(() => { void sample(); })
+      : undefined;
     return () => {
       cancelled = true;
+      pollServiceStatusRef.current = null;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
+      stopHealthTrigger?.();
     };
   }, [t, toast]);
+  const handleRetryServiceStatus = useCallback(() => {
+    void pollServiceStatusRef.current?.({ force: true, manual: true });
+  }, []);
   // ChatPage 在路由间保活：切到别的功能时只隐藏不卸载，WS 连接与列表/排序等内存态全部冻结，
   // 切回零重建（不再重拉 sessions.list / chat.history，左侧列表也不会重排跳动）。其余页面仍按需挂载/卸载。
   const [deferredShellReady, setDeferredShellReady] = useState(false);
@@ -542,9 +560,27 @@ export default function App() {
   const location = useLocation();
   const onChat = location.pathname === "/chat" || location.pathname === "/";
   const [chatMounted, setChatMounted] = useState(onChat);
+  const [chatRecoveryKey, setChatRecoveryKey] = useState(0);
+  const chatCrashedRef = useRef(false);
+  const prevOnChatRef = useRef(onChat);
   useEffect(() => {
-    if (onChat) setChatMounted(true);
+    const wasOnChat = prevOnChatRef.current;
+    prevOnChatRef.current = onChat;
+    if (onChat) {
+      setChatMounted(true);
+      if (!wasOnChat && chatCrashedRef.current) {
+        chatCrashedRef.current = false;
+        setChatRecoveryKey((current) => current + 1);
+      }
+    }
   }, [onChat]);
+  const handleChatBoundaryError = useCallback(() => {
+    chatCrashedRef.current = true;
+  }, []);
+  const handleChatBoundaryRetry = useCallback(() => {
+    chatCrashedRef.current = false;
+    setChatRecoveryKey((current) => current + 1);
+  }, []);
   // Electron 菜单「设置连接…」经 preload 的 onNavigate 桥送进来一个应用内路径
   //（原生 gateway-config 弹窗已退役，连接设置只有设置页一处）。
   const requestNavigation = useNavigationRequest();
@@ -559,9 +595,15 @@ export default function App() {
   return (
     <div className="app">
       <ScrollbarProvider />
-      {deferredShellReady && <Suspense fallback={null}><Notifier /></Suspense>}
-      <SetupOverlayGate />
-      {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
+      <OverlayBoundary name="Notifier">
+        {deferredShellReady && <Suspense fallback={null}><Notifier /></Suspense>}
+      </OverlayBoundary>
+      <OverlayBoundary name="SetupOverlayGate">
+        <SetupOverlayGate />
+      </OverlayBoundary>
+      <OverlayBoundary name="DebugInspector">
+        {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
+      </OverlayBoundary>
       <aside className="sidebar" aria-label={t("a11y.mainNav")}>
         <nav className="nav" aria-label={t("a11y.mainNav")}>
           <NavActiveBlob pinCount={pinnedPages.length} />
@@ -572,17 +614,48 @@ export default function App() {
             <PinnedPageLinks pages={pinnedPages} label={t("chat.pageArtifact.pinnedPages")} />
           </div>
           <div className="nav-bottom">
-            {deferredShellReady && <Suspense fallback={null}><AppUpdateReminder /></Suspense>}
+            <OverlayBoundary name="AppUpdateReminder">
+              {deferredShellReady && <Suspense fallback={null}><AppUpdateReminder /></Suspense>}
+            </OverlayBoundary>
             {BOTTOM_NAV.map((entry) => <GuardedNavLink key={entry.to} entry={entry} label={t(entry.labelKey)} />)}
           </div>
         </nav>
       </aside>
-      <Suspense fallback={null}><McpApprovalInbox /></Suspense>
+      <OverlayBoundary name="McpApprovalInbox">
+        <Suspense fallback={null}><McpApprovalInbox /></Suspense>
+      </OverlayBoundary>
       <main className="content">
+        {agentServiceHealth === "outage" && (
+          <div className="service-outage-banner" role="status" aria-live="polite" data-testid="service-outage-banner">
+            <div className="service-outage-banner__body">
+              <svg className="service-outage-banner__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" x2="12" y1="9" y2="13" />
+                <line x1="12" x2="12.01" y1="17" y2="17" />
+              </svg>
+              <p className="service-outage-banner__text">
+                <span className="service-outage-banner__primary">{t("common.agentServiceRecovering")}</span>
+                <span className="service-outage-banner__secondary">{t("common.reconnectingAutomatically")}</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              className="service-outage-banner__retry"
+              disabled={retryingServiceStatus}
+              onClick={handleRetryServiceStatus}
+            >
+              {t("common.retryNow")}
+            </button>
+          </div>
+        )}
         {/* 常驻保活：display:contents 让 .chat-shell 仍是 .content 的直接子（不破坏其 grid/flex 布局），隐藏时彻底不占位。 */}
         {(chatMounted || onChat) && (
           <div style={{ display: onChat ? "contents" : "none" }}>
-            <UiResourceBoundary resetKey="/chat">
+            <UiResourceBoundary
+              resetKey={`/chat:${chatRecoveryKey}`}
+              onError={handleChatBoundaryError}
+              onRetry={handleChatBoundaryRetry}
+            >
               <Suspense fallback={onChat ? <div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div> : null}>
                 <ChatPage serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} />
               </Suspense>
