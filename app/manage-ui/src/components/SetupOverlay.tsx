@@ -10,6 +10,7 @@
 
 import { measureTelemetry, telemetryOnboardingStep } from "../lib/productTelemetry";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ApiError,
@@ -36,7 +37,14 @@ import type {
 import { useToast } from "./ui";
 import BackendTabIcon, { sortBackendTabs } from "./BackendTabIcon";
 import FusionLoader from "./FusionLoader";
-import { Field, TextInput } from "./Field";
+import { Field, Option, Select, TextInput } from "./Field";
+import {
+  ENDPOINT_API_LABELS,
+  ENDPOINT_PRESETS,
+  SHOGGOTH_ENDPOINT_API_OPTIONS,
+  matchEndpointPreset,
+  type ShoggothEndpointApi,
+} from "../lib/endpointPresets";
 import { providerOperationId } from "../lib/shoggothProvider";
 import styles from "./SetupOverlay.module.css";
 
@@ -134,9 +142,12 @@ function CustomEndpointForm({ profileId, onConfigured }: {
 }) {
   const { t } = useTranslation();
   const [baseUrl, setBaseUrl] = useState("");
+  const [api, setApi] = useState<ShoggothEndpointApi>("openai-responses");
   const [apiKey, setApiKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
   const [fetched, setFetched] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
+  const [modelQuery, setModelQuery] = useState("");
   const [manual, setManual] = useState("");
   const chipsRef = useRef<HTMLDivElement>(null);
   // 手动添加后要滚到的模型（新加的在最后；已在列表里的就滚到它所在位置）
@@ -149,8 +160,9 @@ function CustomEndpointForm({ profileId, onConfigured }: {
   const url = baseUrl.trim();
   const key = apiKey.trim();
   const typed = manual.trim();
+  const activePresetId = matchEndpointPreset(baseUrl, api);
 
-  // 与模型页端点弹窗一致：输入停顿 700ms 再拉取；改 URL / Key 作废上一次的结果（已选的保留）。
+  // 与模型页端点弹窗一致：输入停顿 700ms 再拉取；改 URL / Key / 协议作废上一次的结果（已选的保留）。
   useEffect(() => {
     setFetched([]);
     setFetchNote(null);
@@ -161,7 +173,7 @@ function CustomEndpointForm({ profileId, onConfigured }: {
       setFetching(true);
       try {
         const result = await validateCustomEndpoint("shoggoth", profileId ?? undefined, {
-          name: "endpoint", baseUrl: url, model: "", api: "openai-responses",
+          name: "endpoint", baseUrl: url, model: "", api,
           ...(key ? { apiKey: key } : {}),
         }, abort.signal);
         if (abort.signal.aborted) return;
@@ -182,10 +194,14 @@ function CustomEndpointForm({ profileId, onConfigured }: {
       window.clearTimeout(timer);
       abort.abort();
     };
-  }, [url, key, profileId, t]);
+  }, [url, key, api, profileId, t]);
 
   // 拉到的和已选的（含手动添加的）一起列出，点选切换；第一个选中的是默认模型。
   const chips = [...new Set([...fetched, ...selected])];
+  const normalizedQuery = modelQuery.trim().toLowerCase();
+  const visibleChips = normalizedQuery
+    ? chips.filter((id) => id.toLowerCase().includes(normalizedQuery))
+    : chips;
   const toggle = (id: string) => setSelected((current) =>
     current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
   const addManual = () => {
@@ -233,7 +249,7 @@ function CustomEndpointForm({ profileId, onConfigured }: {
           id,
           name: host || id,
           baseUrl: url,
-          api: "openai-responses",
+          api,
           model: selected[0],
           models: [...selected, ...(existing?.models ?? []).filter((entry) => !selected.includes(entry))],
           discoverModels: false,
@@ -259,15 +275,68 @@ function CustomEndpointForm({ profileId, onConfigured }: {
 
   return (
     <div className={styles.form}>
-      <Field label={t("setup.url")} hint={t("setup.urlHint")}>
+      <div className={styles.presetBlock}>
+        <span className="field-label">{t("setup.providerLabel")}</span>
+        <div className={styles.presetRow}>
+          {ENDPOINT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className={styles.presetChip}
+              aria-pressed={activePresetId === preset.id}
+              disabled={busy}
+              onClick={() => {
+                setApi(preset.api);
+                setBaseUrl(preset.baseUrl);
+              }}
+            >
+              {preset.labelKey ? t(preset.labelKey) : preset.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Field label={t("setup.protocolLabel")} hint={t("setup.protocolHint")}>
+        <Select
+          value={api}
+          disabled={busy}
+          onChange={(value) => setApi(value as ShoggothEndpointApi)}
+        >
+          {SHOGGOTH_ENDPOINT_API_OPTIONS.map((option) => (
+            <Option key={option} value={option}>{ENDPOINT_API_LABELS[option] ?? option}</Option>
+          ))}
+        </Select>
+      </Field>
+      <Field label={t("setup.url")}>
         <TextInput value={baseUrl} disabled={busy} placeholder="https://api.example.com/v1"
           spellCheck={false} autoComplete="off" onChange={(event) => setBaseUrl(event.target.value)} />
       </Field>
       <Field label={t("setup.apiKey")} hint={t("setup.apiKeyHint")}>
-        <TextInput type="password" value={apiKey} disabled={busy} autoComplete="off"
-          onChange={(event) => setApiKey(event.target.value)} />
+        <div className={styles.keyInputWrap}>
+          <TextInput type={showKey ? "text" : "password"} value={apiKey} disabled={busy} autoComplete="off"
+            onChange={(event) => setApiKey(event.target.value)} />
+          <button
+            type="button"
+            className={styles.keyToggle}
+            disabled={busy}
+            aria-label={t("setup.toggleKeyVisibility")}
+            title={t("setup.toggleKeyVisibility")}
+            onClick={() => setShowKey((v) => !v)}
+          >
+            {showKey ? (
+              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                <line x1="1" y1="1" x2="23" y2="23" />
+              </svg>
+            ) : (
+              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            )}
+          </button>
+        </div>
       </Field>
-      {/* 模型：和模型页自定义端点弹窗一样，点选（多选）+ 手动添加。 */}
+      {/* 模型：和模型页自定义端点弹窗一样，点选（多选）+ 搜索过滤 + 手动添加。 */}
       <div className={styles.models}>
         <span className="field-label">{t("models.settings.endpoints.modelsLabel")}</span>
         <span className="field-hint">{t("models.settings.endpoints.modelsHint")}</span>
@@ -277,17 +346,31 @@ function CustomEndpointForm({ profileId, onConfigured }: {
           </span>
         )}
         {chips.length > 0 && (
-          <div className={styles.chips} ref={chipsRef}>
-            {chips.map((id) => (
-              <button key={id} type="button" className={styles.chip} data-model={id} aria-pressed={selected.includes(id)}
-                disabled={busy} onClick={() => toggle(id)}>
-                {id}
-                {selected[0] === id && (
-                  <span className={styles.chipDefault}>{t("models.settings.endpoints.defaultBadge")}</span>
-                )}
-              </button>
-            ))}
-          </div>
+          <>
+            <TextInput
+              value={modelQuery}
+              disabled={busy}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t("setup.filterModels")}
+              onChange={(event) => setModelQuery(event.target.value)}
+            />
+            {visibleChips.length > 0 ? (
+              <div className={styles.chips} ref={chipsRef}>
+                {visibleChips.map((id) => (
+                  <button key={id} type="button" className={styles.chip} data-model={id} aria-pressed={selected.includes(id)}
+                    disabled={busy} onClick={() => toggle(id)}>
+                    {id}
+                    {selected[0] === id && (
+                      <span className={styles.chipDefault}>{t("models.settings.endpoints.defaultBadge")}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="field-hint">{t("models.settings.endpoints.searchNoMatch")}</span>
+            )}
+          </>
         )}
         <div className={styles.manualRow}>
           <TextInput value={manual} disabled={busy} spellCheck={false} autoComplete="off"
@@ -317,6 +400,7 @@ function CustomEndpointForm({ profileId, onConfigured }: {
 export default function SetupOverlay() {
   const { t } = useTranslation();
   const toast = useToast();
+  const navigate = useNavigate();
   // cover：没有本机标记时首帧就盖上白屏 Logo；否则读到配置后再淡入。
   const [cover] = useState(() => !readSeen());
   const [phase, setPhase] = useState<Phase | null>(cover ? "splash" : null);
@@ -452,20 +536,21 @@ export default function SetupOverlay() {
     };
   }, [active, exiting]);
 
-  const finish = useCallback(async () => {
+  const finish = useCallback(async (options?: { goChat?: boolean }) => {
     if (stamped.current) return;
     stamped.current = true;
     setSaving(true);
     try {
       await updateConfig({ setupCompletedAt: Date.now() });
       writeSeen();
+      if (options?.goChat) navigate("/chat");
       setExiting(true);
     } catch (e) {
       stamped.current = false;
       setSaving(false);
       toast.error(e instanceof Error ? e.message : String(e));
     }
-  }, [toast]);
+  }, [navigate, toast]);
 
   // The host owns discovery for both first-run and existing installs. Only
   // mirror its current address here; the renderer must not overwrite a manual URL.
@@ -781,6 +866,16 @@ export default function SetupOverlay() {
               {t("setup.customModel")}
             </button>
           </div>
+          {!fromFound && (
+            <button
+              type="button"
+              className={styles.skipBtn}
+              disabled={saving}
+              onClick={() => void finish({ goChat: true })}
+            >
+              {t("setup.skip")}
+            </button>
+          )}
         </div>
 
         <div className={`${styles.block} ${styles.column}`} data-on={phase === "login"}>
@@ -801,7 +896,19 @@ export default function SetupOverlay() {
         </div>
 
         <div className={`${styles.block} ${styles.column} ${styles.customColumn}`} data-on={phase === "custom"}>
-          {titleRow(t("setup.customModel"), () => setPhase("setup"))}
+          <div className={styles.customHeaderRow}>
+            {titleRow(t("setup.customModel"), () => setPhase("setup"))}
+            {!fromFound && (
+              <button
+                type="button"
+                className={styles.skipInlineBtn}
+                disabled={saving}
+                onClick={() => void finish({ goChat: true })}
+              >
+                {t("setup.skip")}
+              </button>
+            )}
+          </div>
           {customMounted && (
             <CustomEndpointForm
               profileId={shoggothProviders?.profile?.id ?? null}

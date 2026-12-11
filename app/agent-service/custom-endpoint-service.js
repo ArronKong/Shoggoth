@@ -7,8 +7,17 @@ const { discoverCustomResponseModels } = require("./custom-response-models");
 const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
 
 const OPENAI_API_ORIGIN = new URL(OPENAI_RESPONSES_BASE_URL).origin;
+const SUPPORTED_CUSTOM_ENDPOINT_APIS = Object.freeze([
+  "openai-responses",
+  "openai-completions",
+  "anthropic-messages",
+]);
+const SUPPORTED_CUSTOM_ENDPOINT_API_SET = new Set(SUPPORTED_CUSTOM_ENDPOINT_APIS);
+const DEFAULT_CUSTOM_ENDPOINT_API = "openai-responses";
 const error = (message) => Object.assign(new Error(message), { code: "CUSTOM_ENDPOINT_REJECTED" });
 const modelsOf = (provider) => provider.models ?? (provider.model ? [provider.model] : []);
+const apiOf = (provider) => (typeof provider?.api === "string" && SUPPORTED_CUSTOM_ENDPOINT_API_SET.has(provider.api)
+  ? provider.api : DEFAULT_CUSTOM_ENDPOINT_API);
 
 function canDiscoverWithSavedKey(previousUrl, nextUrl) {
   // Correcting the official OpenAI root stays within the same API's credential scope.
@@ -55,14 +64,14 @@ class CustomEndpointService {
       && !allProfiles.some((profile) => profile.providerRef === provider.id && profile.backendId !== "shoggoth"))
       .map((provider) => ({
         id: provider.id, name: provider.name, baseUrl: normalizedApiRoot(provider.baseUrl),
-        model: provider.model, models: modelsOf(provider), api: "openai-responses",
+        model: provider.model, models: modelsOf(provider), api: apiOf(provider),
         hasApiKey: provider.credentialRef !== null, discoverModels: false,
         isCurrent: target.providerRef === provider.id,
         profiles: profiles.map((profile) => profile.name),
         activeIn: profiles.filter((profile) => profile.providerRef === provider.id).map((profile) => profile.name),
       }));
     return { supported: true, endpoints, profiles: profiles.map((profile) => profile.name),
-      form: { apiOptions: ["openai-responses"], defaultApi: "openai-responses", nameEditable: false, firstModelIsDefault: false } };
+      form: { apiOptions: [...SUPPORTED_CUSTOM_ENDPOINT_APIS], defaultApi: DEFAULT_CUSTOM_ENDPOINT_API, nameEditable: false, firstModelIsDefault: false } };
   }
 
   enqueue(action) {
@@ -75,17 +84,21 @@ class CustomEndpointService {
     return this.enqueue(async () => {
       const profile = this.target(profileId);
       if (!input || typeof input !== "object" || Array.isArray(input)
-        || (input.api && input.api !== "openai-responses")) throw error("此端点需要使用 openai-responses 协议。");
+        || (input.api !== undefined && (typeof input.api !== "string" || !SUPPORTED_CUSTOM_ENDPOINT_API_SET.has(input.api)))) {
+        throw error("不受支持的 API 协议。支持：openai-responses、openai-completions、anthropic-messages。");
+      }
       const id = input.id;
       if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(id)) {
         throw error("请填写有效的 Provider ID。");
       }
       const existing = this.productStore.getModelProvider(id);
       if (existing) this.provider(id);
+      const api = input.api ?? existing?.api ?? DEFAULT_CUSTOM_ENDPOINT_API;
       const models = input.models ?? [input.model];
       const draft = buildProviderPreset({
         id, kind: "custom-responses", name: existing?.name ?? input.name,
         baseUrl: input.baseUrl, model: Array.isArray(models) ? models[0] : null, models,
+        ...(api !== DEFAULT_CUSTOM_ENDPOINT_API || input.api !== undefined || existing?.api !== undefined ? { api } : {}),
         ...(existing?.headers ? { headers: existing.headers } : {}),
       });
       const key = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
@@ -97,7 +110,8 @@ class CustomEndpointService {
         throw error("请保留其他助理正在使用的默认模型，或先为这些助理切换模型。");
       }
       await this.providerService.save({ id, kind: draft.kind, name: draft.name,
-        baseUrl: draft.baseUrl, model: draft.model, models: draft.models, headers: draft.headers });
+        baseUrl: draft.baseUrl, model: draft.model, models: draft.models, headers: draft.headers,
+        ...(draft.api !== undefined ? { api: draft.api } : {}) });
       if (key) await this.providerService.setSecret({ providerId: id, secret: key });
       await this.providerService.validate({ providerId: id, level: "protocol" });
       // Saving adds the endpoint's models to every conversation's menu; it no
@@ -135,15 +149,24 @@ class CustomEndpointService {
     let key = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
     try {
       let catalogAfterSave = false;
-      if (!key && input?.id) {
+      let resolvedApi = typeof input?.api === "string" && SUPPORTED_CUSTOM_ENDPOINT_API_SET.has(input.api)
+        ? input.api : undefined;
+      if (input?.id) {
         const provider = this.productStore.getModelProvider(input.id);
-        if (provider?.kind === "custom-responses" && provider.credentialRef) {
-          this.provider(provider.id);
-          catalogAfterSave = !canDiscoverWithSavedKey(provider.baseUrl, normalizedApiRoot(input.baseUrl));
-          if (!catalogAfterSave) key = await this.secretStore.get(provider.credentialRef) || "";
+        if (provider?.kind === "custom-responses") {
+          if (!resolvedApi) resolvedApi = apiOf(provider);
+          if (!key && provider.credentialRef) {
+            this.provider(provider.id);
+            catalogAfterSave = !canDiscoverWithSavedKey(provider.baseUrl, normalizedApiRoot(input.baseUrl));
+            if (!catalogAfterSave) key = await this.secretStore.get(provider.credentialRef) || "";
+          }
         }
       }
-      const result = await discoverCustomResponseModels({ baseUrl: input?.baseUrl, apiKey: key });
+      const result = await discoverCustomResponseModels({
+        baseUrl: input?.baseUrl,
+        apiKey: key,
+        api: resolvedApi ?? DEFAULT_CUSTOM_ENDPOINT_API,
+      });
       if (catalogAfterSave && result.code === "authentication_failed") {
         return { ...result, code: "catalog_after_save", message: "Save the endpoint to load models with its saved API key." };
       }

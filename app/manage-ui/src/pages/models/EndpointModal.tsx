@@ -17,6 +17,11 @@ import { getModelOperationRecoverySnapshot, modelOperationRecoveryBlocks, subscr
 import styles from "./CustomEndpointsPanel.module.css";
 import { endpointMutationNotice } from "./endpoint-mutation-state";
 import { useSlowPending } from "./useSlowPending";
+import {
+  ENDPOINT_API_LABELS,
+  ENDPOINT_PRESETS,
+  matchEndpointPreset,
+} from "../../lib/endpointPresets";
 
 function IconSearch() {
   return (
@@ -31,15 +36,7 @@ function IconSearch() {
 const slugify = (raw: string) =>
   raw.trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase();
 
-const API_LABELS: Record<string, string> = {
-  chat_completions: "OpenAI Chat Completions", "openai-completions": "OpenAI Chat Completions",
-  codex_responses: "OpenAI Responses API", "openai-responses": "OpenAI Responses API",
-  anthropic_messages: "Anthropic Messages", "anthropic-messages": "Anthropic Messages",
-  "openai-chatgpt-responses": "ChatGPT Responses", "google-generative-ai": "Google Gemini API",
-  "google-vertex": "Google Vertex AI", "github-copilot": "GitHub Copilot",
-  "bedrock-converse-stream": "Amazon Bedrock Converse", ollama: "Ollama",
-  "azure-openai-responses": "Azure OpenAI Responses",
-};
+const API_LABELS: Record<string, string> = ENDPOINT_API_LABELS;
 
 function fetchableUrl(raw: string): boolean {
   try {
@@ -122,8 +119,21 @@ export default function EndpointModal({
   const primaryOwners = (usage: (typeof primaryUsage)[number]) => [
     ...(usage.isDefault ? [t("models.settings.endpoints.primaryDefaultScope")] : []), ...usage.agentIds,
   ];
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const showPresets = !editing && (apiOptions.length === 0 || apiOptions.some((opt) =>
+    ["openai-responses", "openai-completions", "anthropic-messages"].includes(opt)));
+  const activePresetId = matchEndpointPreset(baseUrl, api);
+  const applyPreset = (preset: (typeof ENDPOINT_PRESETS)[number]) => {
+    setBaseUrl(preset.baseUrl);
+    if (preset.name) {
+      setName(preset.name);
+      if (!idTouched) setId(slugify(preset.name));
+    }
+    if (apiOptions.includes(preset.api)) {
+      setApi(preset.api);
+      setApiChanged(true);
+    }
+  };
   const fetchEpoch = useRef(0);
   const revealEpoch = useRef(0);
   const mutationEpoch = useRef(0);
@@ -499,6 +509,25 @@ export default function EndpointModal({
         </button>
       </>}
     >
+      {showPresets && (
+        <div className={styles.presetBlock}>
+          <span className={styles.modelsLabel}>{t("setup.providerLabel")}</span>
+          <div className={styles.presetRow}>
+            {ENDPOINT_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`${styles.chip} ${activePresetId === preset.id ? styles.chipOn : ""}`}
+                aria-pressed={activePresetId === preset.id}
+                disabled={recoveryLocked}
+                onClick={() => applyPreset(preset)}
+              >
+                {preset.labelKey ? t(preset.labelKey) : preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className={styles.modalGrid}>
         {!nameIsProviderId && (
           <Field label={t("models.settings.endpoints.name")}>
@@ -636,43 +665,26 @@ export default function EndpointModal({
       <div className={styles.modelsBlock}>
         <div className={styles.modelsHead}>
           <span className={styles.modelsLabel}>{t("models.settings.endpoints.modelsLabel")}</span>
-          {fetched.length > 20 && (
-            <button
-              className={`${styles.searchBtn} ${searchOpen ? styles.searchBtnOn : ""}`}
-              title={t("models.settings.endpoints.searchTitle")}
-              aria-label={t("models.settings.endpoints.searchTitle")}
-              aria-expanded={searchOpen}
-              onClick={() => {
-                setSearchOpen((open) => {
-                  if (open) setQuery("");
-                  return !open;
-                });
-              }}
-            >
-              <IconSearch />
-            </button>
-          )}
         </div>
         <p className={styles.modelsHint}>
           {t(form?.configurationDraft ? "models.settings.endpoints.nativeModelsHint" : firstModelIsDefault
             ? "models.settings.endpoints.modelsHint"
             : "models.settings.endpoints.modelsHintNoDefault")}
         </p>
-        {searchOpen && (
-          <TextInput
-            autoFocus
-            value={query}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder={t("models.settings.endpoints.searchPlaceholder")}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                setQuery("");
-                setSearchOpen(false);
-              }
-            }}
-          />
+        {chips.length > 0 && (
+          <div className={styles.searchWrap}>
+            <span className={styles.searchIcon}><IconSearch /></span>
+            <TextInput
+              value={query}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={t("setup.filterModels")}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setQuery("");
+              }}
+            />
+          </div>
         )}
         {fetching && <p className={styles.fetchNote}>{t("models.settings.endpoints.fetching")}</p>}
         {!fetching && fetchNote && <p className={styles.fetchNote}>

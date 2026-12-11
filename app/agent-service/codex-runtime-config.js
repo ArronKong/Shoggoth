@@ -16,6 +16,7 @@ const { CODEX_MCP_STARTUP_TIMEOUT_SEC } = require("./codex-startup-timeouts");
 const { validRuntimeAccountId } = require("./runtime-adapter");
 const { NATIVE_CODEX_RUNTIME_ACCOUNT_ID, SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
 const { CODEX_VERSION } = require("./codex-schema-contract");
+const { ADAPTER_PROTOCOLS } = require("./custom-protocol-adapter");
 
 const PROVIDER_ENV_PATTERN = /^SHOGGOTH_PROVIDER_[A-F0-9]{16}_API_KEY$/;
 const OPENAI_API_KEY_ENV = "OPENAI_API_KEY";
@@ -33,6 +34,13 @@ const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0"]);
 const CUSTOM_PROVIDER_KINDS = new Set([
   "openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses",
 ]);
+const CUSTOM_ENDPOINT_APIS = new Set(["openai-responses", ...ADAPTER_PROTOCOLS]);
+
+function requiresProtocolAdapter(provider) {
+  return provider?.kind === "custom-responses"
+    && typeof provider.api === "string"
+    && ADAPTER_PROTOCOLS.has(provider.api);
+}
 const MCP_INTERNAL_LAUNCH_MARKER = "launch-agent-v1";
 const MCP_ROLE_ARGUMENT = "--shoggoth-internal-role=mcp";
 const MCP_RUNTIME_PROFILE_ARGUMENT_PREFIX = "--shoggoth-runtime-profile=";
@@ -553,7 +561,10 @@ function assertPresetRuntime(provider, credentialEnv) {
       throw new Error("invalid custom Responses API root");
     }
     const pathname = decodedPathname.replace(/\/+$/u, "") || "/";
-    if (/(?:^|\/)responses$/iu.test(pathname) || /(?:^|\/)chat\/completions$/iu.test(pathname)
+    if (/(?:^|\/)responses$/iu.test(pathname)
+      || /(?:^|\/)chat\/completions$/iu.test(pathname)
+      || /(?:^|\/)messages$/iu.test(pathname)
+      || (provider.api !== undefined && !CUSTOM_ENDPOINT_APIS.has(provider.api))
       || provider.awsRegion !== null || provider.awsProfile !== null) {
       throw new Error("invalid custom Responses API root");
     }
@@ -581,10 +592,12 @@ function assertPresetRuntime(provider, credentialEnv) {
 }
 
 function validateRuntimeProvider(input) {
-  if (!exactPlainObject(input, [
+  const hasApi = Object.hasOwn(input || {}, "api") && input.api !== undefined;
+  const expectedFields = [
     "id", "kind", "name", "baseUrl", "model", "headers", "awsRegion", "awsProfile",
-    "credentialEnv",
-  ])) {
+    "credentialEnv", ...(hasApi ? ["api"] : []),
+  ];
+  if (!exactPlainObject(input, expectedFields)) {
     throw new Error("invalid runtime config");
   }
   const provider = validateModelProvider({
@@ -593,6 +606,7 @@ function validateRuntimeProvider(input) {
     name: input.name,
     baseUrl: input.baseUrl,
     model: input.model,
+    ...(hasApi ? { api: input.api } : {}),
     credentialRef: null,
     headers: input.headers,
     awsRegion: input.awsRegion,
@@ -618,6 +632,7 @@ function validateRuntimeProvider(input) {
     name: provider.name,
     baseUrl: provider.baseUrl,
     model: provider.model,
+    ...(hasApi ? { api: provider.api } : {}),
     headers: provider.headers,
     awsRegion: provider.awsRegion,
     awsProfile: provider.awsProfile,
@@ -745,6 +760,7 @@ class CodexRuntimeConfigWriter {
 
 module.exports = {
   CodexRuntimeConfigWriter,
+  CUSTOM_ENDPOINT_APIS,
   IMPORTED_CONFIG_RELATIVE_PATH,
   MANAGED_CONFIG,
   OPENAI_API_KEY_ENV,
@@ -757,6 +773,7 @@ module.exports = {
   importedCodexPreferences,
   modelSecretProviderConfig,
   providerConfigAlias,
+  requiresProtocolAdapter,
   normalizeMcpHelperLaunch,
   safelyDecodeUrlPathname,
   validateRuntimeConfig,
