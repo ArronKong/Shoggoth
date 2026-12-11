@@ -299,17 +299,6 @@ main.content {
   color: var(--u-hi-ink);
   border-color: transparent;
 }
-
-/* —— 开关选中态：金色 ——
-   两套实现都覆盖：旧版原生 .switch（全局类）+ base-ui Switch（Field.module.css，
-   类名被哈希 → 按 role+data-checked 属性命中）。drawer 等浮层在 portal
-   （.page 之外）→ 天然不受影响（本轮浮层不动）。 */
-:is(.page, .cron-page) .switch input:checked + .switch-track {
-  background: var(--u-gold);
-}
-:is(.page, .cron-page) [role="switch"][data-checked] {
-  background: var(--u-gold);
-}
 /* management-page:start */
 .page.management-page,
 .page:has(> .cron-page.management-page) {
@@ -1335,11 +1324,6 @@ header.page-head {
 .management-page.skills-page .skill-off .skill-name,
 .management-page.skills-page .skill-off .skill-desc {
   color: color-mix(in srgb, var(--ui-text-1) 68%, var(--ui-surface-1));
-}
-
-/* 管理页 Switch 开态使用设计稿 7112:1840 的纯黑。 */
-.management-page [role="switch"][data-checked]:not([data-disabled]) {
-  background: var(--ui-switch-on);
 }
 
 .management-page [role="switch"][data-disabled] {

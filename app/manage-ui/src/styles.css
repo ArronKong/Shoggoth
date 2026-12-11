@@ -43,6 +43,7 @@
   --ui-success: light-dark(#047857, #34d399);
   --ui-warning: light-dark(#b45309, #f59e0b);
   --ui-error: light-dark(#b91c1c, #f87171);
+  --ui-danger: var(--ui-error);
   --ui-info: light-dark(#0369a1, #38bdf8);
   --ui-primary: #ffef84;
   --ui-primary-hover: #ffe96a;
@@ -2363,6 +2364,12 @@ button:disabled {
   font-weight: 300;
   line-height: 18px;
   color: light-dark(rgba(0, 0, 0, 0.6), rgba(255, 255, 255, 0.6));
+}
+.field-error {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--ui-error);
 }
 /* 常态描边只有 10% 黑（设计稿远比原来的 50% 灰轻），圆角统一 20——40 高的单行
    输入因此正好是胶囊，多行输入是圆角矩形。 */
