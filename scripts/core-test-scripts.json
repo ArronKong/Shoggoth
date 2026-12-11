@@ -16,6 +16,7 @@
   "context-request-budget-unit.cjs",
   "conversation-checkpoint-unit.cjs",
   "conversation-compaction-unit.cjs",
+  "conversation-compaction-hardening-unit.cjs",
   "shoggoth-memory-checkpoint-freshness-unit.cjs",
   "shoggoth-memory-removal-continuity-unit.cjs",
   "shoggoth-recall-policy-unit.cjs",
