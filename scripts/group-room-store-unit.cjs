@@ -402,3 +402,110 @@ test("turn_failed persists sanitized upstream failure details and strips secrets
   assert.equal(JSON.stringify(failed.system.failure).includes("secret.key"), false);
   assert.equal(JSON.stringify(failed.system.failure).includes("private stack"), false);
 });
+
+test("member removal and group stop release the floor, freeze streaming replies without duplicate turn_stopped, and preserve memberBusy", (t) => {
+  const f = fixture(t);
+  f.send("@写手 @程序员 依次回答");
+  const writer = f.claim(), original = f.run(writer);
+  const input = { opportunityId: original.id, runId: original.runId, fence: f.fence };
+  f.store.syncTurnMessages({ ...input, messages: [{ id: "partial-1", text: "移除前可见内容", pending: true }] });
+  const beforeRevision = f.view().group.messageRevision;
+  const removed = f.store.removeMember({ groupId: f.groupId, memberId: writer.member.id,
+    expectedRosterRevision: f.view().group.rosterRevision });
+  assert.equal(removed.aborts.length, 1);
+  assert.equal(removed.aborts[0].released, true);
+  assert.equal(removed.aborts[0].releasedReason, "stopped");
+  assert.equal(f.store.getOpportunity(original.id).state, "running");
+  assert.equal(f.view().activeTurns.find(turn => turn.opportunityId === original.id).floor, false);
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 0, "removal does not emit duplicate turn_stopped");
+  const frozen = f.store.listMessages({ groupId: f.groupId, limit: 100 }).messages.find(m => m.author.kind === "member");
+  assert.equal(frozen.origin.streaming, false);
+  assert.ok(f.view().group.messageRevision > beforeRevision);
+  // Healthy member claims the floor immediately even while removed member's hung run is still running.
+  const coder = f.claim();
+  assert.equal(coder.member.displayName, "程序员");
+  const coderRun = f.run(coder);
+  f.store.syncTurnMessages({ opportunityId: coderRun.id, runId: coderRun.runId, fence: f.fence,
+    messages: [{ id: "coder-1", text: "全群停止前内容", pending: true }] });
+  const stopped = f.store.stopDiscussion({ groupId: f.groupId });
+  const coderAbort = stopped.aborts.find(turn => turn.id === coderRun.id);
+  assert.equal(coderAbort.released, true);
+  assert.equal(coderAbort.releasedReason, "stopped");
+  assert.equal(f.store.getOpportunity(coderRun.id).state, "running");
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 0, "group stop does not emit duplicate turn_stopped");
+  const coderMsg = f.store.listMessages({ groupId: f.groupId, limit: 100 }).messages
+    .find(m => m.origin?.opportunityId === coderRun.id);
+  assert.equal(coderMsg.origin.streaming, false);
+  // Next user message can schedule healthy Chief, while still-running coder stays busy.
+  f.send("@Chief @程序员 新消息");
+  const chief = f.claim();
+  assert.equal(chief.member.displayName, "Chief");
+  f.run(chief); f.finish(chief, "Chief 回复");
+  // Coder is still busy so claimNext puts coder's turn into busy inbox (released: true, state: queued) and does not claim it.
+  assert.equal(f.claim(), null);
+  assert.equal(f.store.getOpportunity(coderRun.id).state, "running");
+  // Once coder's stopped run ends, coder can claim its queued follow-up turn.
+  f.finish(coder, "迟到内容");
+  const coderNext = f.claim();
+  assert.equal(coderNext.member.displayName, "程序员");
+});
+
+test("requeue cancels aborted, removed-member, and cancelled-round turns; cancelOrphanedQueuedTurns cleans wedged queues", (t) => {
+  const f = fixture(t);
+  f.send("@写手 @程序员 讨论");
+  const writer = f.claim();
+  // Stop discussion before runId is recorded (pre-dispatch abort).
+  f.store.stopDiscussion({ groupId: f.groupId });
+  assert.equal(f.store.requeue({ opportunityId: writer.opportunity.id }), null);
+  assert.equal(f.store.getOpportunity(writer.opportunity.id).state, "cancelled");
+  assert.deepEqual(f.view().queuedMemberIds, []);
+  // Simulate a pre-existing wedged DB with an unreleased queued turn in a cancelled round.
+  f.send("@写手 再试");
+  const again = f.claim();
+  f.store.stopDiscussion({ groupId: f.groupId });
+  const wedged = f.store.getOpportunity(again.opportunity.id);
+  Object.assign(wedged, { state: "queued", floor: false, released: false, abortReason: null });
+  f.store.db.prepare("UPDATE opportunities SET state='queued', data=? WHERE id=?").run(JSON.stringify(wedged), wedged.id);
+  assert.deepEqual(f.view().queuedMemberIds, [again.member.id]);
+  const cleaned = f.store.cancelOrphanedQueuedTurns();
+  assert.deepEqual(cleaned, [f.groupId]);
+  assert.equal(f.store.getOpportunity(wedged.id).state, "cancelled");
+  assert.deepEqual(f.view().queuedMemberIds, []);
+});
+
+test("bindSession with opportunityId atomically writes turn.sessionKey without clearing freshSession", (t) => {
+  const f = fixture(t);
+  f.send("@写手 第一轮");
+  const writer = f.claim();
+  assert.equal(writer.opportunity.sessionKey, null);
+  assert.equal(writer.opportunity.freshSession, true);
+  f.store.bindSession({ groupId: f.groupId, memberId: writer.member.id, sessionKey: "session-first",
+    opportunityId: writer.opportunity.id, fence: f.fence });
+  const updated = f.store.getOpportunity(writer.opportunity.id);
+  assert.equal(updated.sessionKey, "session-first");
+  assert.equal(updated.freshSession, true);
+  assert.equal(f.store.getDiscussionBinding(f.groupId, writer.member.id).sessionKey, "session-first");
+});
+
+test("completeTurn preserves result recovery.since and allows explicit failure to trigger ownerFallback", (t) => {
+  const f = fixture(t);
+  f.send("普通消息");
+  const owner = f.claim(); f.run(owner);
+  f.finish(owner, "   ", "completed");
+  const firstRecovery = f.store.getOpportunity(owner.opportunity.id).recovery;
+  assert.equal(firstRecovery.type, "result");
+  assert.equal(firstRecovery.reason, "GROUP_TURN_RESULT_EMPTY");
+  f.tick(30_000);
+  f.finish(owner, "", "completed");
+  assert.equal(f.store.getOpportunity(owner.opportunity.id).recovery.since, firstRecovery.since,
+    "repeated empty completion does not reset recovery.since");
+  f.store.completeTurn({ opportunityId: owner.opportunity.id, fence: f.fence, status: "failed",
+    errorCode: "GROUP_TURN_RESULT_EMPTY" });
+  const failed = f.store.getOpportunity(owner.opportunity.id);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.errorCode, "GROUP_TURN_RESULT_EMPTY");
+  assert.equal(failed.recovery, null);
+  const fallback = f.claim();
+  assert.equal(fallback.member.displayName, "写手", "explicit failure triggers owner fallback");
+});
+

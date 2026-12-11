@@ -315,7 +315,8 @@ test("a stop request wins over an already queued silence callback and does not a
   const silence = f.timers.find(timer => timer.ms === IDLE_MS);
   const stopped = f.store.stopDiscussion({ groupId: f.groupId }); await driver.abortAll(stopped.aborts);
   await f.advance(IDLE_MS); silence.fn(); await f.settle();
-  assert.equal(f.store.getOpportunity(turn.id).released, false);
+  assert.equal(f.store.getOpportunity(turn.id).released, true);
+  assert.equal(f.store.getOpportunity(turn.id).releasedReason, "stopped");
   assert.equal(f.started("程序员").length, 0);
   assert.deepEqual(f.executor.aborted, [turn.runId]);
 });
@@ -592,3 +593,118 @@ test("startup failures with attached failure diagnostics persist sanitized failu
   assert.equal(failedMessage.system.errorCode, "RUNTIME_START_TURN_START_FAILED");
   assert.deepEqual(failedMessage.system.failure, { message: "Project verification required.", httpStatus: 403 });
 });
+
+test("removing a member or stopping a group while native abort hangs frees the floor for healthy members", async (t) => {
+  const f = fixture(t), driver = f.driverFor(f.store); await driver.start(); t.after(() => driver.stop());
+  let releaseAbort;
+  f.executor.abort = async ({ runId }) => { f.executor.aborted.push(runId); await new Promise(resolve => { releaseAbort = resolve; }); };
+  f.send("@写手 @程序员 依次处理"); driver.wake(f.groupId); await f.settle();
+  const writer = f.started("写手")[0], writerTurn = f.opportunity(writer);
+  const removed = f.store.removeMember({ groupId: f.groupId, memberId: writerTurn.memberId,
+    expectedRosterRevision: f.store.getGroup(f.groupId).group.rosterRevision });
+  // abortAll wakes affected active group automatically so healthy member starts right away.
+  await driver.abortAll(removed.aborts); await f.settle();
+  assert.equal(f.store.getOpportunity(writerTurn.id).released, true);
+  assert.equal(f.store.getOpportunity(writerTurn.id).releasedReason, "stopped");
+  assert.equal(f.started("程序员").length, 1, "healthy member claims floor immediately after removal");
+  const coder = f.started("程序员")[0], coderTurn = f.opportunity(coder);
+  const stopped = f.store.stopDiscussion({ groupId: f.groupId });
+  await driver.abortAll(stopped.aborts); await f.settle();
+  assert.equal(f.store.getOpportunity(coderTurn.id).released, true);
+  assert.equal(f.store.getOpportunity(coderTurn.id).releasedReason, "stopped");
+  // Next user message schedules Chief immediately while coder remains busy until its hung run finishes.
+  f.send("@Chief @程序员 新任务"); driver.wake(f.groupId); await f.settle();
+  assert.equal(f.started("Chief").length, 1);
+  assert.equal(f.started("程序员").length, 1, "stopped member stays busy until stop evidence arrives");
+  f.finish(driver, f.started("Chief")[0], "Chief 已处理"); await f.settle();
+  assert.equal(f.started("程序员").length, 1, "still busy while hung run has not exited");
+  f.finish(driver, coder, "迟到的结果"); await f.settle();
+  assert.equal(f.started("程序员").length, 2, "member resumes only after hung run finishes");
+  releaseAbort?.(); await f.settle();
+});
+
+test("native empty-text result recovery fails within resultRecoveryTimeoutMs across restart and triggers owner fallback", async (t) => {
+  const f = fixture(t);
+  let driver = f.driverFor(f.store, { resultRecoveryTimeoutMs: 12_000, reconcileMs: 5_000 });
+  await driver.start(); t.after(() => driver.stop());
+  f.send("普通问题"); driver.wake(f.groupId); await f.settle();
+  const owner = f.started("Chief")[0], turn = f.opportunity(owner);
+  f.finish(driver, owner, ""); await f.settle();
+  const initial = f.store.getOpportunity(turn.id);
+  assert.equal(initial.state, "running");
+  assert.equal(initial.recovery.type, "result");
+  await f.advance(5_000);
+  assert.equal(f.store.getOpportunity(turn.id).state, "running", "still retrying before deadline");
+  // Restart mid-recovery; persisted recovery.since must NOT reset.
+  driver.stop(); f.reopen();
+  driver = f.driverFor(f.store, { resultRecoveryTimeoutMs: 12_000, reconcileMs: 5_000 });
+  await driver.start(); await f.settle();
+  assert.equal(f.store.getOpportunity(turn.id).recovery.since, initial.recovery.since);
+  await f.advance(5_000);
+  assert.equal(f.store.getOpportunity(turn.id).state, "running");
+  // Remaining 2000ms (clamped below 5000ms reconcileMs) expires recovery cleanly.
+  await f.advance(2_000);
+  const failed = f.store.getOpportunity(turn.id);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.errorCode, "GROUP_TURN_RESULT_EMPTY");
+  assert.equal(f.started("写手").length, 1, "owner fallback hands off after result recovery expires");
+  assert.equal(f.timers.filter(timer => !timer.cleared).length, 0, "no reconcile timers left running");
+});
+
+test("restart cancels aborted pre-dispatch turns and orphaned queued turns so queuedMemberIds is empty", async (t) => {
+  const f = fixture(t);
+  let releaseSession;
+  f.executor.ensureSession = () => new Promise(resolve => { releaseSession = resolve; });
+  let driver = f.driverFor(f.store); await driver.start(); t.after(() => driver.stop());
+  f.send("@写手 准备中"); driver.wake(f.groupId); await f.settle();
+  const turn = f.store.runningOpportunities()[0];
+  f.store.stopDiscussion({ groupId: f.groupId });
+  // Crash before ensureSession resolves and before runId is recorded.
+  driver.stop(); f.reopen();
+  driver = f.driverFor(f.store); await driver.start(); await f.settle();
+  assert.equal(f.store.getOpportunity(turn.id).state, "cancelled");
+  assert.deepEqual(f.store.getGroup(f.groupId).queuedMemberIds, []);
+  assert.equal(f.started("写手").length, 0);
+  releaseSession?.("session-late");
+});
+
+test("restart after executor.start and before recordRun on first turn finds live WorkRun via sessionKey", async (t) => {
+  for (const legacyNullTurnSession of [false, true]) {
+    await t.test(`legacyNullTurnSession=${legacyNullTurnSession}`, async (t) => {
+      const f = fixture(t);
+      // Require sessionKey in findRun, matching real GroupNativeExecutor.findRun.
+      f.executor.findRun = ({ operationId, sessionKey }) => {
+        if (!sessionKey) return null;
+        return [...f.runs.values()].find(run => run.sourceId === sessionKey && run.idempotencyKey.endsWith(operationId)) ?? null;
+      };
+      const originalStart = f.executor.start;
+      let driver;
+      let startedRun = null;
+      f.executor.start = async (args) => {
+        startedRun = await originalStart(args);
+        // Simulate crash right after executor.start returns and before recordRun runs.
+        driver.stop();
+        return startedRun;
+      };
+      driver = f.driverFor(f.store); await driver.start(); t.after(() => driver.stop());
+      f.send("@写手 首次发言"); driver.wake(f.groupId); await f.settle();
+      const crashed = f.store.runningOpportunities()[0];
+      assert.equal(crashed.runId, null);
+      assert.equal(crashed.sessionKey, `session-${crashed.memberId}`, "bindSession persisted turn.sessionKey");
+      if (legacyNullTurnSession) {
+        crashed.sessionKey = null;
+        f.store.db.prepare("UPDATE opportunities SET data=? WHERE id=?").run(JSON.stringify(crashed), crashed.id);
+      }
+      f.executor.start = originalStart;
+      f.reopen();
+      driver = f.driverFor(f.store); await driver.start(); await f.settle();
+      const recovered = f.store.getOpportunity(crashed.id);
+      assert.equal(recovered.state, "running");
+      assert.equal(recovered.runId, startedRun.id, "recover found live WorkRun without requeuing");
+      assert.equal(f.started("写手").length, 1, "original run was not replayed");
+      f.finish(driver, { run: startedRun }, "恢复后的首轮回答"); await f.settle();
+      assert.equal(f.bodies().at(-1), "写手: 恢复后的首轮回答");
+    });
+  }
+});
+

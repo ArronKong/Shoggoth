@@ -1116,7 +1116,7 @@ class GroupChatStore {
     const member = this.#member(memberId);
     if (!member || member.groupId !== groupId || member.state !== "active") fail("GROUP_CHAT_MEMBER_NOT_FOUND");
     if (this.#members(groupId, { activeOnly: true }).length <= minimum) fail("GROUP_CHAT_MEMBER_LIMIT");
-    const aborts = this.#stopMemberTurns(groupId, memberId, "GROUP_MEMBER_REMOVED");
+    const aborts = this.#stopMemberTurns(groupId, memberId, "GROUP_MEMBER_REMOVED", group);
     Object.assign(member, { state: "removed", leftSeq: group.lastSeq });
     this.#putMember(member);
     this.#systemMessage(group, { eventType: "member_removed", memberId });
@@ -1238,21 +1238,23 @@ class GroupChatStore {
       OR (status='deleted' AND json_extract(data,'$.forceDeletePending')=1) ORDER BY id`).all().map(row => row.id);
   }
 
-  #stopMemberTurns(groupId, memberId, reason) {
+  #stopMemberTurns(groupId, memberId, reason, existingGroup = null) {
     const aborts = [];
-    const group = reason === "GROUP_MEMBER_STOPPED" ? this.#group(groupId) : null;
+    const group = existingGroup ?? (USER_STOPS.has(reason) ? this.#group(groupId) : null);
+    let groupDirty = false;
     for (const turn of this.#turns("group_id=? AND member_id=? AND state IN ('queued','running','waiting')", groupId, memberId)) {
       if (turn.state === "queued") { this.#cancelTurn(turn, reason); continue; }
       if (!turn.abortReason) turn.abortReason = reason;
       if (turn.interaction?.status === "pending") turn.interaction.status = "cancelled";
-      if (group) {
+      if (group && (USER_STOPS.has(reason) || USER_STOPS.has(turn.abortReason))) {
         this.#freezeVisibleReplies(group, turn);
-        if (turn.abortReason === "GROUP_MEMBER_STOPPED") this.#releaseStoppedSpeech(group, turn);
+        this.#releaseStoppedSpeech(group, turn);
+        groupDirty = true;
       }
       this.#putTurn(turn);
       aborts.push(clone(turn));
     }
-    if (group) this.#putGroup(group);
+    if (group && groupDirty && !existingGroup) this.#putGroup(group);
     return aborts;
   }
 
@@ -1261,7 +1263,7 @@ class GroupChatStore {
     if (turn.releasedReason !== "stopped") Object.assign(turn, {
       released: true, releasedReason: "stopped", releasedAt: this.now(),
     });
-    if (group.status !== "active" || turn.stopMessageId) return;
+    if (turn.abortReason !== "GROUP_MEMBER_STOPPED" || group?.status !== "active" || turn.stopMessageId) return;
     const prior = parse(this.db.prepare("SELECT data FROM messages WHERE group_id=? AND origin_key=?").get(group.id, `turn:${turn.id}`));
     turn.stopMessageId = (prior ?? this.#systemMessage(group,
       { eventType: "turn_stopped", memberId: turn.memberId }, `turn:${turn.id}`)).id;
@@ -1279,20 +1281,27 @@ class GroupChatStore {
   }
 
   #stopGroup(groupId, reason) {
-    this.#requireGroup(groupId);
+    const group = this.#requireGroup(groupId);
     const rounds = this.#rounds(groupId, ["queued", "running"]);
     for (const round of rounds) {
       Object.assign(round, { status: "cancelled", updatedAt: this.now() });
       this.#putRound(round);
     }
     const aborts = [];
+    let groupDirty = false;
     for (const turn of this.#turns("group_id=? AND state IN ('queued','running','waiting')", groupId)) {
       if (turn.state === "queued") { this.#cancelTurn(turn, reason); continue; }
       if (!turn.abortReason) turn.abortReason = reason;
       if (turn.interaction?.status === "pending") turn.interaction.status = "cancelled";
+      if (USER_STOPS.has(reason) || USER_STOPS.has(turn.abortReason)) {
+        this.#freezeVisibleReplies(group, turn);
+        this.#releaseStoppedSpeech(group, turn);
+        groupDirty = true;
+      }
       this.#putTurn(turn);
       aborts.push(clone(turn));
     }
+    if (groupDirty) this.#putGroup(group);
     return { groupId, stopped: rounds.length > 0 || aborts.length > 0, aborts };
   }
 
@@ -1672,7 +1681,7 @@ class GroupChatStore {
     this.#ready(); const binding = this.#binding(groupId, memberId); return binding ? this.#publicBinding(binding) : null;
   }
 
-  bindSession({ groupId, memberId, sessionKey, external = undefined, fence = undefined }) {
+  bindSession({ groupId, memberId, sessionKey, external = undefined, fence = undefined, opportunityId = null }) {
     return this.#write(() => {
       if (fence !== undefined && fence !== this.getDriverFence()) return null;
       const binding = this.#binding(groupId, memberId);
@@ -1681,6 +1690,16 @@ class GroupChatStore {
       this.db.prepare(`UPDATE session_bindings SET session_key=?, external=? WHERE group_id=? AND member_id=?
         AND thread_id=? AND purpose=?`).run(sessionKey, mergeExternal(binding.external, external),
         groupId, memberId, MAIN_THREAD, DISCUSSION_PURPOSE);
+      if (opportunityId) {
+        const turn = this.#turn(opportunityId);
+        if (turn && turn.groupId === groupId && turn.memberId === memberId
+          && ACTIVE_TURN.includes(turn.state)
+          && (fence === undefined || turn.fence === fence)
+          && !turn.sessionKey) {
+          turn.sessionKey = sessionKey;
+          this.#putTurn(turn);
+        }
+      }
       this.internalSessionKeys.add(sessionKey);
       return this.#publicBinding(this.#binding(groupId, memberId));
     });
@@ -1766,11 +1785,13 @@ class GroupChatStore {
         turn.activeSince = this.now();
       }
       if (turn.interaction?.status === "pending") turn.interaction.status = "cancelled";
-      if (turn.abortReason === "GROUP_MEMBER_STOPPED") {
+      if (USER_STOPS.has(reason) || USER_STOPS.has(turn.abortReason)) {
         const group = this.#group(turn.groupId);
-        this.#freezeVisibleReplies(group, turn);
-        this.#releaseStoppedSpeech(group, turn);
-        this.#putGroup(group);
+        if (group) {
+          this.#freezeVisibleReplies(group, turn);
+          this.#releaseStoppedSpeech(group, turn);
+          this.#putGroup(group);
+        }
       }
       this.#putTurn(turn);
       return clone(turn);
@@ -1782,11 +1803,13 @@ class GroupChatStore {
       const turn = this.#turn(opportunityId);
       if (!turn || !ACTIVE_TURN.includes(turn.state)) return null;
       turn.fence = fence;
-      if (turn.abortReason === "GROUP_MEMBER_STOPPED") {
+      if (USER_STOPS.has(turn.abortReason)) {
         const group = this.#group(turn.groupId);
-        this.#freezeVisibleReplies(group, turn);
-        this.#releaseStoppedSpeech(group, turn);
-        this.#putGroup(group);
+        if (group) {
+          this.#freezeVisibleReplies(group, turn);
+          this.#releaseStoppedSpeech(group, turn);
+          this.#putGroup(group);
+        }
       }
       this.#putTurn(turn);
       return clone(turn);
@@ -2020,7 +2043,9 @@ class GroupChatStore {
 
   markReconciliation({ type = "execution", reason, cancelRequested = false, ...input }) {
     return this.#updateExecution(input, (record) => {
-      record.recovery = { type, reason, since: record.recovery?.since ?? this.now(),
+      const since = record.recovery?.type === type && Number.isSafeInteger(record.recovery.since)
+        ? record.recovery.since : this.now();
+      record.recovery = { type, reason, since,
         cancelRequested: cancelRequested || record.recovery?.cancelRequested === true };
       if (record.state === "waiting" && (cancelRequested || type === "result")) {
         record.state = "running";
@@ -2039,11 +2064,34 @@ class GroupChatStore {
         this.#cancelTurn(turn, turn.abortReason ?? "GROUP_DELETED");
         return null;
       }
+      const member = this.#member(turn.memberId);
+      const round = this.#round(turn.discussionId);
+      if (turn.abortReason || member?.state !== "active" || !round || !["queued", "running"].includes(round.status)) {
+        const reason = turn.abortReason
+          ?? (member?.state !== "active" ? "GROUP_MEMBER_REMOVED" : "GROUP_DISCUSSION_STOPPED");
+        this.#cancelTurn(turn, reason);
+        return null;
+      }
       Object.assign(turn, { state: "queued", fence: null, startedAt: null, inputThroughSeq: null, floor: false });
       this.#putTurn(turn);
-      const round = this.#round(turn.discussionId);
-      if (round && round.turnCount > 0 && !turn.released) { round.turnCount -= 1; this.#putRound(round); }
+      if (round.turnCount > 0 && !turn.released) { round.turnCount -= 1; this.#putRound(round); }
       return clone(turn);
+    });
+  }
+
+  /** 启动恢复时清理已结束 / 已取消轮次中遗留的未让位排队回合，避免旧卡死状态持续锁住输入栏。 */
+  cancelOrphanedQueuedTurns() {
+    return this.#write(() => {
+      const affected = new Set();
+      for (const turn of this.#turns("state='queued'")) {
+        if (turn.released) continue;
+        const round = this.#round(turn.discussionId);
+        if (!round || ["cancelled", "done"].includes(round.status)) {
+          this.#cancelTurn(turn, turn.abortReason ?? "GROUP_DISCUSSION_STOPPED");
+          affected.add(turn.groupId);
+        }
+      }
+      return [...affected];
     });
   }
 
@@ -2148,7 +2196,7 @@ class GroupChatStore {
         finish("cancelled", { errorCode: turn.abortReason ?? "GROUP_DISCUSSION_STOPPED" });
         // 停止后的快照可能带上新的段落或增量；只保留点击前已经发布的正文。
         this.#freezeVisibleReplies(group, turn);
-        if (turn.abortReason === "GROUP_MEMBER_STOPPED" && group.status === "active") {
+        if (USER_STOPS.has(turn.abortReason)) {
           this.#releaseStoppedSpeech(group, turn);
         }
       } else if (turn.abortReason || status !== "completed") {
@@ -2160,7 +2208,9 @@ class GroupChatStore {
           ...(safeFailure ? { failure: safeFailure } : {}) }, `turn:${turn.id}`);
         this.#ownerFallback(group, round, turn);
       } else if (attachments.length === 0 && (typeof text !== "string" || !text.trim()) && !turn.postedText) {
-        turn.recovery = { type: "result", reason: "GROUP_TURN_RESULT_EMPTY", since: this.now(), cancelRequested: false };
+        const since = turn.recovery?.type === "result" && Number.isSafeInteger(turn.recovery.since)
+          ? turn.recovery.since : this.now();
+        turn.recovery = { type: "result", reason: "GROUP_TURN_RESULT_EMPTY", since, cancelRequested: false };
       } else if (attachments.length === 0 && (typeof text !== "string" || !text.trim() || isPassReply(text))) {
         finish("passed");
         preserveVisibleReplies();
@@ -2183,7 +2233,7 @@ class GroupChatStore {
           }
         }
       }
-      if (["replied", "passed"].includes(turn.state)) turn.recovery = null;
+      if (["replied", "passed", "failed", "cancelled"].includes(turn.state)) turn.recovery = null;
       if (turn.state === "passed" && turn.postedText && validResponseMetadata(responseMetadata)) {
         const prior = parse(this.db.prepare("SELECT data FROM messages WHERE group_id=? AND origin_key=?")
           .get(group.id, `turn-partial:${turn.id}`));

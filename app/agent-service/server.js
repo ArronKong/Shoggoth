@@ -3098,6 +3098,7 @@ function createAgentService(options) {
     onResumed: (opportunityId) => groupChatDriver.onExternalResumed(opportunityId),
     onObservation: (opportunityId) => groupChatDriver.onExternalObservation(opportunityId),
     ...(options.groupChatExternalPollMs ? { pollMs: options.groupChatExternalPollMs } : {}),
+    ...(options.groupChatResultRecoveryTimeoutMs !== undefined ? { resultRecoveryTimeoutMs: options.groupChatResultRecoveryTimeoutMs } : {}),
     onError: () => {},
   });
   const groupNativeExecutor = options.groupChatExecutor || new GroupNativeExecutor({
@@ -3145,6 +3146,7 @@ function createAgentService(options) {
     ...((options.groupChatFloorIdleMs ?? options.groupChatTurnTimeoutMs)
       ? { floorIdleMs: options.groupChatFloorIdleMs ?? options.groupChatTurnTimeoutMs } : {}),
     ...(options.groupChatReleaseAfterToolMs ? { releaseAfterToolMs: options.groupChatReleaseAfterToolMs } : {}),
+    ...(options.groupChatResultRecoveryTimeoutMs !== undefined ? { resultRecoveryTimeoutMs: options.groupChatResultRecoveryTimeoutMs } : {}),
     onError: (error) => console.error(`[agent-service] group chat driver: ${error?.code || error?.message || "UNKNOWN"}`),
   });
   // 成员随回复发送的文件：只认这次运行所在工作区里的普通文件。原生成员是会话工作区；外部成员是
