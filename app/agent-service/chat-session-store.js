@@ -1667,7 +1667,9 @@ class ChatSessionStore {
     const sessions = { ...candidate.sessions };
     for (const [key, session] of Object.entries(sessions)) {
       const prior = this.container.sessions[key];
-      if (prior && JSON.stringify(session) !== JSON.stringify(prior)) {
+      // Timeline activity updates the list's container revision. Only a change
+      // to the session itself invalidates an in-flight model choice or handoff.
+      if (prior && session !== prior && JSON.stringify({ ...session, updatedAt: prior.updatedAt }) !== JSON.stringify(prior)) {
         sessions[key] = { ...session, revision: prior.revision + 1 };
       }
     }
