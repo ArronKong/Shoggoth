@@ -973,8 +973,12 @@ class ConditionWatchStore {
       ORDER BY e.created_at DESC, e.id DESC LIMIT ?`)
       .all(sinceMs, ...(cursor ? [cursor.at, cursor.id] : []), limit + 1);
     const items = rows.slice(0, limit).map(({ id, occurredAt, watchId, target, profileId, messageId, title }) => {
-      const summary = messageId ? readMessage({ id, watchId, target: JSON.parse(target), messageId }) : null;
-      return { id, occurredAt, profileId, title, ...(summary && { summary }) };
+      const destination = JSON.parse(target);
+      const message = messageId ? readMessage({ id, watchId, target: destination, messageId }) : null;
+      // Delivered hits carry their verified sources and where the notice was posted.
+      const conversation = destination?.kind === "group" ? { kind: "group", groupId: destination.groupId, ownerScope: destination.ownerScope }
+        : destination?.kind === "chat" ? { kind: "chat", sessionKey: destination.sessionKey } : null;
+      return { id, occurredAt, profileId, title, ...(message && { summary: message.text, sources: message.sources, ...(conversation && { conversation }) }) };
     });
     const last = items.at(-1);
     return { items, nextCursor: rows.length > limit ? { at: last.occurredAt, id: last.id } : null };
