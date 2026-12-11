@@ -111,7 +111,7 @@ export function runtimeComposerChoice(data?: import("../types").SessionRuntimeMo
   const model = row?.id ?? selection?.model ?? "";
   const bindingId = row?.bindingId ?? selection?.bindingId;
   const modelProviderRef = row ? row.modelProviderRef : selection?.modelProviderRef;
-  const expectedModel = (row?.runtime ?? selection?.runtime) === "codex" && model && bindingId
+  const expectedModel = model && bindingId
     ? { bindingId, model, ...(modelProviderRef ? { modelProviderRef } : {}) } : undefined;
   return { row, model, bindingId, modelProviderRef, expectedModel };
 }

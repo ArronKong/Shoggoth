@@ -152,7 +152,7 @@ import ChatPromptCard, {
   type ChatPromptEntry,
   type ChatPromptResponse,
 } from "./ChatPromptCard";
-import { applyPromptHistory, promptHistoryAnchor } from "../lib/chatPromptHistory";
+import { applyPromptHistory, promptHistoryAnchor, promptMessageHasText } from "../lib/chatPromptHistory";
 import ChatWidget from "../components/ChatWidget";
 import Modal from "../components/Modal";
 import { useConfirm, useToast } from "../components/ui";
@@ -185,6 +185,7 @@ import {
   type TurnTiming, type TimelinePartLike, type TurnEvent, type TurnStep, type TurnTimelineState,
 } from "../lib/turnTimeline";
 import { isBackgroundSession, isVisibleSession, sessionKindOf } from "../lib/sessionKind";
+import { sessionRuntimeReadiness } from "../lib/runtimeVisibility";
 import { createSubagentActivity } from "../lib/chatSubagentActivity";
 import { consumeCronChatHandoff } from "../lib/cronChatHandoff";
 import { applyChatSessionAgentNames, mergeLinkedSessionRows, moveRenamedAgentDrafts, openChatSessionLink } from "../lib/chatSessionNavigation";
@@ -1778,8 +1779,9 @@ function lastTextPart(parts: Part[]): Part | undefined {
 function lastText(parts: Part[]): string {
   return lastTextPart(parts)?.text ?? "";
 }
-// pending assistant parts = [live tool cards…, streaming text]. A trailing text part
-// is always present (even empty) so the blinking cursor has somewhere to sit.
+// pending assistant parts = [live tool cards…, streaming text, interaction cards].
+// A text part is always present (even empty) so the blinking cursor has somewhere
+// to sit. Interaction cards follow the text the runtime wrote before requesting them.
 function composePendingParts(
   tools: ToolEntry[],
   text: string,
@@ -1792,16 +1794,21 @@ function composePendingParts(
     ...(plan.length ? [{ type: "plan", planEntries: plan } as Part] : []),
     ...(thinking.trim() ? [{ type: "thinking", text: thinking } as Part] : []),
     ...tools.map(toolEntryToPart),
-    ...prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part)),
     ...canvas,
     { type: "text", text },
+    ...prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part)),
   ];
+}
+// The streaming tail: only interaction cards may follow it.
+function isPendingTailPart(parts: Part[], index: number): boolean {
+  return parts.slice(index + 1).every((part) => part.type === "prompt");
 }
 
 function applyNativeUiDelta(prev: ChatMsg[], raw: any, tools: ToolEntry[], thinking: string, plan: PlanEntry[], prompts: ChatPromptEntry[], finalReply?: boolean): ChatMsg[] {
   const norm = normalize({ ...raw, role: "assistant" });
-  const process = composePendingParts(tools, "", thinking, plan, prompts).filter(part => part.type !== "text");
-  const message = { ...norm, parts: [...process, ...norm.parts], pending: true, keepLiveLayout: true, finalReplyStreaming: finalReply };
+  const process = composePendingParts(tools, "", thinking, plan).filter(part => part.type !== "text");
+  const cards = prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part));
+  const message = { ...norm, parts: [...process, ...norm.parts, ...cards], pending: true, keepLiveLayout: true, finalReplyStreaming: finalReply };
   const out: ChatMsg[] = []; let inserted = false;
   let boundary = -1;
   for (let index = 0; index < prev.length; index++) if (prev[index].role === "user") boundary = index;
@@ -1855,8 +1862,9 @@ function applyToolStream(prev: ChatMsg[], tools: ToolEntry[], thinking = "", pla
       const native = out[i].parts.some(part => part.type === "page_artifact");
       const canvas = out[i].parts.filter((part) => part.type === "canvas");
       out[i] = { ...out[i], parts: native
-        ? [...composePendingParts(tools, "", thinking, plan, prompts).filter(part => part.type !== "text"),
-          ...out[i].parts.filter(part => part.type === "text" || part.type === "page_artifact")]
+        ? [...composePendingParts(tools, "", thinking, plan).filter(part => part.type !== "text"),
+          ...out[i].parts.filter(part => part.type === "text" || part.type === "page_artifact"),
+          ...prompts.map((pe) => ({ type: "prompt", promptEntry: pe } as Part))]
         : composePendingParts(tools, lastText(out[i].parts), thinking, plan, prompts, canvas) };
       return out;
     }
@@ -3209,7 +3217,7 @@ const ChatThreadView = memo(function ChatThreadView({
                 // also render markdown (so code blocks/lists/bold take shape live), with
                 // the cursor trailing the rendered HTML.
                 if (m.pending) {
-                  const isLoading = !p.text?.trim() && pi === m.parts.length - 1;
+                  const isLoading = !p.text?.trim() && isPendingTailPart(m.parts, pi);
                   if (!p.text?.trim() && (!isLoading || waitingForPrompt || (m === livePending && liveBubble))) return null;
                   return (
                     <div key={k} className="chat-bubble is-streaming" data-qp={pi}>
@@ -3218,7 +3226,7 @@ const ChatThreadView = memo(function ChatThreadView({
                           className="chat-md"
                           excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={p.text} replyNotes={replyNotes}
                           htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
-                          streamingCursor={!waitingForPrompt && pi === m.parts.length - 1}
+                          streamingCursor={!waitingForPrompt && isPendingTailPart(m.parts, pi)}
                         />
                       ) : null}
                       {isLoading && <FusionLoader size="sm" ariaLabel={t("chat.liveStatus.running")} />}
@@ -3647,7 +3655,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       sequence.push({ ...run.nativeReply, role: "assistant", nativeRunId: run.id ?? detail.interaction?.runId ?? saved.at(-1)?.nativeRunId,
         pending: active || !!prompt, finalReplyStreaming: run.finalReply,
         parts: run.nativeReply
-          ? [...(prompt ? [{ type: "prompt", promptEntry: prompt } as Part] : []), ...nativeReplyParts(run.nativeReply)]
+          ? [...nativeReplyParts(run.nativeReply), ...(prompt ? [{ type: "prompt", promptEntry: prompt } as Part] : [])]
           : composePendingParts([], run.text, "", [], prompt ? [prompt] : []) });
     }
     return { sequence, active };
@@ -3903,20 +3911,6 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     const readyAgents = status.info?.readyAgentIds;
     return !Array.isArray(readyAgents) || readyAgents.includes(member.agentId);
   }, [backendStatuses, disabledBackends]);
-  const canSendActiveSession = (key: string | null | undefined): boolean =>
-    (!key || isChatAgentListed(agentRoster, backendOfSession(key), agentOf(key)))
-    && !(sessionsRef.current.find(row => row.key === key && row.source === "codex-desktop")?.codexDesktopWriter?.state === "busy")
-    && canSendSessionByReadiness(key, {
-      backendOfSession,
-      agentOfSession: agentOf,
-      readyAgentIds,
-      connected,
-      connectedBackends,
-      disabledBackends,
-    });
-  const sendController = createSendController(canSendActiveSession);
-  const sendControllerRef = useRef<ChatSendController>(sendController);
-  sendControllerRef.current = sendController;
   // WS 的 onmessage 闭包（agents.changed）要触发状态复查 → 把探测函数镜像进 ref。
   const refreshStatusRef = useRef<(() => Promise<void>) | null>(null);
   // 降级窗口里 proxy 本地合成的 sessions.list 会**整段缺掉**不可达后端的行，它自报
@@ -4368,6 +4362,20 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     return false;
   };
   runtimeModelsRef.current = { key: activeKey, data: runtimeModels.data };
+  const canSendActiveSession = (key: string | null | undefined): boolean => {
+    if (!key || !isChatAgentListed(agentRoster, backendOfSession(key), agentOf(key))) return false;
+    const row = sessionsRef.current.find(session => session.key === key);
+    if (row?.source === "codex-desktop" && row.codexDesktopWriter?.state === "busy") return false;
+    const catalog = key === activeKey && runtimeModels.confirmed ? runtimeModels.data : undefined;
+    return canSendSessionByReadiness(key, {
+      backendOfSession, agentOfSession: agentOf, readyAgentIds, connected, connectedBackends, disabledBackends,
+      sessionRuntimeReady: chatBackendDescriptors.get(backendOfSession(key))?.surfaces.sessionRuntimeSwitch
+        ? sessionRuntimeReadiness(catalog, row?.runtime) : undefined,
+    });
+  };
+  const sendController = createSendController(canSendActiveSession);
+  const sendControllerRef = useRef<ChatSendController>(sendController);
+  sendControllerRef.current = sendController;
   const refreshModelMenu = useCallback(() => {
     if (usesRuntimeModelPicker) void runtimeModels.refreshIfStale();
     else void refreshActiveModelsRef.current?.().catch(() => {});
@@ -5505,7 +5513,19 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           && inFlightRef.current.has(sk) && Array.isArray(receipt?.payload?.messages)
           && receipt.payload.messages.every((message: any) => message?.shoggoth?.runId === entry.runId)) {
           const messages = receipt.payload.messages.map(normalize);
-          updateSessionMessages(sk, previous => applyPromptHistory(previous, entry.requestId!, messages, anchors));
+          const requestId = entry.requestId;
+          // Text written before the request stays above the answer; the rest of
+          // the run continues in a new bubble, like an accepted steer.
+          if (anchors.some(message => promptMessageHasText(message, requestId)))
+            steerTextBaselineRef.current.set(sk, liveTextRef.current.get(sk) || "");
+          updateSessionMessages(sk, previous => applyPromptHistory(previous, requestId, messages, anchors, {
+            freeze: (message) => ({ ...message, pending: false, keepLiveLayout: true,
+              nativeRunId: message.nativeRunId ?? entry.runId,
+              parts: message.parts.filter(part => !["thinking", "toolCall", "toolResult", "plan"].includes(part.type)) }),
+            continuation: () => ({ role: "assistant", nativeRunId: entry.runId, pending: true,
+              parts: composePendingParts(liveToolsRef.current.get(sk) || [], "", pendingThinkingRef.current.get(sk) || "",
+                pendingPlanRef.current.get(sk) || [], displayPromptsFor(sk)) }),
+          }));
         }
         renderLiveStateForSession(sk);
       } catch (e) {
@@ -5516,7 +5536,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         throw secretQuestion ? new Error(t("chat.requestFailed")) : e;
       }
     },
-    [backendOfSession, execApprovals, renderLiveStateForSession, replacePendingPrompts, send, updateSessionMessages],
+    [backendOfSession, displayPromptsFor, execApprovals, renderLiveStateForSession, replacePendingPrompts, send, updateSessionMessages],
   );
 
   // Switch the model — one path for every backend: `sessions.patch {model}`.
@@ -10370,7 +10390,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     ? { ...liveTurn?.activity, live: true, steps: withStartupWait(liveTurn?.activity?.steps ?? [], maintenanceWait) }
     : liveTurn?.activity;
   const livePreview = renderActivityBubble(activeTurnActivity, openTimelineModal);
-  const liveTail = livePending?.parts.at(-1);
+  const liveTail = livePending?.parts.filter((part) => part.type !== "prompt").at(-1);
   const liveLoading = !livePending?.finalReplyStreaming && liveTail?.type === "text" && !liveTail.text?.trim()
     && !livePending?.parts.some(part => part.type === "prompt" && part.promptEntry && chatPromptAttentionOf([part.promptEntry]));
   const liveBubble = useMemo(() => (livePreview || liveLoading ? {
@@ -10835,7 +10855,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         const reportTaskId = seg.cls === "chat" ? seg.msgs[0].backgroundReport?.taskId : undefined;
         const proactiveNoticeId = seg.cls === "chat" ? seg.msgs[0].proactiveNoticeId : undefined;
         const awaitingPrompt = chatPromptAttentionOf(prompts);
-        const pendingTail = liveMessage?.parts.at(-1);
+        const pendingTail = liveMessage?.parts.filter((part) => part.type !== "prompt").at(-1);
         const loadingReply = !livePreview && !awaitingPrompt && pendingTail?.type === "text" && !pendingTail.text?.trim();
         const standaloneBubbles = isLiveSegment && livePreview ? [] : seg.msgs.flatMap((message, index) => {
           const preview = renderActivityBubble(standaloneActivityFor(message), openTimelineModal);
@@ -10889,7 +10909,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
                   {quoted && <QuotedMessageRefs message={m} quotes={quoted.quotes} jumpToQuoted={jumpToQuoted} />}
                   {(body.trim() || sentNotes?.length) && <ChatMarkdown text={body} sentNotes={sentNotes} replyNotes={replyByPart.get(p)}
                     inspirationSources={p.inspirationCitations}
-                    excerptSource={messageExcerptSource(activeKey, m, p, pi)} streamingCursor={m.pending && !awaitingPrompt && pi === m.parts.length - 1}
+                    excerptSource={messageExcerptSource(activeKey, m, p, pi)} streamingCursor={m.pending && !awaitingPrompt && isPendingTailPart(m.parts, pi)}
                     htmlArtifactPolicy={g.role === "assistant" ? activeLegacyHtmlPolicy : "source"} className="chat-md" />}
                 </Fragment>];
               }),
