@@ -9,10 +9,8 @@ const { atomicWritePrivateFile } = require("./agent-service/private-file");
 const { ensurePrivateDirectoryTree } = require("./agent-service/security");
 const { ensureCredential } = require("./agent-service/external-host-pairing");
 const { assertAdapterProtocol } = require("./external-plugin-adapter-protocol");
-const { planOpenClawToolGrants } = require("./external-plugin-openclaw-tool-policy");
+const { loadOpenClawPluginTools, planOpenClawToolGrants } = require("./external-plugin-openclaw-tool-policy");
 const { discoverHermesProfiles } = require("./federation-mcp-registrar");
-const { MCP_PRODUCT_TOOL_DEFINITIONS } = require("./agent-service/mcp-product-tool-controller");
-const MCP_TOOL_NAMES = MCP_PRODUCT_TOOL_DEFINITIONS.filter(tool=>tool.name.startsWith("mcp_server_")).map(tool=>tool.name);
 
 const FILES = Object.freeze({
   openclaw: ["index.mjs", "transport.mjs", "package.json", "openclaw.plugin.json", "mcp-tools.json"],
@@ -22,11 +20,6 @@ const HERMES_PLUGIN = "shoggoth_shared_capabilities";
 const OPENCLAW_PLUGIN = "shoggoth-shared-capabilities";
 const HERMES_PROFILE = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const COMMAND_TIMEOUT_MS = 15_000;
-const OPENCLAW_TOOLS = Object.freeze([
-  "group_member_role_read", "group_messages_read", "group_task", "group_collaborate",
-  "shoggoth_capability_search", "shoggoth_skill_read",
-  "shoggoth_skill_file_read", ...MCP_TOOL_NAMES,
-]);
 
 function readPackagedFiles(root, backend) {
   const directory = path.join(root, backend);
@@ -254,10 +247,11 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         const agents = await execute(settings.openclawBin, ["config", "get", "agents", "--json"])
           .then(result => parseAgentSnapshot(result.stdout),
             error => parseAgentSnapshot(String(error.stdout || error.stderr || "")));
+        const openClawTools = loadOpenClawPluginTools(settings.resourcesRoot);
         const operations = planOpenClawToolGrants({ globalAlsoAllow: allowed,
           ...(Object.hasOwn(agents, "entries") ? { agentEntries: agents.entries }
             : Object.hasOwn(agents, "list") ? { agentList: agents.list } : {}),
-          toolNames: OPENCLAW_TOOLS });
+          toolNames: openClawTools });
         for (const operation of operations) {
           try {
             await execute(settings.openclawBin, ["config", "set", operation.path,
@@ -310,7 +304,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
             outcome.hermes.push(profile);
             if (settings.reconcileHermesAdapter) {
               const runtime = await settings.reconcileHermesAdapter({ profile,
-                expectedTools: OPENCLAW_TOOLS, forceRefresh: link.changed, adapterRevision: path.basename(target) });
+                expectedTools: loadOpenClawPluginTools(settings.resourcesRoot), forceRefresh: link.changed, adapterRevision: path.basename(target) });
               (outcome.hermesRuntime ||= {})[profile] = runtime;
               if (!["ready", "deferred"].includes(runtime?.state)) {
                 outcome.errors[`hermes-runtime:${profile}`] = "Hermes shared adapter runtime unavailable";

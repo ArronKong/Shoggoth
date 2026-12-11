@@ -36,6 +36,7 @@ const { showNativeNotification } = require("./agent-service/native-notification-
 const { ExternalInspirationRunner } = require("./external-inspiration-runner");
 const { createFederationMcpRegistrar } = require("./federation-mcp-registrar");
 const { createExternalPluginAdapterRegistrar } = require("./external-plugin-adapter-registrar");
+const { loadOpenClawPluginTools } = require("./external-plugin-openclaw-tool-policy");
 const { createManagedOpenClawProductHost } = require("./managed-openclaw-product-host");
 const { createManagedOpenClawProviderCredentialBroker } = require("./managed-openclaw-provider-credential-broker");
 const { createManagedOpenClawProductAuth } = require("./managed-openclaw-product-auth");
@@ -1174,15 +1175,15 @@ if (!gotLock) {
       createClient: () => {
         const input = resolveManagedOpenClawProductInputs({ openclawBin: resolveOpenclawBin() });
         require("./agent-service/external-host-pairing").ensureCredential(shoggothServicePaths, "openclaw");
+        const adapterResourcesRoot = app.isPackaged ? path.join(process.resourcesPath, "external-plugin-adapters")
+          : path.join(__dirname, "..", "resources", "external-plugin-adapters");
         return require("./managed-openclaw-host-client").createManagedOpenClawHostClient({
           ...input, stateDir: shoggothServicePaths.stateDir,
           serviceUserDataRoot: shoggothServicePaths.userDataRoot,
           resourcesRoot: app.isPackaged ? path.join(process.resourcesPath, "external-plugin-host-patches")
             : path.join(__dirname, "..", "resources", "external-plugin-host-patches"),
-          adapterResourcesRoot: app.isPackaged ? path.join(process.resourcesPath, "external-plugin-adapters")
-            : path.join(__dirname, "..", "resources", "external-plugin-adapters"),
-          gatewayConfiguration: { tools: { alsoAllow: [...require("../resources/external-plugin-adapters/openclaw/mcp-tools.json").tools.map(tool=>tool.name),
-            "shoggoth_capability_search", "shoggoth_skill_read", "shoggoth_skill_file_read"] } },
+          adapterResourcesRoot,
+          gatewayConfiguration: { tools: { alsoAllow: [...loadOpenClawPluginTools(adapterResourcesRoot)] } },
         });
       },
       onUnavailable: async () => {

@@ -61,12 +61,42 @@ function syncAdapterContracts(root, { write = false } = {}) {
   return problems;
 }
 
+function checkOpenClawToolParity(root) {
+  const problems = [];
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, "openclaw", "openclaw.plugin.json"), "utf8"));
+    const manifestTools = manifest?.contracts?.tools;
+    if (!Array.isArray(manifestTools) || manifestTools.length === 0
+      || manifestTools.some(name => typeof name !== "string")
+      || new Set(manifestTools).size !== manifestTools.length) {
+      return ["openclaw/openclaw.plugin.json: contracts.tools invalid"];
+    }
+    const mcpContract = JSON.parse(fs.readFileSync(path.join(root, "openclaw", "mcp-tools.json"), "utf8"));
+    const indexSource = fs.readFileSync(path.join(root, "openclaw", "index.mjs"), "utf8");
+    const groupMatch = /^const GROUP_SCHEMAS = (\{.*\});$/mu.exec(indexSource);
+    if (!groupMatch) return ["openclaw/index.mjs: missing GROUP_SCHEMAS declaration"];
+    const groupNames = Object.keys(JSON.parse(groupMatch[1]));
+    const mcpNames = [...(mcpContract.tools || []), ...(mcpContract.deviceTools || []),
+      ...(mcpContract.sharedSkillTools || [])].map(tool => tool.name);
+    const registered = new Set([...groupNames, ...mcpNames]);
+    const manifestSet = new Set(manifestTools);
+    const missingFromManifest = [...registered].filter(name => !manifestSet.has(name));
+    const missingFromIndex = manifestTools.filter(name => !registered.has(name));
+    if (missingFromManifest.length || missingFromIndex.length) {
+      problems.push(`openclaw/index.mjs: registered tools diverge from openclaw.plugin.json (missingInManifest=${missingFromManifest.join(",") || "none"}, missingInIndex=${missingFromIndex.join(",") || "none"})`);
+    }
+  } catch (error) {
+    problems.push(`openclaw/index.mjs: ${error.message}`);
+  }
+  return problems;
+}
+
 function checkAdapterProtocols(root) {
   const problems = [];
   for (const [backend, file] of Object.entries(transports)) {
     try { assertAdapterProtocol(backend, fs.readFileSync(path.join(root, backend, file), "utf8")); }
     catch (error) { problems.push(error.message); }
   }
-  return [...problems, ...syncAdapterContracts(root)];
+  return [...problems, ...syncAdapterContracts(root), ...checkOpenClawToolParity(root)];
 }
 module.exports = { assertAdapterProtocol, checkAdapterProtocols, syncAdapterContracts };

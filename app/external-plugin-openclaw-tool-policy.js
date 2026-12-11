@@ -1,8 +1,12 @@
 "use strict";
 
+const fs = require("node:fs");
+const path = require("node:path");
+
 const MAX_LIST = 1024;
 const AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,127}$/u;
+const DEFAULT_ADAPTER_RESOURCES_ROOT = path.join(__dirname, "..", "resources", "external-plugin-adapters");
 
 function invalid(message) {
   throw new Error(`OpenClaw tool grant snapshot invalid: ${message}`);
@@ -114,4 +118,44 @@ function planOpenClawToolGrants(options) {
   return operations;
 }
 
-module.exports = { planOpenClawToolGrants };
+function loadOpenClawPluginTools(resourcesRoot = DEFAULT_ADAPTER_RESOURCES_ROOT) {
+  if (typeof resourcesRoot !== "string" || !resourcesRoot.trim()) invalid("adapter resources root");
+  const manifestPath = path.join(resourcesRoot, "openclaw", "openclaw.plugin.json");
+  let manifest;
+  try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); }
+  catch { invalid("openclaw.plugin.json unreadable"); }
+  record(manifest, "openclaw.plugin.json");
+  const contracts = record(manifest.contracts, "openclaw.plugin.json contracts");
+  const tools = list(contracts.tools, "openclaw.plugin.json tools");
+  if (tools.length === 0 || tools.some(name => !TOOL_NAME.test(name))
+    || new Set(tools).size !== tools.length) invalid("openclaw.plugin.json tools");
+  return Object.freeze([...tools]);
+}
+
+function reconcileManagedOpenClawToolGrants(config, supplied) {
+  const toolNames = supplied?.tools?.alsoAllow;
+  if (!Array.isArray(toolNames) || toolNames.length === 0) return config;
+  const hasGlobal = config.tools && typeof config.tools === "object" && !Array.isArray(config.tools)
+    && Object.hasOwn(config.tools, "alsoAllow");
+  const agents = config.agents && typeof config.agents === "object" && !Array.isArray(config.agents)
+    ? config.agents : {};
+  const operations = planOpenClawToolGrants({
+    ...(hasGlobal ? { globalAlsoAllow: config.tools.alsoAllow } : {}),
+    ...(Object.hasOwn(agents, "entries") ? { agentEntries: agents.entries }
+      : Object.hasOwn(agents, "list") ? { agentList: agents.list } : {}),
+    toolNames,
+  });
+  for (const operation of operations) {
+    if (operation.path === "tools.alsoAllow") {
+      config.tools = { ...(config.tools && typeof config.tools === "object" && !Array.isArray(config.tools) ? config.tools : {}),
+        alsoAllow: operation.value };
+    } else if (operation.path === "agents.entries") {
+      config.agents = { ...config.agents, entries: operation.value };
+    } else if (operation.path === "agents.list") {
+      config.agents = { ...config.agents, list: operation.value };
+    }
+  }
+  return config;
+}
+
+module.exports = { loadOpenClawPluginTools, planOpenClawToolGrants, reconcileManagedOpenClawToolGrants };
