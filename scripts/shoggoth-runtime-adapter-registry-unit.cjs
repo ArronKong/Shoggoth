@@ -83,13 +83,13 @@ test("重复注册、非法注册与未知 Runtime 都严格拒绝", async () =>
   );
 });
 
-test("发布策略放行后，已注册的 Claude 可以启动", async () => {
+test("发布策略暂停 Claude Code 时，已注册的 Adapter 也不能启动", async () => {
   const registry = new RuntimeAdapterRegistry({ validateHandles: false });
   let called = false;
   registry.register("claude-code", adapter({ acquire() { called = true; return {}; } }));
-  await registry.acquire({ runtime: "claude-code", runtimeProfileId: "saved-profile",
-    runtimeAccountId: "saved-account" });
-  assert.equal(called, true);
+  await assert.rejects(registry.acquire({ runtime: "claude-code", runtimeProfileId: "saved-profile",
+    runtimeAccountId: "saved-account" }), { code: "RUNTIME_UNSUPPORTED" });
+  assert.equal(called, false);
 });
 
 test("主动检查专用能力不会自动启用摘要或记忆任务", async () => {
@@ -111,7 +111,7 @@ test("主动检查专用能力不会自动启用摘要或记忆任务", async ()
   }
   assert.equal(registry.canGenerateModelOnly("pi"), true);
   assert.equal(registry.canGenerateModelOnly("pi", { purpose: "proactive" }), true);
-  assert.equal(registry.canGenerateModelOnly("claude-code", { purpose: "proactive" }), true);
+  assert.equal(registry.canGenerateModelOnly("claude-code", { purpose: "proactive" }), false);
 });
 
 test("stop 保留目标 Adapter 的清理失败", async () => {
