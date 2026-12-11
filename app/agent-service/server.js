@@ -2847,6 +2847,7 @@ function createAgentService(options) {
   }
   const conversationRecallService = options.conversationRecallService || new ConversationRecallService({
     paths, transcriptStore, chatSessionStore, workDispatcher, memoryStore,
+    verifyWatchPublication: (...args) => conditionWatchService.verifyHistoricalPublication(...args),
     isPrivateSession: key => backgroundTaskStore.isSideChatSession(key),
     isProactiveRunCurrent: run => {
       try {

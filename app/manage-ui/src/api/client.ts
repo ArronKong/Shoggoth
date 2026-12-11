@@ -1908,8 +1908,7 @@ export async function listAgents(
   const { agents } = await jsonFetch<{ agents: UnifiedAgent[] }>(
     `/__api/agents?backend=${encodeURIComponent(backend)}&lifecycle=${encodeURIComponent(lifecycle)}`,
   );
-  return backend === "shoggoth" ? (agents || []).filter((agent) => !agent.runtime || isVisibleRuntime(agent.runtime))
-    : agents || [];
+  return agents || [];
 }
 
 function agentUrl(backend: string, id: string, suffix = ""): string {

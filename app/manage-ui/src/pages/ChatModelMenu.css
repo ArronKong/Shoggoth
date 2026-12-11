@@ -99,6 +99,7 @@
   bottom: auto;
   right: auto;
   max-width: calc(100vw - 64px);
+  container-type: inline-size;
 }
 .session-menu__search-row {
   display: grid;
@@ -184,7 +185,12 @@
   padding-right: 0;
   scrollbar-gutter: stable;
 }
-.model-menu--catalog.session-menu .model-menu__list { scrollbar-gutter: auto; }
+.model-menu--catalog.session-menu .model-menu__list {
+  /* Place the native scrollbar in the panel padding, 4px beyond the rows. */
+  margin-inline-end: calc(-1 * (var(--ui-scrollbar-track-size, 12px) + 4px));
+  scrollbar-gutter: auto;
+}
+.session-menu .model-menu__list > * { max-inline-size: 100cqi; }
 
 .model-menu--catalog .model-menu__provisional {
   padding: 7px 14px;
