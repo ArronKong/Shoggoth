@@ -1119,6 +1119,12 @@ class HermesBackend extends AgentBackend {
   get id() { return "hermes"; }
   get name() { return "Hermes"; }
 
+  supportsExternalInspirationSession() { return true; }
+
+  async getExternalInspirationHistory(sessionKey) {
+    return this.getHistory(sessionKey);
+  }
+
   getBackendDescriptor() {
     return {
       id: this.id,
@@ -1130,6 +1136,7 @@ class HermesBackend extends AgentBackend {
       },
       surfaces: {
         chat: true,
+        quietModelPatch: true,
         agents: true,
         models: true,
         skills: true,
@@ -5719,8 +5726,13 @@ class HermesBackend extends AgentBackend {
         // (no backend special-casing). drag = move (status change), archive = soft-delete.
         capabilities: {
           kind: "hermes", drag: true, archive: true, hardDelete: true,
+          comments: true, runHistory: true,
           boards: true, orchestration: true, tenants: true, lanes: true,
           diagnostics: true, dispatch: true, links: true, progress: true, archived: true,
+          bulkSelect: true, staleIndicator: true, columnMeta: true, runMetadata: true,
+          boardManagement: true, boardConfig: true, liveEvents: true, statusActions: true,
+          workerLog: true, taskResults: true, assigneeFilter: true, createFields: true,
+          emptyBoardHint: true, commentHint: true,
           // 官方 kanban 独有的几件事，各只被 UI 消费一次，不做无谓的通用化：
           attachments: true,        // 抽屉附件区（上传/下载/删）
           modelOverride: true,      // 每任务模型覆盖（/model-options 目录）
@@ -8478,7 +8490,7 @@ class HermesBackend extends AgentBackend {
       const text = message.role === "user" ? message.content[0]?.text || "" : "";
       // These are Hermes's persisted continuation envelopes, not human turns.
       const continuation = HERMES_CONTINUATION.test(text);
-      return { ...message, historySource: "hermes",
+      return { ...message, historySource: "hermes", explicitTurnBoundaries: true,
         ...(continuation ? { automation: "continuation" }
           : text.startsWith(HERMES_CRON_PROMPT_START) ? { automation: "cron" } : {}) };
     });
@@ -9498,7 +9510,7 @@ class HermesBackend extends AgentBackend {
       || row.role === "assistant" && row.timestamp > failure.at)) return messages;
     const text = HERMES_CHAT_FAILURE_COPY[failure.code] || HERMES_CHAT_FAILURE_COPY.error;
     return [...messages, { id: `hermes-error-${key}-${failure.at}`, role: "assistant", timestamp: failure.at,
-      content: [{ type: "text", text }], stopReason: "error", errorMessage: text, historySource: "hermes" }];
+      content: [{ type: "text", text }], stopReason: "error", errorMessage: text, historySource: "hermes", explicitTurnBoundaries: true }];
   }
 
   _gwComplete(sessionKey, runtimeId, turn, payload) {

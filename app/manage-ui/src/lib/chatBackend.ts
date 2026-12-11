@@ -10,6 +10,12 @@ export interface BackendOwnedSession {
 type ChatCapabilitySummary = {
   attachments?: Record<string, unknown>;
   slash?: boolean;
+  clientBuiltinSlash?: boolean;
+};
+
+type ChatSurfaceFallback = {
+  defaultAttachments?: boolean;
+  clientBuiltinSlash?: boolean;
 };
 
 /**
@@ -45,23 +51,25 @@ export function backendOfAgentRows(
 
 /**
  * Native media uploads require a ready Service capability. Keep their composer
- * closed during discovery; OpenClaw retains its historical image baseline.
+ * closed during discovery unless the backend descriptor declares defaultAttachments.
  */
 export function supportsBackendAttachments(
-  backend: ChatBackendId,
+  _backend: ChatBackendId,
   capabilities: ChatCapabilitySummary | undefined,
+  surfaces?: ChatSurfaceFallback,
 ): boolean {
-  if (!capabilities) return backend === "openclaw";
+  if (!capabilities) return surfaces?.defaultAttachments === true;
   return !!capabilities.attachments
     && Object.values(capabilities.attachments).some((value) => value !== undefined);
 }
 
-/** OpenClaw 保留客户端内置命令；其它后端只有明确声明服务端 slash 能力才开放。 */
+/** 只有声明客户端内置命令或服务端 slash 能力的后端才开放斜杠命令。 */
 export function supportsBackendSlash(
-  backend: ChatBackendId,
+  _backend: ChatBackendId,
   capabilities: ChatCapabilitySummary | undefined,
+  surfaces?: ChatSurfaceFallback,
 ): boolean {
-  if (backend === "openclaw") return true;
+  if (capabilities?.clientBuiltinSlash === true || surfaces?.clientBuiltinSlash === true) return true;
   return capabilities?.slash === true;
 }
 

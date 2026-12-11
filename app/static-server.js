@@ -1113,6 +1113,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     hostOps,
     attachmentRevealer,
     productHost,
+    managedHosts,
     managedOpenClawHost,
     managedHermesHost,
     onConfigChanged,
@@ -2770,13 +2771,26 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     }
     if (segs[0] === "plugins" && segs.length >= 3 && segs[1] === "host-runtime") {
       const invalid = () => sendJson(res, 400, { error: "invalid managed Host request", code: "MANAGED_HOST_OPERATION_INVALID" });
-      if (!["openclaw", "hermes"].includes(segs[2]) || requestUrl.search !== "") return invalid();
-      const managedHost = segs[2] === "openclaw" ? managedOpenClawHost : managedHermesHost;
+      const managedHostRegistry = new Map([
+        ["openclaw", {
+          host: managedOpenClawHost,
+          projectStatus: () => require("./managed-openclaw-product-host").projectManagedOpenClawHostStatus,
+        }],
+        ["hermes", {
+          host: managedHermesHost,
+          projectStatus: () => require("./managed-hermes-product-host").projectManagedHermesHostStatus,
+        }],
+        ...(managedHosts instanceof Map ? managedHosts.entries()
+          : managedHosts && typeof managedHosts === "object" ? Object.entries(managedHosts) : []),
+      ]);
+      const hostEntry = managedHostRegistry.get(segs[2]);
+      if (!hostEntry || requestUrl.search !== "") return invalid();
+      const managedHost = hostEntry.host;
       if (!managedHost) return sendJson(res, 501, { error: "managed Host unavailable", code: "MANAGED_HOST_UNAVAILABLE" });
       try {
-        const projectStatus = segs[2] === "openclaw"
-          ? require("./managed-openclaw-product-host").projectManagedOpenClawHostStatus
-          : require("./managed-hermes-product-host").projectManagedHermesHostStatus;
+        const projectStatus = typeof hostEntry.projectStatus === "function"
+          ? hostEntry.projectStatus()
+          : (value) => value;
         if (method === "GET" && (segs.length === 3 || (segs.length === 5 && segs[3] === "operations"))) {
           if ((Number(req.headers["content-length"] || 0) > 0) || req.headers["transfer-encoding"]) return invalid();
           if (segs.length === 5) {
@@ -3506,8 +3520,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           const spec = await readJsonBody(req);
           if (!spec) return sendJson(res, 400, { error: "invalid JSON body" });
           const result = await backend.createAgent(spec);
-          const createdId = result?.id || result?.agentId
-            || (backendId === "hermes" ? backend.agents?.find((agent) => agent.name === result?.name)?.id : null);
+          const createdId = result?.id || result?.agentId || null;
           if (typeof createdId === "string") avatarPool?.select(createdId);
           return sendJson(res, 200, { result });
         }
@@ -4470,6 +4483,7 @@ function startStaticServer(
     configStore,
     hostOps,
     productHost,
+    managedHosts,
     managedOpenClawHost,
     managedHermesHost,
     onConfigChanged,
@@ -4545,6 +4559,7 @@ function startStaticServer(
     googleWorkspaceSetup,
     getPageApi,
     productHost,
+    managedHosts,
     managedOpenClawHost,
     managedHermesHost,
     onConfigChanged,

@@ -429,8 +429,20 @@ export interface ChatCapabilities {
   gatewayPolicy?: boolean;
   // 未被本地处理的 / 命令交给 execSlash 服务端执行（而不是当聊天消息发出）。
   slash?: boolean;
+  // 客户端内置斜杠命令兜底（未声明服务端 slash 目录时仍开放内置 / 命令）。
+  clientBuiltinSlash?: boolean;
   // Runtime 能把新文本追加到当前正在执行的 turn，而不是等结束后新开一轮。
   steer?: boolean;
+  // 发送前必须显式选定模型（例如 Codex 隔离目录未选模型时阻断发送）。
+  requireExplicitModelBeforeSend?: boolean;
+  // 发送回执轮询模式：authoritative = 本地权威状态轮询；gateway = 网关观测。
+  operationPollMode?: "authoritative" | "gateway";
+  // 支持本地文件引用、剪贴板本地文件读取与归一化 MIME 探测。
+  localFileReference?: boolean;
+  // 支持页面构件引用（pageQuote）。
+  pageQuote?: boolean;
+  // 支持上下文超限压缩续写（compact & continue）。
+  contextCompactionResume?: boolean;
   // 共享 backend 下按 Agent 固定的 provider/runtime 目录边界。声明后模型菜单只展示
   // 该 provider 的条目，避免相同 model id 或其它 CLI 的模型跨 Agent 误选。
   modelProvider?: string;
@@ -1470,6 +1482,21 @@ export interface TaskBoardCapabilities {
   homeChannels?: boolean;      // 每任务的 home 频道通知开关
   completionSummary?: boolean; // 移到 done 必须填完成摘要
   bulkDelete?: boolean;        // 批量永久删除 / 垃圾桶拖放
+  bulkSelect?: boolean;        // 卡片多选与批量操作条
+  staleIndicator?: boolean;    // 卡片陈旧态高亮与顶部关注横幅
+  columnMeta?: boolean;        // 列圆点/语义名/副标题与列头快捷新建
+  runHistory?: boolean;        // 任务运行历史列表
+  runMetadata?: boolean;       // 运行记录元数据折叠区
+  boardManagement?: boolean;   // 新建/归档多看板管理按钮
+  boardConfig?: boolean;       // 看板前端默认偏好（GET /config）
+  liveEvents?: boolean;        // /__kanbanws 实时事件流订阅
+  statusActions?: boolean;     // 详情抽屉快捷状态流转按钮
+  workerLog?: boolean;         // 详情抽屉 worker 日志面板
+  taskResults?: boolean;       // 详情抽屉结果与子任务结果区
+  assigneeFilter?: boolean;    // 工具条按受理人筛选
+  createFields?: boolean;      // 扩展建卡/编辑字段（assignee/priority/tenant/skills/goal）
+  emptyBoardHint?: boolean;    // 空看板插件提示
+  commentHint?: boolean;       // 评论区补充提示
   workspaceKinds?: string[];   // 建卡可选的工作区类型
 }
 
@@ -2896,6 +2923,16 @@ export interface BackendDescriptor {
     chat: boolean;
     durableChatStop?: boolean;
     structuredChatContinuation?: boolean;
+    agentModelCatalog?: boolean;
+    optimisticHistory?: boolean;
+    sessionArchive?: boolean;
+    legacyThinkingDefaults?: boolean;
+    chatOperationKind?: boolean;
+    defaultAttachments?: boolean;
+    clientBuiltinSlash?: boolean;
+    quietModelPatch?: boolean;
+    authoritativeOperationRecovery?: boolean;
+    localFileReference?: boolean;
     agents: boolean;
     models: boolean;
     skills: boolean;

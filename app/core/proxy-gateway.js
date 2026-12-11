@@ -1618,9 +1618,8 @@ function startProxyGateway({
       const sessionKey = frame.params?.sessionKey;
       const agentId = agentIdFromSessionKey(sessionKey);
       if (!agentId) return false;
-      const owner = registry.route(agentId);
-      const backendId = owner?.id === "hermes" ? "hermes"
-        : owner === null && !claims(agentId) ? "openclaw" : null;
+      const targetBackend = registry.resolveExternalInspirationBackend?.(agentId) ?? null;
+      const backendId = targetBackend?.id || null;
       if (!backendId) return false;
       if (!authed) { denyUnauthed(frame.id); return true; }
       try {
@@ -1637,12 +1636,7 @@ function startProxyGateway({
           const watchGeneration = ++historyWatchSequence;
           historyWatchGenerations.set(sessionKey, watchGeneration);
           try {
-            const actualBackend = registry.getBackend(backendId);
-            const payload = backendId === "hermes" && typeof actualBackend?.getHistory === "function"
-              ? await actualBackend.getHistory(sessionKey)
-              : backendId === "openclaw" && typeof actualBackend?.request === "function"
-                ? await actualBackend.request("chat.history", frame.params, 15_000)
-                : await Promise.reject(new Error("External Session history unavailable"));
+            const payload = await registry.getExternalInspirationHistory(backendId, sessionKey, frame.params);
             const displayed = typeof backend.projectHistory === "function" ? await backend.projectHistory(payload) : payload;
             sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: displayed }));
             const livePrompt = livePromptsBySession.get(sessionKey);
@@ -1840,30 +1834,6 @@ function startProxyGateway({
         } else if (frame.method === "chat.operation.get") {
           const sessionKey = frame.params?.sessionKey;
           const agentId = agentIdFromSessionKey(sessionKey);
-          const operationBackend = chatOperationOwner(agentId);
-          if (frame.params?.operationKind === "chat" && (operationBackend?.id === "openclaw"
-            || (!operationBackend && agentId && !claims(agentId)))) {
-            if (!authed) { denyUnauthed(frame.id); return; }
-            const socket = upstream;
-            try {
-              const payload = await require("./openclaw-chat-operation").getOpenClawChatOperation(
-                sessionKey, frame.params?.idempotencyKey,
-                { requestHost: (method, params) => requestHostControl(method, params, socket) });
-              if (upstream !== socket || !currentUpstream()) throw new Error("original observation connection changed");
-              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload }));
-            } catch {
-              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-                code: "UPSTREAM_NEEDS_VERIFICATION", message: "暂时无法核验原消息，请稍后查询，不能自动重发",
-              } }));
-            }
-            return;
-          }
-          if (operationBackend?.id === "openclaw") {
-            if (!authed) { denyUnauthed(frame.id); return; }
-            sendToClient(JSON.stringify({type:"res",id:frame.id,ok:false,error:{code:"OPEN_CONNECTOR_RETIRED",
-              message:"旧账号选择回执已退役；原结果仍待核实，不能自动重发"}}));
-            return;
-          }
           if (owns(agentId)) {
             const backend = registry?.route(agentId);
             Promise.resolve()
@@ -1871,13 +1841,66 @@ function startProxyGateway({
                 if (typeof backend?.getChatOperation !== "function") {
                   throw Object.assign(new Error("Chat operation lookup unavailable"), { code: "BACKEND_NOT_READY" });
                 }
-                return backend.getChatOperation(sessionKey, frame.params?.idempotencyKey);
+                return backend.getChatOperation(sessionKey, frame.params?.idempotencyKey, {
+                  operationKind: frame.params?.operationKind,
+                });
               })
               .then((payload) => sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload })))
               .catch((error) => sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
                 error: { code: typeof error?.code === "string" && SAFE_BACKEND_ERROR_CODE.test(error.code)
                   ? error.code : "BACKEND_ERROR", message: "无法核验原发送，请稍后重试" } })));
             return;
+          }
+          const operationBackend = chatOperationOwner(agentId);
+          const isPassthroughTarget = !owns(agentId) && Boolean(operationBackend || (agentId && !claims(agentId)));
+          if (isPassthroughTarget) {
+            if (!authed) { denyUnauthed(frame.id); return; }
+            const socket = upstream;
+            const requestHost = (method, params) => requestHostControl(method, params, socket);
+            const assertConnection = () => {
+              if (upstream !== socket || !currentUpstream()) throw new Error("original observation connection changed");
+            };
+            const { AgentBackend } = require("./agent-backend");
+            const hasCustomOperationLookup = typeof operationBackend?.getChatOperation === "function"
+              && operationBackend.getChatOperation !== AgentBackend.prototype.getChatOperation;
+            if (hasCustomOperationLookup) {
+              Promise.resolve()
+                .then(() => operationBackend.getChatOperation(sessionKey, frame.params?.idempotencyKey, {
+                  operationKind: frame.params?.operationKind,
+                  requestHost,
+                  assertConnection,
+                }))
+                .then((payload) => sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload })))
+                .catch((error) => {
+                  const code = typeof error?.code === "string" && SAFE_BACKEND_ERROR_CODE.test(error.code)
+                    ? error.code : "UPSTREAM_NEEDS_VERIFICATION";
+                  const message = code === "OPEN_CONNECTOR_RETIRED"
+                    ? "旧账号选择回执已退役；原结果仍待核实，不能自动重发"
+                    : "暂时无法核验原消息，请稍后查询，不能自动重发";
+                  sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: { code, message } }));
+                });
+              return;
+            }
+            if (frame.params?.operationKind === "chat") {
+              try {
+                const payload = await require("./openclaw-chat-operation").getOpenClawChatOperation(
+                  sessionKey, frame.params?.idempotencyKey, { requestHost });
+                assertConnection();
+                sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload }));
+              } catch {
+                sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
+                  code: "UPSTREAM_NEEDS_VERIFICATION", message: "暂时无法核验原消息，请稍后查询，不能自动重发",
+                } }));
+              }
+              return;
+            }
+            if (operationBackend) {
+              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
+                code: "OPEN_CONNECTOR_RETIRED",
+                message: "旧账号选择回执已退役；原结果仍待核实，不能自动重发",
+              } }));
+              return;
+            }
           }
         } else if (frame.method === "chat.history") {
           const sessionKey = frame.params?.sessionKey;

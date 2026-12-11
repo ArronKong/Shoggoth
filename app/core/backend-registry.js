@@ -221,6 +221,37 @@ class BackendRegistry extends EventEmitter {
   hasExternalInspirationSessionBridge() {
     return typeof this._inspirationOwner?.getExternalInspirationSessionRoute === "function";
   }
+  resolveExternalInspirationBackend(agentId) {
+    const owner = this.route(agentId);
+    if (owner) return owner.supportsExternalInspirationSession?.() ? owner : null;
+    if (!this.claimsAgentId(agentId)) {
+      return this._activeBackends().find((b) => b.supportsExternalInspirationSession?.()
+        && (typeof b.getBackendDescriptor !== "function" || b.getBackendDescriptor().connectionMode === "gateway"))
+        || this.getBackend("openclaw")
+        || null;
+    }
+    return null;
+  }
+  async getExternalInspirationHistory(backendId, sessionKey, params) {
+    const backend = this.getBackend(backendId);
+    if (typeof backend?.getExternalInspirationHistory === "function") {
+      return backend.getExternalInspirationHistory(sessionKey, params);
+    }
+    if (typeof backend?.getHistory === "function") {
+      return backend.getHistory(sessionKey);
+    }
+    throw new Error("External Session history unavailable");
+  }
+  resolveChatOperationBackend(agentId) {
+    const routed = this.route(agentId);
+    if (routed) return routed;
+    if (agentId && !this.claimsAgentId(agentId)) {
+      return this._activeBackends().find((b) => {
+        try { return b.getBackendDescriptor?.().connectionMode === "gateway"; } catch { return false; }
+      }) || this.getBackend("openclaw") || null;
+    }
+    return null;
+  }
 
   async getInspirationAgentDock() {
     const owner = this._requireInspirationOwner();
