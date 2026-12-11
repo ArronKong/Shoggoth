@@ -162,7 +162,11 @@
     "CONTEXT_HANDOFF_INTERRUPTED": "模型切换在完成前中断。原会话记录已保留。",
     "PRODUCT_COMPACTION_TIMEOUT": "等待摘要模型响应超时。原会话记录已保留。",
     "PRODUCT_COMPACTION_OUTPUT_INVALID": "模型返回的摘要无效。原会话记录已保留。",
-    "PRODUCT_COMPACTION_OUTCOME_UNKNOWN": "运行时未能确认上次摘要请求的结果。原会话记录已保留。"
+    "PRODUCT_COMPACTION_OUTCOME_UNKNOWN": "运行时未能确认上次摘要请求的结果。原会话记录已保留。",
+    "PRODUCT_COMPACTION_MODEL_FAILED": "摘要模型执行失败，未能生成上下文摘要。原会话记录已保留。",
+    "PRODUCT_COMPACTION_UNSUPPORTED": "当前运行环境不支持无工具上下文摘要。原会话记录已保留。",
+    "PRODUCT_COMPACTION_SOURCE_STALE": "生成摘要期间会话内容或记忆已变化，本次摘要已取消。原会话记录已保留，请重试。",
+    "PRODUCT_COMPACTION_BUDGET_TOO_SMALL": "当前摘要模型的上下文窗口过小，无法容纳待压缩的历史内容。原会话记录已保留，请切换到上下文窗口更大的模型后重试。"
   },
   "chatUi": {
     "CODEX_DESKTOP_BUSY": "Codex 客户端正在运行，完成后可继续操作这张卡片",

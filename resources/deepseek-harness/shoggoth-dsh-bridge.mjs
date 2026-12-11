@@ -437,7 +437,7 @@ export class BridgeRuntime {
           throw bridgeError("SECRET_MODEL_PROJECTION_UNAVAILABLE", "SECRET_MODEL_PROJECTION_UNAVAILABLE");
         }
         if (chunk.type === "text-delta") text += chunk.text;
-        if (Buffer.byteLength(text) > 32 * 1024) throw bridgeError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+        if (Buffer.byteLength(text) > 32 * 1024) throw bridgeError("MODEL_ONLY_OUTPUT_TOO_LARGE", "Model output too large");
         if (chunk.type === "text-delta" && params.streamText === true) {
           await this.write({ type: "event", event: { known: true, method: "deepseek-harness/model_text",
             type: "model_text", operationId: params.operationId, delta: chunk.text } });

@@ -144,7 +144,7 @@ test("model-only handoff cannot send a summary after the retained foreign proof 
       });
       return facade;
     };
-    await assert.rejects(f.switch(old.sessionKey, "pi"), { code: "CHECKPOINT_STALE" });
+    await assert.rejects(f.switch(old.sessionKey, "pi"), { code: "PRODUCT_COMPACTION_SOURCE_STALE" });
     assert.equal(guards, 1);
     assert.equal(sent, 0);
     assert.equal(synchronous, 0);

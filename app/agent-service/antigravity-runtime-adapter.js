@@ -57,7 +57,7 @@ class AntigravityRuntimeAdapter extends PooledRuntimeAdapter {
       adapterName: "Antigravity",
       invalidPoolMessage: "Antigravity adapter requires an AntigravityRuntimePool",
     });
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review"]);
+    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review", "conversation_compaction"]);
   }
 
   createHandle(binding, host) {

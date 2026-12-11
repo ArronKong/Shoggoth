@@ -58,7 +58,7 @@ class GrokBuildRuntimeAdapter extends PooledRuntimeAdapter {
       adapterName: "Grok Build",
       invalidPoolMessage: "Grok Build adapter requires a GrokBuildRuntimePool",
     });
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review"]);
+    this.modelOnlyPurposes = Object.freeze(["memory_review", "condition_watch_review", "conversation_compaction"]);
   }
 
   createHandle(binding, host) {
