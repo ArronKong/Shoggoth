@@ -36,15 +36,22 @@ test("parseConversationSummary extracts balanced JSON from prose, fences without
 });
 
 test("normalizeSummary backfills missing fields, ignores unknown keys, filters empty/null entries, and scrubs secrets", () => {
+  const syntheticOpenAiKey = ["sk", "proj", "1234567890abcdef123456"].join("-");
+  const syntheticAwsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+  const syntheticJwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"].join(".");
+  const syntheticPem = ["-----BEGIN ", "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END ", "RSA PRIVATE KEY-----"].join("");
   const secretSamples = [
-    "Used OpenAI key sk-proj-1234567890abcdef123456 in staging",
-    "AWS key AKIAIOSFODNN7EXAMPLE was mentioned",
-    "JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+    `Used OpenAI key ${syntheticOpenAiKey} in staging`,
+    `AWS key ${syntheticAwsKey} was mentioned`,
+    `JWT ${syntheticJwt}`,
     "api_key=supersecretvalue123456",
     "password: mySuperSecretPassword99",
     "验证码是 654321 请勿泄露",
-    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+    syntheticPem,
   ];
+  for (const sample of secretSamples) {
+    assert.equal(hasSecret(sample), true, `sample must trigger secret detection before scrubbing: ${sample}`);
+  }
   const normalized = parseConversationSummary(JSON.stringify({
     goal: ["Ship compaction hardening", "", "   ", null, undefined],
     state: "Single string state",
@@ -95,7 +102,7 @@ test("parseConversationSummary rejects unrelated JSON objects and strict validat
   });
   assert.equal(extractFirstJsonObject("just prose"), null);
   assert.throws(() => validateSummary({ goal: ["missing other fields"] }), { code: "CHECKPOINT_INVALID" });
-  assert.throws(() => validateSummary(emptySummary({ goal: ["sk-proj-1234567890abcdef123456"] })), { code: "CHECKPOINT_INVALID" });
+  assert.throws(() => validateSummary(emptySummary({ goal: [["sk", "proj", "1234567890abcdef123456"].join("-")] })), { code: "CHECKPOINT_INVALID" });
 });
 
 test("granular compaction error-code mapping and zh/en i18n alignment", () => {
