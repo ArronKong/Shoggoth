@@ -153,6 +153,51 @@ class PermissionEngine {
     });
   }
 
+  listStandingGrants({ limit = 100 } = {}) {
+    this._assertOpen();
+    const maxItems = Math.min(Math.max(Math.floor(Number(limit) || 100), 1), 500);
+    const grants = [];
+    for (const [profileId, entries] of this.profileOverrides.entries()) {
+      for (const [toolName, effect] of entries.entries()) {
+        if (effect !== "allow") continue;
+        const grantId = `shoggoth-perm:${profileId}:${toolName}`;
+        const meta = this._grantMeta?.get(grantId);
+        grants.push({
+          grantId,
+          mintedByApprovalId: meta?.mintedByApprovalId || `tool-policy:${toolName}`,
+          agentId: profileId,
+          cronJobId: toolName,
+          cronJobName: this.toolRegistry.get(toolName)?.description || toolName,
+          createdAtMs: meta?.createdAtMs || 0,
+          expiresAtMs: null,
+          revokedAtMs: null,
+          revokedBy: null,
+          lastUsedAtMs: meta?.lastUsedAtMs || null,
+          useCount: meta?.useCount || 0,
+        });
+        if (grants.length >= maxItems) return grants;
+      }
+    }
+    return grants;
+  }
+
+  revokeStandingGrant(grantId) {
+    this._assertOpen();
+    const raw = typeof grantId === "string" ? grantId.trim() : "";
+    if (!raw.startsWith("shoggoth-perm:")) return { outcome: "not-found" };
+    const rest = raw.slice("shoggoth-perm:".length);
+    const sep = rest.indexOf(":");
+    if (sep <= 0 || sep === rest.length - 1) return { outcome: "not-found" };
+    const profileId = rest.slice(0, sep);
+    const toolName = rest.slice(sep + 1);
+    const entries = this.profileOverrides.get(profileId);
+    if (!entries || !entries.has(toolName)) return { outcome: "not-found" };
+    const current = entries.get(toolName);
+    if (current === "deny") return { outcome: "already-revoked" };
+    if (!this.toolRegistry.get(toolName)) return { outcome: "not-found" };
+    this.setProfileOverride(profileId, toolName, "deny", this.revision);
+    return { outcome: "revoked" };
+  }
 
 }
 
