@@ -154,6 +154,18 @@ const localRequire = name => {
   if (name.endsWith("/lib/agentServiceRestart")) return module.exports;
   if (name.endsWith("/lib/inspiration-navigation")) return { useInspirationReturnTarget: () => "/inspirations" };
   if (name.endsWith("/lib/pinnedPages")) return { usePinnedPages: () => [], usePagePinNotice: () => undefined };
+  if (name.endsWith("/lib/useOnboardingSetup")) return {
+    useOnboardingSetup: () => ({
+      showBanner: false,
+      drawerOpen: false,
+      providerSnapshot: null,
+      openDrawer: () => {},
+      closeDrawer: () => {},
+      dismissBanner: () => {},
+      handleBuiltInConfigured: async () => {},
+      handleCustomEndpointConfigured: async () => false,
+    }),
+  };
   if (name.endsWith("/lib/useScrollFade")) return { useScrollFade: () => ({}) };
   if (name.endsWith("/lib/usePinnedPageReorder")) return { usePinnedPageReorder: () => ({}) };
   if (name.endsWith("/lib/navigation-guard")) return { useNavigationRequest: () => () => {} };

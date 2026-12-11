@@ -1,0 +1,47 @@
+.banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 24px;
+  background: var(--ui-surface-1);
+  border-bottom: 1px solid var(--ui-hairline);
+  color: var(--ui-text-1);
+}
+
+.message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ui-text-2);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.primaryBtn {
+  border-radius: 8px;
+}
+
+.dismissBtn {
+  border-radius: 8px;
+}
+
+/* Keep /chat filling the remaining height under the inline banner without overflowing. */
+:global(.content:has(> [data-setup-banner="true"])) :global(.chat-shell) {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+@media (max-width: 720px) {
+  .banner {
+    flex-wrap: wrap;
+    padding: 10px 16px;
+  }
+}

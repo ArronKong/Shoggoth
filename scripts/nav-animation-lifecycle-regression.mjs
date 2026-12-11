@@ -76,7 +76,7 @@ async function compileGuardedNavLink() {
         namespace: "nav-page-stub",
       }));
       build.onResolve({
-        filter: /^\.\/components\/(?:Notifier|SetupOverlay|debug\/DebugInspector)$/,
+        filter: /^\.\/components\/(?:Notifier|SetupOverlay|SetupBanner|SetupProviderDrawer|debug\/DebugInspector)$/,
       }, (args) => ({
         path: args.path,
         namespace: "nav-component-stub",
