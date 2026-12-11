@@ -8,24 +8,33 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { ConditionWatchService } = require("../app/agent-service/condition-watch-service");
 const { ConditionWatchStore } = require("../app/agent-service/condition-watch-store");
-const { digest, normalizeDefinition, validateParams, validateResult, fail } = require("../app/agent-service/condition-watch-protocol");
+const { MESSAGES, digest, normalizeDefinition, validateParams, validateResult, fail } = require("../app/agent-service/condition-watch-protocol");
 const { SLUG, GmailReader, normalizeMail } = require("../app/agent-service/composio-gmail-watch");
+const { watchConversation } = require("../app/agent-service/condition-watch-conversation");
+const { isPublishedNoticeEvent, watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
 
+const MINUTE = 60_000;
 const route = { accountId: "ca_fixture", userId: "owner", scope: digest("fixture") };
 async function harness(t, options = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sg-mail-recovery-")));
   const stateDir = path.join(dir, "state");
   fs.mkdirSync(stateDir, { mode: 0o700 });
-  let time = Date.now(), cursor = 100, failToken = null, expired = false, allowed = true, accessChecks = 0;
+  let time = Date.now(), cursor = options.historyId ?? 100n, failToken = null, profileError = null, timer = null;
+  let expired = false, allowed = true, accessChecks = 0;
   const store = new ConditionWatchStore({ now: () => time, paths: { trustedRoot: dir, stateDir } }).open();
   const session = { status: "ready", id: "s", profileId: "p", sessionKey: "owner-chat" };
   const profile = { enabled: true, agentId: "agent" };
-  const messages = new Map(), history = [], published = new Map(), calls = [], reviews = [];
+  const messages = new Map(), history = [], published = new Map(), calls = [], reviews = [], systemNotices = [], errors = [];
+  const request = options.requestText ? { id: "mail-request", kind: "user", runId: "chat-run", occurredAt: time, seq: 1,
+    content: { text: options.requestText } } : null;
   let transientBodyErrors = options.transientBodyErrors ?? 0;
   const reader = new GmailReader(async (slug, args) => {
     calls.push({ slug, args });
     assert.equal(args.user_id, "me");
-    if (slug === "GMAIL_GET_PROFILE") return { emailAddress: "owner+test@example.org", historyId: String(cursor) };
+    if (slug === "GMAIL_GET_PROFILE") {
+      if (profileError) fail(profileError);
+      return { emailAddress: "owner+test@example.org", historyId: String(cursor) };
+    }
     if (slug === "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID") {
       const msg = messages.get(args.message_id);
       if (!msg) fail("WATCH_MAIL_GONE");
@@ -38,14 +47,17 @@ async function harness(t, options = {}) {
     const offset = Number(args.page_token ?? 0);
     if (String(offset) === failToken) fail("WATCH_SOURCE_UNAVAILABLE");
     if (slug === "GMAIL_FETCH_EMAILS") {
-      assert.deepEqual(args.label_ids, ["INBOX"]);
-      assert.match(args.query, /^after:\d+ before:\d+$/u);
+      const userQuery = options.config?.query;
+      const prefix = userQuery ? `(${userQuery}) ` : "";
+      assert.deepEqual(args.label_ids, userQuery ? undefined : ["INBOX"]);
+      assert.ok(args.query.startsWith(prefix));
+      assert.match(args.query.slice(prefix.length), /^after:\d+ before:\d+$/u);
       const rows = [...messages.keys()].slice(offset, offset + 10).map(messageId => ({ messageId }));
-      return { messages: rows, ...(offset + 10 < messages.size ? { nextPageToken: String(offset + 10) } : {}) };
+      return { messages: rows, nextPageToken: offset + 10 < messages.size ? String(offset + 10) : options.lastPageToken };
     }
     assert.equal(slug, "GMAIL_LIST_HISTORY"); assert.deepEqual(args.history_types, ["messageAdded"]);
     if (expired) { expired = false; fail("WATCH_GMAIL_HISTORY_EXPIRED"); }
-    const rows = history.filter(row => row.seq > Number(args.start_history_id));
+    const rows = history.filter(row => row.seq > BigInt(args.start_history_id));
     return { historyId: String(cursor), history: rows.slice(offset, offset + 10).map(row =>
       ({ messagesAdded: [{ message: { id: row.id, labelIds: ["INBOX"] } }] })),
       ...(offset + 10 < rows.length ? { nextPageToken: String(offset + 10) } : {}) };
@@ -55,10 +67,24 @@ async function harness(t, options = {}) {
   }, receiving: true, open: async () => {}, close: async () => {},
     preview: async () => route, subscribe: async () => ({ ...route, triggerId: "ti_fixture", mailbox: await reader.profile() }), gmail: () => reader };
   const service = new ConditionWatchService({ store, products: { getAgentProfile: () => profile,
+    getWorkRun: id => id ? { source: "chat", sourceId: session.sessionKey, profileId: session.profileId } : null,
     listAgentProfilesReadOnly: () => [{ id: session.profileId, ...profile }] }, sessions: {
-    getSession: () => session, touchSession() {} }, transcripts: { ensureSession() {}, getEvent(_profile,_session,id) { return published.get(id); },
-    appendEvent(row) { assert.equal(row.sessionId, session.id); assert(!published.has(row.id)); published.set(row.id,row); return row; } },
-    groups: { store: { isInternalSessionKey: () => false } }, composio: provider, sanitize: value => value, now: () => time, setTimer: () => ({}), clearTimer() {},
+    getSession: () => session, touchSession() {} }, transcripts: { ensureSession() {},
+    getEvent(_profile, _session, id) { return id === request?.id ? request : published.get(id); },
+    eventsView: () => [...(request ? [request] : []), ...published.values()],
+    displayEvent: (_profile, _session, event) => event,
+    appendEvent(row) {
+      assert.equal(row.sessionId, session.id);
+      assert(!published.has(row.id));
+      const event = { ...row, seq: published.size + (request ? 2 : 1) };
+      published.set(row.id, event);
+      return event;
+    } },
+    groups: { store: { isInternalSessionKey: () => false } }, composio: provider, sanitize: value => value, now: () => time,
+    mailReconcileIntervalMs: options.mailReconcileIntervalMs,
+    setTimer: (run, delay) => timer = { run, at: time + delay }, clearTimer: value => { if (timer === value) timer = null; },
+    onError: error => errors.push(error),
+    sendSystemNotice: options.systemNotices ? async notice => { systemNotices.push(notice); return { state: "submitted" }; } : undefined,
     resolveReview: () => ({ fingerprint: "fixed", runtime: "codex", bindingId: "route", model: "fixture" }),
     generateReview: async ({ prompt, recordModel }) => {
       const evidence = JSON.parse(prompt.split("\n").at(-1).slice("Evidence (JSON): ".length));
@@ -80,13 +106,27 @@ async function harness(t, options = {}) {
   const call = (method, args) => Promise.resolve(service.handle(method, validateParams(method, args))).then(r => validateResult(method, r));
   const definition = normalizeDefinition({ name:"来自 A 的回复", source: { kind:"composio_trigger",account:"gmail",slug:SLUG,
     ...(options.select && { select: options.select }),
+    ...(options.config && { config: options.config }),
     mail: { senders:["a@example.org"], repliesOnly:true, readBody: options.readBody ?? true, ...options.mail } }, predicate:options.predicate ?? { op:"new_event" } });
-  let watch = (await call("watch.create",{ operationId:randomUUID(),target:{sessionKey:session.sessionKey},definition })).watch;
+  let watch = request ? store.create(`watch-${digest(randomUUID())}`, definition, { kind: "chat", profileId: session.profileId,
+    sessionKey: session.sessionKey, sessionId: session.id, messageId: request.id })
+    : (await call("watch.create",{ operationId:randomUUID(),target:{sessionKey:session.sessionKey},definition })).watch;
   watch = (await call("watch.test",{watchId:watch.id,expectedRevision:watch.revision})).watch;
   watch = (await call("watch.setEnabled",{watchId:watch.id,expectedRevision:watch.revision,operationId:randomUUID(),enabled:true})).watch;
+  async function settle() {
+    await Promise.all([...service.gmailJobs.values(),...service.reviews.values(),...service.deliveryChecks.values()].map(job => job.promise));
+    await Promise.allSettled([...service.systemNotices]);
+  }
   async function tick() {
     service.tick();
-    await Promise.all([...service.gmailJobs.values(),...service.reviews.values(),...service.deliveryChecks.values()].map(job => job.promise));
+    await settle();
+  }
+  async function runTimer() {
+    assert.ok(timer && timer.at <= time, "expected a scheduled heartbeat");
+    const { run } = timer;
+    timer = null;
+    run();
+    await settle();
   }
   function add(index, action, extras = {}) {
     const id = (0xfe0000 + index).toString(16);
@@ -98,8 +138,10 @@ async function harness(t, options = {}) {
   }
   const push = (msg, delivery = randomUUID()) => service.acceptComposioEvent({id:delivery,triggerId:"ti_fixture",slug:SLUG,
     accountId:route.accountId,userId:route.userId,occurredAt:time,data:normalizeMail(msg)});
-  return { store, service, watch, add, push, published, calls, reviews, call, tick, time:()=>time, advance(ms){time+=ms;},
-    failPage(token){failToken=token;}, remove(id){messages.delete(id);}, expireCursor(){expired=true;}, revoke(){allowed=false; service.refreshEventAccess();},
+  return { store, service, watch, add, push, published, calls, reviews, systemNotices, errors, call, tick, runTimer,
+    sync: () => store.get(watch.id).mailSync, time:()=>time, advance(ms){time+=ms;},
+    failProfile(code){profileError=code;}, failPage(token){failToken=token;}, reconnect(){provider.onReconnect();},
+    remove(id){messages.delete(id);}, expireCursor(){expired=true;}, revoke(){allowed=false; service.refreshEventAccess();},
     async restart(){await service.close();store.close();store.open();await service.open();} };
 }
 
@@ -193,7 +235,6 @@ test("v3 pending hits go to the Agent, an existing chat receipt is reconciled, a
   const original = h.store.get(h.watch.id);
   const checks = h.store.history(h.watch.id).checks;
   const old = checks.find(check => check.event.evidence.mail.id === already.messageId).event;
-  const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
   const messageId = watchNoticeEventId(h.watch.id, "notice-" + old.id);
   h.published.set(messageId,{id:messageId,content:{text:"Old receipt",proactiveNotice:{id:"notice-"+old.id}}});
   await h.service.close();
@@ -277,6 +318,229 @@ test("Gmail query scope is preserved across expired-history fallback", async () 
   const page = await reader.page({ fallback: true, upper: "101", fromAt: 100000, toAt: 110000 },
     { labelIds: "INBOX", query: "label:work from:a@example.org" });
   assert.deepEqual(page, { ids: ["de01"], upper: "101", next: null });
+});
+
+test("Gmail normalizes only absent and empty page tokens", async () => {
+  let nextPageToken;
+  const reader = new GmailReader(async () => ({ messages: [{ id: "de01" }], nextPageToken }));
+  const sweep = { querySweep: true, upper: "101", fromAt: 100000, toAt: 110000 };
+  for (const end of [undefined, null, ""]) {
+    nextPageToken = end;
+    assert.deepEqual(await reader.page(sweep), { ids: ["de01"], upper: "101", next: null });
+  }
+  for (const invalid of [0, false, [], "  ", "bad\n", "密".repeat(683)]) {
+    nextPageToken = invalid;
+    await assert.rejects(reader.page(sweep), { code: "WATCH_MAIL_EVIDENCE" });
+  }
+});
+
+test("an online Gmail heartbeat uses only profile when idle and recovers a silently dropped push", async t => {
+  const historyId = 2n ** 53n;
+  const h = await harness(t, { historyId, mailReconcileIntervalMs: 2 * MINUTE, mail: { delivery: "immediate" } });
+  await h.tick();
+  h.calls.length = 0;
+  h.advance(MINUTE);
+  await h.runTimer();
+  assert.equal(h.calls.length, 0);
+  h.advance(MINUTE);
+  await h.runTimer();
+  assert.deepEqual(h.calls.map(call => call.slug), ["GMAIL_GET_PROFILE"]);
+  assert.equal(h.reviews.length, 0);
+  assert.equal(h.sync().lastSyncedAt, h.time());
+  assert.equal(h.sync().fromAt, h.time());
+  assert.equal(h.sync().retryAt, null);
+
+  const missed = h.add(1, true);
+  h.advance(MINUTE);
+  await h.runTimer();
+  assert.equal(h.calls.length, 1);
+  h.advance(MINUTE);
+  await h.runTimer();
+  for (let i = 0; i < 3; i++) await h.tick();
+  assert.equal(h.calls.find(call => call.slug === "GMAIL_LIST_HISTORY")?.args.start_history_id, String(historyId));
+  assert.equal(h.sync().historyId, String(historyId + 1n));
+  assert.equal(h.reviews.flat().length, 1);
+  assert.equal(h.reviews[0][0].observation.mail.id, missed.messageId);
+  assert.equal(h.published.size, 1);
+});
+
+for (const mode of ["querySweep", "fallback"]) {
+  test(`${mode} recovers overlapping Gmail timestamps and completes on an empty last-page token`, async t => {
+    const query = mode === "querySweep" ? "from:a@example.org" : null;
+    const h = await harness(t, { config: query ? { query } : undefined, lastPageToken: "", readBody: false, mail: { delivery: "immediate" } });
+    await h.tick();
+    const anchorAt = h.store.get(h.watch.id).anchorAt;
+    h.advance(10 * MINUTE);
+    await h.tick();
+    const fromAt = h.sync().fromAt;
+    assert.equal(fromAt, h.time());
+    h.advance(1_000);
+    const started = h.time();
+    const at = (index, ms) => h.add(index, true, { subject: "ACTION", messageTimestamp: new Date(ms).toISOString() });
+    const seen = at(1, fromAt - 3 * MINUTE);
+    h.push(seen);
+    const late = at(2, fromAt - 2 * MINUTE);
+    const ahead = at(3, started + 45_000);
+    const tooOld = at(4, fromAt - 5 * MINUTE - 1);
+    const tooFarAhead = at(5, started + MINUTE + 1);
+    const beforeWatch = at(6, anchorAt - 1);
+    if (mode === "fallback") h.expireCursor();
+
+    await h.tick();
+    assert.equal(h.sync()[mode], true);
+    assert.equal(h.sync().historyId, "100");
+    await h.tick();
+    const { args } = h.calls.find(call => call.slug === "GMAIL_FETCH_EMAILS");
+    const lower = Math.floor((fromAt - 5 * MINUTE) / 1000) - 1;
+    const upper = Math.ceil((started + MINUTE) / 1000) + 1;
+    assert.equal(args.query, `${query ? `(${query}) ` : ""}after:${lower} before:${upper}`);
+    assert.equal(h.sync().historyId, "106");
+    assert.equal(h.sync().querySweep, false);
+    assert.equal(h.sync().fallback, false);
+    assert.equal(h.sync().reason, null);
+    for (let i = 0; i < 4; i++) await h.tick();
+    assert.equal(h.published.size, 3);
+    assert.deepEqual(h.reviews.flat().map(row => row.observation.mail.id).sort(), [seen, late, ahead].map(row => row.messageId).sort());
+    assert.ok([tooOld, tooFarAhead, beforeWatch].every(row => !h.store.seenMail(h.store.get(h.watch.id), row.messageId)));
+  });
+}
+
+test("a pre-upgrade sweep restarts the widened query and still honors the watch anchor", async t => {
+  const h = await harness(t, { lastPageToken: "" });
+  await h.tick();
+  const { id, epoch, anchorAt } = h.store.get(h.watch.id);
+  h.advance(2 * MINUTE);
+  const beforeWatch = h.add(1, true, { messageTimestamp: new Date(anchorAt - 1).toISOString() });
+  const afterWatch = h.add(2, true, { messageTimestamp: new Date(anchorAt + 1).toISOString() });
+  h.store.updateMailSync(id, epoch, { fallback: true, upper: "102", fromAt: h.time(), toAt: h.time(), pageToken: "10", retryAt: h.time() });
+  await h.restart();
+  await h.tick();
+  const { args } = h.calls.find(call => call.slug === "GMAIL_FETCH_EMAILS");
+  assert.equal(args.page_token, undefined);
+  assert.ok(args.query.startsWith(`after:${Math.floor(anchorAt / 1000) - 1} `));
+  const saved = h.store.get(id);
+  assert.equal(saved.mailSync.historyId, "102");
+  assert.equal(h.store.seenMail(saved, beforeWatch.messageId), false);
+  assert.equal(h.store.seenMail(saved, afterWatch.messageId), true);
+});
+
+for (const signal of ["restart", "reconnect", "wake"]) {
+  test(`Gmail ${signal} clears a one-hour network backoff while normal pushes respect it`, async t => {
+    const h = await harness(t);
+    await h.tick();
+    h.failProfile("WATCH_SOURCE_UNAVAILABLE");
+    h.reconnect();
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      h.advance(h.sync().retryAt - h.time());
+      await h.tick();
+      assert.equal(h.sync().attempts, attempt);
+    }
+    const deferredUntil = h.sync().retryAt;
+    assert.equal(deferredUntil - h.time(), 60 * MINUTE);
+    const dropped = h.add(1, true);
+    h.push({ ...dropped, messageTimestamp: undefined });
+    assert.equal(h.sync().retryAt, deferredUntil);
+    const calls = h.calls.length;
+    await h.tick();
+    assert.equal(h.calls.length, calls);
+
+    h.failProfile(null);
+    if (signal === "wake") {
+      h.advance(2 * MINUTE + 1);
+      await h.runTimer();
+    } else {
+      if (signal === "restart") await h.restart();
+      else h.reconnect();
+      assert.equal(h.sync().retryAt, h.time());
+      assert.equal(h.sync().attempts, 12);
+      await h.tick();
+    }
+    assert.ok(h.time() < deferredUntil);
+    assert.equal(h.sync().historyId, "101");
+    assert.equal(h.sync().retryAt, null);
+    assert.equal(h.sync().attempts, 0);
+  });
+}
+
+test("Gmail recovery signals respect the cooldown after an evidence failure", async t => {
+  const h = await harness(t);
+  await h.tick();
+  h.failProfile("WATCH_MAIL_EVIDENCE");
+  h.reconnect();
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    h.advance(h.sync().retryAt - h.time());
+    await h.tick();
+  }
+  const { retryAt, lastFailedAt } = h.sync();
+  assert.equal(lastFailedAt, h.time());
+  assert.equal(retryAt - lastFailedAt, 32_000);
+  h.failProfile(null);
+  h.advance(29_999);
+  h.reconnect();
+  assert.equal(h.sync().retryAt, retryAt);
+  h.advance(1);
+  h.reconnect();
+  assert.equal(h.sync().retryAt, h.time());
+  await h.tick();
+  assert.equal(h.sync().lastFailedAt, null);
+  assert.equal(h.published.size, 0);
+});
+
+test("a prolonged Gmail outage writes one alert and one recovery to the original chat across restart", async t => {
+  const h = await harness(t, { systemNotices: true, requestText: "帮我盯来自 A 的回复" });
+  await h.tick();
+  const { id, epoch } = h.store.get(h.watch.id);
+  const conversation = () => watchConversation(h.store.get(id), h.service, { createdAt: h.time() });
+  assert.deepEqual(conversation().requests, ["帮我盯来自 A 的回复"]);
+  const conversationHash = digest(conversation());
+
+  const degradedSince = h.time();
+  h.failProfile("WATCH_SOURCE_UNAVAILABLE");
+  h.reconnect();
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    h.advance(h.sync().retryAt - h.time());
+    await h.tick();
+  }
+  assert.equal(h.sync().attempts, 5);
+  assert.equal(h.sync().degradedSince, degradedSince);
+  assert.equal(h.published.size, 0);
+  assert.equal(h.systemNotices.length, 0);
+
+  h.advance(degradedSince + 15 * MINUTE - h.time());
+  await h.tick();
+  const alertId = `notice-${digest([id, epoch, "mail_health", degradedSince])}`;
+  const alert = h.published.get(watchNoticeEventId(id, alertId));
+  assert.ok(isPublishedNoticeEvent(alert));
+  assert.match(alert.content.text, /来自 A 的回复.*自动重试.*漏收/u);
+  assert.ok(alert.content.text.includes(MESSAGES.WATCH_SOURCE_UNAVAILABLE));
+  assert.equal(h.sync().degradedAlertedAt, h.time());
+  assert.equal(h.systemNotices.length, 1);
+  assert.equal(digest(conversation()), conversationHash);
+  const attention = (await h.call("watch.get", { watchId: id })).watch.mailboxStatus;
+  assert.equal(attention.mode, "attention");
+  assert.deepEqual(Object.keys(attention).sort(), ["delivery", "gap", "lastSyncedAt", "mode", "reason", "retryAt"]);
+
+  await h.restart();
+  await h.tick();
+  assert.equal(h.published.size, 1);
+  assert.equal(h.systemNotices.length, 1);
+  h.failProfile(null);
+  h.reconnect();
+  await h.tick();
+  const recoveryId = `notice-${digest([id, epoch, "mail_recovered", degradedSince])}`;
+  const recovery = h.published.get(watchNoticeEventId(id, recoveryId));
+  assert.ok(isPublishedNoticeEvent(recovery));
+  assert.match(recovery.content.text, /邮箱补扫已恢复正常/u);
+  assert.equal(h.sync().degradedSince, null);
+  assert.equal(h.sync().degradedAlertedAt, null);
+  assert.equal(h.sync().lastFailedAt, null);
+  assert.equal(h.reviews.length, 0);
+  assert.equal(digest(conversation()), conversationHash);
+  await h.restart();
+  await h.tick();
+  assert.equal(h.published.size, 2);
+  assert.equal(h.systemNotices.length, 1);
+  assert.deepEqual(h.errors, []);
 });
 
 test("a metadata-only rule passes just sender and subject even if a push includes the full body", async t => {
