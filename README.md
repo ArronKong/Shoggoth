@@ -148,10 +148,11 @@ upstream installation instructions. Local files, conversations and configuration
 may contain private data. Never copy application data or credentials into a
 public issue or repository.
 
-Native **Claude Code integration is disabled in this release**, and the Claude
-Agent SDK is not included in dependencies or packages. Existing account and
-conversation data is preserved. Anthropic models accessed through a separately
-configured backend are unaffected.
+Native **Claude Code** connections and execution are paused in this release.
+Existing assistants retain their conversation history. Select a model from
+another runtime to continue in the same conversation. Scheduled tasks targeting
+Claude Code skip execution. Other configured backends can still provide
+Anthropic models.
 
 
 Desktop group drafts and original send records are stored in the private Electron

@@ -582,6 +582,7 @@ function normalizeRuntimeCliAuth(entries) {
       || result.has(entry.runtimeAccountId)) {
       throw new TypeError("ShoggothBackend runtimeCliAuth 条目无效");
     }
+    if (!isRuntimeAvailable(entry.runtime)) continue;
     result.set(entry.runtimeAccountId, Object.freeze({
       runtime: entry.runtime,
       runtimeAccountId: entry.runtimeAccountId,
@@ -811,6 +812,13 @@ function sendOperationId(sessionKey, clientKey, randomUUID) {
 
 function gatewaySessionKey(agentId, sessionKey) {
   return `agent:${agentId}:${sessionKey}`;
+}
+
+// Where a delivered watch notice was posted, as the chat page addresses it.
+function watchActivityConversation({ conversation, agentId }) {
+  if (conversation?.kind === "group") return { kind: "group", groupId: conversation.groupId, ownerScope: conversation.ownerScope };
+  if (conversation?.kind === "chat" && agentId) return { kind: "chat", sessionKey: gatewaySessionKey(agentId, conversation.sessionKey) };
+  return undefined;
 }
 
 function parseGatewaySessionKey(value) {
@@ -2788,8 +2796,10 @@ class ShoggothBackend extends AgentBackend {
       const runtime = binding?.runtime ?? DEFAULT_RUNTIME_ACCOUNTS.find(entry => entry.id === account)?.runtime;
       if (!runtime || !this._bindingAvailability("", runtime, account).available) throw safeError(null, "AGENT_CREATE_MODEL_UNAVAILABLE");
     }
-    if (runtimeAccountId !== null && !DEFAULT_RUNTIME_ACCOUNTS.some((account) => account.id === runtimeAccountId)) {
-      throw safeError(null, "INVALID_PARAMS");
+    if (runtimeAccountId !== null) {
+      const account = DEFAULT_RUNTIME_ACCOUNTS.find(entry => entry.id === runtimeAccountId);
+      if (!account) throw safeError(null, "INVALID_PARAMS");
+      if (!isRuntimeAvailable(account.runtime)) throw safeError(null, "NATIVE_RUNTIME_DISABLED");
     }
     const result = await this._call("agent.create", {
       operationId: spec.operationId || `agent-create-${this.randomUUID()}`,
@@ -3540,7 +3550,8 @@ class ShoggothBackend extends AgentBackend {
         if (model.thinkingOptions) model.thinkingDefault = conversationThinkingDefault(model);
       }
     }
-    return { selection: { ...selection, model: selectedModel }, models,
+    const defaultRuntime = bindings.bindings.find(binding => binding.id === bindings.defaultBindingId)?.runtime;
+    return { selection: { ...selection, model: selectedModel }, defaultRuntime, models,
       runtimes: groups.map(({ models: _models, ...group }) => group),
       capabilities: { ...currentCapabilities, steer: activeCapabilities?.steer === true } };
   }
@@ -6284,7 +6295,8 @@ class ShoggothBackend extends AgentBackend {
       const page = await this._call("watch.activities", { sinceMs, cursor, limit: 50 });
       for (const hit of page.items) {
         items.push({ id: `condition_watch:${this.id}:${hit.id}`, kind: "condition_watch", backendId: this.id,
-          occurredAt: hit.occurredAt, title: hit.title, summary: hit.summary, agentId: hit.agentId ?? undefined, severity: "success" });
+          occurredAt: hit.occurredAt, title: hit.title, summary: hit.summary, agentId: hit.agentId ?? undefined, severity: "success",
+          ...(hit.summary && { sources: hit.sources ?? [], conversation: watchActivityConversation(hit) }) });
       }
       const next = page.nextCursor;
       if (cursor && next && (next.at > cursor.at || next.at === cursor.at && next.id >= cursor.id)) {
