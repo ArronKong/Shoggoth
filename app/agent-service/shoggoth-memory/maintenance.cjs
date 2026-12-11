@@ -93,6 +93,10 @@ function flushReceipt(row, profileId, sessionId) {
   }
   const receipt = row.receipt ? JSON.parse(row.receipt) : {};
   if (row.state === "failed") {
+    // A source fence rejects the draft before any file intent. Older builds
+    // called this blocked. A new attempt must read current sources from scratch.
+    if (receipt?.error === "MEMORY_SOURCE_REVOKED"
+      && ["blocked", "source-invalidated"].includes(receipt.outcome)) return null;
     // The old deadline branch persisted before checking source authority, so
     // its receipt cannot prove the failure was optional. The new outcome can.
     const modelError = OPTIONAL_FLUSH_MODEL_ERRORS.has(receipt?.error)
@@ -305,7 +309,7 @@ class MemoryMaintenance {
   }
   async flushOnce({ profileId, sessionId, contextWindowTokens, preflight = false, contextUsage, prompt = "",
     deadlineAt = this.service.now() + MEMORY_FLUSH_BUDGET_MS }) {
-    const service = this.service, host = service.host(profileId);
+    const service = this.service, host = service.host(profileId), transcripts = service.transcriptStore;
     const lifecycle = AbortSignal.any([this.controller.signal, service.profileSignal(profileId)]);
     const budget = new AbortController(), signal = AbortSignal.any([lifecycle, budget.signal]);
     lifecycle.throwIfAborted();
@@ -325,24 +329,27 @@ class MemoryMaintenance {
       throw error;
     }
     const sourceAuthority = service.sourceAuthorityStamp(profileId);
-    const assertOriginalSource = () => {
-      lifecycle.throwIfAborted(); budget.signal.throwIfAborted(); host.assertCurrent();
+    const assertSourceAuthority = () => {
+      lifecycle.throwIfAborted(); host.assertCurrent();
       if (service.sourceAuthorityStamp(profileId) !== sourceAuthority) {
         throw serviceError("MEMORY_SOURCE_REVOKED", "压缩前保存的来源已经变化");
       }
     };
-    const checkSource = ({ source, epoch, proof }) => {
-      lifecycle.throwIfAborted(); host.assertCurrent();
+    const assertOriginalSource = () => {
+      budget.signal.throwIfAborted(); assertSourceAuthority();
+    };
+    const checkSource = ({ journal, epoch, proof }) => {
+      assertSourceAuthority();
       proof.read(view => service.withSuppliedReadView(profileId, view, () => {
-        if (host.sessions.stamp(profileId, sessionId) !== source.authorityStamp
+        host.sessions.current(profileId, sessionId);
+        // The frozen draft can omit later appends. Its original records,
+        // withdrawal policy and eligibility must still match at publication.
+        if (transcripts.getIndexPrefixDigest(profileId, sessionId, journal.revision) !== journal.sourceIdentity
           || host.sessions.sourceEpoch(profileId) !== epoch) {
           throw serviceError("MEMORY_SOURCE_REVOKED", "压缩前保存的来源已经变化");
         }
         view.assertFilesCurrent();
       }));
-      if (JSON.stringify(service.config(profileId)) !== JSON.stringify(cfg)) {
-        throw serviceError("MEMORY_SOURCE_REVOKED", "压缩前保存的配置已经变化");
-      }
     };
     const scanTimer = setTimeout(() => budget.abort(deadlineError), Math.max(0, deadlineAt - service.now()));
     let selection;
@@ -359,8 +366,9 @@ class MemoryMaintenance {
           selection = proof.read(view => service.withSuppliedReadView(profileId, view, () => {
             const epoch = host.sessions.sourceEpoch(profileId);
             const source = host.sessions.read(profileId, sessionId);
+            const journal = transcripts.getIndexSnapshot(profileId, sessionId);
             view.assertFilesCurrent();
-            return { source, epoch, proof };
+            return { source, journal, epoch, proof };
           }));
           break;
         } catch (error) {
@@ -375,8 +383,8 @@ class MemoryMaintenance {
     const db = service.database.db;
     const loadReceipt = db.prepare("SELECT * FROM memory_flush_runs WHERE id=?");
     const attempted = core.hasAlreadyFlushedForCurrentCompaction(cycle.entry);
-    // Resolve an earlier failure before the threshold fast path. New text must
-    // not turn a blocked receipt into a successful `already-flushed` result.
+    // Evaluate earlier receipts before the threshold fast path. Only a draft
+    // discarded before publication is eligible for a fresh attempt this cycle.
     const previous = attempted ? flushReceipt(loadReceipt.get(cycle.row.run_id), profileId, sessionId) : null;
     if (preflight) {
       const fresh = contextUsage && ["exact", "estimated"].includes(contextUsage.quality)
@@ -390,16 +398,17 @@ class MemoryMaintenance {
       // the existing Product multilingual estimate and label it as an estimate.
       const used = fresh ? contextUsage.usedTokens : estimateContextTokens(source.content);
       const tokens = core.resolveEffectivePromptTokens(used, 0, estimateContextTokens(prompt));
-      const byTokens = core.shouldRunMemoryFlush({ entry: cycle.entry, tokenCount: tokens, threshold });
-      const byBytes = plan.forceFlushTranscriptBytes > 0 && source.size >= plan.forceFlushTranscriptBytes
-        && !core.hasAlreadyFlushedForCurrentCompaction(cycle.entry);
-      if (!byTokens && !byBytes) return { status: core.hasAlreadyFlushedForCurrentCompaction(cycle.entry) ? "already-flushed" : "below-threshold",
+      const entry = previous ? cycle.entry : { compactionCount: cycle.row.cycle };
+      const byTokens = core.shouldRunMemoryFlush({ entry, tokenCount: tokens, threshold });
+      const byBytes = !previous && plan.forceFlushTranscriptBytes > 0 && source.size >= plan.forceFlushTranscriptBytes;
+      if (!byTokens && !byBytes) return { status: previous ? "already-flushed" : "below-threshold",
         tokenCount: tokens, tokenSource: fresh ? contextUsage.quality : "product-estimate", threshold, transcriptBytes: source.size };
     }
     const id = sha256(`${profileId}:${sessionId}:${source.hash}`);
     if (previous) return previous.id === id ? previous : { status: "already-flushed", id: previous.id };
     const saved = loadReceipt.get(id);
-    if (saved) return flushReceipt(saved, profileId, sessionId);
+    const result = saved ? flushReceipt(saved, profileId, sessionId) : null;
+    if (result) return result;
     if (!service.complete) return { status: "unavailable" };
     const checkAuthority = () => {
       checkSource(selection);
@@ -419,7 +428,13 @@ class MemoryMaintenance {
     if (Buffer.byteLength(modelPrompt) > 128 * 1024) throw serviceError("MEMORY_FLUSH_TOO_LARGE", "压缩前保存来源超过一次模型请求上限");
     checkAuthority();
     service.database.transact(() => {
-      db.prepare("INSERT INTO memory_flush_runs VALUES (?,?,?,'running',?,NULL)").run(id, profileId, sessionId, plan.relativePath);
+      if (saved) {
+        const updated = db.prepare("UPDATE memory_flush_runs SET state='running',target=?,receipt=NULL WHERE id=? AND state='failed' AND receipt=?")
+          .run(plan.relativePath, id, saved.receipt);
+        if (updated.changes !== 1) throw serviceError("MEMORY_FLUSH_RECOVERY_REQUIRED", "压缩前保存结果未确认，需先核对原操作");
+      } else {
+        db.prepare("INSERT INTO memory_flush_runs VALUES (?,?,?,'running',?,NULL)").run(id, profileId, sessionId, plan.relativePath);
+      }
       db.prepare("UPDATE memory_flush_cycles SET attempted=cycle,run_id=? WHERE profile_id=? AND session_id=?").run(id, profileId, sessionId);
     }, checkAuthority);
     let stage = "model", timer, onAbort;
@@ -476,7 +491,7 @@ class MemoryMaintenance {
         }
       }
       const receipt = { error: code === "UNCLASSIFIED" ? "MEMORY_FLUSH_FAILED" : code,
-        outcome: optional ? "failed-optional" : "blocked" };
+        outcome: optional ? "failed-optional" : stage !== "receipt" && code === "MEMORY_SOURCE_REVOKED" ? "source-invalidated" : "blocked" };
       if (service.opened) db.prepare("UPDATE memory_flush_runs SET state='failed',receipt=? WHERE id=?")
         .run(JSON.stringify(receipt), id);
       if (optional) return { status: "failed", path: plan.relativePath, id, ...receipt };
