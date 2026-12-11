@@ -643,11 +643,13 @@ async function main() {
     }
     assert.equal(destinationValidationDownloads, 0, "invalid destinations must fail before download");
 
+    const failedDownloadRepo = path.join(fixtureRoot, "failed-download-repo");
+    fs.mkdirSync(failedDownloadRepo, { recursive: true });
     const failedDownloadFixture = writeFixtureManifest(fixtureRoot, goodArchive);
     await assert.rejects(
       fetchCodexRuntime({
         manifestPath: failedDownloadFixture.manifestPath,
-        repoRoot,
+        repoRoot: failedDownloadRepo,
         requestedPlatform: "darwin-arm64",
         downloader: async () => {
           throw new Error("fixture transport failed");
@@ -1183,6 +1185,168 @@ async function main() {
       ),
       "fixture-codex-binary\n",
     );
+
+    // Verified local reuse: second run with intact files & verification manifest skips download.
+    const reuseRepo = path.join(fixtureRoot, "reuse-repo");
+    fs.mkdirSync(reuseRepo, { recursive: true });
+    const reuseFixture = writeFixtureManifest(fixtureRoot, goodArchive);
+    let reuseDownloads = 0;
+    const reuseDownloader = async (_url, destination) => {
+      reuseDownloads += 1;
+      await fs.promises.copyFile(goodArchive, destination);
+    };
+    const [firstInstall] = await fetchCodexRuntime({
+      manifestPath: reuseFixture.manifestPath,
+      repoRoot: reuseRepo,
+      requestedPlatform: "darwin-arm64",
+      downloader: reuseDownloader,
+    });
+    assert.equal(reuseDownloads, 1);
+    const verificationManifestPath = path.join(
+      reuseRepo,
+      ".vendor",
+      "codex",
+      "arm64",
+      "package-verification.json",
+    );
+    const verificationRecord = JSON.parse(fs.readFileSync(verificationManifestPath, "utf8"));
+    assert.equal(verificationRecord.version, "0.170.0");
+    assert.equal(verificationRecord.archiveSha256, reuseFixture.manifest.platforms["darwin-arm64"].archiveSha256);
+    assert.equal(
+      Object.keys(verificationRecord.files).length,
+      PACKAGE_EXECUTABLES.length + PACKAGE_REGULAR_FILES.length,
+    );
+
+    const [reusedInstall] = await fetchCodexRuntime({
+      manifestPath: reuseFixture.manifestPath,
+      repoRoot: reuseRepo,
+      requestedPlatform: "darwin-arm64",
+      downloader: reuseDownloader,
+    });
+    assert.equal(reuseDownloads, 1, "verified local package must be reused without downloading");
+    assert.deepEqual(reusedInstall, firstInstall);
+
+    // Single-file tampering must fail local verification and fall back to full download & replace.
+    const reuseBinaryPath = path.join(reuseRepo, ".vendor", "codex", "arm64", "package", "bin", "codex");
+    fs.writeFileSync(reuseBinaryPath, "tampered-binary\n");
+    await fetchCodexRuntime({
+      manifestPath: reuseFixture.manifestPath,
+      repoRoot: reuseRepo,
+      requestedPlatform: "darwin-arm64",
+      downloader: reuseDownloader,
+    });
+    assert.equal(reuseDownloads, 2, "tampered file must trigger fallback re-download");
+    assert.equal(fs.readFileSync(reuseBinaryPath, "utf8"), "fixture-codex-binary\n");
+
+    // Unexpected extra file inside package must also trigger fallback re-download.
+    const extraFilePath = path.join(reuseRepo, ".vendor", "codex", "arm64", "package", "unexpected.txt");
+    fs.writeFileSync(extraFilePath, "extra\n");
+    await fetchCodexRuntime({
+      manifestPath: reuseFixture.manifestPath,
+      repoRoot: reuseRepo,
+      requestedPlatform: "darwin-arm64",
+      downloader: reuseDownloader,
+    });
+    assert.equal(reuseDownloads, 3, "unexpected file must trigger fallback re-download");
+    assert.equal(fs.existsSync(extraFilePath), false);
+
+    // downloadArchive transient retry (HTTP 503 then ECONNRESET then 200) and non-transient immediate failure (HTTP 404).
+    const retryDelays = [];
+    const retryDestination = path.join(fixtureRoot, "retry-success.tar.gz");
+    let httpsAttempts = 0;
+    await downloadArchive(initialDownloadUrl, retryDestination, {
+      maxRetries: 2,
+      retryDelayMs: 15,
+      sleep: async (ms) => { retryDelays.push(ms); },
+      httpsGet: (url, _options, onResponse) => {
+        httpsAttempts += 1;
+        const request = new EventEmitter();
+        request.destroy = () => {};
+        queueMicrotask(() => {
+          if (httpsAttempts === 1) {
+            const response = Readable.from([]);
+            response.statusCode = 503;
+            response.headers = {};
+            onResponse(response);
+            return;
+          }
+          if (httpsAttempts === 2) {
+            request.emit("error", Object.assign(new Error("reset"), { code: "ECONNRESET" }));
+            return;
+          }
+          const response = Readable.from([Buffer.from("recovered-body\n")]);
+          response.statusCode = 200;
+          response.headers = {};
+          onResponse(response);
+        });
+        return request;
+      },
+    });
+    assert.equal(httpsAttempts, 3);
+    assert.deepEqual(retryDelays, [15, 15]);
+    assert.equal(fs.readFileSync(retryDestination, "utf8"), "recovered-body\n");
+
+    let nonTransientAttempts = 0;
+    await assert.rejects(
+      downloadArchive(initialDownloadUrl, path.join(fixtureRoot, "retry-404.tar.gz"), {
+        maxRetries: 2,
+        retryDelayMs: 10,
+        sleep: async () => assert.fail("HTTP 404 must not retry"),
+        httpsGet: (_url, _options, onResponse) => {
+          nonTransientAttempts += 1;
+          const request = new EventEmitter();
+          request.destroy = () => {};
+          queueMicrotask(() => {
+            const response = Readable.from([]);
+            response.statusCode = 404;
+            response.headers = {};
+            onResponse(response);
+          });
+          return request;
+        },
+      }),
+      /HTTP 404/i,
+    );
+    assert.equal(nonTransientAttempts, 1);
+
+    // downloadArchiveWithCurl transient retry (exit 28 timeout, then exit 22 with HTTP 503, then success).
+    const curlRetryDelays = [];
+    const curlRetryDestination = path.join(fixtureRoot, "curl-retry-success.tar.gz");
+    let curlAttempt = 0;
+    await downloadArchiveWithCurl(curlDownloadUrl, curlRetryDestination, {
+      maxRetries: 2,
+      retryDelayMs: 20,
+      sleep: async (ms) => { curlRetryDelays.push(ms); },
+      spawnImpl: (command, args, options) => {
+        curlAttempt += 1;
+        const configs = [
+          { exitCode: 28, body: Buffer.from("partial") },
+          { exitCode: 22, stderr: "curl: (22) The requested URL returned error: 503", body: Buffer.from("partial") },
+          { exitCode: 0, body: Buffer.from("curl-recovered\n") },
+        ];
+        return fakeCurlSpawn(configs[curlAttempt - 1], [])(command, args, options);
+      },
+    });
+    assert.equal(curlAttempt, 3);
+    assert.deepEqual(curlRetryDelays, [20, 20]);
+    assert.equal(fs.readFileSync(curlRetryDestination, "utf8"), "curl-recovered\n");
+
+    // Verify single-arch selection in selectPlatforms, package.json, and release.yml.
+    assert.deepEqual(selectPlatforms("darwin-arm64", "linux", "x64"), ["darwin-arm64"]);
+    assert.deepEqual(selectPlatforms("darwin-x64", "linux", "x64"), ["darwin-x64"]);
+    const repoPackageJson = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"),
+    );
+    assert.equal(repoPackageJson.scripts["fetch:codex"], "node scripts/fetch-codex-runtime.mjs --platform all");
+    assert.equal(repoPackageJson.scripts["fetch:codex:arm64"], "node scripts/fetch-codex-runtime.mjs --platform darwin-arm64");
+    assert.equal(repoPackageJson.scripts["fetch:codex:x64"], "node scripts/fetch-codex-runtime.mjs --platform darwin-x64");
+    assert.match(repoPackageJson.scripts["prepare:runtimes:arm64"], /\bnpm run fetch:codex:arm64\b/);
+    assert.doesNotMatch(repoPackageJson.scripts["prepare:runtimes:arm64"], /\bnpm run fetch:codex\b(?!:arm64)/);
+    const releaseWorkflowText = fs.readFileSync(
+      path.join(__dirname, "..", ".github", "workflows", "release.yml"),
+      "utf8",
+    );
+    assert.match(releaseWorkflowText, /fetch-codex-runtime\.mjs --platform "darwin-\$\{BUILD_ARCH\}"/);
   } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
   }

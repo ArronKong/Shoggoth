@@ -118,6 +118,7 @@ function createDesktopAppUpdateController(options = {}) {
   let disposed = false;
   let installingOnQuit = false;
   let skipQuitInstall = false;
+  let allowQuitForInstall = false;
   const updaterListeners = [];
 
   const publicState = () => ({ ...state });
@@ -144,6 +145,7 @@ function createDesktopAppUpdateController(options = {}) {
   };
   const recoverInstall = (error) => {
     nativeInstallPending = false;
+    allowQuitForInstall = false;
     if (installRecoveryPromise) return installRecoveryPromise;
     const reason = installFailureReason(error);
     reportFailure("install", reason, null, error);
@@ -163,8 +165,14 @@ function createDesktopAppUpdateController(options = {}) {
     updaterListeners.push([target, name, handler]);
   };
   const quitAndInstall = () => {
+    allowQuitForInstall = true;
     if (updater.autoRunAppAfterInstall) updateState({ installPhase: "restarting" });
-    updater.quitAndInstall();
+    try {
+      updater.quitAndInstall();
+    } catch (error) {
+      allowQuitForInstall = false;
+      throw error;
+    }
   };
 
   const check = ({ manual = true } = {}) => {
@@ -227,6 +235,7 @@ function createDesktopAppUpdateController(options = {}) {
   });
   const install = async ({ automatic = false } = {}) => {
     if (disposed || !updater || !state.canInstall) return false;
+    allowQuitForInstall = false;
     updateState({ status: "preparing", canCheck: false, canInstall: false,
       installPhase: "checkingSpace", installBlockReason: null });
     let storage;
@@ -358,12 +367,12 @@ function createDesktopAppUpdateController(options = {}) {
     getState: publicState,
     check,
     handleBeforeQuit(event) {
-      if (disposed || skipQuitInstall || !state.automaticUpdates) return false;
-      if (installingOnQuit && ["preparing", "recovering"].includes(state.status)) {
+      if (disposed || skipQuitInstall || allowQuitForInstall) return false;
+      if (nativeInstallPending || ["preparing", "installing", "recovering"].includes(state.status)) {
         event.preventDefault();
         return true;
       }
-      if (!state.canInstall) return false;
+      if (!state.automaticUpdates || !state.canInstall) return false;
       event.preventDefault();
       installingOnQuit = true;
       void install({ automatic: true }).then((started) => {
@@ -375,6 +384,7 @@ function createDesktopAppUpdateController(options = {}) {
       if (disposed) return;
       disposed = true;
       nativeInstallPending = false;
+      allowQuitForInstall = false;
       clearSchedule();
       for (const [target, name, handler] of updaterListeners) target.removeListener?.(name, handler);
       ipcMain.removeHandler(CHANNELS.getState);
