@@ -884,3 +884,140 @@ console.log('PASS installed dialog identities: registry, eight official componen
   console.log('PASS staged catalog lifecycle: details/add/pending/reopen/configure/ready/remove and storage failure retain the original mutation boundary');
  }finally{if(dialog)await unmount();for(const key of Object.keys(api))delete api[key];Object.assign(api,originalApi);}
 }
+
+// Custom connector header button and paste JSON flow.
+{
+ const originalApi={...api};
+ const resources=load('../app/manage-ui/src/i18n/mcpConnectorResources.ts',uiRequire).mcpConnectorResources;
+ const rootRequire=createRequire(new URL('../package.json',import.meta.url));
+ const featured=JSON.parse(fs.readFileSync(new URL('../app/agent-service/data/mcp-featured-servers.json',import.meta.url),'utf8'));
+ const officialCatalog=JSON.parse(fs.readFileSync(new URL('../app/agent-service/data/official-skill-connectors.json',import.meta.url),'utf8'));
+ const cache=load('../app/manage-ui/src/lib/usePageCache.ts',uiRequire);
+ const connectorAddButton=loadConnectorAddButton();
+ const styles={masked:'masked-class',codeArea:'code-area-class',modeTabs:'mode-tabs',fields:'fields',field:'field',error:'error',connectionPanel:'connection-panel'};
+ let lang='en',listCalls=0,imports=[],importResult={revision:15,servers:[],errors:[]};
+ const translate=(key,options)=>{
+  const parts=key.split('.');
+  if(parts[0]==='mcpConnectors'){
+   let value=resources[lang];
+   for(const part of parts.slice(1))value=value?.[part];
+   if(typeof value==='string')return value.replace(/\{\{(\w+)\}\}/g,(_,k)=>String(options?.[k]??''));
+  }
+  return key;
+ };
+ const customApi={
+  ...api,
+  listMcpConnectors:async()=>{listCalls++;return {revision:14,servers:[]};},
+  searchMcpRegistry:async()=>({items:[],featured:[],nextCursor:null,cachedAt:1}),
+  importMcpConnectors:async(config,revision)=>{imports.push({config,revision});return importResult;},
+  formatMcpError:(error,t)=>{
+   const map={MCP_SERVER_URL_INVALID:'mcpConnectors.errors.url',MCP_IMPORT_INVALID:'mcpConnectors.errors.import'};
+   return t(map[error?.code]||'mcpConnectors.errors.fallback');
+  },
+ };
+ const customDialogMod=load('../app/manage-ui/src/pages/McpConnectorDialog.tsx',name=>{
+  if(name==='../lib/productTelemetry')return connectorTelemetryStub;
+  if(name==='../components/McpConnectorIcon')return {__esModule:true,default:props=>React.createElement('i',{'data-dialog-icon':props.iconId||props.identity})};
+  if(name==='../components/ConnectorTools')return {__esModule:true,default:()=>null};
+  if(name==='../components/ConnectorDetails')return connectorDetails;
+  if(name==='../../../agent-service/data/mcp-bundled-bridge-versions.json')return bundledBridgeVersions;
+  if(name==='react')return React;if(name==='react/jsx-runtime')return uiRequire(name);
+  if(name==='react-i18next')return {useTranslation:()=>({t:translate,i18n:{resolvedLanguage:lang}})};
+  if(name==='../components/Modal')return {__esModule:true,default:({children,footer,subtitle,title})=>React.createElement('section',{'data-custom-modal':true},React.createElement('header',{},title),children,React.createElement('p',{},subtitle),footer)};
+  if(name==='../components/ui')return {useConfirm:()=>async()=>true};
+  if(name==='../api/mcpConnectors')return customApi;
+  if(name==='../lib/mcpConnectorUi')return helpers;
+  if(name==='../lib/mcpRecommendationCatalog')return catalog;
+  if(name==='../../../agent-service/data/mcp-featured-presets.json')return {__esModule:true,default:recommendations};
+  if(name==='../../../core/flightaware-connector-policy.json')return {__esModule:true,default:JSON.parse(fs.readFileSync(new URL('../app/core/flightaware-connector-policy.json',import.meta.url),'utf8'))};
+  if(name.endsWith('.module.css'))return {__esModule:true,default:styles};
+  throw Error('Unexpected custom dialog import '+name);
+ },{window:dialogWindow});
+ const events=new EventTarget();
+ const customPageMod=load('../app/manage-ui/src/pages/ConnectorsPage.tsx',name=>{
+  if(name==='react'||name==='react/jsx-runtime')return uiRequire(name);
+  if(name==='../lib/productTelemetry')return connectorTelemetryStub;
+  if(name==='../../../core/data/product-telemetry-catalog.json')return {__esModule:true,default:rootRequire('./app/core/data/product-telemetry-catalog.json')};
+  if(name==='../components/ConnectorDetails')return connectorDetails;
+  if(name==='../components/ConnectorAddButton')return connectorAddButton;
+  if(name==='react-i18next')return {useTranslation:()=>({t:translate,i18n:{resolvedLanguage:lang}})};
+  if(name==='react-router-dom')return {useLocation:()=>({search:''})};
+  if(name==='../api/mcpConnectors')return customApi;
+  if(name==='../lib/usePageCache')return cache;
+  if(name==='../lib/usePendingConnectors')return {usePendingConnectors:()=>({ids:[],add(){},remove(){}})};
+  if(name==='../lib/useMcpConnectorRefresh')return {useMcpConnectorRefresh(){}};
+  if(name==='../lib/mcpConnectorUi')return helpers;
+  if(name==='../lib/mcpRecommendationCatalog')return catalog;
+  if(name==='../lib/page-refresh')return {useRegisterPageLoading(){},useRegisterPageRefresh(){}};
+  if(name==='../../../agent-service/data/mcp-featured-servers.json')return {__esModule:true,default:featured};
+  if(name==='../../../agent-service/data/mcp-featured-presets.json')return {__esModule:true,default:recommendations};
+  if(name==='./McpConnectorDialog')return customDialogMod;
+  if(name==='./LarkCliConnector')return {__esModule:true,default:()=>null,useLarkCliConnector:()=>({data:{canRemove:false},refresh:async()=>{},loading:false}),LarkCliInstalledRow:()=>null,LarkCliRecommendation:()=>null};
+  if(name==='./OfficialSkillConnectors')return {__esModule:true,default:()=>null,useOfficialSkillConnectors:()=>({data:{items:[]},refresh:async()=>{},loading:false}),officialConnectorDefinitions:officialCatalog,OfficialSkillInstalledRows:()=>null,OfficialSkillRecommendation:()=>null};
+  if(name==='../components/McpApprovalInbox')return {__esModule:true,default:()=>null};
+  if(name==='../components/AppleDeviceConnectors')return {AppleDeviceRows:()=>null,useAppleDeviceConnectors:()=>({count:0})};
+  if(name==='../components/McpConnectorIcon')return {__esModule:true,default:props=>React.createElement('i',{'data-icon':props.iconId||props.identity})};
+  if(name==='../components/PageHead')return {PageHead:({title,subtitle,actions})=>React.createElement('header',{'data-page-head':true},React.createElement('h1',{},title),subtitle,React.createElement('div',{'data-page-head-actions':true},actions))};
+  if(name==='../components/Modal')return {__esModule:true,default:()=>null};
+  if(name.endsWith('.module.css'))return {__esModule:true,default:styles};
+  throw Error('Unexpected custom page import '+name);
+ },{window:events,document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},URLSearchParams,setTimeout,clearTimeout});
+ const flush=async()=>{for(let i=0;i<5;i++)await new Promise(setImmediate);};
+ let rendered;
+ try{
+  await Renderer.act(async()=>{cache.invalidatePageCache();rendered=Renderer.create(React.createElement(customPageMod.default));await flush();});
+  const headActions=()=>rendered.root.findByProps({'data-page-head-actions':true});
+  const customBtn=()=>headActions().findByType('button');
+  assert.equal(customBtn().props.children,resources.en.custom,'English ConnectorsPage header renders Custom connector button');
+  lang='zh-CN';await Renderer.act(async()=>rendered.update(React.createElement(customPageMod.default)));
+  assert.equal(customBtn().props.children,resources['zh-CN'].custom,'Chinese ConnectorsPage header renders localized custom button');
+  lang='en';await Renderer.act(async()=>rendered.update(React.createElement(customPageMod.default)));
+
+  // Clicking custom button opens McpConnectorDialog in custom mode with top-level mode tabs.
+  await Renderer.act(async()=>{customBtn().props.onClick();await flush();});
+  const modal=()=>rendered.root.findByProps({'data-custom-modal':true});
+  assert.equal(modal().findAllByType('details').length,0,'custom mode exposes mode tabs directly instead of inside an advanced disclosure');
+  const modeGroup=modal().findByProps({role:'group'});
+  assert.deepEqual(modeGroup.findAllByType('button').map(b=>b.props.children),[resources.en.remote,resources.en.command,resources.en.paste]);
+  // Verify secret masking remains active for accessToken and clientSecret in remote mode.
+  const accessTokenInput=modal().findAllByType('label').find(l=>l.findAllByType('span').some(s=>s.props.children===resources.en.accessToken)).findByType('input');
+  assert.equal(accessTokenInput.props.type,'password','accessToken remains masked');
+  const oauthCheckbox=modal().findByProps({type:'checkbox'});
+  await Renderer.act(async()=>oauthCheckbox.props.onChange({target:{checked:true}}));
+  const clientSecretInput=modal().findAllByType('label').find(l=>l.findAllByType('span').some(s=>s.props.children===resources.en.clientSecret)).findByType('input');
+  assert.equal(clientSecretInput.props.type,'password','clientSecret remains masked');
+
+  // Switch to paste mode: unused fields hidden, config textarea unmasked.
+  const pasteBtn=modeGroup.findAllByType('button').find(b=>b.props.children===resources.en.paste);
+  await Renderer.act(async()=>pasteBtn.props.onClick());
+  const labelTexts=modal().findAllByType('label').map(l=>l.findAllByType('span')[0]?.props.children);
+  assert.deepEqual(labelTexts,[resources.en.config],'paste mode hides unused name, headers, env, accessToken and oauthClient fields');
+  const textarea=modal().findByType('textarea');
+  assert.equal(textarea.props.className.includes('masked-class'),false,'config textarea is not masked as password bullets');
+  assert.equal(textarea.props.className.includes('code-area-class'),true,'config textarea uses monospace code styling');
+
+  // Failing import preserves pasted JSON and displays failing server names beside localized messages.
+  const sampleJson='{"mcpServers":{"postgres":{"url":"http://db.internal/mcp"}}}';
+  await Renderer.act(async()=>textarea.props.onChange({target:{value:sampleJson}}));
+  importResult={revision:15,servers:[],errors:[{name:'postgres',errorCode:'MCP_SERVER_URL_INVALID'},{name:'broken',errorCode:'MCP_IMPORT_INVALID'}]};
+  const saveBtn=()=>modal().findAllByType('button').find(b=>b.props.children===resources.en.flow.saveConnect);
+  const callsBeforeFail=listCalls;
+  await Renderer.act(async()=>{saveBtn().props.onClick();await flush();});
+  assert.equal(imports.length,1);assert.equal(imports[0].config,sampleJson);
+  assert.equal(modal().findByType('textarea').props.value,sampleJson,'pasted JSON is preserved when import returns errors');
+  assert.ok(listCalls>callsBeforeFail,'installed connectors refresh after import');
+  const alert=modal().findByProps({role:'alert'});
+  const alertText=alert.children.join('');
+  assert.ok(alertText.includes(`postgres: ${resources.en.errors.url}`),'error includes failing server name and localized URL error');
+  assert.ok(alertText.includes(`broken: ${resources.en.errors.import}`),'error includes second failing server name and localized import error');
+
+  // Valid import clears state, refreshes installed connectors, and closes modal.
+  importResult={revision:16,servers:[{...server,id:'imported-1',name:'github'}],errors:[]};
+  const callsBeforeSuccess=listCalls;
+  await Renderer.act(async()=>{saveBtn().props.onClick();await flush();});
+  assert.equal(imports.length,2);
+  assert.ok(listCalls>callsBeforeSuccess,'installed connectors refresh after successful import');
+  assert.equal(rendered.root.findAllByProps({'data-custom-modal':true}).length,0,'modal closes after successful import');
+  console.log('PASS custom MCP button and paste flow: bilingual header trigger, top-level tabs, unmasked monospace JSON, hidden unused fields, error preservation with server names, and clean close on success');
+ }finally{if(rendered)await Renderer.act(async()=>rendered.unmount());for(const key of Object.keys(api))delete api[key];Object.assign(api,originalApi);}
+}

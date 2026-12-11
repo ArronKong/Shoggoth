@@ -138,7 +138,7 @@ export default function ConnectorsPage() {
 
   const error = (message: string | null, retry: () => void) => message && <p className={s.error} role="alert">{tr("loadFailed")} <button type="button" className={s.textButton} onClick={retry}>{tr("retry")}</button></p>;
   const unavailableName = (id: string) => mcpConnectorName(id.slice(9), mcpRegistrySummary(id.slice(9))?.name || id.slice(9));
-  return <div className={`page management-page management-page--scroll-card ${s.page}`}><PageHead title={tr("title")} subtitle={tr("subtitle")} />
+  return <div className={`page management-page management-page--scroll-card ${s.page}`}><PageHead title={tr("title")} subtitle={tr("subtitle")} actions={<button type="button" className="btn-secondary btn-md" onClick={() => setDialog({})}>{tr("custom")}</button>} />
     <div className={`management-page__scroll-card ${s.contentCard}`}>
     {new URLSearchParams(location.search).has("legacy") && <p className={s.notice}>{tr("retired")}</p>}
     <McpApprovalInbox embedded />
