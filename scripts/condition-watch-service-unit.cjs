@@ -426,6 +426,11 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const hits = await ipc("watch.activities", { sinceMs: matchedAt, limit: 50, cursor: null });
   assert.equal(hits.items.length, 2, "Both hits still count on the Task Board");
   assert.deepEqual(hits.items.filter(row => row.summary).map(row => row.summary), [directNotices()[0].content.text]);
+  const deliveredHit = hits.items.find(row => row.summary);
+  assert.deepEqual(deliveredHit.sources, directNotices()[0].content.proactiveNotice.sources, "The Dashboard shows the notice's own sources");
+  assert.ok(deliveredHit.sources.length > 0);
+  assert.deepEqual(deliveredHit.conversation, { kind: "chat", sessionKey: liveSession.sessionKey }, "The Dashboard can open the delivering chat");
+  assert.ok(hits.items.filter(row => !row.summary).every(row => row.sources === undefined && row.conversation === undefined));
   assert.deepEqual((await ipc("watch.activities", { sinceMs: matchedAt + 1, limit: 50, cursor: null })).items, []);
 
   // Restart with a committed hit and no destination message.

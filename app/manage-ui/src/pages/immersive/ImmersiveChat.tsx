@@ -983,7 +983,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               )}
               {m.publishedFileParts && <ChatPublishedMedia markdownParts={m.publishedFileParts} onOpen={openLightbox} />}
               {prompts.length > 0 && (
-                <div className={`${styles.asstCard} ${styles.promptCard}`} data-glass-panel>
+                <div className={`${styles.asstCard} ${styles.promptCard}`} data-glass-panel data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                   {prompts.map((p) => (
                     <ChatPromptCard key={p.id} entry={p} onRespond={onRespondPrompt} agentName={sessionTitle || undefined} />
                   ))}

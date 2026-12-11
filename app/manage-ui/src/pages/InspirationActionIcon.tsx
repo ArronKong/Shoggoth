@@ -1,7 +1,8 @@
 import styles from './InspirationStatusIcon.module.css';
 
 const toolbarPaths = {
-  session: 'M3 12a7 7 0 0 1 7-7h4a7 7 0 0 1 0 14H3z',
+  // Speech bubble whose top-left corner is square (radius 0), the other corners round.
+  session: 'M3 5h11a7 7 0 0 1 0 14h-4a7 7 0 0 1-7-7z',
   favorite: 'm12 3.3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L2.9 9.9l6.3-.9z',
   delete: 'M3.5 6.5h17M9 6.5v-2a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 6.5V18a2.5 2.5 0 0 0 2.5 2.5h7A2.5 2.5 0 0 0 18 18V6.5M10 10.5v6m4-6v6',
   // The chat composer's send glyph (chatIcons IconSend), for handing a card to an agent.
