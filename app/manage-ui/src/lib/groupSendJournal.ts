@@ -45,6 +45,12 @@ const part = (value: string) => typeof value === "string" && value.length > 0 &&
 const sendKey = (scope: string, groupId: string, id: string) => JSON.stringify([scope, groupId, id]);
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 const terminal = (record: GroupSendRecord) => record.phase === "observed" || record.phase === "rejected";
+function compareTerminalSend(a: GroupSendRecord, b: GroupSendRecord): number {
+  const aTime = a.lastCheckedAt ?? a.createdAt, bTime = b.lastCheckedAt ?? b.createdAt;
+  if (aTime !== bTime) return aTime - bTime;
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+}
 const phases = new Set<SendPhase>(["prepared", "submitting", "accepted_awaiting_echo", "observed", "rejected", "needs_verification"]);
 function validAttachment(value: unknown): value is InspirationAttachment {
   const item = value as InspirationAttachment;
@@ -184,12 +190,29 @@ export class GroupSendJournal {
       tx.onerror = () => { /* onabort rejects after the transaction has rolled back */ };
     });
   }
-  private bounded(sends: GroupSendRecord[], drafts: ComposerSnapshot[], tx: IDBTransaction) {
-    const retained = sends.filter(row => !terminal(row) || Date.now() - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
-    for (const row of sends) if (!retained.includes(row)) tx.objectStore("send_journal").delete(row.key);
+  private bounded(sends: GroupSendRecord[], drafts: ComposerSnapshot[], tx: IDBTransaction): Set<string> {
+    const now = Date.now();
+    let retained = sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
+    const draftsBytes = bytes(drafts);
+    let totalBytes = bytes(retained) + draftsBytes;
+    if (retained.length > this.limits.records || totalBytes > this.limits.bytes) {
+      const evictable = retained.filter(terminal).sort(compareTerminalSend);
+      const evictedKeys = new Set<string>();
+      let remainingCount = retained.length;
+      for (const candidate of evictable) {
+        if (remainingCount <= this.limits.records && totalBytes <= this.limits.bytes) break;
+        evictedKeys.add(candidate.key);
+        totalBytes -= bytes(candidate) + (remainingCount > 1 ? 1 : 0);
+        remainingCount--;
+      }
+      if (evictedKeys.size > 0) retained = retained.filter(row => !evictedKeys.has(row.key));
+    }
     if (retained.length > this.limits.records || drafts.length > this.limits.drafts
       || [...retained, ...drafts].some(row => bytes(row) > this.limits.entryBytes)
-      || bytes(retained) + bytes(drafts) > this.limits.bytes) throw new GroupJournalError("GROUP_JOURNAL_FULL");
+      || bytes(retained) + draftsBytes > this.limits.bytes) throw new GroupJournalError("GROUP_JOURNAL_FULL");
+    const retainedKeys = new Set(retained.map(row => row.key));
+    for (const row of sends) if (!retainedKeys.has(row.key)) tx.objectStore("send_journal").delete(row.key);
+    return retainedKeys;
   }
   async read(ownerScope: string, groupId: string): Promise<{ sends: GroupSendRecord[]; draft: ComposerSnapshot | null; foreignPending: number }> {
     if (!part(ownerScope) || !part(groupId)) throw new GroupJournalError("GROUP_JOURNAL_SCOPE_UNAVAILABLE");
@@ -338,8 +361,8 @@ export class GroupSendJournal {
       if (current.phase === "accepted_awaiting_echo" && !["observed", "accepted_awaiting_echo"].includes(patch.phase ?? current.phase)) return current;
       const next = { ...current, ...patch, lastError: patch.lastError === undefined ? current.lastError : patch.lastError?.slice(0, 2000) ?? null,
         revision: current.revision + 1 };
-      this.bounded([...sends.filter(row => row.key !== next.key), next], drafts, tx);
-      tx.objectStore("send_journal").put(next); return next;
+      const retainedKeys = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts, tx);
+      if (retainedKeys.has(next.key)) tx.objectStore("send_journal").put(next); return next;
     });
     this.changed(record.ownerScope, record.groupId); return result;
   }
@@ -365,8 +388,8 @@ export class GroupSendJournal {
         draft = { ...draft, composer: emptyGroupComposer(), revision: draft.revision + 1, storageRevision: draft.storageRevision + 1, updatedAt: Date.now() };
         tx.objectStore("composer_snapshots").put(draft);
       }
-      this.bounded([...sends.filter(row => row.key !== next.key), next], drafts.filter(row => row.key !== draft?.key).concat(draft ? [draft] : []), tx);
-      tx.objectStore("send_journal").put(next); return { record: next, draft };
+      const retainedKeys = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts.filter(row => row.key !== draft?.key).concat(draft ? [draft] : []), tx);
+      if (retainedKeys.has(next.key)) tx.objectStore("send_journal").put(next); return { record: next, draft };
     });
     this.changed(record.ownerScope, record.groupId); return result;
   }

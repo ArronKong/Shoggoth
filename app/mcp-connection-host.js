@@ -8,8 +8,37 @@ const { acquirePrivateWriterLease } = require("./agent-service/private-writer-le
 const { ensurePrivateDirectoryTree, lstatIfExists, serviceError } = require("./agent-service/security");
 const { mcpConnectorSubjectId } = require("./core/mcp-connector-identity");
 const FIXED_CONFIRMATION = "The requested MCP connector is ready. Continue the previous task using mcp_server_tools and mcp_server_call. No credentials are included in this message.";
+const MAX_ACK_RECEIPTS = 1024;
+const UNKNOWN_ACK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const error = code => serviceError(code,code);
 const fingerprint = value => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+function compareAckReceipt([idA, a], [idB, b]) {
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+  return idA < idB ? -1 : idA > idB ? 1 : 0;
+}
+function selectEvictableAckReceipts(receipts, { maxCount = MAX_ACK_RECEIPTS, now = Date.now(), inFlight = null, unknownRetentionMs = UNKNOWN_ACK_RETENTION_MS } = {}) {
+  const entries = Object.entries(receipts);
+  const needed = entries.length - maxCount;
+  if (needed <= 0) return [];
+  const accepted = [], expiredUnknown = [];
+  for (const entry of entries) {
+    const [id, receipt] = entry;
+    if (receipt.status === "pending" || inFlight?.has(id)) continue;
+    if (receipt.status === "accepted") accepted.push(entry);
+    else if (receipt.status === "unknown" && now - receipt.updatedAt >= unknownRetentionMs) expiredUnknown.push(entry);
+  }
+  accepted.sort(compareAckReceipt);
+  expiredUnknown.sort(compareAckReceipt);
+  const evictable = [...accepted, ...expiredUnknown];
+  if (evictable.length < needed) throw error("MCP_CONNECTION_ACK_CAPACITY");
+  return evictable.slice(0, needed).map(([id]) => id);
+}
+function pruneAckReceipts(receipts, options = {}) {
+  const evicted = selectEvictableAckReceipts(receipts, options);
+  for (const id of evicted) delete receipts[id];
+  return evicted;
+}
 function brokerUrl(origin) {
   const url = new URL(origin);
   if (url.protocol !== "http:" || !["127.0.0.1","localhost"].includes(url.hostname) || url.username || url.password) throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
@@ -57,7 +86,7 @@ function acquireMcpConnectionAckLease({paths}) {
   };
   return {verify,release(){if(released)return false;const result=lease.release();released=true;return result;}};
 }
-function prepareMcpConnectionAckRestore({paths,stagedStateDir}) {
+function prepareMcpConnectionAckRestore({paths,stagedStateDir,now=Date.now}) {
   ensurePrivateDirectoryTree(stagedStateDir,paths.trustedRoot);
   if (path.resolve(paths.stateDir) === path.resolve(stagedStateDir) || lstatIfExists(paths.stateDir) && fs.realpathSync(paths.stateDir) === fs.realpathSync(stagedStateDir)) throw error("MCP_CONNECTION_ACK_RESTORE_CONFLICT");
   const sourcePath=path.join(paths.stateDir,"mcp-connection-acks-v1.json"),stagePath=path.join(stagedStateDir,"mcp-connection-acks-v1.json");
@@ -69,7 +98,7 @@ function prepareMcpConnectionAckRestore({paths,stagedStateDir}) {
     const old=merged[id];if(old&&(old.fingerprint!==receipt.fingerprint||old.sessionKey!==receipt.sessionKey))throw error("MCP_CONNECTION_ACK_RESTORE_CONFLICT");
     merged[id]={...receipt,status:receipt.status==="pending"?"unknown":receipt.status};
   }
-  if(Object.keys(merged).length>1024)throw error("MCP_CONNECTION_ACK_CAPACITY");
+  pruneAckReceipts(merged,{maxCount:MAX_ACK_RECEIPTS,now:now(),unknownRetentionMs:UNKNOWN_ACK_RETENTION_MS});
   const value={schemaVersion:1,receipts:merged};validateAckReceipts(value);
   if(source||staged){ensurePrivateDirectoryTree(stagedStateDir,paths.trustedRoot);atomicWritePrivateFile(stagePath,`${JSON.stringify(value)}\n`,{trustedRoot:paths.trustedRoot});}
   const verifySourceUnchanged=()=>{
@@ -113,10 +142,11 @@ class McpConnectionHost {
     if(old&&old.fingerprint!==digest||active&&active.fingerprint!==digest)throw error("FEDERATION_OPERATION_CONFLICT");
     if(active)return active.promise;
     if(old)return {requestId:params.requestId,status:old.status==="accepted"?"accepted":"unknown",sessionKey:old.sessionKey};
-    if(Object.keys(this.receipts).length>=1024)throw error("MCP_CONNECTION_ACK_CAPACITY");
+    if(Object.keys(this.receipts).length>=MAX_ACK_RECEIPTS)selectEvictableAckReceipts(this.receipts,{maxCount:MAX_ACK_RECEIPTS-1,now:this.now(),inFlight:this.inFlight,unknownRetentionMs:UNKNOWN_ACK_RETENTION_MS});
     const record={fingerprint:digest,promise:null};
     record.promise=(async()=>{
       const {owner}=await this.owner(params);if(this.closed)throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
+      pruneAckReceipts(this.receipts,{maxCount:MAX_ACK_RECEIPTS-1,now:this.now(),inFlight:this.inFlight,unknownRetentionMs:UNKNOWN_ACK_RETENTION_MS});
       const receipt={fingerprint:digest,sessionKey:owner.sessionKey,status:"pending",createdAt:this.now(),updatedAt:this.now()};this.receipts[params.requestId]=receipt;
       try{this._persist();}catch{receipt.status="unknown";return {requestId:params.requestId,status:"unknown",sessionKey:owner.sessionKey};}
       try{await this.send({origin:this.origin,owner,requestId:params.requestId,WebSocket:this.Socket,sockets:this.sockets});receipt.status="accepted";receipt.updatedAt=this.now();this._persist();}
