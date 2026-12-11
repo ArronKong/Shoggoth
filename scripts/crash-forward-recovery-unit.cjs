@@ -125,6 +125,13 @@ test("recoverInterruptedPrivateFile preserves uncertain and errors for genuine a
     );
     fs.unlinkSync(backup2);
 
+    // 2b. preservePostRenameBackup: true defers post-rename cleanup to callers with custom validation
+    assert.equal(
+      recoverInterruptedPrivateFile(target, { trustedRoot: root, preservePostRenameBackup: true }),
+      "uncertain",
+    );
+    assert.equal(fs.existsSync(backup1), true);
+
     // 3. Unsafe permissions on backup -> PRIVATE_FILE_RECOVERY_UNSAFE
     fs.chmodSync(backup1, 0o644);
     assert.throws(

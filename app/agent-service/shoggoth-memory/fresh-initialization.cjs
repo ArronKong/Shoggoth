@@ -88,7 +88,7 @@ class FreshMemoryInitialization {
   // Before first publication, only the fixed private temp is recoverable.
   // Unrelated files still prevent issuing a fresh owner.
   if(!exists(l.manifest)&&fs.readdirSync(l.directory).some(name=>name!=="owner.json.tmp"))return;
-  const recovery=recoverInterruptedPrivateFile(l.manifest,{trustedRoot:this.paths.trustedRoot});
+  const recovery=recoverInterruptedPrivateFile(l.manifest,{trustedRoot:this.paths.trustedRoot,preservePostRenameBackup:true});
   if(recovery!=="uncertain")return;
   // The generic writer cannot interpret a published new target plus its old
   // backup. Here the fixed owner schema proves the exact two legal transitions.

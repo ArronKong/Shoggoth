@@ -139,7 +139,8 @@ function recoverInterruptedPrivateFile(target, options = {}) {
     fsyncPrivateParent(parent, fileSystem);
     return "recovered";
   }
-  if (targetStat.dev === backupStat.dev && targetStat.ino !== backupStat.ino
+  if (!options.preservePostRenameBackup
+    && targetStat.dev === backupStat.dev && targetStat.ino !== backupStat.ino
     && targetStat.nlink === 1 && backupStat.nlink === 1 && !tempStat) {
     validatePrivateStat(targetStat, target);
     validatePrivateStat(backupStat, backupPath);
