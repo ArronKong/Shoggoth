@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const { MAX_PROMPT_BYTES } = require("./pending-command-inbox");
 const { WORK_RUN_FIELDS, validateWorkRun } = require("./product-store");
+const { exactObject } = require("../core/object-json-helpers");
 
 const DOMAIN_SOURCES = new Set(["kanban", "cron", "inspiration", "proactive", "automation"]);
 const PROACTIVE_PAYLOAD_FIELDS = Object.freeze(["run", "monitor", "prompt", "scheduledAt", "recovered"]);
@@ -25,13 +26,6 @@ function executorError(code, message) {
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validOpaqueId(value, maxLength = 128) {

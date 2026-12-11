@@ -129,6 +129,7 @@ const WATCH_REVIEW_PURPOSE = "condition_watch_review";
 const CONVERSATION_COMPACTION_PURPOSE = "conversation_compaction";
 const { startSummaryDeadline, waitForMaintenance } = require("./summary-deadline");
 const { effectiveSearchWindow, searchResultBudget } = require("./search-result-budget");
+const { exactObject } = require("../core/object-json-helpers");
 const CODEX_SUMMARY_ERROR_CODES = Object.freeze({ MEMORY_IMPORT_MODEL_FAILED: "MODEL_ONLY_FAILED",
   MEMORY_IMPORT_RUNTIME_UNISOLATED: "MODEL_ONLY_FAILED", MEMORY_IMPORT_OUTPUT_INVALID: "MODEL_ONLY_OUTPUT_INVALID",
   LEARNING_UNSUPPORTED: "MODEL_ONLY_UNSUPPORTED" });
@@ -480,13 +481,6 @@ function requireMethods(value, methods, name) {
       `WorkRunCoordinator 需要 ${name}`,
     );
   }
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function runtimeSessionIdOf(value) {

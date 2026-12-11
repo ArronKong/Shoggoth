@@ -56,6 +56,7 @@ const MCP_RESIDENT_TOOL_EXPOSURE_ARG = "--shoggoth-tool-exposure=resident";
 const productToolExposure = require("./agent-service/product-tool-exposure");
 const productToolResults = require("./agent-service/product-tool-results");
 const { withActivityTitle, splitActivityArguments } = require("./agent-service/tool-activity");
+const { exactObject } = require("./core/object-json-helpers");
 const FEDERATION_MCP_CLIENT_ENV = "SHOGGOTH_FEDERATION_MCP_CLIENT";
 const FEDERATION_MCP_AUTH_FILE_ENV = "SHOGGOTH_FEDERATION_MCP_AUTH_FILE";
 const MCP_MAX_FRAME_BYTES = 64 * 1024;
@@ -144,13 +145,6 @@ function resolveMcpCryptoRequestTimeout({ explicitTimeoutMs, isPackaged, default
   // 可能明显超过 broker 的通用 8 秒默认值，但仍须受 MCP 启动总预算约束。
   if (isPackaged === true && defaultApp !== true) return MCP_PACKAGED_CRYPTO_TIMEOUT_MS;
   return undefined;
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function isCanonicalBase64Url(value, bytes) {

@@ -7,6 +7,7 @@ const { atomicWritePrivateFile, readPrivateFile, validatePrivateStat, writeFully
 const { ensurePrivateDirectoryTree, lstatIfExists, serviceError } = require("./security");
 const { validateCanonicalOwnedDirectory, sameIdentity } = require("./runtime-storage-inspector");
 const { listProfileSessions } = require("./chat-session-lookup");
+const { stableJson } = require("../core/object-json-helpers");
 
 const SCHEMA_VERSION = 1;
 const MAX_LOG_BYTES = 64 * 1024 * 1024;
@@ -21,13 +22,6 @@ const SUPPRESSING_REASONS = new Set(["forgotten", "memory_removed", "user_delete
 const COMMAND_REASONS = new Set(["forgotten", "memory_removed"]);
 
 function policyError(code, message) { return serviceError(code, message); }
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 function checksum(value) {
   const copy = { ...value };
   delete copy.checksum;

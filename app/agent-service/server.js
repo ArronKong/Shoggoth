@@ -138,6 +138,7 @@ const { GroupMemberDirectory } = require("./group-member-directory");
 const { GroupExternalExecutor } = require("./group-external-executor");
 const { GroupDraftTracker } = require("./group-drafts");
 const { GroupAdapterChannel } = require("./group-adapter-channel");
+const { exactObject } = require("../core/object-json-helpers");
 const { isGroupChatRun } = require("./group-chat-run");
 const { GROUP_CHAT_SERVICE_METHODS, PUBLIC_MESSAGES: GROUP_CHAT_PUBLIC_MESSAGES, validateParams: validateGroupChatParams, validateResult: validateGroupChatResult } = require("./group-chat-protocol");
 const GROUP_CHAT_SERVICE_METHOD_SET = new Set(GROUP_CHAT_SERVICE_METHODS);
@@ -408,13 +409,6 @@ const PROVIDER_PUBLIC_ERROR_CODES = new Set([
   "PROVIDER_VALIDATION_PARAMS_INVALID",
   "PROVIDER_VALIDATION_STALE",
 ]);
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
 
 function cloneMcpToolResult(value, state = { nodes: 0 }, depth = 0) {
   state.nodes += 1;

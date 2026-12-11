@@ -25,6 +25,9 @@ const {
 const { WORK_RUN_STATUSES } = require("./work-run");
 const { validScheduleRecovery } = require("./native-cron-recovery-store");
 const { validCronModelSelection } = require("./native-cron-model");
+const { ownDataObject: isOwnDataObject, exactObject: isExactObject } = require("../core/object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectUndefined: true });
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true, rejectUndefined: true });
 
 const MAX_CONTENT_PREVIEW_BYTES = 512;
 const MAX_CONTENT_READ_BYTES = 32 * 1024;
@@ -213,18 +216,6 @@ function failResponse(code = "DOMAIN_RESPONSE_INVALID") {
   throw protocolError(code);
 }
 
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
-  });
-}
-
 function probeOwnDataValue(value, key) {
   try {
     if (value === null || (typeof value !== "object" && typeof value !== "function")) {
@@ -238,12 +229,6 @@ function probeOwnDataValue(value, key) {
   } catch {
     return { ok: false, found: false, value: undefined };
   }
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validString(value, maxBytes, options = {}) {

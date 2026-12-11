@@ -11,6 +11,7 @@ const {
   writeFully,
 } = require("./private-file");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const WRITER_LEASE_VERSION = 1;
 const MAX_WRITER_LEASE_BYTES = 4096;
@@ -20,13 +21,6 @@ const LEASE_FIELDS = Object.freeze([
 
 function leaseError(code, message) {
   return serviceError(code, message);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function sameFile(left, right) {

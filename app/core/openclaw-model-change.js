@@ -17,6 +17,7 @@ const {
   readDefaultModelPolicyAllow,
   readAgentModelPolicyAllow,
 } = require("./openclaw-agent-config");
+const { stableJson } = require("./object-json-helpers");
 
 /** 模型变更依赖或状态机错误，code/stage 可安全返回协调器。 */
 class OpenClawModelChangeError extends Error {
@@ -49,15 +50,6 @@ function publicSourceModel(model) {
   return Object.fromEntries(Object.entries(model).filter(([key]) => (
     ["id", "name", "contextWindow", "maxTokens", "reasoning"].includes(key)
   )));
-}
-
-/** 稳定序列化用于 fingerprint 快照比较，不受对象键插入顺序影响。 */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /** 构造只含稳定 code/stage 的 blocked 结果，避免把上游错误正文公开。 */

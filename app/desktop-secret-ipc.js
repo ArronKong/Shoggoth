@@ -1,5 +1,8 @@
 "use strict";
 
+const { ownDataObject: isOwnDataObject } = require("./core/object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectUndefined: true });
+
 const CHANNELS = Object.freeze({
   modelProvider: "shoggoth:secret:reveal-model-provider",
   env: "shoggoth:secret:reveal-env",
@@ -13,18 +16,6 @@ const PROVIDER_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/u;
 const MODEL_REASONS = new Set(["none", "env", "managed", "remote"]);
 const MAX_SECRET_BYTES = 1024 * 1024;
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
-  });
-}
 
 function data(value, key) {
   return Object.getOwnPropertyDescriptor(value, key)?.value;

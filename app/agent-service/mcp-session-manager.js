@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const { assertRuntimeProfileId } = require("./codex-runtime-paths");
 const { validRuntimeAccountId } = require("./runtime-adapter");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const DEFAULT_CHALLENGE_TTL_MS = 30_000;
 const DEFAULT_SESSION_TTL_MS = 5 * 60_000;
@@ -25,13 +26,6 @@ function sessionInvalid() {
 
 function authBusy() {
   return fixedError("MCP_AUTH_BUSY", "mcp_auth_busy");
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function decodeCanonicalBase64Url(value, byteLength) {

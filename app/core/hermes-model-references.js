@@ -4,6 +4,7 @@
 // shape、分页或 owner 一律 blocker，preview 阶段不执行任何写入。
 
 const { createHash } = require("node:crypto");
+const { stableJson } = require("./object-json-helpers");
 
 const HERMES_SCANNER_VERSION = 1;
 const DEFAULT_PAGE_LIMIT = 200;
@@ -25,15 +26,6 @@ class HermesModelReferenceError extends Error {
 /** JSON 隔离副本。 */
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-}
-
-/** 稳定 JSON 用于跨页/回读 fingerprint。 */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /** 内容摘要只覆盖公开模型字段，不含 Provider secret。 */

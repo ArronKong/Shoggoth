@@ -19,6 +19,7 @@ const {
   modelChangeRequestDigest,
 } = require("./model-change-validation");
 const { createEntry, isNonTerminalStatus } = require("./model-change-journal");
+const { stableJson } = require("./object-json-helpers");
 
 const PREVIEW_TOKEN_VERSION = 1;
 const DEFAULT_PREVIEW_TTL_MS = 5 * 60 * 1000;
@@ -46,15 +47,6 @@ function isPlainObject(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-/** 递归稳定排序对象键，用于比较 preview 快照而不受插入顺序影响。 */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /** 判断字段名是否是凭证别名；digest/hash/fingerprint/checksum 明确允许。 */
