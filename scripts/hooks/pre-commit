@@ -1,22 +1,46 @@
 #!/bin/sh
-# pre-commit — 自包含、秒级。见 ARCHITECTURE.md §10。
-# 只做类型检查（最常踩、最快）。依赖真后端的 smoke 不放这里。
-# 跳过：git commit --no-verify
+# pre-commit — fast, fail-closed local checks. See CONTRIBUTING.md and AGENTS.md.
+# Runs TypeScript checks for app/manage-ui and app/page-kit, staged private-key
+# scanning, and gitleaks (when installed). Live-runtime smoke tests stay outside
+# this hook. Emergency bypass: git commit --no-verify
 
-ROOT=$(git rev-parse --show-toplevel)
-UI="$ROOT/app/manage-ui"
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$ROOT" || exit 1
 
-if [ ! -d "$UI/node_modules" ]; then
-  echo "[pre-commit] ⚠ app/manage-ui/node_modules 缺失，跳过 tsc。先跑 npm run build:manage。"
-  exit 0
-fi
+TSC="$ROOT/app/manage-ui/node_modules/.bin/tsc"
 
-echo "[pre-commit] tsc --noEmit …"
-cd "$UI" || exit 1
-if npx tsc --noEmit; then
-  echo "[pre-commit] ✓ 类型检查通过"
-  exit 0
-else
-  echo "[pre-commit] ✗ 类型错误（如确需跳过：git commit --no-verify）"
+if [ ! -x "$TSC" ]; then
+  echo "[pre-commit] Error: app/manage-ui/node_modules/.bin/tsc is missing." >&2
+  echo "[pre-commit] Run: npm --prefix app/manage-ui ci" >&2
   exit 1
 fi
+
+echo "[pre-commit] Type-checking app/manage-ui..."
+if ! "$TSC" --noEmit --project "$ROOT/app/manage-ui/tsconfig.json"; then
+  echo "[pre-commit] Error: TypeScript check failed for app/manage-ui (emergency bypass: git commit --no-verify)" >&2
+  exit 1
+fi
+
+echo "[pre-commit] Type-checking app/page-kit..."
+if ! "$TSC" --noEmit --project "$ROOT/app/page-kit/tsconfig.json"; then
+  echo "[pre-commit] Error: TypeScript check failed for app/page-kit (emergency bypass: git commit --no-verify)" >&2
+  exit 1
+fi
+
+echo "[pre-commit] Scanning staged files for private keys and credential files..."
+if ! node "$ROOT/scripts/check-release-private-keys.cjs" --staged; then
+  echo "[pre-commit] Error: Staged private-key check failed." >&2
+  exit 1
+fi
+
+if command -v gitleaks >/dev/null 2>&1; then
+  echo "[pre-commit] Scanning staged changes with gitleaks..."
+  if ! gitleaks protect --staged --config "$ROOT/.gitleaks.toml" --redact --no-banner; then
+    echo "[pre-commit] Error: gitleaks detected a potential secret in staged changes." >&2
+    exit 1
+  fi
+else
+  echo "[pre-commit] Notice: gitleaks is not installed on PATH; install gitleaks (e.g. 'brew install gitleaks') for full local parity with .github/workflows/ci.yml."
+fi
+
+echo "[pre-commit] All pre-commit checks passed."
