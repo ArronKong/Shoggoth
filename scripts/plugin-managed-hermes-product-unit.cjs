@@ -86,6 +86,76 @@ async function main() {
   unknown.host.stop({ operationId: "prove-old-exit" }); await unknown.host.waitForOperation("prove-old-exit"); unknown.host.prepare({ operationId: "safe-enable" }); await unknown.host.waitForOperation("safe-enable");
   assert.equal(unknown.counts().clients, 2); await disable.host.close(); await unknown.host.close();
   cases.push("disable withdraws immediately; only actual original owned exit permits a fresh explicit client");
+  function poisonedFixture({ closeBehavior = "ok" } = {}) {
+    let mode = "existing", clientInstances = [];
+    const identity = { pid: 456, startIdentity: "captured start identity", nonce: "b".repeat(64) };
+    const endpoint = { baseUrl: "http://127.0.0.1:9998", token: "e".repeat(64), identity,
+      dataRoot: "/private/test/hermes", runtimeRoot: "/private/test/runtime", interpreterPath: "/private/test/runtime/venv/bin/python", entryPath: "/private/test/runtime/hermes_cli/main.py" };
+    const execution = { runtimeRoot: endpoint.runtimeRoot, interpreterPath: endpoint.interpreterPath, entryPath: endpoint.entryPath,
+      home: "/private/test/hermes/home", stateDir: endpoint.dataRoot, configPath: "/private/test/hermes/config.yaml", workspace: "/private/test/hermes/workspace", env: { TOKEN: endpoint.token } };
+    const host = createManagedHermesProductHost({
+      getMode: () => mode, setManagedMode: () => { mode = "managed"; },
+      createClient: () => {
+        let state = "absent", candidate = null, closedCalls = [];
+        const instance = {
+          ready: Promise.resolve(),
+          getStatus: () => ({ state, ownership: state === "running" ? "managed" : state === "needs_verification" ? "unknown" : "absent", selectionSupported: state === "running",
+            generation: "c".repeat(64), adapterGeneration: "adapter-current", identity, dataRoot: endpoint.dataRoot, runtimeRoot: endpoint.runtimeRoot }),
+          getEndpoint: () => state === "running" ? endpoint : null,
+          getExecution: () => state === "running" ? execution : null,
+          controller: {
+            getCandidate: async () => { if (state === "needs_verification") throw Object.assign(new Error("poisoned"), { code: "MANAGED_WORKER_UNAVAILABLE" }); return candidate; },
+            prepareCandidate: async () => { if (state === "needs_verification") throw Object.assign(new Error("poisoned"), { code: "MANAGED_WORKER_UNAVAILABLE" }); return candidate = { candidateId: "a".repeat(64) }; },
+            activateCandidate: async () => { if (state === "needs_verification") throw Object.assign(new Error("poisoned"), { code: "MANAGED_WORKER_UNAVAILABLE" }); state = "running"; return { healthVerified: true }; },
+            stopOwned: async () => { state = "absent"; return { ownership: "absent" }; },
+          },
+          close: async args => {
+            closedCalls.push(args);
+            if (closeBehavior === "fail") throw Object.assign(new Error("close failed"), { code: "MANAGED_WORKER_CLOSE_NEEDS_VERIFICATION" });
+            if (closeBehavior === "unverified") return;
+            state = "closed";
+          },
+          poison: () => { state = "needs_verification"; },
+          closedCalls: () => closedCalls,
+        };
+        clientInstances.push(instance);
+        return instance;
+      },
+    });
+    return { host, clientInstances };
+  }
+  const pStop = poisonedFixture();
+  pStop.host.prepare({ operationId: "p-stop-init" }); await pStop.host.waitForOperation("p-stop-init");
+  pStop.clientInstances[0].poison(); assert.equal(pStop.host.getStatus().state, "needs_verification");
+  pStop.host.stop({ operationId: "p-stop-recover" });
+  assert.equal((await pStop.host.waitForOperation("p-stop-recover")).state, "stopped");
+  assert.equal(pStop.clientInstances.length, 1); assert.deepEqual(pStop.clientInstances[0].closedCalls(), [{ operationId: "p-stop-recover", timeoutMs: 60000 }]);
+  pStop.host.prepare({ operationId: "p-stop-reprepare" });
+  assert.equal((await pStop.host.waitForOperation("p-stop-reprepare")).state, "running");
+  assert.equal(pStop.clientInstances.length, 2);
+  const pPrep = poisonedFixture();
+  pPrep.host.prepare({ operationId: "p-prep-init" }); await pPrep.host.waitForOperation("p-prep-init");
+  pPrep.clientInstances[0].poison();
+  pPrep.host.prepare({ operationId: "p-prep-recover" });
+  assert.equal((await pPrep.host.waitForOperation("p-prep-recover")).state, "running");
+  assert.equal(pPrep.clientInstances.length, 2);
+  assert.deepEqual(pPrep.clientInstances[0].closedCalls(), [{ operationId: "p-prep-recover", timeoutMs: 60000 }]);
+  pPrep.clientInstances[1].poison();
+  pPrep.host.restart({ operationId: "p-restart-recover" });
+  assert.equal((await pPrep.host.waitForOperation("p-restart-recover")).state, "running");
+  assert.equal(pPrep.clientInstances.length, 3);
+  for (const closeBehavior of ["fail", "unverified"]) {
+    const pFail = poisonedFixture({ closeBehavior });
+    const pAuth = createManagedHermesProductAuth({ host: pFail.host, legacyResolver: () => { throw Error("legacy called"); } });
+    pFail.host.prepare({ operationId: "p-fail-init" }); await pFail.host.waitForOperation("p-fail-init");
+    pFail.clientInstances[0].poison();
+    pFail.host.prepare({ operationId: "p-fail-retry" });
+    assert.equal((await pFail.host.waitForOperation("p-fail-retry")).state, "needs_verification");
+    assert.equal(pFail.clientInstances.length, 1); assert.equal(pFail.host.isManaged(), true);
+    assert.equal(pFail.host.getEndpoint(), null); assert.equal(pFail.host.getExecution(), null);
+    assert.throws(() => pAuth.resolveEndpoint(), { code: "MANAGED_HERMES_ENDPOINT_UNVERIFIED" });
+  }
+  cases.push("poisoned client recovers via verified close on stop/prepare/restart and stays fail-closed without legacy fallback when close fails");
   const current = { model: { default: "user-current", provider: "custom", base_url: "http://127.0.0.1:9", api_key: "private" },
     providers: { custom: { base_url: "http://127.0.0.1:9" } }, agent: { max_turns: 7 }, skills: { disabled: ["example"] },
     dashboard: { theme: "user", input_mode: "steer", process_isolation: { enabled: true } },

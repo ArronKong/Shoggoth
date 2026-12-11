@@ -104,6 +104,20 @@ function createManagedOpenClawProductHost({ getMode, setManagedMode, createClien
         releaseSuspendedClient();
         return status();
       }
+      if (client && client.getStatus()?.state === "needs_verification") {
+        const poisoned = client;
+        await poisoned.close({ operationId, timeoutMs: 60000 });
+        if (poisoned.getStatus()?.state !== "closed") throw fail("MANAGED_HOST_OWNED_STOP_UNVERIFIED");
+        await publishOwnedExit(poisoned); modelBusy = false;
+        if (client === poisoned) client = null;
+        if (kind === "stop") {
+          state = "stopped";
+          releaseSuspendedClient();
+          return status();
+        }
+        if (closing) throw fail("MANAGED_HOST_CLOSING");
+        if (getEnabled() !== true) throw fail("MANAGED_HOST_BACKEND_DISABLED");
+      }
       const owned = ensureClient();
       await owned.ready;
       if (closing) throw fail("MANAGED_HOST_CLOSING");
