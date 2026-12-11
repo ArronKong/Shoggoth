@@ -11,9 +11,9 @@ if [ ! -d "$UI/node_modules" ]; then
   exit 0
 fi
 
-echo "[pre-commit] tsc --noEmit …"
-cd "$UI" || exit 1
-if npx tsc --noEmit; then
+echo "[pre-commit] npm run typecheck …"
+cd "$ROOT" || exit 1
+if npm run typecheck; then
   echo "[pre-commit] ✓ 类型检查通过"
   exit 0
 else
