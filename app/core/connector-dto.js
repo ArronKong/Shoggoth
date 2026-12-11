@@ -1,6 +1,6 @@
 "use strict";
 // The management contract is deliberately independent of any runtime/backend.
-const METHODS = Object.freeze(["connector.mcp.registry.list","connector.mcp.list","connector.mcp.tools.list","connector.mcp.add","connector.mcp.import",
+const METHODS = Object.freeze(["connector.mcp.registry.list","connector.mcp.registry.featured","connector.mcp.list","connector.mcp.tools.list","connector.mcp.add","connector.mcp.import",
   "connector.mcp.verify","connector.mcp.rebind","connector.mcp.signin.start","connector.mcp.signin.get","connector.mcp.signin.cancel",
   "connector.mcp.credentials.update","connector.mcp.oauth.info","connector.mcp.oauth.googleClient.save","connector.mcp.oauth.googleClient.configureWorkspace",
   "connector.mcp.agents.list","connector.mcp.agents.set","connector.mcp.update","connector.mcp.remove",
@@ -61,7 +61,7 @@ function transport(v,publicMode=false){
 function validateConnectorParams(method,value){
   if(!METHODS.includes(method))invalid();const r=json(value||{});let valid=false;
   switch(method){
-    case "connector.mcp.list":case "connector.mcp.oauth.googleClient.configureWorkspace":
+    case "connector.mcp.list":case "connector.mcp.registry.featured":case "connector.mcp.oauth.googleClient.configureWorkspace":
     case "connector.mcp.agents.list":case "connector.mcp.approvals.list":valid=exact(r,[]);break;
     case "connector.mcp.oauth.info":valid=exact(r,[],["googleClient"])&&(r.googleClient===undefined||r.googleClient==="desktop");break;
     case "connector.mcp.oauth.googleClient.save":valid=exact(r,["oauthClient"])&&fields({oauthClient:r.oauthClient});break;
@@ -164,7 +164,7 @@ function validateConnectorResult(method,value){
   else if(method==="connector.mcp.remove")valid=exact(r,["revision","removed"])&&revision(r.revision)&&publicServer(r.removed);
   else if(method==="connector.mcp.import")valid=exact(r,["revision","servers"],["errors"])&&revision(r.revision)&&Array.isArray(r.servers)&&r.servers.length<=64&&r.servers.every(publicServer)
     &&(r.errors===undefined||Array.isArray(r.errors)&&r.errors.every(e=>exact(e,["name","errorCode"])&&text(e.name,256)&&id(e.errorCode)));
-  else if(method==="connector.mcp.registry.list")valid=exact(r,["items","nextCursor","featured","cachedAt"])
+  else if(method==="connector.mcp.registry.list"||method==="connector.mcp.registry.featured")valid=exact(r,["items","nextCursor","featured","cachedAt"])
     &&Array.isArray(r.items)&&r.items.length<=100&&r.items.every(registryItem)&&(r.nextCursor===null||text(r.nextCursor,2048))
     &&Array.isArray(r.featured)&&r.featured.every(v=>text(v,256))&&Number.isSafeInteger(r.cachedAt);
   else if(method==="connector.mcp.agents.list")valid=exact(r,["items","unavailableBackends"])&&Array.isArray(r.items)&&r.items.length<=1024&&r.items.every(i=>exact(i,["profileId","backendId","agentId","label","enabled"])

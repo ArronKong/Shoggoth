@@ -1,6 +1,6 @@
 {
   "retrievedAt": "2026-10-28",
-  "normalization": "128 × 128 PNG unless noted; preserve aspect ratio and official colors. Exact sources and any brand-mark extraction are recorded per entry.",
+  "normalization": "64 × 64 PNG; preserve aspect ratio and official colors. Exact sources and any brand-mark extraction are recorded per entry.",
   "assets": [
     {
       "id": "1password",
@@ -10,8 +10,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 32,
       "originalHeight": 32,
-      "bytes": 2573,
-      "sha256": "c9a75df301da2392e05b7b7514a94d3e2c26de031530d93e5a6b62d91d5003cf"
+      "bytes": 2820,
+      "sha256": "448a7c53a0b01b9d0fcb39469254e77c04d937e20281b1b32d0ebaf39c3b3642"
     },
     {
       "id": "agently-mail",
@@ -21,8 +21,8 @@
       "originalType": "image/png",
       "originalWidth": 96,
       "originalHeight": 96,
-      "bytes": 7366,
-      "sha256": "e964b9918fad8b3b42bb8be86d19733660852e5cc2652c40ebafccaaccfeaf0c",
+      "bytes": 3456,
+      "sha256": "ed4c69d2277e81107a53f6e85389b59da2aea6db382b533b77590cf2c09cbf7a",
       "retrievedAt": "2026-11-18"
     },
     {
@@ -33,8 +33,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 48,
       "originalHeight": 48,
-      "bytes": 9553,
-      "sha256": "d802733b57fcc683e51c22d4c3b3fe79bde17a5305db770002eaf434e9c8e01c"
+      "bytes": 3456,
+      "sha256": "92ffc4a02bb3fc788ed907323fe75182bf544e59de3d5193b88dc1947740b948"
     },
     {
       "id": "alipay",
@@ -44,8 +44,8 @@
       "originalType": "image/png",
       "originalWidth": 2600,
       "originalHeight": 1950,
-      "bytes": 6265,
-      "sha256": "03dd6cb9093930816f07833a2f23857cc1e01c28226209e4e11424c14c38a0f1",
+      "bytes": 3116,
+      "sha256": "17cd22858949c78b063dbb1b49fd06557d1208f2d0d95ee79bb21f0e3bd0a091",
       "retrievedAt": "2026-11-09",
       "normalization": "Extracted the 531 × 452 mark from the official transparent canvas and centered it at its original aspect ratio."
     },
@@ -57,8 +57,8 @@
       "originalType": "image/x-icon",
       "originalWidth": 64,
       "originalHeight": 64,
-      "bytes": 20926,
-      "sha256": "00508f0d5909a509730697519f00cc493047dde3995e5099a21e0eb115e37b7d"
+      "bytes": 6149,
+      "sha256": "bd921cf78b73d9b77e0cc9b52495efc1b24814d4cc464b2cc411a2158556eb17"
     },
     {
       "id": "amplitude",
@@ -68,8 +68,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 8914,
-      "sha256": "848fe6f971242309634936893b696e35164594aa1da265ed827cb7a88a8a117c"
+      "bytes": 5057,
+      "sha256": "413c9749088657b34604cf3e37e10dcfcae73a09f0aecf4ebbcbc1047add5f11"
     },
     {
       "id": "asana",
@@ -79,8 +79,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 100,
       "originalHeight": 100,
-      "bytes": 4430,
-      "sha256": "b3f15862178f197df4bfa7ed9589e6eb7750d783e598ad2e89054e4d6d5ded06"
+      "bytes": 2954,
+      "sha256": "347daf1c0279512a520ce03859a2318efdd7006226f6664f221572ca11485a12"
     },
     {
       "id": "atlassian",
@@ -90,8 +90,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 366,
       "originalHeight": 365,
-      "bytes": 5821,
-      "sha256": "94f3749455b93d69de60ec122c74f8b61ef453561121cc2cf6db49f14685ffc4"
+      "bytes": 2692,
+      "sha256": "5c8e4ac0eefebab11122b09a3be579500419eb50a084839088756c46b836a660"
     },
     {
       "id": "attio",
@@ -101,8 +101,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 32,
       "originalHeight": 32,
-      "bytes": 14198,
-      "sha256": "767ea85c3a815e96362cd75f1486cd91a97e6fedf3b7d30a9842db27649267d1"
+      "bytes": 5679,
+      "sha256": "70a8c6797da3439b95fff1b6caf7e26b6436ecaa8e0b3af41e55e7b64fbf34da"
     },
     {
       "id": "baidu-maps",
@@ -112,10 +112,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 8435,
-      "sha256": "595b37bd977cc7c4ba9e22483eb298c16e0f98155c971409647641e3af84c60c",
+      "bytes": 3446,
+      "sha256": "cd411010e83addf6d098157ca63fc8a402fcb5c75b8264f3f1d87066d7b770c7",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64."
     },
     {
       "id": "black-forest-labs",
@@ -125,8 +125,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 260,
       "originalHeight": 260,
-      "bytes": 2296,
-      "sha256": "dcddeaf495e491cc0176105415459374c41254e189c7906dacb35dc2e96faede"
+      "bytes": 2132,
+      "sha256": "71ec183c7623ecf6694b342638a348416ded42fbbeecdfac5e263b6d76e36cc7"
     },
     {
       "id": "blender-lab",
@@ -136,8 +136,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 629,
       "originalHeight": 629,
-      "bytes": 3496,
-      "sha256": "6fdc70d016e9bd8521fa9378b078678ce1f3ab68651252aa45f9deada9097900"
+      "bytes": 4153,
+      "sha256": "979a38c75d135cf0bd7e34aa9332f5e309430c082605f25e0e28d5993baaa70a"
     },
     {
       "id": "box",
@@ -147,8 +147,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 7546,
-      "sha256": "33f6dbaab0e214e3fb3be941a0ecec610a6a9c4c3dd77cdbf704d3949c6cf825"
+      "bytes": 3930,
+      "sha256": "6f65f8166477b6ca11e733eae77e815d6c16fc89281841d69d99931ebcfea464"
     },
     {
       "id": "calendly",
@@ -158,8 +158,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 32,
       "originalHeight": 32,
-      "bytes": 6481,
-      "sha256": "28eeabbd471ebf2f8adc0aa966e484b132e1a4a000d88bde2000473f2ce9b779"
+      "bytes": 6452,
+      "sha256": "06c73c6b19b8e7d76b8ab308af7dd1e6d642efa033929d4cdb81825ac165d455"
     },
     {
       "id": "canva",
@@ -169,8 +169,8 @@
       "originalType": "binary/octet-stream",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 22763,
-      "sha256": "3447bb333e20a529853e057f2cd641bbb588320235a282a51cbbc45d98761c4f"
+      "bytes": 4643,
+      "sha256": "ba40588f7899993bc6fe949b29a5a89a234dafad51aeb2f5a871cef99c3d2b32"
     },
     {
       "id": "chrome-devtools",
@@ -180,8 +180,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 16198,
-      "sha256": "cd5c0e88ddd07dea8d33fc7619bb7ac1df256a4c29d2c751e0c6470a53c8e070",
+      "bytes": 6275,
+      "sha256": "ca1ca6571ef2aaf9347eab36723bb17b777a77557d31fd69e1782a8f9c902274",
       "normalization": "Official Chrome DevTools organization avatar."
     },
     {
@@ -192,8 +192,8 @@
       "originalType": "image/png",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 7502,
-      "sha256": "2b884fd7a84ccca7fefad175069375a67f456bb2208b9b41028c9f019000aee0"
+      "bytes": 2841,
+      "sha256": "4efc594b78a9c96c5569522426d6867549d4c916c8173b5799bbb8be39d2c1bc"
     },
     {
       "id": "cloudflare",
@@ -203,8 +203,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 99,
       "originalHeight": 96,
-      "bytes": 5425,
-      "sha256": "240b21e55abbf8f7867cb43d4ca5a37559db41cc2c03eb7438e3390bb67f6942"
+      "bytes": 2573,
+      "sha256": "aa3c6f5206e880ece417b5dc4cccd0063ac8585047696635e28be373d18972a5"
     },
     {
       "id": "composio",
@@ -214,8 +214,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 5117,
-      "sha256": "9972218aa8828cbd6c6c475a4e4ac25f44fc9fe6237a00e1fb89485bac1b78a8"
+      "bytes": 2571,
+      "sha256": "2e3eff28999420658e70b743bfedef86c9a895ca1ae504521089495064af3f84"
     },
     {
       "id": "context7",
@@ -225,8 +225,8 @@
       "originalType": "image/png",
       "originalWidth": 74,
       "originalHeight": 75,
-      "bytes": 6784,
-      "sha256": "efd69e10a6b72af57051788add0b5cc04755daac2a3e9559b71fdfee4ceb443d",
+      "bytes": 2824,
+      "sha256": "98f165c52ea7901c1bb17ddbfb83354f87f4bc274ad3084535b33529911fbfb5",
       "normalization": "Source favicon URL serves PNG bytes; recorded type follows the downloaded file format."
     },
     {
@@ -237,8 +237,8 @@
       "originalType": "image/svg+xml",
       "normalization": "Official brand mark extracted from the same-site wordmark lockup; original shapes and colors preserved.",
       "viewBox": "0 0 41 41",
-      "bytes": 1873,
-      "sha256": "b18cfc3943461fb12e54fe374907a96d2083589764c55e76a51b2dcf34240bcb"
+      "bytes": 1772,
+      "sha256": "17c302c2df8c69c941ae7dfb5e651b615a5620cd1c41924712bdca6ce79219fa"
     },
     {
       "id": "didi",
@@ -248,10 +248,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 6683,
-      "sha256": "7fd22c4e85be3d5e690af798eb85d0c74bc70687b25bec495b6829eacf930f58",
+      "bytes": 2288,
+      "sha256": "323cdb22396e3cfe67e24ac1d5120e39a833efa32cda3507561f096ceea5a6fe",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64."
     },
     {
       "id": "doordash",
@@ -261,10 +261,10 @@
       "originalType": "image/png",
       "originalWidth": 128,
       "originalHeight": 128,
-      "bytes": 1303,
-      "sha256": "482775d956e971e8769ee431d1c6c7e31d5f71a12aa0cba08bc969ea96d076da",
+      "bytes": 1027,
+      "sha256": "3acb199b0d2860c9d3832b25106d418432052dab16a606ef995b02f664c48bbf",
       "retrievedAt": "2026-10-30",
-      "normalization": "Official doordash-oss GitHub organization avatar, requested at 128 x 128; original bytes preserved."
+      "normalization": "Official doordash-oss GitHub organization avatar, requested at 128 × 128 and downsampled to 64 × 64."
     },
     {
       "id": "dropbox",
@@ -274,8 +274,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 34,
       "originalHeight": 34,
-      "bytes": 3317,
-      "sha256": "d3636a57435e6445009437fec1517cce3fd589b9fc7c431e08ce35f1df978437"
+      "bytes": 3280,
+      "sha256": "adacab2ad29a339db4c0a1bd88578b56dfc0b7131a5e789aa3c46fa407d6ab9d"
     },
     {
       "id": "eastmoney",
@@ -285,8 +285,8 @@
       "originalType": "image/x-icon",
       "originalWidth": 64,
       "originalHeight": 64,
-      "bytes": 21341,
-      "sha256": "cfe02e5dcbc6ca85b408e517fe31a1efd2639f1f530590bc98a9b65019995136"
+      "bytes": 7320,
+      "sha256": "c56da7b09c8f465a35093168475716984dc86ccc2ba43e8bd4217ccded308c22"
     },
     {
       "id": "evernote",
@@ -296,8 +296,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 112,
       "originalHeight": 112,
-      "bytes": 1819,
-      "sha256": "c37e20a4141d9da6ff0af1015897b09f042c72bbacb9d578ea13042d18efb417"
+      "bytes": 2207,
+      "sha256": "cad81914627bd9ae65760cb37a7926f4f99ae2cac0a06e655131a87a01c9798b"
     },
     {
       "id": "fal-ai",
@@ -307,8 +307,8 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 4821,
-      "sha256": "82668019abaff183cf94ca810517b84454384d96458867d278dc318c5db54683"
+      "bytes": 2920,
+      "sha256": "e2af8a9f7427a4c4d209f498df76a0a0adc9c9a90ff41171844ca26266f90f4f"
     },
     {
       "id": "fantastical",
@@ -318,8 +318,8 @@
       "originalType": "image/png",
       "originalWidth": 320,
       "originalHeight": 320,
-      "bytes": 13255,
-      "sha256": "1d6ae8f97f1a5d8120fd581a82615a6cb8addc4af01e84779d9140c32efdcc4b"
+      "bytes": 4521,
+      "sha256": "7fda197d0025e72bd2cc29505bc9c6da214749a4ab233a36a07aa0822f44564f"
     },
     {
       "id": "fetch",
@@ -329,8 +329,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 4489,
-      "sha256": "91bf70d961ccb95c89a2cebd7da6ca6742b630c2a68c4a8e9f8d7338826abde1",
+      "bytes": 1973,
+      "sha256": "ec7818727c03a68070309385ad3d563f8b119828016cf2fb94bc4573911679a5",
       "normalization": "Shared official MCP project mark for the reference Fetch server."
     },
     {
@@ -341,8 +341,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 64,
       "originalHeight": 64,
-      "bytes": 2218,
-      "sha256": "ff525cdd54c9501db374a3e5db9e6414d4062cdc74abfb3b2a363331bce40c29"
+      "bytes": 2766,
+      "sha256": "1dae8822ea74d44a29bc087e6eadbf4ceee49e9e7eb11c0ad895dedf24a219e3"
     },
     {
       "id": "filesystem",
@@ -352,8 +352,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 4489,
-      "sha256": "91bf70d961ccb95c89a2cebd7da6ca6742b630c2a68c4a8e9f8d7338826abde1",
+      "bytes": 1973,
+      "sha256": "ec7818727c03a68070309385ad3d563f8b119828016cf2fb94bc4573911679a5",
       "normalization": "Shared official MCP project mark for the reference Filesystem server."
     },
     {
@@ -364,8 +364,8 @@
       "originalType": "image/png",
       "originalWidth": 64,
       "originalHeight": 64,
-      "bytes": 15607,
-      "sha256": "543b5f8c2945358c778d27b467fc54750bf54cad8f51d9224a131bd9f91f8e66"
+      "bytes": 4533,
+      "sha256": "80d71f7404f490c0f2f83a58423c91f7a07d24f9ba87bcc57f13e0da708af76b"
     },
     {
       "id": "flightaware",
@@ -375,10 +375,10 @@
       "originalType": "image/png",
       "originalWidth": 240,
       "originalHeight": 240,
-      "bytes": 4584,
-      "sha256": "f61ed2c305f88fb83abcd1b34c385f9841d73a5f3a28864878fda1cda93243f1",
+      "bytes": 2084,
+      "sha256": "5f5a0aa850f3c70701563358786ffc53c8021fb4e4dcb1d0cd7f62fa9f8b6e52",
       "retrievedAt": "2026-10-29",
-      "normalization": "Official apple-touch icon resized to 128 x 128; preserve proportions, artwork and original colors."
+      "normalization": "Official apple-touch icon resized to 64 × 64; preserve proportions, artwork and original colors."
     },
     {
       "id": "github",
@@ -388,8 +388,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 32,
       "originalHeight": 32,
-      "bytes": 3415,
-      "sha256": "c4ea0dd4fbf39de4d7685c8069ad08b818e899ee08952ce822e3f41105e0f453"
+      "bytes": 4035,
+      "sha256": "7c7adc611be0a2920f5b9d76e8f5f2156d2c8fbee64d15928db25b08e9a0c49a"
     },
     {
       "id": "gmail",
@@ -399,8 +399,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 3453,
-      "sha256": "17acf8578f422e25cb1ee17a0df7c14032acdb10e86c6033b7228b9c8c59df08"
+      "bytes": 3127,
+      "sha256": "c808b3127a314b9a52c08fd22911873804cc7db817116006b13a186fe8f7ff36"
     },
     {
       "id": "google-calendar",
@@ -410,8 +410,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 5722,
-      "sha256": "4251d9b61f2807fa11fa96e2e3d4b26637832a847bcddfb9830fd6a60fa983e9"
+      "bytes": 3762,
+      "sha256": "68060c2e23d7a5868986dc9f87ccd9c60568892b03b3ccad32f0e0d9e9d625ff"
     },
     {
       "id": "google-contacts",
@@ -421,8 +421,8 @@
       "originalType": "image/png",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 6502,
-      "sha256": "98dc0d92c621eb36115d859197d403c649c6faff7f81dd5549b92535e2ac86c6"
+      "bytes": 3724,
+      "sha256": "c0f38f167daba509654ede840801e3f1b57bd29b99dfaea029c63576912fa7ff"
     },
     {
       "id": "google-docs",
@@ -432,8 +432,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 5606,
-      "sha256": "ad729a4aa178af018a39144d3b6921f21851efae355f8b1c2655535349210489"
+      "bytes": 2509,
+      "sha256": "21db7d3b30d518c2e9b1c2b52d7668b701f0a3942ec82800f89b62e8e22f84ef"
     },
     {
       "id": "google-drive",
@@ -443,8 +443,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 4885,
-      "sha256": "c08b3080c174fae686b8af82a70f6bf348115bf6f39ea5d07b57f203dcaca866"
+      "bytes": 3582,
+      "sha256": "1d260d3362b14b0bfe162bf77788c100eb35ae2d1eb1627e41e07d5fa98e407c"
     },
     {
       "id": "google-places",
@@ -454,8 +454,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 3744,
-      "sha256": "281e813c8298d1be10558993530667cefeaa0dd76df6ed24334a12e6a53fcaf9"
+      "bytes": 3878,
+      "sha256": "f46a6fe19baba0053fe669c9ad4e1dd7141089226b286cc16a5216fc3b8759a5"
     },
     {
       "id": "google-sheets",
@@ -465,8 +465,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 5753,
-      "sha256": "cda3c9ba58187d5ba25547cd8446c6708347a39aa87229c1861a27d8b31ebf13"
+      "bytes": 2472,
+      "sha256": "47eff46f2b9288d7ef03910182a27e2b79ee3ceb72c7ad00d4188ac151830e17"
     },
     {
       "id": "google-slides",
@@ -476,8 +476,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 7155,
-      "sha256": "30999ebc2ab525786ca6229a984a77e2e8799b4f5ee4052ccd3e72b90a72a31b"
+      "bytes": 3134,
+      "sha256": "29568619db14341a4a1f953285333eeed8a5cc8a7d5adaab220e0fc2899b9502"
     },
     {
       "id": "gemini-notebook",
@@ -487,8 +487,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 2470,
-      "sha256": "0e369abeda7894c1d9762e9ae709c07d9007574ecc439fff95c675f9a7adf563",
+      "bytes": 2674,
+      "sha256": "ace1c6a0418c091e04ad59c8797cbf80d9aefe3c345aed2802c760effdf8f224",
       "normalization": "Official transparent mark rasterized with padding for the white connector icon surface.",
       "retrievedAt": "2026-11-30"
     },
@@ -500,8 +500,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 7453,
-      "sha256": "040b9adb2f9bbba2db1f33d725e820bbb2c866bb2fd36abdd4cbe831e63ad2cf",
+      "bytes": 4253,
+      "sha256": "d4dcb3362982be42d9c395f78198a8923a19c56edbb10589afa55d53d12040de",
       "retrievedAt": "2026-11-25"
     },
     {
@@ -512,8 +512,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 1024,
       "originalHeight": 1024,
-      "bytes": 3584,
-      "sha256": "524497267017bb75151eb4a2d8a7d5118c095fcd43db010b33ad6c9f55917de3"
+      "bytes": 4240,
+      "sha256": "6ae4a5706303e1aed96a56440a718b80a5f2af099e137fc6b2ee39d456bdf14d"
     },
     {
       "id": "healthex",
@@ -523,8 +523,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 5309,
-      "sha256": "83e38f0654067619dcf6f1a8ed0b8f5b2b102f1ed86e63e745f3cd21e31220ef"
+      "bytes": 2089,
+      "sha256": "e2c4a5e884788e8a6b4282128158d81bb986f01987688509aefaf0a5b5ef59c0"
     },
     {
       "id": "higgsfield",
@@ -534,8 +534,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 7099,
-      "sha256": "fc510128ee521e8291dd0a7e0afb74d0094e22880937845ad2706cb2ac8a8225"
+      "bytes": 3986,
+      "sha256": "9935837a129cfcefa46bbbbae2931b1480b6a069a856dd71f460aa7fc7e602c7"
     },
     {
       "id": "highlevel",
@@ -545,10 +545,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 2893,
-      "sha256": "ea9945305159bba7601a3bea9c7fc83c584e36337941c3a103d128050b21dbd4",
+      "bytes": 1750,
+      "sha256": "8d162912333230200cc8649407479b16983432b5bae9adf91b9818b352e730ad",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64."
     },
     {
       "id": "home-assistant",
@@ -558,8 +558,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 240,
       "originalHeight": 241,
-      "bytes": 2338,
-      "sha256": "ecca7c89bd50c2318d02e1b451dd09f345e665a8e3059556d7ec91f574461df0"
+      "bytes": 2604,
+      "sha256": "e4156cc77318356387d1bd1f886a5f86394f7bcdc1cb55f71e908c655a65c107"
     },
     {
       "id": "huggingface",
@@ -569,8 +569,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 95,
       "originalHeight": 88,
-      "bytes": 6483,
-      "sha256": "810c24af9d8f826cc944a303646f8f2ad8ed308c0ff7cd13eb4851f0ca461213"
+      "bytes": 5710,
+      "sha256": "79956cd7b09289fdbd8d53270869e14c47dc7bdb17d0b3c3b82fcc6c878ee0cc"
     },
     {
       "id": "hyperframes",
@@ -580,10 +580,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 6528,
-      "sha256": "f5ecdf483a0a954327e7eb5d4187afa5cd445eabf4f4f166b6631ee5440657a2",
+      "bytes": 2699,
+      "sha256": "a1a50b53a50643325ea0330bdadc3ad3894fd5f4bf5827f224d84a2abb5a2867",
       "retrievedAt": "2026-11-10",
-      "normalization": "Official 512 × 512 icon downsampled to 128 × 128."
+      "normalization": "Official 512 × 512 icon downsampled to 64 × 64."
     },
     {
       "id": "ifind",
@@ -593,10 +593,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 6773,
-      "sha256": "3fbdd728d16c66a5167d49e5fe083c5c0f17dda8a267d45e2d29c44b9d5566ff",
+      "bytes": 2566,
+      "sha256": "069acd03a361880d5d42bd603c998d01bf96e1ec8503157eb0740643ea93520b",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128. Official iFinD app artwork, matching the Tonghuashun iFinD connector."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64. Official iFinD app artwork, matching the Tonghuashun iFinD connector."
     },
     {
       "id": "intercom",
@@ -606,10 +606,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 5149,
-      "sha256": "97369a580a7762c4197b35c4dd599c92761a24d35248e9f8b5705b68cc24b2e8",
+      "bytes": 2426,
+      "sha256": "ad181ef30b84b3fb9b08779d71b7e5cbce9e6c9f3d5557ed50b10cc747182d3b",
       "retrievedAt": "2026-11-09",
-      "normalization": "Trimmed the white margin around the official 356 × 356 Intercom app icon tile, then downsampled to 128 × 128."
+      "normalization": "Trimmed the white margin around the official 356 × 356 Intercom app icon tile, then downsampled to 64 × 64."
     },
     {
       "id": "kiwi",
@@ -619,8 +619,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 5581,
-      "sha256": "111428cad49ba920bf8dfeb9f81e20f8f404b331067154f6d11cf9977a5eb886"
+      "bytes": 2695,
+      "sha256": "958fc5771c56b0b2e833216caeb6e6fafbf457daa20ffda79208b1b14c42a8cb"
     },
     {
       "id": "klaviyo",
@@ -630,8 +630,8 @@
       "originalType": "image/png",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 3295,
-      "sha256": "42e68dd77925e7694c8ef5e869e6af1caabbd3832f9542dc254e648efe9ff45a"
+      "bytes": 1804,
+      "sha256": "8d2e9b7ada9a341ca7a2215a73913fad7e80bd0ccaf76eba03cc5c0764aac50f"
     },
     {
       "id": "lark-cli",
@@ -641,8 +641,8 @@
       "originalType": "image/png",
       "originalWidth": 144,
       "originalHeight": 145,
-      "bytes": 5711,
-      "sha256": "06f43667b48fed33d613475681cbbf9ca4f297356d9c4eac8183667eb0ae62bd"
+      "bytes": 2997,
+      "sha256": "c9e0cc4966644cbdb58a89d902b4f5268e78ff50bf7d2cef4e07f4edad5f803b"
     },
     {
       "id": "linear",
@@ -652,8 +652,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 16,
       "originalHeight": 16,
-      "bytes": 2413,
-      "sha256": "db78e418ebcfcd14ca367f894a375e6129da98a89eaf4c4c2f2d503d1169efe6"
+      "bytes": 2006,
+      "sha256": "a7e2663edc2e99903b8aea4813ebf9c46ff4b4278be008064f37bc948099cc19"
     },
     {
       "id": "link-by-stripe",
@@ -663,8 +663,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 6062,
-      "sha256": "ccbebe9cd6ff697031e258132e512b175fad7afd9bc67b9c5ddce186bbe0524b"
+      "bytes": 3527,
+      "sha256": "e952878c758d662bb60eb918be6f5ce1e6a84afaf11ce04c6670ba6f094447bb"
     },
     {
       "id": "lovable",
@@ -674,8 +674,8 @@
       "originalType": "image/png",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 16048,
-      "sha256": "832a8b2ac86a37dd0b46034e1d6c8e3a4e966f8c7e3645bcacc07881c1697996"
+      "bytes": 3532,
+      "sha256": "ff10df70db0224e6636ebd414b9ad3780d79e8f8453ef70848f55e1eef8052e7"
     },
     {
       "id": "luckin",
@@ -685,10 +685,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 8430,
-      "sha256": "778b6b2a71567eb507f2eb4178a7f520228d3ae5267847b01e54795ff539c67d",
+      "bytes": 3540,
+      "sha256": "e8ccb90bd484fcfacd55fa79aaeff3463e0e6a9841c7e0efa98c92ebd7517484",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128. Official Luckin Coffee USA app artwork, using the deer mark without a promotional caption."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64. Official Luckin Coffee USA app artwork, using the deer mark without a promotional caption."
     },
     {
       "id": "mcdonalds",
@@ -698,8 +698,8 @@
       "originalType": "image/x-icon",
       "originalWidth": 60,
       "originalHeight": 60,
-      "bytes": 10782,
-      "sha256": "7e3902364a04e88c74508cb9aee695e35fc323d3cf63700eadf76d025d19a670"
+      "bytes": 3614,
+      "sha256": "7796ce8404b9bae184537a71f35867b458c0022b5d60718b6bb278a2ecf79bef"
     },
     {
       "id": "meituan-paotui",
@@ -709,10 +709,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 4994,
-      "sha256": "21dacdc8f900b96104d8bd57c1b06c2d4e92a84c4375985d38cb7dd6b128fd82",
+      "bytes": 2405,
+      "sha256": "666d9cc2152f16a96c2c78371c27ff2d950865be4b37e3a2c35a9f44e10aacdc",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128. Official Meituan app artwork. Meituan Paotui is offered within that app."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64. Official Meituan app artwork. Meituan Paotui is offered within that app."
     },
     {
       "id": "mijia",
@@ -722,10 +722,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 7866,
-      "sha256": "e43d00c6a4dd2bdc3c58186547af632709aceb48c096165d3e83cdebc72a1d5f",
+      "bytes": 3376,
+      "sha256": "1d2eb93def77d9b0a2a71e37d54e1a4828609452baad9ceb24c9e98395273600",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64."
     },
     {
       "id": "miro",
@@ -735,8 +735,8 @@
       "originalType": "image/png",
       "originalWidth": 128,
       "originalHeight": 128,
-      "bytes": 2082,
-      "sha256": "f9fe6f4a130ce681f75ef976c6b9640d1546f2cedd0517d7182b4ee3bacea2ab"
+      "bytes": 4183,
+      "sha256": "a2ba0527716c5c8d52fc24e6a1bdaa0035bb089caa2aee5d410358989142b082"
     },
     {
       "id": "monday",
@@ -746,8 +746,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 4241,
-      "sha256": "0fcc60a47f5fe4f5f458a6206207b233993193b3d481da7354051bb67357dba9"
+      "bytes": 2317,
+      "sha256": "7a5ecb2a78c21991dd581a4b61ef736267f2a1ee651a39ccb444a32ec0c1dfc4"
     },
     {
       "id": "n8n",
@@ -757,8 +757,8 @@
       "originalType": "image/jpeg",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 6499,
-      "sha256": "a6577d7700cabb2332c6d52bc980cae555e21e7ffc3ec28a5d2255a42cee80f7",
+      "bytes": 1923,
+      "sha256": "a6ca4ccbb5137d474dd25d12a8bfb09c4d44aed271e48b731279130fcb94e29b",
       "normalization": "Official n8n service brand; the connected n8n-mcp implementation is community maintained by czlonkowski, not n8n."
     },
     {
@@ -769,8 +769,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 1276,
-      "sha256": "1c8e6d542d5798e057d4586ff42679b0b23a2671206cec5ad7b9a79047574136"
+      "bytes": 1671,
+      "sha256": "ddff4ad6196239895ad16f6b4de36532927b2764f973e6c301b153c1e8b5d7f4"
     },
     {
       "id": "netlify",
@@ -780,8 +780,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 2150,
-      "sha256": "05135dc54a2fe77d18402f996aeb748fe74f6abe69cfdb53750eaad0dc977026"
+      "bytes": 1243,
+      "sha256": "aa62c248971967078de8a8975c960762ad8f9d1ae91a8d565eda14fef32f48e6"
     },
     {
       "id": "notion",
@@ -791,8 +791,8 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 4985,
-      "sha256": "2e4581ffecbdf1acfa8be7e4d7e493d5d1ced27a4de249eae26d5cec97bed6fa"
+      "bytes": 2541,
+      "sha256": "5e4a4a6d405d3b7765034a3c3680c03e92875433d0b8586ff1c46c3412246363"
     },
     {
       "id": "obsidian",
@@ -802,10 +802,10 @@
       "originalType": "image/png",
       "originalWidth": 1024,
       "originalHeight": 1024,
-      "bytes": 10092,
-      "sha256": "1a3bfbbbcebeca1372030cb1accd2c2e3c8bca82d5bf9b53a8743c2870a595a4",
+      "bytes": 4024,
+      "sha256": "e8fec157a707d2614d72840ec3318826a40cc6628b7d73df5055783fe0ba73ec",
       "retrievedAt": "2026-11-27",
-      "normalization": "Official 1024 × 1024 icon from obsidianmd/obsidian-skills downsampled to 128 × 128."
+      "normalization": "Official 1024 × 1024 icon from obsidianmd/obsidian-skills downsampled to 64 × 64."
     },
     {
       "id": "outlook-calendar",
@@ -815,8 +815,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 19382,
-      "sha256": "814d3416d29ec12317e9676309736937688deea43d4091cf486545f56ff73e0b"
+      "bytes": 4312,
+      "sha256": "bc1d1c5529148f1f4cd001e885ef345135dd399a4fea03c93b165ef6f0d4ac21"
     },
     {
       "id": "outlook-mail",
@@ -826,8 +826,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 19382,
-      "sha256": "814d3416d29ec12317e9676309736937688deea43d4091cf486545f56ff73e0b"
+      "bytes": 4312,
+      "sha256": "bc1d1c5529148f1f4cd001e885ef345135dd399a4fea03c93b165ef6f0d4ac21"
     },
     {
       "id": "plaid",
@@ -837,8 +837,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 16840,
-      "sha256": "4dd3cb81b8d15da7aefbe549c6f18feea30bc142452b0909faaef213706c4718"
+      "bytes": 6661,
+      "sha256": "03b9178fb334293b340b683e65fcbbdc24386dfe6cf0b7015d561fb6b19c7436"
     },
     {
       "id": "pocket",
@@ -848,8 +848,8 @@
       "originalType": "image/webp",
       "originalWidth": 600,
       "originalHeight": 600,
-      "bytes": 3735,
-      "sha256": "f85ff6aab0163ec1e0462f117edbbe6d86bd354ab77f483ae7977022d30bfdd5"
+      "bytes": 2804,
+      "sha256": "14e88c2097163e9e4d4e490ecca3118ddd6f9783dc7bd7cfc70a238d559c6626"
     },
     {
       "id": "posthog",
@@ -859,8 +859,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 60,
       "originalHeight": 60,
-      "bytes": 3325,
-      "sha256": "954cfcf316c982f68380c1a08e7174813cb12416e9722289f328a6b24f2eb7d6"
+      "bytes": 2267,
+      "sha256": "8b5b5c0f0d54b2d12459c77a6c2eb22f0c3b0b0b703cb822f595796fbcdfd3fd"
     },
     {
       "id": "product-hunt",
@@ -870,8 +870,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 40,
       "originalHeight": 40,
-      "bytes": 3447,
-      "sha256": "5ff92a99f92d382e6337ab6b645c4fab8f8e75a32cadf13de29ad30f3559e99e",
+      "bytes": 2870,
+      "sha256": "f713f12fb98e72898f18c0766a90c6902c0c44779d4dc8077ec762f09f216640",
       "retrievedAt": "2026-11-20",
       "normalization": "Rasterized the SVG icon returned by the official MCP server in initialize."
     },
@@ -883,8 +883,8 @@
       "originalType": "image/svg+xml",
       "normalization": "Official brand mark extracted from the same-site wordmark lockup; original shapes and colors preserved.",
       "viewBox": "0 6 194 194",
-      "bytes": 3752,
-      "sha256": "217f2b3643aeba738667bf7d54fd42722eaedee6277a8708be7dbd6c9a87e900"
+      "bytes": 4578,
+      "sha256": "2dd76a71254777d0a4631bb2123e24b012cf16ff75a5ba6a1a17fe351dcc6e0d"
     },
     {
       "id": "raindrop",
@@ -894,8 +894,8 @@
       "originalType": "image/png",
       "originalWidth": 128,
       "originalHeight": 128,
-      "bytes": 2837,
-      "sha256": "01062d233466933f4d53d3aead0ff59ca1de3d762458d3042c92ad16f862ef1d"
+      "bytes": 3015,
+      "sha256": "742d0c7dffc9b61af82bedf14cd4eaaaeccd5a9872cb92c5da1bf3e963521e62"
     },
     {
       "id": "readwise",
@@ -905,10 +905,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 4090,
-      "sha256": "90c878b0ad8d219b493b6b8955c5e2a0d642824c7a1e7eec6222cfc17821ef44",
+      "bytes": 2012,
+      "sha256": "f2e58bba9077998d32b26cf13b018dcc5acd2ef2f764d816c7d604a2fc52b43a",
       "retrievedAt": "2026-11-09",
-      "normalization": "Official 512 × 512 App Store artwork downsampled to 128 × 128."
+      "normalization": "Official 512 × 512 App Store artwork downsampled to 64 × 64."
     },
     {
       "id": "replit",
@@ -918,8 +918,8 @@
       "originalType": "image/png",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 1730,
-      "sha256": "faee3b642a8985beace1d1551f932d7219b8e766a2b2dc61722b91d66df7ea68"
+      "bytes": 1018,
+      "sha256": "5dfd9180e319697e09c6c8bebc3d0c0481429e722864ee00b45b867b2c128dc2"
     },
     {
       "id": "rollinggo-hotel",
@@ -929,8 +929,8 @@
       "originalType": "image/png",
       "originalWidth": 160,
       "originalHeight": 160,
-      "bytes": 31911,
-      "sha256": "025e5740cb40bc48990e8bf04859934395df8517ba3104cc7d8cf2859c2efd19"
+      "bytes": 8153,
+      "sha256": "a81bd2e9856b89d9a907fcd3e54da0868c7f3e7cc3a0f9e1063c59d7ec7d4776"
     },
     {
       "id": "runway",
@@ -940,8 +940,8 @@
       "originalType": "image/png",
       "originalWidth": 320,
       "originalHeight": 320,
-      "bytes": 4459,
-      "sha256": "1b59bc622c743284f242e5b750820076ac5cfdd893f9b3a12ffbb4804a1f61b3"
+      "bytes": 2611,
+      "sha256": "fa9dcda3c0ab94e38f1a0ab54a5be40aa152b63d17acdbe38d12b51d46026b69"
     },
     {
       "id": "sentry",
@@ -951,8 +951,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 48,
       "originalHeight": 48,
-      "bytes": 22509,
-      "sha256": "95bc04366ce8de9b73def516bf78a418dde6744575f4333ae10332959f778240"
+      "bytes": 6811,
+      "sha256": "33eb6990393db4170bc671f70179c1bd95b919c2aaedc437c6913c0221cce5c8"
     },
     {
       "id": "shop",
@@ -962,8 +962,8 @@
       "originalType": "image/png",
       "originalWidth": 120,
       "originalHeight": 120,
-      "bytes": 7772,
-      "sha256": "efbe4fcda6aa7ddad76516ff25823e5f8c4b618160874d0bb04535fe7548ba39",
+      "bytes": 4761,
+      "sha256": "b123feaca4cc9348ba36e838050372011311ac73d9fb8535c4eb37ff69b8d7ca",
       "normalization": "Reuse the bundled official Shopify shopping bag artwork for the connector displayed as Shopify (internal provider ID: shop). Preserve its aspect ratio, colors and transparency."
     },
     {
@@ -974,8 +974,8 @@
       "originalType": "image/png",
       "originalWidth": 48,
       "originalHeight": 48,
-      "bytes": 11845,
-      "sha256": "d11c6acd0cd8c4d1470fd344c30508900d515aff6b8ae4024c4bae46a5a4f88a",
+      "bytes": 4249,
+      "sha256": "207190982ca5466c974c65f03ab760347d20b69a489e123949a89aefec6687a7",
       "normalization": "Shop brand icon, shared by Shop and the current Buy with Shop / Shop Pay branding."
     },
     {
@@ -986,8 +986,8 @@
       "originalType": "image/png",
       "originalWidth": 120,
       "originalHeight": 120,
-      "bytes": 7772,
-      "sha256": "efbe4fcda6aa7ddad76516ff25823e5f8c4b618160874d0bb04535fe7548ba39"
+      "bytes": 4761,
+      "sha256": "b123feaca4cc9348ba36e838050372011311ac73d9fb8535c4eb37ff69b8d7ca"
     },
     {
       "id": "shopify-ucp",
@@ -997,8 +997,8 @@
       "originalType": "image/png",
       "originalWidth": 120,
       "originalHeight": 120,
-      "bytes": 7772,
-      "sha256": "efbe4fcda6aa7ddad76516ff25823e5f8c4b618160874d0bb04535fe7548ba39"
+      "bytes": 4761,
+      "sha256": "b123feaca4cc9348ba36e838050372011311ac73d9fb8535c4eb37ff69b8d7ca"
     },
     {
       "id": "stockmap",
@@ -1008,10 +1008,10 @@
       "originalType": "image/svg+xml",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 4618,
-      "sha256": "d44f630d008d2d0089ccb5fa288686901dcc8f4b609fd7facc0871e91d98ca8a",
+      "bytes": 3254,
+      "sha256": "ffd2332ea83a470b89015e715cd284b07a7a74cae05966df724aff9de069a9bc",
       "retrievedAt": "2026-10-30",
-      "normalization": "Official SVG rendered at 128 × 128 with its original colors, aspect ratio and transparent corners."
+      "normalization": "Official SVG rendered at 64 × 64 with its original colors, aspect ratio and transparent corners."
     },
     {
       "id": "storybook",
@@ -1021,8 +1021,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 6976,
-      "sha256": "88e41698016aa5914fe8111c53b25728f921538b454c9c551b0205d413131ef3",
+      "bytes": 3491,
+      "sha256": "6b1986468dec46b001c781d8a714aa8c5102775262a05e138e5be7d822c1896d",
       "normalization": "Official Storybook organization avatar."
     },
     {
@@ -1033,8 +1033,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 4290,
-      "sha256": "30d77a7ea0015e4887ccb4320a9cbfd87b54b4653de7a95996ae0a4f75f502e0"
+      "bytes": 2184,
+      "sha256": "6ed9404d25e31a11269961d83159240df8b829983e81d552f6e28b6b62dd1591"
     },
     {
       "id": "stripe",
@@ -1044,8 +1044,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 1421,
-      "sha256": "8416fc7f2df12a832c8dbd02ade5f71055576ad34edf9bf52f1e6eda8bb64203"
+      "bytes": 1350,
+      "sha256": "5efc6265a6cccf28bed24f9f98e6d613c82ee398fe1642388dd16ee5b58a4dbf"
     },
     {
       "id": "supabase",
@@ -1055,8 +1055,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 4595,
-      "sha256": "096ba92c0bf9d1c230a6d59b393112095259091ffa6ea3054a89f70223f0aedc"
+      "bytes": 1658,
+      "sha256": "b42479acc09d400f95952598819e517f85951a4bc7535b1fffa8a8d3bde567d2"
     },
     {
       "id": "tailscale",
@@ -1066,8 +1066,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 48,
       "originalHeight": 48,
-      "bytes": 2255,
-      "sha256": "ad9d32ec96264fd8853f72b4237215134debcab1f4968eb8ede87da9a145c398"
+      "bytes": 2077,
+      "sha256": "d3f5b1141a73856c211cc5fff656e40746393d104d6407264dfb29c8259e4282"
     },
     {
       "id": "tessie",
@@ -1077,8 +1077,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 3506,
-      "sha256": "7b050ad9fd448628c974c0b97da6a844db5829c4e338e1d4ecacbed976f570bc"
+      "bytes": 2044,
+      "sha256": "c60ba88aa94ed5a12ee43f603c491d7206cc6b863ca3703bbc28f07c8e27ea26"
     },
     {
       "id": "ticketmaster",
@@ -1088,10 +1088,10 @@
       "originalType": "image/png",
       "originalWidth": 512,
       "originalHeight": 512,
-      "bytes": 6393,
-      "sha256": "69355f10c65fc93083920a70f0695fab043e13d430da4a799f3e75cb2335dfa9",
+      "bytes": 3221,
+      "sha256": "03bb112cb71f0821c55a6dde28b599a902ab56a2a62096aacd2750eb1fbbf4a6",
       "retrievedAt": "2026-10-29",
-      "normalization": "Official apple-touch icon resized to 128 x 128; preserve proportions, artwork and original colors."
+      "normalization": "Official apple-touch icon resized to 64 × 64; preserve proportions, artwork and original colors."
     },
     {
       "id": "time",
@@ -1101,8 +1101,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 4489,
-      "sha256": "91bf70d961ccb95c89a2cebd7da6ca6742b630c2a68c4a8e9f8d7338826abde1",
+      "bytes": 1973,
+      "sha256": "ec7818727c03a68070309385ad3d563f8b119828016cf2fb94bc4573911679a5",
       "normalization": "Shared official MCP project mark for the reference Time server."
     },
     {
@@ -1113,8 +1113,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 5053,
-      "sha256": "5d9629f1078fbb080fae12512628651b2a75e2441bd1a381bf4f572ea3b1e212"
+      "bytes": 2673,
+      "sha256": "f2076d0fe9e4b5b6860f06d634e6ad9ddb375a64725433a1b43eb560c917ab26"
     },
     {
       "id": "uber",
@@ -1124,10 +1124,10 @@
       "originalType": "image/svg+xml",
       "originalWidth": 160,
       "originalHeight": 160,
-      "bytes": 2085,
-      "sha256": "2320f3a26aec34c232189e99be31663af6bae622cd09a369c97603d43803d326",
+      "bytes": 1580,
+      "sha256": "30e7d3aee3313036a1b62927ff733427c6187f767f74816b01996ab90b807719",
       "retrievedAt": "2026-10-30",
-      "normalization": "Official publisher-provided artwork from the Claude connector directory, rasterized to 128 x 128 PNG with the original colors and aspect ratio."
+      "normalization": "Official publisher-provided artwork from the Claude connector directory, rasterized to 64 × 64 PNG with the original colors and aspect ratio."
     },
     {
       "id": "uber-eats",
@@ -1137,10 +1137,10 @@
       "originalType": "image/svg+xml",
       "originalWidth": 1024,
       "originalHeight": 1024,
-      "bytes": 3849,
-      "sha256": "72353b45b1ed23ad98ad79708e50633b278892e2137f7af50ca8ffb9cea74929",
+      "bytes": 2874,
+      "sha256": "ce6e419f7859ae74d5c9be070d38997c95fc05080346b3ad9f0614bceff3ea9c",
       "retrievedAt": "2026-10-30",
-      "normalization": "Official publisher-provided artwork from the Claude connector directory, rasterized to 128 x 128 PNG with the original colors and aspect ratio."
+      "normalization": "Official publisher-provided artwork from the Claude connector directory, rasterized to 64 × 64 PNG with the original colors and aspect ratio."
     },
     {
       "id": "variflight",
@@ -1150,8 +1150,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 8725,
-      "sha256": "8efe98b1b46ada4584fcc4f841746b7c771700acfff6881a8e26debb1da229f0"
+      "bytes": 4017,
+      "sha256": "d1968be4cbc0e1ae7a2624c9136a1c5f16b6a46169c7504f7c976199da1d0bbc"
     },
     {
       "id": "vercel",
@@ -1161,8 +1161,8 @@
       "originalType": "image/png",
       "originalWidth": 180,
       "originalHeight": 180,
-      "bytes": 1358,
-      "sha256": "9c983a228ed89161515f4228241c8f02e87076cee61c627b3d7f2c5485e5b39b"
+      "bytes": 699,
+      "sha256": "6a292580fa0cf4a207121988c528874c64d3a7dc12fb063f7f43507689f436be"
     },
     {
       "id": "webflow",
@@ -1172,8 +1172,8 @@
       "originalType": "image/png",
       "originalWidth": 256,
       "originalHeight": 256,
-      "bytes": 2862,
-      "sha256": "df3b31ea905629f7e0d449851fe48f0e8910264cff7c9cce7b7ce40cbbc13af3"
+      "bytes": 1616,
+      "sha256": "20d5f1602a881b6256d30ae12a48fdc49d900f52305b850391b03cdd851f3cfa"
     },
     {
       "id": "weread",
@@ -1183,8 +1183,8 @@
       "originalType": "image/png",
       "originalWidth": 152,
       "originalHeight": 152,
-      "bytes": 7697,
-      "sha256": "3a71bce41009d74147bbf9898681949d2085fc88e65c365726a2104197d0053a"
+      "bytes": 2522,
+      "sha256": "e12e2264fda0c44c62457992e781a72cc828e1cd0169ae580f64cd3aac1bdea9"
     },
     {
       "id": "wind",
@@ -1194,9 +1194,9 @@
       "originalType": "image/png",
       "originalWidth": 2570,
       "originalHeight": 887,
-      "bytes": 20735,
-      "sha256": "aaa5741bb6a50f47cddb9c2f610faeb9e75cbf63d53b5f1616a35cbfc1ff1376",
-      "normalization": "Original official high-resolution PNG retained byte-for-byte. CSS object-view-box displays the W brand mark without resampling the source.",
+      "bytes": 3334,
+      "sha256": "ad2e639085c25797768f4d401c0402ed4df2f20ca7ed2381624b25787f12576b",
+      "normalization": "Pre-cropped the W brand mark offline from the official 2570 × 887 PNG (matching the previous object-view-box and clip-path region) and downsampled to 64 × 64 PNG.",
       "retrievedAt": "2026-11-01"
     },
     {
@@ -1207,8 +1207,8 @@
       "originalType": "image/svg+xml",
       "originalWidth": 64,
       "originalHeight": 64,
-      "bytes": 2964,
-      "sha256": "4fddfe5cd8468117fbba465a0282a59983605139a98934ae6ce3c09e54dc1085"
+      "bytes": 2613,
+      "sha256": "c93b7143290c3b4f861ddcf711c5c40ed92995ca7a10e1669d1202841b3f50d6"
     },
     {
       "id": "zapier",
@@ -1218,8 +1218,8 @@
       "originalType": "image/x-icon",
       "originalWidth": 192,
       "originalHeight": 192,
-      "bytes": 5560,
-      "sha256": "e6cbe1c54b4956b9e77dbcc905cf4fd90a6d57cc06172eeec9f6736f0ab6131e"
+      "bytes": 1917,
+      "sha256": "e9ae7be31f50daaad0b0fecbbfc660b05f2f865dd7bef03d59a2fdd30a1374e5"
     },
     {
       "id": "zoom",
@@ -1229,8 +1229,8 @@
       "originalType": "image/vnd.microsoft.icon",
       "originalWidth": 32,
       "originalHeight": 32,
-      "bytes": 27995,
-      "sha256": "192ac05a7a37954191649af4b1eae13a46b23f36e7ea87610991ed7cd45bd78d"
+      "bytes": 6327,
+      "sha256": "942aa23634171232aad796e663e980428384eca4c230516383476bb166a553fd"
     },
     {
       "id": "quark-drive",
@@ -1240,10 +1240,10 @@
       "originalType": "image/x-icon",
       "originalWidth": 64,
       "originalHeight": 64,
-      "bytes": 3109,
-      "sha256": "a47253119a0557cf7548caaf31089e7830bb93ac5e92353b60968f8a47bea58b",
+      "bytes": 1746,
+      "sha256": "34640c0b14679121dd8e51febb297add7ae22461b352a9ec9eb4e8e8ee8cc7d8",
       "retrievedAt": "2026-10-30",
-      "normalization": "Official Quark Drive website favicon centered on a transparent 128×128 PNG canvas."
+      "normalization": "Official Quark Drive website favicon centered on a transparent 64 × 64 PNG canvas."
     }
   ]
 }

@@ -498,6 +498,7 @@ class McpConnectorController {
     this.assertOpen(); validateConnectorParams(method, params);
     switch (method) {
       case "connector.mcp.registry.list": return this.registry.list(params);
+      case "connector.mcp.registry.featured": return this.registry.listFeatured();
       case "connector.mcp.list": return this.store.list();
       case "connector.mcp.tools.list": return this.tools(params.id);
       case "connector.mcp.oauth.info": {

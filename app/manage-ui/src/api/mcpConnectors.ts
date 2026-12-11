@@ -46,6 +46,7 @@ export const listMcpConnectors = (signal?: AbortSignal) => read<McpList>("list",
 export const listMcpTools = (id: string, signal?: AbortSignal) => read<McpToolList>("tools", { id }, signal);
 export const listMcpSubjects = (signal?: AbortSignal) => read<{ items: McpSubject[]; unavailableBackends: string[] }>("subjects", {}, signal);
 export const searchMcpRegistry = (search = "", cursor?: string, signal?: AbortSignal) => read<McpRegistryPage>("registry", { search, cursor }, signal);
+export const listFeaturedMcpRegistry = (signal?: AbortSignal) => read<McpRegistryPage>("registry-featured", {}, signal);
 export const addMcpConnector = (input: { source: McpServer["source"]; option: McpTransport | { id: string }; auth?: McpServer["auth"]; fields?: McpFields; expectedRevision: number; name?: string }) => write<McpMutation>("add", input);
 export const importMcpConnectors = (config: string, expectedRevision: number) => write<McpList & { errors?: Array<{ name?: string; errorCode?: string }> }>("import", { config, expectedRevision });
 export const rebindMcpConnector = (id: string, option: McpTransport, expectedRevision: number) => write<McpMutation>("rebind", { id, option, expectedRevision });
