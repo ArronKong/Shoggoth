@@ -659,19 +659,19 @@ test("runtime catalog/provider stays bound to each visible Agent", async () => {
   const codexCaps = backend.getChatCapabilities(codex.agentId);
   assert.deepEqual({ ...codexCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codex.id, permissions: undefined,
   });
   const codexOtherCaps = backend.getChatCapabilities(codexOther.agentId);
   assert.deepEqual({ ...codexOtherCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codexOther.id, permissions: undefined,
   });
   const grokCaps = backend.getChatCapabilities(grok.agentId);
   assert.deepEqual({ ...grokCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: false, modelProvider: "grok-build", modelScope: grok.id, permissions: undefined,
   });
   assert.deepEqual(codexCaps.permissions.options.map((option) => option.id), ["request-approval", "auto-review", "full-access"]);
@@ -3908,6 +3908,57 @@ test("pending start must fully quiesce before stop permits a fresh generation", 
   await backend.stop();
 });
 
+test("automatic startup reuses the same Service when its health check beats the first readiness sample", async () => {
+  const firstSample = Promise.withResolvers();
+  const { backend, calls } = fakeBackend(request => request.method === "profile.list"
+    ? page("profiles", [profile()]) : page("sessions", [session()]), {
+    serviceStatus: call => call === 0 ? firstSample.promise : readyStatus(true, INSTANCE_A),
+  });
+  const starting = backend.start();
+  try {
+    const reusing = backend.reuseStartupSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.filter(({ request }) => request.method === "service.status").length, 2);
+    assert.deepEqual(backend.getAgents(), []);
+    firstSample.resolve(readyStatus(true, INSTANCE_A));
+    assert.equal(await starting, true);
+    assert.equal(await reusing, true);
+    assert.equal(calls.filter(({ request }) => request.method === "profile.list").length, 1);
+  } finally {
+    firstSample.resolve(readyStatus(false));
+    await backend.stop();
+  }
+});
+
+test("automatic startup still rejects mismatched, locked, failed or stopped early probes", async () => {
+  const ready = readyStatus(true, INSTANCE_A);
+  const locked = readyStatus(false, INSTANCE_A);
+  for (const [scenario, sample, check, shouldStart] of [
+    ["different instance", readyStatus(true, INSTANCE_B), ready, true],
+    ["locked check", ready, locked, true],
+    ["failed readiness", locked, ready, false],
+    ["stopped", ready, ready, false],
+  ]) {
+    const firstSample = Promise.withResolvers();
+    const { backend } = fakeBackend(request => request.method === "profile.list"
+      ? page("profiles", [profile()]) : page("sessions", [session()]), {
+      readinessMaxAttempts: 1,
+      serviceStatus: call => call === 0 ? firstSample.promise : check,
+    });
+    const starting = backend.start();
+    const reusing = backend.reuseStartupSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    const stopping = scenario === "stopped" ? backend.stop() : null;
+    firstSample.resolve(sample);
+    try {
+      assert.equal(await starting, shouldStart, scenario);
+      assert.equal(await reusing, false, scenario);
+    } finally {
+      await (stopping ?? backend.stop());
+    }
+  }
+});
+
 test("automatic startup reuses the in-flight roster of the same Service instance", async () => {
   const rosterEntered = Promise.withResolvers();
   const releaseRoster = Promise.withResolvers();
@@ -6350,6 +6401,30 @@ test("public runtime failures reach both live chat and canonical history", async
     assert.equal(historical.content[0].text, `错误：${message}`);
     if (code.startsWith("PRODUCT_COMPACTION_")) assert.equal(historical.errorCode, code);
   }
+});
+
+test("only the same interrupted chat turn uses a verified follow-up notice live and on reload", async () => {
+  const original = "RUNTIME_TURN_INTERRUPTED", display = "FOLLOW_UP_CREATED_REPLY_INTERRUPTED";
+  const { transcriptHistoryItem } = require("../app/agent-service/chat-service-controller");
+  const item = transcriptHistoryItem({ id: "terminal-error", runId: "run-1", kind: "error", occurredAt: 200, seq: 1,
+    contextExcluded: false, content: { transcriptType: "terminal", status: "interrupted", errorCode: display } });
+  item.payload.message.notice = "followUpCreated";
+  const { backend } = await readyBackend(request => {
+    assert.equal(request.method, "chat.history");
+    return page("messages", [item]);
+  });
+  const errors = [], key = `agent:shoggoth-default:${SESSION_A}`;
+  const context = { key, sessionKey: SESSION_A, run: run(), poll: { cancelled: false }, generation: backend._generation,
+    hooks: { error: (text, meta) => errors.push({ text, code: meta.code }) } };
+  await backend._consumeEvent(context, { settled: false }, event(1, "terminal", { status: "interrupted", errorCode: original }));
+  const [saved] = (await backend.getHistory(key)).messages;
+  assert.equal(saved.notice, "followUpCreated");
+  assert.deepEqual(errors, [{ code: display, text: saved.content[0].text }]);
+  assert.match(errors[0].text, /^跟进已创建，无需重复确认/u);
+  const other = run("interrupted", { id: "run-2", errorCode: original });
+  await backend._settleTerminal({ ...context, run: other }, { settled: false }, other);
+  assert.equal(errors[1].code, original);
+  assert.match(errors[1].text, /尚无法确认完整执行结果/u);
 });
 
 test("real failure detail is identical in live errors, history and terminal snapshot recovery", async () => {

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "context-meter",
+  "version": "1.0.0",
+  "name": "上下文统计",
+  "description": "按会话查看上下文窗口、Token 用量、缓存命中率和每轮变化。 / Inspect context windows, token usage, cache hits and turn history by conversation.",
+  "tools": [
+    {
+      "name": "analyze_tokens",
+      "description": "汇总传入的逐轮用量。仅处理数字，不能自行访问会话。 / Summarize numeric turn measurements. This tool cannot read sessions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "readings": {
+            "type": "string",
+            "description": "最多 60 行 JSON 数组。每行依次为输入（含缓存）、输出、缓存读、缓存写、总量、上下文、耗时毫秒。未知填 null。 / JSON rows [input, output, cacheRead, cacheWrite, total, context, durationMs]. Use null when unknown."
+          }
+        },
+        "required": [
+          "readings"
+        ],
+        "additionalProperties": false
+      },
+      "source": "module.exports = ({ readings }) => {\n  const rows = JSON.parse(readings);\n  const count = value => Number.isSafeInteger(value) && value >= 0;\n  if (!Array.isArray(rows) || rows.length > 60 || rows.some(row =>\n      !Array.isArray(row) || row.length !== 7 || row.some(n => n !== null && !count(n)))) {\n    throw Error(\"Invalid token readings\");\n  }\n  const sum = values => {\n    if (!values.length) return null;\n    const total = values.reduce((n, v) => n + v, 0);\n    return count(total) ? total : null;\n  };\n  const column = key => rows.map(row => row[key]).filter(count);\n  const hits = rows.filter(([input, , read]) => count(input) && count(read) && input >= read);\n  const denominator = sum(hits.map(row => row[0]));\n  const split = rows.filter(([input, output, read, write, total]) =>\n    [input, output, read, write, total].every(count) && read + write <= input && input + output === total);\n  const parts = split.map(([input, output, read, write]) => [input - read - write, read, write, output]);\n  const measured = column(5);\n  return {\n    total: sum(column(4)), reported: column(4).length,\n    input: sum(column(0)), output: sum(column(1)),\n    cached: sum(column(2)), written: sum(column(3)),\n    hitRate: denominator ? sum(hits.map(row => row[2])) / denominator : null,\n    complete: parts.length, split: [0,1,2,3].map(i => sum(parts.map(row => row[i]))),\n    peak: measured.length ? Math.max(...measured) : null,\n    duration: sum(column(6)), timed: column(6).length\n  };\n};"
+    }
+  ]
+}
