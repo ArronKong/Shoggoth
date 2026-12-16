@@ -634,3 +634,47 @@ test("accepted receipt rejects swapped immutable IDs before any network operatio
   const f = publicationFixture(); f.receipt.remoteAssets[0].id++;
   assert.throws(() => assertAccepted(f.intent, f.receipt), /bytes differ/u);
 });
+
+test("workflow files pin external actions to full commit SHAs and harden release/preview checkouts", () => {
+  const workflowsDir = path.join(__dirname, "..", ".github", "workflows");
+  const workflowFiles = fs.readdirSync(workflowsDir).filter(file => /\.ya?ml$/u.test(file)).sort();
+  const hardenedCheckoutWorkflows = new Set([
+    "dmg-preview.yml",
+    "release.yml",
+    "release-recovery.yml",
+    "verify-signed-draft.yml",
+  ]);
+  assert.ok(workflowFiles.length > 0, "Expected at least one GitHub Actions workflow file");
+  for (const requiredFile of hardenedCheckoutWorkflows) {
+    assert.ok(workflowFiles.includes(requiredFile), `Missing expected workflow file ${requiredFile}`);
+  }
+
+  for (const file of workflowFiles) {
+    const workflow = yaml.load(fs.readFileSync(path.join(workflowsDir, file), "utf8"));
+    const jobs = workflow && typeof workflow === "object" && workflow.jobs ? Object.entries(workflow.jobs) : [];
+    assert.ok(jobs.length > 0, `Expected jobs in ${file}`);
+    let checkoutCount = 0;
+
+    for (const [jobName, job] of jobs) {
+      if (typeof job?.uses === "string" && !job.uses.startsWith("./")) {
+        assert.match(job.uses, /@[0-9a-f]{40}$/u, `${file} job ${jobName} must pin external uses to a 40-char SHA: ${job.uses}`);
+      }
+      for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+        if (typeof step?.uses !== "string" || step.uses.startsWith("./")) continue;
+        assert.match(step.uses, /@[0-9a-f]{40}$/u, `${file} job ${jobName} step must pin external action to a 40-char SHA: ${step.uses}`);
+        if (hardenedCheckoutWorkflows.has(file) && step.uses.startsWith("actions/checkout@")) {
+          checkoutCount++;
+          assert.equal(
+            step.with?.["persist-credentials"],
+            false,
+            `${file} job ${jobName} checkout step must set persist-credentials: false`,
+          );
+        }
+      }
+    }
+
+    if (hardenedCheckoutWorkflows.has(file)) {
+      assert.ok(checkoutCount > 0, `Expected at least one actions/checkout step in ${file}`);
+    }
+  }
+});

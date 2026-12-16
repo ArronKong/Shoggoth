@@ -1,0 +1,12 @@
+.trigger { margin-inline-start: auto; }
+.hint { word-break: normal; overflow-wrap: normal; text-wrap: balance; }
+.accounts { display: grid; gap: 12px; }
+.account {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px; border-radius: 14px; background: var(--ui-surface-2);
+}
+.account > div { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
+.account > button { flex-shrink: 0; }
+.account strong { font-size: 14px; font-weight: 550; }
+.account span, .accounts p { color: var(--muted-fg); font-size: 13px; line-height: 20px; margin: 0; }
+.accounts [role="alert"] { color: var(--ui-error); }

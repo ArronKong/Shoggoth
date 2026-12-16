@@ -16,6 +16,7 @@ import FilterTabs from "../../components/FilterTabs";
 import { SESSION_CATEGORY_ORDER, isVisibleSession, sessionCategoryOf, type SessionCategory, type SessionCategoryRow } from "../../lib/sessionKind";
 import ChatModelMenu, { type ModelMenuChoice } from "../ChatModelMenu";
 import WatchMessageAttribution from "../WatchMessageAttribution";
+import { FollowUpNotice, TrackingCards } from "../ChatFollowUpContext";
 import type { WatchMessageDetails } from "../../types";
 import { ChatTaskDetailsButton, IconQuote, MESSAGE_DELETION_ENABLED } from "../ChatMessageActions";
 import ChatPermissionMenu from "../ChatPermissionMenu";
@@ -27,6 +28,7 @@ import ImmersiveStatusLine, { type ImmersiveLiveStatus } from "./ImmersiveStatus
 import ImmersiveActivityView from "./ImmersiveActivityView";
 import ImmersiveOverlay from "./ImmersiveOverlay";
 import ImmersiveCronPanel from "./ImmersiveCronPanel";
+import ChatAgentTasks from "../ChatAgentTasks";
 import ImmersiveKanbanPanel from "./ImmersiveKanbanPanel";
 import ImmersiveProfilePanel from "./ImmersiveProfilePanel";
 import { type ImmersivePhase } from "./immersiveBg";
@@ -94,6 +96,8 @@ export interface ImmersiveMessage {
   onOpenActivity?: () => void;
   onOpenTaskDetails?: () => void;
   watchDetails?: WatchMessageDetails;
+  trackingAnchor?: string;
+  proactiveNoticeId?: string;
   onPin?: () => void;
   pinned?: boolean;
   onDelete?: () => void;
@@ -120,6 +124,7 @@ export interface ImmersiveBundle {
   ) => void;
   onLeaveHistoryTop?: () => void;
   historyControl?: ReactNode;
+  approvalTarget?: ReactNode;
   unreadAnchor?: { key: string; messageId: string | null; pending: boolean };
   /** 拖拽文件到 composer 上传（与普通模式同一 handler）。 */
   onDropFiles: (e: DragEvent<HTMLDivElement>) => void;
@@ -184,7 +189,7 @@ export interface ImmersiveBundle {
   clearQuote: () => void;
   // 左上角身份 + 会话切换
   sessionTitle: string;
-  sessionMeta: string;
+  sessionMeta: ReactNode;
   // 身份区状态点：与普通模式 header 状态点同口径（statusOf：running=前台轮次在跑）。
   // 初次连接和重连沿用灰点皮肤，title 分别说明当前状态。
   liveStatusKind: "running" | "online" | "offline" | "connecting" | "reconnecting";
@@ -192,6 +197,7 @@ export interface ImmersiveBundle {
   statusNotices?: ReactNode;
   activeAgentId: string | null;
   activeBackendId: string;
+  followUpsConnected?: boolean;
   avatarVersion: number;
   sessions: ImmersiveSessionRow[];
   openSession: (key: string) => void;
@@ -210,7 +216,7 @@ export interface ImmersiveBundle {
 
 export default function ImmersiveChat(props: ImmersiveBundle) {
   const {
-    onExit, phase, live, sendSeq, onHistoryInput, onLeaveHistoryTop, historyControl, unreadAnchor, onDropFiles, messages, input, setInput, inputElRef, onInputKeyDown, onInputPaste,
+    onExit, phase, live, sendSeq, onHistoryInput, onLeaveHistoryTop, historyControl, approvalTarget, unreadAnchor, onDropFiles, messages, input, setInput, inputElRef, onInputKeyDown, onInputPaste,
     submit, sending, abortActive, abortDisabled, hasActiveSession, canSend, writerHint, turnPlaceholder, queuedMessages, slashMenu, slashOpen, connectionRequests, planDock,
     models, displayModel, changeModel, activeBindingId, activeModelProviderRef, runtimeGroups, activeModelProvider, modelsLoading, modelsError, refreshModels, modelSelectionDisabled, listLive, thinkingControl, contextIndicator,
     permissionOptions = [], permissionMode = "", changePermissionMode, permissionSelectionDisabled = false,
@@ -480,7 +486,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [role="dialog"][data-modal-variant]:not([hidden])')) return;
+      if (document.querySelector(':is([role="dialog"], [role="alertdialog"]):not([hidden], [data-glass-panel], [aria-modal="false"])')) return;
       if (lightboxOpen || slashOpen || document.querySelector(".model-menu, [data-chat-context-details]")) return;
       if (overlay) { setOverlay(null); return; }
       if (pickerOpen) { setPickerOpen(false); return; }
@@ -908,19 +914,21 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               {m.content?.length ? (
                 <div className={`${styles.asstCard} ${styles.contentCard}`} data-glass-panel data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                   <div className={styles.md}>{m.content}</div>
-                  {m.watchDetails && <WatchMessageAttribution details={m.watchDetails} />}
+                  {m.watchDetails && !m.watchDetails.cardKind && <WatchMessageAttribution details={m.watchDetails} immersive />}
                 </div>
               ) : m.html && (
                 <div className={kind === "local" ? `${styles.asstCard} ${styles.localCard}` : styles.asstCard} data-glass-panel
                   data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                   <div {...excerptAttributes(m.excerptSource)} data-selectable-text className={styles.md} dangerouslySetInnerHTML={{ __html: m.html }} />
-                  {m.watchDetails && <WatchMessageAttribution details={m.watchDetails} />}
+                  {m.watchDetails && !m.watchDetails.cardKind && <WatchMessageAttribution details={m.watchDetails} immersive />}
                   {m.pending && <span className={styles.cursor} aria-hidden="true" />}
                 </div>
               )}
+              {m.trackingAnchor && <TrackingCards anchor={m.trackingAnchor} immersive />}
+              {m.watchDetails && <FollowUpNotice details={m.watchDetails} noticeId={m.proactiveNoticeId} immersive />}
               {m.publishedFileParts && <ChatPublishedMedia markdownParts={m.publishedFileParts} onOpen={openLightbox} />}
               {prompts.length > 0 && (
-                <div className={`${styles.asstCard} ${styles.promptCard}`} data-glass-panel>
+                <div className={`${styles.asstCard} ${styles.promptCard}`} data-glass-panel data-chat-reply-bubble={m.replyInLatestTurn || undefined}>
                   {prompts.map((p) => (
                     <ChatPromptCard key={p.id} entry={p} onRespond={onRespondPrompt} agentName={sessionTitle || undefined} />
                   ))}
@@ -932,6 +940,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             </div>
           );
         })}
+        {approvalTarget}
         {live?.wait?.kind === "retrying" && (
           <div className={styles.asstRow} data-testid="immersive-retry-status">
             <div className={styles.errCard}>
@@ -994,14 +1003,18 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       )}
 
       {/* 当前 agent 面板浮层（cron/kanban/档案，一次一个；Esc 链最先关它） */}
-      {overlay && activeAgentId && (
+      {overlay === "cron" && activeAgentId && (
+        <ChatAgentTasks key={JSON.stringify([activeBackendId, activeAgentId])}
+          backendId={activeBackendId} agentId={activeAgentId} connected={!!props.followUpsConnected} immersive onClose={() => setOverlay(null)}>
+          <ImmersiveCronPanel backendId={activeBackendId} agentId={activeAgentId} />
+        </ChatAgentTasks>
+      )}
+      {overlay && overlay !== "cron" && activeAgentId && (
         <ImmersiveOverlay
-          title={overlay === "cron" ? t("chat.panelCron") : overlay === "kanban" ? t("chat.panelKanban") : t("chat.panelProfile")}
+          title={overlay === "kanban" ? t("chat.panelKanban") : t("chat.panelProfile")}
           onClose={() => setOverlay(null)}
         >
-          {overlay === "cron" ? (
-            <ImmersiveCronPanel backendId={activeBackendId} agentId={activeAgentId} />
-          ) : overlay === "kanban" ? (
+          {overlay === "kanban" ? (
             <ImmersiveKanbanPanel backendId={activeBackendId} agentId={activeAgentId} />
           ) : (
             <ImmersiveProfilePanel backendId={activeBackendId} agentId={activeAgentId} avatarVersion={avatarVersion} />
