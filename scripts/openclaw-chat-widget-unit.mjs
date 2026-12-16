@@ -162,11 +162,13 @@ try {
     "a final frame carrying one bare Canvas content block must normalize as assistant content");
   assert.match(pageSource, /activeKeyRef\.current !== ownerSessionKey[\s\S]*sendControllerRef\.current\.widget\(ownerSessionKey/,
     "widget prompts must stay bound to their owning active session and ordinary send readiness gate");
-  assert.match(pageSource, /sendControllerRef\.current\.widget\(ownerSessionKey[\s\S]*sendChatMessageRef\.current\?\.\(text, \[\]\)/,
+  assert.match(pageSource, /sendControllerRef\.current\.widget\(ownerSessionKey[\s\S]*sendChatMessageRef\.current\?\.\(text, \[\], false, text, false, null\)/,
     "validated widget prompts must still pass through the ordinary chat sender");
   assert.match(pageSource, /<ChatWidget[\s\S]*key=\{`\$\{activeKey \?\? ""\}:\$\{k\}`\}[\s\S]*backendId=\{activeBackend\}[\s\S]*sessionKey=\{activeKey \?\? ""\}/,
     "an identical persisted widget must remount synchronously when the owner session changes");
-  assert.match(fs.readFileSync(viteConfig, "utf8"), /"\/__widget":\s*"http:\/\/127\.0\.0\.1:18799"/,
+  const viteSource = fs.readFileSync(viteConfig, "utf8");
+  assert.match(viteSource, /const DESKTOP_TARGET = "http:\/\/127\.0\.0\.1:18799"/);
+  assert.match(viteSource, /"\/__widget":\s*DESKTOP_TARGET/,
     "Vite development must proxy widget documents to the static server");
 
   console.log("openclaw-chat-widget-unit: PASS");
