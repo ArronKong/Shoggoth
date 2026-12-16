@@ -327,14 +327,15 @@ class ConversationCheckpointStore {
     return this.memoryStore && typeof policy.getHistoricalVisibilityRevision === "function"
       && typeof policy.snapshot === "function" ? String(policy.getHistoricalVisibilityRevision(profileId)) : false;
   }
-  // After a forget or deletion only messages the recall policy still shows are
-  // summarized. Tool payloads and attachment references have no per-field
-  // provenance and stay out, the same rule the context compiler applies.
+  // The summary uses the same visible events as replay. A historical output
+  // can lose its own-memory evidence even without a forget or deletion.
   compactionSourceFilter(profileId, sessionId) {
-    if (this.revocationVisibility(profileId) === null) return () => true;
+    const revoked = this.revocationVisibility(profileId) !== null;
+    if (!revoked && !this.recallPolicy?.requireOwnMemoryProvenance) return () => true;
     const recall = this.recallPolicy.snapshot(profileId), read = contextReader(this.transcriptStore), decided = new Map();
     const allowed = event => {
-      if (["tool_call", "tool_result"].includes(event.kind)) return false;
+      // After a revocation, these payloads have no per-field provenance.
+      if (revoked && ["tool_call", "tool_result"].includes(event.kind)) return false;
       let resolved = event;
       try { if (event.content?.contextRef && read) resolved = read(profileId, sessionId, event); }
       catch (error) {
@@ -343,12 +344,23 @@ class ConversationCheckpointStore {
         if (!recall.isEventVisible(event)) return false;
         throw error;
       }
-      return !resolved.content?.attachments?.length && recall.isEventVisible(resolved);
+      return !(revoked && resolved.content?.attachments?.length) && recall.isEventVisible(resolved);
     };
     return event => {
       if (!decided.has(event.id)) decided.set(event.id, allowed(event));
       return decided.get(event.id);
     };
+  }
+  coverageHash(profileId, sessionId, events, throughSeq, sourceFilter) {
+    const { events: prefix, hash } = coveredTranscript(events, throughSeq);
+    // The revocation anchor already binds that projection's visibility.
+    if (!this.recallPolicy?.requireOwnMemoryProvenance || this.hasRevocations(profileId)) return hash;
+    const allowed = sourceFilter ?? this.compactionSourceFilter(profileId, sessionId);
+    const omitted = prefix.filter(event => !event.contextExcluded
+      && ["user", "assistant", "tool_call", "tool_result"].includes(event.kind) && !allowed(event)).map(event => event.seq);
+    // Keep existing hashes when the whole prefix is eligible. A legacy summary
+    // that could contain an omitted event must be rebuilt from today's sources.
+    return omitted.length ? sha256(stable([hash, omitted])) : hash;
   }
   hasHistoricalSource(profileId, events, range = {}) {
     return this.historicalSourceSeqs(profileId, events, range).size > 0;
@@ -388,6 +400,11 @@ class ConversationCheckpointStore {
     const state = { revision, invalidationRevision, freshUntil };
     this.memoryStates.set(profileId, state);
     return state;
+  }
+  summaryMemoryCurrent(plan, memory) {
+    const sameRevision = plan.sourceProjection && Number.isSafeInteger(plan.expectedMemoryInvalidationRevision)
+      ? plan.expectedMemoryInvalidationRevision === memory.invalidationRevision : plan.expectedMemoryRevision === memory.revision;
+    return sameRevision && plan.expectedMemoryFreshUntil === memory.freshUntil;
   }
   borrowedDependenciesCurrent(profileId, sessionId, refs) {
     const normalized = normalizeBorrowedMemoryRefs(refs || []);
@@ -447,7 +464,7 @@ class ConversationCheckpointStore {
   assertSourceProjectionCurrent(plan) {
     const { profileId, sessionId, throughSeq, partial, coveredHash, previousId = null, sourceProjection } = plan;
     const events = readEvents(this.transcriptStore, profileId, sessionId);
-    if (coveredTranscript(events, partial?.seq ?? throughSeq).hash !== coveredHash) fail("CHECKPOINT_STALE");
+    if (this.coverageHash(profileId, sessionId, events, partial?.seq ?? throughSeq) !== coveredHash) fail("CHECKPOINT_STALE");
     // Older persisted commands and direct commits cannot drop provenance.
     if (!sourceProjection) {
       const refs = refsFromEvents(events, { throughSeq: partial?.seq ?? throughSeq });
@@ -645,19 +662,21 @@ class ConversationCheckpointStore {
       try {
         const snapshot = this.transcriptStore.getIndexSnapshot(profileId, sessionId);
         const cacheKey = `${profileId}\0${sessionId}\0${throughSeq}`;
+        const memoryRevision = this.recallPolicy?.requireOwnMemoryProvenance && !this.hasRevocations(profileId)
+          ? this.memoryState(profileId).revision : null;
         const cached = this.coveredHashCache.get(cacheKey);
-        if (cached && cached.sourceIdentity === snapshot.sourceIdentity) {
+        if (cached && cached.sourceIdentity === snapshot.sourceIdentity && cached.memoryRevision === memoryRevision) {
           return cached.hash === record.coveredHash ? record : null;
         }
         const loadedEvents = readEvents(this.transcriptStore, profileId, sessionId);
-        const hash = coveredTranscript(loadedEvents, throughSeq).hash;
-        this.coveredHashCache.set(cacheKey, { sourceIdentity: snapshot.sourceIdentity, hash });
+        const hash = this.coverageHash(profileId, sessionId, loadedEvents, throughSeq);
+        this.coveredHashCache.set(cacheKey, { sourceIdentity: snapshot.sourceIdentity, memoryRevision, hash });
         if (this.coveredHashCache.size > 512) this.coveredHashCache.delete(this.coveredHashCache.keys().next().value);
         return hash === record.coveredHash ? record : null;
       } catch { return null; }
     }
     const targetEvents = events !== undefined ? events : readEvents(this.transcriptStore, profileId, sessionId);
-    try { return coveredTranscript(targetEvents, throughSeq).hash === record.coveredHash ? record : null; }
+    try { return this.coverageHash(profileId, sessionId, targetEvents, throughSeq) === record.coveredHash ? record : null; }
     catch { return null; }
   }
   generations(profileId, sessionId, events = readEvents(this.transcriptStore, profileId, sessionId)) {
@@ -671,19 +690,21 @@ class ConversationCheckpointStore {
       const previous = validateCheckpoint(JSON.parse(readPrivateFile(file, { maxBytes: MAX_CHECKPOINT_BYTES })));
       if (previous.id !== record.previousId || previous.profileId !== profileId || previous.sessionId !== sessionId
         || !this.#memoryCompatible(profileId, previous)
-        || coveredTranscript(events, previous.partial?.seq ?? previous.coveredThroughSeq).hash !== previous.coveredHash) break;
+        || this.coverageHash(profileId, sessionId, events, previous.partial?.seq ?? previous.coveredThroughSeq) !== previous.coveredHash) break;
       record = previous;
     }
     return records;
   }
   portable(profileId, sessionId, events) {
+    const current = this.compatible(profileId, sessionId, events);
+    if (!current?.partial) return current;
     return this.generations(profileId, sessionId, events).find(record => !record.partial) ?? null;
   }
   invalidation(profileId, sessionId, nativeSessionId, bindingId, assertFilesCurrent) {
     const checkpoint = this.get(profileId, sessionId);
     if (!checkpoint || this.compatible(profileId, sessionId)) return null;
     const events = readEvents(this.transcriptStore, profileId, sessionId);
-    const coverageHash = coveredTranscript(events, checkpoint.partial?.seq ?? checkpoint.coveredThroughSeq).hash;
+    const coverageHash = this.coverageHash(profileId, sessionId, events, checkpoint.partial?.seq ?? checkpoint.coveredThroughSeq);
     const guarded = Boolean(this.memoryStore || this.recallPolicy);
     const memory = this.memoryState(profileId);
     const policyRevision = this.recallPolicy?.getRevision(profileId) ?? null;
@@ -712,7 +733,7 @@ class ConversationCheckpointStore {
     atomicWritePrivateFile(file, `${JSON.stringify(record)}\n`, { trustedRoot: this.paths.trustedRoot });
     return record;
   }
-  commit({ profileId, sessionId, expectedRevision, expectedMemoryRevision = null,
+  commit({ profileId, sessionId, expectedRevision, expectedMemoryRevision = null, expectedMemoryInvalidationRevision,
     expectedMemoryFreshUntil = null, throughSeq, coveredHash, previousId = null,
     partial = null, summary, provenance, borrowedMemoryRefs = [], sourceProjection = null,
     expectedRevocationVisibility = null }) {
@@ -722,8 +743,8 @@ class ConversationCheckpointStore {
     const visibility = this.revocationVisibility(profileId);
     if (visibility === false || visibility !== expectedRevocationVisibility) fail("CHECKPOINT_STALE");
     const memory = this.memoryState(profileId);
-    if (this.memoryStore && (expectedMemoryRevision !== memory.revision
-      || expectedMemoryFreshUntil !== memory.freshUntil)) fail("CHECKPOINT_STALE");
+    if (this.memoryStore && !this.summaryMemoryCurrent({ sourceProjection, expectedMemoryRevision,
+      expectedMemoryInvalidationRevision, expectedMemoryFreshUntil }, memory)) fail("CHECKPOINT_STALE");
     const events = readEvents(this.transcriptStore, profileId, sessionId);
     // A projected source replaced historical originals with placeholders and is
     // re-proved below. Older commands without one may have summarized them.
@@ -739,8 +760,6 @@ class ConversationCheckpointStore {
     if (!this.borrowedDependenciesCurrent(profileId, sessionId, borrowedRefs)) fail("CHECKPOINT_STALE");
     const revision = this.transcriptStore.getRevision(profileId, sessionId);
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || revision < expectedRevision) fail("CHECKPOINT_STALE");
-    const coverage = coveredTranscript(events, partial?.seq ?? throughSeq);
-    if (coverage.hash !== coveredHash) fail("CHECKPOINT_STALE");
     const advances = !current || throughSeq > (current.partial?.seq ?? current.coveredThroughSeq)
       || (throughSeq === current.partial?.seq && !partial)
       || (throughSeq > current.coveredThroughSeq && (!current.partial || partial?.seq >= current.partial.seq))

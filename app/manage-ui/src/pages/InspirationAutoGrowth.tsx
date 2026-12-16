@@ -55,7 +55,7 @@ export default function InspirationAutoGrowth({ onOpen, onChange, noticeTarget }
   const catalog = useBackendCatalog('agents');
   const [open, setOpen] = useState(false);
   const [noticesOpen, setNoticesOpen] = useState(false);
-  const { unreadCount, markRead } = useInspirationNoticeBadge(data.data?.failures, noticesOpen);
+  const { failures: notices, unreadCount, markRead, markViewed } = useInspirationNoticeBadge(data.data?.failures, noticesOpen);
   const [view, setView] = useState<'overview' | 'picker'>('overview');
   const [selected, setSelected] = useState<Executor[]>([]);
   const [editRevision, setEditRevision] = useState<number | null>(null);
@@ -102,7 +102,7 @@ export default function InspirationAutoGrowth({ onOpen, onChange, noticeTarget }
   const selectionChanged = view === 'picker' && editRevision !== null && settings?.revision !== editRevision;
   const serviceError = data.error || (data.data?.errorCode && data.data.errorCode !== 'INSPIRATION_EXECUTOR_UNAVAILABLE'
     ? t('inspiration.growth.serviceError', { code: data.data.errorCode }) : '');
-  const needsAttention = Boolean(data.data?.failures.length);
+  const needsAttention = notices.length > 0;
   useEffect(() => { if (!needsAttention) setNoticesOpen(false); }, [needsAttention]);
 
   useEffect(() => {
@@ -250,8 +250,8 @@ export default function InspirationAutoGrowth({ onOpen, onChange, noticeTarget }
     <Popover.Trigger className={`${styles.trigger} ${styles.noticeTrigger}`} data-inspiration-notices
       aria-describedby={unreadCount ? 'inspiration-notices-unread' : undefined}
       aria-label={t('inspiration.growth.needsYou')} title={t('inspiration.growth.needsYou')}>
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" /><path d="M12 7v6" strokeLinecap="round" /><circle cx="12" cy="17" r=".8" fill="currentColor" stroke="none" />
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.5" /><path d="M8 4.75v4" strokeLinecap="round" /><circle cx="8" cy="11.25" r=".6" fill="currentColor" stroke="none" />
       </svg>
       {unreadCount > 0 && <span id="inspiration-notices-unread" className={styles.alertMark} data-inspiration-notices-badge
         aria-label={t('inspiration.growth.unreadCount', { count: unreadCount })}>{unreadCount}</span>}
@@ -260,8 +260,8 @@ export default function InspirationAutoGrowth({ onOpen, onChange, noticeTarget }
       <Popover.Popup className={`${styles.popup} ${styles.noticesPopup}`} aria-labelledby="inspiration-notices-title">
         <h2 id="inspiration-notices-title" className={styles.noticesTitle}>{t('inspiration.growth.needsYou')}</h2>
         <div className={styles.failures}>
-          {data.data?.failures.map(failure => <button key={failure.ideaId} type="button" onClick={() => {
-            setNoticesOpen(false); onOpen(failure.ideaId);
+          {notices.map(failure => <button key={failure.ideaId} type="button" onClick={() => {
+            setNoticesOpen(false); markViewed(failure); onOpen(failure.ideaId);
           }}>
             <span>{failure.title}</span><small>{failure.errorCode !== 'INSPIRATION_CANCELED' && <>
               {t(failure.attempts === 2 ? 'inspiration.growth.retryFailed' : 'inspiration.growth.startFailed')}{' · '}

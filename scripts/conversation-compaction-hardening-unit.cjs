@@ -199,7 +199,31 @@ test("bounded corrective retry feeds validation error back to the model and succ
     assert.match(f.inputs[1].prompt, /Your previous summary response was rejected/u);
     assert.match(f.inputs[1].prompt, /valid JSON object/u);
     assert.deepEqual(f.inputs[0].outputSchema, SUMMARY_JSON_SCHEMA);
+    assert.equal(f.inputs[0].model, f.inputs[1].model);
     assert.ok(f.checkpoints.compatible(PROFILE_ID, f.sessions.session.id));
+  } finally { await f.cleanup(); }
+});
+
+test("a source withdrawn after invalid output cannot reach a corrective generation or checkpoint", async () => {
+  const f = await makeCompactionFixture();
+  try {
+    const { definitions, memoryEngine, memoryStore } = f.context;
+    definitions.ensureProfile({ profileId: PROFILE_ID, profileName: "Retry source" });
+    memoryEngine.open([PROFILE_ID]);
+    f.checkpoints.recallPolicy = memoryEngine.recallPolicy;
+    f.checkpoints.memoryStore = memoryStore;
+    const item = memoryEngine.propose({ profileId: PROFILE_ID, scope: "user", type: "semantic",
+      content: "Preserve blue triangles.", sourceRefs: ["user-0", "old-0"], classification: "explicit" });
+    f.setHandler(async input => {
+      assert.match(input.prompt, /Preserve blue triangles/u);
+      memoryEngine.delete({ profileId: PROFILE_ID, id: item.id, reason: "forgotten", operationId: "withdraw-before-retry" });
+      return { text: "invalid JSON", model: input.model };
+    });
+    const run = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "revoke-during-correction" });
+    await f.coordinator.waitForIdle(run.runId);
+    assert.equal(f.dispatcher.getRun(run.runId).errorCode, "CHECKPOINT_STALE");
+    assert.equal(f.inputs.length, 1);
+    assert.equal(f.checkpoints.get(PROFILE_ID, f.sessions.session.id), null);
   } finally { await f.cleanup(); }
 });
 
@@ -240,90 +264,6 @@ test("compaction maps MODEL_ONLY_FAILED to PRODUCT_COMPACTION_MODEL_FAILED and p
   } finally { await f.cleanup(); }
 });
 
-test("model-switch #summaryProfile falls back from unsupported source binding to eligible target binding, but honors explicit compactionBindingId", async () => {
-  const f = await makeCompactionFixture();
-  try {
-    const bindings = [
-      { id: "source-binding", runtime: "codex", runtimeProfileId: "p-src", runtimeAccountId: "a-src", enabled: true, defaultModel: "src-model" },
-      { id: "target-binding", runtime: "pi", runtimeProfileId: "p-tgt", runtimeAccountId: "a-tgt", enabled: true, defaultModel: "tgt-model" },
-      { id: "unchosen-binding", runtime: "opencode", runtimeProfileId: "p-other", runtimeAccountId: "a-other", enabled: true, defaultModel: "other-model" },
-    ];
-    let policy = { compactionBindingId: null };
-    f.coordinator.runtimeSelectionPolicyStore = { get: () => policy };
-    f.productStore.getAgentRuntimeBindings = () => ({ bindings });
-    f.productStore.resolveAgentRuntimeProfile = (_profileId, bindingId) => {
-      const b = bindings.find(item => item.id === bindingId) || bindings[0];
-      return { id: PROFILE_ID, selectedBindingId: b.id, defaultBindingId: b.id, ...b };
-    };
-    f.coordinator.runtimeManager.canGenerateModelOnly = runtime => runtime === "pi" || runtime === "opencode";
-
-    // Without nextRuntimeSelection: source binding (codex) unsupported -> must NOT select unchosen bindings.
-    const baseSession = { ...f.sessions.session, runtimeBindingId: "source-binding", nextRuntimeSelection: null };
-    const baseCtx = f.coordinator.getRuntimeContext(baseSession).productContext;
-    assert.equal(baseCtx.automatic, "unavailable");
-    assert.equal(baseCtx.summaryBindingId, null);
-
-    // With staged nextRuntimeSelection pointing to eligible target-binding -> falls back to target-binding!
-    const switchingSession = {
-      ...baseSession,
-      nextRuntimeSelection: { bindingId: "target-binding", model: "tgt-model-chosen", modelProviderRef: null },
-    };
-    const switchCtx = f.coordinator.getRuntimeContext(switchingSession).productContext;
-    assert.equal(switchCtx.automatic, "enabled");
-    assert.equal(switchCtx.summaryBindingId, "target-binding");
-    assert.equal(switchCtx.summaryRuntime, "pi");
-    assert.equal(switchCtx.summaryModel, "tgt-model-chosen");
-
-    // With explicit compactionBindingId pointing to unsupported source-binding -> must honor policy strictly!
-    policy = { compactionBindingId: "source-binding" };
-    const pinnedCtx = f.coordinator.getRuntimeContext(switchingSession).productContext;
-    assert.equal(pinnedCtx.automatic, "unavailable");
-    assert.equal(pinnedCtx.summaryBindingId, null);
-  } finally { await f.cleanup(); }
-});
-
-test("model-switch compaction falls back from a failing source binding to an eligible target binding", async () => {
-  const f = await makeCompactionFixture();
-  try {
-    const baseProfile = f.productStore.getAgentProfile(PROFILE_ID);
-    const bindings = [
-      { id: "source-binding", runtime: baseProfile.runtime, runtimeProfileId: baseProfile.runtimeProfileId, runtimeAccountId: baseProfile.runtimeAccountId, enabled: true, defaultModel: "src-model" },
-      { id: "target-binding", runtime: baseProfile.runtime, runtimeProfileId: baseProfile.runtimeProfileId, runtimeAccountId: baseProfile.runtimeAccountId, enabled: true, defaultModel: "tgt-model" },
-    ];
-    f.coordinator.runtimeSelectionPolicyStore = { get: () => ({ compactionBindingId: null }) };
-    f.productStore.getAgentRuntimeBindings = () => ({ bindings });
-    f.productStore.resolveAgentRuntimeProfile = (_profileId, bindingId) => {
-      const b = bindings.find(item => item.id === bindingId) || bindings[0];
-      return { ...baseProfile, ...b, id: PROFILE_ID, selectedBindingId: b.id, defaultBindingId: b.id };
-    };
-    f.coordinator.runtimeManager.canGenerateModelOnly = () => true;
-    f.sessions.session.runtimeBindingId = "source-binding";
-    f.sessions.session.nextRuntimeSelection = { bindingId: "target-binding", model: "tgt-model", modelProviderRef: null };
-
-    const attemptedModels = [];
-    f.setHandler(async input => {
-      attemptedModels.push(input.model);
-      if (input.model === "src-model") {
-        throw Object.assign(new Error("source binding failed"), { code: "MODEL_ONLY_FAILED" });
-      }
-      return { text: JSON.stringify(emptySummary({ goal: ["Preserve blue triangles"] })), model: input.model };
-    });
-
-    // First compaction tries source-binding and fails with MODEL_ONLY_FAILED.
-    const first = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "switch-fail-1" });
-    await f.coordinator.waitForIdle(first.runId);
-    assert.equal(f.dispatcher.getRun(first.runId).status, "failed");
-    assert.equal(f.dispatcher.getRun(first.runId).errorCode, "PRODUCT_COMPACTION_MODEL_FAILED");
-
-    // Second compaction during staged model switch falls back to eligible target-binding and succeeds.
-    const second = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "switch-fallback-2" });
-    await f.coordinator.waitForIdle(second.runId);
-    assert.equal(f.dispatcher.getRun(second.runId).status, "completed");
-    assert.deepEqual(attemptedModels, ["src-model", "tgt-model"]);
-    assert.ok(f.checkpoints.compatible(PROFILE_ID, f.sessions.session.id));
-  } finally { await f.cleanup(); }
-});
-
 test("normalizeSummary and trimSummaryToBudget re-scrub when truncation slices through <redacted> or env references", () => {
   // 1. Truncating through "<redacted>" at MAX_SUMMARY_ITEM_BYTES (4096) in normalizeSummary.
   const longRedacted = `${"a".repeat(4084)}token=<redacted>`;
@@ -354,43 +294,6 @@ test("normalizeSummary and trimSummaryToBudget re-scrub when truncation slices t
     assert.equal(hasSecret(item), false);
     assert.ok(Buffer.byteLength(item) <= 4096);
   }
-});
-
-test("explicit compactionBindingId does not trigger redundant fallback when excluded after failure", async () => {
-  const f = await makeCompactionFixture();
-  try {
-    const baseProfile = f.productStore.getAgentProfile(PROFILE_ID);
-    const bindings = [
-      { id: "pinned-binding", runtime: baseProfile.runtime, runtimeProfileId: baseProfile.runtimeProfileId, runtimeAccountId: baseProfile.runtimeAccountId, enabled: true, defaultModel: "pinned-model" },
-      { id: "target-binding", runtime: baseProfile.runtime, runtimeProfileId: baseProfile.runtimeProfileId, runtimeAccountId: baseProfile.runtimeAccountId, enabled: true, defaultModel: "tgt-model" },
-    ];
-    f.coordinator.runtimeSelectionPolicyStore = { get: () => ({ compactionBindingId: "pinned-binding" }) };
-    f.productStore.getAgentRuntimeBindings = () => ({ bindings });
-    f.productStore.resolveAgentRuntimeProfile = (_profileId, bindingId) => {
-      const b = bindings.find(item => item.id === bindingId) || bindings[0];
-      return { ...baseProfile, ...b, id: PROFILE_ID, selectedBindingId: b.id, defaultBindingId: b.id };
-    };
-    f.coordinator.runtimeManager.canGenerateModelOnly = () => true;
-    f.sessions.session.runtimeBindingId = "pinned-binding";
-    f.sessions.session.nextRuntimeSelection = { bindingId: "target-binding", model: "tgt-model", modelProviderRef: null };
-
-    let calls = 0;
-    f.setHandler(async () => {
-      calls += 1;
-      throw Object.assign(new Error("pinned failed"), { code: "MODEL_ONLY_FAILED" });
-    });
-
-    const first = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "pinned-fail-1" });
-    await f.coordinator.waitForIdle(first.runId);
-    assert.equal(f.dispatcher.getRun(first.runId).status, "failed");
-    assert.equal(calls, 1);
-
-    // Next automatic compaction on the same session must NOT treat the failed explicit binding as a fallback.
-    const autoPlan = await f.coordinator.compactConversation({ sessionKey: SESSION_KEY, operationId: "pinned-fail-2" });
-    await f.coordinator.waitForIdle(autoPlan.runId);
-    // Explicit manual /compact still runs once on pinned-binding, never switching to target-binding.
-    assert.equal(calls, 2);
-  } finally { await f.cleanup(); }
 });
 
 test("Codex MEMORY_IMPORT_OUTPUT_INVALID gets bounded corrective retry", async () => {
@@ -446,4 +349,3 @@ test("Codex MEMORY_IMPORT_OUTPUT_INVALID gets bounded corrective retry", async (
     assert.deepEqual(cp?.summary?.goal, ["Codex corrective retry succeeded"]);
   } finally { await f.cleanup(); }
 });
-

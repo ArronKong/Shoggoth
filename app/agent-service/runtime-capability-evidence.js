@@ -1,10 +1,16 @@
 "use strict";
 
 const { runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
+const { testedApprovalRecovery } = require("./runtime-approval-recovery");
 const { serviceError } = require("./security");
 const { runtimePermissionModeOptions, resolveRuntimePermissionMode } = require("./runtime-permission-modes");
 
 const EVIDENCE_VERSION = 1;
+// Recovery applies to a verified local adapter instance. Do not project
+// this authority into V1 capability booleans or accept it back over JSON.
+const recoveryInstances = new WeakSet();
+const recoveryRequirements = Object.freeze(["approval.deferredCall", "approval.terminated",
+  "approval.workspaceReleased", "approval.readmitted", "approval.exactRestore"]);
 const NATIVE_RUNTIMES = new Set(["codex", "grok-build", "antigravity", "pi", "claude-code", "opencode", "deepseek-harness"]);
 const OPERATIONS = Object.freeze({
   chat: Object.freeze(["session.start", "session.list", "session.read", "turn.start", "turn.interrupt", "events"]),
@@ -99,9 +105,13 @@ function runtimeCapabilityEvidence(raw, bindingValue, instanceId) {
     structuredOutput: host?.providerCapabilities?.structuredOutput ?? "unverified",
     approvalReviewer: host?.providerCapabilities?.approvalReviewer ?? null,
   }) : null;
-  return Object.freeze({ version: EVIDENCE_VERSION, contractVersion: 1, scope,
+  const evidence = Object.freeze({ version: EVIDENCE_VERSION, contractVersion: 1, scope,
     ...(codex ? { codex } : {}),
     observations: Object.freeze(observations) });
+  if (native && instanceId && !host?.controlInstance && capabilities.serverRequests && testedApprovalRecovery(scope, raw)) {
+    recoveryInstances.add(evidence);
+  }
+  return evidence;
 }
 
 function capabilitiesFromEvidence(evidence) {
@@ -111,6 +121,10 @@ function capabilitiesFromEvidence(evidence) {
 }
 
 function runtimeOperationSupport(evidence, operation) {
+  if (operation === "approvalRecovery") {
+    const supported = recoveryInstances.has(evidence);
+    return Object.freeze({ supported, missing: supported ? Object.freeze([]) : recoveryRequirements });
+  }
   const required = OPERATIONS[operation];
   if (!required) throw serviceError("RUNTIME_CAPABILITY_UNSUPPORTED", "Runtime operation is unsupported");
   const missing = required.filter(name => evidence?.version !== EVIDENCE_VERSION
@@ -121,8 +135,8 @@ function runtimeOperationSupport(evidence, operation) {
 function assertRuntimeOperation(handle, operation) {
   // Legacy injected adapters keep their existing method guards during migration.
   // Every production RuntimeHandleV1 carries the evidence record.
-  if (!handle?.capabilityEvidence) return;
-  if (!runtimeOperationSupport(handle.capabilityEvidence, operation).supported) {
+  if (!handle?.capabilityEvidence && operation !== "approvalRecovery") return;
+  if (!runtimeOperationSupport(handle?.capabilityEvidence, operation).supported) {
     throw serviceError("RUNTIME_CAPABILITY_UNSUPPORTED", "Runtime lacks a required operation capability");
   }
 }

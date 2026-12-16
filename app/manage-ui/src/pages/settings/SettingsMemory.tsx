@@ -206,6 +206,9 @@ export default function SettingsMemory() {
   const routeKey = (profileId: string, bindingId: string) => JSON.stringify([profileId, bindingId]);
   const textModelValue = textModel?.source === "binding" ? routeKey(textModel.profileId, textModel.bindingId) : textModel?.source || "";
   const textRoutes = context?.textModelRoutes || [];
+  const insightOptions = textModelScope ? draft.agents?.entries?.[textModelScope]?.memory : undefined;
+  const insightSearch = effectiveMemorySearch(draft, textModelScope);
+  const localOnly = (textModel ?? draft.memory?.textModel)?.source === "local";
 
   return <details className="settings-advanced settings-memory" id="settings-memory" onToggle={event => {
     if (!event.currentTarget.open && (accountStatus.dirty || accountStatus.busy)) { event.currentTarget.open = true; return; }
@@ -249,6 +252,22 @@ export default function SettingsMemory() {
               placeholder: t("nativeMemory.textModelBindingDefault") })}
           </div>
           <p className="ui-hint">{t("nativeMemory.hostMemoryHint")}</p>
+          <h4>{t("nativeMemory.insightTitle")}</h4>
+          {!textModelScope ? <p className="ui-hint">{t("nativeMemory.chooseAgent")}</p> : <>
+            <div className="settings-memory-grid">
+              {(["quickCapture", "preferences"] as const).map(key => <Field key={key} label={t(`nativeMemory.${key}`)}>
+                <Select title={t(`nativeMemory.${key}`)} disabled={disabled} value={String(insightOptions?.[key] !== false)}
+                  onChange={value => change(["agents", "entries", textModelScope, "memory", key], value === "true")}>
+                  <Option value="false">{t("nativeMemory.options.false")}</Option>
+                  <Option value="true">{t("nativeMemory.options.true")}</Option>
+                </Select>
+              </Field>)}
+            </div>
+            <p className="ui-hint">{t("nativeMemory.insightHint")}</p>
+            {localOnly && <p className="ui-hint" role="status">{t("nativeMemory.localPaused")}</p>}
+            {insightOptions?.quickCapture !== false && (insightSearch.enabled === false || insightSearch.rememberAcrossConversations === false) &&
+              <p className="ui-hint" role="status">{t("nativeMemory.crossPaused")}</p>}
+          </>}
         </fieldset>
         <fieldset disabled={disabled} className="settings-memory-section">
           <legend>{t("nativeMemory.search")}</legend><p className="ui-hint">{t("nativeMemory.searchHint")}</p>

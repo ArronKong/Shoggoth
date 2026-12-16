@@ -56,8 +56,8 @@ function validateGrant(row) {
 }
 
 class ConnectorEventWatch {
-  constructor({ secretStore, authority, receive, streamDriver, hasWatch, candidates, now = Date.now, fetchImpl = fetch }) {
-    Object.assign(this, { secretStore, authority, receive, streamDriver, hasWatch, candidates, now, fetchImpl });
+  constructor({ secretStore, authority, receive, receiveNativeGmailHint, receivePullHint, streamDriver, hasWatch, candidates, now = Date.now, fetchImpl = fetch }) {
+    Object.assign(this, { secretStore, authority, receive, receiveNativeGmailHint, receivePullHint, streamDriver, hasWatch, candidates, now, fetchImpl });
     this.gmail = new GmailWatchHistory({ now, fetchImpl }); this.retryAt = new Map();
     this.config = { port: 18819, routes: [] };
     this.closed = true; this.server = null; this.change = Promise.resolve();
@@ -207,9 +207,18 @@ class ConnectorEventWatch {
       const b = this.#binding(current, "GMAIL_NEW_MESSAGE");
       let cursor;
       try {
-        if (!/^\d{1,30}$/u.test(event.data.historyId)) throw error(400);
-        if (this.hasWatch && !this.hasWatch(b.triggerId)) cursor = BigInt(event.data.historyId) > BigInt(current.cursor) ? event.data.historyId : current.cursor;
-        else cursor = await this.gmail.receive(current, event.data, incoming => {
+        const value = event.data.historyId;
+        if (typeof value !== "string" && !Number.isSafeInteger(value) || !/^[1-9]\d{0,29}$/u.test(value)) throw error(400);
+        const historyId = String(value);
+        if (this.hasWatch && !this.hasWatch(b.triggerId)) {
+          // A private thread follow-up never authorizes an inbox sweep.
+          // Persist its wake-up first. If cursor persistence fails, a replay
+          // hits the same event key and cannot claim a second action.
+          if (BigInt(historyId) <= BigInt(current.cursor)) return;
+          cursor = historyId;
+          await this.receiveNativeGmailHint?.({ slug: "GMAIL_NEW_MESSAGE", historyId: cursor,
+            triggerId: b.triggerId, accountId: b.accountId, userId: b.userId });
+        } else cursor = await this.gmail.receive(current, { ...event.data, historyId }, incoming => {
           if (!this.#permitted(current) || this.closed) throw error(503);
           this.#deliver(current, incoming);
         }, this.lifetime.signal);
@@ -222,6 +231,8 @@ class ConnectorEventWatch {
   }
   #deliver(row, event) {
     const b = this.#binding(row, event.slug);
+    if (row.provider === "github" && event.data?.repository?.private === false && String(event.data.repository.id) === row.resource)
+      this.receivePullHint?.(row.profileId, event);
     this.receive({ id: event.id, slug: event.slug, occurredAt: event.occurredAt ?? this.now(), data: event.data,
       accountId: b.accountId, userId: b.userId, triggerId: b.triggerId });
   }
@@ -267,6 +278,29 @@ class ConnectorEventWatch {
     const row = this.#account(watch.target.profileId, watch.definition.source.account);
     if (row.gmail && (row.historyExpired || row.gmailExpiresAt <= this.now())) return false;
     return streams(watch.binding.provider) ? this.streamDriver.receiving(watch.binding.triggerId) : this.server?.listening === true;
+  }
+  // Reuse the already configured, authenticated Pub/Sub listener. The
+  // private grant and its callback URL never leave this controller.
+  nativeGmailRoute(watch) {
+    const { kind, slug, account } = watch.definition.source;
+    if (kind !== "connector_event" || slug !== "GMAIL_NEW_MESSAGE") fail("WATCH_SOURCE_DENIED");
+    const row = this.#account(watch.target.profileId, account);
+    if (row.provider !== "google-workspace" || !row.gmail || !row.principal || !row.audience || !row.authority
+      || !/^\d{1,30}$/u.test(row.cursor) || !Number.isSafeInteger(row.gmailExpiresAt)) fail("WATCH_CONNECTOR_SETUP");
+    if (row.historyExpired) fail("WATCH_GMAIL_HISTORY_EXPIRED");
+    const route = this.#binding(row, slug);
+    if (!this.isReceiving({ ...watch, binding: route })) fail("WATCH_CONNECTOR_SETUP");
+    // Renewal and inbox cursor advancement do not change the grant.
+    const scope = digest(["native-gmail-v1", route.scope, row.principal, row.audience, row.gmail]);
+    const binding = { ...route, scope };
+    const verify = () => {
+      if (this.nativeGmailRoute(watch).binding.scope !== scope) fail("WATCH_SOURCE_DENIED");
+    };
+    return { binding, email: row.gmail.email, cursor: row.cursor, verify,
+      reader: (signal, options) => this.gmail.followUpReader(row.gmail, signal, () => {
+        if (signal?.aborted) fail("WATCH_CANCELED");
+        verify();
+      }, options) };
   }
   async preview(watch, signal) {
     const { account, slug } = watch.definition.source, row = this.#account(watch.target.profileId, account);

@@ -21,6 +21,12 @@ const PAGE_SANDBOX_CSP = [
   "form-action 'none'",
 ].join("; ");
 
+const PAGE_SANDBOX_HTTP_CSP = [
+  "sandbox allow-scripts",
+  PAGE_SANDBOX_CSP,
+  "frame-ancestors 'self'",
+].join("; ");
+
 let cachedRuntime = null;
 
 function loadPageRuntimeAssets({ reload = false } = {}) {
@@ -121,6 +127,7 @@ function buildSandboxPageHtml({
 
 module.exports = {
   PAGE_SANDBOX_CSP,
+  PAGE_SANDBOX_HTTP_CSP,
   loadPageRuntimeAssets,
   buildSandboxPageHtml,
 };
