@@ -523,8 +523,17 @@ const hostOps = {
     }
   },
   resolveCliVersion: async (p) => {
-    await loginShellEnvReady;
-    return resolveCliVersion(p);
+    const target = typeof p === "string" ? p.trim() : "";
+    const tool = target ? cliExecutionGate.resolve(target) : null;
+    if (!tool) throw new Error("CLI path not in latest scan");
+    const release = cliExecutionGate.acquire();
+    if (!release) throw new Error("too many CLI executions");
+    try {
+      await loginShellEnvReady;
+      return await resolveCliVersion(tool.path);
+    } finally {
+      release();
+    }
   },
 };
 assertUiHostOpsCoverage(hostOps);
