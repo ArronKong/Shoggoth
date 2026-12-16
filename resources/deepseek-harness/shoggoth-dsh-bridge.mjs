@@ -437,7 +437,7 @@ export class BridgeRuntime {
           throw bridgeError("SECRET_MODEL_PROJECTION_UNAVAILABLE", "SECRET_MODEL_PROJECTION_UNAVAILABLE");
         }
         if (chunk.type === "text-delta") text += chunk.text;
-        if (Buffer.byteLength(text) > 32 * 1024) throw bridgeError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+        if (Buffer.byteLength(text) > 32 * 1024) throw bridgeError("MODEL_ONLY_OUTPUT_TOO_LARGE", "Model output too large");
         if (chunk.type === "text-delta" && params.streamText === true) {
           await this.write({ type: "event", event: { known: true, method: "deepseek-harness/model_text",
             type: "model_text", operationId: params.operationId, delta: chunk.text } });
@@ -447,10 +447,25 @@ export class BridgeRuntime {
             type: "model_progress", operationId: params.operationId } });
         }
         if (chunk.type === "usage") usage = normalizeUsage(chunk.usage);
-        if (chunk.type === "tool-call-delta") throw bridgeError("MODEL_ONLY_OUTPUT_INVALID", "Unexpected tool call");
-        if (chunk.type === "finish") finished = chunk.reason?.kind === "stop";
+        if (chunk.type === "tool-call-delta") throw bridgeError("MODEL_ONLY_OUTPUT_TOOL_CALL", "Unexpected tool call");
+        if (chunk.type === "finish") {
+          const kind = chunk.reason?.kind;
+          if (controller.signal.aborted || ["aborted", "interrupted", "disposed"].includes(kind)) {
+            throw bridgeError("MODEL_ONLY_CANCELED", "Model task canceled");
+          }
+          // DSH maps a normal stop with zero content blocks to EMPTY_RESPONSE.
+          // Keep all other provider failures eligible for a later retry.
+          if (kind === "error" && chunk.reason.failure?.code === "EMPTY_RESPONSE") {
+            throw bridgeError("MODEL_ONLY_OUTPUT_EMPTY", "Model output empty");
+          }
+          if (chunk.reason?.failure || kind === "error") throw bridgeError("MODEL_ONLY_FAILED", "Model provider failed");
+          if (kind === "tool-calls") throw bridgeError("MODEL_ONLY_OUTPUT_TOOL_CALL", "Unexpected tool call");
+          if (["length", "max-tokens"].includes(kind)) throw bridgeError("MODEL_ONLY_OUTPUT_TOO_LARGE", "Model output truncated");
+          finished = kind === "stop";
+        }
       }
-      if (!finished || !text.trim()) throw bridgeError("MODEL_ONLY_OUTPUT_INVALID", "Model task incomplete");
+      if (!finished) throw bridgeError("MODEL_ONLY_FAILED", "Model stream incomplete");
+      if (!text.trim()) throw bridgeError("MODEL_ONLY_OUTPUT_EMPTY", "Model output empty");
       return { text, usage, provider: selection.provider, model: modelRef(selection) };
     } finally { clearTimeout(timer); controller.abort(); this.modelRequests.delete(params.operationId); }
   }

@@ -6,7 +6,7 @@ d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc  CODEX-LICENSE.
 7a3345247b8233d0b90e7af1a368e48e95283ceaae0a8737b7c3aeff388b164b  E5-MODEL-NOTICE.txt
 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04  MPL-2.0.txt
 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c  ONNX-RUNTIME-LICENSE.txt
-075779dcf19aa224d7103d7b40da6590d27043fb5bbb29fe10bcd2efb6574c8f  RUNTIME-LICENSE-SOURCES.md
+c254fd0b27e34d68b7cc4b87e8e7611ec44fe2f843fdd61574ebdbbbd3a94b28  RUNTIME-LICENSE-SOURCES.md
 117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76  licenses/npm/_babel_runtime@7.29.7/LICENSE
 dc65dbc1cb6dc35e18861d341fa1d98a6e40aaa19b43d7d0a40ba67914d47c55  licenses/npm/_base-ui_react@1.5.0/LICENSE
 dc65dbc1cb6dc35e18861d341fa1d98a6e40aaa19b43d7d0a40ba67914d47c55  licenses/npm/_base-ui_utils@0.2.9/LICENSE
@@ -100,8 +100,7 @@ ba98e94118579117505f6f11fd9a4354c5e65ece03b4898d8b8f7785efcd25c1  licenses/npm/r
 8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004  licenses/npm/sax@1.6.1/LICENSE.md
 52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85  licenses/npm/scheduler@0.23.2/LICENSE
 435a6722c786b0a56fbe7387028f1d9d3f3a2d0fb615bb8fee118727c3f59b7b  licenses/npm/semver-compare@1.0.0/LICENSE
-4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b  licenses/npm/semver@7.7.4/LICENSE
-4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b  licenses/npm/semver@7.8.5/LICENSE
+4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b  licenses/npm/semver@7.8.6/LICENSE
 5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3  licenses/npm/serialize-error@7.0.1/license
 c5c6c5183a789d122f267c405f685037efb87e27fcde28ab1dd7378a2d2f5962  licenses/npm/set-cookie-parser@2.7.3/LICENSE
 69dee148a2cc470554dfa7142e830662062394d0fe67cddd379aba90dc60d6b3  licenses/npm/shebang-command@2.0.0/license

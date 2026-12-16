@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PageHead } from "../components/PageHead";
 import BackendTabs, { type BackendId } from "../components/BackendTabs";
@@ -7,6 +7,7 @@ import FilterTabs from "../components/FilterTabs";
 import { Field, TextInput, TextArea, Select, Option, Switch } from "../components/Field";
 import Modal, { ModalSection, DetailRow } from "../components/Modal";
 import FusionLoader from "../components/FusionLoader";
+import LiquidShowcase from "../components/liquid/LiquidShowcase";
 import LiquidGooeyDemo from "../components/LiquidGooeyDemo";
 import { useToast, useConfirm } from "../components/ui";
 import styles from "./ComponentsPage.module.css";
@@ -57,6 +58,50 @@ const PINGFANG_SAMPLE = "中文字体排版测试 0123456789";
 // 就改按 lang 而非 font-family 定地区字形，四行会渲染得完全一样。
 const PINGFANG_PUNCTUATION_SAMPLE = "，。、；：？！";
 
+const sections = [
+  { id: "liquid-ui", label: "liquidUI.compare" },
+  { id: "core", label: "liquidUI.core" },
+  { id: "fonts", label: "liquidUI.fonts" },
+] as const;
+
+// HashRouter owns the URL fragment. Jump within the current gallery without leaving its route.
+export function GalleryNavigation() {
+  const { t } = useTranslation();
+  const nav = useRef<HTMLElement>(null);
+  const [active, setActive] = useState<string>(sections[0].id);
+
+  useEffect(() => {
+    const scroller = nav.current?.closest("main.content") ?? window;
+    const headings = sections.map(({ id }) => document.querySelector(`[data-gallery="${id}"]`));
+    const update = () => {
+      const top = (nav.current?.closest("header")?.getBoundingClientRect().bottom ?? 0) + 50;
+      let current = 0;
+      headings.forEach((element, index) => {
+        if (element && element.getBoundingClientRect().top <= top) current = index;
+      });
+      setActive(sections[current].id);
+    };
+    update();
+    scroller.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      scroller.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+
+  return (
+    <nav ref={nav} className={styles.sections} aria-label={t("componentsGallery.title")}>
+      {sections.map(({ id, label }) => (
+        <button type="button" key={id} aria-current={active === id ? "location" : undefined}
+          data-jump={id} onClick={() => document.querySelector(`[data-gallery="${id}"]`)?.scrollIntoView({ block: "start" })}>
+          {t(label)}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 // 组件展厅直接组合生产共享组件；所有演示状态只存在于当前路由生命周期内。
 export default function ComponentsPage() {
   const { t } = useTranslation();
@@ -85,10 +130,22 @@ export default function ComponentsPage() {
 
   return (
     <div className={`page management-page components-page ${styles.pageRoot}`}>
-      <PageHead title={t("componentsGallery.title")} subtitle={t("componentsGallery.subtitle")} />
+      <PageHead title={t("componentsGallery.title")} subtitle={t("componentsGallery.subtitle")} actions={<GalleryNavigation />} />
+
+      <LiquidShowcase
+        loaders={
+          <div className={styles.loaders} data-gallery="fusion-loader" aria-label={t("componentsGallery.fusionLoaderName")}>
+            <FusionLoader size="sm" label={t("common.loading")} />
+            <FusionLoader label={t("componentsGallery.fusionLoaderLabel")} />
+          </div>
+        }
+      >
+        <LiquidGooeyDemo />
+      </LiquidShowcase>
 
       <main className={styles.grid}>
-        <section className={`${styles.card} ${styles.wide}`}>
+        <h2 className={styles.sectionTitle} data-gallery="core">{t("liquidUI.core")}</h2>
+        <section className={styles.card}>
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.buttonsTitle")}</h2>
@@ -127,7 +184,7 @@ export default function ComponentsPage() {
           </div>
         </section>
 
-        <section className={`${styles.card} ${styles.wide}`}>
+        <section className={styles.card}>
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.fieldsTitle")}</h2>
@@ -169,9 +226,7 @@ export default function ComponentsPage() {
           </div>
         </section>
 
-        <LiquidGooeyDemo />
-
-        <section className={`${styles.card} ${styles.wide}`}>
+        <section className={styles.card}>
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.filterTabsTitle")}</h2>
@@ -235,24 +290,6 @@ export default function ComponentsPage() {
         <section className={styles.card}>
           <header className={styles.cardHead}>
             <div>
-              <h2 className={styles.cardTitle}>{t("componentsGallery.loaderTitle")}</h2>
-              <p className={styles.cardDescription}>{t("componentsGallery.loaderDescription")}</p>
-            </div>
-          </header>
-          <div className={styles.loaderGrid}>
-            <div className={`${styles.loaderSample} ${styles.fusionSwatch}`} data-gallery="fusion-loader">
-              <span className={styles.specLabel}>{t("componentsGallery.fusionLoaderName")}</span>
-              <div className={`${styles.sample} ${styles.actions}`}>
-                <FusionLoader size="sm" label={t("common.loading")} />
-                <FusionLoader label={t("componentsGallery.fusionLoaderLabel")} />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className={`${styles.card} ${styles.wide}`}>
-          <header className={styles.cardHead}>
-            <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.overlaysTitle")}</h2>
               <p className={styles.cardDescription}>{t("componentsGallery.overlaysDescription")}</p>
             </div>
@@ -262,7 +299,8 @@ export default function ComponentsPage() {
           </div>
         </section>
 
-        <section className={`${styles.card} ${styles.wide}`} data-gallery="font-sf">
+        <h2 className={styles.sectionTitle} data-gallery="fonts">{t("liquidUI.fonts")}</h2>
+        <section className={styles.card} data-gallery="font-sf">
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.sfTitle")}</h2>
@@ -285,7 +323,7 @@ export default function ComponentsPage() {
           </ul>
         </section>
 
-        <section className={`${styles.card} ${styles.wide}`} data-gallery="font-pingfang">
+        <section className={styles.card} data-gallery="font-pingfang">
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.pingfangTitle")}</h2>
@@ -333,7 +371,7 @@ export default function ComponentsPage() {
           </div>
         </section>
 
-        <section className={`${styles.card} ${styles.wide}`} data-gallery="font-hidden">
+        <section className={styles.card} data-gallery="font-hidden">
           <header className={styles.cardHead}>
             <div>
               <h2 className={styles.cardTitle}>{t("componentsGallery.unreachableTitle")}</h2>

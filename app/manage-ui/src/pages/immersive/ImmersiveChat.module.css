@@ -669,10 +669,28 @@
 }
 /* 用户气泡与 assistant 卡同底：背景透明，折射由下层 WebGL 提供（data-glass-panel）。 */
 .userBubble {
+  box-sizing: border-box;
+  max-width: 100%;
   padding: 16px 20px;
   border-radius: 20px;
   background: transparent;
   color: #f3f5f9;
+}
+.userBubble :global(.chat-quote-ref) {
+  background: rgba(255, 255, 255, 0.09);
+  color: #d3dae4;
+  margin-bottom: 4px;
+}
+.userBubble :global(.chat-quote-icon) { color: inherit; }
+/* The desktop column's fixed inset and minimum width can hide the answer
+   and its quoted question together on a narrow viewport. */
+@media (max-width: 535px) {
+  .root { --imm-colw: calc(100vw - 32px); }
+  .root .thread, .root .composerDock, .root .topleft { left: 16px; }
+  .root .topright { top: 70px; right: 16px; }
+  .root .topleft { top: 10px; }
+  .root .colHandle { display: none; }
+  .root .jump { left: 50%; }
 }
 .footer {
   display: flex;
