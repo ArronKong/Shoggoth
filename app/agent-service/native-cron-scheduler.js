@@ -127,7 +127,7 @@ function changedCronExecutionBindingFields(job, patch) {
   if (!job || !patch || typeof patch !== "object") return [];
   const changed = [];
   for (const field of EDITABLE_EXECUTION_FINGERPRINT_FIELDS) {
-    if (!Object.prototype.hasOwnProperty.call(patch, field) || patch[field] === undefined) continue;
+    if (!Object.hasOwn(patch, field) || patch[field] === undefined) continue;
     if (field === "modelSelection") {
       if (!sameCronModel(patch.modelSelection, job.modelSelection)) changed.push(field);
     } else if (patch[field] !== job[field]) {
