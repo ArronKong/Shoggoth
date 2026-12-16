@@ -177,6 +177,9 @@ async function bytes(url, options) {
   const csrfServer = await startStaticServer(0, { homeDir: csrfHome, userDataRoot: csrfRoot });
   try {
     const blockedHeaderSets = [
+      { Origin: `http://127.0.0.1:${csrfServer.port === 51000 ? 51001 : 51000}` },
+      { Origin: csrfServer.url, "Sec-Fetch-Site": "same-site" },
+      { "Sec-Fetch-Site": "same-site" },
       { Origin: "https://example.invalid", "Sec-Fetch-Site": "cross-site", "Content-Type": "text/plain" },
       { Origin: "https://example.invalid" },
       { Origin: "null" },
@@ -208,6 +211,9 @@ async function bytes(url, options) {
       body: uploadedPng,
     });
     assert.equal(sameOriginUpload.status, 200);
+    const readBack = await fetch(`${csrfServer.url}/avatar/csrf-test`);
+    assert.equal(readBack.status, 200);
+    assert.deepEqual(Buffer.from(await readBack.arrayBuffer()), uploadedPng);
     assert.deepEqual(fs.readFileSync(path.join(csrfPaths.avatarDir, "csrf-test.png")), uploadedPng);
     assert.equal(fs.existsSync(path.join(csrfPaths.avatarDir, "csrf-test.webp")), false);
 

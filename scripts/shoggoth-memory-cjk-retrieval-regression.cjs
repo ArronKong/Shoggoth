@@ -3,8 +3,42 @@
 // Memory repair stage 2: Chinese and mixed short terms find stored memory
 // through the trigram index plus planned-term coverage scoring.
 const test = require("node:test"), assert = require("node:assert/strict");
-const { hasCjk, planCjkQueryTerms, scoreCjkCandidate } = require("../app/agent-service/shoggoth-memory/cjk-query.cjs");
+const { hasCjk, planCjkQueryTerms, scoreCjkCandidate, cjkQueryVariants, foldChinese } =
+  require("../app/agent-service/shoggoth-memory/cjk-query.cjs");
 const { A, fixture } = require("./fixtures/memory-repair-fixture.cjs");
+
+test("Service import and Latin queries skip OpenCC while the first mixed query uses all regional variants", () => {
+  const opencc = require.resolve("opencc-js");
+  assert.equal(Object.hasOwn(require.cache, opencc), false);
+  assert.ok(hasCjk("新聞"));
+  assert.deepEqual(planCjkQueryTerms("amber telescope"), []);
+  assert.deepEqual(cjkQueryVariants("ＢＩＲＤ"), ["ＢＩＲＤ", "bird"]);
+  assert.equal(Object.hasOwn(require.cache, opencc), false);
+  const query = "ＢＩＲＤ頭髮與发票";
+  assert.equal(foldChinese(query), "bird头发与发票");
+  assert.equal(Object.hasOwn(require.cache, opencc), true);
+  assert.deepEqual(cjkQueryVariants("鸡群"), ["鸡群", "雞羣", "雞群"]);
+  assert.deepEqual(cjkQueryVariants(query), [query, "bird头发与发票", "bird頭髮與發票"]);
+  assert.deepEqual(cjkQueryVariants("麵條"), ["麵條", "面条", "麪條"]);
+});
+
+test("shared OpenCC dictionaries preserve the configured regional pipelines and boundaries", () => {
+  const { Converter, Locale } = require("opencc-js");
+  const { s2t, s2tw, s2hk } = Locale.configs;
+  assert.equal(s2t.segmentation, undefined);
+  assert.equal(s2t.conversionChain.length, 1);
+  for (const region of [s2tw, s2hk]) {
+    assert.deepEqual(region.normalizationChain, s2t.normalizationChain);
+    assert.deepEqual(region.segmentation, s2tw.segmentation);
+    assert.deepEqual(region.conversionChain[0], s2t.conversionChain[0]);
+  }
+  const reference = ["t", "tw", "hk"].map(to => Converter({ from: "cn", to }));
+  for (const term of ["鸡群里头发与发票", "干杯干燥干部", "ＢＩＲＤ裏面麵條", "𠮷🙂台风和后台", "軟件／软件"]) {
+    const simplified = foldChinese(term);
+    const expected = new Set([term, simplified, ...reference.map(convert => convert(simplified))]);
+    assert.deepEqual(cjkQueryVariants(term), [...expected]);
+  }
+});
 
 test("query planning keeps content words and drops function and recall words", () => {
   assert.deepEqual(planCjkQueryTerms("我之前用的那个工具叫什么？"), ["工具"]);

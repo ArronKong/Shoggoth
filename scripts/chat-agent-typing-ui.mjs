@@ -13,6 +13,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-agent-typing-ui-"))
 try {
   await require("esbuild").build({ entryPoints: [path.join(root, "scripts/fixtures/chat-agent-typing.tsx")],
     bundle: true, format: "esm", jsx: "automatic", nodePaths: [path.join(ui, "node_modules")],
+    alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
     define: { "process.env.NODE_ENV": '"production"' }, plugins: [viteArtworkFixturePlugin(root)],
     loader: { ".woff2": "dataurl", ".woff": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), logLevel: "silent" });

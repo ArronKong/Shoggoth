@@ -8,11 +8,11 @@ const { fail, isLocalSource, isComposioWatchContinuation } = require("./conditio
 
 // Re-read visible dialogue around the commission and up through this hit.
 // The outbox stores its fingerprint, never another copy of the conversation.
-function watchConversation(watch, { setupRequests, products, transcripts, groups, definitions, recallPolicy, projectText, sanitize }, event) {
+function watchConversation(watch, { setupRequests, products, transcripts, groups, definitions, recallPolicy, projectText, sanitize }, event, requestsOnly = false) {
   const { target, definition, binding } = watch;
   const group = target.kind === "group";
-  const profile = products.getAgentProfile(target.profileId);
-  const docs = definitions?.get(target.profileId)?.documents;
+  const profile = requestsOnly ? null : products.getAgentProfile(target.profileId);
+  const docs = requestsOnly ? null : definitions?.get(target.profileId)?.documents;
   const policy = !group && (target.messageId || target.updateMessageId) ? recallPolicy?.snapshot(target.profileId) : null;
   const local = isLocalSource(definition.source) || ["filesystem", "obsidian"].includes(binding?.provider);
   function excerpt(raw, bytes) {
@@ -27,7 +27,7 @@ function watchConversation(watch, { setupRequests, products, transcripts, groups
     if (!cut.content || !sanitize(cut.content)) return "";
     return cut.content + (cut.truncated ? "…" : "");
   }
-  const agent = { name: excerpt(profile.name || profile.agentId, 256), identity: excerpt(docs?.IDENTITY, 1024), voice: excerpt(docs?.SOUL, 1536) };
+  const agent = requestsOnly ? null : { name: excerpt(profile.name || profile.agentId, 256), identity: excerpt(docs?.IDENTITY, 1024), voice: excerpt(docs?.SOUL, 1536) };
   if (!target.messageId && !target.updateMessageId) return { agent, requests: [], dialogue: [] };
   function visible(event) {
     if (!event || event.contextExcluded || event.content?.redacted || event.content?.borrowedMemoryDerived) return false;
@@ -49,6 +49,7 @@ function watchConversation(watch, { setupRequests, products, transcripts, groups
   anchors.sort((a, b) => a.seq - b.seq);
   if (!anchors.length) return { agent, requests: [], dialogue: [] };
   const requests = anchors.map(row => row.text);
+  if (requestsOnly) return { requests };
   const first = anchors[0].seq;
   const last = anchors.findLast(row => row.id !== target.updateMessageId)?.seq ?? first;
   const through = event.batch?.until ?? event.createdAt;

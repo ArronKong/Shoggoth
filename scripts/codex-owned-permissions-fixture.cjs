@@ -3,16 +3,13 @@
 // Fixture-only overlay for the official app-server. Keep production Host,
 // provider/model selection, account authority and registered secrets intact.
 const fs = require("node:fs"), path = require("node:path");
-const { isCodexRetiredFeatureMarker } = require("../app/agent-service/codex-runtime-adapter");
+const { isCodexNonToolFeature } = require("../app/agent-service/codex-runtime-adapter");
 const { CODEX_VERSION } = require("../app/agent-service/codex-schema-contract");
 function fixtureError(code) { return Object.assign(new Error(code), { code }); }
 const SHELL_FEATURES = Object.freeze(["shell_tool", "unified_exec"]);
 const CONTEXT_GUARD_FEATURES = Object.freeze(["skip_host_skill_discovery"]);
 const REQUIRED_CODE_HOST = Object.freeze({ enabled: true, disable_in_process_fallback: true });
 const DISABLED_NATIVE_DELEGATION = Object.freeze({ enabled: false, max_concurrent_threads_per_session: 1 });
-// The pinned Runtime forces these stable presentation/routing flags on. They
-// do not add model tools; the production adapter has the same exact list.
-const PRESENTATION_FEATURES = Object.freeze(["item_ids", "terminal_resize_reflow", "resize_all_images", "tool_search_always_defer_mcp_tools", "tui_app_server"]);
 // Verified names from the pinned 0.159.2 feature inventory. The complete
 // inventory is closed again for each thread before any model turn is allowed.
 const EXTERNAL_OR_UNBOUNDED_FEATURES = Object.freeze(["view_image", "sleep_tool", "unified_exec_tty",
@@ -95,8 +92,7 @@ function assertOwnedFeatureInventory(features, { allowShell = true, runtimeVersi
   const permitted = boundedLocalFeatureConfig(features, { allowShell });
   // 0.159.2 reports unified_exec on even when disabled. The production
   // isolated-generation path proves it adds no tool with shell_tool off.
-  if (features.some(feature => !PRESENTATION_FEATURES.includes(feature.name)
-    && !isCodexRetiredFeatureMarker(feature, runtimeVersion)
+  if (features.some(feature => !isCodexNonToolFeature(feature, runtimeVersion)
     && !(allowShell === false && feature.name === "unified_exec") && feature.enabled !== (feature.name === "code_mode_host" ? true
       : feature.name === "multi_agent_v2" ? false : permitted[`features.${feature.name}`] ?? false)))
     throw fixtureError("CODEX_OWNED_FEATURE_POLICY_UNVERIFIED");
