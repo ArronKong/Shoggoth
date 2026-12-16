@@ -6,7 +6,10 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { startInspirationFixture } = require("./fixtures/inspiration-service-fixture.cjs");
+const { startInspirationFixture: startFixture } = require("./fixtures/inspiration-service-fixture.cjs");
+// Keep each simulated group and its runtime discovery inside the fixture.
+// Do not consult the operator's own account directory for any member.
+const startInspirationFixture = options => startFixture({ ...options, isolatedHome: true });
 const { AgentBackend } = require("../app/core/agent-backend");
 const { GroupRuntimeRouter } = require("../app/group-runtime-router");
 const { ExternalInspirationRunner } = require("../app/external-inspiration-runner");
@@ -349,10 +352,15 @@ async function run() {
     await api("POST", `/messages?id=${groupId}`, { clientMessageId: "m7", body: "长任务", mentions: [] });
     for (let attempt = 0; attempt < 100 && state.calls.length === 0; attempt++) await new Promise((r) => setTimeout(r, 20));
     let detail = (await api("POST", `/discussion/stop?id=${groupId}`)).body;
+    const stopped = (await history(groupId)).slice(before);
+    assert.equal(stopped.length, 2, "the user message and one immediate stop notice");
+    assert.equal(stopped[0].body, "长任务");
+    assert.equal(stopped[1].system.eventType, "turn_stopped");
+    assert.equal(stopped[1].system.memberId, memberId[a.agentId]);
     detail = await settle(groupId);
     assert.equal(state.aborted.length, 1);
     assert.equal(detail.round, null);
-    assert.equal((await history(groupId)).length, before + 1, "only the user message was added");
+    assert.deepEqual((await history(groupId)).slice(before), stopped, "no late reply or duplicate stop notice");
 
     // 单独停下一位成员：只中止它，群里留一行淡色事件。
     state.calls.length = 0;

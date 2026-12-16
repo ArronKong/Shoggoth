@@ -104,7 +104,7 @@ class OwnerMemoryReader {
     const value = await this.service.searchScope.run(scope, () => host.searchIndex.withCandidateFilter(
       result => this.policy.allowResult(input, result), () => this.service.searchMemory({ ...scope, query: input.query,
         maxResults: input.maxResults ?? 10, minScore: input.minScore, lexicalOnly: input.lexicalOnly === true,
-        signal: input.signal, record: false, sources: ["memory"] })));
+        signal: input.signal, record: false, sources: ["memory"], recallPlan: input.recallPlan })));
     this.policy.scope(input);
     const results = value.results.length ? await this.service.withAsyncMemoryReadView(input.ownerProfileId, input.signal,
       () => value.results.map(result => this.evidence(input, result))) : [];

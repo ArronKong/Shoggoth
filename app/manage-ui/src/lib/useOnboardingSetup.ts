@@ -25,6 +25,17 @@ export function writeSetupSeen() {
   }
 }
 
+function isPreloadSetupCompleted(): boolean {
+  try {
+    // A changed loopback port or cleared web storage loses the local flag.
+    // The preload still knows whether this installation completed onboarding.
+    const host = (window as Window & { openclawDesktop?: { getConfig?: () => { setupCompleted?: boolean } } }).openclawDesktop;
+    return host?.getConfig?.()?.setupCompleted === true;
+  } catch {
+    return false;
+  }
+}
+
 export function isAssistantOrProviderReady(
   providers: ShoggothProviderSnapshot | null,
   statuses: BackendStatus[] | null,
@@ -59,6 +70,11 @@ export function useOnboardingSetup() {
 
   // Run initial assistant and provider detection asynchronously without blocking shell entry.
   useEffect(() => {
+    if (isPreloadSetupCompleted()) {
+      completedRef.current = true;
+      writeSetupSeen();
+      return;
+    }
     let alive = true;
     let recheckTimer: number | undefined;
 

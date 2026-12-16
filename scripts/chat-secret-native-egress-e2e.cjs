@@ -5,7 +5,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const http = require("node:http"), crypto = require("node:crypto");
 const { CodexRuntimeHost } = require("../app/agent-service/codex-runtime-host");
 const { CodexRuntimeAdapter } = require("../app/agent-service/codex-runtime-adapter");
-const { resolveCodexRuntimeLayout, CODEX_APP_SERVER_ARGS } = require("../app/agent-service/codex-runtime-paths");
+const { resolveCodexRuntimeLayout, resolveCodexSystemBinary, CODEX_APP_SERVER_ARGS } = require("../app/agent-service/codex-runtime-paths");
 const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("../app/agent-service/runtime-account");
 const { resolveServicePaths } = require("../app/agent-service/paths");
 const { TemporarySecretStore } = require("../app/agent-service/temporary-secret-store");
@@ -32,7 +32,8 @@ const auth = chatgpt ? encode({ alg: "RS256" }) + "." + encode({ exp: Math.floor
 const requests = [], failures = [], hosts = [];
 const useProxy = process.argv.includes("--proxy"), proxyRequests = [];
 const missingResponseType = process.argv.includes("--missing-response-type");
-const isolatedMemory = process.argv.includes("--isolated-memory");
+const systemMemory = process.argv.includes("--isolated-memory-system");
+const isolatedMemory = systemMemory || process.argv.includes("--isolated-memory");
 const longCompaction = process.argv.includes("--long-compaction");
 const largeSearchOutput = process.argv.includes("--large-search-output");
 const SEARCH_MATCH = "SHOGGOTH_FIXTURE_SEARCH_RESULT";
@@ -77,6 +78,11 @@ const provider = http.createServer(async (req, res) => {
         .end(JSON.stringify({ created: 1, data: [{ b64_json: referenceImage.data }] }));
     }
     assert.equal(req.url, "/v1/responses"); assert.equal(req.headers.authorization, `Bearer ${auth}`);
+    if (isolatedMemory && !systemMemory) {
+      for (const header of ["session-id", "thread-id", "x-codex-window-id", ...(chatgpt ? ["x-codex-routing-hint"] : [])]) {
+        assert.ok(req.headers[header], `missing Codex routing header: ${header}`);
+      }
+    }
     const body = JSON.parse(data); requests.push(body);
     if (stage.afterCompaction) {
       const receipt = body.input.find(item => item.type === "compaction")?.encrypted_content;
@@ -191,14 +197,14 @@ const provider = http.createServer(async (req, res) => {
 async function makeHandle() {
   const runtimeRepo = path.dirname(fs.realpathSync(path.join(repo, ".vendor")));
   assert.deepEqual(fs.readFileSync(path.join(runtimeRepo, "build/codex-runtime-manifest.json")), fs.readFileSync(path.join(repo, "build/codex-runtime-manifest.json")));
-  const binary = resolveCodexRuntimeLayout({ repoRoot: runtimeRepo, packaged: false }).runtimePath;
+  const binary = systemMemory ? resolveCodexSystemBinary({}) : resolveCodexRuntimeLayout({ repoRoot: runtimeRepo, packaged: false }).runtimePath;
   const host = new CodexRuntimeHost({ paths, repoRoot: repo, cwd: root, ...binding,
     runtimeBinding: binding, modelSecretProviderKind: providerKind,
     parentEnv: { HOME: root, PATH: process.env.PATH, TMPDIR: root,
       ...(useProxy ? { HTTP_PROXY: `http://127.0.0.1:${proxy.address().port}`,
         HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`, NO_PROXY: "", no_proxy: "" } : {}) },
     runtimeEnvironment: Object.freeze({ runtime: "codex", runtimeAccountId: binding.runtimeAccountId,
-      kind: "shoggoth-managed", installationKind: "bundled", homeKind: "managed-shared", strategy: "managed-shared",
+      kind: "shoggoth-managed", installationKind: systemMemory ? "system" : "bundled", homeKind: "managed-shared", strategy: "managed-shared",
       home, nativeHome: null, integrationRoot: null, binaryPath: binary, launchArgs: Object.freeze([...CODEX_APP_SERVER_ARGS]),
       spawnEnv: Object.freeze({ HOME: root, CODEX_HOME: home }), configurationMode: "overlay" }),
     prepareRuntime: async () => ({ spawnEnv: chatgpt ? {} : { OPENAI_API_KEY: auth }, registeredSecrets: [auth], configArgs: [],
@@ -357,26 +363,39 @@ async function main() {
     return;
   }
   if (isolatedMemory) {
-    const model = "gpt-6.1-sol";
-    const isolated = await handle.sessionStart({ ...sessionOptions, model, persistent: false, isolatedGeneration: true,
+    const models = systemMemory ? ["gpt-6.2-sol"] : [
+      "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
+      "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+    ];
+    const start = model => handle.sessionStart({ ...sessionOptions, model, persistent: false, isolatedGeneration: true,
       permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" }, modelSecretScope: scope });
-    try {
-      const features = await handle._proactiveFeatures(isolated.session.id, { allowDottedNames: true });
-      const retired = features.filter(feature => ["worktrees", "realtime_conversation"].includes(feature.name))
-        .map(({ name, enabled, stage }) => ({ name, enabled, stage })).sort((a, b) => a.name.localeCompare(b.name));
-      assert.deepEqual(retired, [
-        { name: "realtime_conversation", enabled: true, stage: "removed" },
-        { name: "worktrees", enabled: true, stage: "removed" },
-      ]);
-      stage = { noTool: true, protected: true };
-      await turn(handle, isolated.session.id, "Write a short synthetic note before compaction.");
-      assert.equal(requests.length, 1);
-      assert.equal(requests[0].model, model);
-      const tools = (requests[0].tools ?? []).map(({ type, name }) => ({ type, name }));
-      assert.deepEqual(tools, [], "the pre-compaction model request must not expose tools");
-      console.log(JSON.stringify({ runtime: host.runtimeVersion, providerKind, retired, tools, completed: true }));
-    } finally {
-      await handle.releaseModelOnlySession({ sessionId: isolated.session.id });
+    if (!systemMemory) {
+      for (const model of ["gpt-5.5", "gpt-5.4", "unverified-fixture"]) {
+        await assert.rejects(start(model), { code: "RUNTIME_ISOLATION_UNVERIFIED" });
+      }
+      assert.equal(requests.length, 0);
+    }
+    for (const model of models) {
+      const isolated = await start(model);
+      try {
+        const features = await handle._proactiveFeatures(isolated.session.id, { allowDottedNames: true });
+        const retired = features.filter(feature => ["worktrees", "realtime_conversation"].includes(feature.name))
+          .map(({ name, enabled, stage }) => ({ name, enabled, stage })).sort((a, b) => a.name.localeCompare(b.name));
+        assert.deepEqual(retired, [
+          { name: "realtime_conversation", enabled: true, stage: "removed" },
+          { name: "worktrees", enabled: true, stage: "removed" },
+        ]);
+        stage = { noTool: true, protected: true };
+        const before = requests.length;
+        await turn(handle, isolated.session.id, "Write a short synthetic note before compaction.");
+        assert.equal(requests.length, before + 1);
+        assert.equal(requests.at(-1).model, model);
+        const tools = (requests.at(-1).tools ?? []).map(({ type, name }) => ({ type, name }));
+        assert.deepEqual(tools, [], `${model} must not expose tools during isolated generation`);
+        console.log(JSON.stringify({ runtime: host.runtimeVersion, providerKind, model, retired, tools, completed: true }));
+      } finally {
+        await handle.releaseModelOnlySession({ sessionId: isolated.session.id });
+      }
     }
     return;
   }

@@ -15,14 +15,16 @@ const { sha256 } = require("../../app/agent-service/shoggoth-memory/migration.cj
 const DAY = 24 * 60 * 60 * 1000;
 const FACT = "The amber telescope lens is calibrated every evening.";
 
-async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, daysAgo = 10, memorySearch = {} } = {}) {
+async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, daysAgo = 10, startMs, memorySearch = {}, features = {}, timezone } = {}) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "mrb-")); fs.chmodSync(root, 0o700);
   const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root, "s"), profileRoot: path.join(root, "p"), cacheRoot: path.join(root, "c") });
   const workspace = path.join(root, "w"); fs.mkdirSync(workspace, { mode: 0o700 });
   // Stay in the past so day jumps never look like future operations.
-  let clock = Date.now() - daysAgo * DAY;
+  let clock = startMs ?? Date.now() - daysAgo * DAY;
   const config = { memory: { search: { provider: "none", ...memorySearch } },
-    plugins: { entries: { "active-memory": { enabled: true, config: { mode, model: "literal", timeoutMs: 15000, setupGraceTimeoutMs: 10000, ...activeMemory } } } } };
+    ...(Object.keys(features).length ? { agents: { entries: { [A]: { memory: { ...features } } } } } : {}),
+    plugins: { entries: { ...(timezone ? { "memory-core": { config: { dreaming: { timezone } } } } : {}),
+      "active-memory": { enabled: true, config: { mode, model: "literal", timeoutMs: 15000, setupGraceTimeoutMs: 10000, ...activeMemory } } } } };
   const service = createAgentService({ paths, prewarmMcpAuth: false, memoryCoreConfig: config, memorySharingFeatureReady: true, now: () => ++clock,
     safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
     ...(runtimePool ? { runtimePool } : {
@@ -38,7 +40,7 @@ async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, d
   require("./literal-memory-model-control.cjs").installLiteralMemoryModelControl(owner);
   let modelCalls = 0;
   const f = {
-    root, workspace, service, owner, B,
+    root, workspace, service, owner, B, config,
     now: () => clock, advance(ms) { clock += ms; },
     modelCalls: () => modelCalls,
     model: async () => assert.fail("unexpected model call"),
