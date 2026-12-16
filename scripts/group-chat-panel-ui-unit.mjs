@@ -41,6 +41,9 @@ const api = {
       author: { kind: "user" }, body: input.body, mentions: { memberIds: [], broadcast: false, unresolved: [] }, createdAt: 1 },
     discussionId: "d", duplicate: false };
   }),
+  lookupGroupChatSend: record("lookupSend", (_id, input) => ({
+    status: "not_found", ownerScope: input.ownerScope, groupId: "g", clientMessageId: input.clientMessageId,
+  })),
   readGroupChatMessage: record("readFull", (_id, input) => ({ page: resultPage(fullAnswer, input) })),
   reconcileGroupChatExecution: record("reconcile", () => view),
   retryGroupChatTurn: record("retry", () => view),
@@ -84,7 +87,7 @@ function load(relative) {
   }).outputText;
   vm.runInNewContext(code, { module, exports: module.exports, Date, Set, Map, Error, JSON, Promise, Array, TextEncoder, Uint8Array, crypto: globalThis.crypto,
     URL: { createObjectURL: (file) => `blob:${file.name}`, revokeObjectURL: () => {} },
-    requestAnimationFrame: (callback) => callback(), setInterval: () => 0, clearInterval: () => {}, setTimeout, clearTimeout,
+    requestAnimationFrame: (callback) => callback(), setInterval: () => 0, clearInterval: () => {}, setTimeout, clearTimeout, queueMicrotask, HTMLElement: class {},
     window: { addEventListener() {}, removeEventListener() {} },
     document: { visibilityState: "visible", addEventListener() {}, removeEventListener() {} },
     require: (name) => {
@@ -103,6 +106,9 @@ function load(relative) {
       if (name.endsWith("/lib/groupMentions")) return load("src/lib/groupMentions.ts");
       if (name.endsWith("/lib/groupTimeline")) return load("src/lib/groupTimeline.ts");
       if (name.endsWith("/lib/chatTime")) return load("src/lib/chatTime.ts");
+      if (name.endsWith("/lib/chatAnnotations")) return load("src/lib/chatAnnotations.ts");
+      if (name.endsWith("/lib/chatExcerpts")) return { useChatExcerpts: () => [], markExcerptsSent: () => {}, readableAnnotationText: value => value };
+      if (name.endsWith("/lib/watchMessage")) return load("src/lib/watchMessage.ts");
       if (name.endsWith("/lib/chatClipboard")) return load("src/lib/chatClipboard.ts");
       if (name.endsWith("/lib/groupMessagePresentation")) return load("src/lib/groupMessagePresentation.ts");
       if (name.endsWith("/lib/groupPanelObserver")) return load("src/lib/groupPanelObserver.ts");
@@ -142,7 +148,10 @@ function load(relative) {
       if (name.endsWith("/components/AgentSoulDocument")) return load("src/components/AgentSoulDocument.tsx");
       if (name.endsWith("/components/ChatMarkdown") || name === "./ChatMarkdown") return passthrough("p");
       if (name.endsWith("/components/ChatFileButton")) return load("src/components/ChatFileButton.tsx");
+      if (name.endsWith("/components/ChatPublishedMedia")) return { __esModule: true, default: () => null };
+      if (name.endsWith("/components/ChatMediaLightbox")) return load("src/components/ChatMediaLightbox.tsx");
       if (name.endsWith("/components/ChatPopupContainerContext")) return load("src/components/ChatPopupContainerContext.ts");
+      if (name === "./ChatSelectionTools" || name === "./WatchMessageAttribution") return { __esModule: true, default: () => null };
       if (name === "./GroupChatMarkdown") return { __esModule: true, default: props => React.createElement("p", null, props.lead, props.text),
         groupAttachmentsOutsideMarkdown: (_text, attachments) => attachments };
       if (name === "./ChatPromptCard") return { __esModule: true, default: () => null };
@@ -161,6 +170,11 @@ function load(relative) {
 // This harness covers existing roster / quoting / attachment UI. Persistence has a separate real IndexedDB Electron suite.
 const journalModule = load("src/lib/groupSendJournal.ts");
 const journalDrafts = new Map(), journalSends = new Map();
+let journalReadError = null, journalSaveError = null, journalForeignPending = 0;
+let journalRecoverResult = (ownerScope, groupId) => ({
+  ownerScope, groupId, items: [{ kind: "draft", id: "recovered-1", text: "Recovered draft input", attachmentNames: [], truncated: false }],
+  skipped: 0, collectionTruncated: false, hasMore: false, nextOffset: 0, snapshotDigest: "digest-1",
+});
 const clone = value => JSON.parse(JSON.stringify(value));
 const emptyDraft = JSON.stringify(journalModule.emptyGroupComposer());
 const draftFor = (ownerScope, groupId) => [...journalDrafts.values()].reverse()
@@ -168,9 +182,13 @@ const draftFor = (ownerScope, groupId) => [...journalDrafts.values()].reverse()
   .sort((a, b) => Number(JSON.stringify(a.composer) === emptyDraft) - Number(JSON.stringify(b.composer) === emptyDraft)
     || b.updatedAt - a.updatedAt)[0] ?? null;
 const journal = {
-  async read(ownerScope, groupId) { return { sends: clone([...journalSends.values()].filter(row => row.ownerScope === ownerScope && row.groupId === groupId)),
-    draft: clone(draftFor(ownerScope, groupId)), foreignPending: 0 }; },
+  async read(ownerScope, groupId) {
+    if (journalReadError) throw new Error(journalReadError);
+    return { sends: clone([...journalSends.values()].filter(row => row.ownerScope === ownerScope && row.groupId === groupId)),
+      draft: clone(draftFor(ownerScope, groupId)), foreignPending: journalForeignPending };
+  },
   async saveComposer(ownerScope, groupId, draftId, revision, composer, expectedStorageRevision) {
+    if (journalSaveError) throw new Error(journalSaveError);
     const key = JSON.stringify([ownerScope, groupId, draftId]);
     const snapshot = { version: 1, key, ownerScope, groupId, draftId, revision, storageRevision: expectedStorageRevision + 1, composer: clone(composer), updatedAt: Date.now() };
     journalDrafts.delete(key); journalDrafts.set(key, snapshot); return clone(snapshot);
@@ -178,7 +196,7 @@ const journal = {
   async prepare(ownerScope, groupId, inputSnapshot, draft) {
     const row = { journalVersion: 1, key: JSON.stringify([ownerScope, groupId, inputSnapshot.clientMessageId]), ownerScope, groupId,
       clientMessageId: inputSnapshot.clientMessageId, inputSnapshot: clone(inputSnapshot), payloadDigest: "a".repeat(64), draftId: draft.draftId,
-      draftRevision: draft.revision, composerSnapshot: clone(draft.composer), phase: "prepared", revision: 1 };
+      draftRevision: draft.revision, composerSnapshot: clone(draft.composer), phase: "prepared", revision: 1, createdAt: Date.now() };
     journalSends.set(row.key, row); return clone(row);
   },
   async update(row, patch) { const next = { ...row, ...patch, revision: row.revision + 1 }; journalSends.set(row.key, next); return clone(next); },
@@ -188,6 +206,7 @@ const journal = {
     if (draft?.revision === row.draftRevision) { draft = { ...draft, composer: journalModule.emptyGroupComposer(), revision: draft.revision + 1, storageRevision: draft.storageRevision + 1 }; journalDrafts.set(key, draft); }
     return { record: journalSends.get(row.key), draft: clone(draft) };
   },
+  async recover(ownerScope, groupId) { return clone(journalRecoverResult(ownerScope, groupId)); },
 };
 groupJournalMock = { ...journalModule, groupSendJournal: journal,
   GroupDraftSession: class extends journalModule.GroupDraftSession { constructor(scope, groupId, snapshot) { super(scope, groupId, snapshot, journal); } } };
@@ -235,10 +254,13 @@ const selection = (start = input().props.value.text.length, end = start) => ({ s
 const typeInput = (text, caret = text.length) => act(async () => {
   input().props.onChange({ text, mentions: [] }, selection(caret), false, false);
 });
-const mount = async (candidateAgents = agents) => {
+const mount = async (candidateAgents = agents, { preserveJournal = false } = {}) => {
   calls.length = 0;
   sentSeq = 98;
-  journalDrafts.clear(); journalSends.clear();
+  if (!preserveJournal) {
+    journalDrafts.clear(); journalSends.clear();
+    journalReadError = null; journalSaveError = null; journalForeignPending = 0;
+  }
   await act(async () => { renderer = create(React.createElement(Panel, { groupId: "g", agents: candidateAgents,
     onArchived() { calls.push({ name: "archived", args: [] }); } })); });
   await act(async () => {});
@@ -384,14 +406,14 @@ assert.equal(renderer.root.findAll((node) => node.props.className === "quoteBloc
 const quoteButtons = buttons("chat.quote");
 assert.equal(quoteButtons.length, 4, "every user and member message can be quoted; system rows cannot");
 await click(quoteButtons[1]);
-const chip = renderer.root.findAll((node) => node.props.className === "chat-quote-bar replyChip");
+const chip = renderer.root.findAll((node) => node.props.className === "chat-quote-bar");
 assert.equal(chip.length, 1);
 assert.ok(chip[0].findAllByType("span").flatMap((node) => node.children.filter((child) => typeof child === "string"))
   .join("").includes("Alpha 的回答"));
 await typeInput("展开说说");
 await click(buttons("groupChat.send")[0]);
 assert.deepEqual([named("send")[0].args[1].body, named("send")[0].args[1].replyTo], ["展开说说", 2]);
-assert.equal(renderer.root.findAll((node) => node.props.className === "chat-quote-bar replyChip").length, 0, "the quote is cleared after sending");
+assert.equal(renderer.root.findAll((node) => node.props.className === "chat-quote-bar").length, 0, "the quote is cleared after sending");
 await typeInput("普通消息");
 await click(buttons("groupChat.send")[0]);
 assert.equal(named("send")[1].args[1].replyTo, null);
@@ -455,7 +477,7 @@ const batch = { ownerScope: "fixture-owner", expectedRosterRevision: 7, addMembe
   { backendId: "openclaw", agentId: "owl" }], removeMemberIds: ["b"] };
 await click(addButton());
 assert.deepEqual(plain(named("roster")[0].args), ["g", batch]);
-assert.equal(renderer.root.findByProps({ role: "alert" }).children.join(""), "ROSTER_UPDATE_FAILED");
+assert.equal(renderer.root.findByProps({ role: "alert" }).children.join(""), "chat.gwErrors.requestFailedCode");
 assert.equal(detailMembers().length, 4);
 assert.equal(addRows()[0].props["aria-checked"], true);
 await chooseBackend("openclaw");
@@ -627,14 +649,14 @@ await mount();
 assert.deepEqual(byClass("quoteBlock").map(node => node.findAllByType("img").map(img => img.props.src)),
   [[media.inspirationMediaUrl(image.id, true)], [media.inspirationMediaUrl(image.id, true)]], "new and existing image quotes show thumbnails");
 await click(buttons("chat.quote")[0]);
-assert.equal(byClass("chat-quote-bar replyChip")[0].findAllByType("img")[0].props.src, media.inspirationMediaUrl(image.id, true));
+assert.equal(byClass("chat-quote-bar")[0].findAllByType("img")[0].props.src, media.inspirationMediaUrl(image.id, true));
 assert.deepEqual(plain([...journalDrafts.values()].at(-1).composer.replyTo.attachments), [image, report]);
 await act(async () => { renderer.unmount(); });
 await act(async () => { renderer = create(React.createElement(Panel, { groupId: "g", agents, onArchived() {} })); });
 await act(async () => {});
-assert.equal(byClass("chat-quote-bar replyChip")[0].findAllByType("img")[0].props.alt, image.name, "restored draft keeps its image preview");
+assert.equal(byClass("chat-quote-bar")[0].findAllByType("img")[0].props.alt, image.name, "restored draft keeps its image preview");
 await click(buttons("groupChat.reply.cancel")[0]);
-assert.equal(byClass("chat-quote-bar replyChip").length, 0);
+assert.equal(byClass("chat-quote-bar").length, 0);
 
 view = base(); messages = [...timeline(), message(7, { kind: "user" }, "", { attachments: [image, report] })];
 await mount();
@@ -1028,4 +1050,128 @@ await act(async () => renderer.unmount());
   await act(async () => renderer.unmount());
 }
 
-console.log("PASS group chat panel UI: removable mention prefill, retry, quote, compact and expanded roster, member tabs, owner settings, attachments, automatic recovery, immutable pages, role versions, composer group Stop, published result ordering and exact turn settlement");
+// ---- 发送日志横幅、恢复入口与阻塞发送反馈 ----
+{
+  const findBanners = () => renderer.root.findAll(node => node.props?.["data-group-journal-banner"] !== undefined);
+  const findSendRecordsModal = () => renderer.root.findAll(node => node.props?.["data-group-send-records"] !== undefined);
+  const findRecoveryModal = () => renderer.root.findAll(node => node.props?.["data-group-journal-recovery"] !== undefined);
+  const findSendButton = () => renderer.root.find(node => node.type === "button" && node.props.className?.includes("chat-send"));
+  const findComposer = () => renderer.root.find(node => node.props?.["data-chat-composer"] !== undefined);
+  const pressEnter = async () => {
+    await act(async () => {
+      input().props.onKeyDown(
+        { key: "Enter", shiftKey: false, nativeEvent: { isComposing: false }, preventDefault() {} },
+        selection(),
+      );
+    });
+    await act(async () => {});
+  };
+
+  // 1. Healthy chat keeps the banner hidden and composer free of status/alert nodes.
+  view = base(); messages = timeline(); newerMessages = [];
+  await mount();
+  assert.equal(findBanners().length, 0, "healthy chat hides the journal banner");
+  assert.equal(
+    findComposer().findAll(node => node.props?.role === "status" || node.props?.role === "alert").length,
+    0,
+    "composer remains free of status and alert nodes",
+  );
+  assert.equal(findSendButton().props.title, "groupChat.send");
+  assert.equal(findSendButton().props["aria-label"], "groupChat.send");
+
+  // 2. Storage error shows header alert banner, disables send with localized reason,
+  //    opens Send records (hiding the duplicate header banner), and opens GroupChatJournalRecovery.
+  journalSaveError = "QuotaExceededError";
+  await typeInput("preserved draft under quota failure");
+  await act(async () => {});
+  assert.equal(findBanners().length, 1, "storage error surfaces the header journal banner");
+  assert.equal(findBanners()[0].props["data-group-journal-banner"], "error");
+  assert.equal(findBanners()[0].props.role, "alert");
+  assert.equal(findSendButton().props.disabled, true, "storage error locks the send button");
+  assert.equal(findSendButton().props.title, "groupChat.sendJournal.storageError");
+  assert.equal(findSendButton().props["aria-label"], "groupChat.sendJournal.storageError");
+  assert.equal(
+    findComposer().findAll(node => node.props?.role === "status" || node.props?.role === "alert").length,
+    0,
+    "storage error does not inject status/alert nodes into the composer",
+  );
+
+  // Pressing Enter while blocked by journalError opens Send records instead of returning silently.
+  await pressEnter();
+  assert.equal(findSendRecordsModal().length, 1, "Enter on journalError opens Send records");
+  assert.equal(findBanners().length, 0, "header banner hides while Send records modal is open");
+
+  // Close Send records and verify clicking the banner buttons opens Send records and GroupChatJournalRecovery.
+  const modal = renderer.root.find(node => node.type === "section" && node.props.role === "dialog");
+  assert.ok(modal, "Send records modal is rendered");
+  await act(async () => renderer.unmount());
+
+  // Remount with storage error on read so banner is visible immediately.
+  view = base(); messages = timeline(); newerMessages = [];
+  journalDrafts.clear(); journalSends.clear();
+  journalReadError = "QuotaExceededError"; journalSaveError = null; journalForeignPending = 0;
+  await mount(agents, { preserveJournal: true });
+  assert.equal(findBanners().length, 1, "read storage error surfaces header banner");
+  const openBtn = buttons("groupChat.sendJournal.open")[0];
+  const recoveryBtn = buttons("groupChat.sendJournal.recoveryOpen")[0];
+  assert.ok(openBtn, "Send records button is shown in error banner");
+  assert.ok(recoveryBtn, "View original input button is shown in error banner");
+  assert.equal(recoveryBtn.props.disabled, false, "recovery button is enabled when ownerScope is present");
+  await click(openBtn);
+  assert.equal(findSendRecordsModal().length, 1, "clicking Send records opens the modal");
+  assert.equal(findBanners().length, 0, "header banner hides when modal is open");
+  await click(buttons("groupChat.sendJournal.recoveryOpen")[0]);
+  await act(async () => {});
+  assert.equal(findRecoveryModal().length, 1, "clicking View original input opens GroupChatJournalRecovery");
+  await act(async () => renderer.unmount());
+
+  // Opening GroupChatJournalRecovery directly from the header banner.
+  await mount(agents, { preserveJournal: true });
+  await click(buttons("groupChat.sendJournal.recoveryOpen")[0]);
+  await act(async () => {});
+  assert.equal(findRecoveryModal().length, 1, "header recovery button opens GroupChatJournalRecovery directly");
+  await act(async () => renderer.unmount());
+
+  // 3. Pending sends show status banner, open Send records, and handle Enter on sameDraftPending.
+  journalDrafts.clear(); journalSends.clear();
+  journalReadError = null; journalSaveError = null; journalForeignPending = 0;
+  const draftSnapshot = await journal.saveComposer("fixture-owner", "g", "draft-pending", 1,
+    { ...journalModule.emptyGroupComposer(), text: "pending draft body", sendTarget: { target: { kind: "owner" }, manual: false, afterSeq: null } }, 0);
+  await journal.prepare("fixture-owner", "g", {
+    clientMessageId: "client-pending-1", body: "pending draft body", mentions: [], replyTo: null, attachments: [], ownerScope: "fixture-owner",
+  }, draftSnapshot);
+  view = base(); messages = timeline(); newerMessages = [];
+  await mount(agents, { preserveJournal: true });
+  assert.equal(findBanners().length, 1, "pending send surfaces header status banner");
+  assert.equal(findBanners()[0].props["data-group-journal-banner"], "pending");
+  assert.equal(findBanners()[0].props.role, "status");
+  assert.equal(findSendButton().props.disabled, true, "sameDraftPending disables the send button");
+  assert.equal(findSendButton().props.title, "groupChat.sendJournal.pending");
+  assert.equal(findSendButton().props["aria-label"], "groupChat.sendJournal.pending");
+
+  // Pressing Enter on sameDraftPending opens Send records instead of returning silently.
+  await pressEnter();
+  assert.equal(findSendRecordsModal().length, 1, "Enter on sameDraftPending opens Send records");
+  assert.equal(findBanners().length, 0, "header pending banner hides while Send records modal is open");
+  assert.equal(named("send").length, 0, "blocked Enter does not duplicate send");
+  await act(async () => renderer.unmount());
+
+  // Clicking the pending banner button opens Send records with retry controls.
+  await mount(agents, { preserveJournal: true });
+  await click(buttons("groupChat.sendJournal.open")[0]);
+  assert.equal(findSendRecordsModal().length, 1, "pending banner button opens Send records modal");
+  assert.ok(buttons("groupChat.sendJournal.retry").length >= 1, "retry control is reachable from the banner");
+  await act(async () => renderer.unmount());
+
+  // 4. foreignPending alone surfaces the pending banner and opens Send records.
+  journalDrafts.clear(); journalSends.clear();
+  journalReadError = null; journalSaveError = null; journalForeignPending = 2;
+  await mount(agents, { preserveJournal: true });
+  assert.equal(findBanners().length, 1, "foreignPending surfaces the header status banner");
+  assert.equal(findBanners()[0].props["data-group-journal-banner"], "pending");
+  await click(buttons("groupChat.sendJournal.open")[0]);
+  assert.equal(findSendRecordsModal().length, 1, "foreignPending banner opens Send records");
+  await act(async () => renderer.unmount());
+}
+
+console.log("PASS group chat panel UI: removable mention prefill, retry, quote, compact and expanded roster, member tabs, owner settings, attachments, automatic recovery, immutable pages, role versions, composer group Stop, published result ordering, exact turn settlement, and send journal banner/recovery");

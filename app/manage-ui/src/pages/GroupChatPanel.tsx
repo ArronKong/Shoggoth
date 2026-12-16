@@ -44,7 +44,6 @@ import GroupChatRecovery from "./GroupChatRecovery";
 import GroupChatSettings from "./GroupChatSettings";
 import GroupChatReference from "./GroupChatReference";
 import GroupChatJournalRecovery from "./GroupChatJournalRecovery";
-import GroupChatSearch from "./GroupChatSearch";
 import { composerPrefill, composerSendTarget, followLatestSpeaker, OWNER_TARGET, sendTargetMentions } from "./GroupChatSendTarget";
 import { groupDraftBody, pasteGroupDraftText, replaceGroupDraftText, restoreDraftMentions, type GroupDraftMention, type GroupDraftText } from "../lib/groupMentions";
 import { appendGroupReference } from "../lib/groupReferenceExcerpt";
@@ -170,7 +169,6 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [journalRecoveryOpen, setJournalRecoveryOpen] = useState(false);
   const [sendRecordsOpen, setSendRecordsOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [fullMessage, setFullMessage] = useState<GroupChatMessage | null>(null);
   const [expiredSearchScope, setExpiredSearchScope] = useState<string | null>(null);
   const retryOps = useRef(new Map<number, string>());
@@ -312,7 +310,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     setMention(null);
     setTargetLock(null); setMentionSpans(null);
     setReplyTo(null);
-    setReferenceOpen(false); setSearchOpen(false); setJournalRecoveryOpen(false); setSendRecordsOpen(false);
+    setReferenceOpen(false); setJournalRecoveryOpen(false); setSendRecordsOpen(false); setSendRecordPage(0);
     setFullMessage(null);
     setAdding(false);
     setSettingsOpen(false);
@@ -363,7 +361,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           setOlderLoadState("idle");
           setFullMessage(null); setLightbox(null);
           setSettingsOpen(false); setAdding(false); setExpandedPanel(null);
-          setSearchOpen(false); setReferenceOpen(false); setJournalRecoveryOpen(false); setSendRecordsOpen(false);
+          setReferenceOpen(false); setJournalRecoveryOpen(false); setSendRecordsOpen(false); setSendRecordPage(0);
           setJournalReady(false); draftSessionRef.current = null; setSendRecords([]); setForeignPending(0); setJournalError(null);
           setSending(false); setDraft(""); setMentionIds([]); setMention(null); setReplyTo(null);
           setTargetLock(null); setMentionSpans(null);
@@ -765,13 +763,18 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const filesBusy = files.some((file) => file.status !== "ready");
   const sameDraftPending = sendRecords.some(record => record.draftId === draftSessionRef.current?.draftId
     && record.draftRevision === draftSessionRef.current?.revision);
+  const openSendRecords = () => {
+    setSendRecordPage(0);
+    setSendRecordsOpen(true);
+  };
   const send = async () => {
     const body = formatChatAnnotations(groupDraftBody(draftText, mentionableMembers), draftExcerpts,
       t("excerpt.count", { count: draftExcerpts.length }));
     const attachments = files.flatMap((file) => file.attachment ? [file.attachment] : []);
     const session = draftSessionRef.current;
-    if (!currentScope() || (!body && attachments.length === 0) || filesBusy || sending || !view || view.group.status !== "active"
-      || !journalReady || !session || !ownerScope || session.ownerScope !== ownerScope) return;
+    if (!currentScope() || (!body && attachments.length === 0) || filesBusy || sending || !view || view.group.status !== "active") return;
+    if (journalError || sameDraftPending) { openSendRecords(); return; }
+    if (!journalReady || !session || !ownerScope || session.ownerScope !== ownerScope) return;
     const typed = draftText.mentions.flatMap(span => {
       const member = mentionableMembers.find(candidate => candidate.id === span.memberId);
       return member && normalize(draft.slice(span.start + 1, span.end)) === normalize(member.handle) ? [member.id] : [];
@@ -784,7 +787,13 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       const prior = (await groupSendJournal.read(ownerScope, groupId)).sends.find(record => record.draftId === snapshot.draftId
         && record.draftRevision === snapshot.revision && record.phase !== "observed");
       if (!currentScope()) return;
-      if (prior) { if (generation === generationRef.current) setSendRecords(previous => [prior, ...previous.filter(row => row.key !== prior.key)]); return; }
+      if (prior) {
+        if (generation === generationRef.current) {
+          setSendRecords(previous => [prior, ...previous.filter(row => row.key !== prior.key)]);
+          openSendRecords();
+        }
+        return;
+      }
       const input: GroupSendInput = { clientMessageId: crypto.randomUUID(), body, mentions,
         replyTo: replyTo?.seq ?? null, attachments, ownerScope, expectedPolicyVersion: view.group.policyVersion };
       const record = await groupSendJournal.prepare(ownerScope, groupId, input, snapshot);
@@ -1329,6 +1338,54 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
     {t("groupChat.sync.recovering")}{lastSyncAt ? ` · ${t("groupChat.sync.last", { time: new Date(lastSyncAt).toLocaleTimeString() })}` : ""}
     <button type="button" className="btn-sm" onClick={() => void pull()}>{t("groupChat.sync.check")}</button>
   </p>;
+  const formattedJournal = journalError ? formatGroupJournalError(journalError, t) : null;
+  const journalErrorMessage = formattedJournal
+    ? t("groupChat.sendJournal.storageError", { reason: formattedJournal.text, code: formattedJournal.text })
+    : null;
+  const pendingJournalSummary = [
+    sendRecords.length > 0 ? t("groupChat.sendJournal.pending", { count: sendRecords.length }) : null,
+    foreignPending > 0 ? t("groupChat.sendJournal.otherOwner", { count: foreignPending }) : null,
+  ].filter(Boolean).join(" · ");
+  const journalBanner = !sendRecordsOpen && (journalErrorMessage ? (
+    <div className={`${styles.journalBanner} ${styles.journalBannerError}`} role="alert" data-group-journal-banner="error"
+      title={formattedJournal?.title}>
+      <div className={styles.journalBannerBody}>
+        <svg className={styles.journalBannerIcon} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 5v3.5M8 11h.01" />
+        </svg>
+        <span>{journalErrorMessage}</span>
+      </div>
+      <div className={styles.journalBannerActions}>
+        <button type="button" className={`btn-sm ${styles.journalBannerBtn}`} onClick={openSendRecords}>
+          {t("groupChat.sendJournal.open")}
+        </button>
+        <button type="button" className={`btn-sm ${styles.journalBannerBtn}`} disabled={!ownerScope}
+          onClick={() => setJournalRecoveryOpen(true)}>
+          {t("groupChat.sendJournal.recoveryOpen")}
+        </button>
+      </div>
+    </div>
+  ) : pendingJournalSummary ? (
+    <div className={`${styles.journalBanner} ${styles.journalBannerPending}`} role="status" data-group-journal-banner="pending">
+      <div className={styles.journalBannerBody}>
+        <svg className={styles.journalBannerIcon} width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.5" />
+          <path d="M8 4.75v3.5l2 1.25" />
+        </svg>
+        <span>{pendingJournalSummary}</span>
+      </div>
+      <div className={styles.journalBannerActions}>
+        <button type="button" className={`btn-sm ${styles.journalBannerBtn}`} onClick={openSendRecords}>
+          {t("groupChat.sendJournal.open")}
+        </button>
+      </div>
+    </div>
+  ) : null);
+  const sendButtonLabel = journalErrorMessage
+    ?? (sameDraftPending ? t("groupChat.sendJournal.pending", { count: sendRecords.length }) : t("groupChat.send"));
 
   return (
     <div className={styles.panel}>
@@ -1427,6 +1484,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
           {t("groupChat.owner.offline", { names: unavailableMembers.map(member => member.displayName).join("、") })}
         </div>}
         {!sendRecordsOpen && syncStatus}
+        {journalBanner}
       </header>
       <ChatPinnedMessages items={pins} index={pinIndex} onIndex={setPinIndex} onJump={id => void jumpToPin(id)}
         onUnpin={id => { if (currentScope()) presentation.unpin(id); }} pinnedOnly={pinnedOnly} onToggle={() => setPinnedOnly(value => !value)} />
@@ -1440,8 +1498,6 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       </div>}
       {journalRecoveryOpen && ownerScope && <GroupChatJournalRecovery key={`journal:${scopeKey}`}
         ownerScope={ownerScope} groupId={groupId} onClose={() => { if (currentScope()) setJournalRecoveryOpen(false); setSendRecordsOpen(false); }} />}
-      {searchOpen && <GroupChatSearch key={`search:${scopeKey}`} view={view} onClose={() => { if (currentScope()) setSearchOpen(false); }}
-        onOpenMessage={message => { if (!currentScope()) return; setSearchOpen(false); setFullMessage(message); }} />}
       {referenceOpen && <GroupChatReference key={`reference:${scopeKey}`} onClose={() => { if (currentScope()) setReferenceOpen(false); }} onInsert={excerpt => {
         if (!journalReady || archived || !currentScope()) return false;
         const next = appendGroupReference(draft, excerpt);
@@ -1710,7 +1766,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
                 onClick={() => void stopDiscussion()}><IconStop /></button>
             )}
             {!showStop && (
-              <button type="button" className="chat-iconbtn chat-send" title={t("groupChat.send")} aria-label={t("groupChat.send")}
+              <button type="button" className="chat-iconbtn chat-send" title={sendButtonLabel} aria-label={sendButtonLabel}
                 onClick={() => void send()} disabled={(!draft.trim() && !draftExcerpts.length && files.length === 0) || filesBusy || sending || archived || !journalReady || !!journalError || sameDraftPending}>
                 <IconSend />
               </button>
