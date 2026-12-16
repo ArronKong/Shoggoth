@@ -204,3 +204,50 @@ test("service shutdown clears idle timers and cannot resurrect an acquiring host
   await h.registry.acquire(binding());
   await h.advance(120); assert.equal(h.stops.length, 1);
 });
+
+test("keepWarm retains Codex, OpenCode, and DeepSeek fairly without starving Codex", async () => {
+  const h = harness({ warmTimeoutMs: 900, maxWarmBindings: 4, maxWarmPerRuntime: 2 });
+  h.registry.register("opencode", {
+    async acquire(value, options) { h.acquisitions.push([value, options]); return { generation: h.acquisitions.length }; },
+    async stop(value) { h.stops.push(value); },
+    async stopAll() {},
+  });
+  for (const [runtime, id] of [
+    ["codex", "codex-1"],
+    ["opencode", "oc-1"],
+    ["opencode", "oc-2"],
+    ["deepseek-harness", "ds-1"],
+    ["deepseek-harness", "ds-2"],
+  ]) {
+    await h.registry.acquire(binding(runtime, id));
+    h.registry.keepWarm(binding(runtime, id));
+  }
+  await h.advance(120);
+  // OpenCode held 2 slots while Codex held 1, so oc-1 is evicted fairly rather than starving codex-1.
+  assert.deepEqual(h.stops.map(row => row.runtimeProfileId), ["oc-1"]);
+  await h.advance(779);
+  assert.equal(h.stops.length, 1);
+  await h.advance(1);
+  assert.deepEqual(h.stops.map(row => row.runtimeProfileId).sort(), ["codex-1", "ds-1", "ds-2", "oc-1", "oc-2"]);
+  await h.registry.stopAll();
+});
+
+test("keepWarm evicts globally oldest entry when all runtimes hold equal share at budget", async () => {
+  const h = harness({ warmTimeoutMs: 900, maxWarmBindings: 2 });
+  h.registry.register("opencode", {
+    async acquire(value, options) { h.acquisitions.push([value, options]); return { generation: h.acquisitions.length }; },
+    async stop(value) { h.stops.push(value); },
+    async stopAll() {},
+  });
+  for (const [runtime, id] of [["codex", "c1"], ["opencode", "o1"], ["deepseek-harness", "d1"]]) {
+    await h.registry.acquire(binding(runtime, id));
+    h.registry.keepWarm(binding(runtime, id));
+  }
+  await h.advance(120);
+  assert.deepEqual(h.stops.map(row => row.runtimeProfileId), ["c1"]);
+  await h.advance(780);
+  assert.deepEqual(h.stops.map(row => row.runtimeProfileId).sort(), ["c1", "d1", "o1"]);
+  await h.registry.stopAll();
+  assert.throws(() => harness({ maxWarmBindings: 0 }), { code: "RUNTIME_IDLE_POLICY_INVALID" });
+  assert.throws(() => harness({ maxWarmBindings: 2, maxWarmPerRuntime: 3 }), { code: "RUNTIME_IDLE_POLICY_INVALID" });
+});
