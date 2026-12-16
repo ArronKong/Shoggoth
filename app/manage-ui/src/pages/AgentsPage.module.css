@@ -1158,6 +1158,166 @@
   color: var(--muted);
 }
 
+.toolsToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.toolsCaption {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.toolsControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolsSearchWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.toolsSearchIcon {
+  position: absolute;
+  left: 12px;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.toolsSearchInput {
+  box-sizing: border-box;
+  width: 220px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 14px 0 34px;
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.18));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-text-1);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.toolsSearchInput::placeholder {
+  color: var(--muted);
+}
+
+.toolsSearchInput:focus {
+  outline: none;
+  border-color: light-dark(#000000, #ffffff);
+  background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.04));
+}
+
+.riskPills {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16));
+  border-radius: 999px;
+  background: light-dark(rgba(0, 0, 0, 0.03), rgba(255, 255, 255, 0.05));
+}
+
+.riskPill {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.riskPill:hover:not(.riskPillActive) {
+  color: light-dark(#000000, #ffffff);
+}
+
+.riskPillActive {
+  background: light-dark(#000000, #ffffff);
+  color: light-dark(#ffffff, #000000);
+}
+
+.toolList {
+  border-top: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
+}
+
+.toolRow {
+  justify-content: space-between;
+  padding: 16px 8px;
+  border-bottom-color: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
+  transition: background-color 0.15s ease;
+}
+
+.toolRow:hover {
+  background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+}
+
+.toolInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.toolHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.toolName {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: light-dark(#000000, #f4f4f5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolRiskChip {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.toolDesc {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.toolControl {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
 .rowList {
   display: flex;
   flex-direction: column;
