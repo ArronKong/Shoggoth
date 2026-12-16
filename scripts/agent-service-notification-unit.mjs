@@ -144,7 +144,7 @@ const localRequire = name => {
     NavLink: () => null, Navigate: () => null, Route: () => null, Routes: () => null };
   if (name === "react-i18next") return { useTranslation: () => ({ t }) };
   if (name.endsWith("/components/ui")) return { useToast: () => toast };
-  if (name.endsWith("/api/client")) return { getShoggothProductStatus: async signal => {
+  if (name.endsWith("/api/client")) return { getConfig: async () => ({ setupCompletedAt: 1 }), getShoggothProductStatus: async signal => {
     calls++;
     assert.ok(signal instanceof AbortSignal, "Status probes must carry a timeout signal");
     if (pending) return pending;

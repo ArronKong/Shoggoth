@@ -404,3 +404,88 @@ test("concurrent checkAccount: true call does not alter error classification for
     await client.close();
   }
 });
+
+test("a queued cancellation releases only that waiter, preserving order across sessions", { timeout: 6000 }, async t => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const seen = [];
+  const fixture = await startAsyncMcpServer(async msg => {
+    const value = msg.params.arguments.value;
+    seen.push(value);
+    if (value === "first") { entered.resolve(); await release.promise; }
+    return { result: { content: [{ type: "text", text: value }] } };
+  });
+  const manager = new NativeMcpClientManager({ store: storeOf(remote("ordered", fixture.origin + "/mcp")) });
+  t.after(async () => { release.resolve(); await manager.close(); await fixture.close(); });
+  const call = (value, session, signal) => manager.callTool("ordered", "echo", { value }, { orderKey: ["profile", session], signal });
+  const first = call("first", "a");
+  await entered.promise;
+  const controller = new AbortController();
+  const canceled = assert.rejects(call("canceled", "a", controller.signal), { code: "MCP_SERVER_CALL_FAILED" });
+  const last = call("last", "a");
+  controller.abort();
+  await canceled;
+  assert.equal((await call("other", "b")).content[0].text, "other");
+  assert.deepEqual(seen, ["first", "other"]);
+  release.resolve();
+  await Promise.all([first, last]);
+  assert.deepEqual(seen, ["first", "other", "last"]);
+  assert.equal(manager.orderedCalls.size, 0);
+});
+
+test("cancel during OAuth authorization cannot issue a delayed tool POST", { timeout: 6000 }, async t => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const fixture = await startAsyncMcpServer(async () => ({ result: { content: [] } }));
+  const oauth = { authorization: async () => ({}) };
+  const client = new RemoteMcpClient(remote("auth", fixture.origin + "/mcp", "oauth-client"), { oauth });
+  t.after(async () => { release.resolve({}); await client.close(); await fixture.close(); });
+  await client.start();
+  oauth.authorization = async () => { entered.resolve(); return release.promise; };
+  const controller = new AbortController();
+  const canceled = assert.rejects(client.callTool("echo", {}, { signal: controller.signal }), { code: "MCP_SERVER_CALL_FAILED" });
+  await entered.promise;
+  controller.abort();
+  release.resolve({});
+  await canceled;
+  await client.listTools();
+  assert.equal(fixture.state.toolCalls, 0);
+  assert.equal(client.inFlightCalls.size, 0);
+});
+
+test("three idle remote calls retire the client after a progressing sibling finishes", { timeout: 8000 }, async t => {
+  let dispatched = 0, progressTimer, finish;
+  const fetch = async (_url, init) => {
+    if (!init.body) return new Response(null, { status: 405 });
+    const { id, method, params } = JSON.parse(init.body);
+    if (method === "initialize") return Response.json({ jsonrpc: "2.0", id, result: {
+      protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } } });
+    if (method !== "tools/call") return new Response(null, { status: 202 });
+    dispatched++;
+    const stream = new ReadableStream({
+      start(controller) {
+        if (params.name !== "work") return;
+        let progress = 0;
+        const send = message => controller.enqueue(Buffer.from("event: message\ndata: " + JSON.stringify(message) + "\n\n"));
+        progressTimer = setInterval(() => send({ jsonrpc: "2.0", method: "notifications/progress",
+          params: { progressToken: params._meta.progressToken, progress: ++progress } }), 40);
+        finish = () => {
+          clearInterval(progressTimer);
+          send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "done" }] } });
+          controller.close();
+        };
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  };
+  const manager = new NativeMcpClientManager({ store: storeOf(remote("timed", "http://127.0.0.1:1/mcp")), fetch, callTimeoutMs: 320 });
+  t.after(async () => { clearInterval(progressTimer); await manager.close(); });
+  const client = await manager._clientFor("timed");
+  const work = manager.callTool("timed", "work", {});
+  await Promise.all([1, 2, 3].map(() => assert.rejects(manager.callTool("timed", "silent", {}), { code: "MCP_SERVER_RESULT_UNKNOWN" })));
+  assert.equal(client.closed, false);
+  assert.equal(client.inFlightCalls.size, 1);
+  finish();
+  assert.equal((await work).content[0].text, "done");
+  assert.equal(dispatched, 4);
+  assert.equal(client.closed, true);
+  assert.equal(client.inFlightCalls.size, 0);
+});
