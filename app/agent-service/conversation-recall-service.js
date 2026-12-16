@@ -6,6 +6,7 @@ const { ConversationRecallIndex, hashText, lexicalTerms } = require("./conversat
 const { HistoricalMemoryAnnotations } = require("./historical-memory-annotations");
 const { hasSecret } = require("./memory-engine");
 const { isHistoricalChatSession, isMemorySourceSession } = require("./historical-chat-session");
+const { chatProgress } = require("./watch-notice-progress");
 const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
 const { findProfileSession, listProfileSessions } = require("./chat-session-lookup");
 const { serviceError } = require("./security");
@@ -132,6 +133,13 @@ function semanticSnippet(text, range) {
   return `${range.start > 0 ? "…" : ""}${excerpt}${range.start + excerpt.length < text.length ? "…" : ""}`;
 }
 
+// Re-read the snapshot from the visible publication, never from a search
+// index, snippet or embedding. All lookup paths return the same fields.
+function noticeProgressFields(event) {
+  const watchProgress = chatProgress(event);
+  return watchProgress ? { watchProgress } : {};
+}
+
 // The caller run is authenticated by the MCP controller. This service also
 // verifies the current user event and every target event against durable stores.
 class ConversationRecallService {
@@ -231,6 +239,7 @@ class ConversationRecallService {
         : row.scoreBasis === "notice-metadata" ? this._noticeSnippet(item.event, locator, policyView)
         : lexicallyMatches(item.text, result.query) ? snippetFor(item.text, result.query) : null);
       if (!item || item.event.kind !== row.kind || item.event.occurredAt !== row.occurredAt
+        || !isDeepStrictEqual(row.watchProgress, chatProgress(item.event))
         || snippet === null || snippet !== row.snippet
         || !isDeepStrictEqual(row.outdatedMemories ?? null,
           this._outdatedForEvent(outdatedView, item.event))
@@ -776,7 +785,8 @@ class ConversationRecallService {
           const text = this._resolvedText(profileId, session, event, policy, true);
           if (text === null) continue;
           results.push({ sessionId: session.id, eventId: event.id, kind: event.kind, occurredAt: event.occurredAt,
-            snippet, score: 1, scoreBasis: "notice-metadata", source: "untrusted-transcript" });
+            snippet, score: 1, scoreBasis: "notice-metadata", source: "untrusted-transcript",
+            ...noticeProgressFields(event) });
         }
       }
       results.sort((a, b) => b.occurredAt - a.occurredAt || a.eventId.localeCompare(b.eventId));
@@ -821,6 +831,7 @@ class ConversationRecallService {
         kind: item.event.kind, occurredAt: item.event.occurredAt,
         snippet: snippetFor(item.text, query), score, scoreBasis: row.rank === 0
           ? "single-character-literal" : "fts5-bigram-unicode61", source: "untrusted-transcript",
+        ...noticeProgressFields(item.event),
         ...(outdatedMemories ? { outdatedMemories } : {}),
         ...(historicalRunNotice ? { historicalRunNotice } : {}) });
     }
@@ -871,6 +882,7 @@ class ConversationRecallService {
       results.set(key, { sessionId: session.id, eventId: item.event.id, kind: item.event.kind,
         occurredAt: item.event.occurredAt, snippet, score: ranked.score, scoreBasis: ranked.scoreBasis,
         semanticScore: row.score, semanticEvidence: evidence, source: "untrusted-transcript",
+        ...noticeProgressFields(item.event),
         ...(outdatedMemories ? { outdatedMemories } : {}), ...(historicalRunNotice ? { historicalRunNotice } : {}) });
     }
     const ranked = [...results.values()].sort((a,b) => b.score - a.score
@@ -915,7 +927,7 @@ class ConversationRecallService {
       const historicalRunNotice = this._historicalRunNotice(outdatedView, profileId,
         current, event);
       return { sessionId: session.id, eventId: event.id, kind: event.kind,
-        occurredAt: event.occurredAt, text: bounded.text, truncated: bounded.truncated,
+        occurredAt: event.occurredAt, text: bounded.text, truncated: bounded.truncated, ...noticeProgressFields(event),
         source: "untrusted-transcript", ...(outdatedMemories ? { outdatedMemories } : {}),
         ...(historicalRunNotice ? { historicalRunNotice } : {}) };
     });

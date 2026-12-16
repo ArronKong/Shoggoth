@@ -4,14 +4,14 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const CODEX_VERSION = "0.170.0";
+const CODEX_VERSION = "0.177.4";
 const SCHEMA_BUNDLES = Object.freeze({
   legacy: "json/codex_app_server_protocol.schemas.json",
   v2: "json/codex_app_server_protocol.v2.schemas.json",
 });
 const PINNED_BUNDLE_SHA256 = Object.freeze({
-  [SCHEMA_BUNDLES.legacy]: "ca6123bc03238217a62a32c745b45e267fdb26825a80ce6849e893fcbe6628b8",
-  [SCHEMA_BUNDLES.v2]: "4ff1f902e0e4a7a6f343128b98cd38706094ca339e66010878584908c058a4a3",
+  [SCHEMA_BUNDLES.legacy]: "528e16aef99b3217422008d32ef19452f77746f3c3e0f31705295e4398f9dcf0",
+  [SCHEMA_BUNDLES.v2]: "07815987d36dbce253fcbc4d09a1cc1e375c724be0ebd4a7eb42df714cd2d890",
 });
 const OPERATION_DEFINITIONS = Object.freeze({
   initialize: ["InitializeParams", "InitializeResponse"],

@@ -8,6 +8,7 @@ const { PUBLIC_MESSAGES } = require("./group-chat-protocol");
 const { serviceError } = require("./security");
 const { validateGroupChatAgentArguments, GROUP_CHAT_AGENT_WRITE_TOOLS, groupManagementRequest } = require("./group-chat-agent-tools");
 
+const { groupProgress } = require("./watch-notice-progress");
 const budget = 40 * 1024;
 const clip = (text, length) => [...String(text ?? "")].slice(0, length).join("");
 const callerKey = authority => authority.federationClient ? `external:${authority.federationClient}` : `native:${authority.profileId}`;
@@ -37,10 +38,11 @@ function memberInfo(member) {
     groupTools: card.groupTools ?? false, runtime: card.runtime ?? null };
 }
 function messageInfo(message, members) {
+  const watchProgress = groupProgress(message);
   const member = members.get(message.author.memberId);
   const body = message.author.kind === "system"
     ? systemText(message, id => members.get(id)?.displayName ?? "一位已离开的成员") ?? "群状态更新" : resultPage(message.body).text;
-  return { seq: message.seq, author: { kind: message.author.kind,
+  return { seq: message.seq, ...(watchProgress && { watchProgress }), author: { kind: message.author.kind,
     ...(message.author.kind === "member" ? { memberId: message.author.memberId } : {}),
     name: message.author.kind === "user" ? "用户" : message.author.kind === "system" ? "系统" : member?.displayName ?? "已离开的成员",
     ...(member ? { handle: member.handle } : {}) }, body, createdAt: message.createdAt,

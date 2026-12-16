@@ -1,5 +1,7 @@
 "use strict";
 
+const { createChatStreamHooks } = require("./chat-stream-hooks");
+
 // Federating gateway proxy (v2 — multi-backend registry).
 //
 // The Control UI normally connects straight to the OpenClaw gateway. Here it
@@ -41,23 +43,48 @@ function isPlainRecord(value) {
 const SAFE_BACKEND_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const SAFE_INTERACTION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const { isAllowedBrowserOrigin } = require("./chat-broker");
 const WS_CLOSE_GRACE_MS = 100;
+
+function extractExplicitLoopbackPort(origin) {
+  if (typeof origin !== "string" || !origin || origin === "null") return null;
+  try {
+    const url = new URL(origin);
+    if (!isAllowedBrowserOrigin(url.origin) || !url.port) return null;
+    const port = Number(url.port);
+    return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeAllowedPorts(allowedPorts) {
+  if (allowedPorts === undefined || allowedPorts === null) return null;
+  const list = Array.isArray(allowedPorts) || allowedPorts instanceof Set
+    ? [...allowedPorts]
+    : [allowedPorts];
+  const ports = new Set();
+  for (const entry of list) {
+    const port = Number(entry);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) ports.add(port);
+  }
+  return ports;
+}
 
 // A loopback WebSocket is reachable from ANY page — the same-origin policy does
 // not gate WS handshakes. Since this proxy answers foreign-backend RPCs locally
 // (chat.send to a Hermes agent runs tools), a cross-site page must not get in.
 // Browsers always send Origin; native clients (the broker, the smokes) don't and
 // stay allowed. "null" (sandboxed iframe / file://) is a known bypass → refused.
-// Port isn't checked: the broker presents DEFAULT_ORIGIN ("http://127.0.0.1").
-function isAllowedInboundOrigin(origin) {
+// When allowedPorts is configured, browser origins must also match an expected port.
+function isAllowedInboundOrigin(origin, allowedPorts) {
   if (origin === undefined) return true; // native client, not a browser
-  if (!origin || origin === "null") return false;
-  try {
-    return LOOPBACK_HOSTS.has(new URL(origin).hostname.toLowerCase());
-  } catch {
-    return false;
-  }
+  if (!isAllowedBrowserOrigin(origin)) return false;
+  const ports = normalizeAllowedPorts(allowedPorts);
+  if (!ports) return true;
+  const url = new URL(origin);
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+  return ports.has(port);
 }
 
 // Foreign-owned RPCs that this proxy short-circuits and serves locally. They
@@ -451,14 +478,22 @@ function startProxyGateway({
   getUpstreamUrl,
   getUpstreamGeneration,
   origin,
+  allowedOriginPorts,
   registry,
   workAdmissionGate,
+  observeChatSend,
   getInjectAgents,
   upstreamRetryMs = 4000,
   upstreamHandshakeTimeoutMs = 8000,
 }) {
+  const resolvedAllowedPorts = allowedOriginPorts !== undefined
+    ? normalizeAllowedPorts(allowedOriginPorts)
+    : normalizeAllowedPorts(extractExplicitLoopbackPort(origin));
   const server = http.createServer();
-  const wss = new WebSocketServer({ server, verifyClient: (info) => isAllowedInboundOrigin(info.origin) });
+  const wss = new WebSocketServer({
+    server,
+    verifyClient: (info) => isAllowedInboundOrigin(info.origin, resolvedAllowedPorts),
+  });
   const clients = new Set();
   const authenticatedClients = new WeakSet();
   const terminalDeliveries = new WeakMap();
@@ -947,9 +982,7 @@ function startProxyGateway({
     let historyWatchSequence = 0;
     let clientWatchersClosed = false;
 
-    const createChatHooks = ({ sessionKey, runId, broadcastFinal, promptOwner }) => {
-      const replyPhase = (state, meta) => state === "delta" && ["commentary", "final_answer"].includes(meta?.replyPhase)
-        ? { replyPhase: meta.replyPhase } : {};
+    const createChatHooks = ({ sessionKey, runId, broadcastFinal, promptOwner, onFinal, onProgress }) => {
       const chatEvent = (state, payload, terminalRunId = null) => {
         const rawEvent = JSON.stringify({
           type: "event",
@@ -964,64 +997,23 @@ function startProxyGateway({
             ? null : `${sessionKey}\0${terminalRunId}`;
           if (broadcastFinal) broadcastTerminal(rawEvent, terminalKey);
           else deliverTerminal(client, rawEvent, terminalKey);
+          if (state === "final" && !payload.message?.errorCode && !payload.message?.errorMessage) {
+            onFinal?.(payload.message);
+          }
           return;
         }
         sendToClient(rawEvent, state === "delta" || state === "thinking" ? sessionKey : null);
+        if (state === "interim") onProgress?.({ event: "chat", payload: { state, ...payload } });
       };
-      const emitMessage = (state, text, meta) =>
-        chatEvent(state, {
-          ...replyPhase(state, meta),
-          message: {
-            role: "assistant",
-            content: [{ type: "text", text,
-              ...(state === "interim" && typeof meta?.activityId === "string"
-                ? { activity: true, segmentId: meta.activityId } : {}) }],
-            timestamp: Date.now(),
-            ...(meta?.displayId ? { shoggoth: { nativeUiVersion: 1, displayId: meta.displayId, runId: meta.runId } } : {}),
-            ...(meta?.usage ? { usage: meta.usage } : {}),
-            ...(meta?.model ? { model: meta.model } : {}),
-            ...(["cron", "inspiration"].includes(meta?.notificationCategory)
-              ? { shoggoth: { source: meta.notificationCategory } } : {}),
-          },
-        }, meta?.runId ?? runId ?? null);
       return {
-        nativeContent: (state, parts, meta) => {
-          if (!["delta", "final", "interim", "aborted"].includes(state) || !Array.isArray(parts)) return;
-          chatEvent(state, { ...replyPhase(state, meta), message: { role: "assistant", content: parts,
-            timestamp: Date.now(), shoggoth: { nativeUiVersion: 1, runId: meta.runId, displayId: meta.displayId },
-            ...(meta.errorMessage ? { errorMessage: meta.errorMessage } : {}),
-            ...(typeof meta.errorCode === "string" ? { errorCode: meta.errorCode } : {}),
-          } }, meta.runId);
-        },
-        accepted: () => chatEvent("accepted", {}),
-        delta: (text, meta) => emitMessage("delta", text, meta),
-        final: (text, errored, meta) => {
-          if (errored === true) chatEvent("error", { errorMessage: text });
-          else if (meta?.stopReason === "aborted" || meta?.stopReason === "cancelled") emitMessage("aborted", text, meta);
-          else if (meta?.outputDisposition === "silent") chatEvent("final", { outputDisposition: "silent" }, meta.runId);
-          else emitMessage("final", text, meta);
-        },
-        interim: (text, meta) => emitMessage("interim", text, meta),
-        error: (msg, meta) => chatEvent("error", { errorMessage: msg,
-          ...(typeof meta?.code === "string" ? { errorCode: meta.code } : {}),
-          ...(typeof meta?.runId === "string" ? { nativeRunId: meta.runId } : {}),
-          ...(Number.isSafeInteger(meta?.requiredInputTokens) && meta.requiredInputTokens > 0
-            ? { requiredInputTokens: meta.requiredInputTokens } : {}),
-          ...(meta?.admissionAccepted === false ? { admissionAccepted: false } : {}),
-          ...(meta?.receiptUncertain === true ? { receiptUncertain: true } : {}) }),
-        tool: (data) =>
+        ...createChatStreamHooks(chatEvent, runId, onProgress),
+        tool: (data) => {
           sendToClient(
             JSON.stringify({ type: "event", event: "session.tool", payload: { sessionKey, data } }),
             data?.phase === "update" ? sessionKey : null,
-          ),
-        thinking: (text) => chatEvent("thinking", { thinking: text }),
-        plan: (entries) => chatEvent("plan", { plan: entries }),
-        status: (data) => chatEvent("status", { statusKind: data?.kind, text: data?.text,
-          ...(typeof data?.nativeRunId === "string" ? { nativeRunId: data.nativeRunId } : {}),
-          ...(typeof data?.steer === "boolean" && data?.nativeRunId ? { steer: data.steer } : {}),
-          ...(typeof data?.reason === "string" ? { reason: data.reason } : {}),
-          ...(Number.isSafeInteger(data?.queuedAt) ? { queuedAt: data.queuedAt } : {}),
-          ...(["preparing", "context", "compacting", "capabilities", "connecting", "reconnecting", "restoring", "opening", "waiting"].includes(data?.stage) ? { stage: data.stage } : {}) }),
+          );
+          onProgress?.({ event: "session.tool", payload: { data } });
+        },
         prompt: (data) => {
           livePromptsBySession.set(sessionKey, { runId, prompt: data, owner: promptOwner });
           chatEvent("prompt", { prompt: data });
@@ -1092,7 +1084,7 @@ function startProxyGateway({
     };
 
     const startSendObserver = (
-      backend, sessionKey, message, runId, hooks, promptOwner, attachments, inputProvenance, expectedModel,
+      backend, sessionKey, message, runId, hooks, promptOwner, attachments, inputProvenance, expectedModel, onFinal,
     ) => {
       // A new send takes over this client's session stream. Invalidate queued
       // history watchers and locally cancel/await any previous send observer;
@@ -1142,6 +1134,7 @@ function startProxyGateway({
           });
         }
       }).finally(() => {
+        onFinal?.(); // Release a live observer even on a cancelled send with no final.
         if (livePromptsBySession.get(sessionKey)?.owner === promptOwner) {
           livePromptsBySession.delete(sessionKey);
         }
@@ -1973,11 +1966,25 @@ function startProxyGateway({
             );
             if (backend?.sendMessage) {
               const promptOwner = {};
+              // Only a new chat.send can opt into the local observer. History
+              // watchers, deltas and other clients' replay frames never do.
+              let observer;
+              try { observer = observeChatSend?.(backend.id, sessionKey, idempotencyKey); } catch {}
+              const onProgress = observer && (event => {
+                try { observer?.progress(event); } catch { /* Speech cannot interrupt Chat delivery. */ }
+              });
+              const onFinal = observer && ((answer) => {
+                const complete = observer;
+                observer = undefined;
+                try { complete?.finish(answer); } catch { /* An observer cannot fail the chat. */ }
+              });
               const hooks = createChatHooks({
                 sessionKey,
                 runId: idempotencyKey,
                 broadcastFinal: true,
                 promptOwner,
+                onProgress,
+                onFinal,
               });
               startSendObserver(
                 backend,
@@ -1989,6 +1996,7 @@ function startProxyGateway({
                 attachments,
                 inputProvenance,
                 frame.params?.expectedModel,
+                onFinal,
               );
             }
             return; // do NOT forward
@@ -2579,6 +2587,7 @@ function startProxyGateway({
 
 module.exports = {
   startProxyGateway,
+  isAllowedInboundOrigin,
   createClientFrameSender,
   OPENCLAW_START_RPC_METHODS,
   injectIntoAgentsList,

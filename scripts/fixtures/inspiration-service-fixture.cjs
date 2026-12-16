@@ -29,6 +29,13 @@ const ROOT = path.resolve(__dirname, '../..');
 async function startInspirationFixture(options = {}) {
   // Leave room for app-host.sock within macOS's Unix socket path limit.
   const root = fs.realpathSync(fs.mkdtempSync(path.join(options.tempDir || os.tmpdir(), 'shg-insp-')));
+  const { service, paths, safeStorage, responsesPath } = createInspirationService(root, options);
+  return startDesktopFixture({ root, service, paths, safeStorage, responsesPath }, options);
+}
+
+// Reuse the same controlled Codex child for Service-only cold starts. The
+// caller owns its temporary root and the Service's start/stop lifecycle.
+function createInspirationService(root, options = {}) {
   const paths = resolveServicePaths({ homeDir: options.isolatedHome ? root : undefined, trustedRoot: root, stateRoot: path.join(root, 'state'),
     profileRoot: path.join(root, 'profiles'), cacheRoot: path.join(root, 'cache') });
   const safeStorage = { isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(value), decryptString: (value) => Buffer.from(value).toString() };
@@ -68,6 +75,10 @@ async function startInspirationFixture(options = {}) {
       shutdownGraceMs: 100, killGraceMs: 100,
     }) });
   const service = createAgentService({ paths, safeStorage, runtimePool, version: 'inspiration-l2', ...options.serviceOptions });
+  return { service, paths, safeStorage, responsesPath };
+}
+
+async function startDesktopFixture({ root, service, paths, safeStorage, responsesPath }, options) {
   await service.start();
   if (options.permissionMode) {
     const createSession = service.chatSessionStore.createSession.bind(service.chatSessionStore);
@@ -113,6 +124,7 @@ async function startInspirationFixture(options = {}) {
   // Registry installs the same session/activity observers as the desktop app.
   if ((await registry.start()).get(backend.id) !== true) { await service.stop(); throw new Error('Fixture backend did not start'); }
   const desktopHost = createFederationHostServer({ paths, registry,
+    checkFollowUpApproval: options.checkFollowUpApproval,
     ...(options.groupRunner ? { groupRunner: options.groupRunner(registry) } : {}),
     ...(options.groupToolCapability ? { groupToolCapability: options.groupToolCapability } : {}) });
   try { await desktopHost.start(); }
@@ -194,7 +206,7 @@ async function startInspirationFixture(options = {}) {
   };
   return { root, paths, service, backend, registry, desktopHost, ipc, inspect, close, url: staticServer.url };
 }
-module.exports = { startInspirationFixture };
+module.exports = { startInspirationFixture, createInspirationService };
 
 if (require.main === module) {
   startInspirationFixture({ isolatedHome: true, agentCount: Number(process.env.INSPIRATION_FIXTURE_AGENTS || 1),

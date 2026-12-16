@@ -29,7 +29,7 @@ const MIMO_RESPONSES_HOSTS = new Set([
 const MIMO_MODELS = [
   "mimo-v2.6-flash", "mimo-v2.6-pro", "mimo-v2.6-pro-ultraspeed",
 ];
-const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0"]);
+const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0", "0.177.4"]);
 const CUSTOM_PROVIDER_KINDS = new Set([
   "openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses",
 ]);

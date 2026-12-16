@@ -73,7 +73,8 @@ const MAC_SYSTEM_PROXY_CACHE_TTL_MS = 2_000;
 function readMacSystemProxyEnvironment(options = {}) {
   if ((options.platform || process.platform) !== "darwin") return {};
   const useDefaultRunner = !options.execFileSync && !options.platform;
-  if (useDefaultRunner && cachedMacSystemProxy && (Date.now() - cachedMacSystemProxyAt) < MAC_SYSTEM_PROXY_CACHE_TTL_MS) {
+  const age = Date.now() - cachedMacSystemProxyAt;
+  if (useDefaultRunner && cachedMacSystemProxy && age >= 0 && age < MAC_SYSTEM_PROXY_CACHE_TTL_MS) {
     return { ...cachedMacSystemProxy };
   }
   const run = options.execFileSync || execFileSync;
@@ -200,8 +201,10 @@ function createLaunchAgentController(options = {}) {
     // 它自身的扩展属性，不触碰 App 或用户数据。
     execFileSync("/usr/bin/xattr", ["-c", target], { stdio: "ignore" });
   });
+  // Forward only an explicit platform override. Passing process.platform here
+  // would bypass the short scutil cache on every status/start call.
   const resolveProxyEnvironment = options.resolveProxyEnvironment
-    || (() => readMacSystemProxyEnvironment({ platform }));
+    || (options.platform ? () => readMacSystemProxyEnvironment({ platform }) : readMacSystemProxyEnvironment);
   if (typeof resolveProxyEnvironment !== "function") {
     throw new TypeError("resolveProxyEnvironment must be a function");
   }

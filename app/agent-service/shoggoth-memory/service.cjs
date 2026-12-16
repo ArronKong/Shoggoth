@@ -17,6 +17,8 @@ const { ShoggothMemoryMigration, sha256 } = require("./migration.cjs");
 const { LegacyMemoryReader } = require("./legacy-reader.cjs");
 const { ShoggothMemoryHost, core } = require("./host.cjs");
 const { MemorySearchIndex } = require("./search-index.cjs");
+const { calendarQuery, timeSignal } = require("./recall-calendar.cjs");
+const { wantsRelations } = require("./fact-index.cjs");
 const { ProductMemorySessions } = require("./session-source.cjs");
 const { readPrivateFile } = require("../private-file");
 const { MemoryMaintenance } = require("./maintenance.cjs");
@@ -39,6 +41,7 @@ const { ActiveMemoryCommands } = require("./active-memory-commands.cjs");
 const { recoverActiveMemorySessions } = require("./active-memory-state.cjs");
 const { MemoryLocalEmbeddingHost } = require("./local-embedding-host.cjs");
 const { MemoryRemoteProviderResources } = require("./remote-provider-resources.cjs");
+const { diagnosticCode } = require("./active-memory-diagnostics.cjs");
 
 const FIELDS = ["id", "profileId", "scope", "type", "content", "sourceRefs", "confidence", "sensitivity", "status", "validFrom", "validUntil", "supersedes", "createdAt", "updatedAt"];
 const validate = item => validateMemoryItem(Object.fromEntries(FIELDS.map(key => [key, item[key]])));
@@ -141,7 +144,7 @@ class ShoggothMemoryService {
       if (selected?.selectedModel) selections.set(selected, { profileId: input.profileId, assertAliasesCurrent });
       return selected;
     });
-    this.complete = complete && (async input => {
+    this.complete = complete && (async (input, purpose) => {
       const aliases = aliasesFor(input.profileId), assertAliasesCurrent = authority(input.profileId, aliases);
       const check = () => { assertAliasesCurrent(); input.assertCurrent?.(); };
       check();
@@ -161,7 +164,7 @@ class ShoggothMemoryService {
       }
       check();
       const result = await complete({ ...input, ...(selection ? { model: selection.selectedModel, modelSelection: selection } : {}),
-        assertCurrent: () => { check(); if (selection) selections.get(selection).assertAliasesCurrent(); } });
+        assertCurrent: () => { check(); if (selection) selections.get(selection).assertAliasesCurrent(); } }, purpose);
       check(); return result;
     });
     this.getConfigProjection = getConfigProjection || (() => ({ revision: 0, config: this.getConfig() }));
@@ -171,6 +174,9 @@ class ShoggothMemoryService {
     if (this.blockedProfiles.has(id)) fail("RECALL_POLICY_UNAVAILABLE", "此助理的撤回记录不可验证，记忆仍保留但暂不可读取");
     const authority = this.sourceAuthority.getStore();
     if (authority?.profileId === id && authority.stamp !== this.sourceAuthorityStamp(id)) fail("MEMORY_SOURCE_REVOKED", "整理期间原始会话或撤回策略已经变化");
+  }
+  prewarmVolumeIdentity() {
+    return this.initialization?.resolveVolumeIdentity.prewarm?.(this.paths.stateDir);
   }
   async open(profileIds = []) {
     if (this.remoteEmbeddingResources.closed) this.remoteEmbeddingResources = this.createRemoteProviderResources();
@@ -199,6 +205,18 @@ class ShoggothMemoryService {
       const unblocked = profileIds.filter(id => !this.blockedProfiles.has(id));
       await mapTwo(unblocked, id => this.withAsyncMemoryReadView(id, undefined, () => this.recallPolicy.assertReady(id)));
       this.maintenance.open();
+      // Existing installations can have unchanged keyword-only rows. Do not
+      // start a new remote provider or open a disabled profile for recovery.
+      const enabled = new Set(this.profiles().filter(profile => profile.enabled !== false).map(profile => profile.id));
+      for (const id of unblocked) {
+        if (!enabled.has(id) || !fs.existsSync(path.join(this.paths.agentsDir, id, "memory-core.sqlite"))) continue;
+        try {
+          const host = this.host(id);
+          if (host.searchIndex.hasMissingVectors() && host.searchIndex.resolveSettings().resolved?.provider === "shoggoth-e5") {
+            this.scheduleIndexWarm(id);
+          }
+        } catch { this.logger.warn?.("memory: index warmup deferred until configuration is available"); }
+      }
     } catch (error) { this.opened = false; throw error; }
   }
   ensureProfile(profileId) {
@@ -207,6 +225,7 @@ class ShoggothMemoryService {
     return this.store.withAsyncReadView(profileId, signal, view => view.getRevisions().revision);
   }
   async close() {
+    await this.insights?.close();
     for (const timer of this.indexWarmTimers.values()) clearTimeout(timer);
     this.indexWarmTimers.clear();
     const sharingClosing = this.sharing.close();
@@ -265,7 +284,7 @@ class ShoggothMemoryService {
     this.recallSignals.discardProfile(profileId);
     this.ownMemory.stopProfile(profileId);
     await this.sharing.reconcileConfig();
-    await Promise.allSettled([this.jobs.get(profileId), this.indexWarmFlights.get(profileId),
+    await Promise.allSettled([this.jobs.get(profileId), this.indexWarmFlights.get(profileId), this.insights?.stopProfile(profileId),
       this.store.stopScans(profileId),
       this.activeMemory.stopProfile(profileId),
       ...[...this.maintenance.pending].filter(([key]) => key === `dream:${profileId}` || key.startsWith(`flush:${profileId}:`)).map(([, task]) => task),
@@ -347,6 +366,21 @@ class ShoggothMemoryService {
       allow: result => this.allowResult(profileId, result, this.searchScope.getStore()),
       withCandidateReadView: read => this.withMemoryReadView(profileId, read),
       withAsyncCandidateReadView: (signal, read) => this.withAsyncMemoryReadView(profileId, signal, read), logger: this.logger });
+    host.searchIndex.originalDay = hit => {
+      const workspace = this.searchScope.getStore()?.workspace;
+      const items = this.activeFileEntries(profileId, hit.path)
+        .filter(item => item.startLine <= hit.endLine && item.endLine >= hit.startLine);
+      if (items.length !== 1) return null;
+      const [item] = items;
+      if (item.sourceRefs.some(ref => ref.startsWith("user-edit:"))) return null;
+      try {
+        const evidence = this.provenance?.explain({ profileId, id: item.id, viewer: "agent", workspace })?.evidence;
+        if (!evidence?.sessionId || !evidence.eventId) return null;
+        const event = this.transcriptStore.getEvent(profileId, evidence.sessionId, evidence.eventId);
+        if (!event || isBorrowedMemoryDerived(event) || !this.recallPolicy.isMemorySourceEventVisible(profileId, event)) return null;
+        return this.sessionCapture.day(profileId, event.occurredAt).day;
+      } catch { return null; }
+    };
     this.hosts.set(profileId, host);
     return host;
   }
@@ -629,7 +663,19 @@ class ShoggothMemoryService {
     return view ? view.listActiveFile(relative)
       : this.store.listActiveFile(profileId, relative);
   }
+  memoryOptions(profileId) {
+    const cfg = this.getConfig();
+    return { ...cfg.memory, ...cfg.agents?.entries?.[profileId]?.memory };
+  }
+  recallPlan(profileId, query, at) {
+    const options = this.memoryOptions(profileId);
+    const related = options.relations !== false && wantsRelations(query);
+    if (options.temporal === false || !timeSignal.test(query)) return { related };
+    const day = this.sessionCapture.day(profileId, at ?? this.now()).day;
+    return { related, calendar: calendarQuery(query, day) };
+  }
   searchMemory(input, onDeliveredOwnResults) {
+    if (!input.recallPlan && input.query) input = { ...input, recallPlan: this.recallPlan(input.profileId, input.query, input.run?.createdAt) };
     const deadlineAt = performance.now() + 30_000;
     return this.sharing.withRequest(input, async scoped => {
       // Searches never count recalls themselves. The completed user turn
@@ -682,8 +728,9 @@ class ShoggothMemoryService {
     let results, identities;
     try {
       ({ results, identities } = await this.searchScope.run(input, () => host.searchIndex.search(input.query, {
-        maxResults: input.maxResults ?? input.limit, minScore: input.minScore, sources: input.sources, lexicalOnly: input.lexicalOnly === true,
+        maxResults: input.maxResults ?? input.limit, minScore: input.minScore, sources: input.sources, lexicalOnly: input.lexicalOnly === true, recallPlan: input.recallPlan,
         activeProjectKeys: workspaceMemoryRefs(input.workspace, "project"), signal: input.signal, captureIdentities: true,
+        triggerRead: input.triggerRead,
         record: input.record !== false && !this.sharing.borrowedRefsForRun(input.run?.id).length })));
     } catch (error) {
       input.signal?.throwIfAborted();
@@ -727,7 +774,7 @@ class ShoggothMemoryService {
         onSourceIdentities(proofs);
       }
       return { items, results, revision, truncated: false,
-        semantic: { status: host.searchIndex.embeddingFailure ? "fallback" : "ready", modelId: host.searchIndex.model } };
+        semantic: host.searchIndex.semanticStatus() };
     };
     return this.withAsyncMemoryReadView(input.profileId, signal, publish);
   }
@@ -1098,6 +1145,8 @@ class ShoggothMemoryService {
     catch { /* An optional Dreaming signal cannot block a verified read. */ }
   }
   async finishActiveMemoryRun(run, status = run?.status) {
+    try { this.insights?.completed(run, status); } catch { this.logger.warn?.("memory: insight queue unavailable"); }
+    this.insights?.delivered.delete(run.id);
     // The commit must see the run's borrowing before the broker forgets it.
     // A failed commit only loses that turn's signals and never blocks cleanup.
     const commit = this.recallSignals.commit(run, status).catch(() => { this.logger.warn?.("memory: recall signal commit failed"); });
@@ -1124,13 +1173,19 @@ class ShoggothMemoryService {
       signal?.throwIfAborted();
       await host.pruneUnavailableLibraryCandidates();
       const cfg = this.config(profileId), config = core.resolveMemoryDeepDreamingConfig({ cfg, pluginConfig: core.resolveMemoryDreamingPluginConfig(cfg) });
+      let completionError;
       const result = await core.runShortTermDreamingPromotion({ trigger: "heartbeat", agentId: profileId, workspaceDir: host.workspaceDir,
         cfg, config, logger: this.logger, subagent: this.complete ? { complete: request => host.runWithDreamingCompletionSourceEvidence(request, async () => {
           signal?.throwIfAborted(); host.rememberPromotionSources(request.message); host.assertFileSources();
-          const result = await this.complete({ profileId, prompt: `${request.extraSystemPrompt || ""}\n\n${request.message}`,
-            model: request.model, timeoutMs: request.timeoutMs, signal,
-            assertCurrent: () => { signal.throwIfAborted(); host.assertFileSources(); } });
-          signal?.throwIfAborted(); host.assertFileSources(); return result;
+          try {
+            const result = await this.complete({ profileId, prompt: `${request.extraSystemPrompt || ""}\n\n${request.message}`,
+              model: request.model, timeoutMs: request.timeoutMs, signal,
+              assertCurrent: () => { signal.throwIfAborted(); host.assertFileSources(); } }, "memory_dreaming");
+            signal.throwIfAborted(); host.assertFileSources(); return result;
+          } catch (error) {
+            completionError ??= diagnosticCode(error);
+            throw error;
+          }
         }) } : undefined });
       signal?.throwIfAborted(); host.assertFileSources();
       // Proof belongs to the exact output of one phase, never every file
@@ -1148,6 +1203,9 @@ class ShoggothMemoryService {
           // it does not undo a successful owner-only native sweep.
           this.logger.warn?.(`shoggoth-memory: shared report proof withheld [code=${error.code},phase=${proof.phase}]`);
         }
+      }
+      if (result?.outcome?.degraded && !result.outcome.failed && completionError) {
+        return { ...result, outcome: { ...result.outcome, errorCode: completionError } };
       }
       return result;
     }, beforeWrite));
