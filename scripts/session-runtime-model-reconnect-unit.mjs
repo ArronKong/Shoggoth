@@ -265,5 +265,91 @@ assert.equal(appliedAfterModel, true);
 assert.equal((await mixed).model, true);
 assert.equal((await mixed).thinking, true);
 assert.equal(view.pendingThinking, undefined);
+
+// The first send after a handoff advances the session revision, even when
+// the model shown by the picker doesn't change.
+const pickNext = () => view.select(newModel.id, newModel.bindingId, null, { modelProviderRef: newModel.modelProviderRef });
+const conflict = () => Object.assign(new Error("session changed"), { status: 409, code: "CHAT_SESSION_REVISION_CONFLICT" });
+const atRevision = revision => ({ ...catalog, selection: { ...currentSelection, revision } });
+await settle(() => { void view.refresh(); });
+await settle(() => requests.at(-1).resolve(atRevision(20)));
+clock += 31_000;
+await settle(() => { void view.refreshIfStale(); });
+const refreshing = requests.at(-1), beforeRefreshPick = writes.length;
+await settle(() => { selected = pickNext(); });
+assert.equal(refreshing.args[3].aborted, false, "a pick joins the menu refresh");
+assert.equal(writes.length, beforeRefreshPick);
+await settle(() => refreshing.resolve(atRevision(21)));
+assert.equal(writes.at(-1).args[3].revision, 21);
+const afterEnter = view.getPendingWrite();
+await settle(() => writes.at(-1).reject(conflict()));
+assert.equal(view.pendingModel, newModel);
+const beforeRecoveryRead = requests.length;
+await settle(() => requests.at(-1).resolve(atRevision(22)));
+assert.equal(writes.length, beforeRefreshPick + 2);
+assert.equal(writes.at(-1).args[3].revision, 22);
+assert.equal(writes.at(-1).args[3].modelProviderRef, newModel.modelProviderRef);
+await settle(() => writes.at(-1).resolve({ ...savedSelection, revision: 23 }));
+assert.equal(await selected, true);
+assert.equal((await afterEnter).selection.bindingId, newModel.bindingId);
+assert.equal(requests.length, beforeRecoveryRead, "successful recovery needs one read");
+assert.ok(!errors.includes("session changed"));
+
+// A cached row after a failed refresh is still actionable, but only after a successful read.
+await settle(() => { void view.refresh(); });
+await settle(() => requests.at(-1).reject(new Error("offline")));
+const readsAfterError = requests.length;
+await settle(() => { selected = pickNext(); });
+assert.equal(requests.length, readsAfterError + 1);
+await settle(() => requests.at(-1).resolve(atRevision(24)));
+assert.equal(writes.at(-1).args[3].revision, 24);
+await settle(() => writes.at(-1).reject(conflict()));
+const beforeSuperseding = writes.length;
+await settle(() => { void view.select(currentModel.id, currentModel.bindingId, null); });
+const latestSave = view.getPendingWrite();
+await settle(() => requests.at(-1).resolve(atRevision(25)));
+assert.equal(writes.length, beforeSuperseding + 1);
+assert.equal(writes.at(-1).args[3].bindingId, currentModel.bindingId, "only the last pick retries");
+assert.equal(writes.at(-1).args[3].revision, 25);
+await settle(() => writes.at(-1).resolve(atRevision(26).selection));
+assert.equal((await latestSave).selection.bindingId, currentModel.bindingId);
+assert.ok(!errors.includes("session changed"));
+
+for (const changed of [
+  { selection: { ...currentSelection, revision: 27, modelProviderRef: "changed" } },
+  { selection: { ...currentSelection, revision: 27, candidates: currentSelection.candidates.map(item =>
+    ({ ...item, adjustments: { permissionMode: "full-access" } })) } },
+  { models: [currentModel] },
+  { models: [currentModel, { ...newModel, provider: "replacement" }] },
+  { selection: { ...currentSelection, revision: 27, canSwitch: false } },
+]) {
+  await settle(() => { void view.refresh(); });
+  await settle(() => requests.at(-1).resolve(atRevision(26)));
+  await settle(() => { selected = pickNext(); });
+  const beforeRecheck = writes.length;
+  await settle(() => writes.at(-1).reject(conflict()));
+  await settle(() => requests.at(-1).resolve({ ...atRevision(27), ...changed }));
+  assert.equal(writes.length, beforeRecheck, "never reapply a choice across an incompatible change");
+  assert.equal(await selected, false);
+  assert.equal(errors.at(-1), "session changed");
+}
+await settle(() => { void view.refresh(); });
+await settle(() => requests.at(-1).resolve(atRevision(28)));
+const beforeRepeatedConflict = writes.length;
+await settle(() => { selected = pickNext(); });
+await settle(() => writes.at(-1).reject(conflict()));
+await settle(() => requests.at(-1).resolve(atRevision(29)));
+await settle(() => writes.at(-1).reject(conflict()));
+await settle(() => requests.at(-1).resolve(atRevision(30)));
+assert.equal(await selected, false);
+assert.equal(writes.length, beforeRepeatedConflict + 2, "at most one retry");
+
+await settle(() => { selected = pickNext(); });
+await settle(() => writes.at(-1).reject(conflict()));
+const lateConflict = requests.at(-1), writesBeforeNav = writes.length;
+await update({ session: "unrelated" });
+await settle(() => lateConflict.resolve(atRevision(31)));
+assert.equal(await selected, false);
+assert.equal(writes.length, writesBeforeNav, "navigation invalidates conflict recovery");
 await settle(() => renderer.unmount());
 console.log("PASS runtime model reconnect and selection: immediate choice, ordered model and effort writes, last pick wins, rollback, retry, session isolation and remembered catalogs");

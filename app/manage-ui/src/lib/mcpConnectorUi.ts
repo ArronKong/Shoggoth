@@ -136,7 +136,17 @@ const APPLE_APPROVAL_ACTIONS: Record<string, { resource: "calendar" | "reminders
   apple_reminders_delete: { resource: "reminders", action: "deleteReminder", fallback: "Delete reminder" },
 };
 
+// The Service reserves this prefix in connector-dto and validates the
+// runtime, owner, tool and expiry before the list reaches the renderer.
+export function isDeferredWrite(approval: McpApproval) {
+  return approval.requestId.startsWith("deferred-") && approval.toolName === "Write";
+}
+
 export function mcpApprovalDisplay(approval: McpApproval, translate?: (key: string) => string): { title: string; serverName: string; toolName: string } {
+  if (isDeferredWrite(approval)) {
+    const title = translate?.("mcpConnectors.createFile") ?? "Create a file";
+    return { title, serverName: approval.serverId || "Shoggoth", toolName: title };
+  }
   const action = Object.hasOwn(APPLE_APPROVAL_ACTIONS, approval.toolName) ? APPLE_APPROVAL_ACTIONS[approval.toolName] : undefined;
   if (!action) return { title: approval.toolName, serverName: approval.serverId || "MCP", toolName: approval.toolName };
   const serverName = translate ? translate(`appleDevices.resources.${action.resource}.name`) : action.resource === "calendar" ? "Apple Calendar" : "Apple Reminders";
@@ -224,5 +234,6 @@ export function canResolveMcpApproval(selected: McpApproval, latest: McpApproval
     && latest.expiresAt === selected.expiresAt && latest.backendId === selected.backendId
     && latest.agentId === selected.agentId && latest.sessionId === selected.sessionId
     && latest.toolName === selected.toolName && latest.serverId === selected.serverId
+    && latest.argumentsPreview === selected.argumentsPreview
     && (selected.expiresAt === null || now < selected.expiresAt);
 }

@@ -59,8 +59,12 @@ class FixtureSocket {
     } else if (request.method === "chat.operation.get") payload = { status: "found", stateAuthority: "native-service",
       admissionAccepted: true, run: { id: currentRun.id, status: currentRun.status } };
     else if (request.method === "chat.abort") {
-      aborts++; currentRun.status = "canceled";
-      setTimeout(() => emit(currentRun.key, { state: "aborted" }), 15);
+      if (!request.params.observeOnly) {
+        aborts++; currentRun.status = "canceled";
+        setTimeout(() => emit(currentRun.key, { state: "aborted" }), 15);
+      }
+      if (backend === "shoggoth") payload = { stateAuthority: "native-service", runId: currentRun.id,
+        status: "terminal", runStatus: currentRun.status };
     } else if (["sessions.delete", "sessions.reset", "sessions.patch"].includes(request.method)) {
       throw Error(`Unexpected fixture mutation: ${request.method}`);
     }
@@ -82,7 +86,8 @@ state.fetch = async (input: unknown, init: RequestInit = {}) => {
     id: row.id, connected: true, info: { readyAgentIds: [owl, reader, scheduled] },
   })) };
   else if (url.pathname === "/__api/group-chats") payload = { groups: [], enabled: false, internalSessions: [] };
-  else if (url.pathname === "/__api/connectors/mcp/requests") payload = { items: [] };
+  else if (["/__api/connectors/mcp/requests", "/__api/connectors/mcp/watch-connect"].includes(url.pathname)) payload = { items: [] };
+  else if (url.pathname === "/__api/dashboard/live") payload = { generatedAt: Date.now(), running: [], approvals: [] };
   else if (url.pathname === "/__api/models") payload = { models: [], catalogRevision: "a".repeat(64) };
   else if (url.pathname === "/__api/chat/capabilities") payload = { attachments: {}, steer: true, slash: false };
   else if (url.pathname === "/__api/chat/cache-scope") payload = { backendId: backend, cacheScope: "agent-typing-fixture" };
@@ -120,7 +125,9 @@ const typing = (agent = owl) => rowFor(agent)?.querySelector(".chat-agent__subte
 const stop = () => document.querySelector<HTMLButtonElement>(".chat-stop");
 const select = async (key: string) => {
   window.dispatchEvent(new CustomEvent("openclaw:open-chat-session", { detail: key }));
-  await pause(150);
+  await wait(() => localStorage.getItem("shoggoth.chat.lastActive.v1") === key
+    && rowFor(key.split(":")[1])?.classList.contains("is-active")
+    && !!stop() === (currentRun.key === key && currentRun.status === "running"), "selected chat ready " + key);
 };
 const ask = async (text: string, method = "chat.send") => {
   const previous = requests.filter(request => request.method === method).length;

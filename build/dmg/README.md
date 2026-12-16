@@ -1,32 +1,51 @@
-# DMG artwork
+# macOS installer
 
-Approved Shoggoth installer artwork.
+Open the DMG and double-click the Shoggoth icon. Finder displays a one-line
+hint below the wordmark and the installer name below the icon. The primary
+macOS language selects Simplified or Traditional Chinese, with English for
+other languages even when Chinese is a secondary preference.
 
-- `background.png` measures 640 × 400 pixels.
-- `background@2x.png` measures 1280 × 800 pixels.
+The hint is the localized name of a `.localized` folder with a transparent
+custom icon. Preserve its Finder attributes and resource fork when packaging.
+Opening that folder reveals a relative shortcut to the same signed
+`Install Shoggoth.app`. The installer is the only executable at the volume
+root. There is no direct shortcut to the embedded desktop app.
 
-These background-only frames are production artwork. The App, Applications
-folder and their labels remain real Finder items, not pixels in the background.
-The 1× and 2× exports are preserved as supplied, including their typography.
+The installer icon is centered at (320, 264) in a 640 × 400 point content area.
+`InstallerBackground.swift` draws only the gradient and Shoggoth wordmark at
+1× and 2×. The pinned dmgbuild tool combines them into a TIFF. The volume
+name includes the version and architecture so Finder can distinguish the
+backgrounds of concurrently mounted versions. The window height includes
+31 points for the Finder title bar.
 
-`scripts/macos-dmg-layout.cjs` sets the 640 × 400 point content area, 128 point
-icons, 13 point labels, and icon centers at `(160, 238)` and `(480, 238)`. The saved
-window is 640 × 431 points, including a 31 point title-bar allowance verified in
-macOS 26 Finder. The native folder icon, alias badge, labels and hidden-file
-display follow the user's Finder version and preferences.
-The checksum-pinned dmgbuild tool combines the PNGs into a TIFF with
-72/144 dpi representations and writes the Finder metadata without UI automation.
+`scripts/create-macos-dmg.mjs` verifies the prebuilt app and release marker.
+`scripts/macos-dmg-installer.cjs` compiles the matching native installer with
+Xcode, places the signed app at `Contents/Helpers/Shoggoth.app` and signs
+the wrapper separately. This keeps the payload inside the bundle if macOS
+translocates the installer. The official pipeline still validates the app's
+stapled ticket, notarizes and staples the DMG, and checks both apps on each
+native architecture. ZIP-based in-app updates are independent.
 
-`scripts/create-macos-dmg.mjs` accepts only the existing verified App inputs.
-It builds the image from an isolated clone and explicit dmgbuild settings;
-App hooks, re-signing, update metadata and publishing are not run by this step.
-Missing or incorrectly sized artwork, a failed builder/signature/image check,
-or a destination that exists at startup stops the build. A retry starts with a
-fresh staging directory and requires the existing destination to be resolved.
-The existing official App ticket validation and subsequent DMG notarization
-remain in the release pipeline. No running App or Service restart is required.
+The installer only targets `/Applications/Shoggoth.app`. Before staging a new
+copy it checks free space on the destination volume against the uncompressed
+file sizes plus a 64 MiB reserve. If space is short it reports the deficit
+and leaves any running copy untouched. The installer stages and verifies
+the incoming version before closing an older copy. The desktop
+receives a normal quit request. The installer disables and unloads the
+matching per-user LaunchAgent without checking active tasks. Running tasks
+can be interrupted. After confirming shutdown it exchanges the two bundles
+on the same volume and opens the installed app. A failed launch triggers
+rollback when the previous bundle can be restored safely. A first install
+uses an exclusive rename. An equal version opens the installed app and a
+newer installed version blocks a downgrade.
 
-Validation: `node --test scripts/macos-dmg-layout-unit.cjs`, plus a small signed
-fixture through the production DMG command, read-only mounting, payload signature
-verification, and an actual Finder visual check. This verifies the installer
-layout, not a full Shoggoth App release or installation.
+Run `node --test scripts/macos-dmg-layout-unit.cjs scripts/macos-dmg-installer-unit.cjs`
+on macOS. The transaction tests use signed temporary apps and a simulated
+LaunchAgent. They never launch a shipped installer or modify /Applications.
+
+## Previous drag-and-drop layout
+
+The original Figma exports are retained for reference.
+
+- `background.png`: node `466:320`, 640 × 400 pixels.
+- `background@2x.png`: node `466:363`, 1280 × 800 pixels.

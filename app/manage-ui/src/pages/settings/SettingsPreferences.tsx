@@ -4,7 +4,6 @@ import { Field, Option, Select, Switch } from "../../components/Field";
 import ThemePicker from "./ThemePicker";
 import AppIconPicker from "./AppIconPicker";
 import SettingsDesktopPrinter from "./SettingsDesktopPrinter";
-import SettingsAppUpdate from "./SettingsAppUpdate";
 import { SettingsIcon } from "./SettingsIcons";
 
 // Keep the theme preference and picker implementation available for a later
@@ -23,8 +22,7 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
     <div className="settings-preferences">
       <section className="settings-section settings-preferences-main" id="settings-general" aria-labelledby="settings-general-title">
         <header className="settings-section-head">
-          <h3 className="settings-h" id="settings-general-title">{t("settings.category.general")}</h3>
-          <p className="settings-sech">{t("settings.generalDesc")}</p>
+          <h3 className="settings-h" id="settings-general-title">{t("settings.workspace.personalization")}</h3>
         </header>
         <div className="settings-card settings-list-card">
           <div className="settings-list-row settings-list-row--icon" id="settings-appearance">
@@ -38,7 +36,7 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
                 />
               )}
               <Field label={t("settings.langLabel")} hint={t("settings.langHint")}>
-                <Select disabled={disabled} value={cfg.locale} onChange={(v) => onChange({ locale: v })}>
+                <Select popupClassName="ui-floating-surface" disabled={disabled} value={cfg.locale} onChange={(v) => onChange({ locale: v })}>
                   <Option value="">{t("settings.langAuto")}</Option>
                   <Option value="zh-CN">简体中文</Option>
                   <Option value="en">{t("settings.copy.languageEnglish")}</Option>
@@ -48,7 +46,6 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
           </div>
           <AppIconPicker value={cfg.appIcon} disabled={disabled} onChange={(appIcon) => onChange({ appIcon })} />
           <SettingsDesktopPrinter disabled={disabled} />
-          <SettingsAppUpdate />
         </div>
       </section>
 
@@ -56,7 +53,6 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
       <section className="settings-section" id="settings-notif">
         <header className="settings-section-head">
           <h3 className="settings-h">{t("settings.notifSection")}</h3>
-          <p className="settings-sech">{t("settings.notifSectionDesc")}</p>
         </header>
         <div className="settings-card">
           <div className="settings-switch-list">
@@ -82,9 +78,6 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
                 </span>}
               />
             </div>
-          </div>
-          <div className="settings-notification-footer">
-            <p className="ui-hint">{t("settings.notifHint")}</p>
           </div>
         </div>
       </section>
