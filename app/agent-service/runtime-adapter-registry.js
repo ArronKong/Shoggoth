@@ -152,12 +152,17 @@ class RuntimeAdapterRegistry {
     return !!entry && (entry.pending > 1 || [...entry.requests].some(scope => scope !== current));
   }
 
+  canSendScreenImage(runtime) {
+    return isRuntimeAvailable(runtime) && this.#adapters.get(runtime)?.chatInlineImages === true;
+  }
+
   canGenerateModelOnly(runtime, { purpose = null, binding = null } = {}) {
     const adapter = this.#adapters.get(runtime);
     // A purpose-specific proof must not silently enable other model-only
     // consumers, such as conversation compaction or memory extraction.
     // With a Binding, the adapter may also rule out the CLI it actually runs.
     return isRuntimeAvailable(runtime) && adapter?.modelOnly === true
+      && purpose !== "screen_companion"
       && (!adapter.modelOnlyPurposes || adapter.modelOnlyPurposes.includes(purpose))
       && (!binding || typeof adapter.canGenerateModelOnlyFor !== "function"
         || adapter.canGenerateModelOnlyFor(binding, purpose) !== false);

@@ -26,7 +26,7 @@ const env={HOME:home,CODEX_HOME:home,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:path.jo
 const version=spawnSync(binary,['--version'],{cwd,env,encoding:'utf8',timeout:10000});
 try{
  if(version.status!==0)throw Error('version failed: '+version.stderr);
- assert.equal(version.stdout.trim(),'codex-cli 0.170.0','This audit is pinned to 0.170.0');
+ assert.equal(version.stdout.trim(),'codex-cli 0.177.4','This audit is pinned to 0.177.4');
 }catch(error){fs.rmSync(root,{recursive:true,force:true});throw error}
 const child=spawn(binary,['app-server','--stdio'],{cwd,env,stdio:['pipe','pipe','pipe']});
 const pending=new Map();let next=1,stderr='',timer;
@@ -53,13 +53,18 @@ function request(method,params){const id=next++;return new Promise((resolve,reje
  assert.equal(thread.activePermissionProfile?.id,'audit_read_only');
  assert.equal(m?.threadId,thread.thread.id,'Native host must inject its real thread ID');
  assert.equal(m?.auditClientMarker,'local-only');
- assert.equal(Object.hasOwn(m,'codex/sandbox-state-meta'),false,'Pinned direct API does not inject sandbox metadata');
+ const sandbox=m['codex/sandbox-state-meta'];
+ assert.deepEqual(sandbox,m['codex/sandbox-state']);
+ assert.equal(sandbox.sandboxCwd,require('node:url').pathToFileURL(cwd).href);
+ assert.deepEqual(sandbox.permissionProfile,{type:'managed',network:'restricted',
+  file_system:{type:'restricted',entries:[{path:{type:'special',value:{kind:'root'}},access:'read'}]}});
+ assert.equal(m['codex/sandbox-launcher'].codexExecutable,fs.realpathSync(binary));
  assert.equal(Object.hasOwn(m,'x-codex-turn-metadata'),false);
  let unavailableServerRejected=false;
  try{await request('mcpServer/tool/call',{threadId:thread.thread.id,server:'absent_audit_server',tool:'inspect_request_context',arguments:{}})}catch(e){assert.ok(Number.isInteger(e.rpcCode));unavailableServerRejected=true}
  assert.equal(unavailableServerRejected,true,'An unavailable MCP must fail closed');
  assert.equal(fs.existsSync(path.join(home,'auth.json')),false);
- const output={schemaVersion:1,codexSourceCommit:'758ef40f50c1a458425c7cfbf1eb12cbc07af0b0',binaryPath:binary,binarySha256:crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex'),version:version.stdout.trim(),isolatedHome:home,noCredentialsSupplied:true,noModelTurnStarted:true,noScanStarted:true,scannerLoaded:false,authenticatedAccount:false,inheritedEnvironmentKeys:[],originalTimeoutsAccepted:{startupSeconds:resolvedMcp.startup_timeout_sec,toolSeconds:resolvedMcp.tool_timeout_sec},unavailableServerRejected,permissionProfile:thread.activePermissionProfile||null,permissionCatalog:permissions,threadId:thread.thread.id,threadEphemeral:thread.thread.ephemeral,statuses,call};
+ const output={schemaVersion:1,codexSourceCommit:'50c90d2e9294930c2a5ee77eb106498f1e2a096e',binaryPath:binary,binarySha256:crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex'),version:version.stdout.trim(),isolatedHome:home,noCredentialsSupplied:true,noModelTurnStarted:true,noScanStarted:true,scannerLoaded:false,authenticatedAccount:false,inheritedEnvironmentKeys:[],originalTimeoutsAccepted:{startupSeconds:resolvedMcp.startup_timeout_sec,toolSeconds:resolvedMcp.tool_timeout_sec},unavailableServerRejected,permissionProfile:thread.activePermissionProfile||null,permissionCatalog:permissions,threadId:thread.thread.id,threadEphemeral:thread.thread.ephemeral,statuses,call};
  if(outputPath)fs.writeFileSync(outputPath,JSON.stringify(output,null,2)+'\n');
  console.log(JSON.stringify({outcome:'PASS',version:output.version,binarySha256:output.binarySha256,threadEphemeral:output.threadEphemeral,permissionProfile:output.permissionProfile,metadataKeys:m?Object.keys(m):[],threadIdMatches:m?.threadId===thread.thread.id,sandboxMetadata:m?.['codex/sandbox-state-meta']||null,noModelTurnStarted:true,noScanStarted:true,originalTimeoutsAccepted:true,unavailableServerRejected,scanAcceptance:false,resultPath:outputPath||null}));
  }catch(e){console.error(JSON.stringify({error:e.message,rpcCode:e.rpcCode,stderr}));process.exitCode=1}finally{child.stdin.end();lines.close();for(const p of pending.values())clearTimeout(p.timer);const killer=setTimeout(()=>child.kill('SIGTERM'),3000);child.once('close',()=>{clearTimeout(killer);fs.rmSync(root,{recursive:true,force:true})});}}

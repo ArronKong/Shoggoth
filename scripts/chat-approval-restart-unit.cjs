@@ -27,7 +27,7 @@ async function history(f, sessionKey, limit = 100) {
 }
 
 test("restarting while awaiting approval keeps the interruption notice without approval history", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { permissionMode: "request-approval" });
   const idea = await f.start(await f.create());
   const run = await f.running(idea);
   const approval = f.host.approve(run);
@@ -52,7 +52,7 @@ test("restarting while awaiting approval keeps the interruption notice without a
 });
 
 test("an answered approval and its decision stay hidden after a restart and across history pages", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { permissionMode: "request-approval" });
   const idea = await f.start(await f.create());
   const run = await f.running(idea);
   const approval = f.host.approve(run);
@@ -107,7 +107,7 @@ test("large approval details stay in the transcript without entering chat histor
 });
 
 test("hiding approval history preserves the live request and the normal response path", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { permissionMode: "request-approval" });
   const idea = await f.start(await f.create());
   const run = await f.running(idea);
   const approval = f.host.approve(run);
