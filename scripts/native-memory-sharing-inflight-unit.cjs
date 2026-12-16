@@ -144,7 +144,11 @@ test("model-only handoff cannot send a summary after the retained foreign proof 
       });
       return facade;
     };
-    await assert.rejects(f.switch(old.sessionKey, "pi"), { code: "CHECKPOINT_STALE" });
+    // The dispatcher retains the checkpoint code. The handoff API exposes
+    // its public compaction equivalent at the session boundary.
+    await assert.rejects(f.switch(old.sessionKey, "pi"), { code: "PRODUCT_COMPACTION_SOURCE_STALE" });
+    assert.ok(f.service.workDispatcher.listRuns({ source: "compaction", sourceId: old.sessionKey })
+      .some(summary => summary.errorCode === "CHECKPOINT_STALE"));
     assert.equal(guards, 1);
     assert.equal(sent, 0);
     assert.equal(synchronous, 0);

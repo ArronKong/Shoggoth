@@ -7,9 +7,6 @@
 // candidate's coverage; retrieval, filtering and ranking stay upstream.
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
-const { Converter } = require("opencc-js");
-const toSimplified = Converter({ from: "t", to: "cn" });
-const toTraditional = ["t", "tw", "hk"].map(to => Converter({ from: "cn", to }));
 const MAX_QUERY_CHARS = 4096, MAX_TERMS = 8;
 // Function words, pronouns, interrogatives and recall phrasing carry no
 // content of their own; matching them would rank chatter above facts.
@@ -19,13 +16,45 @@ const STOP = new Set(`我 你 您 他 她 它 我们 你们 他们 她们 咱们
   告诉 说 说过 讲 提 提过 聊 聊过 讨论 讨论过 记得 还记得 知道 是否 一直 关于 对于 还是 但是 然后 所以 因为 如果`.split(/\s+/u).filter(Boolean));
 
 const hasCjk = text => typeof text === "string" && CJK.test(text);
-const foldChinese = text => toSimplified(text.normalize("NFKC")).toLowerCase();
+
+// Building the OpenCC dictionaries is expensive. Scoring and trigger matching
+// need only the simplified form, while term expansion also needs regional forms.
+let toSimplified, toTraditional;
+function foldChinese(text) {
+  const normalized = text.normalize("NFKC");
+  if (!hasCjk(normalized)) return normalized.toLowerCase();
+  toSimplified ||= require("opencc-js").Converter({ from: "t", to: "cn" });
+  return toSimplified(normalized).toLowerCase();
+}
+
+function traditionalForms() {
+  // opencc-js 1.4.2 shares the same normalization and first conversion
+  // dictionaries across all three variants. Only TW/HK segment before
+  // conversion; their regional rules must keep those phrase boundaries.
+  const { ConverterFactory, Locale, Trie } = require("opencc-js");
+  const { s2t, s2tw, s2hk } = Locale.configs;
+  const normalize = ConverterFactory(...s2t.normalizationChain);
+  const traditional = ConverterFactory(...s2t.conversionChain);
+  const phrases = new Trie();
+  phrases.loadDictGroup(s2tw.segmentation);
+  const regional = [s2tw, s2hk].map(config => ConverterFactory(...config.conversionChain.slice(1)));
+  return text => {
+    const normalized = normalize(text);
+    const tokens = phrases.segment(normalized).map(traditional);
+    return [traditional(normalized), ...regional.map(convert => tokens.map(convert).join(""))];
+  };
+}
 
 // Retrieval expands only the bounded query, never the stored source. Original
 // snippets, line ranges and source fingerprints remain authoritative.
 function cjkQueryVariants(term) {
   const simplified = foldChinese(term);
-  return [...new Set([term, simplified, ...toTraditional.map(convert => convert(simplified))])];
+  const variants = new Set([term, simplified]);
+  if (hasCjk(simplified)) {
+    toTraditional ||= traditionalForms();
+    for (const variant of toTraditional(simplified)) variants.add(variant);
+  }
+  return [...variants];
 }
 
 let segmenter = null;

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "text-kit",
+  "name": "Text Kit",
+  "version": "1.0.1",
+  "description": "统计文本的字符数、汉字数与行数，或整理多余的空白。 / Count characters, Han characters and lines, or tidy whitespace.",
+  "tools": [
+    {
+      "name": "count_text",
+      "description": "统计字符、汉字和行数 / Count characters, Han characters and lines",
+      "view": {
+        "title": "字数统计 / Text statistics",
+        "action": "开始统计 / Count text",
+        "inputLabel": "输入文本 / Input text",
+        "sample": "春眠不觉晓，\n处处闻啼鸟。"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text"],
+        "properties": {
+          "text": { "type": "string", "description": "要统计的文本 / Text to count" }
+        }
+      },
+      "source": "module.exports = ({ text }) => ({\n  characters: [...text].length,\n  han: (text.match(/\\p{Script=Han}/gu) || []).length,\n  lines: text ? text.split(/\\r\\n?|\\n/).length : 0\n});"
+    },
+    {
+      "name": "tidy_text",
+      "description": "删去行尾空白，合并连续空行 / Trim trailing spaces and collapse blank lines",
+      "view": {
+        "title": "整理空白 / Whitespace cleanup",
+        "action": "整理文本 / Tidy text",
+        "inputLabel": "输入文本 / Input text",
+        "sample": "第一行文字  \n\n\n第二行文字  "
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text"],
+        "properties": {
+          "text": { "type": "string", "description": "要整理的文本 / Text to tidy" }
+        }
+      },
+      "source": "module.exports = ({ text }) => text.replace(/\\r\\n?/g, '\\n')\n  .replace(/[ \\t]+$/gm, '')\n  .replace(/\\n{3,}/g, '\\n\\n')\n  .replace(/^\\n+|\\n+$/g, '');"
+    }
+  ]
+}
