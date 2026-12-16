@@ -37,6 +37,10 @@ class McpExternalToolService {
     const valid = MCP_NAMES.has(params.name) ? validateMcpProductToolArguments(params.name,params.arguments)
       : SHARED_SKILL_NAMES.has(params.name) && validSkillArgs(params.name,params.arguments);
     if (!valid && params.name !== "mcp_server_call") fail("MCP_EXTERNAL_REQUEST_INVALID");
+    // The shared MCP schema includes the native namespace. Reject it before
+    // creating a federated run, presenting approvals or looking up a receipt.
+    if (valid && ["mcp_server_call", "mcp_server_tools"].includes(params.name)
+      && params.arguments.serverId.startsWith("ext.")) fail("MCP_CONNECTOR_ACCESS_DENIED");
     this.assertSecretSafe(JSON.stringify(params.arguments));
     if (!valid) {
       const { problems } = explainMcpProductToolArguments(params.name, params.arguments);
@@ -55,7 +59,7 @@ class McpExternalToolService {
       if(this.closedRuns.size>=4096||this.runs.size>=512)fail("MCP_EXTERNAL_CAPACITY");
       const run={id:runKey,profileId:permissionProfile.id,source:"chat",sourceId:`external-${hash([identity.backendId,identity.sessionId]).slice(0,32)}`,workspace:null,status:"running",startedAt:this.now()};
       entry={run,subjectProfileId,identity:{...identity},controller:new AbortController(),createdAt:this.now(),skills:this.getNativeSkillStore()?.listGlobalEnabled()||[]};this.runs.set(runKey,entry);
-      try { this.connector.captureRun({...run,profileId:subjectProfileId}); this.hookService?.freezeRun(run,permissionProfile); }
+      try { this.connector.captureRun({...run,profileId:subjectProfileId}, { external: true }); this.hookService?.freezeRun(run,permissionProfile); }
       catch(error){entry.controller.abort();this.connector.releaseRun(runKey);this.runs.delete(runKey);this.closedRuns.add(runKey);throw error;}
     }
     const currentEntry=entry;

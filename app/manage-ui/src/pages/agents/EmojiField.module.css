@@ -10,7 +10,7 @@
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-compact);
   background: var(--ui-surface-1);
-  box-shadow: 0 16px 32px -12px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.6));
+  box-shadow: var(--ui-floating-surface-shadow);
   animation: emojiPopoverIn var(--ui-motion-popover) cubic-bezier(0.22, 1, 0.36, 1);
 }
 

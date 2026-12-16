@@ -115,6 +115,97 @@ for (const runtime of ["codex", "pi", "deepseek-harness"]) test(`${runtime}: str
   } finally { await f.close(); }
 });
 
+test("a same-runtime pick during native session creation waits for the next turn", async () => {
+  const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model", "next-model"] } });
+  try {
+    const session = f.createSession();
+    const read = () => f.service.chatSessionStore.getSession(session.sessionKey);
+    await setCatalogCapabilities(f, "codex", () => highCapable);
+    const host = f.transport.hosts.get("codex");
+    const start = host.threadStart.bind(host);
+    const gate = Promise.withResolvers();
+    host.threadStart = async input => { await gate.promise; return start(input); };
+    const sending = f.send(session.sessionKey, "binding-first");
+    let first;
+    try {
+      await waitUntil(() => read().status === "binding", 5000, "native binding");
+      await select(f, session, "codex", "next-model");
+      assert.equal(read().status, "binding");
+      assert.equal(read().nextRuntimeSelection.model, "next-model");
+    } finally {
+      gate.resolve();
+      first = await sending;
+    }
+    assert.equal(first.status, "running", first.errorCode);
+    assert.equal(f.service.workRunCoordinator.runExecutionContracts.get(first.id).defaultModel, "fixture-model");
+    assert.equal(read().nextRuntimeSelection.model, "next-model");
+    await f.complete(first);
+    const second = await f.send(session.sessionKey, "binding-second");
+    assert.equal(second.status, "running", second.errorCode);
+    assert.equal(f.service.workRunCoordinator.runExecutionContracts.get(second.id).defaultModel, "next-model");
+    assert.equal(read().nextRuntimeSelection, undefined);
+    await f.complete(second);
+  } finally { await f.close(); }
+});
+
+test("returning to the active model during a turn keeps its thread and the latest permission choice", async () => {
+  const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model"], pi: ["pi-next"] } });
+  try {
+    const session = f.createSession();
+    const read = () => f.service.chatSessionStore.getSession(session.sessionKey);
+    const first = await f.send(session.sessionKey, "return-first");
+    const frozen = structuredClone(f.service.workRunCoordinator.runExecutionContracts.get(first.id));
+    const thread = read().runtimeSessionId;
+    await select(f, session, "pi", "pi-next");
+    const staged = read();
+    await select(f, session, "pi", "pi-next");
+    assert.deepEqual(read(), staged, "the same next-turn pick does not invalidate an in-flight revision");
+    f.service.productStore.putModelProvider({ id: "fixture-api", kind: "custom-responses", name: "Fixture",
+      baseUrl: "https://fixture.example.invalid/v1", model: "fixture-model", models: ["fixture-model"],
+      credentialRef: null, headers: null, awsRegion: null, awsProfile: null, validationStatus: "protocol_valid" });
+    await f.controller.handle("chat.session.runtime.model.set", { profileId: session.profileId, sessionKey: session.sessionKey,
+      bindingId: f.binding("codex").id, model: "fixture-model", modelProviderRef: "fixture-api",
+      revision: read().revision, acceptAdjustments: true });
+    assert.equal(read().nextRuntimeSelection.modelProviderRef, "fixture-api", "a different source still requires handoff");
+    await rpc(f, "chat.session.permission.set", { sessionKey: session.sessionKey, mode: "full" });
+    await select(f, session, "codex", "fixture-model");
+    assert.equal(read().nextRuntimeSelection, undefined);
+    assert.deepEqual(f.service.workRunCoordinator.runExecutionContracts.get(first.id), frozen);
+    await f.complete(first);
+    const second = await f.send(session.sessionKey, "return-second");
+    assert.equal(second.status, "running", second.errorCode);
+    assert.equal(f.service.workRunCoordinator.runExecutionContracts.get(second.id).permissionMode, "full");
+    assert.equal(read().runtimeSessionId, thread);
+    assert.equal(read().retiredRuntimeSessions.length, 0);
+    assert.equal(read().nextRuntimeSelection, undefined);
+    await f.complete(second);
+  } finally { await f.close(); }
+});
+
+test("a draft with only switch receipts needs no model handoff, but detached history does", async () => {
+  const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model"], pi: ["pi-next"] } });
+  try {
+    const session = f.createSession();
+    const { chatSessionStore, transcriptStore } = f.service;
+    const read = () => chatSessionStore.getSession(session.sessionKey);
+    const transfers = () => transcriptStore.eventsView(session.profileId, session.id)
+      .filter(event => event.content.transcriptType === "context.transfer").length;
+    await f.switch(session.sessionKey, "pi");
+    const previous = transfers();
+    assert.ok(previous > 0);
+    await select(f, session, "codex", "fixture-model");
+    assert.equal(read().runtimeBindingId, f.binding("codex").id);
+    assert.equal(read().nextRuntimeSelection, undefined);
+    assert.equal(transfers(), previous);
+    transcriptStore.appendEvent({ profileId: session.profileId, sessionId: session.id,
+      id: "existing-message", kind: "user", content: { text: "Preserve this history" } });
+    await select(f, session, "pi", "pi-next");
+    assert.equal(read().runtimeBindingId, f.binding("codex").id);
+    assert.equal(read().nextRuntimeSelection.model, "pi-next");
+    assert.equal(transfers(), previous);
+  } finally { await f.close(); }
+});
+
 test("an idle model change uses the closest lower effort and inherits when no compatible level exists", async () => {
   const f = await openHandoffFixture({ catalogs: { codex: ["fixture-model", "next-model", "no-effort", "higher-only"] } });
   try {
@@ -163,8 +254,19 @@ test("cross-Runtime model choice and later permission settings survive restart, 
     await rpc(f, "chat.session.permission.set", { sessionKey: session.sessionKey, mode: "full" });
     saved = f.service.chatSessionStore.getSession(session.sessionKey);
     assert.equal(saved.nextRuntimeSelection.permissionMode, "full");
+    const menu = await rpc(f, "chat.session.runtime.state", { profileId: session.profileId, sessionKey: session.sessionKey });
+    assert.equal(menu.candidates.find(candidate => candidate.bindingId === f.binding("pi").id).adjustments.permissionMode, "full",
+      "the menu must report the permission that would actually be used for a subsequent pick");
+    await rpc(f, "chat.session.settings.set", { sessionKey: session.sessionKey, patch: { fastMode: true } });
+    saved = f.service.chatSessionStore.getSession(session.sessionKey);
+    assert.equal(saved.nextRuntimeSelection.modelSettings.serviceTier, "priority");
+    await select(f, session, "pi", "pi-next");
+    assert.deepEqual(f.service.chatSessionStore.getSession(session.sessionKey), saved,
+      "selecting the queued model again keeps its explicit speed and revision");
     await rpc(f, "chat.session.runtime.model.set", { profileId: f.profile.id, sessionKey: session.sessionKey,
       bindingId: f.binding("pi").id, model: "pi-later", revision: saved.revision, acceptAdjustments: false });
+    assert.equal(f.service.chatSessionStore.getSession(session.sessionKey).nextRuntimeSelection.modelSettings.serviceTier, null,
+      "a different model must not inherit an opt-in speed tier");
     assert.equal(f.service.chatSessionStore.getSession(session.sessionKey).nextRuntimeSelection.permissionMode, "full",
       "a later model choice keeps the permission already selected for the next turn");
     assert.deepEqual(f.service.workRunCoordinator.runExecutionContracts.get(first.id), frozen);
