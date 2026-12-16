@@ -113,6 +113,7 @@ export interface ChatHistoryControllerDeps<TMessage> {
   /** Release a prepared reader candidate even when ownership/send fences discard it. */
   releaseCanonical?(raw: unknown[]): void;
   isInFlight(key: string): boolean;
+  observeLiveHistory?(key: string, messages: TMessage[], raw: unknown[]): void;
   commitOpen(key: string, messages: TMessage[], cacheVisible: boolean): void;
   commitCanonical(key: string, messages: TMessage[], raw: unknown[]): void;
   commitFailure(key: string, error: unknown, cacheVisible: boolean): void;
@@ -332,10 +333,12 @@ export function createChatHistoryController<TMessage>(
       // 还不够：窗口重开后会恢复后台 Run，却没有本进程的 optimistic 快照；此时权威
       // 历史必须立即提交，否则用户 prompt 会一直缺席到 final 触发下一次刷新。
       if (!ticketCurrent(ticket)) return;
-      if (
-        (sendEpochs.get(key) ?? 0) !== ticket.sendEpoch
-        || (deps.isInFlight(key) && liveSnapshots.has(key))
-      ) return;
+      if ((sendEpochs.get(key) ?? 0) !== ticket.sendEpoch) return;
+      if (deps.isInFlight(key) && liveSnapshots.has(key)) {
+        // Publications can arrive during input without replacing the live turn.
+        deps.observeLiveHistory?.(key, prepared, raw);
+        return;
+      }
 
       if (memorySnapshot) rememberMemoryHistory(key, memorySnapshot.scope, memorySnapshot.messages);
       cacheVisible.delete(key);

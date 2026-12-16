@@ -34,9 +34,11 @@ function loadTs(relative, customRequire = uiRequire, globals = {}) {
 }
 
 function makeT(locale = "en") {
-  const dict = loadTs(`i18n/locales/${locale}.ts`, (name) =>
-    name === "../productToolLabels" ? loadTs("i18n/productToolLabels.ts") : uiRequire(name),
-  ).default;
+  const dict = loadTs(`i18n/locales/${locale}.ts`, (name) => {
+    if (name === "../productToolLabels") return loadTs("i18n/productToolLabels.ts");
+    if (name === "../gatewayErrors.en") return loadTs("i18n/gatewayErrors.en.ts");
+    return uiRequire(name);
+  }).default;
   return (key) => key.split(".").reduce((acc, part) => acc?.[part], dict) ?? key;
 }
 

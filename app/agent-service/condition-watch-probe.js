@@ -8,7 +8,9 @@ const { requestPublic } = require("./web-service");
 const { digest, fail, literalText, scalar, validText, watchUrl } = require("./condition-watch-protocol");
 const { eventEvidence } = require("./condition-watch-event-evidence");
 
+const { evaluateMissing } = require("./tracking-execution");
 const { selectOffer, money } = require("./condition-watch-offer");
+const { evaluatePriceHistory } = require("./condition-watch-offer-history");
 
 const MAX_BYTES = 1024 * 1024;
 const MAX_ENTRIES = 1000;
@@ -150,12 +152,34 @@ async function readDirectory(source, options) {
     const entry = await fs.lstat(target, { bigint: true });
     if (!root.isDirectory() || !entry.isDirectory()
       || expected && (!sameIdentity(root, expected.workspace) || !sameIdentity(entry, expected.directory))) fail("WATCH_SOURCE_DENIED");
-    return { workspace: identity(root), directory: identity(entry), modifiedAt: String(entry.mtimeNs) };
+    return { workspace: identity(root), directory: identity(entry), modifiedAt: [entry.mtimeNs, entry.ctimeNs, entry.birthtimeNs].join("/") };
   };
   const before = await check();
   const handle = await fs.open(target, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   try {
     if (!sameIdentity(await handle.stat({ bigint: true }), before.directory)) fail("WATCH_SOURCE_DENIED");
+    if (options.expectedName) {
+      signal.throwIfAborted();
+      // Exact lookup respects the volume's Unicode normalization and case
+      // rules. A symlink, folder or denied lookup is never proof of absence.
+      let present = false, fileStamp = null, modifiedAt = null;
+      try {
+        const file = await fs.lstat(path.join(target, options.expectedName), { bigint: true });
+        if (!file.isFile() || file.nlink !== 1n) fail("WATCH_SOURCE_DENIED");
+        if (options.dueAt != null) {
+          fileStamp = digest([file.dev, file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].map(String));
+          modifiedAt = Number(file.mtimeMs);
+        }
+        present = true;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      const after = await check();
+      if (digest(before) !== digest(after)) fail("WATCH_SOURCE_UNAVAILABLE");
+      return { present, startedAt: options.now, directoryStamp: digest(before),
+        ...(options.dueAt != null && { dueAt: options.dueAt, fileStamp, modifiedAt }),
+        binding: { workspace: before.workspace, directory: before.directory } };
+    }
     const dir = await fs.opendir(target, { bufferSize: 32 });
     const value = [];
     let count = 0;
@@ -234,6 +258,7 @@ async function readLog(source, contains, options) {
     if (source.kind === "heartbeat_file") {
       const after = await inspect();
       if (!sameIdentity(after.root, binding.workspace) || !sameIdentity(after.parent, binding.parent) || !sameLog(after.entry, file)) fail("WATCH_SOURCE_DENIED");
+      if (after.entry.mtimeNs !== entry.mtimeNs || after.entry.ctimeNs !== entry.ctimeNs) fail("WATCH_SOURCE_UNAVAILABLE");
       return { binding, value: Number(entry.mtimeNs / 1_000_000n) };
     }
     const size = Number(entry.size);
@@ -265,11 +290,25 @@ function retryTime(header, now) {
   return Number.isSafeInteger(until) && until > now && until < 8.64e15 ? until : null;
 }
 
-async function probe(definition, { signal, now, request = requestPublic, workspace, protectedRoots = [],
-  managedWorkspaceRoot, binding = null, validator = null, logCursor = null, forceFresh = false, preview = false, beforeRequest }) {
+async function probe(definition, { signal, now, clock, request = requestPublic, workspace, protectedRoots = [],
+  managedWorkspaceRoot, binding = null, validator = null, logCursor = null, forceFresh = false, preview = false, beforeRequest, dailyDueAt }) {
   const { source } = definition;
   signal.throwIfAborted();
-  if (source.kind === "directory") return readDirectory(source, { workspace, protectedRoots, managedWorkspaceRoot, expected: binding, signal });
+  if (source.kind === "github_activity") {
+    const { readActivity, activityUrl } = require("./tracking-github-activity");
+    if (!preview && (!binding?.repoId || binding.url !== activityUrl(source))) fail("WATCH_SOURCE_DENIED");
+    const activity = await readActivity(definition, { signal, now, clock, request, beforeRequest, expectedRepoId: binding?.repoId });
+    return { activity, binding: { url: activityUrl(source), repoId: activity.repoId } };
+  }
+  if (definition.predicate.op === "missing_daily") {
+    const { initialDailyFile, dailyFileName } = require("./tracking-daily-file");
+    const dueAt = preview ? initialDailyFile(definition, now).dueAt : dailyDueAt;
+    if (!Number.isSafeInteger(dueAt) || !preview && !binding) fail("WATCH_EVIDENCE_INCOMPLETE");
+    return readDirectory(source, { workspace, protectedRoots, managedWorkspaceRoot, expected: binding, signal,
+      expectedName: dailyFileName(definition.predicate, dueAt), now, dueAt });
+  }
+  if (source.kind === "directory") return readDirectory(source, { workspace, protectedRoots, managedWorkspaceRoot, expected: binding, signal,
+    expectedName: definition.predicate.op === "missing_at" ? definition.predicate.value : null, now });
   if (["log_file", "heartbeat_file"].includes(source.kind)) return readLog(source, definition.predicate.contains,
     { workspace, protectedRoots, managedWorkspaceRoot, expected: binding, cursor: preview ? null : logCursor, signal });
   const original = watchUrl(binding?.url ?? source.url);
@@ -281,7 +320,7 @@ async function probe(definition, { signal, now, request = requestPublic, workspa
   const headers = { Accept: source.kind === "feed" ? "application/rss+xml, application/atom+xml, application/xml, text/xml"
     : source.kind === "public_json" ? "application/json" : "text/html" };
   if (source.kind === "product_offer") headers.Accept = "application/ld+json, application/json, text/html";
-  if (forceFresh) headers["Cache-Control"] = "no-cache";
+  if (forceFresh || source.compareHistory) headers["Cache-Control"] = "no-cache";
   if (validator?.etag) headers["If-None-Match"] = validator.etag;
   else if (validator?.lastModified) headers["If-Modified-Since"] = validator.lastModified;
   const response = await request(original.href, {
@@ -294,6 +333,9 @@ async function probe(definition, { signal, now, request = requestPublic, workspa
     },
   });
   signal.throwIfAborted();
+  // HTTP Date is stamped after the request starts. Check price validity
+  // against receipt time so a response crossing a second isn't future-dated.
+  const receivedAt = source.compareHistory && clock ? clock() : now;
   const url = watchUrl(response.url);
   if (url.origin !== original.origin || !preview && url.href !== original.href) fail("WATCH_SOURCE_DENIED");
   if (response.status === 429) {
@@ -324,19 +366,23 @@ async function probe(definition, { signal, now, request = requestPublic, workspa
         try { roots.push(JSON.parse(tag.textContent)); } catch { /* Other widgets need not declare valid product data. */ }
       }
     } else fail("WATCH_SOURCE_INVALID");
-    product = selectOffer(roots, source, definition.predicate, url.href, now);
+    product = selectOffer(roots, source, definition.predicate, url.href, receivedAt);
     product.cacheAge = Number(response.headers.age ?? 0);
     const cacheTime = Date.parse(response.headers.date);
     product.freshAt = Number.isFinite(cacheTime) ? cacheTime : null;
     if (!Number.isFinite(product.cacheAge) || product.cacheAge < 0 || product.cacheAge * 1000 > definition.intervalMs
-      || Number.isFinite(cacheTime) && now - cacheTime > definition.intervalMs) fail("WATCH_OFFER_UNVERIFIED");
+      || source.compareHistory && (!/^0+$/u.test(String(response.headers.age ?? 0))
+        || !Number.isSafeInteger(receivedAt) || receivedAt < now || product.freshAt === null
+        || cacheTime > receivedAt || new Date(cacheTime).toUTCString() !== response.headers.date)
+      || Number.isFinite(cacheTime) && receivedAt - cacheTime > definition.intervalMs) fail("WATCH_OFFER_UNVERIFIED");
   }
   const value = product ? product.value : source.kind === "public_json" ? readJson(text, source)
     : source.kind === "public_html" ? elementText(text, source.elementId) : readFeed(text, url.href, now);
   const cache = {};
   if (validText(response.headers.etag, 128)) cache.etag = response.headers.etag;
   if (validText(response.headers["last-modified"], 128)) cache.lastModified = response.headers["last-modified"];
-  return { value, ...(product && { offer: product.offer, cacheAge: product.cacheAge, freshAt: product.freshAt }), binding: { url: url.href }, validator: Object.keys(cache).length ? cache : null };
+  return { value, ...(product && { offer: product.offer, cacheAge: product.cacheAge, freshAt: product.freshAt }),
+    ...(source.compareHistory && { priceScope: digest(source), preview }), binding: { url: url.href }, validator: Object.keys(cache).length ? cache : null };
 }
 
 function matches(value, { op, value: operand }) {
@@ -353,15 +399,16 @@ function matches(value, { op, value: operand }) {
   }
 }
 
-function evaluateScalar(definition, checkpoint, sample, now) {
+function evaluateScalar(definition, checkpoint, sample, now, verifyPrice) {
   const value = sample.value;
+  if (!scalar(value)) fail("WATCH_SOURCE_INVALID");
   const current = definition.source.requireInStock && sample.offer?.availability !== "in_stock" ? false : matches(value, definition.predicate);
   const prior = checkpoint?.baseline;
   const changed = definition.predicate.op === "changed";
   if (prior && typeof prior.value !== typeof value) fail("WATCH_SOURCE_INVALID");
   const next = { baseline: prior ?? { value, matched: current }, observedAt: now, pending: null, validator: sample.validator };
-  if (sample.offer && current && (!prior || !prior.matched) && definition.predicate.op !== "equals"
-    && (value <= money(1, definition.source.currency) || prior?.value > 0 && value < prior.value / 10)) {
+  if (verifyPrice ?? (sample.offer && current && (!prior || !prior.matched) && definition.predicate.op !== "equals"
+    && (value <= money(1, definition.source.currency) || prior?.value > 0 && value < prior.value / 10))) {
     const same = checkpoint?.suspect?.offerKey === digest(sample.offer);
     const suspect = checkpoint?.suspect;
     const refreshed = sample.cacheAge === 0 && (sample.freshAt > (suspect?.freshAt ?? suspect?.observedAt ?? now)
@@ -379,7 +426,9 @@ function evaluateScalar(definition, checkpoint, sample, now) {
     return { checkpoint: next, outcome: prior ? "silent" : "seed", reason: prior ? "unchanged" : "baseline", evidence: null };
   }
   const key = changed ? value : true;
-  const count = checkpoint?.pending?.key === key ? checkpoint.pending.count + 1 : 1;
+  const pending = checkpoint?.pending;
+  const count = pending?.key === key && Number.isInteger(pending.count) && pending.count > 0
+    && pending.count < definition.confirmation ? pending.count + 1 : 1;
   if (count < definition.confirmation) {
     if (!prior) next.baseline = null;
     next.pending = { key, count };
@@ -430,8 +479,16 @@ function evaluateSet(definition, checkpoint, sample, now) {
 }
 
 function evaluate(definition, checkpoint, sample, now) {
+  if (definition.source.kind === "github_activity")
+    return require("./tracking-execution").evaluateActivity(definition, checkpoint, sample, now);
+  if (definition.predicate.op === "missing_at") return evaluateMissing(definition, checkpoint, sample, now);
+  if (definition.predicate.op === "missing_daily")
+    return require("./tracking-daily-file").evaluateDailyFile(definition, checkpoint, sample, now);
+  if (definition.source.kind === "product_offer" && definition.source.compareHistory === true)
+    return evaluatePriceHistory(definition, checkpoint, sample, now, evaluateScalar);
   if (definition.source.kind === "heartbeat_file") {
     if (!Number.isSafeInteger(sample.value) || sample.value < 0 || sample.value > now) fail("WATCH_SOURCE_UNAVAILABLE");
+    if (sample.value < checkpoint?.heartbeatAt || now < checkpoint?.observedAt) fail("WATCH_SOURCE_UNAVAILABLE");
     const previous = checkpoint?.baseline?.value;
     const stale = now - sample.value >= definition.predicate.durationMs;
     const hit = previous === undefined ? stale && definition.notifyIfInitiallyMatched : previous !== stale;
@@ -456,22 +513,38 @@ function evaluate(definition, checkpoint, sample, now) {
 }
 
 function previewSample(definition, sample, now) {
-  const evaluation = evaluate(definition, null, sample, now);
+  if (definition.source.kind === "github_activity") {
+    if (now >= definition.predicate.at || sample.activity?.count !== null) fail("WATCH_CONFLICT");
+    return { observedAt: now, value: sample.binding.url, binding: sample.binding,
+      matches: null, firstOutcome: "silent", reason: "waiting_for_deadline" };
+  }
+  if (["missing_at","missing_daily"].includes(definition.predicate.op)) {
+    if (now >= (definition.predicate.at ?? sample.dueAt)) fail("WATCH_CONFLICT");
+    return { observedAt: now, value: sample.present, binding: sample.binding, directoryStamp: sample.directoryStamp,
+      firstOutcome: "silent", reason: "waiting_for_deadline" };
+  }
+  // Trial samples never seed a comparison or count toward price confirmation.
+  const comparison = definition.source.kind === "product_offer" && definition.source.compareHistory === true;
+  const evaluation = comparison ? evaluateScalar(definition, null, sample, now) : evaluate(definition, null, sample, now);
   if (definition.source.kind === "log_file") return { observedAt: now, value: { count: 0 },
     matches: null, firstOutcome: evaluation.outcome, reason: evaluation.reason, binding: sample.binding,
     logCursor: sample.log.cursor };
   const set = Array.isArray(sample.value);
   return { observedAt: now, value: set ? { count: sample.value.length } : sample.value,
     matches: definition.source.kind === "heartbeat_file" ? evaluation.checkpoint.baseline.value : set ? null : matches(sample.value, definition.predicate) && (!definition.source.requireInStock || sample.offer?.availability === "in_stock"),
-    ...(sample.offer && { offer: sample.offer, initialEvaluation: evaluation }),
+    ...(sample.offer && { offer: sample.offer, ...(!comparison && { initialEvaluation: evaluation }) }),
     firstOutcome: evaluation.outcome, reason: evaluation.reason, binding: sample.binding };
 }
 
 function replayProbe(definition, scenario, now) {
   const finish = (outcome, reason) => ({ simulated: true, scenario, outcome, reason,
-    next: outcome === "hit" ? "agent_review" : outcome === "error" ? "retry" : "wait" });
+    next: outcome === "hit" ? definition.action ?? "agent_review" : outcome === "error" ? "retry" : "wait" });
   if (scenario === "error") return finish("error", "WATCH_SOURCE_UNAVAILABLE");
   const hit = scenario === "hit", { source, predicate } = definition;
+  if (source.kind === "github_activity") return finish(hit ? "hit" : "silent", hit ? "no_activity" : "activity_found");
+  if (["missing_at","missing_daily"].includes(predicate.op)) return finish(hit ? "hit" : "silent", hit ? "file_missing" : "file_present");
+  if (source.kind === "github_pr") return finish(hit ? "hit" : "silent", hit ? "review_ready" : "waiting_for_checks");
+  if (source.kind === "workspace_file") return finish(hit ? "hit" : "silent", hit ? "file_ready" : "waiting_for_stability");
   if (["composio_trigger","connector_event"].includes(source.kind)) {
     if (!hit && !predicate.field) return finish("silent", "no_event");
     const data = hit && predicate.field ? predicate.field.split(".").reduceRight(
@@ -497,11 +570,13 @@ function replayProbe(definition, scenario, now) {
     if (delta !== undefined && !Number.isSafeInteger(value)) return finish("silent","no_representable_match");
     sample = { value, ...(source.kind === "product_offer" && { offer: { availability: "in_stock" }, cacheAge: 0, freshAt: now }) };
     state = { baseline: { value: predicate.op === "changed" && hit ? "previous" : value, matched: !hit },
-      pending: definition.confirmation === 2 ? { key: predicate.op === "changed" ? value : true, count: 1 } : null };
+      pending: definition.confirmation > 1 ? { key: predicate.op === "changed" ? value : true, count: definition.confirmation - 1 } : null };
     if (source.kind === "product_offer") state.suspect = { offerKey: digest(sample.offer), observedAt: now - 1 };
   }
-  const result = evaluate(definition, state, sample, now);
+  const result = source.kind === "product_offer" && source.compareHistory === true
+    ? evaluateScalar(definition, state, sample, now) : evaluate(definition, state, sample, now);
   return finish(result.outcome === "hit" ? "hit" : "silent", result.reason);
 }
 
-module.exports = { replayProbe, probe, evaluate, previewSample, literalText, readFeed, elementText };
+module.exports = { replayProbe, probe, evaluate, previewSample, literalText, readFeed, elementText,
+  localPath, identity, sameIdentity };

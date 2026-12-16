@@ -15,14 +15,12 @@ export default function SettingsProject() {
   const { t } = useTranslation();
   return (
     <section className="settings-section" id="settings-project" aria-labelledby="settings-project-title">
-      <header className="settings-section-head">
-        <h3 className="settings-h" id="settings-project-title">{t("settings.project.title")}</h3>
-      </header>
       <div className="settings-card settings-list-card">
         <div className="settings-list-row settings-list-row--icon settings-project-row">
           <SettingsIcon name="project" />
           <div className="settings-list-copy">
-            <h4>{t("settings.project.repository")}</h4>
+            <h4 id="settings-project-title">{t("settings.project.repository")}</h4>
+            <p>{t("settings.project.star")}</p>
             <p className="settings-project-repository">
               <a href={projectUrl} target="_blank" rel="noopener noreferrer">{projectUrl}<ExternalArrow /></a>
             </p>

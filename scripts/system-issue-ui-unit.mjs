@@ -26,8 +26,11 @@ function fixture(locale = "zh-CN") {
   let now = 100_000, callback, subscriptions = 0, writes = 0, ui;
   const manager = { toasts: [], notices: [], closed: [],
     add(value) { this.notices.push(clone(value)); }, close(id) { this.closed.push(id); } };
-  const dictionary = load(`i18n/locales/${locale}.ts`, name => name === "../productToolLabels"
-    ? load("i18n/productToolLabels.ts") : uiRequire(name)).default;
+  const dictionary = load(`i18n/locales/${locale}.ts`, name => {
+    if (name === "../productToolLabels") return load("i18n/productToolLabels.ts");
+    if (name === "../gatewayErrors.en") return load("i18n/gatewayErrors.en.ts");
+    return uiRequire(name);
+  }).default;
   const t = key => key.split(".").reduce((value, part) => value?.[part], dictionary) ?? key;
   const clock = { now: () => now };
   const issues = load("lib/system-issues.ts", uiRequire, { Date: clock });
@@ -60,7 +63,10 @@ function fixture(locale = "zh-CN") {
     if (name === "../lib/dashboardPromptResponses") return load("lib/dashboardPromptResponses.ts");
     if (name === "./memoryProviderOwnerDto" || name === "../lib/cronVisibility" || name === "../lib/runtimeVisibility") return {};
     return apiRequire(name);
-  }, { fetch: async () => { writes++; return { ok: false, status: 409, text: async () => JSON.stringify(state.response) }; } });
+  }, {
+    Headers,
+    fetch: async () => { writes++; return { ok: false, status: 409, text: async () => JSON.stringify(state.response) }; },
+  });
   state.api = api;
   function Capture() { state.toast = ui.useToast(); return null; }
   state.render = child => React.createElement(ui.UiProvider, null,
