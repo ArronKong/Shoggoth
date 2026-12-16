@@ -1,5 +1,5 @@
 "use strict";
-const { runBoundedModelOnly } = require("./runtime-model-only");
+const { runBoundedModelOnly, modelOnlyOutputError } = require("./runtime-model-only");
 const { serviceError } = require("./security");
 const fail = code => serviceError(code, "受限模型检查未能完成");
 
@@ -23,7 +23,7 @@ async function generateAcpModelOnly(host, input) {
       }
       if (event.type === "text_delta") text += event.delta;
       if (event.type === "text") text = event.text;
-      if (Buffer.byteLength(text) > 32 * 1024) { reject(fail("MODEL_ONLY_OUTPUT_INVALID")); void host.stop().catch(() => {}); }
+      if (Buffer.byteLength(text) > 32 * 1024) { reject(modelOnlyOutputError(text)); void host.stop().catch(() => {}); }
       if (event.type === "usage" && event.usage) {
         if (!usage) usage = { ...event.usage };
         else for (const key of Object.keys(usage)) usage[key] += event.usage[key] || 0;

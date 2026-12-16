@@ -2,7 +2,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const { execFile, execFileSync } = require("node:child_process");
+const execFileAsync = require("node:util").promisify(execFile);
 const { ensureAgentWorkspace } = require("./chat-workspace");
 const { serviceError } = require("./security");
 
@@ -50,32 +51,39 @@ function publish(root, id, name, original) {
   if (!existingCopy(target)) throw unsafe();
 }
 
-function deliverToWorkspace(root, attachment, original) {
-  const name = path.basename(original);
-  const target = inboundTarget(root, attachment.id, name);
-  if (!existingCopy(target)) {
-    try {
-      execFileSync(process.execPath, [__filename, root, attachment.id, name, original], {
-        cwd: root, env: { ELECTRON_RUN_AS_NODE: "1" }, stdio: "pipe", timeout: 30_000,
-      });
-    } catch (error) {
-      if (error.stderr?.toString().trim() === "UNSAFE_PATH") throw unsafe();
-      throw serviceError("CHAT_ATTACHMENT_DELIVERY_FAILED", "附件未能写入 Agent 的 inbound 目录", error);
-    }
-  }
-  return target;
+function deliveryError(error) {
+  if (error.stderr?.toString().trim() === "UNSAFE_PATH") return unsafe();
+  return serviceError("CHAT_ATTACHMENT_DELIVERY_FAILED", "附件未能写入 Agent 的 inbound 目录", error);
 }
 
 // Single-file callers supply Service paths and the owning profile. Batch
 // preparation resolves the same workspace once for all attachments.
+function delivery(workspaceOrPaths, args) {
+  const direct = typeof workspaceOrPaths === "string";
+  const root = direct ? workspaceOrPaths : fs.realpathSync(ensureAgentWorkspace(workspaceOrPaths, args.shift()));
+  const [attachment, original] = args;
+  const name = path.basename(original);
+  const target = inboundTarget(root, attachment.id, name);
+  return { target, args: [__filename, root, attachment.id, name, original],
+    options: { cwd: root, env: { ELECTRON_RUN_AS_NODE: "1" }, timeout: 30_000 } };
+}
+
 function deliverInboundFile(workspaceOrPaths, ...args) {
-  if (typeof workspaceOrPaths === "string") {
-    const [attachment, original] = args;
-    return deliverToWorkspace(workspaceOrPaths, attachment, original);
+  const job = delivery(workspaceOrPaths, args);
+  if (!existingCopy(job.target)) {
+    try { execFileSync(process.execPath, job.args, { ...job.options, stdio: "pipe" }); }
+    catch (error) { throw deliveryError(error); }
   }
-  const [profileId, attachment, original] = args;
-  const root = fs.realpathSync(ensureAgentWorkspace(workspaceOrPaths, profileId));
-  return deliverToWorkspace(root, attachment, original);
+  return job.target;
+}
+
+async function deliverInboundFileAsync(workspaceOrPaths, ...args) {
+  const job = delivery(workspaceOrPaths, args);
+  if (!existingCopy(job.target)) {
+    try { await execFileAsync(process.execPath, job.args, job.options); }
+    catch (error) { throw deliveryError(error); }
+  }
+  return job.target;
 }
 
 if (require.main === module) {
@@ -83,4 +91,4 @@ if (require.main === module) {
   catch (error) { process.stderr.write(error.code || "CHAT_ATTACHMENT_DELIVERY_FAILED"); process.exitCode = 1; }
 }
 
-module.exports = { deliverInboundFile };
+module.exports = { deliverInboundFile, deliverInboundFileAsync };

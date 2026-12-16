@@ -48,6 +48,8 @@ const original = JSON.stringify(snapshot);
 assert.deepEqual(Array.from(snapshot.filter(isVisibleSession)), snapshot.filter((_, index) => ![0, 1, 9, 19].includes(index)),
   "Desktop and child session projections are hidden; ordinary chats and cron remain visible");
 assert.equal(isVisibleSession({ key: `agent:native:${uuid}`, kind: "subagent" }), false);
+assert.equal(isVisibleSession({ key: `agent:native:${uuid}`, source: "companion", title: "Design review" }), false);
+assert.equal(isVisibleSession({ key: `agent:native:${uuid}`, kind: "direct", title: "陪伴" }), true);
 assert.equal(isVisibleSession({ key: "agent:main:subagent:new-unlisted" }), false, "cold child links cannot create a visible placeholder");
 assert.equal(JSON.stringify(snapshot), original, "hiding a projection preserves the session records");
 assert.equal(isVisibleSession(), true, "unknown deep links are not classified by their opaque keys");

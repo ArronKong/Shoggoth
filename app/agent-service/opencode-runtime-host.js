@@ -285,6 +285,7 @@ const MODEL_CONNECTION_KEYS = Object.freeze(["provider", "model", "small_model",
 const PROVIDER_DISCOVERY_TIMEOUT_MS = 3_000;
 const PROVIDER_DISCOVERY_MAX_BYTES = 4 * 1024 * 1024;
 const PROVIDER_DISCOVERY_MAX_PROVIDERS = 16;
+const PUBLIC_MODEL_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function parseOpenCodeConfig(content) {
@@ -347,6 +348,18 @@ function readSafeOwnedFile(fileSystem, original, maxBytes = 1024 * 1024) {
     }
     return fileSystem.readFileSync(file);
   } finally { fileSystem.closeSync(file); }
+}
+
+function seedPublicModelCache(fileSystem, fromConfig, toConfig, trustedRoot) {
+  const cacheRelativePath = path.join("cache", "opencode", "models.json");
+  let catalog;
+  try {
+    catalog = readSafeOwnedFile(fileSystem, path.join(fromConfig, cacheRelativePath), PUBLIC_MODEL_CACHE_MAX_BYTES);
+  } catch { return; }
+  if (!catalog?.length) return;
+  const destination = path.join(toConfig, cacheRelativePath);
+  ensurePrivateDirectoryTree(path.dirname(destination), trustedRoot);
+  fileSystem.writeFileSync(destination, catalog, { flag: "wx", mode: 0o600 });
 }
 
 function readNativeAuthApiKey(fileSystem, dataHome, providerId) {
@@ -579,6 +592,8 @@ class OpenCodeRuntimeHost {
     this.workspaceExecutionVersion = options.workspaceExecutionVersion === 1 ? 1 : null;
     this.controlInstance = options.controlInstance === true;
     this.modelOnlyInstance = options.modelOnlyInstance === true;
+    this.modelCatalogFromConfig = options.modelCatalogFromConfig;
+    this.storageOptimization = options.storageOptimization;
     this.modelInstructions = options.modelInstructions ?? "";
     if (!safe(this.modelInstructions, 1024 * 1024, true)) {
       throw error("OPENCODE_HOST_OPTIONS_INVALID", "OpenCode model instructions are invalid");
@@ -829,7 +844,7 @@ class OpenCodeRuntimeHost {
     this.#assertInputPermissionPolicy(input.permissionPolicy);
     this.#cwd(input.cwd);
     const model = modelRef(input.model);
-    await this.#assertModelAvailable(input.model);
+    await this.assertModelAvailable(input.model);
     const existing = this.ledger.snapshot().sessions.find(session => session.source === input.source);
     if (existing) {
       await this.#ensureNativeSession(existing);
@@ -860,10 +875,10 @@ class OpenCodeRuntimeHost {
     return nativePermissionRules(this.permissionPolicy, this.workspaceExecutionVersion);
   }
 
-  async #assertModelAvailable(value) {
+  async assertModelAvailable(value, signal) {
     const reference = modelRef(value);
     if (!reference) return;
-    const provider = await this.readConfiguredProviderCatalog();
+    const provider = await this.readConfiguredProviderCatalog(signal);
     const entry = Array.isArray(provider?.all) ? provider.all.find(item => item?.id === reference.providerID) : null;
     if (!Array.isArray(provider?.connected) || !provider.connected.includes(reference.providerID)
       || !entry || !Object.hasOwn(entry.models || {}, reference.id)) {
@@ -988,7 +1003,7 @@ class OpenCodeRuntimeHost {
     // Resolve the provider and native identity in parallel. No permission
     // update or continuation may start until both read-only probes succeed.
     const preparation = await Promise.allSettled([
-      this.#assertModelAvailable(input.model),
+      this.assertModelAvailable(input.model),
       this.client.request("GET", this.#sessionRoute(session.id)),
     ]);
     this.#assertExecution();
@@ -1138,7 +1153,7 @@ class OpenCodeRuntimeHost {
     }
     const model = input.model ?? this.sessionConfigs.get(session.id)?.model ?? null;
     const variant = input.thinkingLevel;
-    const nativeModel = await this.#assertModelAvailable(model);
+    const nativeModel = await this.assertModelAvailable(model);
     const defaultRow = variant != null && model === null ? (await this.modelsList({ limit: 1 })).data[0] : null;
     const hash = fingerprint({ ...input, model });
     await this.#reconcileSession(session.id);
@@ -1286,6 +1301,7 @@ class OpenCodeRuntimeHost {
       const messages = await this.#messages(active.sessionId, active.messageId);
       this.#projectMessageParts(active, messages);
       await this.#pollInteractions(active);
+      if (active.done) return;
       const statuses = (await this.client.request("GET", "/session/status")).data;
       if (!statuses || typeof statuses !== "object" || Array.isArray(statuses)) {
         throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode session status is invalid");
@@ -1374,6 +1390,121 @@ class OpenCodeRuntimeHost {
     }
   }
 
+  deferredWriteIdentity() {
+    this.#assertExecution();
+    this.assertRuntimeIdentityCurrent();
+    const env = this.runtimeEnvironment;
+    if (this.cliVersion?.join(".") !== "1.19.6" || !this.runtimeIdentity?.digest || this.runtimeIdentity.interpreted
+      || this.modelOnlyInstance || this.workspaceExecutionVersion || !this.mcpExecutionRunId
+      || !this.effectivePermissionsVerified || !this.modelSecretRoute?.ready() || !this.reservationId
+      || this.permissionPolicy.approvalPolicy !== "on-request" || this.permissionPolicy.sandbox !== "danger-full-access") {
+      throw error("MCP_EXTERNAL_APPROVAL_INVALID", "OpenCode 写入授权不可用");
+    }
+    const files = [this.modelProjectionPluginPath, path.join(env.spawnEnv.XDG_DATA_HOME, "opencode", "auth.json")];
+    for (const name of ["opencode.json", "opencode.jsonc"]) {
+      files.push(path.join(env.configSourceHome, "opencode", name), path.join(this.privateConfig, "config", "opencode", name));
+    }
+    const digest = crypto.createHash("sha256").update(JSON.stringify([this.runtimeIdentity.digest, env, this.workspace,
+      this.permissionPolicy, files]));
+    for (const file of files) {
+      const content = readSafeOwnedFile(this.fs, file);
+      digest.update(content === null ? "absent" : crypto.createHash("sha256").update(content).digest("hex"));
+    }
+    return digest.digest("hex");
+  }
+
+  async checkDeferredWriteAccount(model, identity) {
+    const reference = modelRef(model);
+    if (!reference || this.deferredWriteIdentity() !== identity
+      || !await require("./opencode-deferred-write").verifiedBinary(this)) return false;
+    const config = (await this.client.request("GET", "/config")).data;
+    const provider = config?.provider?.[reference.providerID], key = provider?.options?.apiKey;
+    // Only explicit, local static credentials and a declared model. Dynamic
+    // auth plugins, OAuth refresh and the default free catalog give no proof
+    // of the original credential. Never probe by sending another prompt.
+    const declarations = ["opencode.json", "opencode.jsonc"].flatMap(name => {
+      const source = readSafeOwnedFile(this.fs, path.join(this.runtimeEnvironment.configSourceHome, "opencode", name));
+      const entry = source && parseOpenCodeConfig(source).provider?.[reference.providerID];
+      return entry ? [entry] : [];
+    });
+    if (declarations.length !== 1 || /\{(?:env|file):/u.test(JSON.stringify(declarations))
+      || !safe(key, 8192) || !key.trim() || declarations[0].options?.apiKey !== key
+      || declarations[0].options?.baseURL !== provider.options.baseURL
+      || provider.npm !== "@ai-sdk/openai-compatible" || !Object.hasOwn(provider.models || {}, reference.id)
+      || JSON.stringify(config.permission) !== '{"*":"ask"}'
+      || JSON.stringify(config.plugin) !== JSON.stringify([require("node:url").pathToFileURL(this.modelProjectionPluginPath).href])
+      || Object.keys(config.mcp || {}).some(name => name !== "shoggoth")) return false;
+    await this.assertModelAvailable(model);
+    return this.deferredWriteIdentity() === identity;
+  }
+
+  async #deferWrite(active, request) {
+    if (!this.deferredWrite || request.permission !== "edit" || !active.accepted || !active.dispatched
+      || active.done || active.pending.size || active.responded.size || active.managedToolWaitDepth
+      || this.activeTurns.size !== 1 || this.compactions.size || this.modelWorkers.size) return false;
+    const { matchWrite } = require("./opencode-deferred-write");
+    const read = () => this.#messages(active.sessionId, active.messageId);
+    const native = async () => (await this.client.request("GET", this.#sessionRoute(active.sessionId))).data;
+    const permissions = async () => (await this.client.request("GET", "/permission")).data;
+    const current = () => !active.done && !active.interruptRequested && this.state === "ready"
+      && this.activeTurns.get(active.sessionId) === active && this.activeTurns.size === 1;
+    let call;
+    try {
+      const session = await native();
+      if (session?.directory !== this.workspace || session.id !== request.sessionID
+        || JSON.stringify(session.permission) !== JSON.stringify(this.#sessionPermissionRules())) return false;
+      call = matchWrite(request, await read(), active, this.workspace);
+      if (!call || !current()) return false;
+      active.cwd = this.workspace;
+      active.writeCall = call;
+      await this.deferredWrite.prepare(active, call.id, call.args);
+      if (!current() || JSON.stringify(await permissions()) !== JSON.stringify([request])
+        || JSON.stringify(matchWrite(request, await read(), active, this.workspace)) !== JSON.stringify(call)) return false;
+    } catch { return false; } // No decision sent yet. Retain the live prompt.
+    const failed = () => { throw error("OPENCODE_TURN_FAILED", "无法确认 OpenCode 已取消写入"); };
+    if (!current()) failed();
+    // From here on, no fallback to an approval callback or a second reply.
+    const reply = await this.client.request("POST", "/permission/" + request.id + "/reply", { reply: "reject" });
+    if (reply.data !== true || !current()) failed();
+    const stopped = await this.client.request("POST", this.#sessionRoute(active.sessionId, "/abort"), {});
+    if (stopped.data !== true || !await this.#waitIdle(active.sessionId) || (await permissions()).length !== 0) failed();
+    const messages = await read();
+    if (!current() || JSON.stringify(matchWrite(request, messages, active, this.workspace, true)) !== JSON.stringify(call)) failed();
+    this.#projectMessageParts(active, messages);
+    this.mcpGateIssuer.revokeMcpServer({ reservationId: this.reservationId });
+    this.reservationId = null;
+    active.done = true;
+    active.abort.abort();
+    this.activeTurns.delete(active.sessionId);
+    this.#onWriteClose = () => {
+      // Require both a closed child and an empty detached process group.
+      let gone = false;
+      try { process.kill(-this.child.pid, 0); } catch (cause) { gone = cause.code === "ESRCH"; }
+      if (!gone) {
+        this.deferredWrite.poison(error("RUNTIME_STOP_UNCONFIRMED", "无法确认 OpenCode 已停止"));
+        failed();
+      }
+      const message = { id: "deferred-" + active.turnId, text: "新建文件需要你确认。请在工具审批卡片中核对文件路径和内容。" };
+      this.ledger.update(data => {
+        const session = sessionById(data, active.sessionId), turn = turnById(session, active.turnId);
+        if (turn.acceptance !== "accepted" || turn.status !== "inProgress" || turn.messageId !== active.messageId) failed();
+        turn.status = "completed";
+        turn.assistantMessages = [message];
+        turn.updatedAt = Math.max(turn.updatedAt, this.now());
+        session.updatedAt = Math.max(session.updatedAt, turn.updatedAt);
+      });
+      this.deferredWrite.stopped(projectedSession(this.#requireSession(active.sessionId), true));
+      const base = { known: true, method: "opencode/session.message", sessionId: active.sessionId, turnId: active.turnId };
+      this.#publish({ ...base, type: "text", itemId: message.id, text: message.text, phase: "final_answer", delivery: "local" });
+      this.#publish({ ...base, type: "complete", status: "completed" });
+    };
+    try { await this.stop(); }
+    catch (cause) { this.deferredWrite.poison(cause); throw cause; }
+    return true;
+  }
+
+  #onWriteClose;
+
   async #pollInteractions(active) {
     for (const [kind, method] of [["permission", "item/commandExecution/requestApproval"],
       ["question", "mcpServer/elicitation/request"]]) {
@@ -1381,6 +1512,7 @@ class OpenCodeRuntimeHost {
       if (!Array.isArray(result)) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode interaction list is invalid");
       for (const request of result.filter(item => item?.sessionID === this.#nativeSessionId(active.sessionId))) {
         if (!safe(request?.id) || active.pending.has(request.id) || active.responded.has(request.id)) continue;
+        if (this.deferredWrite && kind === "permission" && result.length === 1 && await this.#deferWrite(active, request)) return;
         active.pending.add(request.id);
         void this.#replyInteraction(active, kind, method, request).catch(cause => {
           this.#failActive(active, cause);
@@ -1723,6 +1855,7 @@ class OpenCodeRuntimeHost {
     }
     // A failing turn is already being stopped natively and settles on its own.
     if (active.done) return {};
+    active.interruptRequested = true;
     const response = await this.client.request("POST", this.#sessionRoute(session.id, "/abort"), {});
     if (response.data !== true) throw error("RUNTIME_TURN_CANCEL_UNKNOWN", "OpenCode did not accept interruption");
     if (!await this.#waitIdle(session.id)) throw error("RUNTIME_TURN_CANCEL_UNKNOWN", "OpenCode did not become idle");
@@ -1788,9 +1921,18 @@ class OpenCodeRuntimeHost {
   async #startServer(shard) {
     const privateConfig = this.privateConfig = path.join(this.paths.stateDir, "runtime-integration", "opencode",
       this.runtimeAccountId, this.runtimeProfileId, this.modelOnlyInstance ? `model-only-${crypto.randomUUID()}` : shard);
+    if (this.storageOptimization && !this.modelOnlyInstance) {
+      await this.storageOptimization.useRuntime(privateConfig, this.terminated);
+      if (this.state !== "initializing") throw error("OPENCODE_HOST_STATE_INVALID", "OpenCode initialization canceled");
+    }
     ensurePrivateDirectoryTree(privateConfig, this.paths.trustedRoot);
     for (const name of ["cache", "state"]) {
       ensurePrivateDirectoryTree(path.join(privateConfig, name), this.paths.trustedRoot);
+    }
+    if (this.modelOnlyInstance && this.modelCatalogFromConfig) {
+      // A new worker may briefly use the bundled catalog while the native
+      // refresh is pending. Start with the parent's downloaded public catalog.
+      seedPublicModelCache(this.fs, this.modelCatalogFromConfig, privateConfig, this.paths.trustedRoot);
     }
     const protectedModel = this.secretGateway && (!this.controlInstance || this.modelOnlyInstance);
     const protectionPlugin = protectedModel ? require("node:url").pathToFileURL(this.modelProjectionPluginPath).href : null;
@@ -1864,6 +2006,9 @@ class OpenCodeRuntimeHost {
     child.stderr.on("data", () => {});
     child.once("close", () => {
       this.childClosed = true;
+      try { this.#onWriteClose?.(); }
+      catch { /* No proven terminal. Existing host-loss reconciliation fails closed. */ }
+      this.#onWriteClose = null;
       this.modelSecretRoute?.close(); this.modelSecretScopes.clear();
       this.resolveTerminated();
       if (this.state === "ready") {
