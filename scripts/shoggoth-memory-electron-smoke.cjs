@@ -12,6 +12,7 @@ const note = "Memory core Electron fixture: violet telescope calibration.";
 const userNote = "User memory Electron fixture: prefers concise answers.";
 const prompt = "Memory core isolated chat roundtrip.";
 const memorySettings = process.argv.includes("--memory-settings");
+const insights = process.argv.includes("--insights");
 const memoryStatus = process.argv.includes("--memory-status");
 const legacyMemoryList = process.argv.includes("--legacy-memory-list");
 const legacyExcerpt = "历史会话摘录字节兼容验证。".repeat(300);
@@ -27,8 +28,10 @@ async function parent() {
   const output = path.resolve(option("--output")); fs.mkdirSync(output, { recursive: true });
   // Nine pages also start bounded model/auth metadata reads (up to 20s). Let
   // those existing requests drain; do not force the real Service to exit.
-  const configRoot = memorySettings || memoryStatus ? fs.mkdtempSync("/private/tmp/sg-memory-settings-") : null;
+  const configRoot = memorySettings || memoryStatus || insights ? fs.mkdtempSync("/private/tmp/sg-memory-settings-") : null;
   const configStore = configRoot ? require("../app/core/config-store").createConfigStore(path.join(configRoot, "config.json")) : null;
+  // The fixture verifies an existing installation with a configured Agent.
+  configStore?.write({ locale: "zh-CN", setupCompletedAt: Date.now(), disabledBackends: ["openclaw", "hermes"] });
   if (configStore) configStore.writeNativeMemoryConfig({ expectedRevision: 0, config: {
     memory: { search: { provider: "none" } }, plugins: { entries: { "memory-core": { config: { dreaming: { enabled: false } } } } } } });
   let f;
@@ -64,6 +67,23 @@ async function parent() {
     const history = await f.ipc("chat.history", { sessionKey, cursor: null, limit: 100 });
     assert.match(JSON.stringify(history), /Memory core isolated chat roundtrip/);
     assert.match(JSON.stringify(history), /Alpha/);
+    if (insights) {
+      await f.backend.applyNativeMemoryConfig(configStore.read().nativeMemory);
+      assert.deepEqual(f.service.memoryEngine.insights.options(profile.id), { quick: true, preferences: true, cross: true });
+      await require("./fixtures/memory-insight-preview.cjs").seed(f, profile.id, sessionKey);
+    }
+    // Complete seeding before the status proof is captured. A later import
+    // legitimately invalidates a completed recall's memory revision.
+    if (legacyMemoryList) {
+      // Seed the historical on-disk format that predates the write byte cap.
+      // The normal write API must continue to reject this oversized content.
+      assert.ok(Buffer.byteLength(legacyExcerpt) > 8192);
+      const now = Date.now();
+      await f.service.memoryEngine.store.upsertMany([{ id: "session-excerpt-legacy-ui", profileId: DEFAULT_AGENT_PROFILE_ID,
+        scope: "agent", type: "episodic", content: legacyExcerpt, sourceRefs: ["user-edit:legacy-ui"], confidence: 0.5,
+        sensitivity: "normal", status: "active", validFrom: now, validUntil: null, supersedes: null,
+        createdAt: now, updatedAt: now, memoryPath: `memory/${new Date(now).toISOString().slice(0, 10)}.md` }]);
+    }
     let statusModelCalls = 0, readMemoryStatus;
     if (memoryStatus) {
       const before = configStore.read().nativeMemory;
@@ -104,19 +124,10 @@ async function parent() {
     }
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
     assert.match(JSON.stringify(await f.backend.getHistory(publicSessionKey)), /Memory core isolated chat roundtrip/);
-    if (legacyMemoryList) {
-      // Seed the historical on-disk format that predates the write byte cap.
-      // The normal write API must continue to reject this oversized content.
-      assert.ok(Buffer.byteLength(legacyExcerpt) > 8192);
-      const now = Date.now();
-      await f.service.memoryEngine.store.upsertMany([{ id: "session-excerpt-legacy-ui", profileId: DEFAULT_AGENT_PROFILE_ID,
-        scope: "agent", type: "episodic", content: legacyExcerpt, sourceRefs: ["user-edit:legacy-ui"], confidence: 0.5,
-        sensitivity: "normal", status: "active", validFrom: now, validUntil: null, supersedes: null,
-        createdAt: now, updatedAt: now, memoryPath: `memory/${new Date(now).toISOString().slice(0, 10)}.md` }]);
-    }
     const child = spawn(require("electron"), [__filename, "--renderer", "--url", f.url, "--session", publicSessionKey,
       "--profile", path.join(f.root, "electron"), "--output", output, "--service-node", process.versions.node,
       "--memory-agent", profile.agentId,
+      ...(insights ? ["--insights"] : []),
       ...(legacyMemoryList ? ["--legacy-memory-list", "--legacy-agent", profile.agentId] : []),
       ...(memorySettings ? ["--memory-settings", "--memory-profile", DEFAULT_AGENT_PROFILE_ID] : []),
       ...(memoryStatus ? ["--memory-status"] : [])], { env, stdio: "inherit" });
@@ -132,6 +143,18 @@ async function parent() {
         backgroundRecall: true, modelCalls: statusModelCalls, statusPermissions: true,
         metadataOmitsTrace: true, explicitTrace: true, scratchCleared: true, commandClearsTrace: true,
         liveProvider: false, installedApp: false }, null, 2) + "\n");
+    }
+    if (insights) {
+      if (!memorySettings) {
+        const saved = configStore.read().nativeMemory.config.agents?.entries?.[DEFAULT_AGENT_PROFILE_ID]?.memory;
+        assert.equal(saved?.quickCapture, undefined);
+        assert.equal(saved?.preferences, undefined);
+      }
+      assert.deepEqual(f.service.memoryEngine.insights.options(profile.id), { quick: true, preferences: true, cross: true });
+      await require("./fixtures/memory-insight-preview.cjs").verifyAutoSave(f, profile.id, until);
+      fs.writeFileSync(path.join(output, "preference-service-evidence.json"), JSON.stringify({
+        automatic: true, realIdleMs: 60000, saved: 3, scope: "workspace", modelCalls: 0, sourceWithdrawal: true,
+      }, null, 2) + "\n");
     }
     if (memorySettings) {
       const saved = configStore.read().nativeMemory;
@@ -160,14 +183,23 @@ async function renderer() {
   app.setName("Shoggoth isolated memory verification");
   const deadline = setTimeout(() => { console.error("Memory Electron fixture timed out"); app.exit(1); }, memorySettings || memoryStatus ? 120000 : 70000);
   await app.whenReady();
-  ipcMain.on("openclaw:get-config", event => { event.returnValue = { locale: "zh-CN", effectiveLocale: "zh-CN" }; });
+  ipcMain.on("openclaw:get-config", event => { event.returnValue = { locale: "zh-CN", effectiveLocale: "zh-CN",
+    setupCompleted: memorySettings || memoryStatus || insights }; });
+  ipcMain.handle("shoggoth:telemetry:get-settings", () => ({ enabled: false, detailed: false }));
+  ipcMain.handle("shoggoth:desktop-inspiration:preferences", () => ({ accelerator: "", registered: false }));
+  for (const channel of ["browser:state", "computer:state", "app-update:get-state", "companion:settings"]) {
+    ipcMain.handle("shoggoth:" + channel, () => null);
+  }
   const window = new BrowserWindow({ show: false, width: 1360, height: 980, webPreferences: {
     preload: path.resolve(__dirname, "../app/preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
   } });
   const evaluate = expression => window.webContents.executeJavaScript(expression);
-  const memoryStatusRequests = [];
-  if (memoryStatus) window.webContents.session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
-    if (new URL(details.url).pathname.endsWith("/memory-status")) memoryStatusRequests.push(details.url);
+  const memoryStatusRequests = [], memoryConfigRequests = [], memoryEditorRequests = [];
+  window.webContents.session.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
+    const route = new URL(details.url).pathname;
+    if (route.endsWith("/memory-status")) memoryStatusRequests.push(route);
+    if (/\/agents\/[^/]+\/(?:memories|memory-preferences|memory-candidates)$/u.test(route)) memoryEditorRequests.push(route);
+    if (/^\/__api\/(?:native-memory-(?:sharing-)?config|memory-provider-owners)(?:\/|$)/u.test(route)) memoryConfigRequests.push(route);
     callback({});
   });
   const errors = [];
@@ -175,21 +207,42 @@ async function renderer() {
   window.webContents.on("render-process-gone", (_event, details) => errors.push(JSON.stringify(details)));
   try {
     const routes = { dashboard: "总览", inspirations: "灵感", cron: "定时任务", tasks: "工作板|Kanban", agents: "AI 助理",
-      token: "Token 用量", skills: "技能", plugins: "连接器", settings: "设置" };
+      token: "Token 用量", skills: "技能", connectors: "连接器", settings: "设置" };
     const evidence = [];
     for (const [route, title] of Object.entries(routes)) {
       await window.loadURL(`${option("--url")}#/${route}`);
       if ((memorySettings || memoryStatus) && route === "dashboard") {
-        await until(() => evaluate("!!document.querySelector('[aria-labelledby=setup-title] button')"), "fixture first-run setup");
-        await evaluate("[...document.querySelectorAll('[aria-labelledby=setup-title] button')].find(button => button.textContent.trim() === '进入控制台').click()");
-        await until(() => evaluate("!document.getElementById('setup-title')"), "leave setup through its normal action");
+        assert.equal(await evaluate("(async () => !!(await (await fetch('/__api/config')).json()).config.setupCompletedAt)()"), true);
       }
-      await until(() => evaluate(`!![...document.querySelectorAll('main h1')].find(element => new RegExp(${JSON.stringify(title)}).test(element.textContent)) && !document.querySelector('.page-loading')`), `render ${route}`);
-      evidence.push({ route, heading: await evaluate("[...document.querySelectorAll('main h1')].map(element => element.textContent).join(' / ')"),
-        textLength: await evaluate("document.querySelector('main').innerText.trim().length") });
+      if (route === "settings") {
+        await until(() => evaluate("!!document.querySelector('.settings-workspace #settings-workspace-title')"), "settings dialog");
+        await evaluate("[...document.querySelectorAll('.settings-workspace button')].find(b => /存储与隐私|隐私与存储|隐私设置/.test(b.textContent))?.click()");
+        await until(() => evaluate("document.querySelector('#settings-telemetry')?.checkVisibility()"), "storage and privacy");
+        for (const width of [1360, 720]) {
+          window.setContentSize(width, 980);
+          await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+          await evaluate(`Promise.allSettled(document.getAnimations().filter(a =>
+            Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)).then(() => true)`);
+          assert.equal(await evaluate("!!document.querySelector('#settings-memory, .settings-memory-section')"), false);
+          assert.doesNotMatch(await evaluate("document.querySelector('.settings-workspace').textContent"),
+            /记忆设置|记忆互查|短期提炼|偏好建议|自动保存偏好|记忆辅助模型/u);
+          assert.deepEqual(memoryConfigRequests, [], "hidden settings never request memory policy or accounts");
+          const screenshot = await window.webContents.capturePage();
+          fs.writeFileSync(path.join(output, `storage-privacy-${width}.png`), screenshot.resize({ width }).toPNG());
+        }
+        window.setContentSize(1360, 980);
+        evidence.push({ route, heading: await evaluate("document.querySelector('#settings-workspace-title').innerText"),
+          textLength: await evaluate("document.querySelector('.settings-workspace').innerText.trim().length") });
+      } else {
+        await until(() => evaluate(`!![...document.querySelectorAll('main h1')].find(element => new RegExp(${JSON.stringify(title)}).test(element.textContent)) && !document.querySelector('.page-loading')`), `render ${route}`);
+        evidence.push({ route, heading: await evaluate("[...document.querySelectorAll('main h1')].map(element => element.textContent).join(' / ')"),
+          textLength: await evaluate("document.querySelector('main').innerText.trim().length") });
+      }
     }
+    const preview = require("./fixtures/memory-insight-preview.cjs").preview({ window, evaluate, output, until });
     if (memorySettings) {
-      await evaluate("document.querySelector('#settings-memory').open = true");
+      // Exercise the retained editor in a test-only mount, after checking the actual product above.
+      await preview.settings();
       const maxId = "memory-setting-memory-search-query-maxResults";
       await until(() => evaluate(`!!document.getElementById(${JSON.stringify(maxId)})`), "memory settings config");
       const edit = async (id, value) => evaluate(`(() => {
@@ -223,8 +276,8 @@ async function renderer() {
       const agentMaxId = `memory-setting-agents-entries-${option("--memory-profile")}-memory-search-query-maxResults`;
       await until(() => evaluate(`!!document.getElementById(${JSON.stringify(agentMaxId)})`), "memory Agent scope");
       await edit(agentMaxId, "7"); await save(); await until(saved, "Agent memory override acknowledgement");
-      window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-      window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      // Choosing an option closes its popup. Escape at that point would
+      // dismiss the surrounding Settings dialog instead.
       await until(() => evaluate("document.querySelector('#settings-memory button[title=\"设置范围\"]').getAttribute('aria-expanded') === 'false' && ![...document.querySelectorAll('[role=option]')].some(option => option.checkVisibility())"), "memory scope menu closed");
       assert.equal(await evaluate("!!document.querySelector('[aria-modal=true]')"), false, "memory controls must be accessible without an overlay");
       const fallbackId = "memory-setting-plugins-entries-active-memory-config-modelFallback";
@@ -234,8 +287,6 @@ async function renderer() {
         await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
         await until(() => evaluate(`[...document.querySelectorAll('[role=option]')].some(option => option.textContent.trim() === ${JSON.stringify(label)} && option.checkVisibility())`), `${title} options`);
         await evaluate(`[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(label)} && option.checkVisibility()).click()`);
-        window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
-        window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
         await until(() => evaluate(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-expanded') === 'false'
           && ![...document.querySelectorAll('[role=option]')].some(option => option.checkVisibility())`), `${title} selection and popup exit`);
       };
@@ -315,9 +366,20 @@ async function renderer() {
       fs.writeFileSync(path.join(output, "memory-settings-narrow.png"), (await window.webContents.capturePage()).toPNG());
       window.setContentSize(1360, 980);
     }
+    window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+    await until(() => evaluate("!document.querySelector('.settings-workspace')"), "close settings");
+    if (insights) {
+      await evaluate(`localStorage.setItem('shoggoth.ui.v1', JSON.stringify({version: 1, values: {'agents.tab':'memory'}}))`);
+      await window.loadURL("about:blank");
+    }
     await window.loadURL(`${option("--url")}#/agents`);
     await until(() => evaluate("!!document.querySelector('button[data-agent-id]')"), "Agent card");
     await evaluate("document.querySelector('button[data-agent-id]').click()");
+    if (insights) {
+      await preview.agent();
+      assert.deepEqual(memoryEditorRequests, [], "cached memory tab cannot trigger reads");
+    }
     await until(() => evaluate("[...document.querySelectorAll('[role=tab]')].find(button => /^(设定|Settings|Setup)$/.test(button.textContent.trim()))?.click() || !!document.querySelector('button[title=\"USER.md\"]')"), "settings tab");
     await until(() => evaluate("!!document.querySelector('button[title=\"USER.md\"]')"), "user memory file");
     const files = await evaluate("[...document.querySelector('button[title=\"USER.md\"]').parentElement.querySelectorAll('button')].map(button => button.title)");
@@ -374,8 +436,10 @@ async function renderer() {
     fs.writeFileSync(path.join(output, "electron-evidence.json"), JSON.stringify({ verified: true, electron: process.versions.electron,
       node: process.versions.node, routes: evidence, files, memoryRendered: true,
       canonicalMemoryRead: true, chatHistoryRendered: true,
+      memorySettingsHidden: { unmounted: true, configRequests: 0, narrowLayout: true },
+      ...(insights ? { agentMemoryHidden: { cachedTabFallback: "overview", editorRequests: 0 } } : {}),
       legacyMemoryList: legacyMemoryList ? { verified: true, contentBytes: Buffer.byteLength(legacyExcerpt), truncated: false } : null,
-      memorySettings: memorySettings ? { saved: true, conflictPreserved: true, profileOverride: true, narrowLayout: true,
+      memorySettings: memorySettings ? { isolatedEditor: true, saved: true, paused: true, conflictPreserved: true, profileOverride: true, narrowLayout: true,
         modelAliases: { global: true, agent: true, duplicateRejected: true, clearAndRemove: true },
         diagnosticRetention: { enabledAndDisabled: true, directorySaved: true, narrowLayout: true } } : null,
       memoryStatus: memoryStatus ? { ordinaryUnmounted: true, immersiveUnmounted: true,

@@ -5,6 +5,7 @@ import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import { FALLBACK_BACKEND_DESCRIPTORS } from "../../app/manage-ui/src/lib/backends";
+import { isVisibleRuntime } from "../../app/manage-ui/src/lib/runtimeVisibility";
 import { writeXHighCache } from "../../app/manage-ui/src/lib/thinkingCapability";
 import i18n from "../../app/manage-ui/src/i18n";
 import "../../app/manage-ui/src/styles.css";
@@ -19,15 +20,23 @@ const caps = { attachments: {}, steer, permissions: { scope: "session", apply: "
   { id: "ask", label: "Ask", description: "Ask before commands", risk: "standard" },
   { id: fullAccessMode, label: "Full access", risk: "danger", requiresConfirmation: true },
 ] } };
-const models = ["current-model", "next-model"].map(id => ({ id, name: id, provider: runtime, backendId: backend, bindingId, runtime,
+// An existing chat can have a paused Runtime. Only offer a supported target to continue it.
+const targetRuntime = isVisibleRuntime(runtime) ? runtime : "pi";
+const targetBinding = runtime === targetRuntime ? bindingId : "33333333-3333-4333-8333-333333333333";
+const models = (runtime === targetRuntime ? ["current-model", "next-model"] : ["next-model"]).map(id => ({
+  id, name: id, provider: targetRuntime, backendId: backend, bindingId: targetBinding, runtime: targetRuntime,
   isDefault: id === "current-model", thinkingOptions: ["low", "high"], thinkingDefault: "low", fast: true, reasoning: true }));
 let selection = { sessionKey: key, revision: 1, bindingId, runtime, model: "current-model", canSwitch: true,
-  candidates: [{ bindingId, support: { supported: true }, adjustments: { clearModelOverride: false, permissionMode: "ask" } }], contextUsage: null };
+  candidates: [...new Set([bindingId, targetBinding])].map(bindingId => ({ bindingId, support: { supported: true },
+    adjustments: { clearModelOverride: false, permissionMode: "ask" } })), contextUsage: null };
 const sessions: any[] = [{ key, agentId, backendId: backend, agentName: runtime, model: "current-model", modelProvider: runtime,
   permissionMode: "ask", thinkingLevel: null, fastMode: false, updatedAt: Date.now() }];
 const requests: any[] = [], sockets = new Set<FixtureSocket>();
+let pageFailure: Error | undefined;
+window.addEventListener("error", event => { pageFailure = event.error ?? Error(event.message); });
 let holdThinkingWrite = false;
 let finishThinkingWrite: ((success: boolean) => void) | undefined;
+let modelGate: Promise<void> | undefined;
 const history = [{ role: "user", content: "帮我整理这个项目的进展", timestamp: Date.now()-10000 },
   { role: "assistant", content: "我正在检查当前的项目进展。", timestamp: Date.now()-5000 }];
 localStorage.clear();
@@ -48,7 +57,7 @@ class FixtureSocket {
     if(frame.method === "sessions.list") payload={ sessions, hasMore:false };
     if(frame.method === "agents.list") payload={ agents:[{id:agentId,name:runtime,backendId:backend}] };
     if(frame.method === "models.list") payload={models};
-    if(frame.method === "chat.history") payload={messages:history};
+    if(frame.method === "chat.history") payload={messages:history,hasMore:false,nextCursor:null,sourceId:key};
     if(frame.method === "sessions.patch") {
       const applyPatch = () => {
         Object.assign(sessions[0], frame.params);
@@ -83,16 +92,20 @@ window.fetch=async (input,init) => {
   if(url.pathname===`/__api/agents/${agentId}/models`) payload={models,defaultModel:"current-model"};
   if(url.pathname==="/__api/chat/cache-scope") payload={backendId:backend,cacheScope:`next-turn-${runtime}-${immersive}`};
   if(url.pathname==="/__api/chat/slash") payload={supported:false,commands:[]};
+  if(url.pathname==="/__api/chat/secrets/prepare") payload={text:JSON.parse(String(init?.body)).text,references:[],version:1};
+  if(["/__api/connectors/mcp/requests", "/__api/connectors/mcp/watch-connect"].includes(url.pathname)) payload={items:[]};
   if(url.pathname==="/__api/plugins/selection-readiness") payload={version:1,supported:false};
   if(url.pathname==="/__api/plugins") payload={page:{supported:false,items:[],catalogRevision:"a".repeat(64),nextCursor:null}};
   if(url.pathname.endsWith("/runtime-models")) {
     if(init?.method==="PUT") { const body=JSON.parse(String(init.body));requests.push({method:"model.pick",params:body});
-      selection={...selection,model:body.model,revision:selection.revision+1};sessions[0].model=body.model;payload=selection;
-    } else payload={selection,models,runtimes:[{runtime,bindingId,name:runtime,available:true,capabilities:caps}],capabilities:caps};
+      if (modelGate) await modelGate;
+      selection={...selection,model:body.model,bindingId:body.bindingId,runtime:targetRuntime,revision:selection.revision+1};
+      sessions[0].model=body.model;payload=selection;
+    } else payload={selection,models,runtimes:[{runtime:targetRuntime,bindingId:targetBinding,name:targetRuntime,available:true,capabilities:caps}],capabilities:caps};
   }
   return new Response(JSON.stringify(payload),{headers:{"Content-Type":"application/json"}});
 };
-const wait=async (predicate:()=>unknown,label:string) => { const end=Date.now()+7000;while(!predicate()){if(Date.now()>end)throw Error(`timeout: ${label}`);await new Promise(r=>setTimeout(r,20));} };
+const wait=async (predicate:()=>unknown,label:string) => { const end=Date.now()+7000;while(!predicate()){if(pageFailure)throw Error(pageFailure.stack);if(Date.now()>end)throw Error(`timeout: ${label}`);await new Promise(r=>setTimeout(r,20));} };
 const visible = <T extends HTMLElement>(selector:string) => Array.from(document.querySelectorAll<T>(selector)).find(e=>{
   const rect=e.getBoundingClientRect();if(rect.width<=0||rect.height<=0)return false;
   const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
@@ -105,13 +118,44 @@ const checkComposerLayout=(input:HTMLTextAreaElement)=>{
   controls.forEach((a,index)=>controls.slice(index+1).forEach(b=>check(a.right<=b.left+.5||b.right<=a.left+.5||a.bottom<=b.top+.5||b.bottom<=a.top+.5,"composer controls overlap")));
 };
 const running=async()=>{await wait(()=>visible("textarea") && sockets.size,"composer");await new Promise(r=>setTimeout(r,400));emit({state:"delta",message:{role:"assistant",content:[{type:"text",text:"我正在继续检查，请随时补充方向。"}]}});await wait(()=>visible('button[title="'+i18n.t("chat.stopGenerating")+'"]'),"running stop action");};
-Object.assign(window,{ nextTurnFixture:{runtime,backend,immersive,requests,running}, runNextTurnFixture:async()=>{
+async function changeWhileSending() {
+  const draft = "整理一下本周的项目进展";
+  const input = visible<HTMLTextAreaElement>("textarea")!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, draft);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  const pick = async (id: string) => {
+    const button = visible<HTMLButtonElement>(".chat-pill--model")!;
+    button.click();
+    const option = () => visible<HTMLButtonElement>(`button[title="${id}"]`);
+    await wait(option, "model menu");
+    option()!.click();
+    await wait(() => button.textContent?.includes(id), "selected model");
+  };
+  let release!: () => void;
+  modelGate = new Promise(resolve => { release = resolve; });
+  const start = requests.length;
+  await pick("next-model");
+  await wait(() => requests.slice(start).some(r => r.method === "model.pick"), "model write started");
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  await pick("current-model");
+  modelGate = undefined;
+  release();
+  await wait(() => requests.slice(start).filter(r => r.method === "model.pick").length === 2, "second model write");
+  await wait(() => requests.slice(start).some(r => r.method === "sessions.list"), "list refresh");
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  check(input.value === draft && !requests.some(r => ["chat.send", "chat.steer"].includes(r.method)), "model changed after Enter must keep the draft");
+  check(requests.slice(start).filter(r => r.method === "sessions.list").length === 1, "rapid picks refresh the session list only once");
+  await wait(() => document.querySelector(".chat-toast")?.textContent?.includes(i18n.t("chat.modelChangedNotSent")), "explain why the draft was kept");
+}
+Object.assign(window,{ nextTurnFixture:{runtime,backend,immersive,requests,running,changeWhileSending}, runNextTurnFixture:async()=>{
   await running();
+  if (runtime === "codex") await changeWhileSending();
   const model=visible<HTMLButtonElement>(".chat-pill--model")!,permission=visible<HTMLButtonElement>(".chat-pill--permission")!;
   check(!model.disabled && !permission.disabled,"streaming disables settings");
   if(!immersive) checkComposerLayout(visible<HTMLTextAreaElement>("textarea")!);
   model.click();await wait(()=>visible('button[title="next-model"]'),"model menu");visible<HTMLButtonElement>('button[title="next-model"]')!.click();
-  await wait(()=>requests.some(r=>r.method==="model.pick"||r.method==="sessions.patch"&&r.params.model==="next-model"),"model pick");
+  await wait(()=>sessions[0].model==="next-model","model pick");
   permission.click();await wait(()=>visible(".permission-menu__item"),"permission menu");visible<HTMLButtonElement>(".permission-menu__item")!.click();
   await wait(()=>requests.some(r=>r.method==="sessions.patch"&&r.params.permissionMode==="read-only"),"permission pick");
   const permissionPatches=()=>requests.filter(r=>r.method==="sessions.patch"&&"permissionMode" in r.params);
@@ -205,11 +249,28 @@ Object.assign(window,{ nextTurnFixture:{runtime,backend,immersive,requests,runni
   check(!visible(`[data-send-entry="${immersive?"immersiveButton":"composerButton"}"]`),"send and stop actions must not appear together");
   if(!immersive) checkComposerLayout(input);
   input.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
-  // The Codex composer has switched models, so this message belongs to the next turn.
-  const steerAfterModelChange = steer && runtime !== "codex";
+  // All native sends now pin the selected binding and model. A message for
+  // another model must wait for a new turn, even if the old turn allows steering.
+  const steerAfterModelChange = steer && backend !== "shoggoth";
   if(steerAfterModelChange) await wait(()=>requests.some(r=>r.method==="chat.steer"),"native steering request");
   else { await new Promise(r=>setTimeout(r,100));check(!requests.some(r=>r.method==="chat.send"||r.method==="chat.steer"),"queue interrupts original");
     emit({state:"final",message:{role:"assistant",content:[{type:"text",text:"当前回复已完成。"}]}});await wait(()=>requests.some(r=>r.method==="chat.send"),"queue sends next turn"); }
+  if (backend === "shoggoth") {
+    const sends = requests.filter(r => r.method === "chat.send");
+    const sent = sends[0].params;
+    check(sends.length === 1 && sent.message === "先聚焦聊天功能"
+      && sent.expectedModel?.model === "next-model" && sent.expectedModel.bindingId === targetBinding, "send once on the chosen route");
+    if (steer) {
+      emit({ state: "status", statusKind: "running", runId: sent.idempotencyKey, nativeRunId: "next-run", steer });
+      await wait(() => visible('button[title="' + i18n.t("chat.stopGenerating") + '"]'), "next turn started");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "再看一下排队逻辑");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await wait(() => requests.some(r => r.method === "chat.steer"), "steer the matching native turn");
+      check(requests.filter(r => r.method === "chat.send").length === 1, "guidance must not create a second turn");
+    }
+  }
   check(!requests.some(r=>r.method==="chat.abort"),"guidance stops original run");
   return {runtime,backend,immersive,settingsEnabled:true,settingsSaved:true,permissionSwitchWithoutDialog:true,controlsVisible:true,sendHiddenWhileRunning:true,enterSends:true,behavior:steerAfterModelChange?"native-steering":"next-turn-queue",abort:false};
 }});

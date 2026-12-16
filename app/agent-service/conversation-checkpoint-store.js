@@ -36,7 +36,53 @@ function stable(value) {
     .map(key => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
   return JSON.stringify(value);
 }
-function fail(code = "CHECKPOINT_INVALID") { throw serviceError(code, "会话摘要无效或原文已变化"); }
+const MAX_SUMMARY_BYTES = 16 * 1024;
+const MAX_SUMMARY_RAW_BYTES = 32 * 1024;
+const MAX_SUMMARY_ITEMS_PER_FIELD = 64;
+const MAX_SUMMARY_ITEM_BYTES = 4096;
+const SUMMARY_SECRET_PATTERNS = Object.freeze([
+  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/giu,
+  /\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b/giu,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu,
+  /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu,
+]);
+const SUMMARY_OTP_PATTERN = /\b\d{6}\b.*(?:验证码|verification code|otp)|(?:验证码|verification code|otp).*\b\d{6}\b/iu;
+const SUMMARY_ASSIGNED_SECRET = /(\b(?:token|api[_-]?key|secret|password|authorization)\s*[:=]\s*)([^\r\n]{8,})/giu;
+function fail(code = "CHECKPOINT_INVALID", reason = null) {
+  const error = serviceError(code, reason ? `会话摘要无效或原文已变化: ${reason}` : "会话摘要无效或原文已变化");
+  if (reason) error.validationReason = reason;
+  throw error;
+}
+function truncateUtf8(text, maxBytes) {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  if (maxBytes <= 3) return "";
+  const ellipsis = "…";
+  const target = maxBytes - Buffer.byteLength(ellipsis);
+  let out = "", bytes = 0;
+  for (const ch of text) {
+    const chBytes = Buffer.byteLength(ch);
+    if (bytes + chBytes > target) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out.trimEnd() ? `${out.trimEnd()}${ellipsis}` : ellipsis;
+}
+function scrubSummarySecrets(text) {
+  if (!hasSecret(text)) return text;
+  let scrubbed = text;
+  for (const pattern of SUMMARY_SECRET_PATTERNS) {
+    scrubbed = scrubbed.replace(pattern, "<redacted>");
+  }
+  if (SUMMARY_OTP_PATTERN.test(scrubbed)) {
+    scrubbed = scrubbed.replace(/\b\d{6}\b/gu, "<redacted>");
+  }
+  if (hasSecret(scrubbed)) {
+    scrubbed = scrubbed.replace(SUMMARY_ASSIGNED_SECRET, (full, prefix) =>
+      hasSecret(full) ? `${prefix}<redacted>` : full);
+  }
+  if (hasSecret(scrubbed)) return "<redacted>";
+  return scrubbed;
+}
 // A new memory item reaches a continuing native session through the current
 // memory block, so it does not invalidate earlier context. Only an edit,
 // removal or retirement of an existing item does. Records written before
@@ -51,14 +97,123 @@ function exact(value, fields) {
   return value && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field));
 }
-function validateSummary(value) {
-  if (!exact(value, SUMMARY_FIELDS)) fail();
-  for (const field of SUMMARY_FIELDS) {
-    if (!Array.isArray(value[field]) || value[field].length > 64
-      || value[field].some(text => typeof text !== "string" || !text.trim() || !text.isWellFormed()
-        || text.includes("\0") || Buffer.byteLength(text) > 4096 || hasSecret(text))) fail();
+function truncateAndScrub(text, maxBytes) {
+  let result = truncateUtf8(text, maxBytes);
+  if (!hasSecret(result)) return result;
+  result = scrubSummarySecrets(result);
+  if (Buffer.byteLength(result) <= maxBytes) return result;
+  // Re-scrubbing can add a few bytes if truncation cut through a placeholder
+  // (e.g. "<redac" -> "<redacted>"). Trim slightly shorter and re-scrub.
+  for (const margin of [16, 32, 64]) {
+    if (maxBytes <= margin) break;
+    const shorter = scrubSummarySecrets(truncateUtf8(text, maxBytes - margin));
+    if (Buffer.byteLength(shorter) <= maxBytes && !hasSecret(shorter)) return shorter;
   }
-  if (Buffer.byteLength(stable(value)) > 16 * 1024) fail("CHECKPOINT_SUMMARY_TOO_LARGE");
+  return maxBytes >= Buffer.byteLength("<redacted>") ? "<redacted>" : "";
+}
+function trimSummaryToBudget(summary, maxBytes = MAX_SUMMARY_BYTES) {
+  if (Buffer.byteLength(stable(summary)) <= maxBytes) return summary;
+  // Pass 1: Deterministically shorten verbose entries down to progressively smaller caps.
+  for (const cap of [2048, 1024, 512, 256, 128, 64]) {
+    let changed = false;
+    for (const field of SUMMARY_FIELDS) {
+      summary[field] = summary[field].map(item => {
+        if (Buffer.byteLength(item) <= cap) return item;
+        changed = true;
+        return truncateAndScrub(item, cap);
+      });
+    }
+    if (changed && Buffer.byteLength(stable(summary)) <= maxBytes) return summary;
+  }
+  // Pass 2: If still slightly over budget, drop tail entries from the largest arrays
+  // deterministically (keeping at least 1 entry per non-empty field while possible).
+  while (Buffer.byteLength(stable(summary)) > maxBytes) {
+    let targetField = null, maxLen = 1;
+    for (const field of SUMMARY_FIELDS) {
+      if (summary[field].length > maxLen) {
+        maxLen = summary[field].length;
+        targetField = field;
+      }
+    }
+    if (!targetField) {
+      for (const field of SUMMARY_FIELDS) {
+        if (summary[field].length > 0) {
+          targetField = field;
+          break;
+        }
+      }
+    }
+    if (!targetField) break;
+    summary[targetField].pop();
+  }
+  return summary;
+}
+function normalizeSummary(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || Object.getPrototypeOf(value) !== Object.prototype) {
+    fail("CHECKPOINT_INVALID", "summary must be a plain JSON object");
+  }
+  if (!SUMMARY_FIELDS.some(field => Object.hasOwn(value, field))) {
+    fail("CHECKPOINT_INVALID", `summary object must contain at least one required field (${SUMMARY_FIELDS.join(", ")})`);
+  }
+  const normalized = {};
+  for (const field of SUMMARY_FIELDS) {
+    const raw = Object.hasOwn(value, field) ? value[field] : undefined;
+    if (raw === undefined || raw === null) {
+      normalized[field] = [];
+      continue;
+    }
+    let items;
+    if (typeof raw === "string") {
+      items = [raw];
+    } else if (Array.isArray(raw)) {
+      items = raw;
+    } else {
+      fail("CHECKPOINT_INVALID", `field "${field}" must be an array of strings`);
+    }
+    const cleaned = [];
+    for (const entry of items) {
+      if (entry === null || entry === undefined) continue;
+      if (typeof entry !== "string") {
+        fail("CHECKPOINT_INVALID", `field "${field}" must only contain strings`);
+      }
+      let text = entry.replace(/\0/gu, "");
+      if (typeof text.toWellFormed === "function") text = text.toWellFormed();
+      text = text.trim();
+      if (!text) continue;
+      text = scrubSummarySecrets(text);
+      text = truncateAndScrub(text, MAX_SUMMARY_ITEM_BYTES);
+      if (!text.trim()) continue;
+      cleaned.push(text);
+      if (cleaned.length >= MAX_SUMMARY_ITEMS_PER_FIELD) break;
+    }
+    normalized[field] = cleaned;
+  }
+  const rawBytes = Buffer.byteLength(stable(normalized));
+  if (rawBytes > MAX_SUMMARY_BYTES && rawBytes <= MAX_SUMMARY_RAW_BYTES) {
+    trimSummaryToBudget(normalized, MAX_SUMMARY_BYTES);
+  }
+  return validateSummary(normalized);
+}
+function validateSummary(value) {
+  if (!exact(value, SUMMARY_FIELDS)) {
+    fail("CHECKPOINT_INVALID", `summary must be a plain object with exact fields: ${SUMMARY_FIELDS.join(", ")}`);
+  }
+  for (const field of SUMMARY_FIELDS) {
+    if (!Array.isArray(value[field])) fail("CHECKPOINT_INVALID", `field "${field}" must be an array`);
+    if (value[field].length > MAX_SUMMARY_ITEMS_PER_FIELD) {
+      fail("CHECKPOINT_INVALID", `field "${field}" exceeds ${MAX_SUMMARY_ITEMS_PER_FIELD} items`);
+    }
+    for (const text of value[field]) {
+      if (typeof text !== "string" || !text.trim() || !text.isWellFormed()
+        || text.includes("\0") || Buffer.byteLength(text) > MAX_SUMMARY_ITEM_BYTES || hasSecret(text)) {
+        fail("CHECKPOINT_INVALID", `field "${field}" contains an invalid or disallowed entry`);
+      }
+    }
+  }
+  if (Buffer.byteLength(stable(value)) > MAX_SUMMARY_BYTES) {
+    fail("CHECKPOINT_SUMMARY_TOO_LARGE", `serialized summary exceeds ${MAX_SUMMARY_BYTES} bytes`);
+  }
   return structuredClone(value);
 }
 
@@ -172,14 +327,15 @@ class ConversationCheckpointStore {
     return this.memoryStore && typeof policy.getHistoricalVisibilityRevision === "function"
       && typeof policy.snapshot === "function" ? String(policy.getHistoricalVisibilityRevision(profileId)) : false;
   }
-  // After a forget or deletion only messages the recall policy still shows are
-  // summarized. Tool payloads and attachment references have no per-field
-  // provenance and stay out, the same rule the context compiler applies.
+  // The summary uses the same visible events as replay. A historical output
+  // can lose its own-memory evidence even without a forget or deletion.
   compactionSourceFilter(profileId, sessionId) {
-    if (this.revocationVisibility(profileId) === null) return () => true;
+    const revoked = this.revocationVisibility(profileId) !== null;
+    if (!revoked && !this.recallPolicy?.requireOwnMemoryProvenance) return () => true;
     const recall = this.recallPolicy.snapshot(profileId), read = contextReader(this.transcriptStore), decided = new Map();
     const allowed = event => {
-      if (["tool_call", "tool_result"].includes(event.kind)) return false;
+      // After a revocation, these payloads have no per-field provenance.
+      if (revoked && ["tool_call", "tool_result"].includes(event.kind)) return false;
       let resolved = event;
       try { if (event.content?.contextRef && read) resolved = read(profileId, sessionId, event); }
       catch (error) {
@@ -188,12 +344,23 @@ class ConversationCheckpointStore {
         if (!recall.isEventVisible(event)) return false;
         throw error;
       }
-      return !resolved.content?.attachments?.length && recall.isEventVisible(resolved);
+      return !(revoked && resolved.content?.attachments?.length) && recall.isEventVisible(resolved);
     };
     return event => {
       if (!decided.has(event.id)) decided.set(event.id, allowed(event));
       return decided.get(event.id);
     };
+  }
+  coverageHash(profileId, sessionId, events, throughSeq, sourceFilter) {
+    const { events: prefix, hash } = coveredTranscript(events, throughSeq);
+    // The revocation anchor already binds that projection's visibility.
+    if (!this.recallPolicy?.requireOwnMemoryProvenance || this.hasRevocations(profileId)) return hash;
+    const allowed = sourceFilter ?? this.compactionSourceFilter(profileId, sessionId);
+    const omitted = prefix.filter(event => !event.contextExcluded
+      && ["user", "assistant", "tool_call", "tool_result"].includes(event.kind) && !allowed(event)).map(event => event.seq);
+    // Keep existing hashes when the whole prefix is eligible. A legacy summary
+    // that could contain an omitted event must be rebuilt from today's sources.
+    return omitted.length ? sha256(stable([hash, omitted])) : hash;
   }
   hasHistoricalSource(profileId, events, range = {}) {
     return this.historicalSourceSeqs(profileId, events, range).size > 0;
@@ -233,6 +400,11 @@ class ConversationCheckpointStore {
     const state = { revision, invalidationRevision, freshUntil };
     this.memoryStates.set(profileId, state);
     return state;
+  }
+  summaryMemoryCurrent(plan, memory) {
+    const sameRevision = plan.sourceProjection && Number.isSafeInteger(plan.expectedMemoryInvalidationRevision)
+      ? plan.expectedMemoryInvalidationRevision === memory.invalidationRevision : plan.expectedMemoryRevision === memory.revision;
+    return sameRevision && plan.expectedMemoryFreshUntil === memory.freshUntil;
   }
   borrowedDependenciesCurrent(profileId, sessionId, refs) {
     const normalized = normalizeBorrowedMemoryRefs(refs || []);
@@ -292,7 +464,7 @@ class ConversationCheckpointStore {
   assertSourceProjectionCurrent(plan) {
     const { profileId, sessionId, throughSeq, partial, coveredHash, previousId = null, sourceProjection } = plan;
     const events = readEvents(this.transcriptStore, profileId, sessionId);
-    if (coveredTranscript(events, partial?.seq ?? throughSeq).hash !== coveredHash) fail("CHECKPOINT_STALE");
+    if (this.coverageHash(profileId, sessionId, events, partial?.seq ?? throughSeq) !== coveredHash) fail("CHECKPOINT_STALE");
     // Older persisted commands and direct commits cannot drop provenance.
     if (!sourceProjection) {
       const refs = refsFromEvents(events, { throughSeq: partial?.seq ?? throughSeq });
@@ -490,19 +662,21 @@ class ConversationCheckpointStore {
       try {
         const snapshot = this.transcriptStore.getIndexSnapshot(profileId, sessionId);
         const cacheKey = `${profileId}\0${sessionId}\0${throughSeq}`;
+        const memoryRevision = this.recallPolicy?.requireOwnMemoryProvenance && !this.hasRevocations(profileId)
+          ? this.memoryState(profileId).revision : null;
         const cached = this.coveredHashCache.get(cacheKey);
-        if (cached && cached.sourceIdentity === snapshot.sourceIdentity) {
+        if (cached && cached.sourceIdentity === snapshot.sourceIdentity && cached.memoryRevision === memoryRevision) {
           return cached.hash === record.coveredHash ? record : null;
         }
         const loadedEvents = readEvents(this.transcriptStore, profileId, sessionId);
-        const hash = coveredTranscript(loadedEvents, throughSeq).hash;
-        this.coveredHashCache.set(cacheKey, { sourceIdentity: snapshot.sourceIdentity, hash });
+        const hash = this.coverageHash(profileId, sessionId, loadedEvents, throughSeq);
+        this.coveredHashCache.set(cacheKey, { sourceIdentity: snapshot.sourceIdentity, memoryRevision, hash });
         if (this.coveredHashCache.size > 512) this.coveredHashCache.delete(this.coveredHashCache.keys().next().value);
         return hash === record.coveredHash ? record : null;
       } catch { return null; }
     }
     const targetEvents = events !== undefined ? events : readEvents(this.transcriptStore, profileId, sessionId);
-    try { return coveredTranscript(targetEvents, throughSeq).hash === record.coveredHash ? record : null; }
+    try { return this.coverageHash(profileId, sessionId, targetEvents, throughSeq) === record.coveredHash ? record : null; }
     catch { return null; }
   }
   generations(profileId, sessionId, events = readEvents(this.transcriptStore, profileId, sessionId)) {
@@ -516,19 +690,21 @@ class ConversationCheckpointStore {
       const previous = validateCheckpoint(JSON.parse(readPrivateFile(file, { maxBytes: MAX_CHECKPOINT_BYTES })));
       if (previous.id !== record.previousId || previous.profileId !== profileId || previous.sessionId !== sessionId
         || !this.#memoryCompatible(profileId, previous)
-        || coveredTranscript(events, previous.partial?.seq ?? previous.coveredThroughSeq).hash !== previous.coveredHash) break;
+        || this.coverageHash(profileId, sessionId, events, previous.partial?.seq ?? previous.coveredThroughSeq) !== previous.coveredHash) break;
       record = previous;
     }
     return records;
   }
   portable(profileId, sessionId, events) {
+    const current = this.compatible(profileId, sessionId, events);
+    if (!current?.partial) return current;
     return this.generations(profileId, sessionId, events).find(record => !record.partial) ?? null;
   }
   invalidation(profileId, sessionId, nativeSessionId, bindingId, assertFilesCurrent) {
     const checkpoint = this.get(profileId, sessionId);
     if (!checkpoint || this.compatible(profileId, sessionId)) return null;
     const events = readEvents(this.transcriptStore, profileId, sessionId);
-    const coverageHash = coveredTranscript(events, checkpoint.partial?.seq ?? checkpoint.coveredThroughSeq).hash;
+    const coverageHash = this.coverageHash(profileId, sessionId, events, checkpoint.partial?.seq ?? checkpoint.coveredThroughSeq);
     const guarded = Boolean(this.memoryStore || this.recallPolicy);
     const memory = this.memoryState(profileId);
     const policyRevision = this.recallPolicy?.getRevision(profileId) ?? null;
@@ -557,7 +733,7 @@ class ConversationCheckpointStore {
     atomicWritePrivateFile(file, `${JSON.stringify(record)}\n`, { trustedRoot: this.paths.trustedRoot });
     return record;
   }
-  commit({ profileId, sessionId, expectedRevision, expectedMemoryRevision = null,
+  commit({ profileId, sessionId, expectedRevision, expectedMemoryRevision = null, expectedMemoryInvalidationRevision,
     expectedMemoryFreshUntil = null, throughSeq, coveredHash, previousId = null,
     partial = null, summary, provenance, borrowedMemoryRefs = [], sourceProjection = null,
     expectedRevocationVisibility = null }) {
@@ -567,8 +743,8 @@ class ConversationCheckpointStore {
     const visibility = this.revocationVisibility(profileId);
     if (visibility === false || visibility !== expectedRevocationVisibility) fail("CHECKPOINT_STALE");
     const memory = this.memoryState(profileId);
-    if (this.memoryStore && (expectedMemoryRevision !== memory.revision
-      || expectedMemoryFreshUntil !== memory.freshUntil)) fail("CHECKPOINT_STALE");
+    if (this.memoryStore && !this.summaryMemoryCurrent({ sourceProjection, expectedMemoryRevision,
+      expectedMemoryInvalidationRevision, expectedMemoryFreshUntil }, memory)) fail("CHECKPOINT_STALE");
     const events = readEvents(this.transcriptStore, profileId, sessionId);
     // A projected source replaced historical originals with placeholders and is
     // re-proved below. Older commands without one may have summarized them.
@@ -584,8 +760,6 @@ class ConversationCheckpointStore {
     if (!this.borrowedDependenciesCurrent(profileId, sessionId, borrowedRefs)) fail("CHECKPOINT_STALE");
     const revision = this.transcriptStore.getRevision(profileId, sessionId);
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1 || revision < expectedRevision) fail("CHECKPOINT_STALE");
-    const coverage = coveredTranscript(events, partial?.seq ?? throughSeq);
-    if (coverage.hash !== coveredHash) fail("CHECKPOINT_STALE");
     const advances = !current || throughSeq > (current.partial?.seq ?? current.coveredThroughSeq)
       || (throughSeq === current.partial?.seq && !partial)
       || (throughSeq > current.coveredThroughSeq && (!current.partial || partial?.seq >= current.partial.seq))
@@ -624,4 +798,4 @@ class ConversationCheckpointStore {
 }
 
 module.exports = { ConversationCheckpointStore, CHECKPOINT_VERSION, SUMMARY_FIELDS, MAX_CHECKPOINT_BYTES,
-  validateSummary, validateCheckpoint, coveredTranscript, revocationVisibility };
+  normalizeSummary, scrubSummarySecrets, validateSummary, validateCheckpoint, coveredTranscript, revocationVisibility };

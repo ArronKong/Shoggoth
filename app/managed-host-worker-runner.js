@@ -252,7 +252,7 @@ function runManagedHostWorker(config) {
         typeof frame.id !== "string" ||
         !/^host-\d+$/.test(frame.id) ||
         !Number.isSafeInteger(frame.deadlineAt) ||
-        frame.deadlineAt > Date.now() + 601000
+        frame.deadlineAt > Date.now() + p.maxDeadlineMsFor(frame.command)
       ) {
         throw failure("MANAGED_WORKER_PROTOCOL_INVALID");
       }
