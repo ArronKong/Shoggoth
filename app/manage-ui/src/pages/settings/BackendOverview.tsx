@@ -56,7 +56,7 @@ function BackendRow({ card, cli, statusState, version, update, updatePending, up
   const canUpdate = update?.supported && (repair || (offered && !review));
   const issue = busy ? null : review ? t("settings.capabilityReviewRequired")
     : repair ? t("settings.updateRepairRequired")
-    : updateFailed || run?.ok === false ? t("settings.updateFailed", { name: card.name,
+    : updateFailed ? t("settings.updateFailed", { name: card.name,
       msg: run?.postUpdateError || run?.error || t("common.retry") }) : null;
   return (
     <article className={`settings-backend ${cli ? "settings-backend--local" : "settings-backend--card"}`} data-backend={card.id}>
@@ -77,7 +77,6 @@ function BackendRow({ card, cli, statusState, version, update, updatePending, up
         <div className="settings-backend-actions">{manage}{toggleButton}</div>
       </div>
       {issue && <p className="settings-backend-notice status-error" role="status">{issue}</p>}
-      {b?.disabled && <p className="settings-backend-notice">{t("settings.backendDisabledNote")}</p>}
       {visibleStatus?.info.error && <p className="settings-backend-notice status-error" role="status">{visibleStatus.info.error}</p>}
     </article>
   );
