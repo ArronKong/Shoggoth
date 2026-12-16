@@ -1,16 +1,16 @@
 "use strict";
 const fs=require("node:fs");const path=require("node:path");const crypto=require("node:crypto");
 const {workerData,MessagePort,receiveMessageOnPort}=require("node:worker_threads");
-const {createManagedPluginHostRuntimeManager,createManagedHostRuntimeAuthority}=require("./managed-plugin-host-runtime");
+const {createManagedPluginHostRuntimeManager,createManagedHostRuntimeAuthority,defaultInputPins}=require("./managed-plugin-host-runtime");
 const {createManagedOpenClawHostSupervisor}=require("./managed-openclaw-host-supervisor");
 const {_protocol:p}=require("./managed-openclaw-host-client");
-const pins=require("./managed-openclaw-runtime-pins.json");
+const pins=defaultInputPins();
 const failure=code=>Object.assign(new Error(code),{code});
 if(!p.exact(workerData,['version','channelId','init','port'])||workerData.version!==1||!/^[a-f0-9]{64}$/.test(workerData.channelId)
   ||!(workerData.port instanceof MessagePort)||!p.exact(workerData.init,['stateDir','supervisorStateDir','resourcesRoot','adapterResourcesRoot','sourceRoot','interpreterPath','architecture','gatewayConfiguration','serviceUserDataRoot']))
   throw failure("MANAGED_WORKER_INIT_INVALID");
 const init=p.initFor(workerData.init);const port=workerData.port;const channelId=workerData.channelId;
-let modelOperation=null;let configuration=p.clone(init.gatewayConfiguration);let active=null;let connected=true;let observed=null;let ownedPause=null;let queue=Promise.resolve();let pumping=false;
+let modelOperation=null;let configuration=p.clone(init.gatewayConfiguration);let active=null;let connected=true;let observed=null;let ownedPause=null;let activeCandidate=null;let queue=Promise.resolve();let pumping=false;
 const send=value=>{if(connected)port.postMessage({channelId,...value});};
 function readOwnedConfig(file){
   const before=fs.lstatSync(file);if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size>1024*1024
@@ -64,9 +64,23 @@ function snapshot(){const base=supervisor.getStatus();let status={...base,operat
   const usable=status.ownership==='managed'&&status.state==='running'&&status.selectionSupported===true;
   return {status,endpoint:usable?supervisor.getEndpoint():null,execution:usable?supervisor.getExecution():null,observedAt:Date.now()};
 }
-function proofMatches(value){const status=supervisor.getStatus();return p.plain(value)&&value.version===1&&value.protocol==='openclaw-managed-v1'
+function expectedActiveRuntimeTreeSha256(status){
+  if(activeCandidate&&activeCandidate.candidateId===status.candidateId&&activeCandidate.runtimeRoot===status.runtimeRoot){
+    return activeCandidate.runtimeTreeSha256;
+  }
+  try{
+    const current=manager.getActive('openclaw');
+    if(current&&current.runtimeRoot===status.runtimeRoot&&(!status.candidateId||current.candidateId===status.candidateId)){
+      activeCandidate=current;
+      return current.runtimeTreeSha256;
+    }
+  }catch{}
+  return null;
+}
+function proofMatches(value){const status=supervisor.getStatus();const expectedTreeSha256=expectedActiveRuntimeTreeSha256(status);
+  return p.plain(value)&&value.version===1&&value.protocol==='openclaw-managed-v1'
   &&value.backendId==='openclaw'&&value.pid===status.identity?.pid&&value.nonce===status.identity?.nonce&&value.dataRoot===status.dataRoot
-  &&value.runtimeRoot===status.runtimeRoot&&value.runtimeTreeSha256===pins.hosts.openclaw.outputTreeSha256
+  &&value.runtimeRoot===status.runtimeRoot&&typeof expectedTreeSha256==='string'&&value.runtimeTreeSha256===expectedTreeSha256
   &&value.generation===status.generation&&typeof value.paused==='boolean'&&p.plain(value.snapshot)&&p.plain(value.snapshot.counts);}
 function sameOwnedIdentity(a,b){return a&&b&&a.pid===b.pid&&a.startIdentity===b.startIdentity&&a.nonce===b.nonce;}
 async function coreRequest(method,args,timeoutMs,signal){
@@ -88,7 +102,7 @@ async function execute(command,args){assertOperation();switch(command){
   case'prepareCandidate':return manager.prepareCandidate(sourceArgs());
   case'getCandidate':return manager.getCandidate('openclaw');
   case'getActive':return manager.getActive('openclaw');
-  case'activateCandidate':if(modelOperation)throw failure('MANAGED_MODEL_UNAVAILABLE');preserveConfiguration();observed=null;ownedPause=null;return manager.activateCandidate({backendId:'openclaw',...args});
+  case'activateCandidate':{if(modelOperation)throw failure('MANAGED_MODEL_UNAVAILABLE');preserveConfiguration();observed=null;ownedPause=null;activeCandidate=null;const activated=await manager.activateCandidate({backendId:'openclaw',...args});activeCandidate=activated.candidate;return activated;}
   case'observe':return observe();
   case'recover':return {status:await observe(),active:manager.getActive('openclaw'),adoptionSupported:false};
   case'stopOwned':{
@@ -97,7 +111,7 @@ async function execute(command,args){assertOperation();switch(command){
     const operationId=retainedPause?observed.operationId:status.state==='paused'&&sameOwnedIdentity(ownedPause?.identity,status.identity)?ownedPause.operationId:args.operationId;
     const timeoutMs=Math.min(args.timeoutMs,active.deadlineAt-Date.now());
     if(timeoutMs<=0)throw failure('MANAGED_WORKER_OPERATION_RETIRED');
-    try{const result=await supervisor.stopOwned({operationId,timeoutMs});observed=null;ownedPause=null;modelOperation=null;return result;}
+    try{const result=await supervisor.stopOwned({operationId,timeoutMs});observed=null;ownedPause=null;modelOperation=null;activeCandidate=null;return result;}
     catch(error){const after=supervisor.getStatus();
       // The supervisor changes state to paused only after authenticated pause
       // proof. Retain that exact captured owner's operation for an explicit

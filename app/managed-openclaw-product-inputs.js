@@ -1,6 +1,6 @@
 "use strict";
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
-const pins = require("./managed-openclaw-runtime-pins.json");
+const { defaultInputPins, resolvePinFromCatalog } = require("./managed-plugin-host-runtime");
 const { resolveOpenclawProgram } = require("./cli-runtime/openclaw");
 function resolveManagedOpenClawProductInputs({ openclawBin, runtimePath = process.env.PATH,
   homeDir = os.homedir(), architecture = process.arch } = {}) {
@@ -17,9 +17,12 @@ function resolveManagedOpenClawProductInputs({ openclawBin, runtimePath = proces
     return null;
   }
   if (typeof openclawBin !== "string" || !openclawBin || !["arm64", "x64"].includes(architecture)) fail();
+  let pin;
+  try { pin = resolvePinFromCatalog(defaultInputPins(), { backendId: "openclaw", architecture }); } catch { fail(); }
   const launcher = executable(path.isAbsolute(openclawBin) ? [openclawBin] : paths.map(root => path.join(root, openclawBin)));
   const entry = launcher && executable([resolveOpenclawProgram(launcher).entryPath]);
-  const interpreter = executable([path.join(homeDir, ".local", "share", "node", `v${pins.hosts.openclaw.interpreter.version}`, "bin", "node"),
+  const allowlistedNodes = pin.interpreter.allowlist.map(item => path.join(homeDir, ".local", "share", "node", `v${item.version}`, "bin", "node"));
+  const interpreter = executable([...allowlistedNodes,
     "/opt/homebrew/bin/node", "/usr/local/bin/node", ...paths.map(root => path.join(root, "node"))]);
   if (!entry || !interpreter || path.basename(entry) !== "openclaw.mjs") fail();
   // This is discovery only. Exact version, architecture, interpreter, complete

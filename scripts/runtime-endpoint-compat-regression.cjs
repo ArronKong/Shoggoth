@@ -187,10 +187,13 @@ test("OpenClaw honors its rootless Node launcher for CLI, SDK and helper executi
     assert.deepEqual(observed.args, ["models", "auth", "list", "--json"]);
     assert.equal(scope.node([]).file, fs.realpathSync(process.execPath));
     assert.equal(scope.sdkPath(), path.join(root, "runtime/dist/plugin-sdk/agent-runtime.js"));
-    const pinnedNode = path.join(root, ".local/share/node", `v${require("../app/managed-openclaw-runtime-pins.json").hosts.openclaw.interpreter.version}`, "bin/node");
+    const { defaultInputPins, resolvePinFromCatalog } = require("../app/managed-plugin-host-runtime");
+    const pinnedNodeVersion = resolvePinFromCatalog(defaultInputPins(), { backendId: "openclaw", architecture: "arm64" }).interpreter.allowlist[0].version;
+    const pinnedNode = path.join(root, ".local/share/node", `v${pinnedNodeVersion}`, "bin/node");
     fs.mkdirSync(path.dirname(pinnedNode), { recursive: true });
     fs.symlinkSync(process.execPath, pinnedNode);
     assert.equal(resolveManagedOpenClawProductInputs({ openclawBin: bin, homeDir: root, runtimePath: "", architecture: "arm64" }).sourceRoot, path.dirname(entry));
+    assert.equal(resolveManagedOpenClawProductInputs({ openclawBin: bin, homeDir: root, runtimePath: "", architecture: "x64" }).sourceRoot, path.dirname(entry));
     assert.equal(resolveOpenclawBin({ home: root, env: { OPENCLAW_BIN: "explicit-cli", PATH: foreign } }), "explicit-cli");
     fs.unlinkSync(bin);
     assert.equal(resolveOpenclawBin({ home: root, env: { PATH: foreign } }), path.join(foreign, "openclaw"));
