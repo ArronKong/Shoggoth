@@ -225,7 +225,11 @@ test("HEAD probes, request guards, one-shot GET, shell, and ready lease are clos
     assert.match(loaded.body, /frame\.setAttribute\("allow",""\)/u);
     assert.match(loaded.body, /frame\.setAttribute\("csp",innerCsp\)/u);
     assert.match(loaded.body, /script-src 'none'/u);
+    assert.match(loaded.body, /connect-src 'none'/u);
+    assert.match(loaded.body, /frame-src 'none'/u);
+    assert.match(loaded.body, /ResizeObserver/u);
     assert.equal(loaded.body.includes("allow-same-origin"), false);
+    assert.equal(loaded.body.includes("allow-scripts"), false);
     assert.equal(loaded.body.includes("innerHTML"), false);
     assert.doesNotMatch(loaded.body, /types\.(?:prompt|action|cron)|["'](?:prompt|action|cron)["']\s*:/u);
     assert.equal(loaded.body.includes(BOARD_WIDGET_BRIDGE_TYPES.bootstrap), true);

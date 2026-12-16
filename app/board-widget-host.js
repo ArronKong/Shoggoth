@@ -219,8 +219,8 @@ function buildOuterShell(html, nonce, uiOrigin) {
   );
   return Buffer.from(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body,#root{box-sizing:border-box;width:100%;height:100%;margin:0;overflow:hidden;background:transparent}*,*::before,*::after{box-sizing:inherit}iframe{display:block;width:100%;height:100%;border:0;background:transparent}</style></head>
-<body><div id="root"></div>
+<style>html,body,#root{box-sizing:border-box;width:100%;height:100%;margin:0;overflow:hidden;background:transparent}*,*::before,*::after{box-sizing:inherit}iframe{display:block;width:100%;height:100%;border:0;background:transparent}#measure{position:fixed;top:0;left:0;width:100%;visibility:hidden;pointer-events:none;z-index:-1;margin:0;padding:0;border:0}</style></head>
+<body><div id="root"></div><div id="measure" aria-hidden="true"></div>
 <script>"use strict";(()=>{
 const nonce=${JSON.stringify(nonce)};
 const uiOrigin=${JSON.stringify(uiOrigin)};
@@ -228,6 +228,8 @@ const types=${bridge};
 const innerCsp=${innerCsp};
 const innerCspMeta=${innerCspMeta};
 const root=document.getElementById("root");
+const measureHost=document.getElementById("measure");
+const measureShadow=measureHost.attachShadow({mode:"closed"});
 const frame=document.createElement("iframe");
 frame.id="widget";
 frame.title="Session Board widget";
@@ -239,31 +241,121 @@ let armed=false;
 let loaded=false;
 let ready=false;
 let control=null;
+let rawHtml="";
 let theme={mode:"light",tokens:{}};
 let pendingHeight=null;
+let lastHeight=null;
+let resizeObserver=null;
+let measureStyleEl=null;
 const closePorts=(event)=>{for(const port of event.ports||[]){try{port.close();}catch{}}};
 const exact=(value,keys)=>{if(!value||typeof value!=="object"||Array.isArray(value))return false;const own=Object.keys(value).sort();return own.length===keys.length&&own.every((key,index)=>key===keys[index]);};
+const safeCssValue=(value)=>typeof value==="string"&&value.length<=256&&!/[<>\\{\\};]|url\\s*\\(/iu.test(value)&&!Array.from(value).some((char)=>{const code=char.codePointAt(0);return code<=31||code===127;});
 const validTheme=(value)=>{
   if(!exact(value,["mode","tokens"])||(value.mode!=="light"&&value.mode!=="dark")||!value.tokens||typeof value.tokens!=="object"||Array.isArray(value.tokens))return false;
   const entries=Object.entries(value.tokens);
   return entries.length<=32&&entries.every(([key,item])=>/^[a-z][a-z0-9-]{0,63}$/.test(key)&&typeof item==="string"&&item.length<=256&&!Array.from(item).some((char)=>{const code=char.codePointAt(0);return code<=31||code===127;}));
 };
-const sendTheme=()=>{if(!loaded)return;try{frame.contentWindow.postMessage({type:types.theme,mode:theme.mode,tokens:theme.tokens},"*");}catch{}};
-const sendReady=()=>{if(!loaded||!control||ready)return;ready=true;sendTheme();control.postMessage({type:types.ready,nonce});if(pendingHeight!==null){control.postMessage({type:types.height,height:pendingHeight});pendingHeight=null;}};
+const buildThemeCss=()=>{
+  const decls=["color-scheme:"+theme.mode];
+  for(const [key,value] of Object.entries(theme.tokens)){
+    if(safeCssValue(value))decls.push("--"+key+":"+value);
+  }
+  return ":root,:host{"+decls.join(";")+"}";
+};
+const buildSrcdoc=()=>innerCspMeta+"<style>"+buildThemeCss()+"</style>"+rawHtml;
+const sanitizeCss=(text)=>String(text||"").replace(/@import[^;]*;?/giu,"").replace(/url\\s*\\([^)]*\\)/giu,"none").replace(/\\b(?:html|body)\\b/giu,":host");
+const BLOCKED_TAGS=new Set(["SCRIPT","IFRAME","OBJECT","EMBED","APPLET","LINK","META","BASE","NOSCRIPT","TEMPLATE","SVG","MATH","AUDIO","VIDEO","SOURCE","IMG"]);
+const BLOCKED_ATTRS=new Set(["src","srcset","href","xlink:href","action","formaction","poster","ping","data","codebase"]);
+const cloneSafeNode=(node)=>{
+  if(node.nodeType===3)return document.createTextNode(node.nodeValue||"");
+  if(node.nodeType!==1)return null;
+  const tag=node.tagName.toUpperCase();
+  if(BLOCKED_TAGS.has(tag))return null;
+  if(tag==="STYLE"){
+    const el=document.createElement("style");
+    el.textContent=sanitizeCss(node.textContent);
+    return el;
+  }
+  const el=document.createElement(tag.toLowerCase());
+  for(const attr of node.attributes){
+    const name=attr.name.toLowerCase();
+    if(name.startsWith("on")||BLOCKED_ATTRS.has(name))continue;
+    if(name==="style"){el.setAttribute("style",sanitizeCss(attr.value));continue;}
+    el.setAttribute(attr.name,attr.value);
+  }
+  for(const child of node.childNodes){
+    const cloned=cloneSafeNode(child);
+    if(cloned)el.append(cloned);
+  }
+  return el;
+};
+const buildMeasureTree=()=>{
+  try{
+    const parsed=new DOMParser().parseFromString(rawHtml,"text/html");
+    measureStyleEl=document.createElement("style");
+    measureStyleEl.textContent=buildThemeCss();
+    measureShadow.append(measureStyleEl);
+    for(const st of parsed.head?parsed.head.querySelectorAll("style"):[]){
+      const el=document.createElement("style");
+      el.textContent=sanitizeCss(st.textContent);
+      measureShadow.append(el);
+    }
+    const wrapper=document.createElement("div");
+    wrapper.style.display="flow-root";
+    wrapper.style.width="100%";
+    if(parsed.body){
+      const bodyStyle=parsed.body.getAttribute("style");
+      if(bodyStyle)wrapper.setAttribute("style",sanitizeCss(bodyStyle)+";display:flow-root;width:100%;box-sizing:border-box");
+      for(const child of parsed.body.childNodes){
+        const cloned=cloneSafeNode(child);
+        if(cloned)wrapper.append(cloned);
+      }
+    }
+    measureShadow.append(wrapper);
+  }catch{}
+};
+const measureHeight=()=>{
+  try{
+    const rect=measureHost.getBoundingClientRect();
+    const measured=Math.ceil(Math.max(rect.height,measureHost.scrollHeight,measureHost.offsetHeight));
+    const clamped=Math.min(8192,Math.max(1,measured));
+    if(!Number.isSafeInteger(clamped)||clamped===lastHeight)return;
+    lastHeight=clamped;
+    if(ready&&control)control.postMessage({type:types.height,height:clamped});
+    else pendingHeight=clamped;
+  }catch{}
+};
+const applyTheme=(reloadFrame)=>{
+  document.documentElement.dataset.theme=theme.mode;
+  document.documentElement.style.colorScheme=theme.mode;
+  measureHost.dataset.theme=theme.mode;
+  if(measureStyleEl)measureStyleEl.textContent=buildThemeCss();
+  if(reloadFrame&&armed){
+    frame.srcdoc=buildSrcdoc();
+  }
+  measureHeight();
+};
+const observeHeight=()=>{
+  if(typeof ResizeObserver==="function"&&!resizeObserver){
+    resizeObserver=new ResizeObserver(()=>{measureHeight();});
+    resizeObserver.observe(measureHost);
+  }
+  measureHeight();
+};
+const sendReady=()=>{if(!loaded||!control||ready)return;ready=true;applyTheme(true);observeHeight();control.postMessage({type:types.ready,nonce});if(pendingHeight!==null){control.postMessage({type:types.height,height:pendingHeight});pendingHeight=null;}};
 const connect=(event)=>{
   const value=event.data;
   const valid=event.source===window.parent&&event.origin===uiOrigin&&event.ports.length===1&&exact(value,["nonce","theme","type"])&&value.type===types.connect&&value.nonce===nonce&&validTheme(value.theme);
   if(!valid||control){closePorts(event);return;}
   control=event.ports[0];
   theme={mode:value.theme.mode,tokens:{...value.theme.tokens}};
-  document.documentElement.dataset.theme=theme.mode;
+  applyTheme(false);
   control.onmessage=(portEvent)=>{
     closePorts(portEvent);
     const next=portEvent.data;
     if(!exact(next,["mode","tokens","type"])||next.type!==types.theme||!validTheme({mode:next.mode,tokens:next.tokens}))return;
     theme={mode:next.mode,tokens:{...next.tokens}};
-    document.documentElement.dataset.theme=theme.mode;
-    sendTheme();
+    applyTheme(true);
   };
   control.start();
   sendReady();
@@ -271,30 +363,31 @@ const connect=(event)=>{
 window.addEventListener("message",(event)=>{
   if(event.source===window.parent){connect(event);return;}
   closePorts(event);
-  const value=event.data;
-  if(event.source!==frame.contentWindow||event.origin!=="null"||!exact(value,["height","type"])||value.type!==types.height)return;
-  if(!Number.isSafeInteger(value.height)||value.height<1||value.height>8192)return;
-  if(ready&&control)control.postMessage({type:types.height,height:value.height});
-  else pendingHeight=value.height;
 });
 frame.addEventListener("load",()=>{
   if(!armed)return;
-  loaded=true;
-  sendReady();
-},{once:true});
-window.addEventListener("pagehide",()=>{try{control?.close();}catch{}},{once:true});
+  if(!loaded){
+    loaded=true;
+    observeHeight();
+    sendReady();
+  }
+});
+window.addEventListener("pagehide",()=>{rawHtml="";try{resizeObserver?.disconnect();}catch{}try{control?.close();}catch{}},{once:true});
 try{
   let encoded=${JSON.stringify(encodedHtml)};
   const binary=atob(encoded);
   const bytes=new Uint8Array(binary.length);
   for(let index=0;index<binary.length;index+=1)bytes[index]=binary.charCodeAt(index);
-  frame.srcdoc=innerCspMeta+new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+  rawHtml=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   bytes.fill(0);
   encoded="";
+  buildMeasureTree();
+  frame.srcdoc=buildSrcdoc();
   armed=true;
   root.append(frame);
   window.parent.postMessage({type:types.bootstrap,nonce},uiOrigin);
 }catch{
+  rawHtml="";
   try{control?.close();}catch{}
   try{frame.remove();}catch{}
 }
