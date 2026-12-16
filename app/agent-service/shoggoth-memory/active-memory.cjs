@@ -14,6 +14,8 @@ const { recallDiagnostics, diagnosticCode } = require("./active-memory-diagnosti
 const { hasLocalizedRecallIntent } = require("./cjk-recall-intent.cjs");
 const { presentTriggerCandidates } = require("./trigger-presentation.cjs");
 const { isShortTerm } = require("./recall-signals.cjs");
+const { grade, rankCalendar, calendarScope } = require("./recall-calendar.cjs");
+const { windowOf, topicWords, relevance, relationshipTrigger } = require("./fact-index.cjs");
 
 function resolveActiveRecallQueries({ allMessages, trailingPublishedNotices, latestUserMessage, config }) {
   // When the latest visible message(s) directly above a short referential
@@ -141,14 +143,15 @@ class ActiveMemory {
     const messages = rawMessages.map(({ role, content }) => ({ role, content }));
     return { session, messages, trailingPublishedNotices };
   }
-  queryProvenance(input, session) {
+  queryProvenance(input, session, includeTimestamp = false) {
     const events = require("../transcript-read").readEvents(this.service.transcriptStore, input.profile.id, session.id);
     const user = events.findLast(event => event.kind === "user" && event.runId === input.run.id);
     const event = user?.content?.contextRef
       ? this.service.transcriptStore.contextEvent(input.profile.id, session.id, user) : user;
     this.service.transcriptStore.assertJournalCurrent?.(input.profile.id, session.id);
     const derived = isBorrowedMemoryDerived(event), refs = derived ? extractBorrowedMemoryRefs(event) : [];
-    return { derived, refs, query: derived && !refs.length ? borrowedMemoryPlaceholder([], "invalid") : input.query };
+    return { derived, refs, ...(includeTimestamp ? { at: user?.occurredAt } : {}),
+      query: derived && !refs.length ? borrowedMemoryPlaceholder([], "invalid") : input.query };
   }
   configuration(profileId) {
     const cfg = this.service.config(profileId), entry = cfg.plugins?.entries?.["active-memory"];
@@ -341,13 +344,53 @@ class ActiveMemory {
       const { session, messages: allMessages, trailingPublishedNotices, queryProvenance } = fileProof.read(view => {
         const context = this.conversationContext(input, host);
         view.assertFilesCurrent();
-        return { ...context, queryProvenance: this.queryProvenance(input, context.session) };
+        return { ...context, queryProvenance: this.queryProvenance(input, context.session, true) };
       });
       timed("memory_conversation");
       searchInput.sessionId = session.id;
       borrowedMemoryDerived = queryProvenance.derived; borrowedMemoryRefs = queryProvenance.refs; check();
       if (borrowedMemoryRefs.length) service.sharing.registerDependencies(searchInput, borrowedMemoryRefs);
-      const effectiveInput = { ...input, query: queryProvenance.query };
+      let question = queryProvenance.query;
+      const followup = /^(?:那|那么|所以)?(?:现在|目前|之前|上次|以前|当时|上周[一二三四五六日]?|昨天)(?:的?那个)?(?:呢|吗)?[？?。]*$/u;
+      if (followup.test(question.trim()) && !queryProvenance.derived && !trailingPublishedNotices.length
+        && service.memoryOptions(profileId).temporal !== false) {
+        const previous = allMessages.findLast(m => m.role === "user" && typeof m.content === "string"
+          && m.content !== question && !followup.test(m.content.trim()));
+        const prior = previous && service.recallPlan(profileId, previous.content, queryProvenance.at).calendar;
+        const subject = prior?.subject || previous?.content;
+        if (subject && subject.length < 256) question += " " + subject;
+      }
+      const effectiveInput = { ...input, query: question };
+      const recallPlan = service.recallPlan(profileId, question, queryProvenance.at);
+      const calendar = recallPlan.calendar;
+      if (calendar || recallPlan.related) {
+        searchInput.recallPlan = recallPlan;
+        cacheStamp = JSON.stringify([cacheStamp, calendar?.key, recallPlan.related, 3]);
+      }
+      const choose = rows => {
+        if (!calendar) return rows;
+        const words = topicWords(calendar.subject);
+        const matched = rankCalendar(rows.filter(row => {
+          const level = grade(calendar, windowOf(row));
+          // A timeless curated trigger remains usable for an unspecific
+          // "before" or "now". Only an explicit date demands dated proof.
+          if (level === 0) return !calendar.explicit;
+          return level > 0 && (!words.length || relevance(row.snippet, words) >= 0.5);
+        }), calendar, windowOf);
+        diagnose({ stage: "calendar", outcome: matched.length ? "matched" : "missing" });
+        if (calendar.kind === "compare") {
+          if (new Set(matched.map(r => windowOf(r)?.start)).size < 2) return [];
+          return matched.slice(0, 2);
+        }
+        // Equal keyword scores sort by path inside the pinned trigger
+        // scorer. Keep the winning day (including same-day conflicts) so
+        // an older day cannot displace the latest decision in that tie.
+        if (["current", "prior"].includes(calendar.kind) && matched.length) {
+          const day = windowOf(matched[0])?.start;
+          if (day != null) return matched.filter(r => windowOf(r)?.start === day);
+        }
+        return matched;
+      };
       const { messages, query, searchQuery } = resolveActiveRecallQueries({
         allMessages, trailingPublishedNotices, latestUserMessage: effectiveInput.query, config,
       });
@@ -359,8 +402,8 @@ class ActiveMemory {
         && config.toolsAllow.includes("memory_search") && config.toolsAllow.includes("memory_get")
         && !config.allowedChatIds.length;
       timed("memory_session_policy");
-      await Promise.all([
-        host.searchIndex.sync({ signal: indexSignal }),
+      const [triggerRead] = await Promise.all([
+        host.searchIndex.prepareTriggerRead(indexSignal, fileProof),
         prepareLenders ? service.sharing?.prepareTriggerOwners({ ...searchInput, signal: indexSignal, assertCurrent: check }) : null,
       ]);
       timed("memory_index_sync");
@@ -488,7 +531,7 @@ class ActiveMemory {
           // Lane-one candidates are not all injected and upstream picks the
           // strong ones internally, so none of them count as recall signals.
           let own;
-          const found = await service.searchMemory({ ...searchInput, query: text, maxResults: options.maxResults,
+          const found = await service.searchMemory({ ...searchInput, triggerRead, query: text, maxResults: options.maxResults,
             minScore: options.minScore, sources: ["memory"], lexicalOnly: true, record: false,
             signal: AbortSignal.any([signal, options.signal]) }, results => { own = results; });
           rememberIndexed(found.results);
@@ -496,10 +539,21 @@ class ActiveMemory {
           const shortTerm = new Map((own || []).filter(result => result.source === "memory"
             && isShortTerm(result.path) && core.isAutomaticMemoryEntryEligible(result))
             .map(result => [byRange(result), result]));
-          if (!shortTerm.size || effectiveInput.query.length > 4096) return presentTriggerCandidates(found.results, effectiveInput.query);
+          const trail = recallPlan.related && !borrowedMemoryDerived && relationshipTrigger(
+            found.results.filter(r => !r.borrowed && r.source === "memory" && core.isAutomaticMemoryEntryEligible(r)),
+            effectiveInput.query, calendar);
+          if (trail) {
+            const hits = presentTriggerCandidates(trail.path.map(r => ({ ...r, triggers: trail.anchor })), effectiveInput.query);
+            for (const hit of hits) {
+              const original = shortTerm.get(byRange(hit));
+              if (original) fastCandidates.set(hit, original);
+            }
+            return hits;
+          }
+          if (!shortTerm.size || effectiveInput.query.length > 4096) return presentTriggerCandidates(choose(found.results), effectiveInput.query);
           const queryTags = new Set(core.deriveConceptTags({ path: "", snippet: effectiveInput.query }));
           const ownCandidate = result => result.borrowed === true ? undefined : shortTerm.get(byRange(result));
-          const candidates = found.results.flatMap(result => {
+          const candidates = choose(found.results).flatMap(result => {
             const original = ownCandidate(result);
             if (!original) return [result];
             // Short-term files have no curated triggers. Use two matching
@@ -519,14 +573,14 @@ class ActiveMemory {
           check();
           if (JSON.stringify(options.activeProjectKeys) !== JSON.stringify(projectKeys)) throw serviceError("MEMORY_ACTIVE_SCOPE_INVALID", "自动召回检索范围无效");
           const candidates = await service.searchScope.run(searchInput,
-            () => host.run(() => host.searchIndex.listTriggerCandidates({ ...options, limit: 24, signal: AbortSignal.any([signal, ...(options.signal ? [options.signal] : [])]) })));
+            () => host.run(() => host.searchIndex.listTriggerCandidates({ ...options, triggerRead, limit: 24, signal: AbortSignal.any([signal, ...(options.signal ? [options.signal] : [])]) })));
           const { allowed, revision } = await service.withAsyncMemoryReadView(profileId, signal, view => ({
             allowed: candidates.filter(item => service.allowResult(profileId, item, searchInput)),
             revision: view.getRevisions().revision,
           }));
           const shared = service.sharedTriggers ? await service.sharedTriggers(searchInput,
             { ...options, query: searchQuery, maxResults: 24 }, allowed, revision) : { results: allowed };
-          rememberIndexed(shared.results); return presentTriggerCandidates(shared.results, effectiveInput.query);
+          rememberIndexed(shared.results); return presentTriggerCandidates(choose(shared.results), effectiveInput.query);
         } };
       const runPass = runtime => {
         this.runtimes.add(runtime); void runtime.settled.then(() => this.runtimes.delete(runtime));
@@ -535,7 +589,10 @@ class ActiveMemory {
       timed("memory_recall_setup");
       let runtime = createRuntime(config, service.config(profileId));
       let result = await runPass(runtime);
-      if (this.wantsLocalizedRecall(config, result, effectiveInput.query)) {
+      if (this.wantsLocalizedRecall(config, result, effectiveInput.query)
+        || (calendar?.explicit && (calendar.spans.some(s => s.end <= calendar.day) || calendar.kind === "compare")
+          && config.mode === "escalate" && result?.prependContext?.includes(core.buildRecallOutcomePrefix("skipped-no-recall-intent"))
+          && /[?？]|什么|怎么|谁|哪|记得|查找|查询|回顾|对比|回忆|比较/u.test(question))) {
         // The first instance is closed. A fresh one for the same parent turn,
         // permissions, cancellation and model route runs deep recall once;
         // both instances' end handlers still run when the turn ends.
@@ -588,7 +645,8 @@ class ActiveMemory {
         } catch { /* Keep the authorized recall even if counting is unavailable. */ }
       }
       timed("memory_evidence");
-      return { ...receipt(this.borrowedContext(result?.prependContext || "", borrowedMemoryRefs)), fastRecalls };
+      return { ...receipt(this.borrowedContext(result?.prependContext || "", borrowedMemoryRefs)), fastRecalls,
+        ...(calendar?.spans.length ? { calendarScope: calendarScope(calendar) } : {}) };
     } catch (error) {
       const discarded = reason => { diagnose({ stage, outcome: "discarded", code: reason }); return null; };
       if (signal.aborted) return discarded("CANCELED");

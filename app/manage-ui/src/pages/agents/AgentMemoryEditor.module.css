@@ -1,3 +1,7 @@
+.preference { padding: 14px 0; border-top: 1px solid var(--ui-hairline); overflow-wrap: anywhere; font-size: 14px; }
+.preference small { color: var(--muted); }
+.preference blockquote { line-height: 1.7; }
+.preference .confirmPreference { background: var(--ui-text-1); color: var(--ui-surface-1); }
 .editor {
   min-height: 0;
   overflow-y: auto;

@@ -65,8 +65,8 @@ The desktop app runs a local agent service. Model requests and connected tools m
 ## Get started
 
 1. Open the [latest release](https://github.com/ArronKong/Shoggoth/releases/latest) and download the DMG for your Mac. In **About This Mac**, **Chip** means Apple Silicon (arm64); an Intel **Processor** means Intel (x64).
-2. Open the DMG and drag Shoggoth into Applications.
-3. Open Shoggoth and sign in with ChatGPT to start chatting. Manage models and accounts in **Models**, or connect an existing OpenClaw or Hermes installation in **Settings**.
+2. Open the DMG and double-click **Install Shoggoth**. The installer puts Shoggoth in Applications and opens it. Upgrading automatically quits the previous version and interrupts running tasks. Finish any work you want to keep first.
+3. Sign in with ChatGPT to start chatting. Manage models and accounts in **Models**, or connect an existing OpenClaw or Hermes installation in **Settings**.
 
 ## Build from source
 
@@ -148,10 +148,11 @@ upstream installation instructions. Local files, conversations and configuration
 may contain private data. Never copy application data or credentials into a
 public issue or repository.
 
-Native **Claude Code integration is disabled in this release**, and the Claude
-Agent SDK is not included in dependencies or packages. Existing account and
-conversation data is preserved. Anthropic models accessed through a separately
-configured backend are unaffected.
+Native **Claude Code** connections and execution are paused in this release.
+Existing assistants retain their conversation history. Select a model from
+another runtime to continue in the same conversation. Scheduled tasks targeting
+Claude Code skip execution. Other configured backends can still provide
+Anthropic models.
 
 
 Desktop group drafts and original send records are stored in the private Electron

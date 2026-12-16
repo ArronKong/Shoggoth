@@ -55,6 +55,20 @@ test("a Chinese recall question without a strong hit starts deep recall exactly 
   assert.equal(calls(), 1);
 });
 
+test("a follow-up about the displayed record does not start an auxiliary model before sending", { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const calls = countingRecall(f);
+  const followUp = "接着刚才那条守望提醒，请再看一下原文。提交作者的完整账号是什么？提交说明提到了哪个 PR？";
+  await ask(f, followUp);
+  assert.equal(calls(), 0);
+  for (const query of ["刚才那条通知提到了哪个版本？", "刚才的通知提到了哪个版本？", "前面那份报告推荐了哪种工具？",
+    "刚才收到通知了。文件写的是哪个版本？"]) assert.equal(hasLocalizedRecallIntent(query), false, query);
+  for (const query of ["刚才那条提醒提到了会议。上周我推荐的工具叫什么？",
+    "前面我们讨论过哪个方案？", "刚才那条提醒里写的是我的偏好吗？我的偏好是什么？"]) {
+    assert.equal(hasLocalizedRecallIntent(query), true, query);
+  }
+});
+
 test("a strong direct hit keeps priority over the Chinese rule", { timeout: 60000 }, async t => {
   const f = await fixture(t);
   await f.saveUser("Use concise commit descriptions. <!-- trigger:writing commit -->");

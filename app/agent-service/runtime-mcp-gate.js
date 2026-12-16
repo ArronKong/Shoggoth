@@ -266,6 +266,7 @@ class RuntimeMcpGateIssuer {
       nonce,
       runtimeProfileId,
       runtimeAccountId,
+      toolExposure,
       parentPid: null,
       executionRunId,
       assertExecutionCurrent: input.assertExecutionCurrent ?? null,
@@ -537,6 +538,7 @@ class RuntimeMcpGateIssuer {
     });
     return Object.freeze({ consumed: true,
       ...(record.executionRunId ? { executionRunId: record.executionRunId } : {}),
+      ...(record.toolExposure === "resident" ? { toolExposure: "resident" } : {}),
       ...(assertExecutionCurrent ? { assertExecutionCurrent } : {}) });
   }
 

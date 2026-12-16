@@ -7,6 +7,7 @@ import AppKit
 import AVFoundation
 import Speech
 import ImageIO
+import ScreenCaptureKit
 
 enum Failure: String, Error { case invalid = "SECRET_MEDIA_INVALID", unavailable = "SECRET_MEDIA_UNAVAILABLE", capacity = "SECRET_MEDIA_CAPACITY", speech = "SECRET_MEDIA_SPEECH_UNAVAILABLE" }
 struct Block: Codable { let text: String; let confidence: Float; let box: [Double] }
@@ -20,12 +21,13 @@ func input() throws -> [String: Any] {
           let data = text.data(using: .utf8), let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.invalid }
     return value
 }
-func inspect(_ image: CGImage) throws -> Page {
+func inspect(_ image: CGImage, preferringChinese: Bool = false) throws -> Page {
     guard image.width > 0, image.height > 0, image.width * image.height <= 32_000_000 else { throw Failure.capacity }
     let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
     let supported = try request.supportedRecognitionLanguages()
-    request.recognitionLanguages = ["en-US", "zh-Hans", "zh-Hant"].filter { supported.contains($0) }
+    let languages = preferringChinese ? ["zh-Hans", "zh-Hant", "en-US"] : ["en-US", "zh-Hans", "zh-Hant"]
+    request.recognitionLanguages = languages.filter { supported.contains($0) }
     try VNImageRequestHandler(cgImage: image).perform([request])
     let blocks = (request.results ?? []).compactMap { observation -> Block? in
         guard let candidate = observation.topCandidates(1).first else { return nil }
@@ -97,6 +99,361 @@ func boundedJPEG(_ source: CGImage, limit: Int) throws -> Data {
         image = resized
     }
 }
+// Private desktop command. The default media inspector cannot select or
+// capture windows. Each invocation ends before the next question is accepted.
+@available(macOS 13.0, *)
+final class SingleFrame: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    var continuation: CheckedContinuation<CGImage, Error>?
+    let lock = NSLock()
+    func finish(_ result: Result<CGImage, Error>) {
+        lock.lock()
+        let receiver = continuation
+        continuation = nil
+        lock.unlock()
+        receiver?.resume(with: result)
+    }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { finish(.failure(error)) }
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sample.isValid,
+              let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              info.first?[.status] as? Int == SCFrameStatus.complete.rawValue,
+              let buffer = sample.imageBuffer else { return }
+        let frame = CIImage(cvPixelBuffer: buffer)
+        if let image = CIContext().createCGImage(frame, from: frame.extent) { finish(.success(image)) }
+    }
+    func capture(_ filter: SCContentFilter, _ config: SCStreamConfiguration) async throws -> CGImage {
+        if #available(macOS 14.0, *) {
+            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        }
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: .global(qos: .userInitiated))
+        let image: CGImage = try await withCheckedThrowingContinuation { receiver in
+            lock.lock()
+            continuation = receiver
+            lock.unlock()
+            stream.startCapture { error in if let error { self.finish(.failure(error)) } }
+        }
+        try await stream.stopCapture()
+        return image
+    }
+}
+
+// Read only the AX window with the same owner AND frame as the capture.
+// Never hand a browser URL, accessibility tree or address bar to the caller.
+@available(macOS 13.0, *)
+func companionWindowEvidence(_ front: SCWindow, _ request: [String: Any], _ result: inout [String: Any]) {
+    guard let pid = front.owningApplication?.processID, pid != getppid(), AXIsProcessTrusted(),
+          request["expectURL"] != nil || request["locate"] as? String == "@close" || request["guide"] as? Bool == true else { return }
+    func read(_ item: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+    func rect(_ item: AXUIElement) -> CGRect? {
+        var p = CGPoint.zero, s = CGSize.zero
+        guard let pos = read(item, kAXPositionAttribute), let size = read(item, kAXSizeAttribute),
+              CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
+              AXValueGetValue(pos as! AXValue, .cgPoint, &p), AXValueGetValue(size as! AXValue, .cgSize, &s) else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.35)
+    guard let windows = read(app, kAXWindowsAttribute) as? [AXUIElement] else { return }
+    let candidates = windows.filter { rect($0) == front.frame }
+    guard candidates.count == 1, let window = candidates.first else { return }
+    if request["locate"] as? String == "@close",
+       let close = read(window, kAXCloseButtonAttribute), CFGetTypeID(close) == AXUIElementGetTypeID(),
+       let button = rect(close as! AXUIElement), !button.isEmpty, front.frame.contains(button) {
+        result["labelPoint"] = [button.midX, button.midY]
+    }
+    // Guidance only. Read visible control names, never values, and refuse an
+    // ambiguous or unfinished search. A marker cannot be converted into input.
+    if request["guide"] as? Bool == true, let label = request["locate"] as? String,
+       !label.isEmpty, label.count <= 120, label != "@close" {
+        let aliases = ["设置": ["设置", "Settings", "偏好设置", "Preferences"],
+                       "主页": ["主页", "首页", "Home"], "搜索框": ["搜索框", "搜索", "Search"]]
+        let names = aliases[label] ?? [label]
+        let end = ProcessInfo.processInfo.systemUptime + 0.45
+        var pending = [window], seen = Set<AXUIElement>(), matches = [CGRect]()
+        while !pending.isEmpty && seen.count < 512 && ProcessInfo.processInfo.systemUptime < end {
+            let item = pending.removeFirst()
+            guard seen.insert(item).inserted else { continue }
+            let role = read(item, kAXRoleAttribute) as? String ?? ""
+            if ["AXButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+                "AXTextField", "AXSearchField", "AXTab"].contains(role),
+               [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].contains(where: { key in
+                   guard let text = read(item, key) as? String else { return false }
+                   return names.contains { text.localizedCaseInsensitiveCompare($0) == .orderedSame }
+               }), let bounds = rect(item), !bounds.isEmpty, front.frame.contains(bounds) {
+                if !matches.contains(bounds) { matches.append(bounds) }
+                if matches.count > 1 { break }
+            }
+            if let children = read(item, kAXChildrenAttribute) as? [AXUIElement] {
+                if pending.count + children.count > 512 { return }
+                pending.append(contentsOf: children)
+            }
+        }
+        if pending.isEmpty && matches.count == 1 {
+            result["labelPoint"] = [matches[0].midX, matches[0].midY]
+        }
+    }
+    if let target = request["expectURL"] as? String, let expected = URLComponents(string: target),
+       let document = read(window, kAXDocumentAttribute) as? String, let actual = URLComponents(string: document),
+       let host = expected.host, actual.host?.lowercased() == host.lowercased(),
+       actual.scheme == expected.scheme, actual.port == expected.port,
+       (actual.path.isEmpty ? "/" : actual.path) == (expected.path.isEmpty ? "/" : expected.path),
+       (expected.queryItems ?? []).allSatisfy({ actual.queryItems?.contains($0) == true }) {
+        result["urlMatched"] = true
+    }
+}
+
+@available(macOS 13.0, *)
+func companion(_ request: [String: Any]) async throws {
+    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    let visibleWindows = content.windows.filter { $0.windowLayer == 0 && $0.frame.width >= 48 && $0.frame.height >= 48
+        && $0.owningApplication != nil && $0.windowID != request["panel"] as? UInt32 }
+    let windows = visibleWindows.filter { $0.owningApplication?.processID != getppid() }
+    func key(_ window: SCWindow) -> String { "window:\(window.windowID):\(window.owningApplication!.processID)" }
+    if request["action"] as? String == "list" {
+        let rows = windows.prefix(128).map { window in
+            ["id": key(window), "app": String(window.owningApplication!.applicationName.prefix(80)),
+             "title": String((window.title ?? "").prefix(120))]
+        }
+        try line(["windows": rows]); return
+    }
+    guard request["action"] as? String == "capture", let source = request["id"] as? String else { throw Failure.invalid }
+    let filter: SCContentFilter
+    let frame: CGRect
+    if let window = windows.first(where: { key($0) == source }) {
+        filter = SCContentFilter(desktopIndependentWindow: window)
+        frame = window.frame
+    } else if let display = content.displays.first(where: { "screen:\($0.displayID)" == source }),
+              let panel = request["panel"] as? UInt32, panel > 0 {
+        let excluded = content.windows.filter { $0.windowID == panel && $0.owningApplication?.processID == getppid() }
+        guard !excluded.isEmpty else { throw Failure.unavailable }
+        filter = SCContentFilter(display: display, excludingWindows: excluded)
+        frame = display.frame
+    } else { try line(["error": "source"]); return }
+    let config = SCStreamConfiguration()
+    let compact = request["compactJPEG"] as? Bool == true
+    let scale = min(2, (compact ? 1280 : 1920) / max(frame.width, frame.height))
+    config.width = max(2, Int(frame.width * scale))
+    config.height = max(2, Int(frame.height * scale))
+    config.showsCursor = false
+    config.capturesAudio = false
+    config.queueDepth = 3
+    if #available(macOS 14.0, *) { config.ignoreShadowsSingleWindow = true }
+    let metadataOnly = request["metadataOnly"] as? Bool == true
+    let image = metadataOnly ? nil : try await SingleFrame().capture(filter, config)
+    // Live accepts text only. Read the same capture in memory, before JPEG
+    // compression. Keep the JPEG local in case this turn needs the agent.
+    var result: [String: Any] = ["frame": [frame.minX, frame.minY, frame.width, frame.height]]
+    if request["resolveTarget"] as? Bool == true {
+        // Get front-to-back order independently from the floating panel's focus.
+        // Exclude fully covered windows. Omit a title when its bar is occluded.
+        let order = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        var covered: [CGRect] = []
+        var visible: [[String: String]] = []
+        var front: SCWindow?
+        for item in order {
+            guard let id = item[kCGWindowNumber as String] as? UInt32,
+                  let window = visibleWindows.first(where: { $0.windowID == id }),
+                  let owner = window.owningApplication,
+                  (source.hasPrefix("screen:") || key(window) == source) else { continue }
+            let rect = window.frame.intersection(frame)
+            guard rect.width >= 24, rect.height >= 24 else { continue }
+            func exposed(_ p: CGPoint) -> Bool { rect.contains(p) && !covered.contains { $0.contains(p) } }
+            let titleVisible = exposed(CGPoint(x: window.frame.midX, y: window.frame.minY + 14))
+            let showing = titleVisible || [CGFloat(0.05), 0.5, 0.95].contains { x in
+                [CGFloat(0.05), 0.5, 0.95].contains { y in
+                    exposed(CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height))
+                }
+            }
+            covered.append(rect)
+            guard showing else { continue }
+            if front == nil { front = window }
+            var entry = ["app": String(owner.applicationName.prefix(80))]
+            if titleVisible, let title = window.title, title.count <= 160 { entry["title"] = title }
+            visible.append(entry)
+            if visible.count == 20 { break }
+        }
+        result["windows"] = visible
+        if let watch = request["watch"] as? [String: Any], let pid = watch["pid"] as? Int32,
+           let id = watch["windowId"] as? UInt32 {
+            result["windowVisible"] = order.contains {
+                $0[kCGWindowNumber as String] as? UInt32 == id && $0[kCGWindowOwnerPID as String] as? Int32 == pid
+            }
+        }
+        if let front, let owner = front.owningApplication, owner.processID == getppid() {
+            // A visible main window obscures the app behind it. Do not silently
+            // promote that app to the current target or allow self-automation.
+            result["ownWindow"] = true
+        } else if let front, let owner = front.owningApplication {
+            result["focus"] = ["id": owner.bundleIdentifier, "pid": owner.processID, "windowId": front.windowID] as [String: Any]
+            companionWindowEvidence(front, request, &result)
+            // Locate a requested label only in the top window. Never return OCR
+            // text, password values or a guessed match from the rest of the screen.
+            if let image, result["labelPoint"] == nil, let label = request["locate"] as? String, label != "@close", !label.isEmpty, label.count <= 120 {
+                // Vision can interpret a short Chinese label as Latin glyphs
+                // when English is first. Leave ordinary media inspection alone.
+                let chinese = label.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+                let matches = try inspect(image, preferringChinese: chinese).blocks.filter { block in
+                    block.text.localizedCaseInsensitiveCompare(label) == .orderedSame
+                }
+                if matches.count == 1 && matches[0].confidence >= 0.8 {
+                    let b = matches[0].box
+                    let p = CGPoint(x: frame.minX + (b[0] + b[2] / 2) * frame.width,
+                                    y: frame.minY + (1 - b[1] - b[3] / 2) * frame.height)
+                    if front.frame.contains(p) { result["labelPoint"] = [p.x, p.y] }
+                }
+            }
+        }
+        if let handler = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.org")!),
+           let bundle = Bundle(url: handler)?.bundleIdentifier {
+            result["browser"] = bundle
+        }
+    }
+    if request["pointOnly"] as? Bool == true {
+        // The private Service needs only a fresh location after driver startup.
+        // No screenshot, list of window titles or OCR transcript crosses this pipe.
+        try line(result.filter { $0.key == "focus" || $0.key == "labelPoint" })
+        return
+    }
+    guard let image else { try line(result); return }
+    if request["readText"] as? Bool == true {
+        result["screenText"] = try inspect(image).blocks.map(\.text).joined(separator: "\n")
+    }
+    // Qwen accepts at most 256 KB after base64 encoding.
+    let jpeg = try boundedJPEG(image, limit: (compact ? 180 : 768) * 1024)
+    result["data"] = jpeg.base64EncodedString()
+    try line(result)
+}
+
+func microphoneBuffer(_ data: Data) throws -> AVAudioPCMBuffer {
+    // AudioWorklet emits mono signed 16-bit little-endian samples at 24 kHz.
+    guard data.count >= 4800, data.count <= 24_000 * 2 * 60, data.count % 2 == 0,
+          let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: false),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count / 2)),
+          let channel = buffer.int16ChannelData?[0] else { throw Failure.invalid }
+    buffer.frameLength = buffer.frameCapacity
+    data.copyBytes(to: UnsafeMutableRawBufferPointer(start: channel, count: data.count))
+    return buffer
+}
+
+@available(macOS 26.0, *)
+func transcribeInstalled(_ audio: AVAudioPCMBuffer, locale: Locale) async throws -> String? {
+    guard SpeechTranscriber.isAvailable,
+          let language = await SpeechTranscriber.supportedLocale(equivalentTo: locale),
+          await SpeechTranscriber.installedLocales.contains(language) else { return nil }
+    let module = SpeechTranscriber(locale: language, preset: .transcription)
+    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
+          let converter = AVAudioConverter(from: audio.format, to: format) else { return nil }
+    let frames = ceil(Double(audio.frameLength) * format.sampleRate / audio.format.sampleRate)
+    guard let converted = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames) + 1024) else { return nil }
+    var supplied = false
+    var error: NSError?
+    let status = converter.convert(to: converted, error: &error) { _, flag in
+        if supplied { flag.pointee = .endOfStream; return nil }
+        supplied = true
+        flag.pointee = .haveData
+        return audio
+    }
+    guard status != .error, converted.frameLength > 0 else { return nil }
+    let analyzer = SpeechAnalyzer(modules: [module])
+    let inputs = AsyncStream<AnalyzerInput> { stream in
+        stream.yield(AnalyzerInput(buffer: converted))
+        stream.finish()
+    }
+    let result = Task<String, Error> {
+        var text = ""
+        for try await value in module.results where value.isFinal {
+            text += String(value.text.characters)
+        }
+        return text
+    }
+    do {
+        try await analyzer.start(inputSequence: inputs)
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
+        return try await result.value
+    } catch {
+        result.cancel()
+        await analyzer.cancelAndFinishNow()
+        throw error
+    }
+}
+
+// This command receives just one utterance via a private pipe. In particular,
+// do not pass /dev/fd paths to a framework which can reopen URLs out of process.
+func dictateMicrophone(_ language: String) async throws {
+    let limit = 24_000 * 2 * 60
+    var data = Data()
+    while let chunk = try FileHandle.standardInput.read(upToCount: 65_536), !chunk.isEmpty {
+        guard data.count + chunk.count <= limit else { throw Failure.capacity }
+        data.append(chunk)
+    }
+    let buffer = try microphoneBuffer(data)
+    let locale = Locale(identifier: language)
+    guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+        try line(["error": "VOICE_DICTATION"]); return
+    }
+    if #available(macOS 26.0, *), let text = try? await transcribeInstalled(buffer, locale: locale) {
+        try line(["transcript": text]); return
+    }
+    // Older Macs and languages not installed for SpeechAnalyzer can use the
+    // on-device dictation engine. Neither path downloads a model or sends audio.
+    guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else {
+        try line(["error": "VOICE_OFFLINE"]); return
+    }
+    guard recognizer.isAvailable else { throw Failure.speech }
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    request.requiresOnDeviceRecognition = true
+    request.shouldReportPartialResults = false
+    let task = recognizer.recognitionTask(with: request) { result, error in
+        if let result, result.isFinal {
+            try? line(["transcript": result.bestTranscription.formattedString])
+        } else if let error = error as NSError? {
+            switch (error.domain, error.code) {
+            case ("kAFAssistantErrorDomain", 1110): try? line(["transcript": ""])
+            case ("kAFAssistantErrorDomain", 1700): try? line(["error": "VOICE_DICTATION"])
+            case ("kLSRErrorDomain", 102): try? line(["error": "VOICE_OFFLINE"])
+            case ("kLSRErrorDomain", 201): try? line(["error": "VOICE_DICTATION_DISABLED"])
+            default: try? line(["error": "VOICE_TRANSCRIBE"])
+            }
+        } else { return }
+        exit(0)
+    }
+    request.append(buffer)
+    request.endAudio()
+    try await Task.sleep(nanoseconds: 60_000_000_000)
+    task.cancel()
+    throw Failure.speech
+}
+
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--companion-dictate" {
+    Task {
+        do { try await dictateMicrophone(CommandLine.arguments[2]) }
+        catch { try? line(["error": "VOICE_TRANSCRIBE"]) }
+        exit(0)
+    }
+    dispatchMain()
+}
+
+if CommandLine.arguments.dropFirst().elementsEqual(["--companion"]) {
+    if #available(macOS 13.0, *) {
+        // ScreenCaptureKit needs an initialized WindowServer connection on
+        // the main thread even though this helper has no windows of its own.
+        let application = NSApplication.shared
+        application.setActivationPolicy(.prohibited)
+        Task {
+            do { try await companion(input()); exit(0) }
+            catch { try? line(["error": "capture"]); exit(1) }
+        }
+        application.run()
+    }
+    exit(1)
+}
+
 func main() throws {
     let request = try input()
     if request["action"] as? String == "requestSpeechPermission" {
