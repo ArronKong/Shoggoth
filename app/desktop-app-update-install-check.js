@@ -48,6 +48,26 @@ async function checkDesktopAppInstallSpace({ downloadedFile, applicationPath,
   if (!archive.isFile() || !Number.isSafeInteger(archive.size) || archive.size <= 0) {
     throw new Error("APP_UPDATE_PACKAGE_UNAVAILABLE");
   }
+  let resolvedAppPath = applicationPath;
+  if (typeof fileSystem.realpath === "function") {
+    try { resolvedAppPath = await fileSystem.realpath(applicationPath); }
+    catch { resolvedAppPath = applicationPath; }
+  }
+  if (resolvedAppPath.includes("/AppTranslocation/") || applicationPath.includes("/AppTranslocation/")) {
+    return { blockReason: "install-permission" };
+  }
+  if (typeof fileSystem.access === "function") {
+    for (const target of new Set([resolvedAppPath, path.dirname(resolvedAppPath), stagingPath])) {
+      try {
+        await fileSystem.access(target, fs.constants.W_OK);
+      } catch (error) {
+        if (["EACCES", "EPERM", "EROFS"].includes(error?.code)) {
+          return { blockReason: "install-permission" };
+        }
+        throw error;
+      }
+    }
+  }
   // Read only ZIP metadata, never unpack a large update to estimate its size.
   // zipinfo is supplied by macOS; force English output for the numeric summary.
   const { stdout } = await run("/usr/bin/zipinfo", ["-t", downloadedFile], {
@@ -64,7 +84,7 @@ async function checkDesktopAppInstallSpace({ downloadedFile, applicationPath,
   // downloaded ZIP is therefore not the total disk space needed for installation.
   const locations = [
     { target: stagingPath, requiredBytes },
-    { target: applicationPath, requiredBytes: unpackedBytes + INSTALL_SPACE_RESERVE_BYTES },
+    { target: resolvedAppPath, requiredBytes: unpackedBytes + INSTALL_SPACE_RESERVE_BYTES },
   ];
   let stagingAvailableBytes;
   for (const location of locations) {

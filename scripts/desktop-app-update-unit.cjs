@@ -666,6 +666,169 @@ async function main() {
     assert.equal(item.deferred.length, 0);
   }
 
+  {
+    // App Translocation and write-access preflight checks
+    const archiveBytes = 1024;
+    let zipinfoCalls = 0;
+    const baseInput = {
+      downloadedFile: "/cache/update.zip",
+      applicationPath: "/Applications/Shoggoth.app",
+      stagingPath: "/cache",
+      run: async () => {
+        zipinfoCalls += 1;
+        return { stdout: "1 file, 2048 bytes uncompressed, 1024 bytes compressed:\n" };
+      },
+    };
+    const translocated = await checkDesktopAppInstallSpace({
+      ...baseInput,
+      fileSystem: {
+        stat: async () => ({ isFile: () => true, size: archiveBytes }),
+        realpath: async () => "/private/var/folders/xx/AppTranslocation/ABC/d/Shoggoth.app",
+        access: async () => assert.fail("translocated app must block before access checks"),
+        statfs: async () => assert.fail("translocated app must block before statfs"),
+      },
+    });
+    assert.deepEqual(translocated, { blockReason: "install-permission" });
+    assert.equal(zipinfoCalls, 0);
+
+    // realpath failure falls back to original applicationPath and checks write access
+    const checkedTargets = [];
+    const fallbackReadOnly = await checkDesktopAppInstallSpace({
+      ...baseInput,
+      fileSystem: {
+        stat: async () => ({ isFile: () => true, size: archiveBytes }),
+        realpath: async () => { throw new Error("realpath unavailable"); },
+        access: async (target, mode) => {
+          assert.equal(mode, fs.constants.W_OK);
+          checkedTargets.push(target);
+          if (target === "/Applications") throw Object.assign(new Error("read-only"), { code: "EROFS" });
+        },
+        statfs: async () => assert.fail("read-only volume must block before statfs"),
+      },
+    });
+    assert.deepEqual(fallbackReadOnly, { blockReason: "install-permission" });
+    assert.deepEqual(checkedTargets, ["/Applications/Shoggoth.app", "/Applications"]);
+
+    for (const code of ["EACCES", "EPERM", "EROFS"]) {
+      const blocked = await checkDesktopAppInstallSpace({
+        ...baseInput,
+        fileSystem: {
+          stat: async () => ({ isFile: () => true, size: archiveBytes }),
+          realpath: async (p) => p,
+          access: async (target) => {
+            if (target === "/cache") throw Object.assign(new Error("denied"), { code });
+          },
+          statfs: async () => assert.fail(`${code} must block before statfs`),
+        },
+      });
+      assert.deepEqual(blocked, { blockReason: "install-permission" });
+    }
+
+    // Unreadable archive still rejects (install-check-failed) even when realpath fails
+    await assert.rejects(checkDesktopAppInstallSpace({
+      ...baseInput,
+      fileSystem: {
+        stat: async () => ({ isFile: () => true, size: archiveBytes }),
+        realpath: async () => { throw new Error("realpath unavailable"); },
+        access: async () => {},
+        statfs: async () => ({ bsize: 1, bavail: 10 * 1024 ** 3 }),
+      },
+      run: async () => ({ stdout: "corrupt" }),
+    }), /PACKAGE_SIZE_UNKNOWN/u);
+
+    // Preflight permission failure must not stop background services and must allow manual re-check
+    let preflightStops = 0;
+    const permItem = fixture({
+      checkInstallSpace: async () => ({ blockReason: "install-permission" }),
+      prepareInstall: async () => { preflightStops += 1; return null; },
+    });
+    permItem.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
+    assert.equal(await permItem.handlers.get(CHANNELS.install)(permItem.event), false);
+    assert.equal(preflightStops, 0);
+    assert.equal(permItem.controller.getState().installBlockReason, "install-permission");
+    assert.equal(permItem.controller.getState().canCheck, true);
+    assert.equal(permItem.controller.getState().canInstall, true);
+    // Scheduled background check stays blocked while canInstall is true
+    await permItem.controller.check({ manual: false });
+    assert.equal(permItem.updater.checks, 0);
+    // Manual check is permitted
+    await permItem.handlers.get(CHANNELS.check)(permItem.event);
+    assert.equal(permItem.updater.checks, 1);
+    assert.equal(permItem.controller.getState().installBlockReason, null);
+    permItem.controller.dispose();
+  }
+
+  {
+    // signature-invalid clears downloadedFile & nativeUpdateReady, disables retry, allows manual re-check
+    const native = new EventEmitter();
+    let nativeChecks = 0;
+    native.checkForUpdates = () => { nativeChecks += 1; };
+    const item = fixture({ nativeUpdater: native });
+    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/bad.zip" });
+    assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
+    item.deferred.shift()();
+    assert.equal(nativeChecks, 1);
+    item.updater.emit("error", Object.assign(new Error("Code signature invalid"), { domain: "SQRLCodeSignatureErrorDomain", code: -1 }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(item.controller.getState().installBlockReason, "signature-invalid");
+    assert.equal(item.controller.getState().canInstall, false, "invalid signature cannot be retried");
+    assert.equal(item.controller.getState().canCheck, true, "manual re-check must be enabled after invalid signature");
+    assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
+    await item.handlers.get(CHANNELS.check)(item.event);
+    assert.equal(item.updater.checks, 1, "user can manually check for a fixed release");
+    item.controller.dispose();
+  }
+
+  {
+    // install-check-failed disables retry and allows manual re-check
+    const item = fixture({ checkInstallSpace: async () => { throw new Error("unreadable zip"); } });
+    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/corrupt.zip" });
+    assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
+    assert.equal(item.controller.getState().installBlockReason, "install-check-failed");
+    assert.equal(item.controller.getState().canInstall, false);
+    assert.equal(item.controller.getState().canCheck, true);
+    assert.equal(await item.handlers.get(CHANNELS.install)(item.event), false);
+    await item.handlers.get(CHANNELS.check)(item.event);
+    assert.equal(item.updater.checks, 1);
+    item.controller.dispose();
+  }
+
+  {
+    // Retryable install-failed allows manual re-check while blocking scheduled background check
+    const item = fixture();
+    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
+    assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
+    item.deferred.shift()();
+    item.updater.emit("error", new Error("temporary installer failure"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(item.controller.getState().installBlockReason, "install-failed");
+    assert.equal(item.controller.getState().canInstall, true);
+    assert.equal(item.controller.getState().canCheck, true);
+    await item.controller.check({ manual: false });
+    assert.equal(item.updater.checks, 0, "scheduled background check stays blocked while ready download is retryable");
+    await item.handlers.get(CHANNELS.check)(item.event);
+    assert.equal(item.updater.checks, 1, "manual re-check is allowed after install-failed");
+    item.controller.dispose();
+  }
+
+  {
+    // recoverFromQuitAbort recovers only from installing state
+    let restores = 0;
+    const item = fixture({ restoreAfterInstallFailure: async () => { restores += 1; } });
+    item.updater.emit("update-downloaded", { version: "0.8.126" });
+    await item.controller.recoverFromQuitAbort();
+    assert.equal(restores, 0, "recoverFromQuitAbort is a no-op when not installing");
+    assert.equal(await item.handlers.get(CHANNELS.install)(item.event), true);
+    assert.equal(item.controller.getState().status, "installing");
+    const recovered = await item.controller.recoverFromQuitAbort();
+    assert.equal(restores, 1);
+    assert.equal(recovered.status, "downloaded");
+    assert.equal(recovered.canCheck, true);
+    assert.equal(recovered.canInstall, true);
+    assert.equal(recovered.installBlockReason, "install-failed");
+    item.controller.dispose();
+  }
+
   console.log("Desktop App update controller unit: PASS");
 }
 
