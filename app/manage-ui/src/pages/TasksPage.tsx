@@ -211,14 +211,11 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
   const columns = board?.columns ?? [];
   const caps = board?.capabilities ?? {};
   const boardKind = caps.kind ?? descriptorKanbanKind;
-  // Hermes 旧契约在引入显式 flags 前就已提供评论/运行历史；保留该兼容基线。
-  // Shoggoth 与未知后端仍严格 fail closed，只认独立 capability。
-  const commentsEnabled = caps.comments === true || boardKind === "hermes";
-  const runsEnabled = caps.run === true || caps.retry === true || boardKind === "hermes";
+  const commentsEnabled = caps.comments === true;
+  const runsEnabled = caps.run === true || caps.retry === true || caps.runHistory === true;
   // OpenClaw 工作板走 1:1 官方视图（WorkboardView）；按 capability 分支，不特判后端 id。
   const isWorkboard = boardKind === "workboard";
   const isNativeBoard = boardKind === "native";
-  const isHermesBoard = boardKind === "hermes";
   // Hermes 多板：item 操作贯穿当前查看板（KAN-005/006）；"" = 服务端 current 板。
   const boardArg = activeBoard || undefined;
   // KAN-004: capabilities.moveTargets 缺省 = 不限制（OpenClaw）。目标列按白名单
@@ -347,7 +344,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
   // 动过就以用户的 sticky 选择为准。官方 lane_by_profile 默认是 **开**。
   const cfgApplied = useRef(false);
   useEffect(() => {
-    if (detailOnly || !isHermesBoard || cfgApplied.current) return;
+    if (detailOnly || !caps.boardConfig || cfgApplied.current) return;
     let alive = true;
     (async () => {
       const cfg = await getTaskBoardConfig(backend).catch(() => null);
@@ -362,13 +359,13 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
     return () => { alive = false; };
     // 只在后端切换时重试一次；setter 恒定
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [backend, detailOnly, isHermesBoard]);
+  }, [backend, detailOnly, caps.boardConfig]);
 
-  // Hermes orchestration settings (Slice 5).
+  // Orchestration settings (Slice 5).
   const loadOrch = useCallback(async () => {
     const requestedBackend = backend;
     const ticket = auxiliaryReqController.begin("orchestration", requestedBackend);
-    if (!isHermesBoard) {
+    if (!caps.orchestration) {
       if (auxiliaryReqController.isCurrent(ticket, backendRef.current)) setOrch(null);
       return;
     }
@@ -386,11 +383,11 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
       if (!auxiliaryReqController.isCurrent(ticket, backendRef.current)) return;
       setOrch(null);
     }
-  }, [auxiliaryReqController, backend, isHermesBoard]);
+  }, [auxiliaryReqController, backend, caps.orchestration]);
   useEffect(() => { loadOrch(); }, [loadOrch]);
   // Reset modal-extra inputs when the opened task changes.
   useEffect(() => { setWorkerLog(null); setReassignTo(""); setDepInput(""); }, [detail?.id]);
-  // Live updates (Slice 9): subscribe to the Hermes kanban event stream via the
+  // Live updates (Slice 9): subscribe to the kanban event stream via the
   // /__kanbanws broker; on any event, debounce-refetch (only while visible + no
   // modal open). Auto-reconnects. Refs keep the latest refresh/mode so the socket
   // doesn't reconnect on every modal toggle.
@@ -399,7 +396,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
   const reloadDetailRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => { refreshRef.current = refresh; modeRef.current = mode; });
   useEffect(() => {
-    if (!isHermesBoard) return;
+    if (!caps.liveEvents) return;
     let ws: WebSocket | null = null;
     let retry: number | undefined;
     let debounce: number | undefined;
@@ -437,7 +434,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
       if (debounce) window.clearTimeout(debounce);
       try { ws?.close(); } catch { /* ignore */ }
     };
-  }, [backend, activeBoard, isHermesBoard]);
+  }, [backend, activeBoard, caps.liveEvents]);
 
   const close = () => {
     detailReqRef.current += 1;
@@ -533,7 +530,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
 
   const buildPatch = (): TaskInput => {
     const p: TaskInput = { title: draft.title, body: draft.body, column: draft.column };
-    if (isHermesBoard) {
+    if (caps.createFields) {
       p.assignee = draft.assignee || undefined;
       p.priority = Number.isFinite(draft.priority) ? draft.priority : 0;
       // tenant/skills/goal 是官方 CreateTaskBody 独有（UpdateTaskBody 不含），
@@ -1179,19 +1176,19 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
   const renderCard = (tk: UnifiedTask) => (
     <div
       key={tk.id}
-      className={`kanban-card clickable${tk.live ? " is-live" : ""}${caps.kind === "hermes" ? hkStaleClass(tk) : ""}${
+      className={`kanban-card clickable${tk.live ? " is-live" : ""}${caps.staleIndicator ? hkStaleClass(tk) : ""}${
         selected.has(tk.id) ? " is-selected" : ""}${failedIds.has(tk.id) ? " is-failed" : ""}`}
       draggable={!!caps.drag}
       onDragStart={(e) => onCardDragStart(e, tk.id)}
       onDragEnd={endDrag}
       // Shift = 范围选，Ctrl/Cmd = 加选，普通点击 = 打开详情（官方 TaskCard 同款）。
       onClick={(e) => {
-        if (caps.kind === "hermes" && e.shiftKey) { e.preventDefault(); toggleRange(tk.id); return; }
-        if (caps.kind === "hermes" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); toggleSelect(tk.id); return; }
+        if (caps.bulkSelect && e.shiftKey) { e.preventDefault(); toggleRange(tk.id); return; }
+        if (caps.bulkSelect && (e.ctrlKey || e.metaKey)) { e.preventDefault(); toggleSelect(tk.id); return; }
         openView(tk.id);
       }}
     >
-      {caps.kind === "hermes" ? (
+      {caps.bulkSelect ? (
         <>
           <input
             type="checkbox"
@@ -1275,17 +1272,17 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             ))}
           </Select>
           <span className="muted">{t("tasks.boardTasks", { count: total })}</span>
-          {isHermesBoard && <button className="ui-cbtn ui-cbtn--sm" onClick={() => setBoardDialog(true)}>{t("tasks.newBoard")}</button>}
-          {isHermesBoard && caps.boardSettings && (
+          {caps.boardManagement && <button className="ui-cbtn ui-cbtn--sm" onClick={() => setBoardDialog(true)}>{t("tasks.newBoard")}</button>}
+          {caps.boardSettings && (
             <button className="ui-cbtn ui-cbtn--sm" onClick={() => setBoardSettingsOpen(true)}>{t("tasks.boardSettings")}</button>
           )}
           {/* 归档看板：挪进 boards/_archived/ 可恢复；default 板不给这个按钮。 */}
-          {isHermesBoard && currentBoard && currentBoard.slug !== "default" && (
+          {caps.boardManagement && currentBoard && currentBoard.slug !== "default" && (
             <button className="ui-cbtn ui-cbtn--sm" onClick={doArchiveBoard}>{t("tasks.archiveBoard")}</button>
           )}
         </div>
       )}
-      {caps.kind === "hermes" && caps.orchestration && orch && (
+      {caps.orchestration && orch && (
         <div className="hk-orch">
           <button className="ui-toggle" aria-pressed={orch.autoDecompose} onClick={toggleAuto}>
             {t("tasks.orchModeLabel")}: {orch.autoDecompose ? t("tasks.orchAuto") : t("tasks.orchManual")}
@@ -1334,7 +1331,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
           功能控件与处理函数零变化，只按设计稿重排 + 套 .kb-pill 胶囊壳。 */}
       <div className="ui-toolbar">
         <BackendTabs value={backend} onChange={onBackendChange} surface="kanban" />
-        {caps.kind === "hermes" && (
+        {caps.assigneeFilter && (
           <span className="kb-pill">
             <AgentGlyph />
             <Select value={assigneeFilter} onChange={setAssigneeFilter}>
@@ -1354,31 +1351,37 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             </Select>
           </span>
         )}
-        {caps.kind === "hermes" && (
+        {(caps.tenants || caps.archived || caps.lanes) && (
           <>
-            <span className="kb-pill">
-              <Select value={tenantFilter} onChange={setTenantFilter}>
-                <Option value="">{t("tasks.allTenants")}</Option>
-                {(board?.tenants ?? []).map((tn) => <Option key={tn} value={tn}>{tn}</Option>)}
-              </Select>
-            </span>
+            {caps.tenants && (
+              <span className="kb-pill">
+                <Select value={tenantFilter} onChange={setTenantFilter}>
+                  <Option value="">{t("tasks.allTenants")}</Option>
+                  {(board?.tenants ?? []).map((tn) => <Option key={tn} value={tn}>{tn}</Option>)}
+                </Select>
+              </span>
+            )}
             {/* 原生 checkbox 换成与工作板视图行同一套的 32px 胶囊开关（R268）。 */}
-            <button
-              type="button"
-              className="ui-toggle"
-              aria-pressed={includeArchived}
-              onClick={() => setIncludeArchived((v) => !v)}
-            >
-              {t("tasks.showArchived")}
-            </button>
-            <button
-              type="button"
-              className="ui-toggle"
-              aria-pressed={laneByProfile}
-              onClick={() => setLaneByProfile((v) => !v)}
-            >
-              {t("tasks.lanesByProfile")}
-            </button>
+            {caps.archived && (
+              <button
+                type="button"
+                className="ui-toggle"
+                aria-pressed={includeArchived}
+                onClick={() => setIncludeArchived((v) => !v)}
+              >
+                {t("tasks.showArchived")}
+              </button>
+            )}
+            {caps.lanes && (
+              <button
+                type="button"
+                className="ui-toggle"
+                aria-pressed={laneByProfile}
+                onClick={() => setLaneByProfile((v) => !v)}
+              >
+                {t("tasks.lanesByProfile")}
+              </button>
+            )}
             <button type="button" className="ui-toggle" onClick={clearFilters}>
               {t("tasks.clearFilters")}
             </button>
@@ -1390,10 +1393,10 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             onChange={setQuery}
             placeholder={t("tasks.searchPlaceholder")}
           />
-          {caps.kind === "hermes" && caps.dispatch && (
+          {caps.dispatch && (
             <button className="ui-cbtn" onClick={doNudge} disabled={nudging}>{t("tasks.nudge")}</button>
           )}
-          {caps.kind === "hermes" && caps.diagnostics && (
+          {caps.diagnostics && (
             <button className="ui-cbtn" onClick={openDiagnostics}>{t("tasks.diagnosticsBtn")}</button>
           )}
           <button
@@ -1406,7 +1409,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
         </span>
       </div>
 
-      {caps.kind === "hermes" && selected.size > 0 && (
+      {caps.bulkSelect && selected.size > 0 && (
         <div className="hk-bulkbar">
           <span className="hk-bulkbar-count">{t("tasks.bulkSelected", { count: selected.size })}</span>
           <Select value="" onChange={(v) => v && doBulk({ status: v })} disabled={bulkBusy}>
@@ -1464,7 +1467,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
         </div>
       )}
 
-      {caps.kind === "hermes" && !bannerDismissed && attentionTasks.length > 0 && (
+      {caps.staleIndicator && !bannerDismissed && attentionTasks.length > 0 && (
         <div className="hk-attn ui-banner ui-banner--danger">
           <div className="hk-attn-head">
             <span className={`hk-warn hk-warn--${attentionTasks[0].warnings!.highestSeverity}`}>
@@ -1498,7 +1501,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
       {error && <div className="error">{t("tasks.error", { msg: error })}</div>}
       {!loading && !error && columns.length === 0 && (
         <p className="muted">
-          {t("tasks.emptyBoard1")}{isHermesBoard ? t("tasks.emptyBoardHermesHint") : ""}{t("tasks.emptyBoard2")}
+          {t("tasks.emptyBoard1")}{caps.emptyBoardHint ? t("tasks.emptyBoardHermesHint") : ""}{t("tasks.emptyBoard2")}
         </p>
       )}
 
@@ -1512,7 +1515,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
               onDrop={(e) => caps.drag && onColDrop(e, col.id)}
             >
               <div className="kanban-col-head">
-                {caps.kind === "hermes" && (
+                {caps.bulkSelect && (
                   <input
                     type="checkbox"
                     className="hk-col-check"
@@ -1522,13 +1525,13 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                   />
                 )}
                 <span className="hk-colname">
-                  {caps.kind === "hermes" && (
+                  {caps.columnMeta && (
                     <span className="hk-dot" style={{ background: HERMES_COLUMN_META[col.id]?.dot || "var(--muted, #888)" }} />
                   )}
-                  {caps.kind === "hermes" ? (HERMES_COLUMN_META[col.id]?.label ?? colLabel(col)) : colLabel(col)}
+                  {caps.columnMeta ? (HERMES_COLUMN_META[col.id]?.label ?? colLabel(col)) : colLabel(col)}
                 </span>
                 <span className="muted">{col.tasks.length}</span>
-                {caps.kind === "hermes" && (
+                {caps.columnMeta && (
                   <button
                     type="button"
                     className="hk-col-add"
@@ -1537,13 +1540,13 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                   >+</button>
                 )}
               </div>
-              {caps.kind === "hermes" && HERMES_COLUMN_META[col.id]?.subtitle && (
+              {caps.columnMeta && HERMES_COLUMN_META[col.id]?.subtitle && (
                 <div className="hk-colsub muted">{HERMES_COLUMN_META[col.id].subtitle}</div>
               )}
               <div className="kanban-col-body">
                 {(() => {
                   const shown = col.tasks.filter(matchCard);
-                  if (caps.kind === "hermes" && laneByProfile && col.id === "running" && shown.length > 0) {
+                  if (caps.lanes && laneByProfile && col.id === "running" && shown.length > 0) {
                     const byProfile: Record<string, UnifiedTask[]> = {};
                     for (const tk of shown) {
                       const k = tk.assignee || "(unassigned)";
@@ -1566,7 +1569,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             </div>
           ))}
           {/* 垃圾桶：拖卡进来 = 永久删除（拖的是选中批则整批删）。仅拖拽中高亮。 */}
-          {caps.kind === "hermes" && caps.bulkDelete && (
+          {caps.bulkDelete && (
             <div
               className={`hk-trash${dragId ? " is-active" : ""}${trashOver ? " is-over" : ""}`}
               onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (!trashOver) setTrashOver(true); }}
@@ -1633,7 +1636,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
               {detail.labels && detail.labels.length > 0 && (
                 <DetailRow label={t("tasks.labelsField")}>{detail.labels.join(", ")}</DetailRow>
               )}
-              {isHermesBoard && (
+              {caps.createFields && (
                 <>
                   {detail.tenant && <DetailRow label={t("tasks.tenantLabel")}>{detail.tenant}</DetailRow>}
                   {detail.skills && detail.skills.length > 0 && (
@@ -1664,7 +1667,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             </ModalSection>
             {/* 状态动作行：按当前状态启停（→running 不给按钮——PATCH 直接拒，
                 任务只能经 dispatcher 的 claim 进 running）。破坏性转换先确认。 */}
-            {caps.kind === "hermes" && (
+            {caps.statusActions && (
               <ModalSection title={t("tasks.statusActions")}>
                 <div className="settings-actions">
                   <button className="btn-sm" disabled={detail.column === "triage"} onClick={() => quickMove(detail.id, "triage")}>→ triage</button>
@@ -1705,7 +1708,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             </ModalSection>
             {/* Specify / Decompose 只对 triage 列的卡有意义——别的列上游一律
                 ok:false «not in triage»，官方索性只在 triage 显示（R360 对齐）。 */}
-            {isHermesBoard && detail.column === "triage" && (
+            {caps.orchestration && detail.column === "triage" && (
               <ModalSection title={t("tasks.orchestration")}>
                 <div className="settings-actions">
                   <button onClick={() => runAction("specify")} disabled={actionBusy !== null}>
@@ -1721,7 +1724,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
 
             {/* 结果：result 缺席时退到最近一次 run 的 summary；done 却两者皆无时
                 给出明确说明（父卡指向子任务结果区），别只留一片空白。 */}
-            {isHermesBoard && (detail.result || detail.latestSummary) && (
+            {caps.taskResults && (detail.result || detail.latestSummary) && (
               <ModalSection title={detail.result ? t("tasks.resultLabel") : t("tasks.finalResultLabel")}>
                 <div
                   className="md-body"
@@ -1729,7 +1732,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                 />
               </ModalSection>
             )}
-            {isHermesBoard && !detail.result && !detail.latestSummary && detail.column === "done" && (
+            {caps.taskResults && !detail.result && !detail.latestSummary && detail.column === "done" && (
               <ModalSection title={t("tasks.resultLabel")}>
                 <p className="muted">
                   {(detail.linkIds?.children.length ?? 0) > 0 ? t("tasks.doneParentNote") : t("tasks.doneNoResult")}
@@ -1737,7 +1740,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
               </ModalSection>
             )}
             {/* 子任务结果：父卡自己常常没有产出，实质工作在子卡里。 */}
-            {isHermesBoard && detail.childResults && detail.childResults.length > 0 && (
+            {caps.taskResults && detail.childResults && detail.childResults.length > 0 && (
               <ModalSection title={`${t("tasks.childResults")} (${detail.childResults.length})`}>
                 <div className="hk-child-list">
                   {detail.childResults.map((c) => (
@@ -1762,7 +1765,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
               <AttachmentsSection ctx={detailCtx} attachments={detail.attachments || []} />
             )}
             {caps.homeChannels && detailCtx && <HomeSubsSection ctx={detailCtx} />}
-            {isHermesBoard && caps.links && (
+            {caps.links && (
               <ModalSection title={t("tasks.dependencies")}>
                 {detail.linkIds && (detail.linkIds.parents.length > 0 || detail.linkIds.children.length > 0) ? (
                   <div className="hk-dep-list">
@@ -1800,7 +1803,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                 </div>
               </ModalSection>
             )}
-            {isHermesBoard && (
+            {caps.workerLog && (
               <ModalSection
                 title={`${t("tasks.workerLog")}${workerLog?.sizeBytes ? ` (${workerLog.sizeBytes} B)` : ""}`}
               >
@@ -1826,7 +1829,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
 
             {/* Hermes 走官方那套完整恢复动作（含 cli_hint 复制 / open_docs /
                 内联 profile 选择器）；OpenClaw 工作板保留原来的简单渲染。 */}
-            {caps.kind === "hermes" && detailCtx ? (
+            {caps.diagnostics && detailCtx ? (
               <DiagnosticCards
                 ctx={detailCtx}
                 task={detail}
@@ -1982,7 +1985,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                       {r.sessionKey && <button className="ui-cbtn ui-cbtn--sm"
                         onClick={() => navigate(`/chat?backend=${encodeURIComponent(backend)}&session=${encodeURIComponent(r.sessionKey!)}`)}>
                         {t("tasks.openRunConversation")}</button>}
-                      {caps.kind === "hermes" && r.metadata && Object.keys(r.metadata).length > 0 && (
+                      {caps.runMetadata && r.metadata && Object.keys(r.metadata).length > 0 && (
                         <details className="hk-run-meta">
                           <summary>{t("tasks.runMetadata")}</summary>
                           <code>{JSON.stringify(r.metadata, null, 2)}</code>
@@ -2007,7 +2010,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
               ) : (
                 <p className="muted">{t("tasks.noComments")}</p>
               )}
-              {isHermesBoard && <p className="field-hint">{t("tasks.commentHint")}</p>}
+              {caps.commentHint && <p className="field-hint">{t("tasks.commentHint")}</p>}
               {commentsEnabled && (
                 <div className="comment-composer">
                   <TextArea
@@ -2121,7 +2124,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             <TextInput value={draft.labels} onChange={(e) => setDraftField("labels", e.target.value)} />
           </Field>
         )}
-        {isHermesBoard && (
+        {caps.createFields && (
           <div className="field-row">
             <Field label={t("tasks.assigneeField")}>
               <TextInput
@@ -2139,7 +2142,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             </Field>
           </div>
         )}
-        {isHermesBoard && (
+        {caps.createFields && (
           <>
             <div className="field-row">
               <Field label={t("tasks.tenantLabel")} hint={mode === "edit" ? t("tasks.hermesCreateOnlyHint") : undefined}>
