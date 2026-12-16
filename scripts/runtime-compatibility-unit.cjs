@@ -103,8 +103,10 @@ test("native account readiness requires protocol, auth and catalog proof; rechec
   assert.equal(row("grok-build").readiness, "unverified");
   assert.equal(row("deepseek-harness").readiness, "unverified");
   assert.equal(row("opencode").readiness, "auth-required");
-  assert.equal(row("claude-code").releaseEnabled, true);
-  assert.equal(row("claude-code").readiness, "ready");
+  assert.equal(row("claude-code").releaseEnabled, false);
+  assert.equal(row("claude-code").readiness, "unverified");
+  assert.ok(calls.every(([, id]) => id !== row("claude-code").runtimeAccountId));
+  assert.ok((await backend.listOAuthProviders()).providers.every(p => p.id !== row("claude-code").runtimeAccountId));
   const piId = row("pi").runtimeAccountId;
   assert.deepEqual(backend._bindingAvailability("", "pi", piId), { available: false, reason: "runtime-incompatible" });
   assert.throws(() => backend._assertRuntimeEnabled({ runtime: "pi", runtimeAccountId: piId }), { code: "RUNTIME_INCOMPATIBLE" });

@@ -8,6 +8,7 @@ import { useNavigationGuard } from "../../lib/navigation-guard";
 import type { AgentMemoryCandidate, AgentMemoryCandidatePage, AgentMemoryExplanation,
   AgentMemoryImportStatus, AgentMemoryItem, AgentMemoryPage, AgentTranscriptEventPage } from "../../types";
 import AgentSharedMemoryList from "./AgentSharedMemoryList";
+import PreferenceSuggestions from "./PreferenceSuggestions";
 import s from "./AgentMemoryEditor.module.css";
 import CodexMemoryImportReportDialog from "./CodexMemoryImportReportDialog";
 
@@ -17,7 +18,7 @@ const awaitsConfirmation = (item: AgentMemoryItem) => item.sourceRefs.some((ref)
 
 // Edit authoritative records, not the bounded Markdown projection. Unloaded
 // records, provenance and workspace bindings must survive edits to this page.
-export default function AgentMemoryEditor({ backendId, agentId }: { backendId: string; agentId: string }) {
+export default function AgentMemoryEditor({ backendId, agentId, preferences }: { backendId: string; agentId: string; preferences?: boolean }) {
   const { t } = useTranslation();
   const toast = useToast();
   const [page, setPage] = useState<AgentMemoryPage | null>(null);
@@ -75,7 +76,7 @@ export default function AgentMemoryEditor({ backendId, agentId }: { backendId: s
   };
 
   const loadCandidates = async (append = false, status: "pending" | "all" = candidateStatus) => {
-    if (backendId !== "shoggoth" || candidateInFlight.current) return;
+    if (preferences || backendId !== "shoggoth" || candidateInFlight.current) return;
     sourceGeneration.current++;
     setSourceLoading(null);
     candidateInFlight.current = true;
@@ -343,6 +344,8 @@ export default function AgentMemoryEditor({ backendId, agentId }: { backendId: s
   return (
     <div className={s.editor} aria-label={t("agents.memoryEditor")}>
       <p className={s.hint}>{t("agents.memoryExplain")}</p>
+      {preferences && !auditMode && <PreferenceSuggestions backend={backendId} agent={agentId}
+        revision={page?.revision} onSaved={() => void load()} />}
       {importStatus?.supported && importStatus.applicable && importStatus.state
         && ["running", "completed", "deferred", "abandoned", "failed"].includes(importStatus.state) && <p className={s.hint}>
         {t(`agents.${importStatus.task ? "memoryCodexTask" : "memoryCodexImport"}.${importStatus.state}`, {
@@ -384,7 +387,7 @@ export default function AgentMemoryEditor({ backendId, agentId }: { backendId: s
             <button type="submit" disabled={busy || !content.trim()}>{t("common.save")}</button>
           </div>
         </form>}
-        {!auditMode && backendId === "shoggoth" && <section className={s.candidates}
+        {!auditMode && !preferences && backendId === "shoggoth" && <section className={s.candidates}
           aria-label={t("agents.memoryCandidatesTitle")}>
           <div className={s.candidateHeading}>
             <div>

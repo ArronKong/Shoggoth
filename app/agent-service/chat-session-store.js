@@ -3,6 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 const {
   atomicWritePrivateFile,
   preparePrivateParent,
@@ -271,6 +272,7 @@ function validateContainer(value, { getProfileBinding = null, paths } = {}) {
   let activeCreateCount = 0;
   let deletedCreateCount = 0;
   const sessionCreateKeys = new Set();
+  const companionKeys = new Set();
   const operationIds = new Set();
   for (const [operationId, raw] of Object.entries(value.createOperations)) {
     const operation = normalizeCreateOperation(raw, true);
@@ -285,6 +287,7 @@ function validateContainer(value, { getProfileBinding = null, paths } = {}) {
     }
     operationIds.add(operationId);
     sessionCreateKeys.add(operation.sessionKey);
+    if (operationId.startsWith("screen-companion-")) companionKeys.add(operation.sessionKey);
     if (operation.state === "active") activeCreateCount += 1;
     else deletedCreateCount += 1;
     createOperations[operationId] = operation;
@@ -334,7 +337,9 @@ function validateContainer(value, { getProfileBinding = null, paths } = {}) {
     // receipt until continuation commits the replacement.
     const detachedInvariant = ["ready", "archived", "delete_pending"].includes(session.status)
       && session.runtimeSessionId === null && binding?.state === "bound";
-    if (!draftInvariant && !bindingInvariant && !boundInvariant && !detachedInvariant) {
+    const closedCompanion = companionKeys.has(sessionKey) && ["archived", "delete_pending"].includes(session.status)
+      && session.runtimeSessionId === null && binding === null;
+    if (!draftInvariant && !bindingInvariant && !boundInvariant && !detachedInvariant && !closedCompanion) {
       throw chatSessionError("CHAT_SESSION_STORE_CORRUPT", "ChatSession binding 反向不变量无效");
     }
   }
@@ -619,6 +624,26 @@ class ChatSessionStore {
     return clone(this.container.createOperations[operationId] || null);
   }
 
+  // Creation receipts survive renames. Never infer ownership from a visible
+  // title or fall back to the Agent's current chat.
+  isCompanionSession(sessionKey) {
+    this.#assertOpen();
+    return this.#indexedSessions().companionKeys.has(sessionKey);
+  }
+
+  getCompanionSession(profileId) {
+    this.#assertOpen();
+    let latest = null;
+    for (const operation of Object.values(this.container.createOperations)) {
+      if (operation.profileId !== profileId || operation.state !== "active"
+        || !operation.operationId.startsWith("screen-companion-")) continue;
+      const session = this.container.sessions[operation.sessionKey];
+      if ((session?.status === "draft" || session?.status === "ready")
+        && (!latest || session.createdAt >= latest.createdAt)) latest = session;
+    }
+    return latest && clone(latest);
+  }
+
   getLegacyDefaultSession(profileId) {
     this.#assertOpen();
     for (const operation of Object.values(this.container.createOperations)) {
@@ -886,6 +911,8 @@ class ChatSessionStore {
     if (session.revision !== revision) throw chatSessionError("CHAT_SESSION_REVISION_CONFLICT", "会话已更新");
     this.#resolveBinding(session.profileId, bindingId);
     const nextRuntimeSelection = withModelProvider({ bindingId, model, permissionMode, modelSettings }, modelProviderRef);
+    // A handoff already in progress is fenced by the session revision.
+    if (isDeepStrictEqual(session.nextRuntimeSelection, nextRuntimeSelection)) return this.getSession(sessionKey);
     const updated = normalizeSession({ ...session, nextRuntimeSelection, revision: session.revision + 1,
       updatedAt: Math.max(this.#currentTime(), session.updatedAt) });
     this.container = this.#write({ ...this.container, revision: this.container.revision + 1,
@@ -1163,7 +1190,13 @@ class ChatSessionStore {
         if (!byProfile.has(session.profileId)) byProfile.set(session.profileId, []);
         byProfile.get(session.profileId).push(session);
       }
-      this.#sessionIndex = { source, byId, byProfile, digests: new Map() };
+      // Listing and search both check every session. Index the receipts once
+      // per store revision, including older conversations of the same Agent.
+      const companionKeys = new Set();
+      for (const op of Object.values(this.container.createOperations)) {
+        if (op.state === "active" && op.operationId.startsWith("screen-companion-")) companionKeys.add(op.sessionKey);
+      }
+      this.#sessionIndex = { source, byId, byProfile, companionKeys, digests: new Map() };
     }
     return this.#sessionIndex;
   }
@@ -1536,10 +1569,12 @@ class ChatSessionStore {
       .some((operation) => operation.sessionKey === sessionKey && operation.state === "pending")) {
       throw chatSessionError("CHAT_REMOTE_OPERATION_CONFLICT", "ChatSession 已有待补偿远端操作");
     }
-    if ((kind === "rename" || kind === "archive") && session.status !== "ready") {
+    // Unsent and legacy Companion chats may have no native thread yet.
+    const localCompanion = session.status === "draft" && this.isCompanionSession(sessionKey);
+    if ((kind === "rename" || kind === "archive") && session.status !== "ready" && !localCompanion) {
       throw chatSessionError("CHAT_REMOTE_OPERATION_CONFLICT", "ChatSession 当前状态不允许该操作");
     }
-    if (kind === "delete" && !["ready", "archived"].includes(session.status)) {
+    if (kind === "delete" && !["ready", "archived"].includes(session.status) && !localCompanion) {
       throw chatSessionError("CHAT_REMOTE_OPERATION_CONFLICT", "ChatSession 当前状态不允许删除");
     }
     const operation = normalizeRemoteOperation({
@@ -1667,7 +1702,9 @@ class ChatSessionStore {
     const sessions = { ...candidate.sessions };
     for (const [key, session] of Object.entries(sessions)) {
       const prior = this.container.sessions[key];
-      if (prior && JSON.stringify(session) !== JSON.stringify(prior)) {
+      // Timeline activity updates the list's container revision. Only a change
+      // to the session itself invalidates an in-flight model choice or handoff.
+      if (prior && session !== prior && JSON.stringify({ ...session, updatedAt: prior.updatedAt }) !== JSON.stringify(prior)) {
         sessions[key] = { ...session, revision: prior.revision + 1 };
       }
     }

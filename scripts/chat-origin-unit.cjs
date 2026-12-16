@@ -82,6 +82,13 @@ async function main() {
     assert.strictEqual(isAllowedBrowserOrigin("https://evil.com", undefined), false));
 
   console.log("\nproxy-gateway isAllowedInboundOrigin");
+  await check("empty port allowlist denies browser origins", () =>
+    assert.strictEqual(isAllowedInboundOrigin("http://127.0.0.1:18799", []), false));
+  await check("only serialized HTTP origins accepted", () => {
+    for (const value of ["file://localhost:18799", "http://127.0.0.1:18799/path", "http://user@127.0.0.1:18799"]) {
+      assert.strictEqual(isAllowedInboundOrigin(value, [18799]), false);
+    }
+  });
   await check("native client without Origin allowed", () =>
     assert.strictEqual(isAllowedInboundOrigin(undefined, [18799]), true));
   await check("configured port allowed", () =>
@@ -96,32 +103,6 @@ async function main() {
     assert.strictEqual(isAllowedInboundOrigin("https://evil.com", undefined), false));
   await check("unconfigured ports fall back to loopback-host-only", () =>
     assert.strictEqual(isAllowedInboundOrigin("http://127.0.0.1:3000", undefined), true));
-
-  // ---- /__api 管理面的 CSRF 守卫 ----
-  // Host 检查挡不住 evil.com 或本机其它端口页面直接 POST 本机（它们发的正是本机 Host），
-  // 而 /__api 上挂着 host/open-path、inspirations/media/reveal 等高权路由。
-  // 这里钉住：守卫锁定当前监听端口（selfPort），并拒绝非 same-origin/none 的 Sec-Fetch-Site。
-  console.log("\nstatic-server /__api origin guard");
-  const staticServerSrc = fs.readFileSync(
-    path.join(__dirname, "..", "app", "static-server.js"),
-    "utf8",
-  );
-
-  await check("/__api 分发前有端口锁定 Origin 守卫", () =>
-    assert.match(
-      staticServerSrc,
-      /pathname\.startsWith\("\/__api\/"\)[\s\S]{0,400}?isAllowedBrowserOrigin\(req\.headers\.origin,\s*selfPort\)/,
-    ));
-  await check("hasShoggothMutationOrigin 同样传递 selfPort", () =>
-    assert.match(
-      staticServerSrc,
-      /function hasShoggothMutationOrigin\(req,\s*selfPort[\s\S]{0,160}?isAllowedBrowserOrigin\(req\.headers\.origin,\s*selfPort\)/,
-    ));
-  await check("/__api 拒绝 same-site 及非 same-origin/none 的 Sec-Fetch-Site", () =>
-    assert.match(
-      staticServerSrc,
-      /fetchSite\s*&&\s*fetchSite\s*!==\s*"same-origin"\s*&&\s*fetchSite\s*!==\s*"none"/,
-    ));
 
   console.log("\nstatic-server /__api live HTTP enforcement");
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-origin-unit-"));
@@ -145,6 +126,29 @@ async function main() {
   try {
     const rogueOrigin = `http://127.0.0.1:${srv.port === 59999 ? 59998 : 59999}`;
     const sameOrigin = `http://127.0.0.1:${srv.port}`;
+
+    for (const site of ["same-origin", "none", "same-site", "cross-site", "unknown"]) {
+      await check(`management request with Sec-Fetch-Site: ${site}`, async () => {
+        const before = hostCalls.length;
+        const allowed = site === "same-origin" || site === "none";
+        const res = await httpRequest({
+          port: srv.port, method: "POST", reqPath: "/__api/host/open-path",
+          headers: { Origin: sameOrigin, "Sec-Fetch-Site": site, "Content-Type": "application/json" },
+          body: JSON.stringify({ path: workDir }),
+        });
+        assert.equal(res.status, allowed ? 200 : 403);
+        assert.equal(hostCalls.length, before + Number(allowed));
+        hostCalls.length = before;
+      });
+    }
+    await check("valid origin but untyped JSON is refused", async () => {
+      const res = await httpRequest({
+        port: srv.port, method: "POST", reqPath: "/__api/host/open-path",
+        headers: { Origin: sameOrigin }, body: JSON.stringify({ path: workDir }),
+      });
+      assert.equal(res.status, 415);
+      assert.equal(hostCalls.length, 0);
+    });
 
     await check("cross-port POST with same-site + text/plain to /__api/host/open-path returns 403", async () => {
       const res = await httpRequest({
@@ -243,7 +247,7 @@ async function main() {
         body: JSON.stringify({ path: workDir }),
       });
       assert.strictEqual(res.status, 200);
-      assert.deepStrictEqual(hostCalls[hostCalls.length - 1], ["openPath", workDir]);
+      assert.deepStrictEqual(hostCalls[hostCalls.length - 1], ["openPath", fs.realpathSync(workDir)]);
     });
 
     await check("same-port POST with same-origin succeeds on /__api/inspirations/media/reveal", async () => {

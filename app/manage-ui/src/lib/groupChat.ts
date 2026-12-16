@@ -47,13 +47,14 @@ export async function isGroupInternalSession(sessionKey: string): Promise<boolea
   return internalKeys.has(sessionKey);
 }
 
-export function useGroupChats() {
+export function useGroupChats(subscribe = true) {
   const [groups, setGroups] = useState<GroupChatView[]>([]);
   // 设置里关闭群功能后入口隐藏；群列表仍要拉，用来把群内部会话排除出普通会话列表。
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(subscribe);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
   const refresh = useCallback(() => refreshRef.current?.() ?? Promise.resolve(), []);
   useEffect(() => {
+    if (!subscribe) return;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let inFlight: Promise<void> | null = null;
@@ -110,7 +111,7 @@ export function useGroupChats() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [subscribe]);
   return { groups, enabled, refresh };
 }
 
