@@ -727,7 +727,7 @@ header.page-head {
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-compact);
   background: var(--ui-surface-1);
-  box-shadow: var(--ui-shadow-hover);
+  box-shadow: var(--ui-floating-surface-shadow);
 }
 
 .cron-menu-item {

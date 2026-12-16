@@ -15,7 +15,7 @@
   border: 0;
   border-radius: 14px;
   background: #fff;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  box-shadow: var(--ui-floating-surface-shadow);
   color: var(--quota-text);
   color-scheme: light;
   font-size: 0.75rem;

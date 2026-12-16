@@ -8,7 +8,7 @@ const CHANNELS = Object.fromEntries(["preferences", "capture-shortcut", "set-sho
   .map(name => [name, PREFIX + name]));
 
 function createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeImage, globalShortcut, screen, ipcMain,
-  configStore, getMainWindow, showMainWindow, getUiOrigin, getLocale, stopBackend, quit }) {
+  configStore, getMainWindow, showMainWindow, getUiOrigin, getLocale, stopBackend, quit, openCompanion }) {
   let window = null, tray = null, disposed = false, busy = false, loaded = false, presenting = false, capturing = false;
   let stoppingBackend = false;
   let visibleRequested = false, presentationId = 0;
@@ -181,6 +181,8 @@ function createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeI
     const zh = getLocale() === "zh-CN";
     tray.popUpContextMenu(Menu.buildFromTemplate([
       { label: zh ? "记录灵感" : "Capture a thought", click: toggle },
+      ...(openCompanion && configStore.read().companion?.enabled
+        ? [{ label: zh ? "陪伴模式" : "Companion", click: openCompanion }] : []),
       { label: zh ? "打开 Shoggoth" : "Open Shoggoth", click: openMainWindow },
       { type: "separator" },
       { label: stoppingBackend ? (zh ? "正在退出后端…" : "Stopping backend…") : (zh ? "退出后端" : "Stop backend"),

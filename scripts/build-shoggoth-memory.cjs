@@ -76,6 +76,9 @@ async function main() {
     // Keep shared node_modules links relative to this checkout in bundle labels.
     // Otherwise identical inputs produce different bytes in a managed worktree.
     metafile: true, legalComments: "inline", nodePaths: [deps], preserveSymlinks: true,
+    // nodePaths is a fallback. Hoisted desktop or ancestor packages must
+    // never shadow these four inputs of the checked-in memory bundle.
+    alias: Object.fromEntries(["ipaddr.js", "p-map", "ieee754", "partial-json"].map(name => [name, path.join(deps, name)])),
     define: { SEALED_RUNTIME_BUILD: "true", "import.meta.url": "__filename" },
     tsconfigRaw: { compilerOptions: { experimentalDecorators: false } },
     outfile: "app/agent-service/shoggoth-memory/core.cjs",

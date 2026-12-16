@@ -54,18 +54,19 @@ test("权威清单 schema 完整且所有字段恰好归入一个分类", () => 
   }
 });
 
-test("插件账本和密文容器各自持有 Connection 与凭据权威", () => {
-  const pluginStore = DATA_AUTHORITY_MANIFEST.stores.plugins;
-  assert.equal(pluginStore.schemaVersion,
-    require("../app/agent-service/plugin-store").PLUGIN_STORE_SCHEMA_VERSION);
-  assert.deepEqual(pluginStore.records.PluginConnection.authority,
-    ["connectionId", "installationId", "componentId", "endpointIdentity",
-      "principalIdentity", "credentialRef", "state", "authRevision", "revision"]);
-  assert.deepEqual(pluginStore.records.PluginBinding.authority,
-    ["bindingId", "subjectKind", "subjectId", "installationId", "componentId",
-      "componentKind", "connectionId", "enabled", "revision"]);
-  assert.ok(pluginStore.records.PluginGrant.authority.includes("epoch"));
-  assert.ok(pluginStore.records.PluginCapabilityCall.authority.includes("phase"));
+test("退役插件只保留升级证据，连接配置和凭据密文由独立存储持有", () => {
+  const { stores } = DATA_AUTHORITY_MANIFEST;
+  assert.equal(Object.hasOwn(stores, "plugins"), false);
+  const pluginStore = stores.retiredPluginPlatform;
+  assert.equal(pluginStore.schemaVersion, 2);
+  assert.equal(pluginStore.backupRequired, true);
+  assert.deepEqual(Object.keys(pluginStore.records), ["LegacyPluginEvidence"]);
+  assert.deepEqual(pluginStore.records.LegacyPluginEvidence.authority,
+    ["opaqueLegacyBytes", "retirementReceipt", "upgradeSnapshot"]);
+  assert.ok(pluginStore.pathRules.includes("stateDir/plugins/catalog.sqlite"));
+  assert.ok(pluginStore.pathRules.includes("stateDir/connectors/legacy-platform-retired-v1.json"));
+  assert.deepEqual(stores.mcpConnectors.records.McpConnector.authority,
+    ["id", "source", "transport", "auth", "secretRef", "setup", "status", "lastCheck", "disabledProfileIds"]);
   assert.equal(pluginStore.pathRules.includes("stateDir/encrypted-secrets.json"), false);
   const secrets = DATA_AUTHORITY_MANIFEST.stores.encryptedSecrets;
   assert.deepEqual(secrets.pathRules, ["stateDir/encrypted-secrets.json"]);
@@ -96,9 +97,28 @@ test("外部插件审批双库属于派生审计并由 authority 备份保留", 
     assert.deepEqual(record.runtimeCache, []);
     assert.deepEqual(record.uiCache, []);
   }
-  assert.equal(DATA_AUTHORITY_MANIFEST.stores.plugins.pathRules
+  assert.equal(DATA_AUTHORITY_MANIFEST.stores.retiredPluginPlatform.pathRules
     .some(rule => audit.pathRules.includes(rule)), false);
-  assert.match(audit.recovery, /neither file authorizes tool execution/u);
+  assert.match(audit.recovery, /opens only those copies read-only/u);
+  assert.match(audit.recovery, /Original bytes are never reconciled, pruned or written and cannot authorize execution/u);
+});
+
+test("跟进范围、批准和投递归守望库，通知协调记录不提供执行权限", () => {
+  const { conditionWatch, heartbeat } = DATA_AUTHORITY_MANIFEST.stores;
+  assert.equal(conditionWatch.schemaVersion, 6);
+  assert.equal(conditionWatch.backupRequired, true);
+  assert.deepEqual(conditionWatch.pathRules, ["stateDir/condition-watches.sqlite", "stateDir/condition-watches.sqlite-wal"]);
+  const { Watch, FollowUp, FollowUpAction, FollowUpEvent, FollowUpOutbox } = conditionWatch.records;
+  for (const field of ["budget", "hints", "checkpoint"]) assert.ok(Watch.authority.includes(field));
+  for (const field of ["target", "source", "binding", "fact", "epoch", "draft", "action", "sendFingerprint", "restoredScope"])
+    assert.ok(FollowUp.authority.includes(field));
+  assert.deepEqual(FollowUpAction.authority, ["id", "followId", "version", "draftVersion", "digest", "state", "submittedAt"]);
+  assert.deepEqual(FollowUpEvent.authority, ["followId", "epoch", "eventKey", "receivedAt", "stepId"]);
+  assert.deepEqual(FollowUpOutbox.authority, ["id", "followId", "eventId", "publishedAt"]);
+  assert.deepEqual(FollowUpOutbox.derived, ["systemState", "systemReason", "recordedAt"]);
+  assert.deepEqual(heartbeat.records.NativeNotificationHistory.authority, []);
+  assert.deepEqual(heartbeat.records.NativeNotificationHistory.derived,
+    ["receipt", "fact", "source", "mode", "submitted", "proposed", "observedAt"]);
 });
 
 test("Product15、Chat8、Usage2 与权威清单版本一致", () => {

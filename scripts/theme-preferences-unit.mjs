@@ -235,7 +235,7 @@ test("ui-entry.js applyConfigChange defaults themeSource to system and syncs mai
   assert.deepEqual(backgrounds, ["#18181b", "#f8f8f8", "#18181b"]);
 
   // Startup also defaults to "system" and subscribes to nativeTheme "updated"
-  assert.match(source, /nativeTheme\.themeSource\s*=\s*configStore\.read\(\)\.theme\s*\|\|\s*"system"/);
+  assert.match(source, /nativeTheme\.themeSource\s*=\s*appliedConfig\.theme\s*\|\|\s*"system"/);
   assert.match(source, /nativeTheme\.on\("updated"/);
   assert.match(source, /backgroundColor:\s*nativeTheme\.shouldUseDarkColors\s*\?\s*"#18181b"\s*:\s*"#f8f8f8"/);
 });

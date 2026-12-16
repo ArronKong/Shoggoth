@@ -50,7 +50,7 @@ function recallResponseShape(response) {
   catch { return { ...shape, validJson: false }; }
   shape.object = value !== null && typeof value === "object" && !Array.isArray(value);
   if (!shape.object) return shape;
-  const keys = ["summary", "tool", "arguments", "checkpoint"];
+  const keys = ["summary", "tool", "arguments", "checkpoint", "ifNoNewEvidence"];
   shape.knownKeys = keys.filter(key => Object.hasOwn(value, key));
   shape.unknownKeyCount = Object.keys(value).filter(key => !keys.includes(key)).length;
   shape.summaryNone = value.summary === "NONE";
@@ -366,6 +366,8 @@ async function main() {
   const memoryCoreConfig = { memory: { search: { provider: "none", sources: ["memory", "sessions"] } },
     plugins: { entries: { "active-memory": { enabled: true, config: { mode: "escalate" } } } },
     agents: { defaults: { compaction: { memoryFlush: { enabled: false } } } } };
+  const next = config.suite === "next" ? require("./shoggoth-memory-next-live-steps.cjs") : null;
+  if (next) next.configure(memoryCoreConfig, config.testCase);
   const serviceOptions = { paths, parentEnv: { ...process.env }, runtimeStorageHomedir: root, prewarmMcpAuth: false,
     version: "isolated-memory-repair-stage8", safeStorage, memoryCore: true, memorySharingFeatureReady: true, memoryCoreConfig,
     runtimeMcpGateIssuer: new RuntimeMcpGateIssuer({ paths, mcpHelperLaunch: { command: helperCommand, argsPrefix: [] }, bootstrapPath: helperPath }),
@@ -431,13 +433,15 @@ async function main() {
       const scope = executionScope || controller.executionContext.getStore();
       const runId = scope?.runId || scope?.mcpRun?.id;
       const record = outcome => {
-        if (!runId || !["memory_search", "memory_get", "memory_save", "memory_forget"].includes(name)) return;
+        if (!runId || !["memory_search", "memory_get", "memory_save", "memory_forget", "conversation_search"].includes(name)) return;
         const entry = { runId, callId: authority.callId, name, ...outcome };
         const index = result.toolCalls.findIndex(item => item.runId === runId && item.callId === authority.callId && item.name === name);
         if (index < 0) result.toolCalls.push(entry); else result.toolCalls[index] = entry;
       };
       try { const value = await handle(name, args, authority, executionScope);
-        record({ status: "completed", ...(name === "memory_search" ? { returnedSources: (value?.results || []).map(item => ({ source: item.source, path: item.path, borrowed: item.borrowed === true })) } : {}) });
+        record({ status: "completed",
+          ...(name === "conversation_search" ? { hits: value?.results?.length, ready: value?.status === "ready" } : {}),
+          ...(name === "memory_search" ? { returnedSources: (value?.results || []).map(item => ({ source: item.source, path: item.path, borrowed: item.borrowed === true })) } : {}) });
         return value; }
       catch (error) { record({ status: "failed", errorCode: safeCode(error) }); throw error; }
     };
@@ -516,6 +520,12 @@ async function main() {
     check(chosen, "MODEL_CATALOG_EMPTY"); result.model = chosen.id;
     result.modelSelection = chosen.id === config.model ? "requested-model-in-live-catalog" : "live-catalog-default";
     if (config.preflightOnly === true) { result.preflightOnly = true; result.status = "passed"; return; }
+    if (next) {
+      check(result.model === config.model, "UNEXPECTED_MODEL");
+      await next.run({ service, profile, result, send, stage, session, check, productCall,
+        memoryCoreConfig, testCase: config.testCase, redact: value => redactDiagnostic(value, secrets) });
+      result.status = "passed"; return;
+    }
     if (config.suite === "continuity") {
       await require("./shoggoth-memory-continuity-live-steps.cjs").runContinuity({ service, profile, result, send, scenario,
         session, check, redact: value => redactDiagnostic(value, secrets) });
