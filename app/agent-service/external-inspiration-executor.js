@@ -13,22 +13,18 @@ const bound = execution => ({ ...common(execution), mode: execution.external.mod
 
 /** Persists intent before every model start; recovery only reconciles that exact run. */
 class ExternalInspirationExecutor {
-  constructor({ store, client, prompt, sanitizeSummary = value => value, now = Date.now, pollMs = 1500,
-    unknownPollBaseMs = Math.max(pollMs, 5000), unknownPollMaxMs = 60_000, unknownPollWindowMs = 5 * 60_000 } = {}) {
+  constructor({ store, client, prompt, sanitizeSummary = value => value, now = Date.now, pollMs = 1500 } = {}) {
     this.store = store;
     this.client = client;
     this.prompt = prompt;
     this.sanitizeSummary = sanitizeSummary;
     this.now = now;
     this.pollMs = pollMs;
-    this.unknownPollBaseMs = unknownPollBaseMs;
-    this.unknownPollMaxMs = unknownPollMaxMs;
-    this.unknownPollWindowMs = unknownPollWindowMs;
     this.opened = false;
     this.generation = 0;
     this.pending = new Map();
     this.timers = new Map();
-    this.unknownPolling = new Map();
+    this.unknownDelays = new Map();
   }
 
   open() {
@@ -45,8 +41,8 @@ class ExternalInspirationExecutor {
     this.generation += 1;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.unknownDelays.clear();
     this.pending.clear();
-    this.unknownPolling.clear();
   }
 
   terminal(execution) {
@@ -73,31 +69,29 @@ class ExternalInspirationExecutor {
 
   stopPolling(runId) {
     this.#clearTimer(runId);
-    this.unknownPolling.delete(runId);
+    this.unknownDelays.delete(runId);
   }
 
   #later(runId, generation) {
-    if (!this.#alive(generation) || this.timers.has(runId)) return;
+    if (!this.#alive(generation)) return;
     const execution = this.store.executionForRun(runId);
-    if (!execution || this.terminal(execution)) {
-      this.unknownPolling.delete(runId);
-      return;
+    const active = execution && !this.terminal(execution);
+    const unknown = active && execution.external.status === "unknown";
+    const previous = this.unknownDelays.get(runId);
+    if (!unknown) this.unknownDelays.delete(runId);
+
+    // A cancel or reply can change the status while a poll is pending.
+    if (this.timers.has(runId)) {
+      if (active && unknown === (previous !== undefined)) return;
+      this.#clearTimer(runId);
     }
+    if (!active) return;
+
     let delay = this.pollMs;
-    if (execution.external.status === "unknown") {
-      let state = this.unknownPolling.get(runId);
-      if (!state) {
-        state = { startedAt: this.now(), attempts: 0, paused: false };
-        this.unknownPolling.set(runId, state);
-      }
-      if (this.now() - state.startedAt >= this.unknownPollWindowMs) {
-        state.paused = true;
-        return;
-      }
-      delay = Math.min(this.unknownPollMaxMs, this.unknownPollBaseMs * (2 ** state.attempts));
-      state.attempts += 1;
-    } else {
-      this.unknownPolling.delete(runId);
+    if (unknown) {
+      // Keep checking indefinitely: the original host may recover much later.
+      delay = Math.max(this.pollMs, previous === undefined ? 5000 : Math.min(previous * 2, 60_000));
+      this.unknownDelays.set(runId, delay);
     }
     const timer = setTimeout(() => {
       this.timers.delete(runId);

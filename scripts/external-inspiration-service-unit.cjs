@@ -51,7 +51,7 @@ function fixture(t, options = {}) {
     return { hostId, snapshot };
   } };
   let service;
-  const executor = new ExternalInspirationExecutor({ store, client, prompt: execution => service.buildPrompt(execution, true), pollMs: 60000,
+  const executor = new ExternalInspirationExecutor({ store, client, prompt: execution => service.buildPrompt(execution, true), pollMs: options.pollMs ?? 60000,
     sanitizeSummary: value => value?.includes("SECRET") ? null : value });
   const dispatcher = { getRun() { return null; } };
   service = new InspirationService({ paths, store, dispatcher, externalExecutor: executor,
@@ -377,6 +377,73 @@ test("lost dispatch receipt and replacement App reconcile without repeating the 
   assert.equal(f.service.view(idea.id).status, "canceled");
 });
 
+test("unknown runs keep polling past five minutes without replaying the prompt", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, { uncertainStart: true, pollMs: 1500 }), idea = await f.create();
+  const { runId } = (await f.call("start", f.params(idea))).idea.latestExecution;
+  await f.settle(runId);
+  f.snapshots.set(runId, { status: "unknown", errorCode: "EXTERNAL_EXECUTION_UNCONFIRMED" });
+  await f.restart();
+  const gets = () => f.calls.filter(call => call.method.endsWith(".get")).length;
+  assert.equal(gets(), 1);
+  for (const seconds of [5, 10, 20, 40, 60, 60, 60]) {
+    const before = gets();
+    t.mock.timers.tick(seconds * 1000 - 1);
+    await flush();
+    assert.equal(gets(), before);
+    t.mock.timers.tick(1);
+    await f.settle(runId);
+    assert.equal(gets(), before + 1);
+  }
+  t.mock.timers.tick(45_000); // 300 seconds since recovery began.
+  await flush();
+  assert.equal(gets(), 8);
+  f.snapshots.set(runId, { status: "completed", resultSummary: "完成", finishedAt: Date.now() });
+  t.mock.timers.tick(15_000);
+  await f.settle(runId);
+  assert.equal(f.service.view(idea.id).status, "completed");
+  t.mock.timers.tick(120_000);
+  await flush();
+  assert.equal(gets(), 9);
+  assert.equal(f.calls.filter(call => call.method.endsWith(".start")).length, 1);
+});
+
+test("polling resets per run on recovery and restart, and cancellation clears pending checks", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, { uncertainStart: true, pollMs: 1500 });
+  const unknown = { status: "unknown", errorCode: "EXTERNAL_EXECUTION_UNCONFIRMED" };
+  const start = async agentId => {
+    const idea = await f.create();
+    const { runId } = (await f.call("start", { ...f.params(idea), agentId })).idea.latestExecution;
+    await f.settle(runId);
+    f.snapshots.set(runId, unknown);
+    return { id: idea.id, runId };
+  };
+  const tick = async ms => { t.mock.timers.tick(ms); await flush(); };
+  const gets = run => f.calls.filter(call => call.params.runId === run.runId && call.method.endsWith(".get")).length;
+  const a = await start("main");
+  await tick(5000);
+  const b = await start("another-agent");
+  await tick(5000);
+  assert.deepEqual([gets(a), gets(b)], [1, 1]);
+  f.snapshots.set(a.runId, { status: "running" });
+  await f.reconcile(a.runId);
+  f.snapshots.set(a.runId, unknown);
+  await tick(1500);
+  assert.equal(gets(a), 3);
+  await tick(5000);
+  assert.deepEqual([gets(a), gets(b)], [4, 1]);
+  await f.call("cancel", { ...b, operationId: id() });
+  assert.equal(f.service.view(b.id).status, "canceled");
+  await f.restart();
+  await tick(5000);
+  assert.deepEqual([gets(a), gets(b)], [6, 2]);
+  f.service.close();
+  await tick(120_000);
+  assert.deepEqual([gets(a), gets(b)], [6, 2]);
+  assert.equal(f.calls.filter(call => call.method.endsWith(".start")).length, 2);
+});
+
 test("cancel during preparation is durable and never starts a model", async t => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
@@ -440,39 +507,33 @@ test("ordinary-chat routing can read durable ownership while inspiration workers
   await assert.rejects(f.call("session.get", binding), { code: "INSPIRATION_UNAVAILABLE" }, "missing durable authority stays unknown");
 });
 
-test("unknown polling uses bounded backoff, pauses after window, and resumes on recheck", async t => {
-  const f = fixture(t);
-  let clock = 1000;
-  f.executor.now = () => clock;
-  f.executor.unknownPollBaseMs = 20;
-  f.executor.unknownPollMaxMs = 60;
-  f.executor.unknownPollWindowMs = 150;
+test("ordinary get does not trigger immediate poll while explicit recheck polls immediately and resets unknown backoff", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, { uncertainStart: true, pollMs: 1500 });
   const idea = await f.create();
   const started = (await f.call("start", f.params(idea))).idea;
   const runId = started.latestExecution.runId;
   await f.settle(runId);
   f.snapshots.set(runId, { status: "unknown", errorCode: "EXTERNAL_EXECUTION_UNCONFIRMED" });
-  f.executor.stopPolling(runId);
-  await f.reconcile(runId);
-  assert.equal(f.executor.unknownPolling.get(runId)?.paused, false);
-  assert.equal(f.executor.timers.has(runId), true);
-  // Advance clock past the bounded window and trigger one more reconciliation pass.
-  f.executor.stopPolling(runId);
-  f.executor.unknownPolling.set(runId, { startedAt: clock, attempts: 3, paused: false });
-  clock += 200;
-  await f.reconcile(runId);
-  assert.equal(f.executor.unknownPolling.get(runId)?.paused, true);
-  assert.equal(f.executor.timers.has(runId), false, "paused unknown run stops scheduling background timers");
+  // Initial unknown backoff is 5000ms; advance once to 10000ms.
+  assert.equal(f.executor.unknownDelays.get(runId), 5000);
+  t.mock.timers.tick(5000);
+  await f.settle(runId);
+  assert.equal(f.executor.unknownDelays.get(runId), 10000);
   const getsBefore = f.calls.filter(call => call.method === "inspiration.external.get").length;
-  // Ordinary inspiration.get does NOT resume background polling.
+  // Ordinary inspiration.get does NOT trigger an immediate poll or reset backoff.
   await f.call("get", { id: idea.id });
   assert.equal(f.calls.filter(call => call.method === "inspiration.external.get").length, getsBefore);
-  assert.equal(f.executor.timers.has(runId), false);
-  // Explicit recheck resumes polling immediately and starts a fresh bounded window.
+  assert.equal(f.executor.unknownDelays.get(runId), 10000);
+  // Explicit recheck polls immediately and resets unknown backoff back to 5000ms.
   await f.call("get", { id: idea.id, recheck: true });
   assert.equal(f.calls.filter(call => call.method === "inspiration.external.get").length, getsBefore + 1);
-  assert.equal(f.executor.unknownPolling.get(runId)?.paused, false);
+  assert.equal(f.executor.unknownDelays.get(runId), 5000);
   assert.equal(f.executor.timers.has(runId), true);
+  // stopPolling clears both timer and backoff state.
+  f.executor.stopPolling(runId);
+  assert.equal(f.executor.timers.has(runId), false);
+  assert.equal(f.executor.unknownDelays.has(runId), false);
 });
 
 test("inspiration.abandon is idempotent, guards state, unlocks fresh session with handoff, and releases growth agent", async t => {

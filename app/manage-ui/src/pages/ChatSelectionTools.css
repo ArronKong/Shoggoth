@@ -22,7 +22,7 @@
 .chat-excerpt-mark.is-chat svg { width:12px; height:auto; }
 .chat-excerpt-popup { position:fixed; z-index:60; box-sizing:border-box; display:flex; align-items:center; max-width:calc(100vw - 12px);
   background:var(--ui-surface-1); color:var(--ui-text-1); border:1px solid color-mix(in srgb,currentColor 12%,transparent);
-  border-radius:12px; box-shadow:0 3px 12px rgb(0 0 0 / 12%); font-size:14px; line-height:1.4; }
+  border-radius:12px; box-shadow:var(--ui-floating-surface-shadow); font-size:14px; line-height:1.4; }
 body[data-immersive] .chat-excerpt-popup { z-index:1060; }
 .chat-excerpt-popup.is-actions { align-items:stretch; border-radius:999px; overflow:hidden; }
 .chat-excerpt-popup.is-actions button { padding:9px 14px; background:transparent; border-radius:0; white-space:nowrap; }
