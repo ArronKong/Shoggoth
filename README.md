@@ -65,8 +65,8 @@ The desktop app runs a local agent service. Model requests and connected tools m
 ## Get started
 
 1. Open the [latest release](https://github.com/ArronKong/Shoggoth/releases/latest) and download the DMG for your Mac. In **About This Mac**, **Chip** means Apple Silicon (arm64); an Intel **Processor** means Intel (x64).
-2. Open the DMG and drag Shoggoth into Applications.
-3. Open Shoggoth and sign in with ChatGPT to start chatting. Manage models and accounts in **Models**, or connect an existing OpenClaw or Hermes installation in **Settings**.
+2. Open the DMG and double-click **Install Shoggoth**. The installer puts Shoggoth in Applications and opens it. Upgrading automatically quits the previous version and interrupts running tasks. Finish any work you want to keep first.
+3. Sign in with ChatGPT to start chatting. Manage models and accounts in **Models**, or connect an existing OpenClaw or Hermes installation in **Settings**.
 
 ## Build from source
 

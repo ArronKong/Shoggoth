@@ -1,5 +1,6 @@
 [
   "shoggoth-work-run-coordinator-unit.cjs",
+  "screen-companion-smoke.cjs",
   "codex-rollout-terminal-unit.cjs",
   "chat-reliability-admission-unit.cjs",
   "cron-report-index-unit.cjs",
@@ -9,6 +10,7 @@
   "mcp-role-isolation-unit.cjs",
   "shoggoth-transcript-store-unit.cjs",
   "shoggoth-context-compiler-unit.cjs",
+  "storage-optimization-unit.cjs",
   "inspiration-chat-recall-unit.cjs",
   "continuation-interaction-evidence-unit.cjs",
   "runtime-context-budget-service-unit.cjs",

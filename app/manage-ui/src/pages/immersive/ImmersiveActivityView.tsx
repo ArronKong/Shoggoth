@@ -4,7 +4,8 @@ import { getDashboardActivities } from "../../api/client";
 import type { DashboardActivityEntry, DashboardActivityWatchHit } from "../../types";
 import { translateGatewayError } from "../../lib/gatewayErrors";
 import { usePageCache } from "../../lib/usePageCache";
-import WatchActivityModal, { watchActivityPreview } from "../dashboard/WatchActivityModal";
+import activityPreview from "../dashboard/activityPreview";
+import WatchActivityModal from "../dashboard/WatchActivityModal";
 import styles from "./ImmersiveActivityView.module.css";
 
 // 沉浸模式「今日动态」视图（Figma 6677:77 AgentTodolist）：聊天收起后，左列换成
@@ -34,8 +35,6 @@ async function fetchAllToday(): Promise<DashboardActivityEntry[]> {
   }
   return items.filter(entry => entry.kind !== "condition_watch" || !!entry.summary?.trim());
 }
-
-const stripMdMarks = (s: string): string => s.replace(/[*_`#]{1,}/g, "").replace(/\s+/g, " ").trim();
 
 function fmtClock(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -78,7 +77,6 @@ export default function ImmersiveActivityView() {
     e.kind === "cron" ? t("dashboard.filterCron") : e.kind === "kanban" ? t("dashboard.filterKanban") : t("dashboard.filterSystem");
 
   const rowSubtitle = (e: DashboardActivityEntry): string => {
-    if (e.kind === "condition_watch") return watchActivityPreview(e.summary);
     if (e.kind === "cron" && e.backendId === "shoggoth" && e.severity === "error" && e.run.error) {
       return translateGatewayError(e.run.error, t);
     }
@@ -89,7 +87,7 @@ export default function ImmersiveActivityView() {
     if (e.kind === "health") {
       return e.health.state === "connected" ? t("dashboard.activityHealthUp") : t("dashboard.activityHealthDown");
     }
-    return e.summary ? stripMdMarks(e.summary) : "";
+    return activityPreview(e);
   };
 
   const count = entries?.length ?? 0;
