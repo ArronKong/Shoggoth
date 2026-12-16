@@ -730,3 +730,39 @@ test("removing an external member or stopping a group while cancel hangs frees t
   assert.equal(f.client.calls.filter(c => c.method === "group.external.start" && c.params.agentId === "main").length, 1,
     "stopped external member stays busy until hung run finishes");
 });
+test("external result recovery fails within resultRecoveryTimeoutMs across restart, releases floor, and stops polling", async (t) => {
+  for (const mode of ["unavailable", "empty"]) {
+    await t.test(mode, async (t) => {
+      const f = fixture(t);
+      f.client.reply = () => ({ status: "completed", resultSummary: mode === "empty" ? "   " : "最终结果" });
+      f.client.failResult = mode === "unavailable";
+      let driver = f.make();
+      driver.externalExecutor.resultRecoveryTimeoutMs = 20_000;
+      await driver.start(); t.after(() => driver.stop());
+      f.send("请回答"); driver.wake(f.groupId); await f.settle(); await f.tick(1);
+      const pending = f.store.runningOpportunities()[0];
+      assert.equal(pending.recovery.type, "result");
+      const expectedCode = mode === "empty" ? "GROUP_TURN_RESULT_EMPTY" : "GROUP_TURN_RESULT_UNAVAILABLE";
+      assert.equal(pending.recovery.reason, expectedCode);
+      f.advance(10_000); await f.tick(1);
+      assert.equal(f.store.getOpportunity(pending.id).state, "running", "still retrying before deadline");
+      // Restart mid-recovery; persisted since timestamp must not reset.
+      driver.stop(); f.reopen();
+      driver = f.make();
+      driver.externalExecutor.resultRecoveryTimeoutMs = 20_000;
+      await driver.start(); await f.settle();
+      f.advance(10_000); await f.tick(1);
+      const settled = f.store.getOpportunity(pending.id);
+      assert.equal(settled.state, "failed");
+      assert.equal(settled.errorCode, expectedCode);
+      // Floor released and owner fallback started the second external member (main).
+      assert.ok(f.client.calls.some(c => c.method === "group.external.start" && c.params.agentId === "main"),
+        "owner fallback schedules next member after result recovery expires");
+      // Polling for the failed turn has stopped.
+      const callsBefore = f.client.calls.filter(c => c.params.executionId === pending.external.executionId).length;
+      await f.tick(3);
+      const callsAfter = f.client.calls.filter(c => c.params.executionId === pending.external.executionId).length;
+      assert.equal(callsAfter, callsBefore, "polling stopped for expired external turn");
+    });
+  }
+});

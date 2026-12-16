@@ -492,6 +492,28 @@ test("bindSession with opportunityId atomically writes turn.sessionKey without c
   assert.equal(f.store.getDiscussionBinding(f.groupId, writer.member.id).sessionKey, "session-first");
 });
 
+test("completeTurn preserves result recovery.since and allows explicit failure to trigger ownerFallback", (t) => {
+  const f = fixture(t);
+  f.send("普通消息");
+  const owner = f.claim(); f.run(owner);
+  f.finish(owner, "   ", "completed");
+  const firstRecovery = f.store.getOpportunity(owner.opportunity.id).recovery;
+  assert.equal(firstRecovery.type, "result");
+  assert.equal(firstRecovery.reason, "GROUP_TURN_RESULT_EMPTY");
+  f.tick(30_000);
+  f.finish(owner, "", "completed");
+  assert.equal(f.store.getOpportunity(owner.opportunity.id).recovery.since, firstRecovery.since,
+    "repeated empty completion does not reset recovery.since");
+  f.store.completeTurn({ opportunityId: owner.opportunity.id, fence: f.fence, status: "failed",
+    errorCode: "GROUP_TURN_RESULT_EMPTY" });
+  const failed = f.store.getOpportunity(owner.opportunity.id);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.errorCode, "GROUP_TURN_RESULT_EMPTY");
+  assert.equal(failed.recovery, null);
+  const fallback = f.claim();
+  assert.equal(fallback.member.displayName, "写手", "explicit failure triggers owner fallback");
+});
+
 test("listGroups batched hydration matches single-group getGroup and lastMessage across all group states and readOnly mode", (t) => {
   const { publicGroupView } = require("../app/agent-service/group-chat-service");
   const { validateResult } = require("../app/agent-service/group-chat-protocol");

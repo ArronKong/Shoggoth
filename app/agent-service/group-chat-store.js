@@ -2177,7 +2177,9 @@ class GroupChatStore {
 
   markReconciliation({ type = "execution", reason, cancelRequested = false, ...input }) {
     return this.#updateExecution(input, (record) => {
-      record.recovery = { type, reason, since: record.recovery?.since ?? this.now(),
+      const since = record.recovery?.type === type && Number.isSafeInteger(record.recovery.since)
+        ? record.recovery.since : this.now();
+      record.recovery = { type, reason, since,
         cancelRequested: cancelRequested || record.recovery?.cancelRequested === true };
       if (record.state === "waiting" && (cancelRequested || type === "result")) {
         record.state = "running";
@@ -2340,7 +2342,9 @@ class GroupChatStore {
           ...(safeFailure ? { failure: safeFailure } : {}) }, `turn:${turn.id}`);
         this.#ownerFallback(group, round, turn);
       } else if (attachments.length === 0 && (typeof text !== "string" || !text.trim()) && !turn.postedText) {
-        turn.recovery = { type: "result", reason: "GROUP_TURN_RESULT_EMPTY", since: this.now(), cancelRequested: false };
+        const since = turn.recovery?.type === "result" && Number.isSafeInteger(turn.recovery.since)
+          ? turn.recovery.since : this.now();
+        turn.recovery = { type: "result", reason: "GROUP_TURN_RESULT_EMPTY", since, cancelRequested: false };
       } else if (attachments.length === 0 && (typeof text !== "string" || !text.trim() || isPassReply(text))) {
         finish("passed");
         preserveVisibleReplies();
