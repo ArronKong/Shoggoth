@@ -22,7 +22,7 @@ function supports({ binding, facts, requirements = {} }) {
   if (facts?.compatible === false) return unsupported("RUNTIME_INCOMPATIBLE");
   if (facts?.installed === false) return unsupported("RUNTIME_NOT_INSTALLED");
   if (facts?.installed !== true) return unsupported("RUNTIME_FACTS_UNKNOWN");
-  if (facts.capabilityEvidence && !runtimeOperationSupport(facts.capabilityEvidence,
+  if ((facts.capabilityEvidence || requirements.operation === "approvalRecovery") && !runtimeOperationSupport(facts.capabilityEvidence,
     requirements.operation ?? "chat").supported) return unsupported("RUNTIME_CAPABILITY_UNSUPPORTED");
   if (facts.authenticated === false) return unsupported("ACCOUNT_NOT_AUTHENTICATED");
   // Same gate as execution: a present but not yet proven credential is

@@ -37,6 +37,47 @@ test("prefix evidence survives appends and rejects rewrites, glued text and brok
     "only Markdown memory carries a prefix proof");
 });
 
+test("one fresh file sync serves both trigger reads, never general search or changed files", { timeout: 60000 }, async t => {
+  const f = await fixture(t, { memorySearch: { sources: ["memory"], rememberAcrossConversations: false } });
+  await f.saveUser(FACT);
+  const index = f.owner.host(A).searchIndex;
+  await index.sync();
+  const signal = new AbortController().signal;
+  const prepare = async (scope = signal) => index.prepareTriggerRead(scope, await f.owner.withAsyncMemoryReadView(A, scope, v => v.retainProof()));
+  const count = t.mock.method(index, "sync");
+  const read = await prepare();
+  assert.ok(read);
+  await index.listTriggerCandidates({ triggerRead: read, signal });
+  const args = { sources: ["memory"], lexicalOnly: true, minScore: 0, record: false, signal, triggerRead: read };
+  const search = (query, options) => f.owner.searchScope.run({ profileId: A, workspace: f.workspace, maxSensitivity: "private" },
+    () => index.search(query, options));
+  const hits = await search("amber telescope", args);
+  assert.ok(hits.some(hit => hit.snippet.includes("telescope")));
+  assert.equal(count.mock.callCount(), 1);
+  await search("amber", args);
+  assert.equal(count.mock.callCount(), 2, "a receipt is single-use per lane");
+  const changed = await prepare();
+  fs.appendFileSync(path.join(f.owner.store.workspace(A), "USER.md"), "\nNew zephyr marker.\n");
+  assert.ok((await search("zephyr", { ...args, triggerRead: changed })).some(hit => hit.snippet.includes("zephyr")));
+  assert.equal(count.mock.callCount(), 4, "even additions require fresh discovery");
+  const semantic = await prepare();
+  await search("amber", { ...args, triggerRead: semantic, lexicalOnly: false });
+  assert.equal(count.mock.callCount(), 6);
+  const stale = await prepare();
+  await index.sync();
+  await index.listTriggerCandidates({ triggerRead: stale, signal });
+  assert.equal(count.mock.callCount(), 9, "a new queue generation wins");
+  const parent = new AbortController();
+  const cancelled = await prepare(parent.signal);
+  parent.abort();
+  await index.listTriggerCandidates({ triggerRead: cancelled, signal });
+  assert.equal(count.mock.callCount(), 11, "a cancelled parent cannot delegate its receipt");
+  const configured = await prepare();
+  f.config.memory.search.query = { minScore: 0.45 };
+  await index.listTriggerCandidates({ triggerRead: configured, signal });
+  assert.equal(count.mock.callCount(), 13, "changed settings invalidate the preflight");
+});
+
 test("legacy evidence without a prefix proof keeps the whole-file comparison", () => {
   const original = `# User\n\n${ENTRY("a", "A fact.")}`;
   const files = { "USER.md": original }, index = fakeIndex(files);

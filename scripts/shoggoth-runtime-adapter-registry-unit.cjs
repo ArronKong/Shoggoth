@@ -104,9 +104,9 @@ test("主动检查专用能力不会自动启用摘要或记忆任务", async ()
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_extraction" }), false);
     // Proactive checks are ordinary Main-session turns, not model-only tasks.
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "proactive" }), false);
-    // 2026-11-07: the nightly memory review is a verified purpose;
-    // recall and Dreaming text (memory_text) stay closed.
+    // Nightly tasks have dedicated purposes. General memory text remains closed.
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_review" }), true);
+    assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_dreaming" }), true);
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_text" }), false);
   }
   assert.equal(registry.canGenerateModelOnly("pi"), true);
