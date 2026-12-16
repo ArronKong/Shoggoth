@@ -14,6 +14,7 @@ import { markExcerptsSent, readableAnnotationText, useChatExcerpts } from "../li
 import { formatChatAnnotations, parseChatAnnotations, readableAnnotationReply, type AnnotatedMessage } from "../lib/chatAnnotations";
 import GroupChatComposerInput, { type GroupComposerInputHandle, type GroupComposerSelection } from "./GroupChatComposerInput";
 import ChatFileButton, { ChatFileLabel } from "../components/ChatFileButton";
+import MediaThumbnailButton from "../components/MediaThumbnailButton";
 import ChatPublishedMedia from "../components/ChatPublishedMedia";
 import ChatMediaLightbox, { type ChatLightboxMedia } from "../components/ChatMediaLightbox";
 import WatchMessageAttribution from "./WatchMessageAttribution";
@@ -1298,9 +1299,15 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const attachmentRow = (message: GroupChatMessage) => (messageAttachments.get(message.id)?.length ?? 0) > 0 && (
     <div className="chat-att-row">
       {messageAttachments.get(message.id)!.map((item) => item.mimeType.startsWith("image/") ? (
-        <img key={item.id} className="chat-att-thumb" src={inspirationMediaUrl(item.id, true)} alt={item.name}
+        <MediaThumbnailButton
+          key={item.id}
+          kind="image"
+          src={inspirationMediaUrl(item.id, true)}
+          label={t("chat.publishedImageOpen", { name: item.name })}
+          mediaClassName="chat-att-thumb"
           data-chat-attachment={item.id}
-          onClick={() => openLightbox(inspirationMediaUrl(item.id, true), "image")} />
+          onClick={() => openLightbox(inspirationMediaUrl(item.id, true), "image")}
+        />
       ) : (
         <ChatFileButton key={item.id} name={item.name}
           data-chat-attachment={item.id}

@@ -31,11 +31,30 @@
   cursor: pointer;
 }
 
+.openTrigger {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.openTrigger:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: -2px;
+}
+
 .indicator {
   position: absolute;
-  z-index: 1;
+  z-index: 2;
   inset: 0 auto auto 0;
   display: flex;
+  pointer-events: none;
   transform: translate(var(--waiting-loader-x), var(--waiting-loader-y));
   transition: transform var(--morph-duration) var(--morph-easing);
 }
@@ -46,6 +65,7 @@
 
 .timeline {
   position: absolute;
+  z-index: 2;
   inset: var(--timeline-top) 0 auto;
   border-radius: inherit;
   opacity: 0;

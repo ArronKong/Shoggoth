@@ -440,17 +440,32 @@
   height: 48px;
   z-index: 40;
   border-radius: 50%;
-  overflow: hidden;
-}
-
-/* 悬浮列表要溢出这 48px 的格子——它自己是 absolute，靠父级 overflow 可见。
-   形变期间父级 overflow:hidden 是必需的（圆角裁切），此时列表也不该出现。 */
-.holo:hover {
   overflow: visible;
 }
 
-.panelMorphing .holo:hover {
+.panelMorphing .holo {
   overflow: hidden;
+}
+
+.panelMorphing .holoBadge {
+  opacity: 0;
+}
+
+.holoTrigger {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.holoTrigger:focus-visible {
+  outline: 2px solid light-dark(#1b1b1e, #ffffff);
+  outline-offset: 2px;
 }
 
 .holoAvatar {
@@ -460,24 +475,46 @@
   cursor: pointer;
 }
 
-/* 悬浮列表：白 92% 磨玻璃感浮层，贴面板左上角、与面板等高（设计稿 7035-871） */
-.holoList {
+.holoBadge {
   position: absolute;
-  top: -4px;
-  left: -4px;
+  right: -2px;
+  bottom: -2px;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: light-dark(#ffffff, #252529);
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.22));
+  color: light-dark(#1a1c1b, #f4f4f5);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.holoPositioner {
+  z-index: 60;
+}
+
+/* 悬浮/点击 agent 列表：白 92% 磨玻璃感浮层（Portal 定位，不再依赖 .holo:hover overflow） */
+.holoList {
   box-sizing: border-box;
-  width: 328px;
-  height: var(--panel-h);
-  padding: 24px;
+  width: min(328px, calc(100vw - 24px));
+  max-height: min(var(--panel-h, 70vh), calc(100dvh - 32px));
+  padding: 20px;
   overflow-y: auto;
   border-radius: 24px;
-  background: light-dark(rgba(255, 255, 255, 0.92), rgba(31, 31, 35, 0.94));
-  backdrop-filter: blur(6px);
-  box-shadow: 0 30px 40px 0 light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.55));
+  background: light-dark(rgba(255, 255, 255, 0.94), rgba(31, 31, 35, 0.96));
+  backdrop-filter: blur(8px);
+  box-shadow: 0 24px 40px 0 light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.55));
   animation: holoIn 0.16s ease;
+}
+
+.holoListInner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 @keyframes holoIn {
@@ -1054,6 +1091,38 @@
   flex-shrink: 0;
   gap: 8px;
   padding-bottom: 20px;
+}
+
+.suEditBtn {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.18));
+  border-radius: 999px;
+  background: light-dark(#ffffff, rgba(255, 255, 255, 0.06));
+  color: light-dark(#1a1c1b, #f4f4f5);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.suEditBtn:hover:not(:disabled) {
+  background: light-dark(#f4f3f1, rgba(255, 255, 255, 0.12));
+}
+
+.suEditBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.suEditBtn:focus-visible {
+  outline: 2px solid light-dark(#1b1b1e, #ffffff);
+  outline-offset: 2px;
+}
+
+.suEditBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .suFileHeading {
