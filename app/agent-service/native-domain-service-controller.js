@@ -231,6 +231,7 @@ class NativeDomainServiceController {
     this.describeCronRun = options.describeCronRun || null;
     this.getRunSessionKey = options.getRunSessionKey || (() => null);
     this.getCronOutput = options.getCronOutput || (() => null);
+    this.getCronReplyPreview = options.getCronReplyPreview || (() => null);
     this.getCronFailure = options.getCronFailure || (() => null);
     this.getCronGroupReply = options.getCronGroupReply || (() => null);
     this.validateCronModel = options.validateCronModel;
@@ -408,6 +409,10 @@ class NativeDomainServiceController {
       const scheduleRecovery = params.includeScheduleRecovery === true && description.kind === "schedule"
         ? this.cronStore.recovery?.get(runValue, description.createdAt) : null;
       const sessionKey = this.getRunSessionKey(runValue);
+      const replyPreview = !groupBound && !job.groupDelivery && sessionKey && params.previewSinceMs !== undefined
+        && runValue.status === "completed" && runValue.finishedAt >= params.previewSinceMs
+        && !runValue.resultSummary && cronOutput?.disposition === "deliver"
+        ? this.getCronReplyPreview(runValue, sessionKey) : null;
       const groupReply = job.groupDelivery && params.groupReplySinceMs !== undefined && runValue.status === "completed"
         && runValue.finishedAt >= params.groupReplySinceMs && cronOutput?.disposition !== "silent"
         ? this.getCronGroupReply({ target: job.groupDelivery, jobId: job.id, runId: runValue.id }) : null;
@@ -421,6 +426,7 @@ class NativeDomainServiceController {
           ...(scheduleRecovery ? { scheduleRecovery } : {}),
           ...(groupBound ? { deliveryTarget: "group" } : {}),
           ...(cronOutput ? { cronOutput } : {}),
+          ...(replyPreview ? { replyPreview } : {}),
           ...(groupReply ? { groupReply } : {}),
           ...(sessionKey ? { sessionKey } : {}),
           ...(failure ? { failure } : {}) },

@@ -148,6 +148,7 @@ function run(overrides = {}) {
     contextSnapshotId: null,
     runtimeSessionRef: null,
     runtimeTurnRef: null,
+    runtimeAttemptRef: null,
     eventSeq: 1,
     waitingRequestId: null,
     startedAt: null,

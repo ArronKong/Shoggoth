@@ -573,12 +573,14 @@ function validateDomainServiceParams(method, params) {
     valid = validPage(params, ["jobId", "status", "cursor", "limit",
       ...(Object.hasOwn(params ?? {}, "failureSinceMs") ? ["failureSinceMs"] : []),
       ...(Object.hasOwn(params ?? {}, "groupReplySinceMs") ? ["groupReplySinceMs"] : []),
+      ...(Object.hasOwn(params ?? {}, "previewSinceMs") ? ["previewSinceMs"] : []),
       ...(Object.hasOwn(params ?? {}, "includeScheduleRecovery") ? ["includeScheduleRecovery"] : []),
     ],
       (value) => validUuid(value.jobId)
         && (value.status === null || WORK_RUN_STATUSES.includes(value.status))
         && (!Object.hasOwn(value, "failureSinceMs") || validTimestamp(value.failureSinceMs))
         && (!Object.hasOwn(value, "groupReplySinceMs") || validTimestamp(value.groupReplySinceMs))
+        && (!Object.hasOwn(value, "previewSinceMs") || validTimestamp(value.previewSinceMs))
         && (!Object.hasOwn(value, "includeScheduleRecovery") || value.includeScheduleRecovery === true));
   } else if (method === "cron.run.trigger") {
     valid = validOperationBase(params, ["operationId", "jobId", "createdAt"])
@@ -755,6 +757,16 @@ function validateKanbanRunItem(value, params) {
 }
 
 function validateCronRunItem(value, params) {
+  if (Object.hasOwn(value || {}, "replyPreview")) {
+    if (!ownDataObject(value)) failResponse();
+    const { replyPreview, ...item } = value;
+    const validated = validateCronRunItem(item, params);
+    if (params.previewSinceMs === undefined || validated.deliveryTarget || !validated.sessionKey
+      || validated.run.status !== "completed" || validated.run.finishedAt < params.previewSinceMs
+      || validated.run.resultSummary || validated.cronOutput?.disposition !== "deliver"
+      || !validString(replyPreview, 1024)) failResponse();
+    return { ...validated, replyPreview };
+  }
   if (Object.hasOwn(value || {}, "scheduleRecovery")) {
     if (!ownDataObject(value) || params.includeScheduleRecovery !== true) failResponse();
     const { scheduleRecovery, ...item } = value;

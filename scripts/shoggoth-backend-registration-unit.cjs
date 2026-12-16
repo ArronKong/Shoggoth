@@ -63,6 +63,32 @@ test("BackendRegistry 对没有 partial-ready 的成功启动仍发一次 final 
   assert.equal(events[0].backendId, "final");
 });
 
+test("shell readiness starts remaining backends without replacing a pending native ready hook", async () => {
+  const registry = new BackendRegistry();
+  const ready = Promise.withResolvers();
+  const events = [];
+  const native = registryBackend({ id: "early", emitPartial: false });
+  let starts = 0;
+  native.start = async ({ onPartialReady }) => {
+    starts++;
+    await ready.promise;
+    onPartialReady();
+    return true;
+  };
+  registry.register(native);
+  registry.register(registryBackend({ id: "external", emitPartial: true }));
+  registry.on("backend.ready", event => events.push(event.backendId));
+  const first = registry.start(native.id);
+  const remaining = registry.start(undefined, { alreadyStarted: native.id });
+  assert.equal(starts, 1);
+  assert.deepEqual([...(await remaining).keys()], ["external"]);
+  ready.resolve();
+  await first;
+  assert.deepEqual(events, ["external", "early"]);
+  assert.equal((await registry.start(native.id)).get(native.id), true);
+  assert.equal(starts, 2, "an explicit reconnect remains available");
+});
+
 test("Shoggoth backend exposes the registry adapter contract", () => {
   assert.equal(fs.existsSync(SHOGGOTH_BACKEND), true, "shoggoth-backend.js must exist before desktop registration");
   const { AgentBackend } = require(path.join(ROOT, "app", "core", "agent-backend.js"));
@@ -94,6 +120,8 @@ test("registry exposes external backends and one native Shoggoth authority", () 
   ]);
   assert.deepEqual(descriptors.find(({ id }) => id === "shoggoth").surfaces, {
     chat: true, agents: true, models: true, skills: true, usage: true, oauth: true,
+    durableChatStop: true, structuredChatContinuation: true, oauthAccountQuota: true,
+    conditionWatchActivity: true, agentFiles: true, nativeMemoryConfig: true, nativeMemorySharingConfig: true,
     dashboardRuns: true, agentHarness: true, nativeCapacity: true, runtimeBindings: true,
     runtimeStatus: true, sessionRuntimeSwitch: true, runtimeUsage: true,
     cron: { kind: "native" }, kanban: { kind: "native" },
