@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "table-kit",
+  "name": "表格速算",
+  "version": "1.0.1",
+  "description": "粘贴 Excel、飞书表格或 CSV，按列分组求和，查找重复记录。 / Paste a spreadsheet or CSV to group totals or locate duplicate keys. Results are in Chinese.",
+  "tools": [
+    {
+      "name": "summarize_table",
+      "description": "按首列分组，汇总末列数值，按合计从高到低排列。 / Group by the first column and sum the last column, highest total first.",
+      "view": {
+        "title": "分组汇总 / Group totals",
+        "action": "计算合计 / Calculate totals",
+        "inputLabel": "表格数据 / Table data",
+        "sample": "渠道\t订单号\t销售额\n官网\tA01\t129\n小红书\tA02\t299\n官网\tA03\t89\n微信\tA04\t199\n小红书\tA05\t100"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "table": {
+            "type": "string",
+            "description": "含表头，用逗号或制表符分列。末列最多两位小数。 / Include headers. Separate columns with commas or tabs. Use up to two decimals."
+          }
+        }
+      },
+      "source": "function readTable(input) {\n  const src = input.replace(/^\\uFEFF/, '').replace(/\\r\\n?/g, '\\n');\n  const sep = src.trimStart().split('\\n', 1)[0].includes('\\t') ? '\\t' : ',';\n  let row = [], cell = '', quoted = false, closed = false, line = 1, start = 1;\n  const rows = [];\n  for (let i = 0; i <= src.length; i++) {\n    const ch = src[i] ?? '\\n';\n    if (quoted) {\n      if (ch === '\"') {\n        if (src[i + 1] === '\"') { cell += '\"'; i++; }\n        else { quoted = false; closed = true; }\n      } else {\n        if (ch === '\\n') line++;\n        cell += ch;\n      }\n    } else if (ch === sep || ch === '\\n') {\n      row.push(cell.trim());\n      if (ch === '\\n') {\n        if (row.length > 1 || row[0] || closed) rows.push({ cells: row, line: start });\n        row = [];\n        start = ++line;\n      }\n      cell = '';\n      closed = false;\n    } else if (ch === '\"' && !closed && !cell) quoted = true;\n    else if (closed || ch === '\"') throw Error('第 ' + line + ' 行的双引号位置有误。');\n    else cell += ch;\n  }\n  if (quoted) throw Error('第 ' + start + ' 行的双引号未闭合。');\n  if (rows.length < 2) throw Error('请粘贴表头和至少一行数据。');\n  const headers = rows.shift().cells;\n  if (headers.some(h => !h)) throw Error('请补全表头。');\n  for (const { cells, line } of rows) {\n    if (cells.length !== headers.length) throw Error('第 ' + line + ' 行列数与表头不一致，请检查分隔符。');\n    if (!cells[0]) throw Error('第 ' + line + ' 行的首列为空，请补全后再试。');\n  }\n  return { headers, rows };\n}\nfunction label(value) {\n  const chars = Array.from(value.replace(/[\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]/g, ' '));\n  return chars.length > 32 ? chars.slice(0, 31).join('') + '…' : chars.join('');\n}\nmodule.exports = ({ table }) => {\n  try {\n    const { headers, rows } = readTable(table);\n    if (headers.length < 2) throw Error('至少需要两列，首列用于分组，末列填写数值。');\n    const groups = new Map();\n    let total = 0n;\n    for (const { cells, line } of rows) {\n      const raw = cells.at(-1);\n      const match = /^([+-]?)(?:[¥￥]\\s*)?(\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.(\\d{1,2}))?$/.exec(raw);\n      if (!match || raw.length > 40) throw Error('第 ' + line + ' 行末列不是有效数值。请保留最多两位小数，未计算合计。');\n      const amount = BigInt(match[2].replace(/,/g, '') + (match[3] || '').padEnd(2, '0')) * (match[1] === '-' ? -1n : 1n);\n      const group = groups.get(cells[0]) || { count: 0, sum: 0n };\n      group.count++;\n      group.sum += amount;\n      total += amount;\n      groups.set(cells[0], group);\n    }\n    const fmt = n => (n < 0n ? '-' : '') + (n < 0n ? -n : n).toString().padStart(3, '0').replace(/(..)$/, '.$1');\n    const sorted = [...groups].sort((a, b) => a[1].sum < b[1].sum ? 1 : a[1].sum > b[1].sum ? -1 : 0);\n    const key = label(headers[0]), measure = label(headers.at(-1));\n    const report = {\n      type: 'report', title: measure + '合计', value: fmt(total),\n      subtitle: rows.length + ' 条记录 · 按' + key + '分为 ' + sorted.length + ' 组',\n      columns: [key, '记录数', measure],\n      rows: sorted.slice(0, 20).map(([name, group]) => [label(name), String(group.count), fmt(group.sum)])\n    };\n    if (sorted.length > 20) report.note = '仅列出前 20 组，合计包含全部记录。';\n    return report;\n  } catch (error) { return { type: 'error', message: error.message }; }\n};"
+    },
+    {
+      "name": "find_duplicates",
+      "description": "检查首列的重复值，列出出现次数和原始行号。 / Find repeated values in the first column and report counts and original line numbers.",
+      "view": {
+        "title": "重复检查 / Duplicate check",
+        "action": "查找重复 / Find duplicates",
+        "inputLabel": "表格数据 / Table data",
+        "sample": "订单号\t渠道\t销售额\nA01\t官网\t129\nA02\t小红书\t299\nA01\t官网\t129\nA04\t微信\t199\nA02\t小红书\t299"
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table"
+        ],
+        "properties": {
+          "table": {
+            "type": "string",
+            "description": "把订单号等要查重的字段放在首列，保留表头。 / Include headers and put the key to check in the first column."
+          }
+        }
+      },
+      "source": "function readTable(input) {\n  const src = input.replace(/^\\uFEFF/, '').replace(/\\r\\n?/g, '\\n');\n  const sep = src.trimStart().split('\\n', 1)[0].includes('\\t') ? '\\t' : ',';\n  let row = [], cell = '', quoted = false, closed = false, line = 1, start = 1;\n  const rows = [];\n  for (let i = 0; i <= src.length; i++) {\n    const ch = src[i] ?? '\\n';\n    if (quoted) {\n      if (ch === '\"') {\n        if (src[i + 1] === '\"') { cell += '\"'; i++; }\n        else { quoted = false; closed = true; }\n      } else {\n        if (ch === '\\n') line++;\n        cell += ch;\n      }\n    } else if (ch === sep || ch === '\\n') {\n      row.push(cell.trim());\n      if (ch === '\\n') {\n        if (row.length > 1 || row[0] || closed) rows.push({ cells: row, line: start });\n        row = [];\n        start = ++line;\n      }\n      cell = '';\n      closed = false;\n    } else if (ch === '\"' && !closed && !cell) quoted = true;\n    else if (closed || ch === '\"') throw Error('第 ' + line + ' 行的双引号位置有误。');\n    else cell += ch;\n  }\n  if (quoted) throw Error('第 ' + start + ' 行的双引号未闭合。');\n  if (rows.length < 2) throw Error('请粘贴表头和至少一行数据。');\n  const headers = rows.shift().cells;\n  if (headers.some(h => !h)) throw Error('请补全表头。');\n  for (const { cells, line } of rows) {\n    if (cells.length !== headers.length) throw Error('第 ' + line + ' 行列数与表头不一致，请检查分隔符。');\n    if (!cells[0]) throw Error('第 ' + line + ' 行的首列为空，请补全后再试。');\n  }\n  return { headers, rows };\n}\nfunction label(value) {\n  const chars = Array.from(value.replace(/[\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]/g, ' '));\n  return chars.length > 32 ? chars.slice(0, 31).join('') + '…' : chars.join('');\n}\nmodule.exports = ({ table }) => {\n  try {\n    const { headers, rows } = readTable(table);\n    const index = new Map();\n    for (const { cells, line } of rows) {\n      if (!index.has(cells[0])) index.set(cells[0], []);\n      index.get(cells[0]).push(line);\n    }\n    const repeated = [...index].filter(([, lines]) => lines.length > 1);\n    const key = label(headers[0]);\n    const affected = repeated.reduce((n, [, lines]) => n + lines.length, 0);\n    const report = {\n      type: 'report', title: '重复' + key, value: String(repeated.length),\n      subtitle: '共 ' + rows.length + ' 条记录 · ' + (affected ? '涉及 ' + affected + ' 行' : '未发现重复值'),\n      columns: [key, '出现次数', '原始行号'],\n      rows: repeated.slice(0, 20).map(([name, lines]) => [\n        label(name), String(lines.length), lines.slice(0, 10).join('、') + (lines.length > 10 ? '…' : '')\n      ])\n    };\n    if (repeated.length > 20) report.note = '仅列出前 20 个重复值。';\n    return report;\n  } catch (error) { return { type: 'error', message: error.message }; }\n};"
+    }
+  ]
+}

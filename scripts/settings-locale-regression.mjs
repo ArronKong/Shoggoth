@@ -100,6 +100,7 @@ app.whenReady().then(async()=>{
     await w.loadFile(${JSON.stringify(page)},{query:${JSON.stringify(query)}});
     const persisted=await w.webContents.executeJavaScript("({lang:document.documentElement.lang,...window.fixtureConfig()})");
     if (${browser}) {
+      await w.webContents.executeJavaScript(${JSON.stringify("document.querySelector(\".settings-directory [data-section=\\\"browser\\\"]\").click()")}, true);
       assert.deepEqual(persisted.browserUse,result.browserUse,"new document must load saved browser settings");
       const visible=await w.webContents.executeJavaScript("[...document.querySelectorAll('#settings-browser-use [role=switch]')].map(node=>node.getAttribute('aria-checked'))");
       assert.deepEqual(visible,["true","true","true"],"saved browser switches must survive document reload");

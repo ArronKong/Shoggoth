@@ -2,9 +2,9 @@
 //
 // Pure classifiers + a single fireNotification() that routes to either:
 //  - the Electron main process (native macOS Notification, authoritative gating
-//    on config + window focus), via window.openclawDesktop.notify; or
+//    on config + foreground Chat), via window.openclawDesktop.notify; or
 //  - the Web Notification API fallback in the dev harness (manage-serve, no
-//    Electron), which gates on document focus here instead.
+//    Electron), which checks the active route and document focus here.
 //
 // Kept framework-free (no React) so the logic is testable in isolation.
 
@@ -19,6 +19,7 @@ export type NotifyTarget = string | TaskNotificationTarget
 
 export interface NotifyPayload {
   category: NotifyCategory;
+  lastRunAt?: number;
   title: string;
   body: string;
   // Strings retain existing chat / inspiration and legacy cron click targets.
@@ -102,7 +103,7 @@ export function chatNotificationFor(message: unknown, sessionKey: string): Notif
 }
 
 // Fire a notification through the best available channel. In Electron the main
-// process re-gates authoritatively (config toggle + window focus); the optional
+// process re-gates authoritatively (config toggle + foreground Chat); the optional
 // onClick is only used by the Web fallback (Electron routes clicks via IPC).
 export async function fireNotification(p: NotifyPayload, opts?: { onClick?: () => void }): Promise<boolean> {
   const d = desktop();
@@ -115,7 +116,12 @@ export async function fireNotification(p: NotifyPayload, opts?: { onClick?: () =
   }
   // Dev / web fallback.
   if (typeof Notification === "undefined") return false;
-  if (typeof document !== "undefined" && document.hasFocus()) return false;
+  const inChat = () => {
+    const route = window.location.hash.slice(1).split(/[?#]/, 1)[0] || "/";
+    return (route === "/" || /^\/chat\/*$/i.test(route))
+      && typeof document !== "undefined" && !document.hidden && document.hasFocus();
+  };
+  if (inChat()) return false;
   const show = (): boolean => {
     try {
       const n = new Notification(p.title, { body: p.body });
@@ -134,7 +140,7 @@ export async function fireNotification(p: NotifyPayload, opts?: { onClick?: () =
   if (Notification.permission === "denied") return false;
   try {
     const permission = await Notification.requestPermission();
-    return permission === "granted" ? show() : false;
+    return permission === "granted" && !inChat() ? show() : false;
   } catch {
     return false;
   }

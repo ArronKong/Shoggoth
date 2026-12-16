@@ -39,7 +39,6 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
    else if (mode === "invalid") result = { tools: [tools[1], { ...boundary, description: "bad\\0description" }] };
    else if (mode === "invalid-unicode") result = { tools: [tools[1], { ...boundary, description: "bad\\ud800description" }] };
    else if (mode === "invalid-type") result = { tools: [tools[1], { ...boundary, description: {} }] };
-   else result = { tools };
  } else if (m.method === "tools/call") result = { content: [{ type: "text", text: "x".repeat(70 * 1024) }] };
  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
 });`);
@@ -48,7 +47,8 @@ const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
 try {
  process.env.SHOGGOTH_PI_MCP_COMMAND = process.execPath;
  process.env.SHOGGOTH_PI_PERMISSION_POLICY = JSON.stringify({ approvalPolicy: "on-request", sandbox: "workspace-write" });
- for (const mode of ["full", "paged", "resident", "loop", "duplicate", "exact", "over-16k", "long", "frame-boundary", "oversized", "count", "invalid", "invalid-unicode", "invalid-type"]) {
+ // The complete catalog spans multiple frames. The resident catalog covers a single page.
+ for (const mode of ["paged", "resident", "loop", "duplicate", "exact", "over-16k", "long", "frame-boundary", "oversized", "count", "invalid", "invalid-unicode", "invalid-type"]) {
    process.env.SHOGGOTH_PI_MCP_ARGS = JSON.stringify([relay, mode]);
    const tools = [], handlers = new Map();
    const api = { registerTool: tool => tools.push(tool), on: (name, callback) => handlers.set(name, callback) };
@@ -75,7 +75,7 @@ try {
          assert.deepEqual(tools.map(({ name, description }) => ({ name, description })),
            expected.map(({ name, description }) => ({ name, description })));
        }
-       if (mode === "full") {
+       if (mode === "paged") {
          await assert.rejects(() => tools[0].execute("call", {}, null, null, {}), /Oversized Shoggoth MCP frame/u);
        }
      } finally { handlers.get("session_shutdown")(); }
