@@ -11,6 +11,7 @@
   },
   "main": "app/bootstrap.js",
   "scripts": {
+    "prepare": "node scripts/setup-git-hooks.cjs",
     "postinstall": "node scripts/picomatch-security.cjs install",
     "build:memory-core": "node scripts/build-shoggoth-memory.cjs",
     "check:memory-core": "node scripts/build-shoggoth-memory.cjs --check",
