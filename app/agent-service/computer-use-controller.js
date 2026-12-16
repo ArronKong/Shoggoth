@@ -171,6 +171,11 @@ class ComputerUseController {
     this.paths = options.paths;
     this.binaryPath = path.resolve(options.binaryPath);
     this.binaryManifest = options.binaryManifest || null;
+    this.companionAX = options.companionAX;
+    if (!this.companionAX && process.platform === "darwin" && path.isAbsolute(options.companionAXPath || "")) {
+      try { this.companionAX = require(options.companionAXPath); }
+      catch { /* Optional local acceleration. The regular driver remains available. */ }
+    }
     this.verifyBinary = options.verifyBinary !== false;
     this.hostBundleId = options.hostBundleId || "ai.shoggoth.desktop";
     this.sdkLoader = options.sdkLoader || (() => import("@trycua/cua-driver"));
@@ -557,14 +562,77 @@ class ComputerUseController {
     return found;
   }
 
-  async snapshot(input, { textOnly = false, projectImage = null } = {}) {
+  // Reuse the mandatory window lookup performed inside the snapshot's own
+  // session lock. This is private to Companion and adds no public RPC fields.
+  async companionSnapshot(input, title) {
+    let bounds;
+    const snapshot = await this.snapshot(input, { textOnly: true, checkWindow(window) {
+      if (window.is_on_screen !== true || (title && window.title !== title)) throw computerError("COMPUTER_TARGET_FORBIDDEN");
+      bounds = normalizePublic(window.bounds || null);
+    } });
+    return { snapshot, bounds };
+  }
+
+  // Private to the desktop Companion. Never accepts coordinates, raw AX
+  // actions or keyboard events. A hint can reduce lookup work, not confer
+  // authority. Every press needs a new, single-use ticket and live grant.
+  async companionPress(input, { step, title, aliases, sessionKey, checkGrant, beforePress }) {
+    if (!this.companionAX) return "unsupported";
+    const click = step.action === "click" && typeof step.target === "string"
+      && (!step.target.startsWith("@") || step.target === "@close");
+    const menu = step.action === "key" && ["cmd+r", "cmd+z"].includes(step.key);
+    if (!click && !menu) return "unsupported";
+    if (click && isSecureElement({ label: step.target })) return "ambiguous";
+    return this.#withSession(input, async record => {
+      if (!record.workRunId.startsWith("companion:") || record.workRunId !== input.workRunId
+        || record.allowedApplications.length !== 1 || !sessionKey) throw computerError("COMPUTER_SESSION_FORBIDDEN");
+      this.#assertInputReady(record);
+      const [app] = record.allowedApplications;
+      const { pid, windowId } = input;
+      const key = JSON.stringify([record.profileId, sessionKey, app, pid, windowId]);
+      const hint = this.companionHint;
+      this.#clearCompanionHint();
+      checkGrant();
+      const request = { app, pid, windowId, title, ...(click ? { label: step.target, aliases } : { key: step.key }) };
+      const ticket = await this.companionAX.prepare(JSON.stringify(request),
+        hint?.key === key && hint.expires > this.now() ? hint.ticket : undefined);
+      if (typeof ticket === "string") {
+        return ["unsupported", "ambiguous", "changed", "permission"].includes(ticket) ? ticket : "stopped";
+      }
+      if (!ticket || typeof ticket !== "object") return "stopped";
+      const permissions = await this.#permissions();
+      if (!permissions.accessibility || !permissions.screenRecording) throw computerError("COMPUTER_PERMISSION_REQUIRED");
+      this.#assertCurrent(record);
+      this.#assertInputReady(record);
+      checkGrant();
+      record.snapshot = null;
+      beforePress();
+      const outcome = this.companionAX.commit(ticket);
+      record.updatedAt = this.now();
+      record.idleSeconds = this.getSystemIdleTime();
+      if (outcome !== "dispatched") return ["changed", "permission", "ambiguous"].includes(outcome) ? outcome : "unknown";
+      this.#clearCompanionHint();
+      this.companionHint = { key, ticket, expires: this.now() + 8000 };
+      this.companionHintTimer = setTimeout(() => this.#clearCompanionHint(), 8000);
+      this.companionHintTimer.unref();
+      return outcome;
+    });
+  }
+
+  #clearCompanionHint() {
+    clearTimeout(this.companionHintTimer);
+    this.companionHintTimer = this.companionHint = null;
+  }
+
+  async snapshot(input, { textOnly = false, projectImage = null, checkWindow } = {}) {
     return this.#withSession(input, async record => {
       if (this.isScreenLocked()) {
         this.#pause(record, "screen_locked");
         throw computerError("COMPUTER_SCREEN_LOCKED");
       }
       if (record.status !== "ready") throw computerError("COMPUTER_SESSION_PAUSED");
-      await this.#assertWindow(record, input.pid, input.windowId);
+      const window = await this.#assertWindow(record, input.pid, input.windowId);
+      checkWindow?.(window);
       const { result, value } = await this.#call(record, "get_window_state", {
         session: record.sessionLabel,
         pid: input.pid,
@@ -666,7 +734,7 @@ class ComputerUseController {
     };
   }
 
-  #assertActionReady(record, input) {
+  #assertInputReady(record) {
     if (this.isScreenLocked()) {
       this.#pause(record, "screen_locked");
       throw computerError("COMPUTER_SCREEN_LOCKED");
@@ -678,6 +746,10 @@ class ComputerUseController {
       this.#pause(record, "user_takeover");
       throw computerError("COMPUTER_USER_TAKEOVER");
     }
+  }
+
+  #assertActionReady(record, input) {
+    this.#assertInputReady(record);
     const snapshot = record.snapshot;
     if (!snapshot || input.snapshotRevision !== snapshot.revision
       || input.pid !== snapshot.pid || input.windowId !== snapshot.windowId) {
@@ -878,6 +950,7 @@ class ComputerUseController {
 
   async close() {
     this.opened = false;
+    this.#clearCompanionHint();
     clearInterval(this.timer);
     this.timer = null;
     const results = await Promise.allSettled([...this.sessions.values()].map(record => this.#closeRecord(record)));

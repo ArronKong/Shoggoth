@@ -33,6 +33,7 @@ const activeMemoryCommand = require("./active-memory-command-protocol");
 const { normalizeInteractiveRequestV1, mcpElicitationUsesApprovalWait } = require("../core/shoggoth-interaction-contract");
 const { groupContinuationFromAnswer } = require("./continuation-interaction-evidence");
 const { isBackgroundTaskReportEvent } = require("./background-task-protocol");
+const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
 
 const RESTART_INTERRUPTION_CODES = new Set([
   "SERVICE_RESTARTED", "EXECUTION_CONTRACT_LOST", "RUNTIME_HOST_RESTARTED",
@@ -154,6 +155,12 @@ function transcriptPlanEntries(event) {
 }
 
 function transcriptMessage(event, role, content) {
+  // Only explicit attachments belong in Chat. An automatic companionScreenshot
+  // stays in the private transcript, even when the same image is shared later.
+  const attachments = event.content?.attachments;
+  const notice = event.content?.proactiveNotice;
+  const showNotice = notice && (notice.kind !== "condition_watch" || (!event.contextExcluded && !event.content.redacted
+    && !event.content.backgroundTaskReport && isPublishedNoticeEvent(event)));
   const provenance = role === "user"
     ? federationInputProvenanceForOperationId(event.content?.operationId)
     : null;
@@ -168,9 +175,10 @@ function transcriptMessage(event, role, content) {
       sourceEventId: event.id,
       ...(event.runId ? { runId: event.runId, displayId: `native-run:${event.runId}`, nativeUiVersion: 1 } : {}),
       contextExcluded: event.contextExcluded,
+      ...((event.kind === "input" || event.content?.transcriptType === "interaction.response")
+        && typeof event.content?.requestId === "string" ? { promptRequestId: event.content.requestId } : {}),
       ...(role === "user" && event.content?.transcriptType === "interaction.response" ? { promptResponse: true } : {}),
-      ...(role === "user" && event.content?.attachments?.length
-        ? { attachments: structuredClone(event.content.attachments) } : {}),
+      ...(role === "user" && attachments?.length ? { attachments: structuredClone(attachments) } : {}),
       ...(role === "user" && event.content?.connectorSelection?.length
         ? { connectorSelection: structuredClone(event.content.connectorSelection) } : {}),
       ...(role === "user" && event.content?.connectorSelectionSnapshot?.length
@@ -179,7 +187,7 @@ function transcriptMessage(event, role, content) {
         ? { pluginSelection: structuredClone(event.content.pluginSelection) } : {}),
       ...(role === "user" && event.content?.pluginSelectionSnapshot?.length
         ? { pluginSelectionSnapshot: structuredClone(event.content.pluginSelectionSnapshot) } : {}),
-      ...(event.content?.proactiveNotice ? { proactiveNotice: structuredClone(event.content.proactiveNotice), notificationCategory: "proactive" } : {}),
+      ...(showNotice ? { proactiveNotice: structuredClone(notice), notificationCategory: "proactive" } : {}),
       ...(role === "assistant" && isBackgroundTaskReportEvent(event)
         ? { backgroundTaskReport: structuredClone(event.content.backgroundTaskReport), notificationCategory: "background_task" } : {}),
     },
@@ -202,6 +210,7 @@ function transcriptHistoryItem(event, runSource, getBackgroundReportPages) {
       contextExcluded: event.contextExcluded,
       ...(runSource ? { source: runSource } : {}) };
     delete message.shoggoth.groupContinuation;
+    if (message.shoggoth.proactiveNotice?.kind === "condition_watch") delete message.shoggoth.proactiveNotice;
     return item;
   }
   const transcriptType = event.content?.transcriptType;
@@ -319,10 +328,11 @@ function transcriptHistoryItem(event, runSource, getBackgroundReportPages) {
     }]);
   } else if (event.kind === "input") {
     const { transcriptType: requestType, ...payload } = event.content || {};
-    let text;
+    let text, promptQuestion;
     try {
       const request = normalizeInteractiveRequestV1({ runId: event.runId, eventType: requestType,
         payload, expiresAt: payload.expiresAt ?? null });
+      if (request.kind === "user_input") promptQuestion = request.message || request.fields[0]?.label;
       text = [request.title, request.message, ...request.fields.map((field) => [field.label,
         ...(field.options || []).map((option) => `${option.label}${option.description ? ` — ${option.description}` : ""}`),
       ].filter(Boolean).join("\n"))].filter(Boolean).join("\n\n");
@@ -330,6 +340,7 @@ function transcriptHistoryItem(event, runSource, getBackgroundReportPages) {
     role = "assistant";
     type = "text";
     message = transcriptMessage(event, role, [{ type: "text", text }]);
+    if (promptQuestion) message.shoggoth.promptQuestion = Array.from(promptQuestion).slice(0, 240).join("");
   } else if (event.kind === "artifact") {
     role = "assistant"; type = "text";
     if (event.content?.pageArtifact) {
@@ -561,6 +572,19 @@ function paginateTranscriptEvents(options) {
     }
     if (item.type === "error") {
       const message = item.payload.message;
+      if (message.errorCode === "RUNTIME_TURN_INTERRUPTED" && event.content.status === "interrupted") {
+        // Project the saved action separately from the interrupted reply.
+        // Keep the original terminal in the WorkRun, transcript and audit.
+        const savedWatch = options.hasConfirmedFollowUp?.(event.runId);
+        const savedSchedule = options.hasConfirmedSchedule?.(event.runId);
+        if (savedSchedule || savedWatch) {
+          message.errorCode = savedSchedule
+            ? savedWatch ? "TASKS_SAVED_REPLY_INTERRUPTED" : "SCHEDULE_SAVED_REPLY_INTERRUPTED"
+            : "FOLLOW_UP_CREATED_REPLY_INTERRUPTED";
+          message.content[0].text = message.errorCode;
+          message.notice = savedSchedule ? savedWatch ? "tasksSaved" : "scheduleSaved" : "followUpCreated";
+        }
+      }
       if (message.errorCode === "PRODUCT_COMPACTION_TIMEOUT" && event.runId === options.getSummaryRecoveryRunId()) {
         message.shoggoth.canCompactAndContinue = true;
       }
@@ -827,7 +851,8 @@ function createChatServiceController(options = {}) {
         throw controllerError("CHAT_SESSION_NOT_READY", "ChatSession 尚未绑定 Codex thread");
       }
       const detached = runtimeSessionId === null
-        && ["ready", "archived", "delete_pending"].includes(session.status);
+        && (["ready", "archived", "delete_pending"].includes(session.status)
+          || (session.status === "draft" && chatSessionStore.isCompanionSession?.(session.sessionKey)));
       if (runtimeSessionId === null && !detached) {
         throw controllerError("CHAT_SESSION_NOT_READY", "ChatSession 尚未绑定 Codex thread");
       }
@@ -875,6 +900,11 @@ function createChatServiceController(options = {}) {
       }
       let completedSession;
       try {
+        // After a durable delete request and successful remote removal. A retry
+        // can finish this cleanup while the session is still delete_pending.
+        if (kind === "delete" && chatSessionStore.isCompanionSession?.(session.sessionKey)) {
+          options.discardCompanionImages?.(session.sessionKey);
+        }
         completedSession = chatSessionStore.completeRemoteOperation(operation.operationId);
         operation = kind === "rename"
           ? chatSessionStore.requestRename(
@@ -1132,6 +1162,20 @@ function createChatServiceController(options = {}) {
         return projected;
       },
       getRunSource: runId => readRun(runId)?.source,
+      hasConfirmedSchedule: runId => {
+        if (params.auditRunId || !options.hasConfirmedSchedule) return false;
+        hasUncacheableProjection = true;
+        const run = readRun(runId);
+        return run?.status === "interrupted" && run.errorCode === "RUNTIME_TURN_INTERRUPTED"
+          && options.hasConfirmedSchedule(run, session);
+      },
+      hasConfirmedFollowUp: runId => {
+        if (params.auditRunId || !options.hasConfirmedFollowUp) return false;
+        hasUncacheableProjection = true;
+        const run = readRun(runId);
+        return run?.status === "interrupted" && run.profileId === session.profileId && run.sourceId === session.sessionKey
+          && run.errorCode === "RUNTIME_TURN_INTERRUPTED" && options.hasConfirmedFollowUp(run);
+      },
       getSummaryRecoveryRunId,
       getRunUsage: !params.auditRunId && !isInternalSession(session.sessionKey) && options.getRunUsage
         ? runId => {
@@ -1323,7 +1367,7 @@ function createChatServiceController(options = {}) {
     if (!transcriptStore) throw controllerError("BACKEND_NOT_READY", "本地聊天记录不可用");
     const sessions = (chatSessionStore.listProfileSessions?.(params.profileId) ?? chatSessionStore.listSessions())
       .filter(session => session.profileId === params.profileId && !["archived", "delete_pending"].includes(session.status)
-        && !isInternalSession(session.sessionKey))
+        && !isInternalSession(session.sessionKey) && !chatSessionStore.isCompanionSession?.(session.sessionKey))
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const results = [], needle = params.query.trim().toLocaleLowerCase();
     // Bound work on the service's main loop and return an explicit partial flag.
@@ -1496,6 +1540,7 @@ function createChatServiceController(options = {}) {
           ...(options.getCodexDesktopSessionOrigin?.(session.sessionKey) || {}),
           ...(inspiration()?.sessionOrigin(session.sessionKey) || {}), ...(origin || {}),
           ...(options.getProactiveSessionOrigin?.(session.sessionKey) || {}),
+          ...(chatSessionStore.isCompanionSession?.(session.sessionKey) ? { source: "companion" } : {}),
           derivedTitle: origin ? `Cron · ${cronTitle || title || origin.cronJobId.slice(0, 8)}` : title };
       });
       return paginateChatServiceItems({
@@ -1746,9 +1791,10 @@ function createChatServiceController(options = {}) {
         coordinator.adoptIdleChatWorkspace?.(main);
         continue;
       }
-      // 群内部会话不算用户可见私聊：先入群的 Agent 仍要有默认私聊（群聊计划 §3.2 第 3 条）。
+      // 只有群内部会话或陪伴会话时，Agent 仍需要一个可见的默认私聊。
       const hasSession = (chatSessionStore.listProfileSessions?.(profile.id) ?? chatSessionStore.listSessions())
-        .some((session) => session.profileId === profile.id && !isInternalSession(session.sessionKey));
+        .some((session) => session.profileId === profile.id && !isInternalSession(session.sessionKey)
+          && !chatSessionStore.isCompanionSession?.(session.sessionKey));
       if (hasSession) continue;
       const time = now();
       const operationId = `default-session-${randomUUID()}`;
