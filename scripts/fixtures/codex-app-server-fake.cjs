@@ -7,7 +7,7 @@ const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 
 if (process.argv.includes("--version")) {
-  process.stdout.write("codex-cli 0.170.0\n");
+  process.stdout.write("codex-cli 0.177.4\n");
   process.exit(0);
 }
 
@@ -77,7 +77,7 @@ function thread(id, threadSource = null) {
     ephemeral: true,
     turns: [],
     cwd: process.cwd(),
-    cliVersion: "0.170.0",
+    cliVersion: "0.177.4",
     source: "appServer",
     sessionId: `session-${id}`,
     projectId: null,
@@ -201,7 +201,11 @@ if (controlledGroup && path.isAbsolute(groupControlPath || "")) {
       if (!active) continue;
       fs.unlinkSync(file);
       const responsePath = path.join(groupControlPath, `${request.id}.response.json`);
-      if (request.action === "complete") {
+      if (request.action === "interrupt") {
+        Object.assign(active, { status: "interrupted", completedAt: Math.floor(Date.now() / 1000), durationMs: 1, error: null });
+        send({ method: "turn/completed", params: { threadId: request.threadId, turn: active } });
+        fs.writeFileSync(responsePath, JSON.stringify({ result: {} }), { mode: 0o600 });
+      } else if (request.action === "complete") {
         completeTurn(request.threadId, request.turnId, request.text);
         fs.writeFileSync(responsePath, JSON.stringify({ result: {} }), { mode: 0o600 });
       } else if (request.action === "activity") {
@@ -274,7 +278,7 @@ process.stdin.on("data", (chunk) => {
       send({
         id: message.id,
         result: {
-          userAgent: "codex/0.170.0",
+          userAgent: "codex/0.177.4",
           codexHome: process.env.CODEX_HOME,
           platformFamily: "unix",
           platformOs: process.platform === "darwin" ? "macos" : process.platform,

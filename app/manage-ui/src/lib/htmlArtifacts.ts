@@ -10,7 +10,7 @@
 //   · sandbox="allow-scripts" ONLY (no allow-same-origin): the frame runs its own
 //     JS/animation but cannot reach the parent DOM, storage, cookies, or the
 //     loopback gateway identity.
-//   · a strict CSP (injected as the FIRST node in <head>): default-src 'none',
+//   · a strict CSP on the preview document's HTTP response: default-src 'none',
 //     connect-src 'none' (fetch/XHR/WS silently fail), scripts/styles inline +
 //     a CDN allowlist (cdnjs / jsdelivr / unpkg). Network egress is truly locked.
 //   · theme tokens injected so a widget follows the app's light/dark mode — the
@@ -25,18 +25,35 @@
 // mid-stream and restarted repeatedly.
 
 import i18next from "../i18n";
+import {
+  CHAT_WIDGET_MAX_HEIGHT,
+  CHAT_WIDGET_PROMPT_RATE_WINDOW_MS,
+  consumeChatWidgetPromptRate,
+  isOwnedChatWidgetWindowMessage,
+  normalizeChatWidgetPrompt,
+} from "./chatWidget";
 
 let installed = false;
 let sendPromptHandler: ((text: string, scope: string) => void) | null = null;
 let currentScope: string | null = null;
+const promptTimestampsByScope = new Map<string, number[]>();
+
+function pruneExpiredPromptBuckets(now: number): void {
+  const cutoff = now - CHAT_WIDGET_PROMPT_RATE_WINDOW_MS;
+  for (const [scope, timestamps] of promptTimestampsByScope) {
+    if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= cutoff) {
+      promptTimestampsByScope.delete(scope);
+    }
+  }
+}
 
 export function setHtmlArtifactScope(scope: string | null): void {
   currentScope = scope;
+  pruneExpiredPromptBuckets(Date.now());
   document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach(el => {
     if (el.dataset.htmlScope === scope) return;
     el.querySelector("iframe.chat-html-frame")?.remove();
-    el.querySelector(".chat-html-bar")?.remove();
-    el.removeAttribute("data-mounted"); el.setAttribute("data-view", "source");
+    el.removeAttribute("data-mounted");
   });
   if (scope) sweep();
 }
@@ -45,21 +62,30 @@ export function setHtmlArtifactScope(scope: string | null): void {
 // source-view placeholder; without this, each rebuild flashes source→preview again.
 // A known key re-mounts synchronously (before paint), so re-renders don't flicker.
 const mountedKeys = new Set<string>();
+const pendingFrames = new WeakSet<HTMLIFrameElement>();
+
+type ReaderBinding = {
+  html: string;
+  scope: string;
+  // Only a pinned document can hand a draft back to its original chat.
+  onDraft?: (text: string) => void;
+  onSent?: () => void;
+};
+const readerFrames = new WeakMap<HTMLIFrameElement, ReaderBinding>();
+
+export function registerHtmlReader(frame: HTMLIFrameElement, binding: ReaderBinding) {
+  installHtmlArtifacts();
+  readerFrames.set(frame, binding);
+  pendingFrames.add(frame);
+  return () => {
+    readerFrames.delete(frame);
+    pendingFrames.delete(frame);
+  };
+}
 
 const MOUNT_SETTLE_MS = 350;
 const MIN_H = 60;
-const MAX_H = 2400;
 const INITIAL_H = 220;
-const SENDPROMPT_MAX = 4000;
-
-// CDN allowlist mirrors the real host. connect-src 'none' blocks all fetch/XHR/WS.
-const CDN = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com";
-const CSP =
-  "default-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; " +
-  `script-src 'unsafe-inline' ${CDN}; ` +
-  `style-src 'unsafe-inline' ${CDN} https://fonts.googleapis.com; ` +
-  "font-src data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; " +
-  `img-src data: blob: ${CDN}; media-src data: blob:; connect-src 'none'`;
 
 // Theme tokens injected into every frame. light-dark() resolves against the
 // color-scheme we stamp per the app's current theme; the frame's own <style>
@@ -88,71 +114,78 @@ const HEAD_SCRIPT =
   "addEventListener('message',function(e){var d=e.data;if(d&&d.__chatHtmlArtifact==='theme'){var r=document.documentElement;r.style.colorScheme=d.theme;r.setAttribute('data-theme',d.theme)}});" +
   "</script>";
 // Runs LAST (end of <body>): content-height reporting (needs the body laid out).
-const BODY_SCRIPT =
-  "<script>(function(){" +
-  "function h(){var b=document.body;return b?Math.max(b.scrollHeight,b.offsetHeight):document.documentElement.scrollHeight}" +
-  "function s(){try{parent.postMessage({__chatHtmlArtifact:'height',height:h()},'*')}catch(_){}}" +
-  "try{new ResizeObserver(s).observe(document.body||document.documentElement)}catch(_){}" +
-  "addEventListener('load',s);addEventListener('resize',s);setTimeout(s,60);setTimeout(s,300);setTimeout(s,1000);s();})();</script>";
+const BODY_SCRIPT = `<script>(() => {
+  const body = document.body;
+  const root = document.documentElement;
+  let scheduled = false;
+  let lastHeight = 0;
+  function report() {
+    scheduled = false;
+    const box = body.getBoundingClientRect();
+    const bottomMargin = parseFloat(getComputedStyle(body).marginBottom) || 0;
+    // root.scrollHeight has a viewport-sized floor. Only use it for overflow,
+    // otherwise a previously expanded card could never shrink.
+    const overflow = root.scrollHeight > root.clientHeight ? root.scrollHeight : 0;
+    const height = Math.ceil(Math.max(box.top + scrollY + box.height + bottomMargin, body.scrollHeight, overflow));
+    if (height === lastHeight) return;
+    lastHeight = height;
+    parent.postMessage({ __chatHtmlArtifact: "height", height }, "*");
+  }
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(report);
+  }
+  new ResizeObserver(schedule).observe(body);
+  new MutationObserver(schedule).observe(body, { subtree: true, attributes: true, childList: true, characterData: true });
+  addEventListener("resize", schedule);
+  addEventListener("load", schedule, true);
+  document.fonts.ready.then(schedule);
+  schedule();
+})();</script>`;
 
 function currentTheme(): "light" | "dark" {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
-// Wrap the agent's HTML into a document we control: our <head> injections (CSP +
-// charset + theme) go FIRST so they govern everything after; the frame script goes
+// Wrap the agent's HTML into a document we control: charset, theme and bridge
+// go first while the HTTP policy governs the whole document; the frame script goes
 // last. Works whether the agent wrote a full document, an <html> without <head>,
 // or a bare fragment.
-function buildSrcdoc(rawHtml: string, theme: "light" | "dark"): string {
-  const head = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">${themeStyle(theme)}${HEAD_SCRIPT}`;
+function buildPreviewDocument(rawHtml: string, theme: "light" | "dark"): string {
+  const head = `<meta charset="utf-8">${themeStyle(theme)}${HEAD_SCRIPT}`;
+  const doctype = /^\s*<!doctype\s/i.test(rawHtml) ? "" : "<!doctype html>";
   const withEnd = (html: string) =>
     /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`) : html + BODY_SCRIPT;
 
-  const headOpen = rawHtml.match(/<head[^>]*>/i);
+  const headOpen = rawHtml.match(/<head\b[^>]*>/i);
   if (headOpen) {
     const i = headOpen.index! + headOpen[0].length;
-    return withEnd(rawHtml.slice(0, i) + head + rawHtml.slice(i));
+    return doctype + withEnd(rawHtml.slice(0, i) + head + rawHtml.slice(i));
   }
-  const htmlOpen = rawHtml.match(/<html[^>]*>/i);
+  const htmlOpen = rawHtml.match(/<html\b[^>]*>/i);
   if (htmlOpen) {
     const i = htmlOpen.index! + htmlOpen[0].length;
-    return withEnd(`${rawHtml.slice(0, i)}<head>${head}</head>${rawHtml.slice(i)}`);
+    return doctype + withEnd(`${rawHtml.slice(0, i)}<head>${head}</head>${rawHtml.slice(i)}`);
   }
   return `<!doctype html><html><head>${head}</head><body>${rawHtml}${BODY_SCRIPT}</body></html>`;
 }
 
-function toggleLabel(showingSource: boolean): string {
-  return i18next.t(showingSource ? "chat.htmlArtifact.preview" : "chat.htmlArtifact.source");
-}
-
 function syncArtifactLocale(): void {
   const title = i18next.t("chat.htmlArtifact.previewTitle");
-  document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach((art) => {
-    const showingSource = art.getAttribute("data-view") === "source";
-    const toggle = art.querySelector<HTMLElement>(".chat-html-toggle");
-    if (toggle) toggle.textContent = toggleLabel(showingSource);
-    const frame = art.querySelector<HTMLIFrameElement>("iframe.chat-html-frame");
-    if (frame) frame.setAttribute("title", title);
+  document.querySelectorAll<HTMLIFrameElement>(".chat-html-artifact[data-mounted] iframe.chat-html-frame").forEach((frame) => {
+    frame.setAttribute("title", title);
   });
+}
+
+function mountKey(el: HTMLElement) {
+  return JSON.stringify([currentScope, el.dataset.htmlArtifactId ?? el.getAttribute("data-html")]);
 }
 
 function mount(el: HTMLElement) {
   if (!currentScope || el.dataset.htmlScope !== currentScope) return;
   el.setAttribute("data-mounted", "1");
-  mountedKeys.add(`${currentScope}:${el.getAttribute("data-html") || ""}`);
-  const raw = decodeURIComponent(el.getAttribute("data-html") || "");
-
-  const bar = document.createElement("div");
-  bar.className = "chat-html-bar";
-  const label = document.createElement("span");
-  label.className = "chat-html-bar__label";
-  label.textContent = "HTML";
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "chat-html-toggle";
-  toggle.textContent = toggleLabel(false);
-  bar.appendChild(label);
-  bar.appendChild(toggle);
+  mountedKeys.add(mountKey(el));
 
   const iframe = document.createElement("iframe");
   iframe.className = "chat-html-frame";
@@ -160,11 +193,10 @@ function mount(el: HTMLElement) {
   iframe.setAttribute("loading", "lazy");
   iframe.setAttribute("title", i18next.t("chat.htmlArtifact.previewTitle"));
   iframe.style.height = `${INITIAL_H}px`;
-  iframe.srcdoc = buildSrcdoc(raw, currentTheme());
+  pendingFrames.add(iframe);
+  iframe.src = "/__chat-html-preview";
 
-  el.insertBefore(bar, el.firstChild);
-  bar.insertAdjacentElement("afterend", iframe);
-  el.setAttribute("data-view", "preview");
+  el.insertBefore(iframe, el.firstChild);
 }
 
 function sweep() {
@@ -179,7 +211,7 @@ function sweep() {
 // ```html isn't mounted mid-stream.
 function remountKnown() {
   document.querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])").forEach((el) => {
-    if (currentScope && mountedKeys.has(`${currentScope}:${el.getAttribute("data-html") || ""}`)) mount(el);
+    if (currentScope && mountedKeys.has(mountKey(el))) mount(el);
   });
 }
 
@@ -229,17 +261,46 @@ export function installHtmlArtifacts(): void {
     const d = e.data as { __chatHtmlArtifact?: string; height?: number; text?: string } | null;
     if (!d || typeof d.__chatHtmlArtifact !== "string") return;
     const frames = document.querySelectorAll<HTMLIFrameElement>("iframe.chat-html-frame");
-    if (d.__chatHtmlArtifact === "height") {
-      frames.forEach((f) => {
-        if (f.contentWindow === e.source) {
-          f.style.height = `${Math.max(MIN_H, Math.min(MAX_H, Number(d.height) || 0))}px`;
-        }
-      });
+    const fromOurFrame = Array.from(frames).find((f) =>
+      f.contentWindow !== null
+      && isOwnedChatWidgetWindowMessage(e.source, e.origin, f.contentWindow),
+    );
+    if (!fromOurFrame) return;
+    const reader = readerFrames.get(fromOurFrame);
+    const scope = reader?.scope ?? fromOurFrame.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope;
+    if (!scope || (!reader?.onDraft && scope !== currentScope)) return;
+    if (d.__chatHtmlArtifact === "ready") {
+      const port = e.ports[0];
+      if (!port || !pendingFrames.delete(fromOurFrame)) return;
+      const raw = fromOurFrame.parentElement?.getAttribute("data-html") || "";
+      port.postMessage(buildPreviewDocument(reader?.html ?? decodeURIComponent(raw), currentTheme()));
+      port.close();
+    } else if (d.__chatHtmlArtifact === "height") {
+      if (reader) return; // The reader viewport scrolls inside the frame.
+      if (typeof d.height !== "number" || !Number.isFinite(d.height) || d.height <= 0) return;
+      const height = Math.max(MIN_H, Math.min(CHAT_WIDGET_MAX_HEIGHT, Math.ceil(d.height)));
+      fromOurFrame.style.height = `${height}px`;
     } else if (d.__chatHtmlArtifact === "sendPrompt") {
-      const fromOurFrame = Array.from(frames).find((f) => f.contentWindow === e.source
-        && currentScope !== null && f.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope === currentScope);
-      const text = String(d.text ?? "").slice(0, SENDPROMPT_MAX).trim();
-      if (fromOurFrame && currentScope && text && sendPromptHandler) sendPromptHandler(text, currentScope);
+      if (!reader?.onDraft && !sendPromptHandler) return;
+      const text = normalizeChatWidgetPrompt(d.text, {
+        documentVisible: document.visibilityState === "visible",
+        documentFocused: document.hasFocus(),
+        frameFocused: document.activeElement === fromOurFrame,
+        userActivated: typeof navigator !== "undefined" && navigator.userActivation?.isActive === true,
+      });
+      if (!text) return;
+      let timestamps = promptTimestampsByScope.get(scope);
+      if (!timestamps) {
+        timestamps = [];
+        promptTimestampsByScope.set(scope, timestamps);
+      }
+      if (consumeChatWidgetPromptRate(timestamps, Date.now())) {
+        if (reader?.onDraft) reader.onDraft(text);
+        else {
+          sendPromptHandler?.(text, scope);
+          reader?.onSent?.();
+        }
+      }
     }
   });
 
@@ -251,19 +312,8 @@ export function installHtmlArtifacts(): void {
     });
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-  // Live language sync: update mounted toolbars and iframe titles when locale changes.
+  // Live language sync: update mounted iframe titles when locale changes.
   i18next.on("languageChanged", syncArtifactLocale);
-
-  // Preview / source toggle (delegated, mirrors the code-block copy button).
-  document.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement)?.closest?.(".chat-html-toggle") as HTMLElement | null;
-    if (!btn) return;
-    const art = btn.closest(".chat-html-artifact") as HTMLElement | null;
-    if (!art) return;
-    const showingSource = art.getAttribute("data-view") === "source";
-    art.setAttribute("data-view", showingSource ? "preview" : "source");
-    btn.textContent = toggleLabel(!showingSource);
-  });
 
   sweep(); // messages already in the DOM (e.g. loaded from history)
 }

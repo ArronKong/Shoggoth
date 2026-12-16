@@ -65,8 +65,8 @@ Agent 服务在本机运行。根据你的配置，模型请求和连接的工�
 ## 快速上手
 
 1. 在[最新发布](https://github.com/ArronKong/Shoggoth/releases/latest)里下载对应的 DMG。打开「关于本机」：显示 Apple 芯片就选 arm64，显示 Intel 处理器就选 x64。
-2. 打开 DMG，将 Shoggoth 拖入「应用程序」。
-3. 打开 Shoggoth，登录 ChatGPT 账号即可开始聊天。你可以在「模型」里管理模型和账号，也可以在「设置」里连接已安装的 OpenClaw 或 Hermes。
+2. 打开 DMG，双击「安装 Shoggoth」。安装器会将应用装到「应用程序」并自动打开。升级时会直接退出旧版并中断运行中的任务，请先完成需要保留的工作。
+3. 登录 ChatGPT 账号即可开始聊天。你可以在「模型」里管理模型和账号，也可以在「设置」里连接已安装的 OpenClaw 或 Hermes。
 
 ## 从源码运行
 

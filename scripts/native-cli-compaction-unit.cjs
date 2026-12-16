@@ -547,10 +547,11 @@ test("Antigravity: /compact renews the thread instead of sending the command to 
   } finally { await f.close(); }
 });
 
-test("Codex offers tool-free generation only for conversation summaries", () => {
+test("Codex limits isolated generation to summaries and supports inline images in chat", () => {
   const { CodexRuntimeAdapter } = require("../app/agent-service/codex-runtime-adapter");
   const adapter = new CodexRuntimeAdapter({ runtimePool: { get: async () => ({}) } });
   assert.equal(adapter.modelOnly, true);
+  assert.equal(adapter.chatInlineImages, true);
   assert.deepEqual(adapter.modelOnlyPurposes, ["conversation_compaction"]);
 });
 
@@ -618,7 +619,7 @@ for (const runtime of ["codex", "opencode", "grok-build", "antigravity"]) {
 function authorizedSummary(f, coordinator, failAt = Infinity, beforeSummary, summaryRuntime = "pi") {
   const { SUMMARY_FIELDS } = require("../app/agent-service/conversation-checkpoint-store");
   const policy = coordinator.runtimeSelectionPolicyStore.get(f.profile.id);
-  coordinator.runtimeSelectionPolicyStore.set(f.profile.id, { ...policy, compactionBindingId: f.binding(summaryRuntime).id });
+  coordinator.runtimeSelectionPolicyStore.set(f.profile.id, { ...policy, compactionBindingId: f.binding("pi").id });
   const manager = coordinator.runtimeManager, acquire = manager.acquire.bind(manager);
   manager.canGenerateModelOnly = runtime => runtime === summaryRuntime;
   let calls = 0;
@@ -663,7 +664,8 @@ for (const [runtime, manual] of [["pi", false], ["deepseek-harness", false], ["d
       .map(item => item.payload.message).filter(Boolean);
     try {
       const old = await workingHistory(f, coordinator, session, "summary-timeout");
-      // Foreground compaction uses the conversation's selected runtime.
+      // A foreground chat summarizes on its selected binding, even when
+      // another runtime is configured for background summaries.
       const calls = authorizedSummary(f, coordinator, Infinity, () => {
         throw Object.assign(Error("fixture timeout"), { code: "MODEL_ONLY_TIMEOUT" });
       }, runtime);

@@ -1,3 +1,7 @@
+.file { min-width: 0; width: 100%; }
+.file pre { margin: 0; max-height: 30vh; overflow: auto; font: inherit; overflow-wrap: anywhere; }
+.immersive { width: 100%; min-width: 0; color-scheme: dark; }
+.immersive .file + .file { margin-block-start: 14px; }
 .notice { position: fixed; z-index: 110; right: 24px; bottom: 24px; border: 1px solid var(--ui-hairline); border-radius: 12px; background: var(--ui-surface-1); color: var(--ui-text-1); padding: 12px 18px; font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 5px 24px color-mix(in srgb, var(--ui-text-1) 10%, transparent); }
 .queueNav { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; }
 .queueCount { font-size: 13px; font-weight: 500; color: var(--ui-text-2); margin-right: 4px; white-space: nowrap; }
