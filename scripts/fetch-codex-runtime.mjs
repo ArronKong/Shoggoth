@@ -2,7 +2,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, chmod, lstat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, chmod, lstat, writeFile } from "node:fs/promises";
 import https from "node:https";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -29,9 +29,63 @@ const allowedDownloadHosts = new Set([
   "objects.githubusercontent.com",
 ]);
 export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120_000;
+export const DEFAULT_DOWNLOAD_MAX_RETRIES = 2;
+export const DEFAULT_DOWNLOAD_RETRY_DELAY_MS = 1_000;
+export const LOCAL_VERIFICATION_MANIFEST_NAME = "package-verification.json";
 const defaultMaxDownloadSize = 512 * 1024 * 1024;
 const defaultCurlConnectTimeoutSeconds = 10;
 const defaultCurlMaxTimeSeconds = 300;
+const TRANSIENT_NETWORK_ERROR_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "EPIPE",
+  "ESOCKETTIMEDOUT",
+  "ERR_STREAM_PREMATURE_CLOSE",
+]);
+const TRANSIENT_CURL_EXIT_CODES = new Set([6, 7, 18, 28, 35, 52, 55, 56, 92]);
+const TRANSIENT_CURL_HTTP_STDERR_RE = /(?:returned error:\s*|HTTP\/\d(?:\.\d)?\s+)(?:429|5\d\d)\b/i;
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function createDownloadError(message, transient = false) {
+  return Object.assign(new Error(message), { transient });
+}
+
+function isTransientHttpStatus(statusCode) {
+  return statusCode === 429 || (statusCode >= 500 && statusCode <= 599);
+}
+
+function isTransientNetworkError(error) {
+  if (!error) return false;
+  if (error.transient === true) return true;
+  const code = typeof error.code === "string" ? error.code.toUpperCase() : "";
+  return TRANSIENT_NETWORK_ERROR_CODES.has(code);
+}
+
+function resolveRetryOptions(options, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS) {
+  const maxRetries = options.maxRetries ?? DEFAULT_DOWNLOAD_MAX_RETRIES;
+  if (!Number.isInteger(maxRetries) || maxRetries < 0) {
+    throw new Error("download maxRetries must be a non-negative integer");
+  }
+  const defaultDelay =
+    timeoutMs < DEFAULT_DOWNLOAD_RETRY_DELAY_MS
+      ? Math.max(1, Math.floor(timeoutMs / 2))
+      : DEFAULT_DOWNLOAD_RETRY_DELAY_MS;
+  const retryDelayMs = options.retryDelayMs ?? defaultDelay;
+  if (!Number.isInteger(retryDelayMs) || retryDelayMs < 0) {
+    throw new Error("download retryDelayMs must be a non-negative integer");
+  }
+  const sleep = options.sleep ?? defaultSleep;
+  return { maxRetries, retryDelayMs, sleep };
+}
 const expectedPackageDirectories = [
   "bin",
   "codex-path",
@@ -151,159 +205,188 @@ export async function downloadArchive(urlValue, destination, options = {}) {
   if (!Number.isInteger(sizeLimit) || sizeLimit <= 0) {
     throw new Error("download size limit must be a positive integer");
   }
-  let createdDestination = false;
+  const { maxRetries, retryDelayMs, sleep } = resolveRetryOptions(options, timeoutMs);
 
-  async function request(currentValue, redirectCount) {
-    const currentUrl = validateDownloadUrl(currentValue);
-    await new Promise((resolve, reject) => {
-      let activePipeline;
-      let output;
-      let requestHandle;
-      let response;
-      let responseUsesPipeline = false;
-      let settled = false;
-      let timeoutHandle;
+  async function attemptDownload() {
+    let createdDestination = false;
 
-      function clearIdleTimeout() {
-        if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
-        timeoutHandle = undefined;
-      }
+    async function request(currentValue, redirectCount) {
+      const currentUrl = validateDownloadUrl(currentValue);
+      await new Promise((resolve, reject) => {
+        let activePipeline;
+        let output;
+        let requestHandle;
+        let response;
+        let responseUsesPipeline = false;
+        let settled = false;
+        let timeoutHandle;
 
-      function cancelActive() {
-        response?.destroy?.();
-        output?.destroy?.();
-        requestHandle?.destroy?.();
-      }
+        function clearIdleTimeout() {
+          if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
+          timeoutHandle = undefined;
+        }
 
-      function fail(error) {
-        if (settled) return;
-        settled = true;
-        clearIdleTimeout();
-        cancelActive();
-        const streamsClosed = activePipeline ? activePipeline.catch(() => {}) : Promise.resolve();
-        streamsClosed.then(() => reject(error));
-      }
+        function cancelActive() {
+          response?.destroy?.();
+          output?.destroy?.();
+          requestHandle?.destroy?.();
+        }
 
-      function armIdleTimeout() {
-        if (settled) return;
-        clearIdleTimeout();
-        timeoutHandle = setTimeout(() => {
-          fail(new Error(`download timeout after ${timeoutMs} ms`));
-        }, timeoutMs);
-      }
+        function fail(error) {
+          if (settled) return;
+          settled = true;
+          clearIdleTimeout();
+          cancelActive();
+          const streamsClosed = activePipeline ? activePipeline.catch(() => {}) : Promise.resolve();
+          streamsClosed.then(() => reject(error));
+        }
 
-      function finish(value) {
-        if (settled) return;
-        settled = true;
-        clearIdleTimeout();
-        resolve(value);
-      }
+        function armIdleTimeout() {
+          if (settled) return;
+          clearIdleTimeout();
+          timeoutHandle = setTimeout(() => {
+            fail(createDownloadError(`download timeout after ${timeoutMs} ms`, true));
+          }, timeoutMs);
+        }
 
-      armIdleTimeout();
-      try {
-        requestHandle = httpsGet(
-          currentUrl,
-          {
-            headers: {
-              Accept: "application/octet-stream",
-              "User-Agent": "Shoggoth-Codex-Runtime-Fetcher",
+        function finish(value) {
+          if (settled) return;
+          settled = true;
+          clearIdleTimeout();
+          resolve(value);
+        }
+
+        armIdleTimeout();
+        try {
+          requestHandle = httpsGet(
+            currentUrl,
+            {
+              headers: {
+                Accept: "application/octet-stream",
+                "User-Agent": "Shoggoth-Codex-Runtime-Fetcher",
+              },
             },
-          },
-          (incomingResponse) => {
-            response = incomingResponse;
-            const statusCode = response.statusCode ?? 0;
-            const isRedirect = [301, 302, 303, 307, 308].includes(statusCode);
+            (incomingResponse) => {
+              response = incomingResponse;
+              const statusCode = response.statusCode ?? 0;
+              const isRedirect = [301, 302, 303, 307, 308].includes(statusCode);
 
-            response.on("error", (error) => {
-              if (settled || responseUsesPipeline) return;
-              const label = isRedirect ? "redirect response" : "response stream";
-              fail(new Error(`download failed: ${label} failed (${error.message})`));
-            });
-            response.on("data", armIdleTimeout);
-            armIdleTimeout();
-
-            if (isRedirect) {
-              const location = response.headers.location;
-              if (!location) {
+              response.on("error", (error) => {
+                if (settled || responseUsesPipeline) return;
+                const label = isRedirect ? "redirect response" : "response stream";
                 fail(
-                  new Error(
-                    `download failed: redirect from ${safeUrlForMessage(currentUrl)} had no location`,
+                  createDownloadError(
+                    `download failed: ${label} failed (${error.message})`,
+                    isTransientNetworkError(error),
+                  ),
+                );
+              });
+              response.on("data", armIdleTimeout);
+              armIdleTimeout();
+
+              if (isRedirect) {
+                const location = response.headers.location;
+                if (!location) {
+                  fail(
+                    new Error(
+                      `download failed: redirect from ${safeUrlForMessage(currentUrl)} had no location`,
+                    ),
+                  );
+                  return;
+                }
+                if (redirectCount >= maxRedirects) {
+                  fail(new Error(`download failed: too many HTTPS redirects from ${currentUrl.hostname}`));
+                  return;
+                }
+                let redirectedUrl;
+                try {
+                  redirectedUrl = new URL(location, currentUrl);
+                  validateDownloadUrl(redirectedUrl);
+                } catch (error) {
+                  fail(error);
+                  return;
+                }
+                response.once("end", () => {
+                  if (settled) return;
+                  settled = true;
+                  clearIdleTimeout();
+                  request(redirectedUrl, redirectCount + 1).then(resolve, reject);
+                });
+                response.resume();
+                return;
+              }
+
+              if (statusCode < 200 || statusCode >= 300) {
+                fail(
+                  createDownloadError(
+                    `download failed: ${safeUrlForMessage(currentUrl)} returned HTTP ${statusCode}`,
+                    isTransientHttpStatus(statusCode),
                   ),
                 );
                 return;
               }
-              if (redirectCount >= maxRedirects) {
-                fail(new Error(`download failed: too many HTTPS redirects from ${currentUrl.hostname}`));
-                return;
-              }
-              let redirectedUrl;
-              try {
-                redirectedUrl = new URL(location, currentUrl);
-                validateDownloadUrl(redirectedUrl);
-              } catch (error) {
-                fail(error);
-                return;
-              }
-              response.once("end", () => {
-                if (settled) return;
-                settled = true;
-                clearIdleTimeout();
-                request(redirectedUrl, redirectCount + 1).then(resolve, reject);
+
+              let downloadedBytes = 0;
+              const byteLimiter = new Transform({
+                transform(chunk, _encoding, callback) {
+                  downloadedBytes += chunk.length;
+                  if (downloadedBytes > sizeLimit) {
+                    callback(new Error(`download exceeded size limit of ${sizeLimit} bytes`));
+                    return;
+                  }
+                  callback(null, chunk);
+                },
               });
-              response.resume();
-              return;
-            }
+              output = fs.createWriteStream(destination, { flags: "wx", mode: 0o600 });
+              output.once("open", () => {
+                createdDestination = true;
+              });
+              responseUsesPipeline = true;
+              activePipeline = pipeline(response, byteLimiter, output);
+              activePipeline.then(finish, fail);
+            },
+          );
+          requestHandle.on("error", (error) => {
+            fail(
+              createDownloadError(
+                `download failed: network request error (${error.code ?? error.name})`,
+                isTransientNetworkError(error),
+              ),
+            );
+          });
+        } catch (error) {
+          fail(error);
+        }
+      });
+    }
 
-            if (statusCode < 200 || statusCode >= 300) {
-              fail(
-                new Error(`download failed: ${safeUrlForMessage(currentUrl)} returned HTTP ${statusCode}`),
-              );
-              return;
-            }
-
-            let downloadedBytes = 0;
-            const byteLimiter = new Transform({
-              transform(chunk, _encoding, callback) {
-                downloadedBytes += chunk.length;
-                if (downloadedBytes > sizeLimit) {
-                  callback(new Error(`download exceeded size limit of ${sizeLimit} bytes`));
-                  return;
-                }
-                callback(null, chunk);
-              },
-            });
-            output = fs.createWriteStream(destination, { flags: "wx", mode: 0o600 });
-            output.once("open", () => {
-              createdDestination = true;
-            });
-            responseUsesPipeline = true;
-            activePipeline = pipeline(response, byteLimiter, output);
-            activePipeline.then(finish, fail);
-          },
-        );
-        requestHandle.on("error", (error) => {
-          fail(new Error(`download failed: network request error (${error.code ?? error.name})`));
-        });
-      } catch (error) {
-        fail(error);
+    try {
+      await request(urlValue, 0);
+    } catch (error) {
+      if (createdDestination) {
+        try {
+          await rm(destination, { force: true });
+        } catch (cleanupError) {
+          throw new AggregateError(
+            [error, cleanupError],
+            "download failed and partial destination cleanup failed",
+          );
+        }
       }
-    });
+      throw error;
+    }
   }
 
-  try {
-    await request(urlValue, 0);
-  } catch (error) {
-    if (createdDestination) {
-      try {
-        await rm(destination, { force: true });
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          "download failed and partial destination cleanup failed",
-        );
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await attemptDownload();
+      return;
+    } catch (error) {
+      if (!isTransientNetworkError(error) || attempt >= maxRetries) {
+        throw error;
       }
+      await sleep(retryDelayMs, { attempt: attempt + 1, error });
     }
-    throw error;
   }
 }
 
@@ -326,6 +409,7 @@ export async function downloadArchiveWithCurl(urlValue, destination, options = {
   if (!Number.isInteger(sizeLimit) || sizeLimit <= 0) {
     throw new Error("curl download size limit must be a positive integer");
   }
+  const { maxRetries, retryDelayMs, sleep } = resolveRetryOptions(options);
 
   const args = [
     "--disable",
@@ -349,83 +433,109 @@ export async function downloadArchiveWithCurl(urlValue, destination, options = {
     url.href,
   ];
   const spawnImpl = options.spawnImpl ?? spawn;
-  let child;
-  try {
-    child = spawnImpl("curl", args, {
-      shell: false,
-      stdio: ["ignore", "pipe", "pipe"],
+
+  async function attemptCurlDownload() {
+    let child;
+    try {
+      child = spawnImpl("curl", args, {
+        shell: false,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      throw new Error(`could not start curl (${error.code ?? error.name})`);
+    }
+
+    const stderrChunks = [];
+    let capturedStderrBytes = 0;
+    child.stderr.on("data", (chunk) => {
+      const remaining = Math.max(0, 64 * 1024 - capturedStderrBytes);
+      if (remaining > 0) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+        const slice = buffer.length > remaining ? buffer.subarray(0, remaining) : buffer;
+        stderrChunks.push(slice);
+        capturedStderrBytes += slice.length;
+      }
     });
-  } catch (error) {
-    throw new Error(`could not start curl (${error.code ?? error.name})`);
+    child.stderr.on("error", () => {});
+
+    let childClosed = false;
+    const childExit = new Promise((resolve, reject) => {
+      let settled = false;
+      child.once("error", (error) => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`could not start curl (${error.code ?? error.name})`));
+      });
+      child.once("close", (status, signal) => {
+        childClosed = true;
+        if (settled) return;
+        settled = true;
+        if (status === 0) {
+          resolve();
+          return;
+        }
+        if (status === 28) {
+          reject(createDownloadError(`curl download timed out after ${maxTimeSeconds} seconds`, true));
+          return;
+        }
+        const stderrText = Buffer.concat(stderrChunks).toString("utf8");
+        const transient =
+          TRANSIENT_CURL_EXIT_CODES.has(status) ||
+          (status === 22 && TRANSIENT_CURL_HTTP_STDERR_RE.test(stderrText));
+        const suffix = signal ? ` (signal ${signal})` : "";
+        reject(createDownloadError(`curl exited with status ${status ?? "unknown"}${suffix}`, transient));
+      });
+    });
+
+    let downloadedBytes = 0;
+    const byteLimiter = new Transform({
+      transform(chunk, _encoding, callback) {
+        downloadedBytes += chunk.length;
+        if (downloadedBytes > sizeLimit) {
+          callback(new Error(`curl download exceeded size limit of ${sizeLimit} bytes`));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    const output = fs.createWriteStream(destination, { flags: "wx", mode: 0o600 });
+    let createdDestination = false;
+    output.once("open", () => {
+      createdDestination = true;
+    });
+    const outputPipeline = pipeline(child.stdout, byteLimiter, output);
+
+    try {
+      await Promise.all([outputPipeline, childExit]);
+    } catch (error) {
+      if (!childClosed) child.kill("SIGTERM");
+      child.stdout.destroy();
+      output.destroy();
+      await Promise.allSettled([outputPipeline, childExit]);
+      if (createdDestination) {
+        try {
+          await rm(destination, { force: true });
+        } catch (cleanupError) {
+          throw new AggregateError(
+            [error, cleanupError],
+            "curl download failed and partial destination cleanup failed",
+          );
+        }
+      }
+      throw error;
+    }
   }
 
-  let capturedStderrBytes = 0;
-  child.stderr.on("data", (chunk) => {
-    capturedStderrBytes += Math.min(chunk.length, Math.max(0, 64 * 1024 - capturedStderrBytes));
-  });
-  child.stderr.on("error", () => {});
-
-  let childClosed = false;
-  const childExit = new Promise((resolve, reject) => {
-    let settled = false;
-    child.once("error", (error) => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(`could not start curl (${error.code ?? error.name})`));
-    });
-    child.once("close", (status, signal) => {
-      childClosed = true;
-      if (settled) return;
-      settled = true;
-      if (status === 0) {
-        resolve();
-        return;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await attemptCurlDownload();
+      return;
+    } catch (error) {
+      if (!isTransientNetworkError(error) || attempt >= maxRetries) {
+        throw error;
       }
-      if (status === 28) {
-        reject(new Error(`curl download timed out after ${maxTimeSeconds} seconds`));
-        return;
-      }
-      const suffix = signal ? ` (signal ${signal})` : "";
-      reject(new Error(`curl exited with status ${status ?? "unknown"}${suffix}`));
-    });
-  });
-
-  let downloadedBytes = 0;
-  const byteLimiter = new Transform({
-    transform(chunk, _encoding, callback) {
-      downloadedBytes += chunk.length;
-      if (downloadedBytes > sizeLimit) {
-        callback(new Error(`curl download exceeded size limit of ${sizeLimit} bytes`));
-        return;
-      }
-      callback(null, chunk);
-    },
-  });
-  const output = fs.createWriteStream(destination, { flags: "wx", mode: 0o600 });
-  let createdDestination = false;
-  output.once("open", () => {
-    createdDestination = true;
-  });
-  const outputPipeline = pipeline(child.stdout, byteLimiter, output);
-
-  try {
-    await Promise.all([outputPipeline, childExit]);
-  } catch (error) {
-    if (!childClosed) child.kill("SIGTERM");
-    child.stdout.destroy();
-    output.destroy();
-    await Promise.allSettled([outputPipeline, childExit]);
-    if (createdDestination) {
-      try {
-        await rm(destination, { force: true });
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          "curl download failed and partial destination cleanup failed",
-        );
-      }
+      await sleep(retryDelayMs, { attempt: attempt + 1, error });
     }
-    throw error;
   }
 }
 
@@ -741,6 +851,113 @@ async function verifyExtractedPackage(stagingPackage, platform, packageEntries, 
   }
 }
 
+async function hashFileSha256(filePath) {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk);
+  }
+  return hash.digest("hex");
+}
+
+function expectedPackageFileList(packageEntries) {
+  return [...packageEntries.executableFiles, ...packageEntries.regularFiles].sort();
+}
+
+async function computePackageFileHashes(packageRoot, packageEntries) {
+  const files = {};
+  for (const relativeFile of expectedPackageFileList(packageEntries)) {
+    files[relativeFile] = await hashFileSha256(path.join(packageRoot, relativeFile));
+  }
+  return files;
+}
+
+async function collectInstalledPackageEntries(packageRoot) {
+  const directories = [];
+  const regularFiles = [];
+
+  async function walk(currentDirectory, relativePrefix) {
+    const entries = await readdir(currentDirectory);
+    for (const name of entries) {
+      const relativePath = relativePrefix ? `${relativePrefix}/${name}` : name;
+      const fullPath = path.join(currentDirectory, name);
+      const entryStat = await lstat(fullPath);
+      if (entryStat.isSymbolicLink()) {
+        throw new Error(`unexpected symbolic link ${relativePath}`);
+      }
+      if (entryStat.isDirectory()) {
+        directories.push(relativePath);
+        await walk(fullPath, relativePath);
+        continue;
+      }
+      if (entryStat.isFile()) {
+        regularFiles.push(relativePath);
+        continue;
+      }
+      throw new Error(`unexpected non-regular entry ${relativePath}`);
+    }
+  }
+
+  await walk(packageRoot, "");
+  return { directories, regularFiles };
+}
+
+async function canReuseInstalledPackage({
+  packageDestination,
+  verificationPath,
+  platform,
+  platformManifest,
+  runtimeVersion,
+}) {
+  try {
+    const packageStat = await lstat(packageDestination);
+    if (!packageStat.isDirectory() || packageStat.isSymbolicLink()) return false;
+
+    const manifestStat = await lstat(verificationPath);
+    if (!manifestStat.isFile() || manifestStat.isSymbolicLink() || manifestStat.nlink !== 1) return false;
+
+    const record = JSON.parse(await readFile(verificationPath, "utf8"));
+    if (!record || typeof record !== "object" || Array.isArray(record)) return false;
+    if (
+      record.schemaVersion !== 1 ||
+      record.platform !== platform ||
+      record.arch !== platformManifest.arch ||
+      record.version !== runtimeVersion ||
+      record.archiveSha256 !== platformManifest.archiveSha256
+    ) {
+      return false;
+    }
+
+    if (!record.files || typeof record.files !== "object" || Array.isArray(record.files)) return false;
+    const expectedFiles = expectedPackageFileList(platformManifest.packageEntries);
+    const recordedFiles = Object.keys(record.files).sort();
+    if (!arraysEqual(recordedFiles, expectedFiles)) return false;
+    for (const relativeFile of expectedFiles) {
+      if (typeof record.files[relativeFile] !== "string" || !/^[0-9a-f]{64}$/.test(record.files[relativeFile])) {
+        return false;
+      }
+    }
+
+    const { directories, regularFiles } = await collectInstalledPackageEntries(packageDestination);
+    assertExactEntries(platform, "installed directories", directories, platformManifest.packageEntries.directories);
+    assertExactEntries(platform, "installed files", regularFiles, expectedFiles);
+
+    await verifyExtractedPackage(
+      packageDestination,
+      platform,
+      platformManifest.packageEntries,
+      runtimeVersion,
+    );
+
+    for (const relativeFile of expectedFiles) {
+      const actualHash = await hashFileSha256(path.join(packageDestination, relativeFile));
+      if (actualHash !== record.files[relativeFile]) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function installPlatform({ manifest, repoRoot, platform, downloader, cleanup, renameImpl }) {
   const platformManifest = manifest.platforms?.[platform];
   validatePlatformManifest(platform, platformManifest);
@@ -753,6 +970,26 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
     platform,
     platformManifest,
   );
+  const verificationPath = path.join(destinationDirectory, LOCAL_VERIFICATION_MANIFEST_NAME);
+  if (
+    await canReuseInstalledPackage({
+      packageDestination,
+      verificationPath,
+      platform,
+      platformManifest,
+      runtimeVersion: manifest.runtime.version,
+    })
+  ) {
+    return {
+      platform,
+      version: manifest.runtime.version,
+      destination,
+      hostDestination,
+      packageDestination,
+      archiveSha256: platformManifest.archiveSha256,
+    };
+  }
+
   const temporaryDirectory = await mkdtemp(path.join(destinationDirectory, ".codex-install-"));
   const stagingPackage = await mkdtemp(path.join(destinationDirectory, ".codex-package-staging-"));
   const backupDestination = path.join(
@@ -787,6 +1024,7 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
       platformManifest.packageEntries,
       manifest.runtime.version,
     );
+    const fileHashes = await computePackageFileHashes(stagingPackage, platformManifest.packageEntries);
 
     try {
       await lstat(packageDestination);
@@ -812,6 +1050,18 @@ async function installPlatform({ manifest, repoRoot, platform, downloader, clean
       throw runtimeError(platform, "packageDestination", `package commit failed (${commitError.message})`);
     }
     committed = true;
+
+    const verificationTempPath = path.join(temporaryDirectory, LOCAL_VERIFICATION_MANIFEST_NAME);
+    const verificationPayload = {
+      schemaVersion: 1,
+      platform,
+      arch: platformManifest.arch,
+      version: manifest.runtime.version,
+      archiveSha256: platformManifest.archiveSha256,
+      files: fileHashes,
+    };
+    await writeFile(verificationTempPath, `${JSON.stringify(verificationPayload, null, 2)}\n`, { mode: 0o644 });
+    await rename(verificationTempPath, verificationPath);
 
     result = {
       platform,

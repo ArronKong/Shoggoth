@@ -68,5 +68,37 @@ try {
   write(`${dependency}/LICENSE`, 'restored fixture license');
   write(`${dependency}/package.json`, { name: 'frontend-only', version: '2.0.1' });
   assert.throws(() => collectThirdPartyLicenses(root), /version mismatch/);
+  write(`${dependency}/package.json`, { name: 'frontend-only', version: '2.0.0' });
+  write('resources/legal/licenses/source/VOICE.txt', 'Fixture voice license\n');
+  write('resources/legal/source-components.json', {
+    components: [{
+      name: 'Codex native voice libraries',
+      license: 'MIT',
+      source: 'https://example.invalid/codex',
+      revision: '0.170.0',
+      localFiles: [
+        '.vendor/codex/arm64/package/codex-resources/voice',
+        '.vendor/codex/x64/package/codex-resources/voice',
+      ],
+      licenseFiles: ['licenses/source/VOICE.txt'],
+      notes: 'Single-arch preparation attribution test.',
+    }],
+    npmOverrides: [],
+  });
+  const previousBuildArch = process.env.BUILD_ARCH;
+  try {
+    delete process.env.BUILD_ARCH;
+    assert.throws(() => collectThirdPartyLicenses(root), /Attribution target missing/);
+    write('.vendor/codex/arm64/package/codex-resources/voice/NOTICE.md', 'fixture\n');
+    collectThirdPartyLicenses(root);
+    collectThirdPartyLicenses(root, { check: true });
+    process.env.BUILD_ARCH = 'arm64';
+    collectThirdPartyLicenses(root, { check: true });
+    process.env.BUILD_ARCH = 'x64';
+    assert.throws(() => collectThirdPartyLicenses(root, { check: true }), /Attribution target missing: \.vendor\/codex\/x64/);
+  } finally {
+    if (previousBuildArch === undefined) delete process.env.BUILD_ARCH;
+    else process.env.BUILD_ARCH = previousBuildArch;
+  }
   console.log('PASS license generator: development and frontend type classification, Electron and optional runtime retention, both lockfiles, deduplication, completeness, version matching, read-only check, safe stale cleanup');
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

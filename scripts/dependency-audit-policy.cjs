@@ -197,36 +197,142 @@ function evaluateAudit(report, { root, now = Date.now() }) {
     reviewExpires: earliestReviewExpires !== null ? new Date(earliestReviewExpires).toISOString() : null };
 }
 
-if (require.main === module) {
-  try {
-    const args = process.argv.slice(2);
-    const directory = args.indexOf("--directory");
-    const output = args.indexOf("--output");
-    if (args.length !== (directory >= 0 ? 2 : 0) + (output >= 0 ? 2 : 0)
-      || (directory >= 0 && !args[directory + 1]) || (output >= 0 && !args[output + 1])) {
-      throw new Error("Usage: node scripts/dependency-audit-policy.cjs [--directory path] [--output path]");
+const DEFAULT_AUDIT_MAX_RETRIES = 3;
+const DEFAULT_AUDIT_RETRY_BASE_MS = 1_000;
+const TRANSIENT_AUDIT_ERROR_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "EPIPE",
+  "ESOCKETTIMEDOUT",
+  "FETCH_ERROR",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+const TRANSIENT_HTTP_CODE_RE = /^(?:E)?(?:429|5\d\d)$/iu;
+const TRANSIENT_TEXT_RE = /\b(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ESOCKETTIMEDOUT|FETCH_ERROR|429|50[0234]|52[0-4])\b|socket hang up|timed out|network timeout|too many requests|service unavailable|bad gateway|gateway timeout|internal server error/iu;
+
+function isTransientAuditReportError(reportError) {
+  if (!reportError) return false;
+  if (typeof reportError === "string") return TRANSIENT_TEXT_RE.test(reportError);
+  if (typeof reportError !== "object") return false;
+  const code = reportError.code !== undefined && reportError.code !== null ? String(reportError.code).trim() : "";
+  if (code && (TRANSIENT_AUDIT_ERROR_CODES.has(code.toUpperCase()) || TRANSIENT_HTTP_CODE_RE.test(code))) {
+    return true;
+  }
+  const combined = [reportError.summary, reportError.detail, reportError.message]
+    .filter(value => typeof value === "string" && value.length > 0)
+    .join(" ");
+  return combined.length > 0 && TRANSIENT_TEXT_RE.test(combined);
+}
+
+function isTransientAuditCommandFailure(result) {
+  if (!result) return false;
+  if (result.error) {
+    const code = typeof result.error.code === "string" ? result.error.code.toUpperCase() : "";
+    if (TRANSIENT_AUDIT_ERROR_CODES.has(code) || TRANSIENT_TEXT_RE.test(String(result.error.message || ""))) {
+      return true;
     }
-    const root = path.resolve(directory >= 0 ? args[directory + 1] : ".");
-    const result = spawnSync("npm", ["audit", "--audit-level=moderate", "--json"], {
+  }
+  if (result.signal === "SIGTERM" || result.signal === "SIGKILL") return true;
+  if (typeof result.stderr === "string" && TRANSIENT_TEXT_RE.test(result.stderr)) return true;
+  return false;
+}
+
+function formatAuditReportError(reportError) {
+  if (typeof reportError === "string") return `DEPENDENCY_AUDIT_REPORT_ERROR: ${reportError}`;
+  const code = reportError?.code !== undefined && reportError?.code !== null ? String(reportError.code).trim() : "";
+  const summary = typeof reportError?.summary === "string" ? reportError.summary.trim() : "";
+  const detail = [code, summary].filter(Boolean).join(" ");
+  return detail ? `DEPENDENCY_AUDIT_REPORT_ERROR: ${detail}` : "DEPENDENCY_AUDIT_REPORT_ERROR";
+}
+
+function createAuditError(message, transient = false) {
+  return Object.assign(new Error(message), { transient });
+}
+
+function parseAuditResult(result) {
+  let report = null;
+  let parseError = null;
+  if (typeof result?.stdout === "string" && result.stdout.trim().length > 0) {
+    try { report = JSON.parse(result.stdout); } catch (error) { parseError = error; }
+  }
+  // Check report.error before summary validation so registry/network errors are
+  // never misclassified as DEPENDENCY_AUDIT_SUMMARY_INVALID.
+  if (report && typeof report === "object" && report.error) {
+    throw createAuditError(formatAuditReportError(report.error), isTransientAuditReportError(report.error));
+  }
+  if (result?.error || ![0, 1].includes(result?.status)) {
+    throw createAuditError("DEPENDENCY_AUDIT_COMMAND_FAILED", isTransientAuditCommandFailure(result));
+  }
+  if (parseError || !report || typeof report !== "object" || Array.isArray(report)) {
+    throw createAuditError("DEPENDENCY_AUDIT_REPORT_INVALID", false);
+  }
+  const counts = report.metadata?.vulnerabilities;
+  if (!counts || !Number.isSafeInteger(counts.total)
+    || counts.total !== Object.keys(report.vulnerabilities || {}).length
+    || (result.status === 1 && counts.moderate + counts.high + counts.critical === 0)) {
+    throw createAuditError("DEPENDENCY_AUDIT_SUMMARY_INVALID", false);
+  }
+  return report;
+}
+
+async function runDependencyAudit({
+  root,
+  now,
+  spawnImpl = spawnSync,
+  sleepImpl = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
+  maxRetries = DEFAULT_AUDIT_MAX_RETRIES,
+  baseDelayMs = DEFAULT_AUDIT_RETRY_BASE_MS,
+}) {
+  let attempt = 0;
+  while (true) {
+    const result = spawnImpl("npm", ["audit", "--audit-level=moderate", "--json"], {
       cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
     });
-    if (result.error || ![0, 1].includes(result.status)) throw new Error("DEPENDENCY_AUDIT_COMMAND_FAILED");
-    const report = JSON.parse(result.stdout);
-    const counts = report.metadata?.vulnerabilities;
-    if (!counts || !Number.isSafeInteger(counts.total)
-      || counts.total !== Object.keys(report.vulnerabilities || {}).length
-      || (result.status === 1 && counts.moderate + counts.high + counts.critical === 0)) {
-      throw new Error("DEPENDENCY_AUDIT_SUMMARY_INVALID");
+    try {
+      const report = parseAuditResult(result);
+      const decision = evaluateAudit(report, { root, ...(now !== undefined ? { now } : {}) });
+      return { npmExitCode: result.status, report, decision, attempts: attempt + 1 };
+    } catch (error) {
+      if (!error?.transient || attempt >= maxRetries) throw error;
+      const delayMs = baseDelayMs * (2 ** attempt);
+      attempt += 1;
+      await sleepImpl(delayMs, { attempt, error });
     }
-    const decision = evaluateAudit(report, { root });
-    if (output >= 0) fs.writeFileSync(path.resolve(args[output + 1]),
-      JSON.stringify({ npmExitCode: result.status, rawReport: report, decision }, null, 2) + "\n");
-    console.log(JSON.stringify({ directory: root, rawCounts: report.metadata?.vulnerabilities, ...decision }, null, 2));
-    if (!decision.passed) process.exitCode = 1;
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  }
+}
+
+if (require.main === module) {
+  (async () => {
+    try {
+      const args = process.argv.slice(2);
+      const directory = args.indexOf("--directory");
+      const output = args.indexOf("--output");
+      if (args.length !== (directory >= 0 ? 2 : 0) + (output >= 0 ? 2 : 0)
+        || (directory >= 0 && !args[directory + 1]) || (output >= 0 && !args[output + 1])) {
+        throw new Error("Usage: node scripts/dependency-audit-policy.cjs [--directory path] [--output path]");
+      }
+      const root = path.resolve(directory >= 0 ? args[directory + 1] : ".");
+      const { npmExitCode, report, decision } = await runDependencyAudit({ root });
+      if (output >= 0) fs.writeFileSync(path.resolve(args[output + 1]),
+        JSON.stringify({ npmExitCode, rawReport: report, decision }, null, 2) + "\n");
+      console.log(JSON.stringify({ directory: root, rawCounts: report.metadata?.vulnerabilities, ...decision }, null, 2));
+      if (!decision.passed) process.exitCode = 1;
+    } catch (error) { console.error(error.message); process.exitCode = 1; }
+  })();
 }
 
 module.exports = {
-  evaluateAudit, ADVISORY, LEGACY_SOURCES, REVIEW_EXPIRES, PICOMATCH_REVIEW_EXPIRES,
+  evaluateAudit, runDependencyAudit, parseAuditResult, isTransientAuditReportError,
+  DEFAULT_AUDIT_MAX_RETRIES, DEFAULT_AUDIT_RETRY_BASE_MS,
+  ADVISORY, LEGACY_SOURCES, REVIEW_EXPIRES, PICOMATCH_REVIEW_EXPIRES,
   GLOB_ADVISORY, LEGACY_GLOB_SOURCES, GLOB_REVIEW_EXPIRES,
 };

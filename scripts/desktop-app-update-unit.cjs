@@ -666,6 +666,109 @@ async function main() {
     assert.equal(item.deferred.length, 0);
   }
 
+  {
+    // Automatic install on quit with Squirrel.Mac staging window:
+    // second before-quit while nativeInstallPending is true must be prevented,
+    // and once update-downloaded hands off to quitAndInstall, before-quit must pass through.
+    const native = new EventEmitter();
+    let nativeChecks = 0;
+    native.checkForUpdates = () => { nativeChecks += 1; };
+    const item = fixture({ nativeUpdater: native, automaticUpdates: true });
+    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
+    let prevented = 0;
+    const quitEvent = { preventDefault: () => { prevented += 1; } };
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    assert.equal(prevented, 1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(item.controller.getState().status, "installing");
+    item.deferred.shift()();
+    assert.equal(nativeChecks, 1);
+    assert.equal(item.updater.installs, 0);
+    // Secondary quit during Squirrel.Mac staging window must be intercepted.
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    assert.equal(prevented, 2);
+    // Once Squirrel.Mac finishes staging, quitAndInstall runs and allows quit.
+    native.emit("update-downloaded");
+    assert.equal(item.updater.installs, 1);
+    assert.equal(item.controller.handleBeforeQuit({ preventDefault: assert.fail }), false);
+    item.controller.dispose();
+  }
+
+  {
+    // Manual install with automaticUpdates disabled: before-quit must still be intercepted
+    // during preparing and during installing/nativeInstallPending, and allowed after quitAndInstall.
+    const native = new EventEmitter();
+    let finishPrepare;
+    const preparing = new Promise((resolve) => { finishPrepare = resolve; });
+    native.checkForUpdates = () => {};
+    const item = fixture({
+      nativeUpdater: native,
+      automaticUpdates: false,
+      prepareInstall: async () => preparing,
+    });
+    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
+    const installPromise = item.handlers.get(CHANNELS.install)(item.event);
+    await Promise.resolve();
+    assert.equal(item.controller.getState().status, "preparing");
+    let prevented = 0;
+    const quitEvent = { preventDefault: () => { prevented += 1; } };
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    assert.equal(prevented, 1);
+    finishPrepare(null);
+    assert.equal(await installPromise, true);
+    assert.equal(item.controller.getState().status, "installing");
+    // Before deferred staging callback runs, status is already installing.
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    assert.equal(prevented, 2);
+    item.deferred.shift()();
+    // During nativeInstallPending staging window, secondary quit must be intercepted.
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    assert.equal(prevented, 3);
+    // Once Squirrel.Mac emits update-downloaded, quitAndInstall hands off and allows quit.
+    native.emit("update-downloaded");
+    assert.equal(item.updater.installs, 1);
+    assert.equal(item.controller.handleBeforeQuit({ preventDefault: assert.fail }), false);
+    item.controller.dispose();
+  }
+
+  {
+    // Error during Squirrel.Mac staging or synchronous quitAndInstall throw:
+    // before-quit must be intercepted while recovering, then resume cleanly after recovery.
+    const native = new EventEmitter();
+    let releaseRestore;
+    const restored = new Promise((resolve) => { releaseRestore = resolve; });
+    let resumedQuits = 0;
+    native.checkForUpdates = () => {};
+    const item = fixture({
+      nativeUpdater: native,
+      automaticUpdates: true,
+      restoreAfterInstallFailure: async () => { await restored; },
+      quit: () => {
+        resumedQuits += 1;
+        assert.equal(item.controller.handleBeforeQuit({ preventDefault: assert.fail }), false);
+      },
+    });
+    item.updater.emit("update-downloaded", { version: "0.8.126", downloadedFile: "/cache/update.zip" });
+    let prevented = 0;
+    const quitEvent = { preventDefault: () => { prevented += 1; } };
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    item.deferred.shift()();
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    item.updater.quitAndInstall = () => { throw new Error("native handoff failed"); };
+    native.emit("update-downloaded");
+    assert.equal(item.controller.getState().status, "recovering");
+    // Quit during recovery must be intercepted (allowQuitForInstall was reset on throw).
+    assert.equal(item.controller.handleBeforeQuit(quitEvent), true);
+    assert.equal(prevented, 3);
+    releaseRestore();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(item.controller.getState().status, "downloaded");
+    assert.equal(item.controller.getState().installBlockReason, "install-failed");
+    assert.equal(resumedQuits, 1);
+    item.controller.dispose();
+  }
+
   console.log("Desktop App update controller unit: PASS");
 }
 

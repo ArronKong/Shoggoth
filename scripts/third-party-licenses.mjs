@@ -85,8 +85,28 @@ export function collectThirdPartyLicenses(root, { check = false } = {}) {
     for (const file of component.licenseFiles) {
       if (!fs.existsSync(path.join(legalDir, file))) throw new Error(`Source license missing: ${file}`);
     }
+    const codexArchPattern = /^\.vendor\/codex\/(arm64|x64)\/(.+)$/;
+    const codexArchGroups = new Map();
     for (const file of component.localFiles) {
+      const match = codexArchPattern.exec(file);
+      if (match) {
+        const [, arch, rest] = match;
+        if (!codexArchGroups.has(rest)) codexArchGroups.set(rest, []);
+        codexArchGroups.get(rest).push({ arch, file });
+        continue;
+      }
       if (!fs.existsSync(path.join(root, file))) throw new Error(`Attribution target missing: ${file}`);
+    }
+    const requestedArch = ["arm64", "x64"].includes(process.env.BUILD_ARCH) ? process.env.BUILD_ARCH : null;
+    for (const entries of codexArchGroups.values()) {
+      if (requestedArch) {
+        const target = entries.find((entry) => entry.arch === requestedArch);
+        if (target && !fs.existsSync(path.join(root, target.file))) {
+          throw new Error(`Attribution target missing: ${target.file}`);
+        }
+      } else if (!entries.some((entry) => fs.existsSync(path.join(root, entry.file)))) {
+        throw new Error(`Attribution target missing: ${entries[0].file}`);
+      }
     }
   }
 
