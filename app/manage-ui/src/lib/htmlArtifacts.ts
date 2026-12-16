@@ -89,9 +89,9 @@ const INITIAL_H = 220;
 // Theme tokens injected into every frame. light-dark() resolves against the
 // color-scheme we stamp per the app's current theme; the frame's own <style>
 // comes later in the document, so a widget that sets its own colors still wins.
-function themeStyle(theme: "light" | "dark"): string {
+function themeCss(theme: "light" | "dark"): string {
   return (
-    `<style>:root{color-scheme:${theme};` +
+    `:root{color-scheme:${theme};` +
     "--bg:light-dark(#ffffff,#1f1f23);--surface:light-dark(#f3f3f3,#28282e);" +
     "--text-primary:light-dark(#1a1a1a,#e4e4e7);--text-secondary:light-dark(rgba(0,0,0,.5),rgba(255,255,255,.62));" +
     "--text-tertiary:light-dark(#7d8796,#a1a1aa);--border:light-dark(rgba(20,24,31,.12),rgba(228,230,235,.16));" +
@@ -101,19 +101,17 @@ function themeStyle(theme: "light" | "dark"): string {
     "--ui-surface-1:var(--bg);--ui-surface-2:var(--surface);--ui-text-1:var(--text-primary);" +
     "--ui-text-2:var(--text-secondary);--ui-text-3:var(--text-tertiary);--ui-focus:var(--accent)}" +
     "html,body{background:var(--bg);color:var(--text-primary)}" +
-    "body{margin:0;padding:16px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.5}</style>"
+    "body{margin:0;padding:16px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.5}"
   );
 }
 
 // Runs FIRST (injected into <head>, before the widget's own scripts): the reverse
 // channel + live theme sync must exist before widget code calls sendPrompt.
 const HEAD_SCRIPT =
-  "<script>" +
   "window.sendPrompt=function(t){try{parent.postMessage({__chatHtmlArtifact:'sendPrompt',text:String(t)},'*')}catch(_){}};" +
-  "addEventListener('message',function(e){var d=e.data;if(d&&d.__chatHtmlArtifact==='theme'){var r=document.documentElement;r.style.colorScheme=d.theme;r.setAttribute('data-theme',d.theme)}});" +
-  "</script>";
+  "addEventListener('message',function(e){var d=e.data;if(d&&d.__chatHtmlArtifact==='theme'){var r=document.documentElement;r.style.colorScheme=d.theme;r.setAttribute('data-theme',d.theme)}});";
 // Runs LAST (end of <body>): content-height reporting (needs the body laid out).
-const BODY_SCRIPT = `<script>(() => {
+const BODY_SCRIPT = `(() => {
   const body = document.body;
   const root = document.documentElement;
   let scheduled = false;
@@ -141,33 +139,59 @@ const BODY_SCRIPT = `<script>(() => {
   addEventListener("load", schedule, true);
   document.fonts.ready.then(schedule);
   schedule();
-})();</script>`;
+})();`;
 
 function currentTheme(): "light" | "dark" {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 
-// Wrap the agent's HTML into a document we control: charset, theme and bridge
-// go first while the HTTP policy governs the whole document; the frame script goes
-// last. Works whether the agent wrote a full document, an <html> without <head>,
-// or a bare fragment.
-function buildPreviewDocument(rawHtml: string, theme: "light" | "dark"): string {
-  const head = `<meta charset="utf-8">${themeStyle(theme)}${HEAD_SCRIPT}`;
-  const doctype = /^\s*<!doctype\s/i.test(rawHtml) ? "" : "<!doctype html>";
-  const withEnd = (html: string) =>
-    /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`) : html + BODY_SCRIPT;
+// Wrap the agent's HTML into a document we control: parse with the HTML5
+// DOMParser so comments, rawtext tags, or attribute values cannot trap our
+// <head> injections (charset + theme + bridge) or <body> height script, while
+// the HTTP policy on /__chat-html-preview governs the whole document. Works
+// whether the agent wrote a full document, an <html> without <head>, or a bare
+// fragment.
+export function buildPreviewDocument(rawHtml: string, theme: "light" | "dark"): string {
+  if (typeof DOMParser === "undefined") {
+    const head = `<meta charset="utf-8"><style>${themeCss(theme)}</style><script>${HEAD_SCRIPT}</script>`;
+    const bodyScript = `<script>${BODY_SCRIPT}</script>`;
+    const doctype = /^\s*<!doctype\s/i.test(rawHtml) ? "" : "<!doctype html>";
+    const withEnd = (html: string) =>
+      /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${bodyScript}</body>`) : html + bodyScript;
+    const headOpen = rawHtml.match(/<head\b[^>]*>/i);
+    if (headOpen) {
+      const i = headOpen.index! + headOpen[0].length;
+      return doctype + withEnd(rawHtml.slice(0, i) + head + rawHtml.slice(i));
+    }
+    const htmlOpen = rawHtml.match(/<html\b[^>]*>/i);
+    if (htmlOpen) {
+      const i = htmlOpen.index! + htmlOpen[0].length;
+      return doctype + withEnd(`${rawHtml.slice(0, i)}<head>${head}</head>${rawHtml.slice(i)}`);
+    }
+    return `<!doctype html><html><head>${head}</head><body>${rawHtml}${bodyScript}</body></html>`;
+  }
 
-  const headOpen = rawHtml.match(/<head\b[^>]*>/i);
-  if (headOpen) {
-    const i = headOpen.index! + headOpen[0].length;
-    return doctype + withEnd(rawHtml.slice(0, i) + head + rawHtml.slice(i));
-  }
-  const htmlOpen = rawHtml.match(/<html\b[^>]*>/i);
-  if (htmlOpen) {
-    const i = htmlOpen.index! + htmlOpen[0].length;
-    return doctype + withEnd(`${rawHtml.slice(0, i)}<head>${head}</head>${rawHtml.slice(i)}`);
-  }
-  return `<!doctype html><html><head>${head}</head><body>${rawHtml}${BODY_SCRIPT}</body></html>`;
+  const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+  const root = doc.documentElement;
+  const head = doc.head ?? root.insertBefore(doc.createElement("head"), root.firstChild);
+  const body = doc.body ?? root.appendChild(doc.createElement("body"));
+
+  const charsetMeta = doc.createElement("meta");
+  charsetMeta.setAttribute("charset", "utf-8");
+
+  const style = doc.createElement("style");
+  style.textContent = themeCss(theme);
+
+  const headScript = doc.createElement("script");
+  headScript.textContent = HEAD_SCRIPT;
+
+  head.prepend(charsetMeta, style, headScript);
+
+  const bodyScript = doc.createElement("script");
+  bodyScript.textContent = BODY_SCRIPT;
+  body.append(bodyScript);
+
+  return `<!doctype html>${root.outerHTML}`;
 }
 
 function mountKey(el: HTMLElement) {
