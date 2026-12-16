@@ -163,11 +163,42 @@ export default function ChatModelMenu({
       if (rootRef.current && !rootRef.current.contains(target) && !popupRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
-      if (portalInDialog) e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        if (portalInDialog) e.stopPropagation();
+        e.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+      const activeEl = document.activeElement;
+      if (!popupRef.current?.contains(activeEl) && !rootRef.current?.contains(activeEl)) return;
+      // Preserve text cursor Home/End inside a non-empty search input.
+      if (searchRef.current && activeEl === searchRef.current && (e.key === "Home" || e.key === "End") && searchRef.current.value.length > 0) {
+        return;
+      }
+      const items = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>(".model-menu__item:not(:disabled)") ?? []);
+      if (items.length === 0) return;
       e.preventDefault();
-      setOpen(false);
-      triggerRef.current?.focus({ preventScroll: true });
+      const currentIndex = activeEl instanceof HTMLButtonElement ? items.indexOf(activeEl) : -1;
+      let nextIndex = 0;
+      if (e.key === "Home") nextIndex = 0;
+      else if (e.key === "End") nextIndex = items.length - 1;
+      else if (e.key === "ArrowDown") nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+      else nextIndex = currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
+      const nextItem = items[nextIndex];
+      nextItem.focus({ preventScroll: true });
+      const list = listRef.current;
+      if (list) {
+        const itemRect = nextItem.getBoundingClientRect();
+        const listRect = list.getBoundingClientRect();
+        if (itemRect.top < listRect.top) {
+          list.scrollTop -= listRect.top - itemRect.top;
+        } else if (itemRect.bottom > listRect.bottom) {
+          list.scrollTop += itemRect.bottom - listRect.bottom;
+        }
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey, portalInDialog);
@@ -390,6 +421,7 @@ export default function ChatModelMenu({
                 onClick={() => {
                   onSelect("", undefined);
                   setOpen(false);
+                  triggerRef.current?.focus({ preventScroll: true });
                 }}
               >
                 <span className="model-menu__name">{emptyLabel}</span>
@@ -434,7 +466,7 @@ export default function ChatModelMenu({
                         else onSelect(m.id, m.provider);
                         if (!multi) {
                           setOpen(false); // 多选:留着菜单继续挑
-                          if (portalSelector) triggerRef.current?.focus({ preventScroll: true });
+                          triggerRef.current?.focus({ preventScroll: true });
                         }
                       }}
                       title={m.id}

@@ -112,6 +112,12 @@
   color: light-dark(#ffffff, #000000);
 }
 
+.tab:focus-visible,
+.tab.tabOn:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
 .tabOn {
   color: light-dark(#ffffff, #000000);
   transition:
