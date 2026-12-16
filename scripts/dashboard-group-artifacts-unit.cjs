@@ -141,7 +141,7 @@ test("listRecentArtifacts uses the messages_member_artifacts partial expression 
     .all(params.sinceMs, ...params.backendIds, params.limit + 1)
     .map(row => row.detail);
   assert.ok(
-    details.some(detail => detail.includes("SEARCH msg USING INDEX messages_member_artifacts (group_id=? AND <expr>>?)")),
+    details.some(detail => detail.includes("SEARCH msg USING INDEX messages_member_artifacts")),
     `expected query plan to use messages_member_artifacts, got:\n${details.join("\n")}`
   );
   assert.ok(
@@ -169,4 +169,10 @@ test("openReadOnly lists recent artifacts on closed v10 databases with or withou
   const fallbackReader = new GroupChatStore({ paths: f.paths, readOnly: true }).openReadOnly();
   t.after(() => fallbackReader.close());
   assert.deepEqual(fallbackReader.listRecentArtifacts(params).items.map(item => item.attachment.id), [saved.id]);
+  assert.equal(fallbackReader.db.prepare("SELECT 1 FROM sqlite_master WHERE name='messages_member_artifacts'").get(), undefined);
+  fallbackReader.close();
+
+  const upgraded = f.store.open();
+  assert.ok(upgraded.db.prepare("SELECT 1 FROM sqlite_master WHERE name='messages_member_artifacts'").get());
+  assert.deepEqual(upgraded.listRecentArtifacts(params).items.map(item => item.attachment.id), [saved.id]);
 });

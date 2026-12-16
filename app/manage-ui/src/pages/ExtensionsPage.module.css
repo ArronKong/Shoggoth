@@ -1,0 +1,39 @@
+.section + .section { margin-top: 32px; }
+.tableIcon {
+  display: inline-grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px;
+  border-radius: 11px; background: #168453; color: white;
+}
+.row, .identity, .summary { display: flex; align-items: center; min-width: 0; }
+.row { gap: 14px; padding: 16px 0; flex-wrap: wrap; border-bottom: 1px solid var(--ui-hairline); }
+.identity { flex: 1 1 240px; gap: 14px; }
+.summary { gap: 10px; flex-wrap: wrap; }
+.copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.copy h3, .copy p { margin: 0; }
+.copy h3 { font-size: 15px; font-weight: 500; line-height: 22px; }
+.copy p, .version { color: var(--ui-text-2); font-size: 13px; line-height: 20px; }
+.copy p { margin-top: 4px; }
+.developer { border: none; margin-top: 18px; }
+.agent { display: flex; gap: 10px; align-items: center; min-width: 0; padding: 8px 0; }
+.agent + .agent { border-top: 1px solid var(--ui-hairline); }
+.agentName { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.agentList { margin-top: 6px; max-height: 180px; overflow-y: auto; }
+.access.access { margin-top: 12px; }
+.tool { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; overflow-wrap: anywhere; }
+.tool + .tool { margin-top: 14px; }
+.tool .copy p { font-size: 12px; }
+.tool details { grid-column: 1 / -1; }
+.tool summary { width: fit-content; color: var(--ui-text-2); cursor: pointer; font-size: 12px; line-height: 20px; }
+.tool summary:hover { color: var(--ui-text-1); }
+.code {
+  margin: 8px 0 0; padding: 12px 14px; background: var(--ui-surface-2); color: var(--ui-text-1);
+  font: 12px/1.6 var(--mono); user-select: text; border-radius: 12px; white-space: pre-wrap;
+  overflow-wrap: anywhere; max-height: 200px; overflow: auto;
+}
+.notice { margin: 0; font-size: 12px; color: var(--ui-text-2); overflow-wrap: anywhere; }
+.appTitle { display: flex; gap: 12px; align-items: center; overflow-wrap: anywhere; }
+.meterIcon { background: linear-gradient(135deg, #5c70cb, #3649a7); }
+@container (max-width: 600px) {
+  .row { gap: 10px; }
+  .identity { flex-basis: 100%; }
+  .row button { min-width: auto; }
+}

@@ -83,7 +83,6 @@
 .management-page.settings-page .settings-preferences .settings-prefs-row > .field .field-label {
   grid-column: 1;
   color: var(--ui-text-1);
-  font-weight: 400;
   line-height: 20px;
 }
 
@@ -137,16 +136,6 @@
   font-size: 12px;
   line-height: 18px;
   font-weight: 300;
-}
-
-.management-page.settings-page .settings-notification-footer {
-  padding-top: 20px;
-  margin-top: 4px;
-  border-top: 1px solid var(--ui-hairline);
-}
-
-.management-page.settings-page .settings-notification-footer .ui-hint {
-  margin: 0;
 }
 
 /* Infrequent developer tools stay collapsed until needed. */

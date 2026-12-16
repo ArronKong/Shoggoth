@@ -189,6 +189,17 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   const git = (await viaHelper(gitRun, "watch_create", { sourceQuote: gitQuote, definition: gitRule })).watch;
   await finish(gitRun);
   assert.deepEqual(api.posts, [gmail, github]);
+  const panel = { agentId: profile.agentId || profile.id };
+  const unified = await ipc("followUp.list", { ...panel, view: "all" });
+  const mailItem = unified.items.find(item => item.id === mail.id);
+  assert.equal(mailItem?.sourceKind, "gmail");
+  assert.equal(mailItem.sessionKey, mailChat.sessionKey);
+  assert.equal(unified.items.find(item => item.id === git.id)?.sourceKind, "composio_trigger");
+  const detail = (await ipc("followUp.detail", { ...panel, id: mail.id })).item;
+  assert.equal(detail.intervalMs, null);
+  assert.equal(detail.stopAfterDelivery, true);
+  assert.doesNotMatch(JSON.stringify(detail), /@example|webhook|GMAIL_NEW_GMAIL_MESSAGE|signing_secret|ti_mail/u);
+  assert.deepEqual(api.posts, [gmail, github], "panel reads never renew subscriptions");
   const priorReviews = host.reviews.length;
   tick();
   assert.deepEqual(await history(mail.id), []);
@@ -238,13 +249,15 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   assert.equal((await watch(mail.id)).eventDelivery.status, "received");
   assert.equal((await history(git.id)).length, 1);
   const enable = (saved, enabled) => ipc("watch.setEnabled", { operationId: randomUUID(), watchId: saved.id, expectedRevision: saved.revision, enabled });
-  const paused = (await enable(await watch(git.id), false)).watch;
+  const panelAction = (saved, action) => ipc("followUp.command", { ...panel, action, operationId: randomUUID(),
+    id: saved.id, expectedRevision: saved.revision });
+  const paused = (await panelAction(await watch(git.id), "watch_pause")).item;
   assert.equal(await post(github, "while_paused", { message: "ignored" }), 204);
   api.mode("poll");
   await assert.rejects(enable(paused, true), { code: "WATCH_COMPOSIO_PUSH" });
   assert.equal((await watch(git.id)).state, "paused");
   api.mode("webhook");
-  await enable(paused, true);
+  assert.equal((await panelAction(paused, "watch_resume")).item.state, "waiting");
   assert.equal(await post(github, "commit", { message: "repeat" }), 204);
   assert.equal((await history(git.id)).length, 1);
   useTimers(true);
@@ -256,6 +269,13 @@ async function checkChat({ service, profile, now, ipc, directRun, directTool, vi
   assert.equal(host.reviews.length, priorReviews + 4);
 
   const prChat = await session();
+  // Opening this session asynchronously captures both preceding chats. Wait
+  // for those exact transcript revisions before binding the unrelated PR run.
+  for (const prior of [mailChat, gitChat]) {
+    const seq = service.transcriptStore.getLastEventSeq(profile.id, prior.id);
+    await until(async () => (await service.memoryEngine.sessionCapture.progress(profile.id, prior.id)).observedSeq === seq,
+      "capture preceding connector chat");
+  }
   const prQuote = "只在 notes 仓库新开 PR 时提醒我。";
   const prRun = await directRun(prChat, prQuote);
   const prRule = { name: "新 PR", source: { kind: "composio_trigger", account: "code", slug: githubPr,

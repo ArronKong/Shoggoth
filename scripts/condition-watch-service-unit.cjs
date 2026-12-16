@@ -426,6 +426,11 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const hits = await ipc("watch.activities", { sinceMs: matchedAt, limit: 50, cursor: null });
   assert.equal(hits.items.length, 2, "Both hits still count on the Task Board");
   assert.deepEqual(hits.items.filter(row => row.summary).map(row => row.summary), [directNotices()[0].content.text]);
+  const deliveredHit = hits.items.find(row => row.summary);
+  assert.deepEqual(deliveredHit.sources, directNotices()[0].content.proactiveNotice.sources, "The Dashboard shows the notice's own sources");
+  assert.ok(deliveredHit.sources.length > 0);
+  assert.deepEqual(deliveredHit.conversation, { kind: "chat", sessionKey: liveSession.sessionKey }, "The Dashboard can open the delivering chat");
+  assert.ok(hits.items.filter(row => !row.summary).every(row => row.sources === undefined && row.conversation === undefined));
   assert.deepEqual((await ipc("watch.activities", { sinceMs: matchedAt + 1, limit: 50, cursor: null })).items, []);
 
   // Restart with a committed hit and no destination message.
@@ -965,11 +970,13 @@ test("review quota survives restart and deletion, and upgrading the original wat
   const definition = normalizeDefinition(stock(CHAT_URL));
   const legacyId = `watch-${"0".repeat(64)}`;
   store.operation("legacy", legacyId, definition, () => store.create(legacyId, definition, target));
-  store.db.exec("DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1");
+  store.db.exec(`DROP TABLE follow_up_operations; DROP TABLE follow_up_events; DROP TABLE follow_up_steps;
+    DROP TABLE follow_up_actions; DROP TABLE follow_up_outbox; DROP TABLE follow_ups;
+    DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1`);
   store.close();
   store.open();
   assert.deepEqual(store.get(legacyId).definition, definition);
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 6);
   const route = { bindingId: "binding", runtime: "codex", model: "model", fingerprint: "fixed-route" };
   function create(index) {
     const watchId = `watch-${index.toString(16).padStart(64, "0")}`;

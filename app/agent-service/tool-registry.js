@@ -64,6 +64,12 @@ class ToolRegistry {
     return tool ? clone(tool) : null;
   }
   list() { return this.state.tools.map(clone); }
+  // Capability checks need no MCP definitions. Read the current frozen
+  // snapshot on every call and expose only the fields used in policy hashes.
+  permissionMetadata() {
+    return this.state.tools.map(({ tool, domain, description, risk, enabled, modelVisible }) =>
+      ({ tool, domain, description, risk, enabled, modelVisible }));
+  }
   replace(input) {
     const next = buildState(input);
     this.state = next;
