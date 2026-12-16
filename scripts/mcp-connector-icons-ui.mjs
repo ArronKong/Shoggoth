@@ -34,9 +34,10 @@ try {
     const file = path.resolve(dist, "." + (route === "/" ? "/index.html" : route));
     if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
     const ext = path.extname(file);
+    const fingerprintedPng = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.png$/u.test(route);
     if (ext === ".png") imageRequests.push(route);
     res.writeHead(200, { "Content-Type": ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" })[ext] || "application/octet-stream",
-      "Cache-Control": "no-cache", "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY });
+      "Cache-Control": fingerprintedPng ? "private, max-age=31536000, immutable" : "no-cache", "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY });
     res.end(fs.readFileSync(file));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -75,7 +76,9 @@ if(${JSON.stringify(Boolean(screenshot))})require('node:fs').writeFileSync(${JSO
     const code = await new Promise((resolve, reject) => { child.on("error", reject); child.on("exit", resolve); });
     clearTimeout(timeout);
     assert.equal(code, 0, "connector icon browser regression failed");
-    assert.equal(imageRequests.length, 0, "bundled artwork must not compete with API requests");
+    assert.ok(imageRequests.length > 0, "bundled icons must load as fingerprinted static PNG assets");
+    assert.ok(imageRequests.every(route => /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.png$/u.test(route)), "every icon request must be a content-fingerprinted PNG");
+    assert.equal(new Set(imageRequests).size, imageRequests.length, "immutable cache headers must prevent redundant fetches across reopen/dark/offline phases");
   }
 } finally {
   if (!serving) {

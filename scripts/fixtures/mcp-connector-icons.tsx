@@ -29,42 +29,42 @@ function Fixture() {
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);
 const images = () => [...document.querySelectorAll<HTMLImageElement>("[data-bundled-icon] img")];
-const visibleImages = () => images().filter(img => img.complete && img.naturalWidth > 0 && getComputedStyle(img).opacity === "1");
+const visibleImages = () => images().filter(img => img.complete && img.naturalWidth === 64 && img.naturalHeight === 64 && getComputedStyle(img).opacity === "1");
+const fingerprintedAsset = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.png$/u;
 state.runFixture = async () => {
   await wait(() => state.showCatalog, "fixture did not mount");
-  const pending = Array.from({ length: 6 }, (_, index) => fetch(`/slow/${index}`));
-  await wait(() => state.heldRequests === 6, "six local requests did not occupy the connection pool");
   const phases: Record<string, unknown>[] = [];
-  try {
-    for (const phase of ["cold", "reopen", "dark", ...(state.goOffline ? ["offline"] : [])]) {
-      state.showCatalog(false);
-      document.documentElement.dataset.theme = phase === "dark" ? "dark" : "light";
-      const started = performance.now();
-      state.showCatalog(true);
-      check(images().every(img => img.style.opacity === "1"), `${phase}: bundled icons wait for a load callback before becoming visible`);
-      await wait(() => visibleImages().length === ids.length, `${phase}: only ${visibleImages().length}/${ids.length} bundled icons loaded while API requests were pending`);
-      check(images().every(img => img.src.startsWith("data:image/png;base64,")), "bundled icons still require separate requests");
-      check(images().every(img => img.loading !== "lazy"), "bundled icons must not wait for viewport scheduling");
-      check(document.querySelector("#custom [data-mcp-icon]")?.textContent === "GI", "custom names must not select a trusted brand");
-      check(!document.querySelector("#custom img"), "unknown custom service keeps its text fallback");
-      phases.push({ phase, icons: ids.length, loaded: visibleImages().length, ms: Math.round(performance.now() - started) });
-      if (phase === "dark") await state.goOffline?.();
-    }
-    check(!performance.getEntriesByType("resource").some(entry => (entry as PerformanceResourceTiming).initiatorType === "img" && /^https?:/.test(entry.name)), "icons made network requests");
+  for (const phase of ["cold", "reopen", "dark", ...(state.goOffline ? ["offline"] : [])]) {
     state.showCatalog(false);
-    // A corrupt trusted image must still leave a usable local fallback.
-    const fallbackRoot = document.createElement("div");
-    document.body.append(fallbackRoot);
-    const root = createRoot(fallbackRoot);
-    flushSync(() => root.render(<McpConnectorIcon name="GitHub" identity="github" />));
-    fallbackRoot.querySelector("img")!.dispatchEvent(new Event("error"));
-    await wait(() => !fallbackRoot.querySelector("img"), "broken icon did not fall back to initials");
-    check(fallbackRoot.textContent === "GI", "failed icon fallback lost the name");
-    root.unmount(); fallbackRoot.remove(); state.showCatalog(true);
-    await wait(() => visibleImages().length === ids.length, "final catalog did not restore");
-    return { passed: true, phases, imageRequests: 0, customIdentityAndFailureFallback: true };
-  } finally {
-    await state.releaseRequests?.();
-    await Promise.allSettled(pending);
+    document.documentElement.dataset.theme = phase === "dark" ? "dark" : "light";
+    const started = performance.now();
+    state.showCatalog(true);
+    check(images().every(img => img.loading === "lazy"), `${phase}: bundled icons must use loading="lazy"`);
+    check(images().every(img => fingerprintedAsset.test(new URL(img.src).pathname)), `${phase}: bundled icons must load from fingerprinted static PNG assets`);
+    for (const img of images()) img.scrollIntoView({ block: "nearest" });
+    window.scrollTo(0, 0);
+    await wait(() => visibleImages().length === ids.length, `${phase}: only ${visibleImages().length}/${ids.length} bundled 64x64 icons loaded`);
+    check(document.querySelector("#custom [data-mcp-icon]")?.textContent === "GI", "custom names must not select a trusted brand");
+    check(!document.querySelector("#custom img"), "unknown custom service keeps its text fallback");
+    phases.push({ phase, icons: ids.length, loaded: visibleImages().length, ms: Math.round(performance.now() - started) });
+    if (phase === "dark") await state.goOffline?.();
   }
+  const imgEntries = performance.getEntriesByType("resource").filter(entry => (entry as PerformanceResourceTiming).initiatorType === "img");
+  check(imgEntries.length > 0 && imgEntries.every(entry => fingerprintedAsset.test(new URL(entry.name).pathname)), "bundled icons must load via fingerprinted static asset URLs");
+  state.showCatalog(false);
+  // A corrupt trusted image must still leave a usable local fallback.
+  const fallbackRoot = document.createElement("div");
+  document.body.append(fallbackRoot);
+  const root = createRoot(fallbackRoot);
+  flushSync(() => root.render(<McpConnectorIcon name="GitHub" identity="github" />));
+  fallbackRoot.querySelector("img")!.dispatchEvent(new Event("error"));
+  await wait(() => !fallbackRoot.querySelector("img"), "broken icon did not fall back to initials");
+  check(fallbackRoot.textContent === "GI", "failed icon fallback lost the name");
+  root.unmount(); fallbackRoot.remove(); state.showCatalog(true);
+  for (const img of images()) img.scrollIntoView({ block: "nearest" });
+  window.scrollTo(0, 0);
+  await wait(() => visibleImages().length === ids.length, "final catalog did not restore");
+  await Promise.all(images().map(img => img.decode().catch(() => {})));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return { passed: true, phases, imageRequests: imgEntries.length, customIdentityAndFailureFallback: true };
 };

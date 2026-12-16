@@ -123,7 +123,7 @@ const sources = JSON.parse(fs.readFileSync(new URL("../app/manage-ui/src/assets/
 for (const id of ids) {
   const bytes = fs.readFileSync(new URL(`../app/manage-ui/src/assets/mcp-logos/${id}.png`, import.meta.url));
   check.equal(bytes.subarray(1, 4).toString(), "PNG", id + " is a real bundled PNG");
-  check.equal(bytes.readUInt32BE(16), id === "wind" ? 2570 : 128); check.equal(bytes.readUInt32BE(20), id === "wind" ? 887 : 128);
+  check.equal(bytes.readUInt32BE(16), 64); check.equal(bytes.readUInt32BE(20), 64);
   check.ok(sources.assets.some(value => value.id === id && value.assetUrl.startsWith("https://")), id + " retains its official source");
 }
 for (const registryName of featured) {
@@ -175,6 +175,9 @@ for (const call of calls) { check.equal(call.options.method,"POST"); check.ok(ca
 check.deepEqual(JSON.parse(calls[0].options.body), { id: "same-id", fields: { env: { TOKEN: "token-canary" } }, expectedRevision: 2 });
 check.deepEqual(JSON.parse(calls[3].options.body), { requestId: "request-one", argumentDigest: "digest-original", approved: true });
 check.equal(events.length,4);
+await api.listFeaturedMcpRegistry();
+check.equal(calls.at(-1).url,"/__api/connectors/mcp/registry-featured?");
+check.equal(calls.at(-1).options?.method,undefined);
 check.equal(api.mcpPublicError(new Error("secret-canary")),"MCP_CONNECTOR_REQUEST_FAILED");
 check.equal(api.mcpPublicError({ code: "MCP_AUTH_REQUIRED" }),"MCP_AUTH_REQUIRED");
 const resources = load("../app/manage-ui/src/i18n/mcpConnectorResources.ts").mcpConnectorResources;

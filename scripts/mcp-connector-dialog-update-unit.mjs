@@ -555,17 +555,16 @@ console.log('PASS installed dialog identities: registry, eight official componen
  let installedServers=[installed];
  let officialDefinitions=[];
  let officialModel={data:{items:[]},refresh:async()=>{},loading:false,change(){throw Error('Installed official connectors must not be added again');}};
- let recommendationsFail=false;const registryQueries=[];
+ let recommendationsFail=false;let featuredRequests=0;
  let pendingIds=[];
  const events=new EventTarget(),document=new EventTarget();document.visibilityState='visible';
  const pageApi={
   getMcpOAuthInfo:async()=>({redirectUri:'http://127.0.0.1:45829/callback'}),
   MCP_CHANGE_EVENT:'mcp-change',listMcpConnectors:async()=>({revision:8,servers:installedServers}),mcpPublicError:()=> 'MCP_REGISTRY_UNAVAILABLE',
-  searchMcpRegistry:async(search='')=>{
-   registryQueries.push(search);
-   assert.ok(featured.includes(search),'only featured publisher identities are requested');
+  listFeaturedMcpRegistry:async()=>{
+   featuredRequests++;
    if(recommendationsFail)throw Error('MCP_REGISTRY_UNAVAILABLE');
-   return {items:[github,figma,...newRegistryItems].filter(item=>!search||search===item.registryName),featured,nextCursor:null,cachedAt:1};
+   return {items:[github,figma,...newRegistryItems],featured,nextCursor:null,cachedAt:1};
   }
  };
  const cache=load('../app/manage-ui/src/lib/usePageCache.ts',uiRequire);
@@ -640,7 +639,7 @@ console.log('PASS installed dialog identities: registry, eight official componen
   for(const recommendation of recommendations)assert.equal(section('recommended').findAllByType('strong').some(label=>label.children.join('')===catalog.mcpConnectorName(recommendation.id,recommendation.name)),presetVisible(recommendation.id),'recommendation visibility: '+recommendation.name);
   assert.equal(section('directory'),undefined);
   assert.equal(rendered.root.findAllByProps({type:'search'}).length,0);
-  assert.deepEqual([...registryQueries].sort(),[...featured].sort());
+  assert.equal(featuredRequests,1,'featured recommendations load in a single batched request');
   assert.ok(section('installed').findAllByType('strong').some(label=>label.children.join('')===installed.name));
   const githubButton=section('recommended').findAllByType('button').find(button=>button.findAllByType('strong').some(label=>label.children.join('')==='GitHub'));
   await Renderer.act(async()=>{githubButton.props.onClick();await flush();});
