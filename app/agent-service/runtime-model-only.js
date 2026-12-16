@@ -2,6 +2,13 @@
 
 const { serviceError } = require("./security");
 const fail = code => serviceError(code, "无工具模型任务未能完成");
+// Keep the existing model-only error code for other callers. Compaction can
+// recover a queued chat from a size failure before the parser sees any text.
+function modelOnlyOutputError(text, previousBytes = 0) {
+  const error = fail("MODEL_ONLY_OUTPUT_INVALID");
+  if (typeof text === "string" && previousBytes + Buffer.byteLength(text) > 32 * 1024) error.outputTooLarge = true;
+  return error;
+}
 function validateModelOnlyInput(input) {
   const maxPromptBytes = 128 * 1024;
   if (!input || typeof input.prompt !== "string" || !input.prompt.isWellFormed() || input.prompt.includes("\0")
@@ -32,7 +39,7 @@ async function runBoundedModelOnly(input, task, { timeoutMs = input.timeoutMs ??
   try {
     const result = await Promise.race([pending, interrupted]);
     if (!result || typeof result.text !== "string" || !result.text.trim()
-      || Buffer.byteLength(result.text) > 32 * 1024) throw fail("MODEL_ONLY_OUTPUT_INVALID");
+      || Buffer.byteLength(result.text) > 32 * 1024) throw modelOnlyOutputError(result?.text);
     return result;
   } finally {
     clearTimeout(timer); input.signal?.removeEventListener("abort", onAbort); controller.abort();
@@ -45,4 +52,4 @@ async function runBoundedModelOnly(input, task, { timeoutMs = input.timeoutMs ??
     })]); } finally { clearTimeout(cleanup); }
   }
 }
-module.exports = { validateModelOnlyInput, runBoundedModelOnly };
+module.exports = { validateModelOnlyInput, runBoundedModelOnly, modelOnlyOutputError };

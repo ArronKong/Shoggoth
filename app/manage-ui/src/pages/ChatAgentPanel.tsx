@@ -9,6 +9,7 @@ import { usePrompt, useToast } from "../components/ui";
 import { measureTelemetry } from "../lib/productTelemetry";
 import { usePageCache } from "../lib/usePageCache";
 import ChatAvatarPicker from "./ChatAvatarPicker";
+import ChatAgentTasks from "./ChatAgentTasks";
 import styles from "./ChatAgentPanel.module.css";
 
 const AgentInspirationPanel = lazy(() => import("./ChatAgentNotes"));
@@ -135,8 +136,8 @@ function Cron({ backendId, agentId }: { backendId: string; agentId: string }) {
 
 // All header entries share the same full-height surface and scroll area.
 // Agent/session changes remount this region via its scope key.
-export default function ChatAgentPanel({ kind, children, ...profile }: ProfileProps & {
-  kind: ChatAgentPanelKind | null; children?: ReactNode;
+export default function ChatAgentPanel({ kind, children, onClose, followUpsConnected, ...profile }: ProfileProps & {
+  kind: ChatAgentPanelKind | null; children?: ReactNode; onClose: () => void; followUpsConnected: boolean;
 }) {
   const { t } = useTranslation();
   const { backendId, agentId } = profile;
@@ -149,13 +150,16 @@ export default function ChatAgentPanel({ kind, children, ...profile }: ProfilePr
     role="region" aria-label={title} aria-hidden={!kind} {...(!kind ? { inert: "" } : {})}>
     <div className={styles.clip}>
       {kind === "profile" || kind === "avatar" ? <Profile {...profile} editingAvatar={kind === "avatar"} />
-        : kind && <div key={kind} className={styles.body}>
+        : kind === "cron" ? <div className={`${styles.body} ${styles.tasks}`}>
+          <ChatAgentTasks backendId={backendId} agentId={agentId} connected={followUpsConnected} onClose={onClose}>
+            <Cron backendId={backendId} agentId={agentId} />
+          </ChatAgentTasks>
+        </div> : kind && <div key={kind} className={styles.body}>
         {kind !== "artifacts" && kind !== "browser" && <div className={styles.toolbar}>
           <h2 className={styles.title}>{title}</h2>
         </div>}
         {kind === "artifacts" || kind === "browser" ? children
-          : kind === "cron" ? <Cron backendId={backendId} agentId={agentId} />
-            : <Suspense fallback={<p className={styles.note} role="status">{t("common.loading")}</p>}>
+          : <Suspense fallback={<p className={styles.note} role="status">{t("common.loading")}</p>}>
               <AgentInspirationPanel key={JSON.stringify([backendId, agentId])} backendId={backendId} agentId={agentId} />
             </Suspense>}
       </div>}

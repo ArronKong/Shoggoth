@@ -21,8 +21,13 @@ function load(file, stubs = {}, globals = {}) {
   const module = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})(require,module,module.exports);`, {
     module,
-    require: name => stubs[name] || (name === "../productToolLabels"
-      ? load("app/manage-ui/src/i18n/productToolLabels.ts") : require(name)),
+    require(name) {
+      if (Object.hasOwn(stubs, name)) return stubs[name];
+      if (name === "../productToolLabels" || name === "../gatewayErrors.en") {
+        return load(`app/manage-ui/src/i18n/${name.slice(3)}.ts`);
+      }
+      return require(name);
+    },
     ...globals,
   });
   return module.exports;

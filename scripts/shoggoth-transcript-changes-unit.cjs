@@ -159,6 +159,42 @@ test("append and context commits keep ordered durable revision identities; no-op
   } finally { f.cleanup(); }
 });
 
+test("completed dialogue checks both inputs, syncs once and reopens as two idempotent ordered events", async () => {
+  const trace = [], journals = new Set();
+  const f = fixture({ fs: new Proxy(fs, { get(target, key) {
+    if (key === "openSync") return (file, ...args) => {
+      const fd = target.openSync(file, ...args);
+      if (file.endsWith("events.jsonl")) journals.add(fd);
+      return fd;
+    };
+    if (key === "closeSync") return fd => { journals.delete(fd); target.closeSync(fd); };
+    if (key === "fsyncSync") return fd => { if (journals.has(fd)) trace.push("sync"); target.fsyncSync(fd); };
+    return Reflect.get(target, key);
+  } }) });
+  try {
+    const store = f.create(), changes = [];
+    store.subscribeChanges(change => changes.push(change));
+    const pair = { profileId: "profile-1", sessionId: "session-1",
+      user: { id: "voice-user", content: { text: "question" } },
+      assistant: { id: "voice-answer", content: { text: "answer" } } };
+    assert.throws(() => store.appendDialogue({ ...pair, assistant: { ...pair.assistant, id: "" } }));
+    assert.equal(store.getLastEventSeq("profile-1", "session-1"), 0);
+    trace.length = 0;
+    store.appendDialogue(pair);
+    store.appendDialogue(pair);
+    assert.throws(() => store.appendDialogue({ ...pair, assistant: { ...pair.assistant, content: { text: "other" } } }),
+      { code: "TRANSCRIPT_EVENT_CONFLICT" });
+    assert.deepEqual(trace, ["sync"]);
+    await drain();
+    assert.deepEqual(changes.map(c => [c.eventId, c.revision, c.lastEventSeq]), [["voice-user", 1, 1], ["voice-answer", 2, 2]]);
+    for (const change of changes) assert.equal(change.sourceIdentity, store.getIndexPrefixDigest("profile-1", "session-1", change.revision));
+    store.close();
+    const restored = f.create();
+    restored.appendDialogue(pair);
+    assert.deepEqual(restored.eventsView("profile-1", "session-1").map(row => row.id), ["voice-user", "voice-answer"]);
+  } finally { f.cleanup(); }
+});
+
 test("unsubscribe drops queued changes and resubscribing the same listener does not replay them", async () => {
   const f = fixture();
   try {

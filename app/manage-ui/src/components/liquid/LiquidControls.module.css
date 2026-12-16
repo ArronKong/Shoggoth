@@ -1,0 +1,512 @@
+/* Isolate the canvas controls from the application's native button defaults. */
+
+:where(.surface) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  transition: transform 160ms ease-out,background-color 180ms ease,color 180ms ease;
+}
+
+.surface {
+  --liquid-track: inset 0 1.5px 3px light-dark(#11131c12,#12131634),0 2px 1px light-dark(#fff,#ffffff0d),0 6px 9px -7px light-dark(#21253030,#05050840);
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  color: var(--ui-text-1);
+}
+
+.surface canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+
+:where(.surface) button:active {
+  transform: scale(.965);
+}
+
+.surface button:disabled {
+  pointer-events: none;
+}
+
+.surface button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ui-focus);
+}
+
+.surface button svg {
+  flex: none;
+}
+
+.drag, .picker, .voice, .volume, .generate > span {
+  display: flex;
+  align-items: center;
+}
+
+.agent {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+.orb {
+  position: relative;
+  flex: 1;
+  aspect-ratio: 400/324;
+  min-height: 0;
+  max-width: 100%;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -4px;
+  border-radius: 24px;
+}
+
+.orb[data-held=true] {
+  cursor: grabbing;
+}
+
+.orb:active {
+  transform: none;
+}
+
+.orb canvas {
+  position: absolute;
+  inset: 0;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 3px #18203311) drop-shadow(0 13px 12px #30344224);
+}
+
+.modes {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.drag {
+  font-size: 12px;
+  color: light-dark(#777a81,#aaaab0);
+  gap: 6px;
+  line-height: 16px;
+}
+
+.picker {
+  max-width: 100%;
+  background: light-dark(#eceef1,#25262a);
+  box-shadow: var(--liquid-track);
+  border: 1px solid light-dark(#ffffffd1,#ffffff0d);
+  border-radius: 30px;
+  padding: 7px 8px;
+  gap: 0;
+}
+
+.picker button {
+  height: 32px;
+  border-radius: 20px;
+  padding: 4px 12px;
+  font: 300 16px/24px system-ui;
+  letter-spacing: -.31px;
+  color: light-dark(#62656c,#c3c5cb);
+}
+
+.picker button[aria-pressed=true] {
+  background: var(--ui-text-1);
+  color: var(--ui-surface-1);
+  box-shadow: 0 2px 4px #0001;
+}
+
+@media (hover:hover) and (pointer:fine) {
+  .picker button[aria-pressed=false]:hover {
+    background: light-dark(#181e2a0d,#fff1);
+    color: var(--ui-text-1);
+  }
+}
+
+/* The bright switch is the only permanently warm surface. */
+
+.toggle, .tabs, .menu, .loading, .generate, .slider {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.toggle {
+  width: 76px;
+  height: 40px;
+  touch-action: none;
+  cursor: pointer;
+  border-radius: 32px;
+  user-select: none;
+}
+
+.track, .on {
+  border-radius: 20px;
+  inset: 0;
+  position: absolute;
+  overflow: hidden;
+  background: light-dark(#dddfe3,#4e5057);
+  box-shadow: var(--liquid-track);
+}
+
+.on {
+  inset: 0;
+  background: var(--ui-primary);
+  box-shadow: inset 0 1px 4px #93701b3b;
+  transition: opacity .16s;
+}
+
+.track i, .track b {
+  position: absolute;
+  top: 14px;
+  left: 15px;
+  width: 2.5px;
+  height: 12px;
+  background: #292922;
+  border-radius: 20px;
+}
+
+.track b {
+  background: none;
+  left: auto;
+  right: 12px;
+  top: 15px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid light-dark(#888b90,#a9abb3);
+}
+
+.toggle canvas, .tabs canvas, .menu canvas, .loading canvas, .generate canvas, .slider canvas {
+  position: absolute;
+  inset: 0;
+  filter: drop-shadow(0 4px 4px #10111622) drop-shadow(0 1px 1px #10111618);
+}
+
+.tabs {
+  width: max-content;
+  height: 48px;
+  padding-inline: 9px;
+  isolation: isolate;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tabs:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(light-dark(#ebedef,#37383e),light-dark(#f7f7f9,#47484e));
+  border: 1px solid light-dark(#fdfdfd,#fff2);
+  box-shadow: var(--liquid-track);
+  border-radius: 28px;
+}
+
+.tabs > div {
+  display: flex;
+  mix-blend-mode: difference;
+}
+
+.tabs button {
+  height: 32px;
+  padding: 4px 12px;
+  color: #fafafa;
+  font: 300 16px/24px system-ui;
+  letter-spacing: -.31px;
+  white-space: nowrap;
+  border-radius: 24px;
+}
+
+.tabs button:active {
+  transform: none;
+}
+
+.tabs[data-dragging=true] button {
+  cursor: grabbing;
+}
+
+.tabs button:focus-visible {
+  outline-color: #ea9220;
+  outline-offset: 0;
+}
+
+.volume {
+  gap: 0;
+  max-width: 100%;
+  justify-content: center;
+}
+
+.speaker, .waveButton {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.speaker {
+  margin-right: -8px;
+}
+
+.volume output {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  letter-spacing: -.2px;
+  min-width: 44px;
+  text-align: center;
+}
+
+.volume small {
+  font-size: 12px;
+  margin-left: 1px;
+}
+
+.slider {
+  width: 208px;
+  height: 60px;
+  border-radius: 24px;
+}
+
+.slider > div {
+  width: 168px;
+  position: relative;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  touch-action: none;
+}
+
+.slider > div > div:first-child {
+  width: 100%;
+  height: 6px;
+  border-radius: 12px;
+  background: light-dark(#e5e5e7,#54555b);
+  box-shadow: inset 0 1px 2px #16161b13;
+}
+
+.slider > div > div:last-child {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.slider canvas {
+  width: 208px;
+  height: 60px;
+  left: -20px;
+  top: -8px;
+}
+
+.loading {
+  width: 72px;
+  height: 36px;
+  border-radius: 18px;
+}
+
+.loading[data-small=true] {
+  width: 36px;
+  height: 18px;
+}
+
+.loading[data-small=true] canvas {
+  filter: drop-shadow(0 1px 2px #10111625);
+}
+
+.loading span {
+  position: absolute;
+  bottom: -14px;
+  opacity: 0;
+  display: grid;
+  transition: opacity .16s;
+  color: var(--ui-text-2);
+}
+
+.loading:is(:focus-visible, [data-paused=true]) span {
+  opacity: 1;
+}
+
+.voice {
+  min-width: 0;
+  width: min(100%,330px);
+  gap: 16px;
+  justify-content: center;
+}
+
+.waveButton {
+  background: var(--ui-surface-2);
+}
+
+.voice canvas {
+  width: calc(100% - 60px);
+  max-height: 94px;
+  object-fit: contain;
+  height: auto;
+  filter: drop-shadow(0 3px 3px #11131b14);
+}
+
+.menu {
+  width: 240px;
+  height: 176px;
+}
+
+.menu canvas {
+  top: 56px;
+  height: 88px;
+}
+
+.menu button {
+  color: #fafafa;
+  position: absolute;
+  left: 98px;
+  top: 78px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  transition: none;
+}
+
+.menu .anchor {
+  z-index: 1;
+}
+
+.menu span {
+  position: absolute;
+  top: 134px;
+  font-size: 12px;
+  color: var(--ui-text-2);
+}
+
+.generate {
+  height: 48px;
+  border-radius: 32px;
+  color: #fafafa;
+}
+
+.generate canvas {
+  width: calc(100% + 32px);
+  height: 72px;
+  left: -16px;
+  top: -12px;
+}
+
+.generate > span {
+  position: relative;
+  gap: 5px;
+  font: 300 16px/24px system-ui;
+  letter-spacing: -.3125px;
+  white-space: nowrap;
+}
+
+.generate[data-state="1"] {
+  cursor: progress;
+}
+
+.generate[data-state="2"] > span {
+  animation: show .22s cubic-bezier(.22,1,.36,1) both;
+}
+
+@keyframes show {
+  from {
+    opacity: 0;
+    transform: scale(.95);
+  }
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (hover:hover) and (pointer:fine) {
+  .loading:hover span {
+    opacity: 1;
+  }
+
+  .speaker:hover, .waveButton:hover {
+    background: light-dark(#e2e4e7,#48494f);
+  }
+
+  .menu button:hover {
+    color: var(--ui-primary);
+  }
+
+  .generate:hover canvas, .toggle:hover canvas {
+    filter: drop-shadow(0 5px 6px #10111633) brightness(1.06);
+  }
+}
+
+.surface[data-flat=true] canvas {
+  filter: none;
+}
+
+:global(:root[data-theme="dark"]) .surface[data-flat=true] canvas {
+  filter: invert(1);
+}
+
+:global(:root[data-theme="dark"]) .surface[data-flat=true] :is(.generate, .menu button) {
+  color: #151519;
+}
+
+:global(:root[data-theme="dark"]) .surface[data-flat=true] .track {
+  background: #696b70;
+}
+
+:global(:root[data-theme="dark"]) .surface[data-flat=true] .on {
+  background: #74716a;
+}
+
+:global(:root[data-theme="dark"]) .surface[data-flat=true] .tabs:before {
+  background: #303135;
+}
+
+:global(:root[data-theme="dark"]) .surface[data-flat=true] .track i {
+  background: #ffef84;
+}
+
+@container (max-width: 285px) {
+  .picker button {
+    padding-inline: 7px;
+  }
+
+  .voice {
+    gap: 8px;
+  }
+
+  .volume {
+    display: grid;
+    grid-template-columns: 44px 208px;
+  }
+
+  .volume output {
+    grid-column: 2;
+    margin-top: -7px;
+    font-size: 13px;
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  .surface button, .surface .on, .surface .loading span, .surface .generate > span {
+    animation: none;
+    transition: none;
+  }
+
+  .surface button:active {
+    transform: none;
+  }
+}

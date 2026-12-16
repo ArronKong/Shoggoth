@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 import { isPageId } from "./chatUiContent";
 
-export type PageMetadata = { id: string; title: string; revision: number };
+export type HtmlPageSource = { html: string; scope: string; backend: string };
+export type PageMetadata = { id: string; title: string; revision: number; htmlPage?: HtmlPageSource };
+export const isHtmlPinId = (value: unknown): value is string => typeof value === "string" && /^html:[a-f0-9]{64}$/.test(value);
+export const isPinnedPageId = (value: unknown): value is string => isPageId(value) || isHtmlPinId(value);
+
+export async function htmlPagePinId(source: HtmlPageSource, cardKey: string) {
+  const identity = JSON.stringify([source.backend, source.scope, cardKey, source.html]);
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+  return "html:" + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 type PagePin = PageMetadata & { pinnedAt: number };
 const PREFIX = "shoggoth.nav.pinnedPage.v1.";
 const ORDER = "shoggoth.nav.pinnedPageOrder.v1";
@@ -10,12 +19,15 @@ const CHANGED = "shoggoth:pinned-pages-changed";
 export const pinnedPagePath = (id: string) => `/pinned-pages/${encodeURIComponent(id)}`;
 
 function readPin(id: string): PagePin | null {
-  if (!isPageId(id)) return null;
+  if (!isPinnedPageId(id)) return null;
   try {
     const pin = JSON.parse(localStorage.getItem(PREFIX + id) || "null");
     if (pin && typeof pin.title === "string" && pin.title.trim() && Number.isSafeInteger(pin.pinnedAt)
       && Number.isSafeInteger(pin.revision) && pin.revision > 0) {
-      return { id, title: pin.title, revision: pin.revision, pinnedAt: pin.pinnedAt };
+      const source = pin.htmlPage;
+      if (isHtmlPinId(id) && (!source || typeof source.html !== "string" || !source.html
+        || typeof source.scope !== "string" || !source.scope || typeof source.backend !== "string" || !source.backend)) return null;
+      return { id, title: pin.title, revision: pin.revision, pinnedAt: pin.pinnedAt, ...(isHtmlPinId(id) ? { htmlPage: source } : {}) };
     }
   } catch { /* A damaged shortcut must not prevent opening the navigation. */ }
   return null;
@@ -24,7 +36,7 @@ function readPin(id: string): PagePin | null {
 function readOrder(): string[] {
   try {
     const ids = JSON.parse(localStorage.getItem(ORDER) || "[]");
-    return Array.isArray(ids) ? ids.filter(isPageId) : [];
+    return Array.isArray(ids) ? ids.filter(isPinnedPageId) : [];
   } catch { return []; }
 }
 
