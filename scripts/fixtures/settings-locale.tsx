@@ -187,10 +187,21 @@ const editInput = (input: HTMLInputElement, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 const unloadBlocked = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-// OpenClaw connection settings are edited in a dialog opened from its card.
+const settingsTitle = () => {
+  const id = document.querySelector('[data-modal-variant="settings"]')?.getAttribute("aria-labelledby");
+  return id ? document.getElementById(id) : null;
+};
+const visible = (selector: string) => !!document.querySelector(selector)?.getClientRects().length;
+const selectSection = async (id: string) => {
+  const button = document.querySelector<HTMLButtonElement>(`.settings-directory [data-section="${id}"]`);
+  if (button?.getAttribute("aria-current") !== "page") button?.click();
+  await wait(() => visible(`.settings-topic[data-topic="${id}"]`), `visible settings section ${id}`);
+};
+// OpenClaw connection settings are edited in the detail pane opened from its card.
 const gatewayInput = () => document.getElementById("settings-gateway-url") as HTMLInputElement | null;
 const openGatewayEditor = async () => {
   if (!gatewayInput()) {
+    await selectSection("connections");
     await wait(() => document.querySelector('[data-manage="openclaw"]'), "OpenClaw settings entry");
     document.querySelector<HTMLButtonElement>('[data-manage="openclaw"]')!.click();
   }
@@ -218,7 +229,7 @@ state.chooseLocale = async (label: string) => {
 state.checkLocale = async (locale: string, title: string, configuredLocale = locale) => {
   await wait(() => config.locale === configuredLocale && state.activeWrites === 0
     && state.fixtureConfigEvents === state.fixtureWrites, "automatic save settled");
-  await wait(() => document.querySelector("h1")?.textContent === title, `visible ${locale} translation`);
+  await wait(() => settingsTitle()?.textContent === title, `visible ${locale} translation`);
   check(!unloadBlocked(), "automatic preferences must not require a discard confirmation");
   check(i18n.language === locale && document.documentElement.lang === locale, "active locale and html lang must agree");
   check(document.title === (locale === "en" ? "Shoggoth Dashboard" : "管理 · Shoggoth"), "window title must follow the interface language");
@@ -235,13 +246,14 @@ state.checkLocale = async (locale: string, title: string, configuredLocale = loc
 };
 state.runBrowserSettingsFixture = async () => {
   await wait(state.fixtureReady, "settings ready");
+  await selectSection("browser");
   const section = document.getElementById("settings-browser-use")!;
   const switches = () => [...section.querySelectorAll<HTMLElement>('[role="switch"]')];
   const checked = (index: number) => switches()[index].getAttribute("aria-checked") === "true";
   const status = () => section.querySelector<HTMLElement>("[data-browser-state]")?.dataset.browserState;
   const refresh = () => section.querySelector<HTMLButtonElement>('button[type="button"]')!.click();
-  check(document.getElementById("settings-computer-use")!.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING,
-    "Browser Use must follow Computer Use in general settings");
+  check(visible("#settings-browser-use") && !visible("#settings-computer-use"),
+    "Browser Use must have its own visible settings section");
   check(switches().length === 3 && checked(0) && !checked(1) && !checked(2), "Browser Use defaults must match its config");
   check(state.fixtureWrites === 0, "reading Browser Use must not save defaults");
   switches()[1].click();
@@ -330,6 +342,7 @@ state.runFixture = async () => {
   editInput(input, "ws://"); await pause(550);
   check(config.gatewayUrl === "ws://127.0.0.1:3" && input.getAttribute("aria-invalid") === "true", "invalid endpoint must not overwrite the working connection");
   await closeGatewayEditor();
+  await selectSection("general");
   switches()[1].click();
   await wait(() => config.notifications.task && config.notifications.cron, "both merged notification categories save despite incomplete endpoint");
   check(config.gatewayUrl === "ws://127.0.0.1:3", "preference patch must exclude invalid endpoint");
@@ -349,7 +362,7 @@ state.runFixture = async () => {
   const beforeLoadFailure = state.fixtureWrites;
   state.failConfigReads = true;
   renderSettings();
-  await wait(() => document.querySelector(".settings-page > .error"), "config load error");
+  await wait(() => document.querySelector(".settings-workspace-main > .error"), "config load error");
   check(document.querySelector<HTMLButtonElement>("#settings-appearance [role=combobox]")?.disabled, "load failure disables preferences");
   check((await openGatewayEditor()).disabled, "load failure disables connection inputs");
   check(state.fixtureWrites === beforeLoadFailure, "failed load must never overwrite settings with defaults");
@@ -369,11 +382,17 @@ state.runConnectionsFixture = async () => {
   const checkOrder = () => check(cards().map((card) => card.dataset.backend).join(",") === "shoggoth,hermes,openclaw",
     "connections must appear in Shoggoth, Hermes, OpenClaw order");
   await wait(() => state.fixtureReady() && statusReads > 0 && cards().length === 3, "connection slots during the first read");
+  await selectSection("connections");
   checkOrder();
   check(!count() && !loadError(), "a pending read must not show an empty count or failure");
   check(cards().every((card) => card.querySelector(".settings-health")?.textContent === "加载中…"), "cold status must be pending");
   check(!document.getElementById("settings-debug"), "UI Polish must be hidden in Settings");
   await wait(() => document.querySelectorAll("#settings-conn .settings-backend-version").length === 3, "initial versions ready");
+  const waitForPane = () => wait(
+    () => !document.querySelector(".settings-topic:not([hidden])")?.getAnimations().some(animation => animation.playState === "running"),
+    "settings pane positioned",
+  );
+  await waitForPane();
   const initialPosition = position();
   const initialCards = cards();
   releaseInitialStatus!();
@@ -389,6 +408,8 @@ state.runConnectionsFixture = async () => {
   await wait(() => document.getElementById("left-settings"), "left settings");
   renderSettings();
   await wait(() => statusReads > beforeReopen && cards().length === 3, "reopened settings during background refresh");
+  await selectSection("connections");
+  await waitForPane();
   checkOrder();
   check(count() === "已连接 3 / 3" && !loadError() && position() === initialPosition,
     "a background read must preserve the previously visible cards and count");
@@ -411,7 +432,8 @@ state.runConnectionsFixture = async () => {
   disconnectedFixtureBackend = undefined;
   await runPageRefresh("/settings");
   await wait(() => count() === "已连接 3 / 3", "all connection statuses restored");
-  check(!document.querySelector('.settings-page [role="tablist"], .settings-page [role="tabpanel"]'), "settings must not require category tabs");
+  check(document.querySelector('.settings-directory [aria-current="page"]')?.getAttribute("data-section") === "connections",
+    "connection settings must be selected");
   await wait(() => document.querySelector("#settings-shoggoth.settings-service-hero--ready"), "shared service card ready");
   const quitSwitch = document.querySelector<HTMLButtonElement>('#settings-shoggoth [role="switch"][aria-label="退出 App 时停止后台"]')!;
   const quitDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"]:not([inert])');
@@ -446,9 +468,9 @@ state.runConnectionsFixture = async () => {
   check(document.getElementById("settings-conn")?.nextElementSibling?.id === "settings-service",
     "connections must precede the background service");
   check(!document.getElementById("settings-native-capacity"), "native capacity must not appear in Settings");
-  const groupsVisible = () => ["settings-general", "settings-connections"].every((id) => document.getElementById(id)!.getBoundingClientRect().height > 0);
-  check(groupsVisible(), "preferences and connections must be displayed together");
-  const heading = document.querySelector("h1");
+  const connectionsVisible = () => visible("#settings-connections") && !visible("#settings-general");
+  check(connectionsVisible(), "connections must have their own visible settings section");
+  const heading = settingsTitle();
   const input = await openGatewayEditor();
   editInput(input, "ws://");
   await wait(() => input.getAttribute("aria-invalid") === "true", "incomplete endpoint");
@@ -457,14 +479,14 @@ state.runConnectionsFixture = async () => {
   const row = (id: string) => document.querySelector<HTMLElement>(`article[data-backend="${id}"]`)!;
   const action = (id: string) => [...row(id).querySelectorAll<HTMLButtonElement>("button")]
     .find((button) => ["断开连接", "重新连接"].includes(button.textContent!.trim()))!;
-  const scrollArea = document.querySelector<HTMLElement>(".settings-workspace > .settings-stack")!;
+  const scrollArea = document.querySelector<HTMLElement>(".settings-workspace-pane:not(.settings-manage-modal)")!;
   scrollArea.scrollTop = 180;
   await pause(50);
   const scrollTop = scrollArea.scrollTop;
   check(scrollTop > 0, `fixture must scroll the settings card (${scrollArea.clientHeight}/${scrollArea.scrollHeight})`);
   const retained = () => {
-    check(document.querySelector("h1") === heading, "document and settings must stay mounted");
-    check(groupsVisible(), "preferences and connections must remain displayed together");
+    check(settingsTitle() === heading, "document and settings must stay mounted");
+    check(connectionsVisible(), "the connections pane must stay selected");
     check(noSaveActions() && !unloadBlocked(), "incomplete endpoint draft needs no manual save actions");
     check(config.gatewayUrl === "ws://127.0.0.1:1", "connection toggles must not save the draft");
     check(state.fixtureConfigReads === reads, "connection toggles must not reload settings data");
@@ -511,5 +533,5 @@ state.runConnectionsFixture = async () => {
   editInput(draft, "ws://127.0.0.1:9");
   await wait(() => config.gatewayUrl === draft.value, "corrected endpoint auto-saved");
   check(row("openclaw").textContent!.includes("未连接"), "endpoint save must keep the saved connection switch");
-  return { disabledBackends: config.disabledBackends, writes: state.fixtureWrites, checks: "hidden UI Polish / connection order / stable first paint and reopen / failed read and recovery / in-place disconnect / delayed reconnect / incomplete endpoint / automatic correction / stacked sections / expansion / scroll / failure / mounted selectors / stop-on-quit confirmation" };
+  return { disabledBackends: config.disabledBackends, writes: state.fixtureWrites, checks: "hidden UI Polish / connection order / stable first paint and reopen / failed read and recovery / in-place disconnect / delayed reconnect / incomplete endpoint / automatic correction / category panes / expansion / scroll / failure / mounted selectors / stop-on-quit confirmation" };
 };

@@ -113,7 +113,8 @@ const { ShoggothBackend } = require("../app/core/shoggoth-backend");
         inFlight += 1;
         if (inFlight > peakInFlight) peakInFlight = inFlight;
         try {
-          await sleep(DELAY_MS);
+          // A slow scoped lookup overlaps even the second wave of card reads.
+          await sleep(method === "run.list" ? 5 * DELAY_MS : DELAY_MS);
           if (method === "profile.list") return profiles;
           if (method === "run.list") {
             runListParams.push(params);
@@ -168,6 +169,19 @@ const { ShoggothBackend } = require("../app/core/shoggoth-backend");
       return [];
     };
     await assert.rejects(() => badScoped.getRecentKanbanActivities({ sinceMs: SINCE_MS }), { code: "CHAT_RESPONSE_INVALID" });
+    badScoped._listBoardsForProfile = async () => [boardsByProfile.get("p0")[0]];
+    badScoped._domainPage = async () => cardsByBoard.get("b-0-0");
+    badScoped._page = async method => method === "profile.list"
+      ? [profiles[0]] : [{ ...allFailedRuns[0], profileId: "p1" }];
+    await assert.rejects(() => badScoped.getRecentKanbanActivities({ sinceMs: SINCE_MS }), { code: "KANBAN_PROFILE_MISMATCH" });
+    const aggregateSizes = [];
+    badScoped._assertDomainAggregate = (values, bytes, items) => {
+      aggregateSizes.push(items + values.length);
+      return { bytes, items: items + values.length };
+    };
+    badScoped._page = async method => method === "profile.list" ? [profiles[0]] : [allFailedRuns[0]];
+    await badScoped.getRecentKanbanActivities({ sinceMs: SINCE_MS });
+    assert.deepEqual(aggregateSizes, [2, 3], "Cards and scoped runs share one aggregate budget");
   }
 
   const overnight = { id: "overnight", profileId: "p1", source: "cron", sourceId: "job",

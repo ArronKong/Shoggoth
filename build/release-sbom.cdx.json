@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Shoggoth",
-      "version": "0.8.417",
+      "version": "0.8.434",
       "licenses": [
         {
           "license": {
@@ -14,8 +14,8 @@
           }
         }
       ],
-      "bom-ref": "pkg:generic/shoggoth@0.8.417",
-      "purl": "pkg:generic/shoggoth@0.8.417",
+      "bom-ref": "pkg:generic/shoggoth@0.8.434",
+      "purl": "pkg:generic/shoggoth@0.8.434",
       "properties": [
         {
           "name": "shoggoth:release-metadata",
@@ -100,12 +100,12 @@
     {
       "type": "application",
       "name": "OpenAI Codex",
-      "version": "0.170.0",
-      "bom-ref": "pkg:generic/openai-codex@0.170.0?platform=darwin-arm64",
+      "version": "0.177.4",
+      "bom-ref": "pkg:generic/openai-codex@0.177.4?platform=darwin-arm64",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "975524bf13aedd1b122d8d0e00c09ee67091b8f688c0b374943dbb3cf22c7893"
+          "content": "3bde8796924a26ba7a424aca76c739634bad495517d605b712dbf0a1c565c32c"
         }
       ],
       "licenses": [
@@ -115,11 +115,11 @@
           }
         }
       ],
-      "purl": "pkg:generic/openai-codex@0.170.0?platform=darwin-arm64",
+      "purl": "pkg:generic/openai-codex@0.177.4?platform=darwin-arm64",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://releases.openai.com/codex/releases/0.170.0/codex-package-aarch64-apple-darwin.tar.gz"
+          "url": "https://releases.openai.com/codex/releases/0.177.4/codex-package-aarch64-apple-darwin.tar.gz"
         }
       ],
       "properties": [
@@ -132,12 +132,12 @@
     {
       "type": "application",
       "name": "OpenAI Codex",
-      "version": "0.170.0",
-      "bom-ref": "pkg:generic/openai-codex@0.170.0?platform=darwin-x64",
+      "version": "0.177.4",
+      "bom-ref": "pkg:generic/openai-codex@0.177.4?platform=darwin-x64",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "2e971524460a570b913dbdc9b49e5e9c14556e44e7f62f00b95b4a8f1e2cdf25"
+          "content": "2e2ab7331ff23b58c2cb3a16d9e8b63ffdafe67f206b81b8f82702b06551f18b"
         }
       ],
       "licenses": [
@@ -147,11 +147,11 @@
           }
         }
       ],
-      "purl": "pkg:generic/openai-codex@0.170.0?platform=darwin-x64",
+      "purl": "pkg:generic/openai-codex@0.177.4?platform=darwin-x64",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://releases.openai.com/codex/releases/0.170.0/codex-package-x86_64-apple-darwin.tar.gz"
+          "url": "https://releases.openai.com/codex/releases/0.177.4/codex-package-x86_64-apple-darwin.tar.gz"
         }
       ],
       "properties": [
@@ -13144,13 +13144,13 @@
     {
       "type": "library",
       "name": "semver",
-      "version": "5.7.2",
-      "bom-ref": "pkg:npm/semver@5.7.2",
-      "purl": "pkg:npm/semver@5.7.2",
+      "version": "5.7.3",
+      "bom-ref": "pkg:npm/semver@5.7.3",
+      "purl": "pkg:npm/semver@5.7.3",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "701ce79d0f4a8c9a94ebb079d91302eb908c6ab2b6eb4d161676e471a8b05aadf1cbfe61685265b21827a63a2f31527e1df7f8f5df06127d1bf3b0b9a43435d2"
+          "content": "90cd7c04f3aa4e2d3e4c1ebcef4dff18946900c2f931ef880d0b11d49dba601dc414a28d1321c8559b960d7efe58a401ded1f00f0824db805f85da5651bcadbd"
         }
       ],
       "licenses": [
@@ -13174,13 +13174,13 @@
     {
       "type": "library",
       "name": "semver",
-      "version": "6.3.1",
-      "bom-ref": "pkg:npm/semver@6.3.1",
-      "purl": "pkg:npm/semver@6.3.1",
+      "version": "6.3.2",
+      "bom-ref": "pkg:npm/semver@6.3.2",
+      "purl": "pkg:npm/semver@6.3.2",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "051ed5bc30951cefaadb10445ac9314ba0c9135a919dbec3c7352ba206fbd425a849f89c07162c88019df8a9749a6abf329ac6f7202b464cab4314cee978cccc"
+          "content": "198ac2003c29bbac95e4e02f721910dbb679c3033158010c83934d5a3c8787fe436e8145a9b75bbd8348bd9a2e429c57c9e30fa133a1d2f74f60a95fd19b3075"
         }
       ],
       "licenses": [
@@ -13204,43 +13204,13 @@
     {
       "type": "library",
       "name": "semver",
-      "version": "7.7.4",
-      "bom-ref": "pkg:npm/semver@7.7.4",
-      "purl": "pkg:npm/semver@7.7.4",
+      "version": "7.8.6",
+      "bom-ref": "pkg:npm/semver@7.8.6",
+      "purl": "pkg:npm/semver@7.8.6",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "bc5282d8812d427561a53efc875629f30cf0adff0233e33328c1c62597c1b738593727111675ec1e4e84e53c4892432c80d4bb99d5f700607bc7640cd9d8b894"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "ISC"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "shoggoth:dependency-scopes",
-          "value": "desktop"
-        },
-        {
-          "name": "shoggoth:distribution",
-          "value": "macos-production-input"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "semver",
-      "version": "7.8.5",
-      "bom-ref": "pkg:npm/semver@7.8.5",
-      "purl": "pkg:npm/semver@7.8.5",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "63bfca0ec6fc2e3a28669c1aa86cae94ee8342592c8029dc7211c693eb19218e1206f52870c044147e54af57c8e1d57e26f974c3a723bee71a222e34a6e462a0"
+          "content": "f65a52494e0c972de6aedaeec0bb3578b2bafa0cdbcea78117044d8c88c4fbd2ee0e959d61cb6b4254377a3d489608bb8249e9b134673e82cff03a421ea1c827"
         }
       ],
       "licenses": [
@@ -15473,7 +15443,7 @@
     {
       "type": "library",
       "name": "Codex native voice libraries",
-      "version": "Codex 0.170.0; library versions and source archive hashes in codex-voice/sources.json",
+      "version": "Codex 0.177.4; library versions and source archive hashes in codex-voice/sources.json",
       "bom-ref": "source:Codex native voice libraries",
       "licenses": [
         {
@@ -15657,7 +15627,7 @@
     {
       "type": "library",
       "name": "OpenAI Codex",
-      "version": "0.170.0",
+      "version": "0.177.4",
       "bom-ref": "source:OpenAI Codex",
       "licenses": [
         {
@@ -15669,7 +15639,7 @@
       "properties": [
         {
           "name": "shoggoth:local-files",
-          "value": "schemas/codex-app-server/0.170.0,build/codex-runtime-manifest.json,app/agent-service/prompts/codex-0.167.1-model-fallback.md"
+          "value": "schemas/codex-app-server/0.177.4,build/codex-runtime-manifest.json,app/agent-service/prompts/codex-0.167.1-model-fallback.md"
         }
       ]
     },
@@ -15750,7 +15720,7 @@
     {
       "type": "library",
       "name": "ripgrep (Codex bundled program)",
-      "version": "15.2.0 (binary reports e89fff89ac)",
+      "version": "16.0.0 (binary reports 669cb4c755)",
       "bom-ref": "source:ripgrep (Codex bundled program)",
       "licenses": [
         {
@@ -15803,12 +15773,12 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/shoggoth@0.8.417",
+      "ref": "pkg:generic/shoggoth@0.8.434",
       "dependsOn": [
         "pkg:generic/cua-driver@0.22.0",
         "pkg:generic/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
-        "pkg:generic/openai-codex@0.170.0?platform=darwin-arm64",
-        "pkg:generic/openai-codex@0.170.0?platform=darwin-x64",
+        "pkg:generic/openai-codex@0.177.4?platform=darwin-arm64",
+        "pkg:generic/openai-codex@0.177.4?platform=darwin-x64",
         "pkg:npm/%40anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.329",
         "pkg:npm/%40anthropic-ai/claude-agent-sdk-darwin-x64@0.3.329",
         "pkg:npm/%40anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.329",
@@ -16239,10 +16209,9 @@
         "pkg:npm/sax@1.6.1",
         "pkg:npm/scheduler@0.23.2",
         "pkg:npm/semver-compare@1.0.0",
-        "pkg:npm/semver@5.7.2",
-        "pkg:npm/semver@6.3.1",
-        "pkg:npm/semver@7.7.4",
-        "pkg:npm/semver@7.8.5",
+        "pkg:npm/semver@5.7.3",
+        "pkg:npm/semver@6.3.2",
+        "pkg:npm/semver@7.8.6",
         "pkg:npm/send@1.2.1",
         "pkg:npm/serialize-error@7.0.1",
         "pkg:npm/serve-static@2.2.1",
