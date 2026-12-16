@@ -45,7 +45,7 @@ import CronCreateForm from "./cron/CronCreateForm";
 import { cronAgentAvailable, cronCreateInputFromDraft, defaultCronAssistant, emptyCronCreateDraft } from "./cron/cronCreateDraft";
 import { CRON_SCHEDULE_TYPES } from "./cron/CronFormLayout";
 import { IconCalendarChevron, IconPlus } from "./cron/cronIcons";
-import CronRunReportModal, { ReportNote, runExecutionFailed } from "./cron/CronRunReportModal";
+import CronRunReportModal, { ReportNote, runExecutionFailed, type CronReportTab } from "./cron/CronRunReportModal";
 import { scheduleText } from "./cron/cronPresets";
 import HermesCronForm, {
   emptyHermesDraft,
@@ -201,6 +201,7 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
   const [codexDraft, setCodexDraft] = useState(emptyCodexCronDraft);
   const [deliveryJob, setDeliveryJob] = useState<UnifiedCronJob | null>(null);
   const [delivery, setDelivery] = useState<CronDelivery | null>(null);
+  const [reportInitialTab, setReportInitialTab] = useState<CronReportTab>("report");
 
   const toast = useToast();
   const confirm = useConfirm();
@@ -315,6 +316,11 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
     await act(job.id, () => measureTelemetry("cron_run", job.backendId, () => runCronJob(job.id, "force")));
   };
 
+  const toggleCronEnabled = async (job: UnifiedCronJob) => {
+    if (job.actions?.toggle === false) return;
+    await act(job.id, () => measureTelemetry("cron_toggle", job.backendId, () => setCronEnabled(job.id, !job.enabled, job.revision)));
+  };
+
   const openEdit = useCallback(async (job: UnifiedCronJob) => {
     if (!isVisibleCronJob(job)) return false;
     const ticket = detailIntentController.begin("detail", `edit:${job.backendId}:${job.id}`);
@@ -370,6 +376,7 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
       if (seq !== deliveryReqRef.current || !detailIntentController.isCurrent(ticket, intent)) return;
       setMode(null);
       setSelected(null);
+      setReportInitialTab("report");
       setDelivery(latest);
       setDeliveryJob(job);
       return true;
@@ -379,6 +386,25 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
       return false;
     }
   }, [detailIntentController, toast]);
+
+  const openRunHistory = useCallback((job: UnifiedCronJob) => {
+    if (!isVisibleCronJob(job)) return;
+    const intent = `history:${job.backendId}:${job.id}`;
+    const ticket = detailIntentController.begin("detail", intent);
+    const seq = ++deliveryReqRef.current;
+    setMode(null);
+    setSelected(null);
+    setReportInitialTab("history");
+    setDelivery({ source: "none" });
+    setDeliveryJob(job);
+    if (!job.lastRunAt) return;
+    void getCronLatestDelivery(job.id)
+      .then((latest) => {
+        if (seq !== deliveryReqRef.current || !detailIntentController.isCurrent(ticket, intent)) return;
+        setDelivery(latest);
+      })
+      .catch(() => { /* History tab loads runs independently via getCronRunsPage. */ });
+  }, [detailIntentController]);
 
   // 通知和任务链接可定位当前筛选之外的任务。通知序号让同一任务能再次打开。
   useEffect(() => {
@@ -445,12 +471,15 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
     navigate(`/chat?backend=${encodeURIComponent(backendId)}&session=${encodeURIComponent(sessionKey)}`);
   };
 
+  const activeDeliveryJob = deliveryJob
+    ? (jobs.find((item) => item.id === deliveryJob.id && item.backendId === deliveryJob.backendId) ?? deliveryJob)
+    : null;
   const deliveryReport = firstNonBlankText(delivery?.fullText, delivery?.summary);
   const deliverySessionKey = delivery?.deliveryTarget === "group" ? null
     : canonicalCronSessionKey(deliveryJob?.agentId, delivery?.sessionKey);
   const groupChat = delivery?.groupChat;
-  const deliveryAgent = deliveryJob?.agentId
-    ? agents[deliveryJob.backendId]?.find((agent) => agent.id === deliveryJob.agentId)
+  const deliveryAgent = activeDeliveryJob?.agentId
+    ? agents[activeDeliveryJob.backendId]?.find((agent) => agent.id === activeDeliveryJob.agentId)
     : undefined;
 
   const openCreate = () => {
@@ -704,6 +733,12 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
           onCursorChange={setCalCursor}
           onModeChange={setCalMode}
           onJobClick={openJobFromCalendar}
+          onRunNow={(job) => void runCronFromUi(job)}
+          onToggleEnabled={(job) => void toggleCronEnabled(job)}
+          onOpenHistory={openRunHistory}
+          onEditJob={(job) => void openEdit(job)}
+          busyIds={busyIds}
+          runWillResumePaused={runWillResumePaused}
         />
       ) : (
         <div className="table-wrap">
@@ -768,8 +803,11 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
                           <button type="button" className="btn-subtle btn-sm" onClick={() => void runCronFromUi(job)} disabled={busyIds.has(job.id) || job.actions?.run === false}>
                             {t(runWillResumePaused(job) ? "cron.runAndEnable" : "cron.run")}
                           </button>
+                          <button type="button" className="btn-subtle btn-sm cron-quiet-action" onClick={() => openRunHistory(job)}>
+                            {t("cron.history")}
+                          </button>
                           <button type="button" className="btn-subtle btn-sm cron-quiet-action" onClick={() => void openEdit(job)} disabled={!canEdit} title={job.actions?.reason === "system-managed" ? t("cron.systemManaged") : undefined}>{t("common.edit")}</button>
-                          <button type="button" className="btn-subtle btn-sm cron-quiet-action" onClick={() => act(job.id, () => measureTelemetry("cron_toggle", job.backendId, () => setCronEnabled(job.id, !job.enabled, job.revision)))} disabled={busyIds.has(job.id) || job.actions?.toggle === false} title={job.actions?.reason === "system-managed" ? t("cron.systemManaged") : undefined}>
+                          <button type="button" className="btn-subtle btn-sm cron-quiet-action" onClick={() => void toggleCronEnabled(job)} disabled={busyIds.has(job.id) || job.actions?.toggle === false} title={job.actions?.reason === "system-managed" ? t("cron.systemManaged") : undefined}>
                             {job.enabled ? t("cron.disable") : t("cron.enable")}
                           </button>
                         </div>
@@ -856,28 +894,41 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
         open={!!deliveryJob && !!delivery}
         onClose={closeDelivery}
         onOpenChangeComplete={dialog ? handleDialogOpenChangeComplete : undefined}
-        title={deliveryJob?.name}
+        title={activeDeliveryJob?.name}
         failed={runExecutionFailed(delivery?.status)}
-        agentId={deliveryJob?.agentId}
-        backendId={deliveryJob?.backendId}
+        jobId={activeDeliveryJob?.id}
+        initialTab={reportInitialTab}
+        agentId={activeDeliveryJob?.agentId}
+        backendId={activeDeliveryJob?.backendId}
         runId={delivery?.runId}
         agentName={deliveryAgent?.name}
         run={delivery}
         model={delivery?.model
           ? `${delivery.provider ? `${delivery.provider}/` : ""}${delivery.model}`
-          : deliveryJob?.model || t("cronForm.modelDefault")}
-        onAskInChat={deliveryJob && deliverySessionKey && deliveryReport
-          ? () => askInChat(deliveryJob.backendId, deliverySessionKey, deliveryReport)
+          : activeDeliveryJob?.model || t("cronForm.modelDefault")}
+        enabled={activeDeliveryJob?.enabled}
+        canRun={activeDeliveryJob?.actions?.run !== false}
+        canToggle={activeDeliveryJob?.actions?.toggle !== false}
+        runBusy={activeDeliveryJob ? busyIds.has(activeDeliveryJob.id) : false}
+        toggleBusy={activeDeliveryJob ? busyIds.has(activeDeliveryJob.id) : false}
+        onAskInChat={activeDeliveryJob && deliverySessionKey && deliveryReport
+          ? () => askInChat(activeDeliveryJob.backendId, deliverySessionKey, deliveryReport)
           : undefined}
         onOpenGroupChat={groupChat ? () => {
           if (dialog) closeDelivery();
           navigate(cronGroupChatPath(groupChat));
         } : undefined}
-        rerun={!dialog && deliveryJob && deliveryJob.actions?.run !== false
-          ? { jobId: deliveryJob.id, onTriggered: refresh } : undefined}
-        editDisabled={deliveryJob?.actions?.edit === false}
+        onRunNow={!dialog && activeDeliveryJob && activeDeliveryJob.actions?.run !== false
+          ? () => runCronFromUi(activeDeliveryJob)
+          : undefined}
+        onToggleEnabled={!dialog && activeDeliveryJob && activeDeliveryJob.actions?.toggle !== false
+          ? () => toggleCronEnabled(activeDeliveryJob)
+          : undefined}
+        rerun={!dialog && activeDeliveryJob && activeDeliveryJob.actions?.run !== false
+          ? { jobId: activeDeliveryJob.id, onTriggered: refresh } : undefined}
+        editDisabled={activeDeliveryJob?.actions?.edit === false}
         onEdit={() => {
-          const job = deliveryJob;
+          const job = activeDeliveryJob;
           if (!job) return;
           void openEdit(job);
         }}

@@ -1,8 +1,77 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { UnifiedCronJob } from "../types";
 import { occurrencesOnDay, hourlyOccurrencesOnDay, type DayOccurrences } from "../lib/cronOccurrences";
+import { formatCronTime } from "./cron/cronPresets";
+import popoverStyles from "./cron/CronCalendarPopover.module.css";
+
+const POPOVER_ICON = {
+  width: 14,
+  height: 14,
+  viewBox: "0 0 16 16",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.4,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+  "aria-hidden": true,
+};
+
+function IconPlay() {
+  return (
+    <svg {...POPOVER_ICON}>
+      <path d="M4.5 3.6C4.5 2.7 5.2 2.35 6 2.8L12.2 6.35C12.95 6.8 12.95 7.7 12.2 8.15L6 11.7C5.2 12.15 4.5 11.8 4.5 10.9Z" />
+    </svg>
+  );
+}
+
+function IconPause() {
+  return (
+    <svg {...POPOVER_ICON}>
+      <path d="M5.5 3.2V12.8" />
+      <path d="M10.5 3.2V12.8" />
+    </svg>
+  );
+}
+
+function IconHistory() {
+  return (
+    <svg {...POPOVER_ICON}>
+      <path d="M3.2 8A4.8 4.8 0 1 0 4.6 4.6L3 6.2" />
+      <path d="M3 3.4V6.2H5.8" />
+      <path d="M8 5.4V8.2L9.8 9.4" />
+    </svg>
+  );
+}
+
+function IconEdit() {
+  return (
+    <svg {...POPOVER_ICON}>
+      <path d="M10.4 3.2L12.8 5.6L5.7 12.7L2.8 13.2L3.3 10.3Z" />
+      <path d="M8.9 4.7L11.3 7.1" />
+    </svg>
+  );
+}
+
+function IconMoreDots() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="8" cy="3.5" r="1.35" />
+      <circle cx="8" cy="8" r="1.35" />
+      <circle cx="8" cy="12.5" r="1.35" />
+    </svg>
+  );
+}
+
+interface PopoverAnchorState {
+  jobId: string;
+  backendId: string;
+  occurrenceMs: number;
+  chipKey: string;
+  anchorEl: HTMLElement;
+}
 
 const VISIBLE_CHIPS = 3; // month-view chips per day before "+N"
 const MAX_PER_CELL = 5; // week-view event rows per hour-cell before folding
@@ -112,6 +181,12 @@ export default function CronCalendar({
   onCursorChange,
   onModeChange,
   onJobClick,
+  onRunNow,
+  onToggleEnabled,
+  onOpenHistory,
+  onEditJob,
+  busyIds,
+  runWillResumePaused,
 }: {
   jobs: UnifiedCronJob[];
   cursor: Date;
@@ -121,8 +196,15 @@ export default function CronCalendar({
   onCursorChange: (cursor: Date) => void;
   onModeChange: (mode: CalendarMode) => void;
   onJobClick?: (job: UnifiedCronJob, occurrenceMs?: number) => void;
+  onRunNow?: (job: UnifiedCronJob) => void;
+  onToggleEnabled?: (job: UnifiedCronJob) => void;
+  onOpenHistory?: (job: UnifiedCronJob) => void;
+  onEditJob?: (job: UnifiedCronJob) => void;
+  busyIds?: Set<string>;
+  runWillResumePaused?: (job: UnifiedCronJob) => boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n?.resolvedLanguage || i18n?.language;
   const [now, setNow] = useState(() => new Date());
   const nowRef = useRef(now);
   nowRef.current = now;
@@ -134,7 +216,15 @@ export default function CronCalendar({
   const onCursorChangeRef = useRef(onCursorChange);
   onCursorChangeRef.current = onCursorChange;
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [popoverState, setPopoverState] = useState<PopoverAnchorState | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const hasQuickActions = Boolean(onRunNow || onToggleEnabled || onOpenHistory || onEditJob);
+  const popoverJob = useMemo(
+    () => (popoverState
+      ? jobs.find((item) => item.id === popoverState.jobId && item.backendId === popoverState.backendId) ?? null
+      : null),
+    [jobs, popoverState],
+  );
 
   useEffect(() => {
     let timer = 0;
@@ -216,9 +306,10 @@ export default function CronCalendar({
     return Number.isFinite(h) ? h : 0;
   }, [dayBuckets]);
 
-  // Collapse any expanded cells + scroll to the first event when the range changes.
+  // Collapse any expanded cells + close popover + scroll to the first event when the range changes.
   useEffect(() => {
     setExpanded(new Set());
+    setPopoverState(null);
   }, [cursor, mode]);
   useEffect(() => {
     if (mode === "month" || !scrollRef.current) return;
@@ -273,25 +364,62 @@ export default function CronCalendar({
     onModeChange("day");
   };
 
+  const openPopover = (job: UnifiedCronJob, occurrenceMs: number, chipKey: string, anchorEl: HTMLElement) => {
+    setPopoverState((prev) => (prev?.chipKey === chipKey
+      ? null
+      : { jobId: job.id, backendId: job.backendId, occurrenceMs, chipKey, anchorEl }));
+  };
+
+  const handleChipActivate = (job: UnifiedCronJob, occurrenceMs: number, chipKey: string, anchorEl: HTMLElement) => {
+    const isFuture = occurrenceMs > today.getTime();
+    if (isFuture && hasQuickActions) {
+      openPopover(job, occurrenceMs, chipKey, anchorEl);
+      return;
+    }
+    setPopoverState(null);
+    onJobClick?.(job, occurrenceMs);
+  };
+
   // Pill-style event (calendar design): name only, exact time lives in the
   // tooltip; the ×N badge stays for jobs that fire several times within the hour.
-  const renderEvent = (g: JobGroup) => (
-    <button
-      key={`${g.job.id}-${g.time}`}
-      className={
-        `cal-ev cal-ev-${g.job.backendId}` +
-        (g.job.enabled ? "" : " cal-ev-off") +
-        // 触发时刻已过 → 底色抽空，只留文字（×N 的组按首次触发算）。
-        (g.time < today.getTime() ? " is-past" : "") +
-        (nextUp && g.job.id === nextUp.id && sameHour(g.time, nextUp.at) ? " is-next" : "")
-      }
-      title={`${g.job.name}${g.count > 1 ? ` ×${g.count}` : ""}${g.job.scheduleDisplay ? ` · ${g.job.scheduleDisplay}` : ""}\n${fmtHM(g.time)}`}
-      onClick={() => onJobClick?.(g.job, g.time)}
-    >
-      <span className="cal-ev-name">{g.job.name}</span>
-      {g.count > 1 ? <span className="cal-ev-n">×{g.count}</span> : null}
-    </button>
-  );
+  const renderEvent = (g: JobGroup) => {
+    const chipKey = `ev:${g.job.backendId}:${g.job.id}:${g.time}`;
+    const isPopoverOpen = popoverState?.chipKey === chipKey;
+    return (
+      <div key={`${g.job.id}-${g.time}`} className={popoverStyles.evWrap}>
+        <button
+          type="button"
+          className={
+            `cal-ev cal-ev-${g.job.backendId}` +
+            (g.job.enabled ? "" : " cal-ev-off") +
+            // 触发时刻已过 → 底色抽空，只留文字（×N 的组按首次触发算）。
+            (g.time < today.getTime() ? " is-past" : "") +
+            (nextUp && g.job.id === nextUp.id && sameHour(g.time, nextUp.at) ? " is-next" : "")
+          }
+          title={`${g.job.name}${g.count > 1 ? ` ×${g.count}` : ""}${g.job.scheduleDisplay ? ` · ${g.job.scheduleDisplay}` : ""}\n${fmtHM(g.time)}`}
+          onClick={(ev) => handleChipActivate(g.job, g.time, chipKey, ev.currentTarget)}
+        >
+          <span className="cal-ev-name">{g.job.name}</span>
+          {g.count > 1 ? <span className="cal-ev-n">×{g.count}</span> : null}
+        </button>
+        {hasQuickActions && (
+          <button
+            type="button"
+            className={`${popoverStyles.chipTrigger}${isPopoverOpen ? ` ${popoverStyles.chipTriggerOpen}` : ""}`}
+            aria-label={`${g.job.name} ${t("cron.quickActions")}`}
+            aria-expanded={isPopoverOpen}
+            title={t("cron.quickActions")}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              openPopover(g.job, g.time, chipKey, ev.currentTarget.parentElement ?? ev.currentTarget);
+            }}
+          >
+            <IconMoreDots />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className={`cal cal-mode-${mode}`}>
@@ -325,26 +453,54 @@ export default function CronCalendar({
                   {cell.date.getDate()}
                 </div>
                 <div className="cal-chips">
-                  {visible.map((e) => (
-                    <span
-                      key={e.job.id}
-                      className={
-                        `cal-chip cal-chip-${e.job.backendId}` +
-                        (e.job.enabled ? "" : " cal-chip-off") +
-                        (e.first < today.getTime() ? " is-past" : "") +
-                        (nextUp && e.job.id === nextUp.id && sameDay(cell.date, new Date(nextUp.at)) ? " is-next" : "")
-                      }
-                      title={chipTitle(e, t)}
-                      role="button"
-                      tabIndex={0}
-                      onClick={(ev) => { ev.stopPropagation(); onJobClick?.(e.job, e.first); }}
-                      onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onJobClick?.(e.job, e.first); } }}
-                    >
-                      <span className="cal-chip-time">{fmtHM(e.first)}</span>
-                      <span className="cal-chip-name">{e.job.name}</span>
-                      {e.occ.count > 1 && <span className="cal-chip-n">×{e.occ.count}</span>}
-                    </span>
-                  ))}
+                  {visible.map((e) => {
+                    const chipKey = `chip:${cell.date.toISOString()}:${e.job.backendId}:${e.job.id}`;
+                    const isPopoverOpen = popoverState?.chipKey === chipKey;
+                    return (
+                      <div key={e.job.id} className={popoverStyles.chipWrap}>
+                        <span
+                          className={
+                            `cal-chip cal-chip-${e.job.backendId}` +
+                            (e.job.enabled ? "" : " cal-chip-off") +
+                            (e.first < today.getTime() ? " is-past" : "") +
+                            (nextUp && e.job.id === nextUp.id && sameDay(cell.date, new Date(nextUp.at)) ? " is-next" : "")
+                          }
+                          title={chipTitle(e, t)}
+                          role="button"
+                          tabIndex={0}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            handleChipActivate(e.job, e.first, chipKey, ev.currentTarget);
+                          }}
+                          onKeyDown={(ev) => {
+                            if (ev.key === "Enter" || ev.key === " ") {
+                              ev.preventDefault();
+                              handleChipActivate(e.job, e.first, chipKey, ev.currentTarget);
+                            }
+                          }}
+                        >
+                          <span className="cal-chip-time">{fmtHM(e.first)}</span>
+                          <span className="cal-chip-name">{e.job.name}</span>
+                          {e.occ.count > 1 && <span className="cal-chip-n">×{e.occ.count}</span>}
+                        </span>
+                        {hasQuickActions && (
+                          <button
+                            type="button"
+                            className={`${popoverStyles.chipTrigger}${isPopoverOpen ? ` ${popoverStyles.chipTriggerOpen}` : ""}`}
+                            aria-label={`${e.job.name} ${t("cron.quickActions")}`}
+                            aria-expanded={isPopoverOpen}
+                            title={t("cron.quickActions")}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              openPopover(e.job, e.first, chipKey, ev.currentTarget.parentElement ?? ev.currentTarget);
+                            }}
+                          >
+                            <IconMoreDots />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                   {extra > 0 && (
                     <span
                       className="cal-more"
@@ -416,6 +572,117 @@ export default function CronCalendar({
             })}
           </div>
         </div>
+      )}
+
+      {hasQuickActions && (
+        <Popover.Root
+          open={Boolean(popoverState && popoverJob)}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setPopoverState(null);
+          }}
+          modal={false}
+        >
+          <Popover.Portal>
+            <Popover.Positioner
+              anchor={popoverState?.anchorEl ?? null}
+              side="bottom"
+              align="end"
+              sideOffset={6}
+              collisionPadding={12}
+              className={popoverStyles.positioner}
+            >
+              {popoverJob && popoverState && (
+                <Popover.Popup
+                  className={popoverStyles.popup}
+                  aria-label={`${popoverJob.name} ${t("cron.quickActions")}`}
+                  data-cron-calendar-popover="true"
+                >
+                  <div className={popoverStyles.header}>
+                    <div className={popoverStyles.headerTop}>
+                      <span className={popoverStyles.jobName} title={popoverJob.name}>{popoverJob.name}</span>
+                      <span className={popoverStyles.statusPill}>
+                        <span className={`${popoverStyles.statusDot}${popoverJob.enabled ? "" : ` ${popoverStyles.statusDotPaused}`}`} />
+                        {popoverJob.enabled ? t("cron.enabled") : t("cron.paused")}
+                      </span>
+                    </div>
+                    <span className={popoverStyles.nextTime}>
+                      {popoverJob.nextRunAt
+                        ? t("cron.nextRunLabel", { time: formatCronTime(popoverJob.nextRunAt, locale) })
+                        : t("cron.scheduledForLabel", { time: formatCronTime(popoverState.occurrenceMs, locale) })}
+                    </span>
+                  </div>
+
+                  {onRunNow && (
+                    <button
+                      type="button"
+                      className={popoverStyles.actionItem}
+                      disabled={busyIds?.has(popoverJob.id) || popoverJob.actions?.run === false}
+                      onClick={() => {
+                        const target = popoverJob;
+                        setPopoverState(null);
+                        onRunNow(target);
+                      }}
+                    >
+                      <span className={popoverStyles.actionIcon}><IconPlay /></span>
+                      <span>{t(runWillResumePaused?.(popoverJob) ? "cron.runAndEnable" : "cron.runNow")}</span>
+                    </button>
+                  )}
+
+                  {onToggleEnabled && (
+                    <button
+                      type="button"
+                      className={popoverStyles.actionItem}
+                      disabled={busyIds?.has(popoverJob.id) || popoverJob.actions?.toggle === false}
+                      title={popoverJob.actions?.reason === "system-managed" ? t("cron.systemManaged") : undefined}
+                      onClick={() => {
+                        const target = popoverJob;
+                        setPopoverState(null);
+                        onToggleEnabled(target);
+                      }}
+                    >
+                      <span className={popoverStyles.actionIcon}>
+                        {popoverJob.enabled ? <IconPause /> : <IconPlay />}
+                      </span>
+                      <span>{popoverJob.enabled ? t("cron.pause") : t("cron.resume")}</span>
+                    </button>
+                  )}
+
+                  {onOpenHistory && (
+                    <button
+                      type="button"
+                      className={popoverStyles.actionItem}
+                      onClick={() => {
+                        const target = popoverJob;
+                        setPopoverState(null);
+                        onOpenHistory(target);
+                      }}
+                    >
+                      <span className={popoverStyles.actionIcon}><IconHistory /></span>
+                      <span>{t("cron.history")}</span>
+                    </button>
+                  )}
+
+                  {onEditJob && (
+                    <button
+                      type="button"
+                      className={popoverStyles.actionItem}
+                      disabled={popoverJob.actions?.edit === false}
+                      title={popoverJob.actions?.reason === "system-managed" ? t("cron.systemManaged") : undefined}
+                      onClick={() => {
+                        const target = popoverJob;
+                        setPopoverState(null);
+                        onEditJob(target);
+                      }}
+                    >
+                      <span className={popoverStyles.actionIcon}><IconEdit /></span>
+                      <span>{t("common.edit")}</span>
+                    </button>
+                  )}
+                </Popover.Popup>
+              )}
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
       )}
     </div>
   );

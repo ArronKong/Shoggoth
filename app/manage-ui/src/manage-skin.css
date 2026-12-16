@@ -774,10 +774,10 @@ header.page-head {
 .cron-table .cron-col-schedule { width: 14%; }
 .cron-table .cron-col-result { width: 24%; }
 .cron-table .cron-col-state { width: 104px; }
-.cron-table .cron-col-actions { width: 216px; }
-.management-page.cron-page .cron-table:lang(en) { min-width: 1000px; }
+.cron-table .cron-col-actions { width: 268px; }
+.management-page.cron-page .cron-table:lang(en) { min-width: 1040px; }
 .cron-table:lang(en) .cron-col-state { width: 124px; }
-.cron-table:lang(en) .cron-col-actions { width: 248px; }
+.cron-table:lang(en) .cron-col-actions { width: 316px; }
 
 .management-page.cron-page .cron-table :is(th, td) {
   padding-inline: 14px;
@@ -899,6 +899,7 @@ header.page-head {
 }
 
 .cron-table .cron-row-actions .btn-sm {
+  flex-shrink: 0;
   min-width: 44px;
   padding-inline: 9px;
   border-radius: 999px;
