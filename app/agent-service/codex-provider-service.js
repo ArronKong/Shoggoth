@@ -24,7 +24,7 @@ const PRESET_KINDS = new Set([
 ]);
 const CUSTOM_SECRET_KINDS = new Set(["openai-api-key", "openrouter", "custom-responses"]);
 const CONFIG_FIELDS = Object.freeze([
-  "id", "kind", "name", "baseUrl", "model", "models", "headers", "awsRegion", "awsProfile",
+  "id", "kind", "name", "baseUrl", "model", "models", "headers", "awsRegion", "awsProfile", "api",
 ]);
 
 function providerError(code, message) {
@@ -74,7 +74,9 @@ function normalizedApiRoot(value) {
     throw providerError("PROVIDER_BASE_URL_INVALID", "Custom Responses API root URL is invalid");
   }
   const pathname = decodedPathname.replace(/\/+$/u, "") || "/";
-  if (/(?:^|\/)responses$/iu.test(pathname) || /(?:^|\/)chat\/completions$/iu.test(pathname)) {
+  if (/(?:^|\/)responses$/iu.test(pathname)
+    || /(?:^|\/)chat\/completions$/iu.test(pathname)
+    || /(?:^|\/)messages$/iu.test(pathname)) {
     throw providerError(
       "PROVIDER_BASE_URL_ENDPOINT_FORBIDDEN",
       "Custom Responses base URL must be an API root, not a request endpoint",
@@ -106,7 +108,7 @@ function buildProviderPreset(input, options = {}) {
       awsProfile: null,
     };
   } else if (input.kind === "custom-responses") {
-    allowed = [...commonAllowed, "baseUrl", "headers", "models"];
+    allowed = [...commonAllowed, "baseUrl", "headers", "models", "api"];
     assertNoFields(input, ["awsRegion", "awsProfile"]);
     fixed = {
       baseUrl: normalizedApiRoot(input.baseUrl),
@@ -145,6 +147,7 @@ function buildProviderPreset(input, options = {}) {
     baseUrl: fixed.baseUrl,
     model: input.model ?? null,
     ...(own(input, "models") ? { models: input.models } : {}),
+    ...(own(input, "api") && input.api !== undefined ? { api: input.api } : {}),
     credentialRef: options.credentialRef ?? null,
     headers: fixed.headers,
     awsRegion: fixed.awsRegion,
@@ -154,7 +157,12 @@ function buildProviderPreset(input, options = {}) {
 }
 
 function providerConfigFingerprint(provider) {
-  return JSON.stringify(Object.fromEntries(CONFIG_FIELDS.map((field) => [field, provider[field]])));
+  return JSON.stringify(Object.fromEntries(CONFIG_FIELDS.map((field) => [
+    field,
+    field === "api" && provider.kind === "custom-responses"
+      ? (provider.api ?? "openai-responses")
+      : provider[field],
+  ])));
 }
 
 class CodexProviderProtocolValidator {
@@ -183,6 +191,7 @@ class CodexProviderProtocolValidator {
         awsRegion: provider.awsRegion,
         awsProfile: provider.awsProfile,
         credentialEnv: provider.credentialRef === null ? null : providerCredentialEnvName(provider),
+        ...(provider.api !== undefined ? { api: provider.api } : {}),
       },
     });
     const codexHome = this.fs.mkdtempSync(path.join(this.tempRoot, "shoggoth-provider-validate-"));

@@ -239,14 +239,104 @@
 /* 自定义模型配置：表单最长时（英文说明三行 + 模型标签到最大高度 + 拉取状态）约
    -348～+350，整列上移让它上下大致对称（Logo 同步上移），配合 STAGE_H 的 ±360。 */
 .customColumn {
-  top: -304px;
-  width: 380px;
+  top: -332px;
+  width: 400px;
 }
-.customColumn .titleRow { margin-bottom: 16px; }
+.customColumn .titleRow { margin-bottom: 12px; }
+.customHeaderRow {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.customHeaderRow .titleRow { margin-bottom: 12px; }
+.skipBtn {
+  margin-top: 16px;
+  padding: 6px 2px;
+  border: 0;
+  background: none;
+  color: var(--ui-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.skipBtn:hover:not(:disabled) { color: var(--ui-text-1); }
+.skipInlineBtn {
+  margin-bottom: 12px;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: var(--ui-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.skipInlineBtn:hover:not(:disabled) { color: var(--ui-text-1); }
+.presetBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.presetRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.presetChip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ui-surface-2);
+  color: var(--ui-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.presetChip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-text-1) 10%, var(--ui-surface-2));
+  color: var(--ui-text-1);
+}
+.presetChip[aria-pressed="true"],
+.presetChip[aria-pressed="true"]:hover:not(:disabled) {
+  background: #1b1b1e;
+  color: #ffffff;
+}
+.keyInputWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.keyInputWrap > input {
+  width: 100%;
+  padding-right: 36px;
+}
+.keyToggle {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ui-text-2);
+  cursor: pointer;
+}
+.keyToggle:hover:not(:disabled) { color: var(--ui-text-1); }
 .form {
   align-self: stretch;
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
 /* 模型：同模型页端点弹窗——标签多选（第一个选中的标「默认」）+ 手动添加。
    区块内间距同 .field（8）；标签全部展开，超过约 6 行（198）再滚动。 */

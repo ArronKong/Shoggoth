@@ -188,7 +188,7 @@ test("invalid endpoint edits do not overwrite existing configuration", async () 
     await f.profileServiceController.open();
     await f.service.save(null, input);
     const baseline = f.productStore.getModelProvider(input.id);
-    for (const patch of [{ api: "openai-completions" }, { models: [] }, { id: "../bad" },
+    for (const patch of [{ api: "unsupported-protocol" }, { models: [] }, { id: "../bad" },
       { baseUrl: "https://other.example/v1/responses" }, { models: ["model-a", "x".repeat(513)] }]) {
       await assert.rejects(f.service.save(null, { ...input, ...patch }));
       assert.deepEqual(f.productStore.getModelProvider(input.id), baseline);
