@@ -192,6 +192,17 @@ try {
     artifacts.setHtmlArtifactScope("scope-a");
     const iframeA = containerA.querySelector("iframe.chat-html-frame");
     assert.ok(iframeA, "artifact in active scope must mount an iframe");
+    assert.equal(iframeA.src, "/__chat-html-preview");
+    const documents = [];
+    const ready = { source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "ready" },
+      ports: [{ postMessage: html => documents.push(html), close() {} }] };
+    dispatchMessage({ ...ready, origin: "http://localhost" });
+    dispatchMessage({ ...ready, source: {} });
+    assert.equal(documents.length, 0);
+    dispatchMessage(ready);
+    dispatchMessage(ready);
+    assert.equal(documents.length, 1, "only the owning preview can claim its document, once");
+    assert.match(documents[0], /<p>A<\/p>/);
 
     // 1. Unfocused, hidden, unactivated state: sendPrompt rejected, height still updates.
     mockDocument.visibilityState = "hidden";
@@ -217,6 +228,14 @@ try {
       data: { __chatHtmlArtifact: "height", height: 420 },
     });
     assert.equal(iframeA.style.height, "420px", "height messages must continue working without activation or focus");
+    const resize = height => dispatchMessage({ source: iframeA.contentWindow, origin: "null",
+      data: { __chatHtmlArtifact: "height", height } });
+    resize(Infinity);
+    assert.equal(iframeA.style.height, "420px");
+    resize(100_000);
+    assert.equal(iframeA.style.height, "8000px");
+    resize(119.5);
+    assert.equal(iframeA.style.height, "120px");
 
     // Helper to set all prompt preconditions to valid for iframeA.
     function setAllValid(frame) {

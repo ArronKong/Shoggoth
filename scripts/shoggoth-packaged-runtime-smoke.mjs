@@ -40,7 +40,7 @@ const require = createRequire(import.meta.url);
 const { CODEX_VERSION } = require("../app/agent-service/codex-schema-contract.js");
 const { SERVICE_PROTOCOL_VERSION: EXPECTED_SERVICE_PROTOCOL_VERSION } = require(path.join(REPO_ROOT, "app/agent-service/service-protocol-version.js"));
 assert.equal(Number.isSafeInteger(EXPECTED_SERVICE_PROTOCOL_VERSION) && EXPECTED_SERVICE_PROTOCOL_VERSION > 0, true);
-const { extractFile: extractAsarFile, listPackage: listAsarFiles } = require("@electron/asar");
+const { extractFile: extractAsarFile, listPackage: listAsarFiles, statFile: statAsarFile } = require("@electron/asar");
 const yauzl = require("yauzl");
 const OUTPUT_LIMIT = 512 * 1024;
 // Rosetta 首次冷启动可能需要几十秒；保持有界，但不要把冷启动误判为 runtime 失败。
@@ -1089,6 +1089,9 @@ async function verifySourceContract(onlyArch = null) {
   assert.match(builder, /files:[\s\S]*\n\s*- schemas\/\*\*\/\*/);
   const builderConfig = require("js-yaml").load(builder);
   assert.equal(builderConfig.beforePack, "scripts/macos-release-signing.cjs");
+  assert.equal(builderConfig.afterExtract, "scripts/package-immersive-backgrounds.cjs");
+  assert.ok(builderConfig.files.includes(`schemas/codex-app-server/${CODEX_VERSION}/**/*`),
+    "package the schema matching the pinned Codex runtime");
   assert.ok(builderConfig.files.includes("node_modules/@anthropic-ai/claude-agent-sdk/**/*"));
   assert.ok(builderConfig.files.includes("!node_modules/@anthropic-ai/claude-agent-sdk-*/**/*"));
   assert.equal(packageJson.dependencies?.["@anthropic-ai/claude-agent-sdk"], CLAUDE_AGENT_SDK_VERSION);
@@ -1460,6 +1463,19 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: agent-service-persistence`);
   await verifyPackagedService(appPath);
   const archivePath = path.join(appPath, "Contents", "Resources", "app.asar");
+  require("./package-immersive-backgrounds.cjs").verifyPackagedBackgrounds(archivePath);
+  const audio = "app/manage-ui/dist/audio/typewriter-loop.wav";
+  assert.equal(statAsarFile(archivePath, audio).unpacked, true,
+    "native afplay and Web Audio must share the physical WAV");
+  await access(path.join(`${archivePath}.unpacked`, audio));
+  for (const locale of ["en", "en_GB", "zh_CN", "zh_TW"]) {
+    await access(path.join(appPath, "Contents/Frameworks/Electron Framework.framework/Resources",
+      `${locale}.lproj/locale.pak`));
+  }
+  const unexpected = listAsarFiles(archivePath).filter(name =>
+    /^\/app\/manage-ui\/(?!dist(?:\/|$))|^\/node_modules\/better-sqlite3\/(?:src|deps)(?:\/|$)|\.map$/u.test(name)
+    || (name.startsWith("/schemas/codex-app-server/") && name.split("/")[3] !== CODEX_VERSION));
+  assert.deepEqual(unexpected, [], "development files or stale Codex schemas in the runtime");
   assert.equal(JSON.parse(extractAsarFile(
     archivePath, "node_modules/electron-updater/package.json",
   ).toString("utf8")).version, "6.8.9");

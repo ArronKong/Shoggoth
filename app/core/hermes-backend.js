@@ -1137,6 +1137,7 @@ class HermesBackend extends AgentBackend {
         oauth: true,
         dashboardRuns: false,
         agentHarness: false,
+        agentReconnect: this._supportsProfileReconnect(),
         cron: { kind: "hermes" },
         kanban: { kind: "hermes" },
       },
@@ -1218,6 +1219,13 @@ class HermesBackend extends AgentBackend {
     // 尚未出现的 Hermes 行；只有 start 全流程完成后才转 true。
     this._sessionRowsComplete = false;
     this.sessionsRefreshTimer = null;
+    this._profileRemovalEpoch = 0;
+    this._profileReconnects = new Map();
+    this._profileRecovery = new Map(); // one deferred retry per profile and lifecycle
+    this._profileFailures = new Map(); // local diagnostic codes only, never CLI output
+    this._unreadableSessions = new WeakSet();
+    this._profileReconnectRevision = 0;
+    this._stopped = false;
     this._lifecycleGeneration = 0;     // stop/reconfigure 代际，阻止旧异步结果回写新模式
     this._startInFlight = null;        // { generation, promise }，同代际 start 单飞
     this._pendingDashboardProcs = new Set(); // spawn 后、写入 dashboards 前也受 stop 管理
@@ -1284,6 +1292,7 @@ class HermesBackend extends AgentBackend {
   // 保持既有 agent ID 编码不变；一旦两个原名归一化到同一 ID，就把该 ID 的
   // 所有候选都从路由表移除（fail-closed），避免 last-wins 把请求发给错误 profile。
   _installProfileRows(rows) {
+    const previous = this.profileById;
     const byName = new Map();
     for (const row of Array.isArray(rows) ? rows : []) {
       const source = typeof row === "string" ? { name: row } : row;
@@ -1319,6 +1328,16 @@ class HermesBackend extends AgentBackend {
         provider: typeof profile.provider === "string" ? profile.provider : undefined,
       });
     }
+    // 身份以原始 profile 名为准。不同名字即使归一化到同一个 ID 也不能继承历史。
+    for (const [id, profile] of previous) {
+      if (this.profileById.get(id) !== profile) this._forgetProfileConnection(id);
+    }
+    this.sessionRows = this.sessionRows.filter(row =>
+      this.profileById.has(row.agentId) && previous.get(row.agentId) === this.profileById.get(row.agentId));
+    const visible = new Set(this.sessionRows.map(row => row.agentId));
+    for (const agent of this.agents) {
+      if (!visible.has(agent.id)) this.sessionRows.push({ ...this._mainSessionRow(agent.id), agentOffline: true });
+    }
   }
 
   _assertProfileIdentityAvailable(name, exceptProfile = null) {
@@ -1337,6 +1356,7 @@ class HermesBackend extends AgentBackend {
   // 包装出「启动中」窗口：getStatus 在窗口内报「正在启动」而不是
   // 「未检测到」（spawn→ready 有数秒窗，误报会让首启用户以为失败）。
   async start(hooks) {
+    this._stopped = false;
     // 记下 registry 给的就绪广播，createAgent 新拉起 dashboard 后复用；自更新/
     // reconfigure/自愈的内部重启无参调用，不能把它冲掉。
     if (hooks) this._startHooks = hooks;
@@ -1545,6 +1565,11 @@ class HermesBackend extends AgentBackend {
       () => this.refreshSessions().catch(() => {}),
       SESSIONS_REFRESH_MS,
     );
+    // Reconciliation already tries the missing profiles during startup. If that
+    // failed too, let the cold-start load subside before one targeted attempt.
+    for (const [id, profile] of this.profileById) {
+      if (!this.dashboards.has(profile)) this._queueProfileRecovery(id, profile);
+    }
     return true;
   }
 
@@ -1565,6 +1590,7 @@ class HermesBackend extends AgentBackend {
       return false;
     }
     this.dashboards.set(profile, dash);
+    this._watchProfileProcess(profile, dash, generation);
     return true;
   }
 
@@ -1990,11 +2016,14 @@ class HermesBackend extends AgentBackend {
     preferredPort,
     claimed = new Set(),
     generation = this._lifecycleGeneration,
+    reconnect = null,
   ) {
     this._localRuntime.assertLegacyProcess();
     for (let port = preferredPort; port < preferredPort + DASHBOARD_PORT_SCAN; port++) {
       if (generation !== this._lifecycleGeneration) return null;
-      if (claimed.has(port)) continue;
+      reconnect?.assertCurrent();
+      if (claimed.has(port) || [...this._profileReconnects.values()].some(op => op.ports.has(port))) continue;
+      reconnect?.attempt.ports.add(port);
       claimed.add(port); // reserve before any await
       const baseUrl = `http://127.0.0.1:${port}`;
       // 端口三态，不能把后两种混为「空闲」（R131 实证：往被占端口 spawn，
@@ -2002,8 +2031,13 @@ class HermesBackend extends AgentBackend {
       //   连接失败        → 真空闲，spawn；
       //   响应但无 token   → 被其它服务/异版 dashboard 占用，跳过该端口；
       //   有 token        → 校验 profile 归属后 reuse。
-      const probe = await this._httpGet(`${baseUrl}/`, { timeoutMs: 2000 }).catch(() => null);
+      const probe = await this._httpGet(`${baseUrl}/`, { timeoutMs: 2000 }).catch(error => {
+        // 超时或中断不能证明端口可用，冷启动和单独重连都不能据此抢占。
+        if (error?.code !== "ECONNREFUSED") return { status: 0 };
+        return null;
+      });
       if (generation !== this._lifecycleGeneration) return null;
+      reconnect?.assertCurrent();
       if (!probe) return this._spawnDashboard(profile, port, { generation });
       const existing = probe.status === 200 ? (SESSION_TOKEN_RE.exec(probe.body)?.[1] ?? null) : null;
       if (existing) {
@@ -2026,6 +2060,8 @@ class HermesBackend extends AgentBackend {
           if (!versionStale && !rootCwd) {
             return { profile, port, baseUrl, token: existing, proc: null, spawned: false, reused: true };
           }
+          // 单助理重连不回收未知来源的旧进程，继续寻找可用端口。
+          if (reconnect) continue;
           const why = versionStale ? `v${ident.version} ≠ CLI v${installed}` : "工作目录为 /（附件目录不可写）";
           const reaped = await this._reapStaleDashboard(port, profile, why);
           if (generation !== this._lifecycleGeneration) return null;
@@ -2283,6 +2319,10 @@ class HermesBackend extends AgentBackend {
           console.log(`[hermes] profile ${profile}: web_dist 缺失，去掉 --skip-build 重试（首次构建，分钟级）`);
           return this._spawnDashboard(profile, port, { skipBuild: false, isolated, generation });
         }
+        if (generation === this._lifecycleGeneration) {
+          this._noteProfileFailure(profile, spawnErr ? "spawn_error" : proc.exitCode !== null
+            ? `exit_${proc.exitCode}` : proc.signalCode && proc.signalCode !== "SIGTERM" ? "signal" : "timeout");
+        }
         // CLI 输出尾部（报错和「怎么办」指引都在最后几行）随退出码一起透出。
         const tail = outTail.trim().split("\n").slice(-6).join("\n").slice(-400);
         console.warn(
@@ -2316,6 +2356,7 @@ class HermesBackend extends AgentBackend {
           "版本过老或未返回 hermes_home，无法验证 profile 归属",
       );
     } else if (!samePath(ident.home, this._hermesHomeForProfile(profile))) {
+      this._noteProfileFailure(profile, "identity_mismatch");
       console.warn(
         `[hermes] profile ${profile}: dashboard(port ${port})的 hermes_home 不匹配，拒绝接入`,
       );
@@ -2354,6 +2395,7 @@ class HermesBackend extends AgentBackend {
     // profile on that host) would drop the configured agents and mint new ones
     // with no dashboard behind them: sessions/cron go empty, chat can't route.
     if (this._getConfig().hermesMode === "remote") return;
+    const removalEpoch = this._profileRemovalEpoch;
     const { status, body } = await this._httpGet(`${dash.baseUrl}/api/profiles`, {
       token: dash.token,
     }, dash);
@@ -2365,7 +2407,8 @@ class HermesBackend extends AgentBackend {
       return;
     }
     const profiles = parsed?.profiles;
-    if (generation !== this._lifecycleGeneration || !Array.isArray(profiles) || profiles.some(row => {
+    if (generation !== this._lifecycleGeneration || removalEpoch !== this._profileRemovalEpoch
+      || !Array.isArray(profiles) || profiles.some(row => {
       const name = typeof row === "string" ? row : row?.name;
       return typeof name !== "string" || !name.trim();
     })) return;
@@ -2386,39 +2429,44 @@ class HermesBackend extends AgentBackend {
 
   // ---- sessions ----
 
+  _mainSessionRow(agentId) {
+    const agent = this.agents.find(a => a.id === agentId);
+    return {
+      key: `agent:${agentId}:main`, backendId: "hermes", agentId, kind: "direct",
+      updatedAt: null, model: agent?.model, modelProvider: agent?.provider,
+    };
+  }
+
   async refreshSessions({ limit = SESSIONS_PER_PROFILE_LIMIT } = {}) {
     const generation = this._lifecycleGeneration;
-    const aggregated = [];
-    await Promise.all(
-      [...this.dashboards.entries()].map(async ([profile, dash]) => {
-        const agentId = [...this.profileById.entries()].find(([, n]) => n === profile)?.[0];
-        if (!agentId) return;
-        const rows = await this._fetchSessionsForDashboard(dash, agentId, limit).catch(() => []);
-        // 聊天列表的 agent 行按 sessions 分组派生——零会话的新 profile 会整个隐身
-        // （设置页 N 实例 vs 聊天少几个的分裂，R275 真机 coder/owl）。合成一条
-        // main 聚合占位行兜底：main 键的空历史种子（getMessages）、首条消息开新
-        // ACP 会话（sendMessage）、rename/delete 拒绝，均是既有语义。
-        if (rows.length === 0) {
-          const agent = this.agents.find((a) => a.id === agentId);
-          rows.push({
-            key: `agent:${agentId}:main`,
-            backendId: "hermes",
-            agentId,
-            kind: "direct",
-            updatedAt: null,
-            model: agent?.model,
-            modelProvider: agent?.provider,
-          });
-        }
-        aggregated.push(...rows);
-      }),
-    );
-    // stop/reconfigure 已经开始时丢弃旧 dashboard 的迟到结果。
-    if (generation !== this._lifecycleGeneration) return this.sessionRows;
-    for (const row of aggregated) this._applyModelThinkingToRow(row);
-    this.sessionRows = aggregated;
-    // 重建后的行是 REST 快照（无窗口占用/无 live 模型）；把网关 session.info /
-    // message.complete 学到的实时元数据重新叠上去。
+    const roster = this.profileById;
+    const revision = this._profileReconnectRevision;
+    const fetched = new Map();
+    await Promise.all([...roster].map(async ([agentId, profile]) => {
+      const dash = this.dashboards.get(profile);
+      const rows = dash ? await this._fetchSessionsForDashboard(dash, agentId, limit).catch(() => null) : null;
+      fetched.set(agentId, { dash, rows });
+    }));
+    if (generation !== this._lifecycleGeneration || roster !== this.profileById
+      || revision !== this._profileReconnectRevision) return this.sessionRows;
+    // 仅成功读取的空列表可清空历史。断线、无 Dashboard 或读取期间换进程都沿用当前行。
+    const previous = new Map();
+    for (const row of this.sessionRows) {
+      if (!previous.has(row.agentId)) previous.set(row.agentId, []);
+      previous.get(row.agentId).push(row);
+    }
+    this.sessionRows = [...roster].flatMap(([agentId, profile]) => {
+      const result = fetched.get(agentId);
+      if (result.dash !== this.dashboards.get(profile)) return previous.get(agentId) || [];
+      if (result.rows) {
+        this._unreadableSessions.delete(result.dash);
+        return result.rows.length ? result.rows : [this._mainSessionRow(agentId)];
+      }
+      if (result.dash) this._unreadableSessions.add(result.dash);
+      return (previous.get(agentId) || [this._mainSessionRow(agentId)])
+        .map(row => ({ ...row, agentOffline: true }));
+    });
+    for (const row of this.sessionRows) this._applyModelThinkingToRow(row);
     for (const key of this.sessionLiveMeta.keys()) this._applyLiveMetaToRow(key);
     return this.sessionRows;
   }
@@ -2439,14 +2487,20 @@ class HermesBackend extends AgentBackend {
         `${dash.baseUrl}/api/sessions?limit=${pageLimit}&offset=${offset}`,
         { token: dash.token }, dash,
       );
-      if (status !== 200) break;
-      let parsed;
-      try {
-        parsed = JSON.parse(body);
-      } catch {
-        break;
+      // A fresh local profile has no state.db until first use. Hermes reports
+      // this distinct condition as HTTP 503. Only allow a new main session
+      // when we have never seen a real session here. Busy/corrupt stores and
+      // a missing database after prior use must preserve the offline history.
+      if (status === 503 && offset === 0 && this._supportsProfileReconnect()
+        && !this.sessionRows.some(row => row.agentId === agentId && row.key !== `agent:${agentId}:main`)
+        && JSON.parse(body)?.detail === "Session store is not initialized. Start this profile's gateway to initialize it.") {
+        return [];
       }
-      const page = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+      if (status !== 200) throw new Error(`hermes: 读取会话失败 (${status})`);
+      const parsed = JSON.parse(body);
+      if (Object.values(parsed?.storage || {}).includes("corrupt")) throw new Error("hermes: 会话存储不可用");
+      const page = parsed?.sessions;
+      if (!Array.isArray(page)) throw new Error("hermes: 会话列表格式错误");
       let added = 0;
       for (const session of page) {
         const id = String(session?.id || "");
@@ -6893,6 +6947,7 @@ class HermesBackend extends AgentBackend {
     const profile = this.profileById.get(id);
     if (!profile) throw new Error(`hermes: 未找到 agent ${id}`);
     if (profile === "default") throw new Error("hermes: 不能删除 default profile");
+    const generation = this._lifecycleGeneration;
     const dash = this._requireDashboard(this._defaultDash(), "删除 profile");
     const { status, body } = await this._httpRequest(
       "DELETE",
@@ -6900,7 +6955,24 @@ class HermesBackend extends AgentBackend {
       { token: dash.token }, dash,
     );
     if (status >= 300) throw new Error(`hermes delete profile failed: ${status} ${body}`);
-    await this._refreshAgentsFor(dash).catch(() => {});
+    if (generation !== this._lifecycleGeneration || this.profileById.get(id) !== profile) return;
+    if (this._getConfig().hermesMode !== "remote") {
+      // DELETE 已确认。即使下一次读取名单失败，也不能让旧请求再发布这个身份。
+      this._profileRemovalEpoch++;
+      this._forgetProfileConnection(id);
+      this._profileNames.delete(profile);
+      this.profileById = new Map(this.profileById);
+      this.profileById.delete(id);
+      this.agents = this.agents.filter(agent => agent.id !== id);
+      this.sessionRows = this.sessionRows.filter(row => row.agentId !== id);
+      const removed = this.dashboards.get(profile);
+      this.dashboards.delete(profile);
+      try { this.gwSockets.get(profile)?.close(); } catch { /* already closed */ }
+      this.gwSockets.delete(profile);
+      try { this.acpClients.get(profile)?.stop(); } catch { /* already stopped */ }
+      this.acpClients.delete(profile);
+      await this._discardStartedDashboard(removed);
+    }
   }
 
   async listAgentFiles() {
@@ -7019,6 +7091,8 @@ class HermesBackend extends AgentBackend {
           if (connected) {
             try {
               const j = JSON.parse(body);
+              if (this._supportsProfileReconnect() && j.hermes_home
+                && !samePath(j.hermes_home, this._hermesHomeForProfile(profile))) connected = false;
               version = j.version || j.hermes_version || undefined;
             } catch {
               /* non-JSON status */
@@ -7034,20 +7108,198 @@ class HermesBackend extends AgentBackend {
     return dashboards;
   }
 
+  _supportsProfileReconnect() {
+    return !this._localRuntime.isManaged() && this._getConfig().hermesMode !== "remote";
+  }
+
+  _forgetProfileConnection(id) {
+    this._profileReconnects.delete(id);
+    clearTimeout(this._profileRecovery.get(id));
+    this._profileRecovery.delete(id);
+    this._profileFailures.delete(id);
+  }
+
+  _noteProfileFailure(profile, reason) {
+    const id = agentIdForProfile(profile);
+    if (this.profileById.get(id) === profile) this._profileFailures.set(id, reason);
+  }
+
+  _watchProfileProcess(profile, dash, generation) {
+    const id = agentIdForProfile(profile);
+    this._profileFailures.delete(id);
+    if (!dash.spawned || !dash.proc?.once) return;
+    const onExit = code => {
+      if (generation !== this._lifecycleGeneration || this.dashboards.get(profile)?.proc !== dash.proc
+        || this.profileById.get(id) !== profile) return;
+      this._noteProfileFailure(profile, Number.isInteger(code) ? `exit_${code}` : "signal");
+      this.sessionRows = this.sessionRows.map(row => row.agentId === id ? { ...row, agentOffline: true } : row);
+      this._queueProfileRecovery(id, profile);
+      try { this._startHooks?.onPartialReady?.(); } catch { /* best effort */ }
+    };
+    if (dash.proc.exitCode !== null || dash.proc.signalCode) onExit(dash.proc.exitCode);
+    else dash.proc.once("exit", onExit);
+  }
+
+  // Only start/owned-child exit may schedule recovery. Read-only probes must
+  // never start processes. Keep the spent slot so a crashing CLI cannot loop.
+  _queueProfileRecovery(id, profile) {
+    if (this._profileRecovery.has(id) || this._stopped || !this._supportsProfileReconnect()
+      || this._getConfig().disabledBackends?.includes(this.id) || this.profileById.get(id) !== profile
+      || this._profileFailures.get(id) === "identity_mismatch") return;
+    const generation = this._lifecycleGeneration;
+    const home = this._hermesHomeForProfile(profile);
+    let directory;
+    try { directory = fs.lstatSync(home); } catch { return; }
+    if (!directory.isDirectory()) return;
+    if (!this._profileFailures.has(id)) this._profileFailures.set(id, "startup_failed");
+    const timer = setTimeout(async () => {
+      if (this._profileRecovery.get(id) !== timer) return;
+      this._profileRecovery.set(id, null);
+      try {
+        if (this._startInFlight) await this._startInFlight.promise;
+        if (generation !== this._lifecycleGeneration || this._profileRecovery.get(id) !== null
+          || this.profileById.get(id) !== profile || !this._profileFailures.has(id)
+          || this._profileReconnects.has(id) || this._hermesHomeForProfile(profile) !== home) return;
+        const current = fs.lstatSync(home);
+        if (current.dev !== directory.dev || current.ino !== directory.ino) return;
+        await this.reconnectAgent(id);
+      } catch { /* keep this profile offline and offer manual retry */ }
+    }, RESTART_COOLDOWN_MS);
+    timer.unref?.();
+    this._profileRecovery.set(id, timer);
+  }
+
+  async reconnectAgent(agentId) {
+    const profile = this.profileById.get(agentId);
+    if (!this._supportsProfileReconnect() || !profile || this._stopped || this._getConfig().disabledBackends?.includes(this.id)) {
+      throw new Error("hermes: 当前助理不支持单独重连");
+    }
+    const pending = this._profileReconnects.get(agentId);
+    if (pending) return pending.promise;
+    if (this._startInFlight) throw new Error("hermes: 正在启动，请稍后重试");
+    if (this._profileRecovery.get(agentId)) {
+      clearTimeout(this._profileRecovery.get(agentId));
+      this._profileRecovery.set(agentId, null);
+    }
+
+    const generation = this._lifecycleGeneration;
+    const previous = this.dashboards.get(profile);
+    const previousToken = previous?.token;
+    const previousUrl = previous?.baseUrl;
+    const home = this._hermesHomeForProfile(profile);
+    const directory = fs.lstatSync(home);
+    const attempt = { ports: new Set() };
+    const assertCurrent = () => {
+      const current = fs.lstatSync(home, { throwIfNoEntry: false });
+      if (this._profileReconnects.get(agentId) !== attempt || generation !== this._lifecycleGeneration
+        || !this._supportsProfileReconnect() || this._getConfig().disabledBackends?.includes(this.id)
+        || this.profileById.get(agentId) !== profile || this.dashboards.get(profile) !== previous
+        || previous?.token !== previousToken || previous?.baseUrl !== previousUrl
+        || !current?.isDirectory() || current.dev !== directory.dev || current.ino !== directory.ino
+        || this._hermesHomeForProfile(profile) !== home) {
+        throw new Error("hermes: 助理或连接配置已变化，请刷新后重试");
+      }
+    };
+    this._profileReconnects.set(agentId, attempt);
+    attempt.promise = this._reconnectProfile({ agentId, profile, home, previous, generation, attempt, assertCurrent })
+      .finally(() => {
+        if (this._profileReconnects.get(agentId) === attempt) this._profileReconnects.delete(agentId);
+      });
+    return attempt.promise;
+  }
+
+  async _reconnectProfile({ agentId, profile, home, previous, generation, attempt, assertCurrent }) {
+    let candidate;
+    let committed = false;
+    const backendError = this.lastError;
+    try {
+      assertCurrent();
+      const identity = previous && await this._dashboardIdentity(previous.baseUrl, previous.token);
+      assertCurrent();
+      if (identity && samePath(identity.home, home)) {
+        candidate = previous;
+      } else {
+        const claimed = new Set([...this.dashboards.values()].filter(d => d !== previous).map(d => d.port));
+        // The API orders profiles by metadata; the launch port follows the
+        // sorted directory list. Look there first even after a roster reorder.
+        const index = (discoverProfilesFromDisk() || [...this._profileNames]).indexOf(profile);
+        const preferred = previous?.port || this.startPort + Math.max(0, index);
+        candidate = await this._spawnOrReuseDashboard(profile, preferred, claimed, generation, { attempt, assertCurrent });
+        assertCurrent();
+        if (!candidate || candidate.profile !== profile) throw new Error("hermes: 无法启动助理");
+        const verified = await this._dashboardIdentity(candidate.baseUrl, candidate.token);
+        assertCurrent();
+        if (!verified || !samePath(verified.home, home)) throw new Error("hermes: 无法核实助理身份");
+      }
+
+      // 独立同步目标 profile；其他 dashboard 的超时、会话、活动连接均不参与本次重连。
+      const rows = await this._fetchSessionsForDashboard(candidate, agentId, SESSIONS_PER_PROFILE_LIMIT);
+      assertCurrent();
+      if ([...this.dashboards.values()].some(d => d !== previous && d.port === candidate.port)) {
+        throw new Error("hermes: Dashboard 端口已重新分配");
+      }
+      if (!rows.length) rows.push(this._mainSessionRow(agentId));
+      for (const row of rows) this._applyModelThinkingToRow(row);
+      this.dashboards.set(profile, candidate);
+      this._unreadableSessions.delete(candidate);
+      committed = true;
+      this._profileReconnectRevision++;
+      this.sessionRows = this.sessionRows.filter(row => row.agentId !== agentId).concat(rows);
+      for (const row of rows) this._applyLiveMetaToRow(row.key);
+      if (previous && previous !== candidate) {
+        try { this.gwSockets.get(profile)?.close(); } catch { /* already closed */ }
+        this.gwSockets.delete(profile);
+        for (const runtime of this.gwRuntimeByKey.values()) {
+          if (runtime.profile === profile) runtime.generation = -1;
+        }
+        if (previous.proc?.exitCode === null && !previous.proc.signalCode) {
+          if (candidate.port === previous.port && candidate.reused) {
+            candidate.proc = previous.proc;
+            candidate.spawned = previous.spawned;
+          } else {
+            void this._discardStartedDashboard(previous).catch(() => {});
+          }
+        }
+      }
+      this._profileFailures.delete(agentId);
+      if (candidate.proc !== previous?.proc) this._watchProfileProcess(profile, candidate, generation);
+      try { this._startHooks?.onPartialReady?.(); } catch { /* best effort */ }
+      return { connected: true };
+    } finally {
+      if (!committed && candidate && candidate !== previous) await this._discardStartedDashboard(candidate);
+      if (generation === this._lifecycleGeneration) this.lastError = backendError;
+    }
+  }
+
   // ---- status (management UI / 设置) ----
   // Per-profile dashboards are the "instances"; ping each /api/status.
-  async getStatus() {
-    const { rows: dashboards, stale } = await this._getDashboardStatusSnapshot();
+  async getStatus({ retryStart = true } = {}) {
+    const revision = this._profileReconnectRevision;
+    let snapshot = await this._getDashboardStatusSnapshot();
+    // Only a confirmed single-profile replacement warrants rechecking. A
+    // stopped/reconfigured backend must still discard all old readiness.
+    if (snapshot.stale && snapshot.generation === this._lifecycleGeneration && revision !== this._profileReconnectRevision) {
+      snapshot = await this._getDashboardStatusSnapshot();
+    }
+    const { rows: dashboards, stale } = snapshot;
     const mode = this._getConfig().hermesMode === "remote" ? "remote" : "local";
     const connected = dashboards.some((d) => d.connected);
     const connectedProfiles = new Set(
       dashboards.filter((dashboard) => dashboard.connected).map((dashboard) => dashboard.profile),
     );
     const readyAgentIds = [...this.profileById.entries()]
-      .filter(([, profile]) => connectedProfiles.has(profile))
+      .filter(([, profile]) => connectedProfiles.has(profile) && !this._unreadableSessions.has(this.dashboards.get(profile)))
       .map(([agentId]) => agentId);
     const publicDashboards = this._localRuntime.isManaged() ? dashboards.map(({ profile, connected, version }) => ({ profile, connected, ...(version ? { version } : {}) })) : dashboards;
     const info = { mode, profiles: dashboards.length, dashboards: publicDashboards, readyAgentIds };
+    if (this._supportsProfileReconnect() && !stale && !this._stopped && !this._getConfig().disabledBackends?.includes(this.id)) {
+      const offline = [...this.profileById.keys()].filter(id => !readyAgentIds.includes(id));
+      info.connectingAgentIds = offline.filter(id => this._startingAt || this._profileReconnects.has(id));
+      info.reconnectableAgentIds = offline.filter(id => !info.connectingAgentIds.includes(id));
+      const errors = offline.map(id => [id, this._profileFailures.get(id)
+        || (this._unreadableSessions.has(this.dashboards.get(this.profileById.get(id))) ? "sessions_unavailable" : null)]);
+      if (errors.some(([, code]) => code)) info.agentConnectionErrors = Object.fromEntries(errors.filter(([, code]) => code));
+    }
     if (this.profileIdentityCollisions.length) {
       info.profileIdentityCollisions = this.profileIdentityCollisions.map((row) => ({
         agentId: row.agentId,
@@ -7076,7 +7328,8 @@ class HermesBackend extends AgentBackend {
               : "未检测到本机 Hermes dashboard");
         // 自愈：local start 失败后 dashboards 为空且没有定时器兜底——借设置页/
         // 首启浮层的 status 轮询驱动重试，装好 CLI 后卡片才能真的「自动变绿」。
-        if (mode === "local" && dashboards.length === 0) this._retryStartSoon();
+        if (retryStart && mode === "local" && !this._stopped && !this._profileReconnects.size && dashboards.length === 0
+          && !this._getConfig().disabledBackends?.includes(this.id)) this._retryStartSoon();
       }
     }
     return { id: this.id, name: this.name, connected, info };
@@ -11033,6 +11286,9 @@ class HermesBackend extends AgentBackend {
   async stop({ keepProcesses = false } = {}) {
     // 先切代际并清空所有跨模式聊天状态；后续迟到的旧异步任务会据此放弃回写。
     this._lifecycleGeneration += 1;
+    this._stopped = true;
+    this._profileReconnects.clear();
+    this._installProfileRows([]);
     clearTimeout(this._sharedAdapterRetryTimer);
     this._sharedAdapterRetryTimer = null;
     this._sharedAdapterPending.clear();

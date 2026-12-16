@@ -194,6 +194,11 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
       ...(model?.capabilities ? { modelCapabilities: model.capabilities } : {}),
       ...(assertCurrent ? { assertCurrent } : {}) };
   }
+  // Reads and writes must evaluate permissions for the same (next) turn.
+  function nextTurnPreferences(session) {
+    return session.nextRuntimeSelection
+      ? { ...session, permissionMode: session.nextRuntimeSelection.permissionMode } : session;
+  }
   async function snapshot(params, { preflight = true } = {}) {
     const session = sessionFor(params);
     const profile = productStore.getAgentProfile(session.profileId);
@@ -202,9 +207,10 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
     if (!current) throw serviceError("POLICY_REJECTED", "会话缺少 Runtime Binding");
     // Bound discovery is cached and concurrency limited; the pure supports()
     // decision never opens a runtime or performs an authentication request.
-    const candidates = await Promise.all(bindings.bindings.map(binding => preflight ? candidate(profile, session, binding)
+    const preferences = nextTurnPreferences(session);
+    const candidates = await Promise.all(bindings.bindings.map(binding => preflight ? candidate(profile, preferences, binding)
       : { bindingId: binding.id, support: { supported: false, code: "RUNTIME_FACTS_UNKNOWN" },
-        adjustments: { clearModelOverride: false, permissionMode: permissionAdjustment(profile, session, binding) } }));
+        adjustments: { clearModelOverride: false, permissionMode: permissionAdjustment(profile, preferences, binding) } }));
     const runtimeProfile = productStore.resolveAgentRuntimeProfile(profile.id, current.id);
     const source = currentProviderSelection(session, current);
     const modelProviderRef = displaySelection(profile, current, source);
@@ -276,8 +282,7 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
     await ensureTranscript(before);
     const preferences = resetModel
       ? { ...before, modelOverride: null, modelProviderRef: null, nextRuntimeSelection: undefined }
-      : before.nextRuntimeSelection
-      ? { ...before, permissionMode: before.nextRuntimeSelection.permissionMode } : before;
+      : nextTurnPreferences(before);
     const preflight = await candidate(profile, preferences, target, params.model, pinnedProviderRef);
     if (!preflight.support.supported) throw serviceError(preflight.support.code, preflight.support.code);
     const { permissionMode } = preflight.adjustments;
@@ -286,10 +291,19 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
       throw serviceError("SESSION_RUNTIME_CONFIRMATION_REQUIRED", "需要确认模型或权限设置的变化");
     }
     const modelSettings = params.model === undefined ? undefined : settingsForModelSwitch(before, preflight.modelCapabilities);
-    if (!cronModel && selectingCurrentModel && !providerChanging && !before.nextRuntimeSelection
-      && (isBusy(before, excludingRunId) || isDesktop(before))) {
-      // A model pick is a next-turn default. Keep the current native session and
-      // its immutable run contract; never hand off or reset a streaming turn.
+    // Fast is opt-in per model. A repeated click on that exact queued choice
+    // should not clear it or advance the revision during a handoff.
+    const queued = before.nextRuntimeSelection;
+    if (!cronModel && modelSettings && queued?.bindingId === target.id && queued.model === params.model
+      && (queued.modelProviderRef ?? null) === (pinnedProviderRef ?? null)
+      && queued.modelSettings?.serviceTier && queued.modelSettings.serviceTier === preflight.modelCapabilities?.fastTier) {
+      modelSettings.serviceTier = queued.modelSettings.serviceTier;
+    }
+    const sameRoute = selectingCurrentModel && !providerChanging && !(before.runtimeSessionId
+      && before.runtimeModelSource?.runtimeSessionId === before.runtimeSessionId
+      && before.runtimeModelSource.source !== pinnedProviderRef);
+    if (!cronModel && params.model !== undefined && (isBusy(before, excludingRunId)
+      || (sameRoute && !before.nextRuntimeSelection && isDesktop(before)))) {
       const current = sessionFor(params);
       const latestProfile = productStore.getAgentProfile(profile.id);
       const latest = productStore.getAgentRuntimeBinding(profile.id, target.id);
@@ -299,23 +313,17 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
         || JSON.stringify(latestProfile.permissionPolicy) !== JSON.stringify(profile.permissionPolicy)
         || latestProfile.defaultModel !== profile.defaultModel) throw serviceError("POLICY_REJECTED", "Binding 已变化");
       preflight.assertCurrent?.();
-      const saved = chatSessionStore.switchRuntime(params.sessionKey, { bindingId: target.id,
-        revision: before.revision, model: params.model, modelProviderRef: pinnedProviderRef, permissionMode, modelSettings });
-      try { onChanged({ profileId: profile.id, sessionKey: saved.sessionKey }); } catch {}
-      return saved;
-    }
-    if (!cronModel && params.model !== undefined && isBusy(before, excludingRunId)) {
-      const current = sessionFor(params);
-      const latest = productStore.getAgentRuntimeBinding(profile.id, target.id);
-      const latestProfile = productStore.getAgentProfile(profile.id);
-      if (current.revision !== before.revision) throw serviceError("CHAT_SESSION_REVISION_CONFLICT", "会话已更新");
-      if (accountGeneration !== facts.generation?.(target)) throw serviceError("ACCOUNT_AUTH_UNKNOWN", "账号认证状态已变化");
-      if (!latestProfile.enabled || !latest?.enabled || latest.revision !== target.revision
-        || JSON.stringify(latestProfile.permissionPolicy) !== JSON.stringify(profile.permissionPolicy)) throw serviceError("POLICY_REJECTED", "Binding 已变化");
-      preflight.assertCurrent?.();
-      const saved = chatSessionStore.queueRuntimeSelection(params.sessionKey, { bindingId: target.id,
-        model: params.model, modelProviderRef: pinnedProviderRef, permissionMode, modelSettings, revision: before.revision });
-      try { onChanged({ profileId: profile.id, sessionKey: saved.sessionKey }); } catch {}
+      // Queue while the native session is being created. Returning to its active
+      // model and source cancels a staged switch without retiring the thread.
+      const inPlace = current.status !== "binding" && sameRoute && (!current.nextRuntimeSelection
+        || params.model === (current.modelOverride ?? productStore.resolveAgentRuntimeProfile(profile.id, target.id).defaultModel));
+      const pick = { bindingId: target.id, revision: current.revision, model: params.model,
+        modelProviderRef: pinnedProviderRef, permissionMode, modelSettings };
+      const saved = inPlace ? chatSessionStore.switchRuntime(params.sessionKey, pick)
+        : chatSessionStore.queueRuntimeSelection(params.sessionKey, pick);
+      if (saved.revision !== current.revision) {
+        try { onChanged({ profileId: profile.id, sessionKey: saved.sessionKey }); } catch {}
+      }
       return saved;
     }
     assertCanSwitch(before);
@@ -330,7 +338,13 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
     // Picking the model already in use on the same Binding and source renews nothing, so it prepares no hand-off.
     const unchangedPick = selectingCurrentModel && !modelChanging && !providerChanging && !cronSourceChanged
       && reconciled.status === before.status;
-    if (!cronModel && params.model !== undefined && !freshSession && !isDesktop(before) && !keepsNativeSession && !unchangedPick
+    // Prior picks can leave only private switch receipts in a new draft. There
+    // is no native thread to renew or conversation history to prepare in it.
+    const unstarted = freshSession || (!cronModel && params.model !== undefined && before.status === "draft"
+      && reconciled.status === "draft" && !reconciled.runtimeSessionId && !reconciled.retiredRuntimeSessions?.length
+      && transcriptStore?.eventsView?.(reconciled.profileId, reconciled.id).every(event => event.kind === "status"
+        && event.contextExcluded && ["runtime.switched", "context.transfer"].includes(event.content?.transcriptType)));
+    if (!cronModel && params.model !== undefined && !unstarted && !isDesktop(before) && !keepsNativeSession && !unchangedPick
       && ((reconciled.status === "ready" && reconciled.runtimeSessionId)
         || (reconciled.status === "draft" && (reconciled.retiredRuntimeSessions?.length
           || transcriptStore?.getIndexSnapshot?.(reconciled.profileId, reconciled.id)?.lastSeq > 0)))) {
@@ -351,10 +365,12 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
       preflight.assertCurrent?.();
       const saved = chatSessionStore.queueRuntimeSelection(params.sessionKey, { bindingId: target.id,
         model: params.model, modelProviderRef: pinnedProviderRef, permissionMode, modelSettings, revision: current.revision });
-      try { onChanged({ profileId: profile.id, sessionKey: saved.sessionKey }); } catch {}
+      if (saved.revision !== current.revision) {
+        try { onChanged({ profileId: profile.id, sessionKey: saved.sessionKey }); } catch {}
+      }
       return saved;
     }
-    if (!freshSession && !isDesktop(before) && !keepsNativeSession && !unchangedPick) await currentCoordinator().prepareRuntimeHandoff?.(reconciled, target, {
+    if (!unstarted && !isDesktop(before) && !keepsNativeSession && !unchangedPick) await currentCoordinator().prepareRuntimeHandoff?.(reconciled, target, {
       model: params.model, modelProviderRef: pinnedProviderRef, clearModelOverride, permissionMode, excludingRunId,
       ...(cronModel ? { beforeSend: true } : {}),
     });
@@ -371,7 +387,7 @@ function createSessionRuntimeController({ productStore, chatSessionStore, transc
     preflight.assertCurrent?.();
     const saved = chatSessionStore.switchRuntime(params.sessionKey, { bindingId: target.id, revision: reconciled.revision,
       clearModelOverride, permissionMode, ...(params.model !== undefined ? { model: params.model, modelProviderRef: pinnedProviderRef, modelSettings,
-        renewSession: !freshSession && !isDesktop(before) && (cronSourceChanged || providerChanging
+        renewSession: !unstarted && !isDesktop(before) && (cronSourceChanged || providerChanging
           || (modelChanging && !keepsNativeSession)) } : {}) });
     auditPending();
     try { onChanged({ profileId: profile.id, sessionKey: saved.sessionKey }); } catch {}
