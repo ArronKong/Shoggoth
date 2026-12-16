@@ -192,6 +192,8 @@ jobs:
           npm run fetch:e5
           npm run build:workspace-execution
           npm run build:apple-device
+          npm run build:companion-glass
+          npm run build:companion-ax
           npm run build:secret-media
           node scripts/release-package-checks.cjs preflight
           npm run release:metadata

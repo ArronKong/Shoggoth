@@ -110,6 +110,28 @@ test("Pi model-only RPC streams before terminal completion and rejects an oversi
   }
 });
 
+test("DeepSeek distinguishes unusable text from an interrupted stream or provider failure", async () => {
+  const { BridgeRuntime } = await import("../resources/deepseek-harness/shoggoth-dsh-bridge.mjs");
+  for (const [chunk, code] of [
+    [{ type: "finish", reason: { kind: "stop" } }, "MODEL_ONLY_OUTPUT_EMPTY"],
+    [{ type: "finish", reason: { kind: "error", failure: { code: "EMPTY_RESPONSE" } } }, "MODEL_ONLY_OUTPUT_EMPTY"],
+    [{ type: "finish", reason: { kind: "error", failure: { code: "RATE_LIMIT" } } }, "MODEL_ONLY_FAILED"],
+    [{ type: "finish", reason: { kind: "aborted" } }, "MODEL_ONLY_CANCELED"],
+    [{ type: "finish", reason: { kind: "aborted", failure: { code: "EMPTY_RESPONSE" } } }, "MODEL_ONLY_CANCELED"],
+    [{ type: "finish", reason: { kind: "max-tokens" } }, "MODEL_ONLY_OUTPUT_TOO_LARGE"],
+    [{ type: "finish", reason: { kind: "length" } }, "MODEL_ONLY_OUTPUT_TOO_LARGE"],
+    [{ type: "finish", reason: { kind: "tool-calls" } }, "MODEL_ONLY_OUTPUT_TOOL_CALL"],
+    [{ type: "tool-call-delta" }, "MODEL_ONLY_OUTPUT_TOOL_CALL"],
+    [{ type: "text-delta", text: "partial" }, "MODEL_ONLY_FAILED"],
+  ]) {
+    const bridge = new BridgeRuntime({});
+    bridge.ctx = { agentDefaultModel: { currentSelection: () => ({ provider: "fixture", model: "model" }) },
+      llm: { async *stream() { yield chunk; } } };
+    await assert.rejects(bridge.generateModelOnly({ operationId: input.operationId, prompt: input.prompt, model: null }), { code });
+    assert.equal(bridge.modelRequests.size, 0);
+  }
+});
+
 test("DeepSeek native model stream is operation scoped and never published as a chat event", async () => {
   const { BridgeRuntime } = await import("../resources/deepseek-harness/shoggoth-dsh-bridge.mjs");
   const bridge = new BridgeRuntime({}), seen = [], requests = [];

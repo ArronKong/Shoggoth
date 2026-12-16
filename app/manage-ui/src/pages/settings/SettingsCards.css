@@ -451,7 +451,12 @@
   font-size: 11px;
   line-height: 18px;
 }
-.management-page.settings-page .settings-list-row .settings-shortcut-row { flex: 0 0 auto; gap: 8px; }
+#settings-desktop-printer .settings-shortcut-row {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  gap: 8px;
+}
 
 /* Row icons, shared by preferences and notifications */
 .management-page.settings-page .settings-row-icon {
@@ -495,11 +500,10 @@
   :is(.management-page.settings-page, .settings-manage-modal) .settings-subsection { padding: 16px; }
   .management-page.settings-page .settings-list-row--icon { align-items: flex-start; }
   .management-page.settings-page .settings-list-row--split.settings-list-row--icon {
-    display: grid;
-    grid-template-columns: 36px minmax(0, 1fr);
+    flex-wrap: wrap;
     gap: 12px 16px;
   }
-  .management-page.settings-page .settings-list-row--split.settings-list-row--icon > :last-child { grid-column: 2; justify-content: flex-start; }
+  .management-page.settings-page .settings-list-row--split.settings-list-row--icon > .settings-list-copy { flex-basis: 210px; }
   .management-page.settings-page .settings-app-update-actions { justify-content: flex-start; }
 }
 

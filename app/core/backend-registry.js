@@ -150,6 +150,8 @@ class BackendRegistry extends EventEmitter {
   listInspirations(query) { return this._requireInspirationOwner().listInspirations(query); }
   getInspirationCounts() { return this._requireInspirationOwner().getInspirationCounts(); }
   proactiveCall(method, params) { return this._requireInspirationOwner().proactiveCall(method, params); }
+  watchNoticeTarget(eventId) { return this._requireInspirationOwner().watchNoticeTarget(eventId); }
+  claimDesktopCron(receipt) { return this._requireInspirationOwner().claimDesktopCron(receipt); }
   webSettingsCall(method, params) { return this._requireInspirationOwner().webSettingsCall(method, params); }
 
   // 群聊由同一个共享产品 owner 持有；成员可来自不同后端，群本身不属于任何单个后端。
@@ -302,7 +304,7 @@ class BackendRegistry extends EventEmitter {
   }
 
   /** @returns {Set<string>} 当前断开的后端 id（provider 失败视作全部启用）。 */
-  _disabledSet() {
+  _disabledSet({ failClosed = false } = {}) {
     if (!this._getDisabledIds) return new Set();
     try {
       const ids = this._getDisabledIds();
@@ -324,7 +326,8 @@ class BackendRegistry extends EventEmitter {
         }
       }
       return disabled;
-    } catch {
+    } catch (error) {
+      if (failClosed) throw error;
       return new Set();
     }
   }
@@ -366,9 +369,9 @@ class BackendRegistry extends EventEmitter {
   }
 
   /** 按 id 取后端；断开的视作不存在（数据面/管理面都不再触达它）。 */
-  _activeGet(backendId) {
+  _activeGet(backendId, options) {
     const backend = this._registeredGet(backendId);
-    const disabled = this._disabledSet();
+    const disabled = this._disabledSet(options);
     if (!backend || disabled.has(backendId) || disabled.has(backend.id)) return null;
     return backend;
   }
@@ -386,6 +389,117 @@ class BackendRegistry extends EventEmitter {
    */
   getBackend(backendId) {
     return this._activeGet(backendId);
+  }
+
+  /**
+   * Retry one Agent on its explicitly named backend, even when that backend
+   * has no ready Agents. Status supplies the authoritative retry candidates.
+   */
+  async reconnectAgent(backendId, agentId) {
+    if (typeof backendId !== "string" || !/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(backendId)
+      || typeof agentId !== "string" || !/^[a-z0-9][a-z0-9_-]{0,255}$/i.test(agentId)) {
+      throw Object.assign(new Error("Invalid Agent reconnect parameters"), { code: "AGENT_RECONNECT_INVALID" });
+    }
+    const activeBackend = () => this._activeGet(backendId, { failClosed: true });
+    const backend = activeBackend();
+    if (!backend
+      || backend.getBackendDescriptor?.()?.surfaces?.agentReconnect !== true
+      || typeof backend.reconnectAgent !== "function") {
+      throw Object.assign(new Error("Agent reconnect unavailable"), { code: "AGENT_RECONNECT_UNAVAILABLE" });
+    }
+    // A targeted retry must not trigger a backend-wide recovery as a side effect of the check.
+    const status = await backend.getStatus({ retryStart: false });
+    if (activeBackend() !== backend || status?.disabled === true) {
+      throw Object.assign(new Error("Agent reconnect unavailable"), { code: "AGENT_RECONNECT_UNAVAILABLE" });
+    }
+    const { connectingAgentIds, readyAgentIds, reconnectableAgentIds } = status?.info || {};
+    if ((Array.isArray(connectingAgentIds) && connectingAgentIds.includes(agentId))
+      || (Array.isArray(readyAgentIds) && readyAgentIds.includes(agentId))) {
+      throw Object.assign(new Error("Agent is ready or already connecting"), { code: "AGENT_RECONNECT_BUSY" });
+    }
+    if (!Array.isArray(reconnectableAgentIds) || !reconnectableAgentIds.includes(agentId)) {
+      throw Object.assign(new Error("Agent reconnect unavailable"), { code: "AGENT_RECONNECT_UNAVAILABLE" });
+    }
+    const result = await backend.reconnectAgent(agentId);
+    if (result?.connected !== true) throw new Error("Agent reconnect failed");
+    return { connected: true };
+  }
+
+  async listCompanionAgents() {
+    const owners = this.listBackendDescriptors().filter(row => row.surfaces?.screenCompanion);
+    return (await Promise.all(owners.map(async ({ id }) => {
+      const owner = this.getBackend(id);
+      if (!owner) return [];
+      try {
+        const agents = await owner.listCompanionAgents();
+        return this.getBackend(id) === owner ? agents.map(agent => ({ ...agent, backendId: id })) : [];
+      } catch { return []; }
+    }))).flat();
+  }
+
+  async openCompanion({ backendId, ...request }) {
+    const owner = this.getBackend(backendId);
+    if (!owner?.getBackendDescriptor().surfaces?.screenCompanion) throw new Error("Companion unavailable");
+    const chat = await owner.openCompanion(request);
+    if (this.getBackend(backendId) !== owner) throw new Error("Companion revoked");
+    return { ...chat, target: { ...chat.target, backendId } };
+  }
+
+  async getCompanionVoiceContext({ backendId, ...request }, { signal }) {
+    const owner = this.getBackend(backendId);
+    if (!owner?.getBackendDescriptor().surfaces?.screenCompanion) throw new Error("Companion unavailable");
+    signal.throwIfAborted();
+    const context = await owner.getCompanionVoiceContext(request, { signal });
+    signal.throwIfAborted();
+    if (this.getBackend(backendId) !== owner || context?.sessionKey !== request.sessionKey
+      || context?.profileId !== request.profileId || context?.agentId !== request.agentId) {
+      throw Object.assign(new Error("Companion changed"), { code: "COMPANION_STALE" });
+    }
+    return context;
+  }
+
+  async companionAction({ backendId, ...binding }, action, signal) {
+    const owner = this.getBackend(backendId);
+    if (!owner?.getBackendDescriptor().surfaces?.screenCompanion) throw new Error("Companion unavailable");
+    signal.throwIfAborted();
+    const result = await owner.companionAction(binding, action, signal);
+    signal.throwIfAborted();
+    if (this.getBackend(backendId) !== owner) throw Object.assign(new Error("Companion changed"), { code: "COMPANION_STALE" });
+    return result;
+  }
+
+  async recordCompanionVoice({ backendId, ...request }) {
+    const owner = this.getBackend(backendId);
+    if (!owner?.getBackendDescriptor().surfaces?.screenCompanion) throw new Error("Companion unavailable");
+    const check = () => {
+      if (this.getBackend(backendId) !== owner) throw Object.assign(new Error("Companion changed"), { code: "COMPANION_STALE" });
+    };
+    const receipt = await owner.recordCompanionVoice(request, { check });
+    check();
+    return receipt;
+  }
+
+  async checkCompanionFrame({ backendId, ...request }, options) {
+    const owner = this.getBackend(backendId);
+    if (!owner?.getBackendDescriptor().surfaces?.screenCompanion) throw new Error("Companion unavailable");
+    const check = () => {
+      if (options.signal.aborted || this.getBackend(backendId) !== owner) throw new Error("Companion revoked");
+    };
+    check();
+    const result = await owner.checkCompanionFrame(request, { ...options, check });
+    check();
+    return result === true;
+  }
+
+  async askCompanion({ backendId, ...request }, options) {
+    const owner = this.getBackend(backendId);
+    if (!owner?.getBackendDescriptor().surfaces?.screenCompanion) throw new Error("Companion unavailable");
+    const check = () => {
+      if (options.signal.aborted || this.getBackend(backendId) !== owner) throw new Error("Companion revoked");
+    };
+    const answer = await owner.askCompanion(request, { ...options, check });
+    check();
+    return answer;
   }
 
   /**
@@ -452,6 +566,13 @@ class BackendRegistry extends EventEmitter {
 
   applyNativeRuntimeConfig(projection) {
     return this._nativeCapacityBackend().applyNativeRuntimeConfig(projection);
+  }
+  memoryPreferenceBackend(backendId) {
+    const backend = this.getBackend(backendId);
+    if (backend?.getBackendDescriptor()?.surfaces?.memoryPreferences !== true) {
+      throw Object.assign(new Error("Memory preferences unavailable"), { code: "MEMORY_PREFERENCES_UNAVAILABLE" });
+    }
+    return backend;
   }
   _nativeMemoryConfigBackend() {
     const backend = this._activeBackends().find(candidate => {
@@ -560,11 +681,13 @@ class BackendRegistry extends EventEmitter {
    * Start all enabled backends, or reconnect one with the same event hooks.
    * Backends start in parallel; a failing backend doesn't block others.
    * @param {string} [backendId]
+   * @param {{alreadyStarted?: string}} [options] Backend started before shell discovery.
    * @returns {Promise<Map<string, boolean>>}
    */
-  async start(backendId) {
+  async start(backendId, { alreadyStarted } = {}) {
     const results = new Map();
     const backends = (backendId === undefined ? [...this.backends.keys()] : [backendId])
+      .filter(id => id !== alreadyStarted)
       .map((id) => this.getServiceBackend(id)).filter(Boolean);
     await Promise.all(
       backends.map(async (backend) => {
@@ -661,6 +784,24 @@ class BackendRegistry extends EventEmitter {
   }
 
   /** Background tasks of one source session, through the session's owner. */
+  async followUp(backendId, method, params) {
+    const backend = this.getBackend(backendId);
+    const capabilities = method === "followUp.capabilities";
+    if (backend?.getBackendDescriptor?.()?.surfaces?.followUps !== true || typeof backend.followUp !== "function") {
+      if (capabilities) return require("../agent-service/follow-up-protocol").disabledCapabilities();
+      if (backend && method === "followUp.list") return { supported: false, items: [],
+        ...(params?.limit !== undefined || params?.cursor !== undefined ? { nextCursor: null } : {}) };
+      throw Object.assign(new Error("Follow-ups unavailable"), { code: "WATCH_UNAVAILABLE" });
+    }
+    if (!capabilities) return backend.followUp(method, params);
+    const protocol = require("../agent-service/follow-up-protocol");
+    try { return await backend.followUp(method, params); }
+    catch (error) {
+      if (protocol.unsupportedCapabilitiesError(error)) return protocol.disabledCapabilities();
+      throw error;
+    }
+  }
+
   async listBackgroundTasks(sessionKey) {
     return this.#backgroundTaskOwner(sessionKey).listBackgroundTasks(sessionKey);
   }
@@ -2020,8 +2161,17 @@ class BackendRegistry extends EventEmitter {
   }
 
   // Live status polling must not repeatedly fetch usage, artifacts or history.
-  async getDashboardLiveWork() {
+  async getDashboardLiveWork({ chatCronOnly = false } = {}) {
     const backends = this._activeBackends();
+    // Chat needs neither approval payloads nor probes of external task ledgers.
+    if (chatCronOnly) {
+      const running = await this._dashboardSection("getRunningWork", async backend => {
+        if (!backend.getBackendDescriptor?.()?.surfaces?.dashboardRuns) return { supported: false };
+        const section = await backend.getRunningWork();
+        return { ...section, items: section.items.filter(item => item.kind === "cron" && item.chatVisible === true) };
+      }, backends);
+      return { generatedAt: Date.now(), running, approvals: [] };
+    }
     const [running, approvals] = await Promise.all([
       this._dashboardSection("getRunningWork", b => b.getRunningWork(), backends),
       this._dashboardSection("getPendingApprovals", b => b.getPendingApprovals(), backends),

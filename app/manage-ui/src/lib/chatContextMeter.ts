@@ -53,7 +53,8 @@ type ContextMessage = { role: string; nativeRunId?: string; responseMetadata?: C
   local?: boolean; isError?: boolean; errorCode?: string; stopReason?: string };
 
 const contextBoundary = (m: ContextMessage) => m.divider || m.notice === "modelSwitch"
-  || m.notice === "contextCompacted" || m.notice === "contextRenewed" || m.notice === "runInterrupted";
+  || m.notice === "contextCompacted" || m.notice === "contextRenewed" || m.notice === "runInterrupted"
+  || m.notice === "followUpCreated" || m.notice === "scheduleSaved" || m.notice === "tasksSaved";
 const incompleteContext = (m: ContextMessage) => m.pending || m.settledPending || m.finalReplyStreaming
   || m.isError || m.errorCode || m.stopReason === "error";
 
@@ -86,7 +87,7 @@ export function contextRepliesSinceBoundary(messages: readonly ContextMessage[],
   return replies;
 }
 
-export function contextParts(c: ContextComposition, meter: ContextMeter, replyContext?: ChatResponseMetadata["context"]) {
+export function contextParts(c: ContextComposition, meter: ContextMeter | null, replyContext?: ChatResponseMetadata["context"]) {
   const parts = [
     { key: "message", tokens: c.messageTokens },
     { key: "history", tokens: c.historyDelivered ? c.historyTokens : 0 },
@@ -97,7 +98,7 @@ export function contextParts(c: ContextComposition, meter: ContextMeter, replyCo
     { key: "tools", tokens: c.toolExposure === "resident" ? c.toolTokens : 0 },
   ].filter(p => p.tokens > 0);
   const sum = parts.reduce((total, part) => total + part.tokens, 0);
-  const sameObservation = replyContext?.usedTokens === meter.usedTokens && replyContext.windowTokens === meter.contextWindow
+  const sameObservation = meter !== null && replyContext?.usedTokens === meter.usedTokens && replyContext.windowTokens === meter.contextWindow
     && (replyContext.quality === "estimated") === meter.estimated;
   const reconciled = sameObservation && sum <= meter.usedTokens;
   if (reconciled && sum < meter.usedTokens) parts.push({ key: "other", tokens: meter.usedTokens - sum });

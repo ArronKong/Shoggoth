@@ -99,8 +99,9 @@ class GmailReader {
         !label || !change.message?.labelIds || change.message.labelIds.includes(label)).map(change => change.message?.id));
       upper = page.historyId;
     }
-    if (!ids.every(mailId) || page.nextPageToken != null && !validText(page.nextPageToken, 2048)) fail("WATCH_MAIL_EVIDENCE");
-    return { ids: [...new Set(ids)], upper, next: page.nextPageToken || null };
+    const next = page.nextPageToken === "" ? null : page.nextPageToken ?? null;
+    if (!ids.every(mailId) || next !== null && !validText(next, 2048)) fail("WATCH_MAIL_EVIDENCE");
+    return { ids: [...new Set(ids)], upper, next };
   }
 }
 module.exports = { SLUG, isGmail, mailId, address, normalizeMail, mailMatches, mailEvidence, gmailLink, GmailReader };
