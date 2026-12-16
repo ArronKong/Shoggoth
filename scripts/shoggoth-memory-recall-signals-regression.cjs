@@ -149,37 +149,8 @@ test("the same question asked three times reaches the count but not the diversit
 });
 
 test("fast recall counts only the complete selected fragment sent to a finished turn, then promotes it", { timeout: 120000 }, async t => {
-  const sessions = new Map(), listeners = new Set(), requests = [];
-  const host = {
-    terminated: new Promise(() => {}),
-    authenticationState: () => ({ authenticated: true, credentialPresent: true }),
-    accountRead: async () => ({ account: { type: "chatgpt" }, requiresOpenaiAuth: false }),
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    registerServerRequestHandler() { return () => {}; },
-    async threadStart({ threadSource, cwd, approvalsReviewer }) {
-      const session = { id: crypto.randomUUID(), threadSource, cwd, archived: false, turns: [] };
-      sessions.set(session.id, session);
-      return { thread: structuredClone(session), approvalsReviewer };
-    },
-    async threadRead({ threadId }) { return { thread: structuredClone(sessions.get(threadId)) }; },
-    async threadResume(input) { return { ...await this.threadRead(input), approvalsReviewer: input.approvalsReviewer }; },
-    async threadList() { return { data: [...sessions.values()].map(session => structuredClone(session)), nextCursor: null }; },
-    async threadInjectItems({ threadId, items }) {
-      sessions.get(threadId).injectedContext = items.find(item => item.role === "user")?.content[0].text;
-      return {};
-    },
-    async modelList() { return { data: [{ model: "fixture", isDefault: true, defaultReasoningEffort: "medium" }], nextCursor: null }; },
-    async turnStart(input) {
-      const session = sessions.get(input.threadId);
-      const turn = { id: crypto.randomUUID(), status: "inProgress", itemsView: "full",
-        items: [{ type: "userMessage", id: crypto.randomUUID(), clientId: input.clientUserMessageId }] };
-      session.turns.push(turn);
-      requests.push({ context: session.injectedContext, session, turn });
-      delete session.injectedContext;
-      return { turn: structuredClone(turn) };
-    },
-  };
-  const f = await fixture(t, { runtimePool: { async get() { return host; }, async stopAll() {} } });
+  const { runtimePool, requests, listeners } = require("./fixtures/memory-runtime-probe.cjs").runtimeProbe();
+  const f = await fixture(t, { runtimePool });
   await f.dailyNote(`- ${FACT}`);
   f.advance(DAY);
   await f.dailyNote("- The amber telescope crate stays locked beside the loading dock.");
@@ -327,6 +298,13 @@ test("delivered historical conversation hits count against the existing corpus c
   assert.equal((await candidate()).recallCount, 6, "a borrowed dependency gates the whole turn");
   const scheduler = f.owner.maintenance;
   scheduler.onDreamScheduleChanged = null;
+  // The nightly review has its own model route. This fixture forbids a real
+  // runtime and the promotion below must come solely from the recall proof.
+  let reviews = 0;
+  f.service.workRunCoordinator.generateMemoryReviewText = async input => {
+    input.assertCurrent(); reviews++;
+    return { text: '{"operations":[]}' };
+  };
   const profile = f.service.productStore.getAgentProfile(A);
   const host = f.owner.host(A), files = host.getAgentWorkspaceAccess(host.workspaceDir).memoryFiles.maintenance;
   const commit = files.commitContent;
@@ -362,6 +340,9 @@ test("delivered historical conversation hits count against the existing corpus c
   const recovered = await runNight();
   assert.ok(recovered.due_at > interrupted.due_at);
   assert.equal(recovered.state, "completed");
+  assert.ok(reviews > 0);
+  assert.equal(JSON.parse(recovered.phases).review.code, null);
+  assert.equal(JSON.parse(recovered.phases).dream.applied, 1);
   assert.ok((await candidate())?.promotedAt, "the next sweep reconciles the native promotion receipt");
   assert.equal(writes, 1);
   assert.equal(f.owner.store.readFile(A, "MEMORY.md"), published);

@@ -131,7 +131,13 @@ class ActiveMemoryCommands {
       const result = await command.handler({ args: input.text.slice("/active-memory".length).trim(),
         sessionKey: scope.canonical, sessionId: scope.session.id, senderIsOwner: true, assertOwnerCurrent: assertCurrent });
       assertCurrent(); if (statusError) throw statusError;
-      return validateResult({ text: result.text, configUpdate }, input);
+      let text = result.text;
+      if (/^\/active-memory\s+status$/iu.test(input.text)) {
+        try { text += "\n" + this.service.maintenance.statusLines(scope.session.profileId).join("\n"); }
+        catch { text += "\n暂时无法读取记忆整理状态"; }
+        assertCurrent();
+      }
+      return validateResult({ text, configUpdate }, input);
     });
   }
 }

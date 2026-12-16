@@ -186,7 +186,7 @@ if (!process.versions.electron) {
       server = await staticServerForDist()(0, { registry, chatUpstreamUrl: proxy.url, chatOrigin: "http://127.0.0.1",
         homeDir: f.root, userDataRoot: path.join(f.root, "desktop-assets"), configStore: { read: () => config },
         authResolver: { resolveConnectAuth: () => ({ ...identity, token: "isolated-chat-acceptance", scopes: DEFAULT_OPERATOR_SCOPES }), storeDeviceToken() {} } });
-      ipcMain.on("openclaw:get-config", event => { event.returnValue = config; });
+      ipcMain.on("openclaw:get-config", event => { event.returnValue = { ...config, setupCompleted: config.setupCompletedAt > 0 }; });
       ipcMain.handle("shoggoth:app-update:get-state", () => null);
       if (!verifyTelemetryRecovery) ipcMain.handle("shoggoth:telemetry:get-settings", () => ({ enabled: false, detailed: false }));
       ipcMain.handle("openclaw:notify", () => false);
@@ -214,6 +214,12 @@ if (!process.versions.electron) {
           || !!document.querySelector(${JSON.stringify(lookupNotice)})
           || !!document.querySelector(${JSON.stringify(stopNotice)})
           || (${waiting} && !!document.querySelector(${JSON.stringify(waitingBubble)})))`), `${mode} chat and current turn state`);
+        if (verifyModelSelection || verifyAccountModelSwitch) {
+          const scripts = await js("performance.getEntriesByType('resource').map(r => new URL(r.name).pathname)");
+          const dictionaries = scripts.flatMap(file => /^\/assets\/(zh-CN|en)-[\w-]+\.js$/u.exec(file)?.[1] ?? []);
+          assert.deepEqual([...new Set(dictionaries)], [locale], "Chat loads only the configured language");
+          assert.ok(!scripts.some(file => file.startsWith("/assets/SetupOverlay-")), "an existing setup skips the onboarding bundle");
+        }
       }
       async function assertContinuationReferenceHidden(selector, text, index = 0) {
         const target = `Array.from(document.querySelectorAll(${JSON.stringify(selector)}))

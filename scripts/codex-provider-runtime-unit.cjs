@@ -214,7 +214,7 @@ test("config writer 原子生成真实 custom provider TOML，使用内部 alias
   assert.equal(fs.statSync(codexHome).mode & 0o777, 0o700);
 });
 
-test("Codex 0.170.0 本地解析生成的 update/shell env policy 语法", () => {
+test("Codex 0.177.4 本地解析生成的 update/shell env policy 语法", () => {
   const fixture = fixturePaths();
   const writer = new CodexRuntimeConfigWriter({ paths: fixture.paths });
   const codexHome = prepareCodexHome(fixture.paths, "strict-config");
@@ -254,7 +254,7 @@ test("Codex 0.170.0 本地解析生成的 update/shell env policy 语法", () =>
   assert.match(result.stdout, /^memories\s+stable\s+false$/m);
 });
 
-test("六种 Provider TOML 使用准确 wire/built-in/AWS 语义并由真实 Codex 0.170.0 离线解析", () => {
+test("六种 Provider TOML 使用准确 wire/built-in/AWS 语义并由真实 Codex 0.177.4 离线解析", () => {
   const fixture = fixturePaths();
   const writer = new CodexRuntimeConfigWriter({ paths: fixture.paths });
   const common = {
@@ -663,7 +663,7 @@ test("官方 MiMo 的冻结执行来源加载本地目录并将审批交给用�
     const profile = resources.productStore.getAgentProfile("runtime-mimo");
     const binding = { runtimeProfileId: profile.runtimeProfileId, runtimeAccountId: profile.runtimeAccountId };
     const { captureExecutionProviderRoute } = require("../app/agent-service/execution-provider-route");
-    const prepare = (providerRef, runtimeVersion = "0.170.0") => resources.bridge.prepareRuntime({ ...binding, runtimeVersion, executionContract: {
+    const prepare = (providerRef, runtimeVersion = "0.177.4") => resources.bridge.prepareRuntime({ ...binding, runtimeVersion, executionContract: {
       ...captureExecutionProviderRoute({ productStore: resources.productStore, secretStore: resources.secretStore,
         profile, providerRef, modelRef: model }), ...binding,
     } });
@@ -673,7 +673,7 @@ test("官方 MiMo 的冻结执行来源加载本地目录并将审批交给用�
       structuredOutput: "unsupported",
       approvalReviewer: "user",
     });
-    assert.equal(mimo.modelCatalog.runtimeVersion, "0.170.0");
+    assert.equal(mimo.modelCatalog.runtimeVersion, "0.177.4");
     assert.match(mimo.modelCatalog.digest, /^[a-f0-9]{64}$/u);
     const prefix = "model_catalog_json=";
     const catalogPath = JSON.parse(mimo.configArgs.find(value => value.startsWith(prefix)).slice(prefix.length));
@@ -683,13 +683,17 @@ test("官方 MiMo 的冻结执行来源加载本地目录并将审批交给用�
     const originalInode = fs.statSync(catalogPath).ino;
     assert.deepEqual((await prepare("mimo")).configArgs, mimo.configArgs);
     assert.equal(fs.statSync(catalogPath).ino, originalInode, "an identical catalog is reused");
-    const previous = await prepare("mimo", "0.167.1");
-    assert.equal(previous.modelCatalog.runtimeVersion, "0.167.1");
-    assert.equal(previous.modelCatalog.digest, mimo.modelCatalog.digest);
-    const prior = await prepare("mimo", "0.159.2");
-    assert.deepEqual(prior.providerCapabilities, mimo.providerCapabilities);
-    assert.equal(prior.modelCatalog, undefined);
-    assert.equal(prior.configArgs.some(value => value.startsWith(prefix)), false);
+    for (const version of ["0.167.1", "0.170.0"]) {
+      const previous = await prepare("mimo", version);
+      assert.equal(previous.modelCatalog.runtimeVersion, version);
+      assert.equal(previous.modelCatalog.digest, mimo.modelCatalog.digest);
+    }
+    for (const version of ["0.159.2", "0.177.0", "0.177.5"]) {
+      const unverified = await prepare("mimo", version);
+      assert.deepEqual(unverified.providerCapabilities, mimo.providerCapabilities);
+      assert.equal(unverified.modelCatalog, undefined);
+      assert.equal(unverified.configArgs.some(value => value.startsWith(prefix)), false);
+    }
     for (const other of [await prepare("mimo-mirror"), await resources.bridge.prepareRuntime(binding)]) {
       assert.equal(other.providerCapabilities, undefined);
       assert.equal(other.modelCatalog, undefined);

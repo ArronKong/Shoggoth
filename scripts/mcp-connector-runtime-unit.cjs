@@ -438,7 +438,21 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 });`);
   const record = { id: "stdio", enabled: true, secretRef: "mcp-connector:stdio", transport: { kind: "stdio-command", command: process.execPath, args: [file], cwd: root }, updatedAt: 1 };
   const secrets = memorySecrets(); await secrets.write("stdio", { env: { FIXTURE_SECRET: CANARY } });
-  const pids = []; const { spawn } = require("node:child_process"); const manager = new NativeMcpClientManager({ store: storeOf(record), secrets, readinessTimeoutMs: 80, spawn: (command, args, options) => { assert.ok(!JSON.stringify(args).includes(CANARY)); assert.equal(options.env.FIXTURE_SECRET, CANARY); const child = spawn(command, args, options); pids.push(child.pid); return child; } });
+  const pids = [];
+  const { spawn } = require("node:child_process");
+  const manager = new NativeMcpClientManager({
+    store: storeOf(record),
+    secrets,
+    // The responsive fixture must have time to start Node on a busy macOS runner.
+    readinessTimeoutMs: 2000,
+    spawn(command, args, options) {
+      assert.ok(!JSON.stringify(args).includes(CANARY));
+      assert.equal(options.env.FIXTURE_SECRET, CANARY);
+      const child = spawn(command, args, options);
+      pids.push(child.pid);
+      return child;
+    },
+  });
   try {
     assert.equal((await manager.listTools("stdio"))[0].name, "echo");
     await assert.rejects(manager.callTool("stdio", "echo", { reject: true }), error => {
@@ -450,6 +464,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     assert.equal(pids.length, 1);
     await manager.closeServer("stdio"); fs.writeFileSync(file, "setInterval(()=>{},1000)");
     await assert.rejects(manager.probe(record), e => e.code === "MCP_SERVER_TIMEOUT");
+    assert.equal(pids.length, 2, "the timeout must exercise an actual second child");
     for (const pid of pids) assert.throws(() => process.kill(pid, 0), e => e.code === "ESRCH");
   } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
