@@ -222,6 +222,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         const pluginAllow = await readPluginPolicy();
         const existing = await execute(settings.openclawBin, ["config", "get", "plugins.load.paths", "--json"])
           .then(result => parsePaths(result.stdout), error => parsePaths(String(error.stdout || error.stderr || "")));
+        const toolNames = loadOpenClawPluginTools(settings.resourcesRoot);
         const target = materialize(settings.paths, settings.resourcesRoot, "openclaw");
         const managed = path.join(settings.paths.stateDir, "external-plugin-adapters", "openclaw") + path.sep;
         const paths = [...existing.filter(item => !item.startsWith(managed)), target];
@@ -247,11 +248,10 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         const agents = await execute(settings.openclawBin, ["config", "get", "agents", "--json"])
           .then(result => parseAgentSnapshot(result.stdout),
             error => parseAgentSnapshot(String(error.stdout || error.stderr || "")));
-        const openClawTools = loadOpenClawPluginTools(settings.resourcesRoot);
         const operations = planOpenClawToolGrants({ globalAlsoAllow: allowed,
           ...(Object.hasOwn(agents, "entries") ? { agentEntries: agents.entries }
             : Object.hasOwn(agents, "list") ? { agentList: agents.list } : {}),
-          toolNames: openClawTools });
+          toolNames });
         for (const operation of operations) {
           try {
             await execute(settings.openclawBin, ["config", "set", operation.path,
@@ -291,6 +291,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         if (!names.includes("default")) names.unshift("default");
         for (const profile of names) {
           try {
+            const expectedTools = settings.reconcileHermesAdapter ? loadOpenClawPluginTools(settings.resourcesRoot) : null;
             const target = materialize(settings.paths, settings.resourcesRoot, "hermes");
             const profileHome = profile === "default" ? settings.hermesHome
               : path.join(settings.hermesHome, "profiles", profile);
@@ -303,8 +304,8 @@ function createExternalPluginAdapterRegistrar(options = {}) {
             ]);
             outcome.hermes.push(profile);
             if (settings.reconcileHermesAdapter) {
-              const runtime = await settings.reconcileHermesAdapter({ profile,
-                expectedTools: loadOpenClawPluginTools(settings.resourcesRoot), forceRefresh: link.changed, adapterRevision: path.basename(target) });
+              const runtime = await settings.reconcileHermesAdapter({ profile, expectedTools,
+                forceRefresh: link.changed, adapterRevision: path.basename(target) });
               (outcome.hermesRuntime ||= {})[profile] = runtime;
               if (!["ready", "deferred"].includes(runtime?.state)) {
                 outcome.errors[`hermes-runtime:${profile}`] = "Hermes shared adapter runtime unavailable";

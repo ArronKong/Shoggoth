@@ -1040,3 +1040,124 @@ test("small transcript append is indexed incrementally without a rebuild state",
   assert.equal(result.status, "ready");
   assert.equal(result.results[0].eventId, appended.id);
 });
+
+test("watch lookup uses the displayed local minute and title, then revalidates original publication and visibility", async t => {
+  const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
+  const f = storedFixture(t), current = f.addRun("current-watch-lookup");
+  f.append(SESSION_A, current.id, "question", "user", { text: "查看守望提醒" });
+  const watchId = "watch-" + "1".repeat(64);
+  const append = (letter, minute, independentlyPublished) => {
+    const id = "notice-" + letter.repeat(64);
+    return f.transcripts.appendEvent({ profileId: "agent-a", sessionId: SESSION_A, id: watchNoticeEventId(watchId, id),
+      runId: null, runtimeRef: null, kind: "assistant", independentWatchPublication: independentlyPublished,
+      occurredAt: new Date(2025, 4, 9, 7, minute, 23).getTime(),
+      content: { text: "今天看到一个变更", proactiveNotice: { id, kind: "condition_watch", watchId, title: "项目 A", items: [] } } });
+  };
+  const borrowed = { version: 1, requesterProfileId: "agent-a", ownerProfileId: "other", canonicalRelativePath: "MEMORY.md",
+    documentKind: "long_term", startLine: 1, endLine: 1, sourceHash: "a".repeat(64), sourceRevision: "sha256:" + "a".repeat(64), policyRevision: 0 };
+  f.append(SESSION_A, current.id, "older", "assistant", { text: "借阅内容", borrowedMemoryRefs: [borrowed] });
+  const old = append("a", 8, false), fresh = append("b", 9, true);
+  assert.equal(old.content.borrowedMemoryDerived, true);
+  assert.equal(fresh.content.borrowedMemoryDerived, undefined);
+  assert.deepEqual(append("a", 8, true), old, "replaying an old publication preserves the journal");
+  let verified = false;
+  f.service.verifyWatchPublication = (profile, session, event) => verified && event.id === old.id && session.id === SESSION_A;
+  const input = { profileId: "agent-a", run: current, args: { source: "chat", sourceId: KEY_A, sessionId: SESSION_A,
+    query: 'notice: 2025-05-09 07:08 "项目 A"' } };
+  const get = { ...input, args: { ...input.args, eventId: old.id } };
+  assert.equal((await f.service.searchWithSemantic(input)).count, 0);
+  assert.throws(() => f.service.get(get), e => e.code === "CONVERSATION_EVENT_NOT_FOUND");
+  verified = true;
+  const result = await f.service.searchWithSemantic(input);
+  assert.deepEqual(result.results.map(r => r.eventId), [old.id]);
+  assert.equal(result.results[0].snippet, "项目 A", "the metadata hit identifies the notice and get reads the body");
+  f.service.assertResultCurrent({ ...input, name: "conversation_search", result });
+  assert.equal(f.service.get(get).events[0].text, old.content.text);
+  for (const [query, expected] of [['5月9日 07:09 的「项目 A」守望提醒', [fresh.id]], ['notice: 07:01 "项目 A"', []],
+    ['notice: 2024-05-09 07:08 "项目 A"', []], ['notice: 5月9日 07:08 "项目 B"', []],
+    ['notice: "项目 A"', [fresh.id, old.id]], ['项目 A', [fresh.id, old.id]]]) {
+    const found = await f.service.searchWithSemantic({ ...input, args: { ...input.args, query } });
+    assert.deepEqual(found.results.map(r => r.eventId), expected);
+  }
+  const other = { ...input, args: { ...input.args, sessionId: SESSION_B } };
+  assert.equal((await f.service.searchWithSemantic(other)).count, 0);
+  f.revoked.add(old.id); f.bumpPolicy();
+  assert.equal((await f.service.searchWithSemantic(input)).count, 0);
+  assert.throws(() => f.service.get(get), e => e.code === "CONVERSATION_EVENT_NOT_FOUND");
+  assert.throws(() => f.service.assertResultCurrent({ ...input, name: "conversation_search", result }));
+});
+
+test("notice search and original-message reads return the same historical progress and revalidate visibility", async t => {
+  const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
+  const { progress } = require("../app/agent-service/watch-notice-progress");
+  const f = storedFixture(t);
+  const run = f.addRun("run-find-progress", KEY_B);
+  f.append(SESSION_B, run.id, "question", "user", { text: "之前的报价分析完成了吗？" });
+  const watchId = "watch-" + "a".repeat(64), id = "notice-" + "b".repeat(64);
+  const occurredAt = Date.UTC(2026, 11, 13, 2);
+  const watchProgress = progress("analysis_missing", occurredAt, { automatic: true, fallbackReason: "quota_exhausted" });
+  const event = f.transcripts.appendEvent({ profileId: "agent-a", sessionId: SESSION_A, id: watchNoticeEventId(watchId, id),
+    kind: "assistant", runId: null, runtimeRef: null, contextExcluded: false, independentWatchPublication: true, occurredAt,
+    content: { text: "对方已回复。暂时无法提供回复分析。", watchProgress,
+      proactiveNotice: { id, watchId, kind: "condition_watch", title: "报价", items: [] } } });
+  f.transcripts.close(); f.transcripts.open();
+  const input = { profileId: "agent-a", run, args: { source: "chat", sourceId: KEY_B, query: 'notice: "报价"' } };
+  const get = { ...input, args: { source: "chat", sourceId: KEY_B, sessionId: SESSION_A, eventId: event.id } };
+  const found = await f.service.searchWithSemantic(input);
+  const read = f.service.get(get);
+  assert.deepEqual(found.results[0].watchProgress, watchProgress);
+  assert.deepEqual(read.events[0].watchProgress, watchProgress);
+  assert.equal(read.events[0].text, event.content.text);
+  const byText = { ...input, args: { ...input.args, query: "对方已回复" } };
+  const lexical = await readySearch(f.service, byText);
+  assert.deepEqual(lexical.results[0].watchProgress, watchProgress);
+  f.service.assertResultCurrent({ ...byText, name: "conversation_search", result: lexical });
+  const { hashText } = require("../app/agent-service/conversation-recall-index");
+  f.service.semanticSearch = {
+    ensure: ({ stamp }) => ({ stamp }),
+    query: async () => ({ status: "ready", results: [{ score: 0.99, rankScore: 1,
+      source: { eventId: event.id, seq: event.seq, sessionId: SESSION_A, runId: null },
+      start: 0, end: event.content.text.length, contentHash: hashText(event.content.text) }] }),
+  };
+  const byMeaning = { ...input, args: { ...input.args, query: "商家回信" } };
+  const semantic = await f.service.searchWithSemantic(byMeaning);
+  assert.ok(semantic.results[0].semanticEvidence);
+  assert.deepEqual(semantic.results[0].watchProgress, watchProgress);
+  const verify = () => f.service.assertResultCurrent({ ...input, name: "conversation_search", result: found });
+  verify();
+  found.results[0].watchProgress.pending = [];
+  assert.throws(verify, { code: "CONVERSATION_EVENT_NOT_FOUND" });
+  f.revoked.add(event.id); f.bumpPolicy();
+  assert.equal((await f.service.searchWithSemantic(input)).count, 0);
+  assert.equal((await f.service.searchWithSemantic(byMeaning)).count, 0);
+  assert.throws(() => f.service.assertResultCurrent({ ...byText, name: "conversation_search", result: lexical }),
+    { code: "CONVERSATION_EVENT_NOT_FOUND" });
+  assert.throws(() => f.service.get(get), { code: "CONVERSATION_EVENT_NOT_FOUND" });
+  assert.throws(() => f.service.assertResultCurrent({ ...get, name: "conversation_get", result: read }), { code: "CONVERSATION_EVENT_NOT_FOUND" });
+});
+
+test("identically titled follow-ups keep their own task identity and unfinished work", async t => {
+  const { watchNoticeEventId } = require("../app/agent-service/notice-delivery-controller");
+  const { digest } = require("../app/agent-service/condition-watch-protocol");
+  const { progress } = require("../app/agent-service/watch-notice-progress");
+  const f = storedFixture(t);
+  const run = f.addRun("run-two-quotes", KEY_B);
+  f.append(SESSION_B, run.id, "question", "user", { text: "这两份报价分别怎么样了？" });
+  const save = (key, stage, occurredAt) => {
+    const taskId = "follow-" + key.repeat(64);
+    const watchId = "watch-" + digest(["follow-up", taskId]);
+    const id = "notice-" + key.repeat(64);
+    const watchProgress = progress(stage, occurredAt, { automatic: true, fallbackReason: "timeout" }, { taskId });
+    f.transcripts.appendEvent({ profileId: "agent-a", sessionId: SESSION_A, id: watchNoticeEventId(watchId, id),
+      kind: "assistant", runId: null, runtimeRef: null, contextExcluded: false, independentWatchPublication: true, occurredAt,
+      content: { text: "对方已回复。", watchProgress,
+        proactiveNotice: { id, watchId, kind: "condition_watch", title: "报价", items: [] } } });
+    return taskId;
+  };
+  const analysis = save("a", "analysis_missing", 1000);
+  const notify = save("b", "reply", 1001);
+  const result = await f.service.searchWithSemantic({ profileId: "agent-a", run,
+    args: { source: "chat", sourceId: KEY_B, query: 'notice: "报价"' } });
+  assert.deepEqual(result.results.map(({ watchProgress: p }) => [p.taskId, p.pending]),
+    [[notify, []], [analysis, ["analyze_reply_as_requested"]]]);
+});

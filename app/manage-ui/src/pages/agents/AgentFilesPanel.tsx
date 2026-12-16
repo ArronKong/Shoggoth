@@ -29,7 +29,7 @@ export default function AgentFilesPanel({ backend, agentId, hasManagedFiles }: {
   const managed = usePageCache(`agent-managed-files:${backend}:${agentId}:0`,
     () => listManagedAgentFiles(backend, agentId), { enabled: hasManagedFiles, loadingOnEmptyRefresh: true });
   const [moreFiles, setMoreFiles] = useState<AgentManagedFilesPage | null>(null);
-  const [selected, setSelected] = useState<AgentManagedFile | null>(null);
+  const [selected, setSelected] = useState<(AgentManagedFile & { revealOnly?: boolean }) | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -79,14 +79,16 @@ export default function AgentFilesPanel({ backend, agentId, hasManagedFiles }: {
     } catch (failure) { toast.error(errorText(failure)); }
     finally { setBusy(false); }
   };
+  const loadSelection = async (fileId: string) => {
+    const { file, revealOnly } = await getManagedAgentFile(backend, agentId, fileId);
+    setSelected({ ...file, revealOnly });
+    setName(file.name);
+    setError(null);
+  };
   const inspect = async (fileId: string) => {
     setBusy(true);
-    try {
-      const { file } = await getManagedAgentFile(backend, agentId, fileId);
-      setSelected(file);
-      setName(file.name);
-      setError(null);
-    } catch (failure) { toast.error(errorText(failure)); }
+    try { await loadSelection(fileId); }
+    catch (failure) { toast.error(errorText(failure)); }
     finally { setBusy(false); }
   };
   const rename = async () => {
@@ -95,10 +97,13 @@ export default function AgentFilesPanel({ backend, agentId, hasManagedFiles }: {
     setError(null);
     try {
       const { file } = await mutateManagedAgentFile(backend, agentId, selected, name);
-      setSelected(file);
-      setName(file.name);
+      // A rename can change which system action is available.
       toast.success(t("agents.saved"));
-      await refreshManagedFiles();
+      await Promise.all([loadSelection(file.fileId).catch(failure => {
+        setSelected({ ...file, revealOnly: true });
+        setName(file.name);
+        setError(errorText(failure));
+      }), refreshManagedFiles()]);
     } catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   };
@@ -211,12 +216,12 @@ export default function AgentFilesPanel({ backend, agentId, hasManagedFiles }: {
             : imagePreview ? <img className={styles.preview} src={previewUrl!} alt={selected.name} onError={() => setPreviewFailed(true)} />
               : textPreview ? <pre className={styles.previewText}>{preview ?? t("common.loading")}</pre> : null}
           <div className={styles.actions}>
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => {
+            {!selected.revealOnly && <button type="button" className="btn-secondary" disabled={busy} onClick={() => {
               void revealManagedAgentFile(backend, agentId, selected.fileId, true).catch(failure => setError(errorText(failure)));
-            }}>{t("agents.managedFiles.open")}</button>
+            }}>{t("agents.managedFiles.open")}</button>}
             <button type="button" className="btn-secondary" disabled={busy} onClick={() => {
               void revealManagedAgentFile(backend, agentId, selected.fileId).catch(failure => setError(errorText(failure)));
-            }}>{t("chat.artifactsRevealInFolder")}</button>
+            }}>{t(selected.revealOnly ? "agents.managedFiles.showInFinder" : "chat.artifactsRevealInFolder")}</button>
             <a className="btn-secondary" href={managedAgentFileUrl(backend, agentId, selected.fileId)} download>
               {t("agents.managedFiles.download")}
             </a>

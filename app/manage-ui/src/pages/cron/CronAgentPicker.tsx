@@ -43,7 +43,7 @@ export function CronAssignedAgent({ agentId, agentName, backendName, noAgent }: 
 export default function CronAgentPicker({ value, onChange, backends, agents, loading, failedBackends, onRetry, disabled }: {
   value: Assistant;
   onChange: (value: Assistant) => void;
-  backends: BackendDescriptor[];
+  backends: Pick<BackendDescriptor, "id" | "name">[];
   agents: Record<string, UnifiedAgent[]>;
   loading: boolean;
   failedBackends: string[];

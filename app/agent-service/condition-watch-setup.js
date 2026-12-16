@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { digest, fail, validWatchQuote } = require("./condition-watch-protocol");
 const { truncateUtf8 } = require("./context-compiler");
 const { destinationKey } = require("./condition-watch-store");
+const { groupProof } = require("./follow-up-group");
 const { isUiActionSubmission } = require("./ui-input-provenance");
 const { transcriptEventId } = require("./transcript-store");
 const { normalizeInteractiveRequestV1, validInteractiveApprovalOptions } = require("../core/shoggoth-interaction-contract");
@@ -40,6 +41,14 @@ function sourceRef(message, quote) {
 
 function setupIdFor(target, message, quote) {
   return "setup-" + digest([destinationKey(target), message.id, quote]);
+}
+
+function groupSetupProof(host, target, setup) {
+  if (target.kind !== "group" || !(setup.followUp?.kind === "sequence" || setup.proposal?.source.compareHistory)) return undefined;
+  // The current turn may already be the confirmation. Recheck the original
+  // user rows in full, including any text outside the quoted fragments.
+  const [messageId, ...sourceMessageIds] = setup.refs.map(ref => ref.id);
+  return groupProof(host, { ...target, messageId, sourceMessageIds });
 }
 
 function replyDecision(text) {
@@ -229,6 +238,7 @@ class WatchSetupRequests {
   read(target, id) {
     const setup = this.store.getSetup(target, id);
     if (!setup || setup.state === "canceled") fail("WATCH_SETUP_STALE");
+    if (setup.groupProof !== groupSetupProof(this, target, setup)) fail("WATCH_SETUP_STALE");
     const quotes = setup.refs.map(ref => {
       const { text } = this.message(target, ref.id);
       const quote = text.slice(ref.start, ref.end);
@@ -245,7 +255,7 @@ class WatchSetupRequests {
         const excerpt = text => Array.from(text).slice(0, 96).join("");
         return [{ setupId: row.id, state: "pending", request: excerpt(quotes[0]),
           ...(quotes.length > 1 && { latest: excerpt(quotes.at(-1)) }), sourceKind: row.source?.kind ?? row.proposal?.source.kind ?? null,
-          needsConfirmation: Boolean(row.awaitingReplyTo) }];
+          ...(row.amendment && { watchId: row.amendment.watchId }), needsConfirmation: Boolean(row.awaitingReplyTo) }];
       } catch (error) {
         if (["WATCH_SETUP_QUOTE", "WATCH_SETUP_STALE"].includes(error.code)) return [];
         throw error;
@@ -258,7 +268,8 @@ class WatchSetupRequests {
     if (setup.state !== "pending") fail("WATCH_SETUP_STALE");
     return { setupId: id, state: setup.state, request: quotes[0], latest: quotes.at(-1), source: setup.source,
       reviewInstruction: setup.reviewInstruction, needsConfirmation: Boolean(setup.awaitingReplyTo),
-      ...(setup.proposal && { definition: setup.proposal }),
+      ...(setup.amendment && setup.amendment),
+      ...(setup.followUp ? { sourceRef: setup.sourceRef, preview: setup.preview } : setup.proposal && { definition: setup.proposal }),
       ...(setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }) };
   }
 
@@ -277,7 +288,24 @@ class WatchSetupRequests {
     }
   }
 
-  prepare(target, args, { message, quote, requirements = quote, choice }, runId) {
+  prepareAmendment(target, args, { message, quote }, amendment, proposal) {
+    this.assertLatest(target);
+    if (replyDecision(message.text)) fail("WATCH_SETUP_QUOTE");
+    const id = args.setupId ?? setupIdFor(target, message, quote);
+    const prior = this.store.getSetup(target, id);
+    if (prior || args.setupId) {
+      if (prior?.state !== "pending" || prior.amendment?.watchId !== amendment.watchId) fail("WATCH_SETUP_STALE");
+      this.read(target, id);
+    }
+    const same = prior && prior.awaitingReplyTo === message.id && digest(prior.proposal) === digest(proposal)
+      && digest(prior.amendment) === digest(amendment);
+    const setup = { id, state: "pending", refs: [sourceRef(message, quote)], amendment, proposal, awaitingReplyTo: message.id,
+      confirmationQuestionId: same ? prior.confirmationQuestionId : "watch_confirm_" + randomUUID() };
+    this.store.saveSetup(target, setup);
+    return this.detail(target, id);
+  }
+
+  prepare(target, args, { message, quote, requirements = quote, choice }, runId, followUp = null) {
     this.assertLatest(target);
     if (args.connectToolkit && (target.kind !== "chat" || !runId)) fail("WATCH_ACCESS_DENIED");
     const id = args.setupId ?? setupIdFor(target, message, quote);
@@ -292,6 +320,7 @@ class WatchSetupRequests {
       this.store.saveSetup(target, { ...prior, state: "canceled" });
       return { setupId: id, state: "canceled" };
     }
+    if (prior?.amendment || prior?.followUp && !followUp) fail("WATCH_SETUP_STALE");
     let awaitingReplyTo = prior?.awaitingReplyTo ?? null;
     if (prior) {
       this.read(target, id);
@@ -330,9 +359,12 @@ class WatchSetupRequests {
         if (awaitingReplyTo) awaitingReplyTo = message.id;
       }
     }
-    const setup = { id, state: "pending", refs, source, reviewInstruction: criteria, awaitingReplyTo, proposal };
+    if (followUp || args.definition?.source.comparePath || args.definition?.diagnosticLog) awaitingReplyTo = message.id;
+    const setup = { id, state: "pending", refs, source, reviewInstruction: criteria, awaitingReplyTo, proposal, ...followUp };
+    const proof = groupSetupProof(this, target, setup);
+    if (proof) setup.groupProof = proof;
     if (target.kind === "chat" && awaitingReplyTo && proposal) {
-      const sameProposal = prior?.confirmationQuestionId && prior.awaitingReplyTo === awaitingReplyTo
+      const sameProposal = prior?.confirmationQuestionId && prior.awaitingReplyTo === awaitingReplyTo && prior.sourceRef === setup.sourceRef
         && digest(prior.proposal) === digest(proposal);
       setup.confirmationQuestionId = sameProposal ? prior.confirmationQuestionId : "watch_confirm_" + randomUUID();
     }
@@ -344,6 +376,8 @@ class WatchSetupRequests {
       setup.composioConnect = { toolkit: args.connectToolkit, runId, messageId: message.id };
     }
     this.store.saveSetup(target, setup);
+    if (followUp) return { setupId: id, state: "pending", sourceRef: setup.sourceRef, preview: setup.preview,
+      confirmationQuestionId: setup.confirmationQuestionId, needsConfirmation: true };
     const needsConfirmation = !this.confirmed(setup, { message, choice });
     return { setupId: id, state: "pending", source, reviewInstruction: criteria, needsConfirmation,
       ...(needsConfirmation && setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }),

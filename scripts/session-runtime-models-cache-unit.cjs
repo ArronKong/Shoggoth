@@ -1,6 +1,6 @@
 "use strict";
 // Composer model menu cache: facade -> authenticated real fixture Service.
-// Only the facade's Service transport is wrapped to delay or fail catalog reads.
+// Wrap the facade transport to count requests and delay or fail selected reads.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { openHandoffFixture } = require("./fixtures/runtime-handoff-service.cjs");
@@ -267,7 +267,83 @@ async function run() {
     ({ result } = await own(facade));
     assert.deepEqual(group(result, HARNESS).ids, [...catalogs.codex, "endpoint-only"]);
     assert.equal(group(result, HARNESS).unavailableSource, undefined);
-    console.log("PASS Runtime model menu cache: concurrent cold load, cached slow refresh, fresh budget, failures never hidden, write/connection/generation invalidation, account-shared native catalogs, per-Agent Harness, persisted catalogs across restarts and start prewarm.");
+
+    // One inventory and binding sync per menu read or pick, with a fresh
+    // Service selection on every read. Discovery stays inside the fixture.
+    const calls = [], notices = [];
+    let failList = false, heldList;
+    const measured = makeBackend({ getRuntimeCliAuth: () => cli, requestService: async (paths, request, options) => {
+      calls.push(request.method);
+      if (request.method === "runtime.cli.discover") return { instanceNonce: "a".repeat(48), rows: [] };
+      if (request.method === "chat.session.list" && failList) {
+        failList = false;
+        throw Object.assign(new Error("fixture list unavailable"), { code: "SERVICE_UNAVAILABLE" });
+      }
+      const response = await transport(paths, request, options);
+      if (request.method === "chat.session.list" && heldList) {
+        const waiting = heldList;
+        heldList = null;
+        waiting.captured.resolve();
+        await waiting.release.promise;
+      }
+      return response;
+    } });
+    measured._nativeCliDiscovery = true;
+    measured._serviceInstanceNonce = "a".repeat(48);
+    await measured._refreshManagedProfiles();
+    calls.length = 0;
+    const key = `agent:${f.profile.agentId}:${session.sessionKey}`;
+    const pick = (model, revision) => measured.selectSessionRuntimeModel(f.profile.agentId, key,
+      { bindingId: piBinding.id, model, revision, acceptAdjustments: true });
+    const row = () => measured.getSessionRows().find(entry => entry.key === key);
+    const count = method => calls.filter(value => value === method).length;
+    const initial = (await own(measured)).result;
+    measured._sessionActivityNotifier = event => { notices.push(event); throw new Error("fixture listener failed"); };
+    const changed = await pick("pi-newer", initial.selection.revision);
+    assert.equal(row().model, "pi-newer", "a healthy projection is current when the pick returns");
+    assert.deepEqual(notices, [{ kind: "sessions.changed", sessionKey: key }]);
+    assert.equal((await own(measured)).result.selection.revision, changed.revision);
+    assert.equal(count("runtime.cli.discover"), 3);
+    assert.equal(count("agent.binding.sync"), 3);
+    assert.equal(count("agent.binding.list"), 0);
+    assert.equal(count("chat.session.runtime.state"), 2);
+    assert.equal(count("chat.session.runtime.model.set"), 1);
+
+    // A list failure after commit must never replay the pick. A late repair
+    // cannot restore an older model after the user has picked another one.
+    const bounded = async promise => {
+      let timer;
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Timed out waiting for a model selection or row repair")), 5000);
+      });
+      try { return await Promise.race([promise, deadline]); }
+      finally { clearTimeout(timer); }
+    };
+    calls.length = notices.length = 0;
+    const repaired = Promise.withResolvers();
+    measured._sessionActivityNotifier = event => { notices.push(event); repaired.resolve(); };
+    failList = true;
+    const saved = await pick("fixture-model", changed.revision);
+    assert.equal(saved.revision, f.service.chatSessionStore.getSession(session.sessionKey).revision);
+    await bounded(repaired.promise);
+    assert.equal(row().model, "fixture-model");
+    assert.equal(count("chat.session.runtime.model.set"), 1);
+    assert.equal(count("chat.session.list"), 2);
+    assert.deepEqual(notices, [{ kind: "sessions.changed", sessionKey: key }]);
+    const late = { captured: Promise.withResolvers(), release: Promise.withResolvers() };
+    heldList = late;
+    failList = true;
+    const lateNotice = Promise.withResolvers();
+    try {
+      const older = await bounded(pick("pi-newer", saved.revision));
+      await bounded(late.captured.promise);
+      await pick("fixture-model", older.revision);
+      measured._sessionActivityNotifier = () => lateNotice.resolve();
+    } finally { late.release.resolve(); }
+    await bounded(lateNotice.promise);
+    assert.equal(row().model, "fixture-model", "a late repair cannot overwrite the newer choice");
+    await assert.rejects(pick("pi-newer", saved.revision), { code: "CHAT_SESSION_REVISION_CONFLICT" });
+    console.log("PASS Runtime model menu cache, concurrent reads, invalidation, partial sources, one discovery per operation, committed selection receipts and ordered repair.");
   } finally { await f.close(); }
 }
 if (require.main === module) run().catch(error => { console.error(error); process.exitCode = 1; });

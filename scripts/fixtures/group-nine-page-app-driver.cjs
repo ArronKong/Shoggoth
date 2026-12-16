@@ -219,11 +219,15 @@ async function run() {
       await until(() => js(`!!document.querySelector(${JSON.stringify(card)})`), "fresh Agent card");
       await js(`document.querySelector(${JSON.stringify(card)}).click();void 0`);
       await until(() => js(`(()=>{const model=document.querySelector(${JSON.stringify(trigger)});
-        return model?.getAttribute("aria-expanded")==="false"&&model.textContent.includes("fake-model");})()`), "inherited model appears before opening picker");
+        return model?.getAttribute("aria-expanded")==="false"&&model.textContent.trim()==="Fixture model"
+          &&model.title.endsWith(" / fake-model");})()`), "inherited model appears before opening picker");
       assert.deepEqual(modelRequests().map(({ method, scope }) => [method, scope]), [["GET", "default"]]);
       await js(`document.querySelector(${JSON.stringify(trigger)}).click();void 0`);
       const selectedOption = '[role="option"][title="fake-model"][aria-selected="true"]';
-      await until(() => js(`!!document.querySelector(${JSON.stringify(selectedOption)})`), "full picker includes the inherited model");
+      // The inherited option appears immediately while the full catalog loads.
+      await until(() => modelRequests().some(request => request.method === "GET" && request.scope === null && request.statusCode === 200)
+        && js(`!!document.querySelector(${JSON.stringify(selectedOption)}) && !document.querySelector('.model-menu__provisional')`),
+      "full picker includes the inherited model");
       assert.deepEqual(modelRequests().map(({ method, scope }) => [method, scope]), [["GET", "default"], ["GET", null]]);
       assert.equal(service.productStore.resolveAgentRuntimeProfile(profile.id).defaultModel, null);
       assert.equal(service.productStore.listWorkRuns().length, 0);
