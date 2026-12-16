@@ -62,34 +62,28 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg || "assertion failed");
 }
 
-function parseSrcdoc(srcdoc) {
-  return new DOMParser().parseFromString(srcdoc, "text/html");
+function parseHtml(html) {
+  return new DOMParser().parseFromString(html, "text/html");
 }
 
-function verifyInjectedDocument(label, srcdoc, theme, extraCheck) {
-  assert(srcdoc.startsWith("<!doctype html>"), label + ": missing <!doctype html> prefix");
-  const doc = parseSrcdoc(srcdoc);
+function verifyInjectedDocument(label, html, theme, extraCheck) {
+  assert(html.startsWith("<!doctype html>"), label + ": missing <!doctype html> prefix");
+  const doc = parseHtml(html);
   assert(doc.head, label + ": missing <head>");
   assert(doc.body, label + ": missing <body>");
 
-  const cspTags = Array.from(doc.querySelectorAll('meta[http-equiv="Content-Security-Policy"]'));
-  assert(cspTags.length >= 1, label + ": expected >= 1 active CSP <meta> outside comments");
   const headChildren = Array.from(doc.head.children);
-  assert(headChildren.length >= 4, label + ": expected at least 4 injected head elements");
+  assert(headChildren.length >= 3, label + ": expected at least 3 injected head elements");
 
-  const [charsetEl, cspEl, styleEl, headScriptEl] = headChildren;
+  const [charsetEl, styleEl, headScriptEl] = headChildren;
   assert(charsetEl.tagName === "META" && charsetEl.getAttribute("charset") === "utf-8", label + ": first head child must be charset meta");
-  assert(cspEl.tagName === "META" && cspEl.getAttribute("http-equiv") === "Content-Security-Policy", label + ": second head child must be CSP meta");
-  const cspContent = cspEl.getAttribute("content") || "";
-  assert(cspContent.includes("default-src 'none'"), label + ": CSP missing default-src 'none'");
-  assert(cspContent.includes("connect-src 'none'"), label + ": CSP missing connect-src 'none'");
-  assert(styleEl.tagName === "STYLE" && (styleEl.textContent || "").includes("color-scheme:" + theme), label + ": third head child must be theme style");
-  assert(headScriptEl.tagName === "SCRIPT" && (headScriptEl.textContent || "").includes("window.sendPrompt"), label + ": fourth head child must be HEAD_SCRIPT");
+  assert(styleEl.tagName === "STYLE" && (styleEl.textContent || "").includes("color-scheme:" + theme), label + ": second head child must be theme style");
+  assert(headScriptEl.tagName === "SCRIPT" && (headScriptEl.textContent || "").includes("window.sendPrompt"), label + ": third head child must be HEAD_SCRIPT");
 
   const bodyScripts = Array.from(doc.body.querySelectorAll("script"));
   assert(bodyScripts.length >= 1, label + ": expected BODY_SCRIPT in <body>");
   const lastBodyScript = bodyScripts[bodyScripts.length - 1];
-  assert((lastBodyScript.textContent || "").includes("__chatHtmlArtifact:'height'"), label + ": last script in body must be height reporter");
+  assert((lastBodyScript.textContent || "").includes('__chatHtmlArtifact: "height"'), label + ": last script in body must be height reporter");
 
   if (extraCheck) extraCheck(doc);
 }
@@ -146,7 +140,7 @@ async function run() {
       check: (doc) => {
         assert(doc.body.textContent.includes("after-script"), "script-rawtext-head-and-body: body content lost");
         const lastEl = doc.body.lastElementChild;
-        assert(lastEl && lastEl.tagName === "SCRIPT" && (lastEl.textContent || "").includes("__chatHtmlArtifact:'height'"), "script-rawtext-head-and-body: BODY_SCRIPT not appended at end of body");
+        assert(lastEl && lastEl.tagName === "SCRIPT" && (lastEl.textContent || "").includes('__chatHtmlArtifact: "height"'), "script-rawtext-head-and-body: BODY_SCRIPT not appended at end of body");
       },
     },
     {
@@ -156,7 +150,7 @@ async function run() {
       check: (doc) => {
         assert(doc.body.textContent.includes("before-real-end"), "commented-closing-body: body content lost");
         const lastEl = doc.body.lastElementChild;
-        assert(lastEl && lastEl.tagName === "SCRIPT" && (lastEl.textContent || "").includes("__chatHtmlArtifact:'height'"), "commented-closing-body: BODY_SCRIPT not appended at end of body");
+        assert(lastEl && lastEl.tagName === "SCRIPT" && (lastEl.textContent || "").includes('__chatHtmlArtifact: "height"'), "commented-closing-body: BODY_SCRIPT not appended at end of body");
       },
     },
     {
@@ -174,52 +168,59 @@ async function run() {
         const widgetMeta = doc.head.querySelector('meta[name="widget"]');
         assert(widgetMeta && widgetMeta.getAttribute("content") === "ok", "full-doc: widget meta lost");
         const headChildren = Array.from(doc.head.children);
-        const cspIdx = headChildren.findIndex((el) => el.getAttribute("http-equiv") === "Content-Security-Policy");
+        const headScriptIdx = headChildren.findIndex((el) => el.tagName === "SCRIPT" && (el.textContent || "").includes("window.sendPrompt"));
         const widgetMetaIdx = headChildren.indexOf(widgetMeta);
-        assert(cspIdx >= 0 && widgetMetaIdx > cspIdx, "full-doc: widget meta must remain after injected CSP");
+        assert(headScriptIdx >= 0 && widgetMetaIdx > headScriptIdx, "full-doc: widget meta must remain after injected head elements");
       },
     },
   ];
 
   for (const tc of cases) {
-    const srcdoc = mod.buildSrcdoc(tc.html, tc.theme);
-    verifyInjectedDocument(tc.name, srcdoc, tc.theme, tc.check);
+    const html = mod.buildPreviewDocument(tc.html, tc.theme);
+    verifyInjectedDocument(tc.name, html, tc.theme, tc.check);
     results.push({ name: tc.name, ok: true });
   }
 
-  // End-to-end mount verification matching task specification:
-  // installHtmlArtifacts() + setHtmlArtifactScope("legacy-session-1")
+  // End-to-end mount verification with /__chat-html-preview shell + HTTP CSP:
   const host = document.getElementById("host");
   const artifact = document.createElement("div");
   artifact.className = "chat-html-artifact";
   artifact.setAttribute("data-html-scope", "legacy-session-1");
-  artifact.setAttribute("data-view", "source");
   const inertInput =
-    '<!doctype html><!-- <head> --><body><p id="m">marker</p><script>' +
-    'addEventListener("securitypolicyviolation",function(e){window.sendPrompt("csp-blocked:"+e.effectiveDirective)});' +
+    '<!doctype html><!-- <head> --><body><div id="m" style="height:360px">marker</div><script>' +
     'fetch(' + JSON.stringify(location.origin + "/probe") + ').catch(function(){});' +
-    'window.sendPrompt("ping-from-widget");' +
+    'if (typeof window.sendPrompt !== "function") { document.getElementById("m").style.height = "80px"; }' +
     "</scr" + "ipt></body>";
   artifact.setAttribute("data-html", encodeURIComponent(inertInput));
   host.appendChild(artifact);
 
-  const prompts = [];
-  mod.setSendPromptHandler((text, scope) => prompts.push({ text, scope }));
   mod.installHtmlArtifacts();
   mod.setHtmlArtifactScope("legacy-session-1");
 
   const iframe = artifact.querySelector("iframe.chat-html-frame");
   assert(iframe, "mount: iframe.chat-html-frame not created");
   assert(iframe.getAttribute("sandbox") === "allow-scripts", "mount: sandbox attribute mismatch");
-  verifyInjectedDocument("mounted-inert-head-comment", iframe.srcdoc, "light", (doc) => {
-    assert(doc.body.textContent.includes("marker"), "mount: marker missing in srcdoc");
-  });
+  assert(new URL(iframe.src).pathname === "/__chat-html-preview", "mount: iframe src must point to /__chat-html-preview");
 
-  // Wait briefly for the sandboxed iframe to run its inline script, report height, and trigger CSP violation
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  const texts = prompts.filter((p) => p.scope === "legacy-session-1").map((p) => p.text);
-  assert(texts.includes("ping-from-widget"), "mount: window.sendPrompt reverse channel failed: " + JSON.stringify(prompts));
-  assert(texts.some((t) => t.startsWith("csp-blocked:connect-src")), "mount: expected active CSP connect-src violation event, got: " + JSON.stringify(prompts));
+  // Wait for the sandboxed preview shell to complete MessageChannel delivery, render, and report height.
+  await new Promise((resolve, reject) => {
+    const check = () => {
+      if (parseInt(iframe.style.height || "0", 10) >= 360) {
+        observer.disconnect();
+        resolve();
+        return true;
+      }
+      return false;
+    };
+    const observer = new MutationObserver(() => { check(); });
+    observer.observe(iframe, { attributes: true, attributeFilter: ["style"] });
+    if (check()) return;
+    setTimeout(() => {
+      observer.disconnect();
+      if (parseInt(iframe.style.height || "0", 10) >= 360) resolve();
+      else reject(new Error("mount: expected BODY_SCRIPT height >= 360px (and HEAD_SCRIPT window.sendPrompt defined), got: " + iframe.style.height));
+    }, 5000);
+  });
   results.push({ name: "mount-end-to-end-and-csp", ok: true });
 
   await fetch("/report", {
@@ -240,10 +241,41 @@ run().catch(async (err) => {
 </body>
 </html>`;
 
+  const chatHtmlShell = `<!doctype html><meta charset="utf-8"><script>
+    const channel = new MessageChannel();
+    channel.port1.onmessage = ({ data }) => {
+      channel.port1.close();
+      if (typeof data !== "string") return;
+      document.open();
+      document.write(data);
+      document.close();
+    };
+    parent.postMessage({ __chatHtmlArtifact: "ready" }, location.origin, [channel.port2]);
+  </script>`;
+  const chatHtmlCsp = [
+    "sandbox allow-scripts",
+    "frame-ancestors 'self'",
+    "default-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "connect-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+  ].join("; ");
+
   const server = http.createServer((req, res) => {
     if (req.url === "/") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(testPageHtml);
+      return;
+    }
+    if (req.url === "/__chat-html-preview") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": chatHtmlCsp,
+      });
+      res.end(chatHtmlShell);
       return;
     }
     if (req.url === "/htmlArtifacts.js") {
@@ -288,8 +320,6 @@ run().catch(async (err) => {
       "--disable-gpu",
       "--disable-dev-shm-usage",
       "--disable-background-networking",
-      "--virtual-time-budget=10000",
-      "--dump-dom",
       `--user-data-dir=${path.join(temp, "chrome-profile")}`,
       url,
     ], { stdio: ["ignore", "pipe", "pipe"] });

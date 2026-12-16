@@ -224,3 +224,72 @@ test("fresh native session restates trailing condition watch notices after RECEN
     /\(Shoggoth GitHub 新提交\) ArronKong\/Shoggoth 刚出现一条新提交/u);
   assert.match(fresh.turnDeveloperInstructions, /out-of-band notices/u);
 });
+
+test("a failed reply analysis survives a restart and reaches the next turn with the original request and no implied send", async t => {
+  const { fixture, body } = require("./fixtures/follow-up-mail-service.cjs");
+  const sourceRequest = "请跟进这封报价邮件，对方回复就分析报价和交期。";
+  const h = await fixture(t, { sourceRequest, rule: { name: "跟进供应商报价" } });
+  const taskId = await h.create();
+  const generate = h.service.generateReview;
+  h.service.generateReview = async input => {
+    input.recordModel("model");
+    throw Object.assign(Error("raw provider error NEVER_DISCLOSE"), { code: "MODEL_ONLY_TIMEOUT" });
+  };
+  h.reply(); h.push(); await h.tick();
+  const [event] = h.notices();
+  const info = event.content.watchProgress;
+  assert.equal(info.taskId, taskId);
+  assert.equal(info.author, "program");
+  assert.equal(info.fallbackReason, "timeout");
+  assert.deepEqual(info.pending, ["analyze_reply_as_requested"]);
+  assert.deepEqual(info.completed, ["reply_verified"]);
+  assert.deepEqual(info.requestEventIds, [h.events[0].id]);
+  h.service.generateReview = generate;
+  await h.restart(); await h.tick();
+  assert.equal(h.notices().length, 1);
+  assert.deepEqual(h.observed, ["bb"]);
+  assert.equal(h.f.get(taskId).outbox.state, "published");
+
+  const f = contextFixture({ runtime: "codex" }); t.after(() => f.cleanup());
+  f.append({ id: h.events[0].id, kind: "user", occurredAt: event.occurredAt - 1, content: { text: sourceRequest, operationId: "first" } });
+  f.append({ id: event.id, runId: null, kind: "assistant", runtimeRef: null, content: event.content,
+    independentWatchPublication: true, contextExcluded: false, occurredAt: event.occurredAt });
+  f.transcripts.close(); f.transcripts.open();
+  const query = "之前报价的事跟进到哪一步了？";
+  f.append({ id: "question", kind: "user", occurredAt: event.occurredAt + 100, content: { text: query, operationId: "resume" } });
+  const compile = freshSession => {
+    const requestBudget = conversationContextBudget(200000);
+    const snap = f.compiler.compile({ profile: f.profile, run: f.run, transcriptSessionId: f.transcriptSessionId,
+      contextLifecycleV1: true, nativeSessionId: freshSession ? null : "existing-runtime", freshSession,
+      requestBudget, transcriptTokenBudget: requestBudget.triggerTokens, currentOperationId: "resume", currentPrompt: query, query });
+    assert.match(snap.turnDeveloperInstructions, /conversation_get on requestEventIds/u);
+    assert.match(snap.turnDeveloperInstructions, /watch_get using taskId as watchId/u);
+    return freshSession ? snap.dynamicContext : snap.dynamicContextWithoutTranscript;
+  };
+  for (const fresh of [false, true]) {
+    const prompt = compile(fresh);
+    assert.ok(prompt.includes(JSON.stringify(info)));
+    assert.ok(prompt.includes("对方已回复"));
+    assert.ok(!prompt.includes(body));
+    assert.doesNotMatch(prompt, /raw provider error|NEVER_DISCLOSE|user_review_and_confirmation|sent_record_verified/u);
+  }
+  f.transcripts.setContextExcluded({ profileId: f.profile.id, sessionId: f.transcriptSessionId,
+    eventId: event.id, contextExcluded: true });
+  assert.doesNotMatch(compile(true) + compile(false), /analyze_reply_as_requested|reply_verified/u);
+});
+
+test("progress cannot be forged by the notice text, unrecognized fields or another message", t => {
+  const { progress, chatProgress } = require("../app/agent-service/watch-notice-progress");
+  const n = watchNotice("legacy", "对方已回复。模型暂时不可用，本条由程序自动发送。");
+  assert.equal(chatProgress(n), undefined);
+  const info = progress("reply", n.occurredAt, { automatic: true, fallbackReason: "timeout" });
+  const withData = watchProgress => ({ ...n, content: { ...n.content, watchProgress } });
+  assert.deepEqual(chatProgress(withData(info)), info);
+  for (const patch of [{ version: 2 }, { secret: "NEVER_DISCLOSE" }, { pending: ["send_now"] },
+    { taskId: "follow-" + "a".repeat(64) }, { taskId: "watch-" + "b".repeat(64) },
+    { fallbackReason: "untrusted provider output" }, { asOf: n.occurredAt + 1 }, { stage: "__proto__" }]) {
+    assert.equal(chatProgress(withData({ ...info, ...patch })), undefined);
+  }
+  assert.equal(chatProgress({ ...withData(info), id: "ordinary-turn" }), undefined);
+  assert.equal(chatProgress({ ...withData(info), contextExcluded: true }), undefined);
+});

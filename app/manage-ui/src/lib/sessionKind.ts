@@ -59,9 +59,9 @@ export interface SessionCategoryRow {
   sub?: string;
 }
 
-/** Keep external records and child history; hide only their session-list projection. */
+/** Keep the underlying sessions available to their owners outside App chat. */
 export function isVisibleSession(row?: Pick<SessionCategoryRow, "source"> & Partial<Pick<SessionCategoryRow, "key" | "kind">>): boolean {
-  return row?.source !== "codex-desktop" && row?.source !== "subagent"
+  return row?.source !== "companion" && row?.source !== "codex-desktop" && row?.source !== "subagent"
     && (!row?.key || sessionKindOf(row.key, row.kind) !== "subagent");
 }
 

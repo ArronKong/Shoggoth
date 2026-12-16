@@ -254,7 +254,8 @@ state.runFileRevealFixture = async () => {
     && style.borderBottomLeftRadius === "24px" && style.borderBottomRightRadius === "24px"
     && style.borderTopWidth === "0px" && style.backgroundColor !== "rgba(0, 0, 0, 0)", "file chips use the solid shared file surface");
   fileButtons[0].focus();
-  check(getComputedStyle(chip).outlineStyle === "solid" && getComputedStyle(chip).outlineWidth === "2px", "focused files retain a visible keyboard indicator");
+  check(document.activeElement === fileButtons[0] && fileButtons[0].tabIndex === 0
+    && getComputedStyle(chip).outlineStyle === "none", "file actions retain keyboard focus without a chip outline");
   fileButtons[0].click();
   await wait(() => attachmentReveals.length === 2, "first draft reveals");
   fileButtons[1].click();

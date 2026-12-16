@@ -146,16 +146,39 @@ function summary(state) {
   return { ...Object.fromEntries(SUMMARY_FIELDS.map((field) => [field, []])), state: [state] };
 }
 
-function compile(f) {
+function compile(f, windowTokens = 72000) {
   // Room for the full product tool catalog plus this fixture's history. These
   // tests check checkpoint freshness, not how a tight window truncates; 64K had
   // under 1K tokens to spare once the catalog reached 179 tools.
-  const budget = conversationContextBudget(72000);
+  const budget = conversationContextBudget(windowTokens);
   return f.compiler.compile({ profile: f.profile, run: f.run,
     transcriptSessionId: f.transcriptSessionId, contextLifecycleV1: true,
     transcriptTokenBudget: budget.triggerTokens, requestBudget: budget,
     currentOperationId: "current", currentPrompt: "继续", freshSession: true });
 }
+
+test("repeated borrowed evidence is checked once per projection and again before publishing", () => {
+  const f = contextFixture();
+  try {
+    const hash = "a".repeat(64);
+    const ref = { version: 1, requesterProfileId: f.profile.id, ownerProfileId: "other-owner", ownerDisplayName: "Owner",
+      canonicalRelativePath: "MEMORY.md", documentKind: "long_term", startLine: 1, endLine: 1,
+      sourceHash: hash, sourceRevision: `sha256:${hash}`, policyRevision: 1 };
+    for (let n = 0; n < 24; n++) f.append({ id: `repeated-${n}`, runId: `run-${n}`, kind: "assistant",
+      content: { text: "ORIGINAL_BORROWED_CONTENT", borrowedMemoryRefs: [ref] } });
+    f.append({ id: "current", runId: f.run.id, kind: "user", content: { text: "继续", operationId: "current" } });
+    const projection = () => compile(f, 500000);
+    let checks = 0;
+    f.compiler.borrowedMemoryDependenciesCurrent = () => { checks++; return true; };
+    assert.match(projection().dynamicContext, /ORIGINAL_BORROWED_CONTENT/u);
+    assert.ok(checks >= 2 && checks <= 4, String(checks));
+    let reads = 0;
+    f.compiler.borrowedMemoryDependenciesCurrent = () => ++reads === 1;
+    assert.throws(projection, { code: "CONTEXT_SOURCE_STALE" });
+    f.compiler.borrowedMemoryDependenciesCurrent = () => false;
+    assert.doesNotMatch(projection().dynamicContext, /ORIGINAL_BORROWED_CONTENT/u);
+  } finally { f.cleanup(); }
+});
 
 function checkpoint(f, store, text) {
   const events = f.transcripts.listEvents(f.profile.id, f.transcriptSessionId);

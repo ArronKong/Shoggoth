@@ -6,7 +6,7 @@ const { fields, validText, fail, digest, accountAlias, triggerSlug, watchSetupCo
 const { literalText } = require("./condition-watch-probe");
 const { connectStream } = require("./composio-connect-stream");
 
-const { SLUG, isGmail, normalizeMail, GmailReader } = require("./composio-gmail-watch");
+const { SLUG, isGmail, mailId, normalizeMail, GmailReader } = require("./composio-gmail-watch");
 
 const CONFIG_REF = "condition-watch.composio";
 const WEBHOOK_PATH = "/webhooks/composio";
@@ -105,15 +105,26 @@ class ComposioWatch {
   async open() {
     this.closed = false;
     this.lifetime = new AbortController();
+    // Failure to unlock optional sending permissions must not break reads.
+    try { await this.sendGrants?.open(); } catch { /* closed until next open */ }
     const raw = await this.secretStore.get(CONFIG_REF);
     if (raw && !this.closed) await this.#listen(validateConfig(JSON.parse(raw)));
   }
 
+  // Connection replacement and the final desktop permission change share a
+  // queue so neither can commit evidence for an already replaced connection.
+  serializeChange(apply) {
+    const operation = this.change.then(apply);
+    this.change = operation.catch(() => {});
+    return operation;
+  }
+
   configure(config, replace = false, assertConsent = null) {
     if (config !== null) validateConfig(config);
-    const operation = this.change.then(async () => {
+    return this.serializeChange(async () => {
       if (this.closed) fail("WATCH_UNAVAILABLE");
       if (config === null) {
+        await this.sendGrants?.retain([]);
         await this.secretStore.delete(CONFIG_REF);
         await this.#stop();
         return { configured: false };
@@ -132,6 +143,9 @@ class ComposioWatch {
           await stream.ready;
         } else if (oldServer?.address()?.port !== config.port) candidate = await this.#newServer(config.port);
         if (this.closed) fail("WATCH_CANCELED");
+        await this.sendGrants?.retain(config.accounts.filter(row => row.toolkit === "gmail").map(row => ({
+          profileId: row.profileId, account: row.alias, scope: this.#route(row, config).scope,
+        })));
         assertConsent?.();
         await this.secretStore.put(CONFIG_REF, JSON.stringify(config), { kind: "composio-watch" });
       } catch (error) {
@@ -147,8 +161,6 @@ class ComposioWatch {
       if (stream) return { configured: true, mode: "connect", receiving: stream.online };
       return { configured: true, port: config.port };
     });
-    this.change = operation.catch(() => {});
-    return operation;
   }
 
   async #listen(config) {
@@ -262,9 +274,9 @@ class ComposioWatch {
     if (!account) fail("WATCH_COMPOSIO_SETUP");
     return account;
   }
-  #route(account) {
+  #route(account, config = this.config) {
     return { accountId: account.connectedAccountId, userId: account.userId,
-      scope: digest([projectScope(this.config), account.profileId, account.toolkit, account.userId, account.connectedAccountId]) };
+      scope: digest([projectScope(config), account.profileId, account.toolkit, account.userId, account.connectedAccountId]) };
   }
   authorized(watch, binding = watch.binding) {
     const account = this.#accounts(watch.target.profileId).find(item => item.alias === watch.definition.source.account);
@@ -310,13 +322,92 @@ class ComposioWatch {
     }
   }
 
+  followUpBinding(profileId, alias) {
+    if (!this.receiving) return null;
+    const account = this.#account(profileId, alias);
+    return account.toolkit === "gmail" ? this.#route(account) : null;
+  }
+
+  gmailConnections(profileId) {
+    return this.#accounts(profileId).filter(row => row.toolkit === "gmail")
+      .map(row => ({ account: row.alias, scope: this.#route(row).scope }));
+  }
+
+  async verifyGmailSendScope(profileId, alias, scope) {
+    const account = this.#account(profileId, alias);
+    const check = () => {
+      if (account.toolkit !== "gmail" || this.followUpBinding(profileId, alias)?.scope !== scope) fail("WATCH_SOURCE_DENIED");
+    };
+    check();
+    const signal = AbortSignal.timeout(18_000);
+    await this.#checkAccount(account, signal, true);
+    check();
+    const result = await this.#api("tools/execute/proxy", { signal, body: {
+      connected_account_id: account.connectedAccountId, user_id: account.userId, method: "GET",
+      endpoint: "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+    } });
+    check();
+    const email = result?.data?.emailAddress;
+    if (result?.status !== 200 || result.error != null || result.successful === false || result.data?.error != null
+      || typeof email !== "string" || !email || require("./follow-up-gmail").mailbox(email) !== email.toLowerCase())
+      fail("WATCH_SOURCE_DENIED");
+    return email.toLowerCase();
+  }
+
+  createFollowUpSender({ proofKey, verifiedGrant, readOnly, acceptance }) {
+    return require("./follow-up-composio").createComposioSender({
+      proofKey, verifiedGrant, readOnly, acceptance, now: this.now,
+      resolve: (profileId, alias) => {
+        const account = this.#account(profileId, alias);
+        if (account.toolkit !== "gmail") fail("WATCH_SOURCE_DENIED");
+        return this.#route(account);
+      },
+      request: options => this.#api("tools/execute/proxy", options),
+    });
+  }
+
+  // A/B can supplement one already-authorized scan. No caller supplies a
+  // URL, search, body, headers, user, format or HTTP verb to the proxy.
+  followUpMetadataReader(watch, signal, reader, originalId) {
+    const config = this.config;
+    const { accountId, userId, scope } = watch.binding;
+    const verify = () => {
+      if (signal?.aborted || config !== this.config || this.closed) fail("WATCH_CANCELED");
+      const account = this.#account(watch.target.profileId, watch.definition.source.account);
+      if (!isGmail(watch.definition.source) || account.toolkit !== "gmail" || this.#route(account).scope !== scope
+        || account.connectedAccountId !== accountId || account.userId !== userId) fail("WATCH_SOURCE_DENIED");
+    };
+    verify();
+    const get = async (resource, id) => {
+      if (!["messages","threads"].includes(resource) || !mailId(id)) fail("WATCH_SOURCE_DENIED");
+      verify();
+      const messageFields = "id,threadId,labelIds,historyId,internalDate,payload(headers)";
+      const selection = resource === "messages" ? messageFields : "id,messages(" + messageFields + ")";
+      const endpoint = "https://gmail.googleapis.com/gmail/v1/users/me/" + resource + "/" + id
+        + "?format=metadata&fields=" + selection;
+      const result = await this.#api("tools/execute/proxy", { signal, body: {
+        connected_account_id: accountId, user_id: userId, method: "GET", endpoint,
+      } });
+      verify();
+      if ([401,403].includes(result?.status)) fail("WATCH_COMPOSIO_SETUP");
+      if (result?.status === 404) fail("WATCH_MAIL_GONE");
+      if (result?.status === 429 || result?.status >= 500) fail("WATCH_SOURCE_UNAVAILABLE");
+      if (result?.status !== 200 || result.successful === false || result.error != null
+        || !isRecord(result.data) || result.data.error != null) fail("WATCH_MAIL_EVIDENCE");
+      return result.data;
+    };
+    return require("./follow-up-gmail-evidence").createMetadataReader({ reader, get, originalId, mail: watch.mailSync });
+  }
+
   async verifyGmailAccess(watch, signal) {
     if (!this.authorized(watch)) fail("WATCH_SOURCE_DENIED");
     const account = this.#account(watch.target.profileId, watch.definition.source.account);
+    if (watch.binding.accountId !== account.connectedAccountId || watch.binding.userId !== account.userId) fail("WATCH_SOURCE_DENIED");
     await this.#checkAccount(account, signal);
     const mailbox = await this.gmail(watch, signal).profile();
     if (watch.mailSync?.email && mailbox.email !== watch.mailSync.email) fail("WATCH_SOURCE_DENIED");
     if (!this.authorized(watch)) fail("WATCH_SOURCE_DENIED");
+    return mailbox;
   }
 
   gmail(watch, signal, route = watch.binding) {
@@ -329,6 +420,7 @@ class ComposioWatch {
         if (info.slug !== slug || !validText(info.version, 64)) fail("WATCH_MAIL_EVIDENCE");
         this.toolVersions.set(slug, info.version);
       }
+      if (!this.authorized(watch, route)) fail("WATCH_SOURCE_DENIED");
       const result = await this.#api("tools/execute/" + slug, { signal, body: { connected_account_id: account.connectedAccountId,
         user_id: account.userId, arguments: args, version: this.toolVersions.get(slug) } });
       if (!this.authorized(watch, route)) fail("WATCH_SOURCE_DENIED");
@@ -349,12 +441,23 @@ class ComposioWatch {
     if (type?.slug !== slug || type.toolkit?.slug !== account.toolkit || !(type.types ?? [type.type]).includes("webhook")) fail("WATCH_COMPOSIO_PUSH");
     return type;
   }
-  async #checkAccount(account, signal) {
+  async #checkAccount(account, signal, send = false) {
     const query = new URLSearchParams({ connected_account_ids: account.connectedAccountId, user_ids: account.userId,
       toolkit_slugs: account.toolkit, statuses: "ACTIVE", limit: "1" });
     const page = await this.#api("connected_accounts?" + query, { signal });
-    if (!page?.items?.some(item => item.id === account.connectedAccountId && item.user_id === account.userId
-      && item.toolkit?.slug === account.toolkit && item.status === "ACTIVE")) fail("WATCH_COMPOSIO_SETUP");
+    const item = page?.items?.find(item => item.id === account.connectedAccountId && item.user_id === account.userId
+      && item.toolkit?.slug === account.toolkit && item.status === "ACTIVE");
+    if (!item) fail("WATCH_COMPOSIO_SETUP");
+    if (send) {
+      // Use only granted scopes on this specific connection. Toolkit defaults
+      // and requested auth-config scopes say nothing about an existing token.
+      const raw = item.granted_scopes ?? item.state?.val?.scope ?? item.data?.scope;
+      const scopes = new Set(typeof raw === "string" ? raw.split(/[\s,]+/u) : Array.isArray(raw) ? raw : []);
+      const gmail = name => scopes.has("https://www.googleapis.com/auth/gmail." + name);
+      if (!scopes.has("https://mail.google.com/") && !gmail("modify")
+        && !(gmail("readonly") && (gmail("send") || gmail("compose")))) fail("WATCH_SOURCE_DENIED");
+    }
+    return item;
   }
   async catalog(profileId, { account: alias, slug, cursor, toolkit }, signal) {
     if (!alias) {
@@ -402,7 +505,7 @@ class ComposioWatch {
     await Promise.all([this.#type(account, slug, signal), this.#checkAccount(account, signal)]);
     return this.#route(account);
   }
-  async subscribe(watch, signal, assertCurrent) {
+  async subscribe(watch, signal, assertCurrent, findActive) {
     if (!this.receiving) fail("WATCH_COMPOSIO_SETUP");
     const { account: alias, slug, config } = watch.definition.source;
     const account = this.#account(watch.target.profileId, alias);
@@ -418,6 +521,9 @@ class ComposioWatch {
       || config.userId && config.userId !== "me" && String(config.userId).toLowerCase() !== mailbox.email
       || config.labelIds !== undefined && !validText(config.labelIds, 160) || config.query && !validText(config.query, 2048))) fail("WATCH_SOURCE_DENIED");
     assertCurrent();
+    if (!this.authorized(watch, route)) fail("WATCH_COMPOSIO_SETUP");
+    const existing = findActive?.(route, mailbox);
+    if (existing) return { ...route, triggerId: existing, ...(mailbox && { mailbox }) };
     const result = await this.#api("trigger_instances/" + slug + "/upsert", { signal, body: {
       connected_account_id: account.connectedAccountId, user_id: account.userId, trigger_config: config, type: "webhook",
     } });
