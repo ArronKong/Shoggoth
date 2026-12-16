@@ -13,28 +13,69 @@ const preambles = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("../app/manage-ui/src/lib/openclawPreambles.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: preambles });
+const cards = {};
+for (const file of ["chatBackgroundCards", "chatUiContent"]) {
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL(`../app/manage-ui/src/lib/${file}.ts`, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: cards, TextEncoder, TextDecoder });
+}
 const source = fs.readFileSync(new URL("../app/manage-ui/src/pages/ChatPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("ChatPage.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const functions = new Set(["absorbTurnTimelines", "normalize", "contentToText", "isToolResultBlock",
   "toolResultBlockText", "toolResultBlockDuration", "toolResultBlockArgs", "planEntriesFromBlock", "groupMessages",
-  "isContextMaintenanceNotice", "activityOwnerOf", "knownInputEstimate", "latestPageRevisions"]);
+  "isContextMaintenanceNotice", "activityOwnerOf", "knownInputEstimate", "latestPageRevisions",
+  "indexChatAnnotations", "isErrorTurn", "msgText", "projectInputReports", "inputReports", "publishedHtmlAttachment", "formatToolOutput"]);
 const constants = new Set(["TURN_GAP_MS", "STREAM_ERROR_FALLBACK_TEXT"]);
 const helpers = ast.statements.filter(node => (ts.isFunctionDeclaration(node) && functions.has(node.name?.text))
   || (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => constants.has(d.name.getText(ast)))));
 assert.equal(helpers.length, functions.size + constants.size);
 // Media, cards and approval payloads are absent from these transcript fixtures.
 // Exercise the actual history normalizer and folding code, including run identity.
-const context = { ...preambles, turnElapsedMs: exports.turnElapsedMs, stepsFromParts: exports.stepsFromParts,
+const context = { ...preambles, ...cards, parseChatAnnotations: () => null,
+  turnElapsedMs: exports.turnElapsedMs, stepsFromParts: exports.stepsFromParts,
   activityOnlyProgress: exports.activityOnlyProgress,
   mergeObservedTurnSteps: exports.mergeNativeTurnSteps, withoutPlanSteps: steps => steps.filter(s => s.kind !== "plan"),
   normalizeOpenClawMediaFacts: () => [], nativeChatMedia: () => ({ attachments: [], images: [], files: [] }),
-  normalizeNativePagePart: () => null, legacyUiFallbackText: () => null,
   interruptedApprovalEntry: () => null, validPluginAppCallId: exports.validPluginAppCallId };
 vm.runInNewContext(ts.transpileModule(helpers.map(node => node.getText(ast)).join("\n"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText, context);
 const { absorbTurnTimelines, normalize } = context;
 const timelines = messages => absorbTurnTimelines(messages).flatMap(m => m.parts).filter(p => p.type === "timeline");
+{
+  const make = (ts, extra) => ({ id: "event-" + ts, role: "assistant", nativeRunId: "parent", ts,
+    parts: [{ type: "text", text: "body-" + ts }], ...extra });
+  const ask = make(5, { promptRequestId: "ask", promptQuestion: "How often?" });
+  const report = make(10, { nativeRunId: undefined, backgroundReport: { taskId: "early" } });
+  const reply = make(15, { role: "user", promptResponse: true, promptRequestId: "ask" });
+  const question = { id: ask.id, role: "assistant", shoggoth: { runId: "parent", promptRequestId: "ask" }, content: ask.parts };
+  const page = { role: "assistant", shoggoth: { runId: "parent" }, content: [{ type: "page_artifact", schemaVersion: 1,
+    pageId: "page", revision: 1, sourceEventId: "src", segmentId: "seg", title: "Page", summary: "", width: "wide", lang: "en" }] };
+  assert.equal(cards.groupNativeUiHistory([page, question])[1], question, "pages never absorb the question's event ID");
+  const saved = [make(1), make(3), ask, report, reply, make(16), make(19)];
+  const tasks = [2, 17].map(createdAt => ({ createdAt, sourceRunId: "parent" }));
+  const project = rows => context.groupMessages(rows, undefined, tasks).flatMap(g => g.msgs);
+  const result = project(saved);
+  assert.deepEqual(Array.from(result.filter(m => m.backgroundCards), m => m.ts), [1, 16]);
+  assert.equal(result[4].promptQuote.id, ask.id);
+  assert.equal(result[4].promptQuote.text, ask.promptQuestion);
+  assert.equal(project([ask, reply])[1].promptQuote, undefined, "adjacent answers stay compact");
+  assert.equal(project([ask, report, { ...reply, nativeRunId: "other" }])[2].promptQuote, undefined);
+  assert.equal(project([ask, report, reply, make(19)])[0].backgroundCards[0], tasks[0], "no preamble");
+  const selected = { selection: { eventId: "source" }, sourceRunId: "parent", createdAt: 21 };
+  assert.equal(cards.attachBackgroundCards([{ ...make(1), canonicalSourceEventId: "source" }, ...saved], [selected])[0]
+    .backgroundCards[0], selected, "a selection stays on its exact source");
+  const pending = make(6, { pending: true, parts: [{ type: "prompt", promptEntry: {
+    kind: "user_input", version: 1, runId: "parent", requestId: "ask" } }] });
+  const published = context.inputReports(saved);
+  for (const rows of [[pending], [ask, report, pending]]) {
+    const projected = context.projectInputReports(rows, published);
+    assert.deepEqual(Array.from(projected), [pending, report], "reopening keeps one live form before one report");
+  }
+  assert.deepEqual(Array.from(context.projectInputReports([ask, reply], published)),
+    [ask, report, reply], "the answer receipt preserves the intervening publication");
+  assert.ok(!saved.some(m => m.promptQuote || m.backgroundCards), "history remains unmodified");
+}
 {
   const page = (pageId, revision) => ({
     type: "page_artifact", pageArtifact: { pageId, revision, title: revision === 1 ? pageId : "报告的最终标题" },
@@ -283,7 +324,7 @@ console.log("PASS linked legacy tool results and process ownership for unread na
   assert(activityMemo && standalone && footer);
   const evaluate = messages => {
     context.groups = context.groupMessages(absorbTurnTimelines(messages));
-    Object.assign(context, { activeKey: "failed-fixture", liveTimelinesRef: { current: new Map() },
+    Object.assign(context, { activeKey: "failed-fixture", useCallback: fn => fn, liveTimelinesRef: { current: new Map() },
       observedRunBySessionRef: { current: new Map() }, subagentActivity: { project: (_key, steps) => steps },
       liveStepsFor: () => [], visibleTimelineSteps: steps => steps });
     vm.runInNewContext(ts.transpileModule(`var activityState = (${activityMemo.getText(ast)})();`, {

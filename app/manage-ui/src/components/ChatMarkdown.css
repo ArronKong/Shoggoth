@@ -93,21 +93,13 @@
 .chat-md .json-collapse > summary::-webkit-details-marker { display: none; }
 .chat-md .json-collapse[open] > summary { border-bottom: 1px solid var(--border); }
 
-/* ```html live preview — sandboxed iframe with a preview/source toggle (see lib/htmlArtifacts.ts) */
+/* ```html live preview — sandboxed iframe (see lib/htmlArtifacts.ts) */
 .chat-md .chat-html-artifact { margin: 0.5em 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--bg-muted); max-width: 100%; }
-.chat-md .chat-html-bar {
-  display: flex; align-items: center; gap: 8px;
-  padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-muted) 70%, var(--bg-accent) 30%);
-}
-.chat-md .chat-html-bar__label { font-family: var(--mono); font-size: 11px; color: var(--muted-fg); text-transform: uppercase; letter-spacing: 0.04em; }
-.chat-md .chat-html-toggle { margin-left: auto; padding: 2px 9px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
-.chat-md .chat-html-toggle:hover { background: var(--bg-hover); color: var(--chat-text); }
 .chat-md .chat-html-frame { width: 100%; border: 0; display: block; background: transparent; color-scheme: light dark; }
+.chat-html-standalone .chat-html-artifact { margin: 0; border: 0; border-radius: 0; background: transparent; }
 /* the fallback code block keeps its own rounded border; flatten it to sit flush inside the artifact shell */
 .chat-md .chat-html-artifact .code-block-wrapper { margin: 0; border: 0; border-radius: 0; }
 /* source view: wrap long lines. A nowrap <pre>'s min-content = its longest line, which
    forces the right-hugging user bubble past its width cap and overflows the viewport. */
 .chat-md .chat-html-artifact pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.chat-md .chat-html-artifact[data-view="preview"] .code-block-wrapper { display: none; }
-.chat-md .chat-html-artifact[data-view="source"] .chat-html-frame { display: none; }
+.chat-md .chat-html-artifact[data-mounted] .code-block-wrapper { display: none; }
