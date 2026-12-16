@@ -135,12 +135,69 @@ function defaultInputPins() {
   const target = path.join(__dirname, "managed-plugin-host-runtime-pins.json");
   return fs.existsSync(target) ? loadJson(target) : { version: 1, hosts: {} };
 }
+function isLayeredPin(pin) {
+  return pin?.version === 2 || pin?.verificationMode === "layered";
+}
+function validateInterpreterConstraint(entry, expectedKey = null) {
+  requireValue(plain(entry) && /^(arm64|x64)$/.test(entry.architecture)
+    && /^(darwin|linux|win32)$/.test(entry.platform), "RUNTIME_INTERPRETER_UNPINNED");
+  if (expectedKey !== null) {
+    requireValue(`${entry.platform}/${entry.architecture}` === expectedKey, "RUNTIME_INTERPRETER_UNPINNED");
+  }
+  if (entry.version !== undefined) {
+    requireValue(typeof entry.version === "string" && /^\d+\.\d+\.\d+$/.test(entry.version), "RUNTIME_INTERPRETER_UNPINNED");
+  }
+  const allowCompatible = entry.allowCompatibleVersion === true;
+  const hashes = entry.sha256 === undefined ? [] : Array.isArray(entry.sha256) ? entry.sha256 : [entry.sha256];
+  requireValue(hashes.every(item => typeof item === "string" && HEX.test(item)), "RUNTIME_INTERPRETER_UNPINNED");
+  requireValue(allowCompatible || hashes.length > 0, "RUNTIME_INTERPRETER_UNPINNED");
+  if (entry.allowedMinorVersions !== undefined) {
+    requireValue(Array.isArray(entry.allowedMinorVersions) && entry.allowedMinorVersions.length > 0
+      && entry.allowedMinorVersions.every(item => typeof item === "string" && /^\d+\.\d+$/.test(item)),
+    "RUNTIME_INTERPRETER_UNPINNED");
+  }
+  return entry;
+}
+function resolveInterpreterConstraint(pin, { architecture, platform } = {}) {
+  requireValue(/^(arm64|x64)$/.test(architecture), "RUNTIME_ARCHITECTURE_UNSUPPORTED");
+  if (plain(pin?.interpreters)) {
+    const targetPlatform = platform || process.platform;
+    const exact = pin.interpreters[`${targetPlatform}/${architecture}`];
+    if (exact) return exact;
+    const sameArch = Object.values(pin.interpreters).some(item => item?.architecture === architecture);
+    throw failure(sameArch ? "RUNTIME_INTERPRETER_PLATFORM_MISMATCH" : "RUNTIME_ARCHITECTURE_UNSUPPORTED");
+  }
+  requireValue(plain(pin?.interpreter), "RUNTIME_INTERPRETER_UNPINNED");
+  return pin.interpreter;
+}
 function validatePin(value, id) {
-  requireValue(plain(value) && value.backendId === id && value.version === 1
-    && typeof value.hostVersion === "string" && value.hostVersion.length <= 80
-    && [value.inputTreeSha256, value.outputTreeSha256, value.dependencyTreeSha256, value.payloadTreeSha256,
-      value.payloadManifestSha256, value.identityFileSha256, value.interpreter?.sha256].every(item => HEX.test(item)),
+  requireValue(plain(value) && value.backendId === id && (value.version === 1 || value.version === 2)
+    && typeof value.hostVersion === "string" && value.hostVersion.length > 0 && value.hostVersion.length <= 80
+    && [value.payloadTreeSha256, value.payloadManifestSha256, value.identityFileSha256].every(item => HEX.test(item)),
   "RUNTIME_INPUT_UNPINNED");
+  const layered = isLayeredPin(value);
+  if (!layered) {
+    requireValue([value.inputTreeSha256, value.outputTreeSha256, value.dependencyTreeSha256].every(item => HEX.test(item)),
+      "RUNTIME_INPUT_UNPINNED");
+  } else {
+    for (const key of ["inputTreeSha256", "outputTreeSha256", "dependencyTreeSha256"]) {
+      if (value[key] !== undefined) requireValue(HEX.test(value[key]), "RUNTIME_INPUT_UNPINNED");
+    }
+  }
+  if (value.supportedHostVersions !== undefined) {
+    requireValue(Array.isArray(value.supportedHostVersions) && value.supportedHostVersions.length > 0
+      && value.supportedHostVersions.every(item => typeof item === "string" && item.length > 0 && item.length <= 80)
+      && value.supportedHostVersions.includes(value.hostVersion), "RUNTIME_INPUT_UNPINNED");
+  }
+  if (value.supportedTargets !== undefined) {
+    requireValue(Array.isArray(value.supportedTargets) && value.supportedTargets.length > 0
+      && value.supportedTargets.every(item => typeof item === "string" && /^(darwin|linux|win32)\/(arm64|x64)$/.test(item)),
+    "RUNTIME_INPUT_UNPINNED");
+  }
+  if (value.requiredPaths !== undefined) {
+    requireValue(Array.isArray(value.requiredPaths), "RUNTIME_INPUT_UNPINNED");
+    for (const item of value.requiredPaths) relative(item);
+  }
   relative(value.identityFile);
   relative(value.dependencyPath);
   relative(value.entryRelative);
@@ -149,20 +206,37 @@ function validatePin(value, id) {
   requireValue(Array.isArray(value.licenseFiles) && value.licenseFiles.length > 0
     && value.licenseFiles.every(item => plain(item) && HEX.test(item.sha256)), "RUNTIME_LICENSE_UNPINNED");
   for (const item of value.licenseFiles) relative(item.path);
-  requireValue(plain(value.interpreter) && /^(arm64|x64)$/.test(value.interpreter.architecture)
-    && /^(darwin|linux|win32)$/.test(value.interpreter.platform)
-    && /^\d+\.\d+\.\d+$/.test(value.interpreter.version), "RUNTIME_INTERPRETER_UNPINNED");
+  if (value.interpreters !== undefined) {
+    requireValue(plain(value.interpreters), "RUNTIME_INTERPRETER_UNPINNED");
+    const entries = Object.entries(value.interpreters);
+    requireValue(entries.length > 0, "RUNTIME_INTERPRETER_UNPINNED");
+    for (const [key, entry] of entries) validateInterpreterConstraint(entry, key);
+  } else {
+    requireValue(value.version === 1 && plain(value.interpreter) && HEX.test(value.interpreter.sha256)
+      && typeof value.interpreter.version === "string" && /^\d+\.\d+\.\d+$/.test(value.interpreter.version),
+    "RUNTIME_INTERPRETER_UNPINNED");
+    validateInterpreterConstraint(value.interpreter);
+  }
   return value;
 }
 function nodeEngineSupported(version) {
   const parts = version.split(".").map(Number);
   return parts[0] === 24 && parts[1] >= 16 || parts[0] > 26 || parts[0] === 26 && parts[1] >= 1;
 }
-function checkedInterpreter({ backendId, interpreterPath, pin, architecture, sourceRoot }) {
+function checkedInterpreter({ backendId, interpreterPath, pin, architecture, platform, sourceRoot }) {
   requireValue(typeof interpreterPath === "string" && path.isAbsolute(interpreterPath), "RUNTIME_INTERPRETER_REQUIRED");
   const executable = fs.realpathSync(interpreterPath);
   const before = hashFile(executable);
-  requireValue(before === pin.interpreter.sha256, "RUNTIME_INTERPRETER_HASH_MISMATCH");
+  const constraint = resolveInterpreterConstraint(pin, {
+    architecture,
+    platform: platform || (plain(pin.interpreter) ? pin.interpreter.platform : process.platform),
+  });
+  const allowedHashes = constraint.sha256 === undefined ? []
+    : Array.isArray(constraint.sha256) ? constraint.sha256 : [constraint.sha256];
+  const hashMatched = allowedHashes.includes(before);
+  if (constraint.allowCompatibleVersion !== true) {
+    requireValue(hashMatched, "RUNTIME_INTERPRETER_HASH_MISMATCH");
+  }
   let actual;
   try {
     const args = backendId === "openclaw" ? ["-p",
@@ -173,13 +247,22 @@ function checkedInterpreter({ backendId, interpreterPath, pin, architecture, sou
         PYTHONPATH: "", PYTHONHOME: "", PYTHONDONTWRITEBYTECODE: "1" }, stdio: ["ignore", "pipe", "ignore"] }).trim());
   } catch { throw failure("RUNTIME_INTERPRETER_PROBE_FAILED"); }
   requireValue(hashFile(executable) === before, "RUNTIME_INTERPRETER_CHANGED");
-  requireValue(actual.version === pin.interpreter.version && actual.architecture === architecture
-    && actual.architecture === pin.interpreter.architecture && actual.platform === pin.interpreter.platform,
+  requireValue(actual.architecture === architecture
+    && actual.architecture === constraint.architecture && actual.platform === constraint.platform,
   "RUNTIME_INTERPRETER_PLATFORM_MISMATCH");
-  if (backendId === "openclaw") requireValue(nodeEngineSupported(actual.version), "RUNTIME_NODE_ENGINE_UNSUPPORTED");
-  else requireValue(/^3\.(11|12|13)\./.test(actual.version) && actual.uvicorn,
-    "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
-  return { path: interpreterPath, realPath: executable, sha256: before, ...actual };
+  if (constraint.allowCompatibleVersion !== true) {
+    requireValue(actual.version === constraint.version, "RUNTIME_INTERPRETER_PLATFORM_MISMATCH");
+  }
+  if (backendId === "openclaw") {
+    requireValue(nodeEngineSupported(actual.version), "RUNTIME_NODE_ENGINE_UNSUPPORTED");
+  } else {
+    const allowedMinors = constraint.allowedMinorVersions || ["3.11", "3.12", "3.13"];
+    const minor = typeof actual.version === "string" ? actual.version.split(".").slice(0, 2).join(".") : "";
+    requireValue(allowedMinors.includes(minor), "RUNTIME_INTERPRETER_VERSION_UNSUPPORTED");
+    requireValue(actual.uvicorn === true, "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
+  }
+  return { path: interpreterPath, realPath: executable, sha256: before, ...actual,
+    verificationMode: hashMatched ? "pinned-hash" : "version-contract" };
 }
 function verifyPatch(sourceRoot, payloadRoot, pin) {
   requireValue(snapshotRuntimeTree(payloadRoot).sha256 === pin.payloadTreeSha256, "RUNTIME_PAYLOAD_TREE_MISMATCH");
@@ -258,25 +341,51 @@ function patchedTreeDigest(input, changes) {
   }
   return sha(jsonBytes([...records.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)));
 }
+function verifyDependencyContract(id, sourceRoot, pin) {
+  const entryTarget = path.join(sourceRoot, pin.entryRelative);
+  requireValue(fs.existsSync(entryTarget), "RUNTIME_DEPENDENCY_UNAVAILABLE", pin.entryRelative);
+  const entryStat = fs.lstatSync(entryTarget);
+  requireValue(entryStat.isFile() && !entryStat.isSymbolicLink() && (entryStat.mode & 0o002) === 0,
+    "RUNTIME_DEPENDENCY_UNAVAILABLE", pin.entryRelative);
+  const depRoot = path.join(sourceRoot, pin.dependencyPath);
+  requireValue(fs.existsSync(depRoot), id === "hermes" ? "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE" : "RUNTIME_DEPENDENCY_UNAVAILABLE", pin.dependencyPath);
+  for (const rel of pin.requiredPaths || []) {
+    const required = path.join(sourceRoot, rel);
+    requireValue(fs.existsSync(required), id === "hermes" ? "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE" : "RUNTIME_DEPENDENCY_UNAVAILABLE", rel);
+    const resolved = fs.realpathSync(required);
+    requireValue(inside(sourceRoot, resolved), "RUNTIME_LINK_ESCAPE", rel);
+  }
+  const input = snapshotRuntimeTree(sourceRoot);
+  const dependency = snapshotRuntimeTree(depRoot, { containmentRoot: sourceRoot });
+  requireValue(dependency.files > 0, id === "hermes" ? "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE" : "RUNTIME_DEPENDENCY_UNAVAILABLE");
+  if (id === "hermes") requireValue(fs.existsSync(path.join(sourceRoot, "venv", "pyvenv.cfg"))
+    && fs.existsSync(path.join(sourceRoot, "hermes_cli", "web_dist", "index.html")),
+  "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
+  return { input, dependency };
+}
 function inspectInput(args, pin, resourcesRoot) {
   const id = backend(args.backendId);
   const sourceRoot = safeDirectory(args.sourceRoot);
   const architecture = args.architecture || process.arch;
+  const platform = args.platform;
   requireValue(/^(arm64|x64)$/.test(architecture), "RUNTIME_ARCHITECTURE_UNSUPPORTED");
   const payloadRoot = safeDirectory(path.join(resourcesRoot, pin.payloadRelative));
   requireValue(inside(resourcesRoot, payloadRoot), "RUNTIME_PAYLOAD_PATH_ESCAPE");
+  // Layer 1: strict SHA-256 verification of App-owned patch payload, host identity,
+  // patch before/after anchors, and license files, plus dual-arch interpreter contract.
   const changes = verifyPatch(sourceRoot, payloadRoot, pin);
   const interpreter = checkedInterpreter({ backendId: id, interpreterPath: args.interpreterPath,
-    pin, architecture, sourceRoot });
-  const input = snapshotRuntimeTree(sourceRoot);
-  requireValue(input.sha256 === pin.inputTreeSha256, "RUNTIME_INPUT_TREE_MISMATCH");
-  requireValue(patchedTreeDigest(input, changes) === pin.outputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
-  const dependency = snapshotRuntimeTree(path.join(sourceRoot, pin.dependencyPath), { containmentRoot: sourceRoot });
-  requireValue(dependency.sha256 === pin.dependencyTreeSha256, "RUNTIME_DEPENDENCY_TREE_MISMATCH");
-  if (id === "hermes") requireValue(fs.existsSync(path.join(sourceRoot, "venv", "pyvenv.cfg"))
-    && fs.existsSync(path.join(sourceRoot, "hermes_cli", "web_dist", "index.html")),
-  "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
-  return { backendId: id, sourceRoot, payloadRoot, architecture, interpreter, input, dependency, changes };
+    pin, architecture, platform, sourceRoot });
+  // Layer 2: structured dependency closure contract (containment, permissions,
+  // required entry/dependency probing, and dynamic expected output digest).
+  const { input, dependency } = verifyDependencyContract(id, sourceRoot, pin);
+  const expectedOutputTreeSha256 = patchedTreeDigest(input, changes);
+  if (!isLayeredPin(pin)) {
+    requireValue(input.sha256 === pin.inputTreeSha256, "RUNTIME_INPUT_TREE_MISMATCH");
+    requireValue(expectedOutputTreeSha256 === pin.outputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
+    requireValue(dependency.sha256 === pin.dependencyTreeSha256, "RUNTIME_DEPENDENCY_TREE_MISMATCH");
+  }
+  return { backendId: id, sourceRoot, payloadRoot, architecture, interpreter, input, dependency, changes, expectedOutputTreeSha256 };
 }
 
 function privateDir(target) {
@@ -420,14 +529,21 @@ function createManagedPluginHostRuntimeManager(options = {}) {
     const dir = path.join(dirs(id).candidates, candidateId);
     requireValue(safeDirectory(dir) === dir, "RUNTIME_CANDIDATE_PATH_UNSAFE");
     const descriptor = loadJson(path.join(dir, "descriptor.json"), true);
+    const layered = isLayeredPin(pin);
     requireValue(plain(descriptor) && descriptor.version === 1 && descriptor.backendId === id
       && descriptor.candidateId === candidateId && descriptor.policyDigest === sha(jsonBytes(pin))
-      && descriptor.inputTreeSha256 === pin.inputTreeSha256 && descriptor.runtimeTreeSha256 === pin.outputTreeSha256
-      && descriptor.architecture === pin.interpreter.architecture && descriptor.interpreter?.sha256 === pin.interpreter.sha256,
+      && descriptor.hostVersion === pin.hostVersion && descriptor.payloadTreeSha256 === pin.payloadTreeSha256
+      && HEX.test(descriptor.inputTreeSha256) && HEX.test(descriptor.runtimeTreeSha256)
+      && /^(arm64|x64)$/.test(descriptor.architecture) && HEX.test(descriptor.interpreter?.sha256),
     "RUNTIME_DESCRIPTOR_INVALID");
+    if (!layered) {
+      requireValue(descriptor.inputTreeSha256 === pin.inputTreeSha256 && descriptor.runtimeTreeSha256 === pin.outputTreeSha256
+        && descriptor.architecture === pin.interpreter.architecture && descriptor.interpreter?.sha256 === pin.interpreter.sha256,
+      "RUNTIME_DESCRIPTOR_INVALID");
+    }
     requireValue(sha(jsonBytes({ backendId: id, policyDigest: sha(jsonBytes(pin)),
-      runtimeTreeSha256: pin.outputTreeSha256, interpreterSha256: pin.interpreter.sha256,
-      architecture: pin.interpreter.architecture })) === candidateId, "RUNTIME_CANDIDATE_ID_MISMATCH");
+      runtimeTreeSha256: descriptor.runtimeTreeSha256, interpreterSha256: descriptor.interpreter.sha256,
+      architecture: descriptor.architecture })) === candidateId, "RUNTIME_CANDIDATE_ID_MISMATCH");
     const runtimeRoot = path.join(dir, "runtime");
     requireValue(snapshotRuntimeTree(runtimeRoot, { immutable: true }).sha256 === descriptor.runtimeTreeSha256,
       "RUNTIME_CANDIDATE_TREE_MISMATCH");
@@ -435,7 +551,8 @@ function createManagedPluginHostRuntimeManager(options = {}) {
     const interpreterPath = id === "hermes" ? path.join(runtimeRoot, descriptor.interpreterRelative)
       : descriptor.interpreter.path;
     const interpreter = checkedInterpreter({ backendId: id, interpreterPath, pin,
-      architecture: descriptor.architecture, sourceRoot: runtimeRoot });
+      architecture: descriptor.architecture, platform: descriptor.interpreter.platform, sourceRoot: runtimeRoot });
+    requireValue(interpreter.sha256 === descriptor.interpreter.sha256, "RUNTIME_INTERPRETER_HASH_MISMATCH");
     if (id === "hermes") assertHermesOwnedDependencies(runtimeRoot, interpreter);
     return freeze({ ...descriptor, runtimeRoot, descriptorDigest: sha(jsonBytes(descriptor)),
       launch: { executable: interpreterPath, args: id === "openclaw" ? [path.join(runtimeRoot, pin.entryRelative)]
@@ -520,11 +637,14 @@ function createManagedPluginHostRuntimeManager(options = {}) {
           interpreterRelative = path.relative(result.sourceRoot, path.resolve(args.interpreterPath)).split(path.sep).join("/");
           relative(interpreterRelative);
           const probe = checkedInterpreter({ backendId: id, interpreterPath: path.join(runtime, interpreterRelative),
-            pin, architecture: result.architecture, sourceRoot: runtime });
+            pin, architecture: result.architecture, platform: result.interpreter.platform, sourceRoot: runtime });
           assertHermesOwnedDependencies(runtime, probe);
         }
         const runtimeTreeSha256 = snapshotRuntimeTree(runtime).sha256;
-        requireValue(runtimeTreeSha256 === pin.outputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
+        requireValue(runtimeTreeSha256 === result.expectedOutputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
+        if (!isLayeredPin(pin)) {
+          requireValue(runtimeTreeSha256 === pin.outputTreeSha256, "RUNTIME_FIXED_OUTPUT_TREE_MISMATCH");
+        }
         const candidateId = sha(jsonBytes({ backendId: id, policyDigest: sha(jsonBytes(pin)),
           runtimeTreeSha256, interpreterSha256: result.interpreter.sha256, architecture: result.architecture }));
         const descriptor = { version: 1, backendId: id, candidateId, hostVersion: pin.hostVersion,
@@ -696,4 +816,5 @@ function createManagedPluginHostRuntimeManager(options = {}) {
     getCandidate: id => current(id, "candidate"), getActive: id => current(id, "active") });
 }
 module.exports = { createManagedPluginHostRuntimeManager, createManagedHostRuntimeAuthority,
-  snapshotRuntimeTree, hashFile, nodeEngineSupported, patchedTreeDigest };
+  snapshotRuntimeTree, hashFile, nodeEngineSupported, patchedTreeDigest,
+  resolveInterpreterConstraint, isLayeredPin, validatePin };

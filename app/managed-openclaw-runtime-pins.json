@@ -2,18 +2,28 @@
   "version": 1,
   "hosts": {
     "openclaw": {
-      "version": 1,
+      "version": 2,
+      "verificationMode": "layered",
       "backendId": "openclaw",
       "hostVersion": "2026.9.9",
-      "inputTreeSha256": "c6ec4c7523896a5819371fbe2893cb7ee6645c9f323c3fd01b2e686f84fc2cc3",
-      "outputTreeSha256": "ca15570b421f9eeb4daef69db20004c738543b153304f4f50c4a45b51a90ae7e",
-      "dependencyTreeSha256": "e44e5a5a7e2aefe5ecdf1e2f7ac5584f3adb18bb53e33468064262bbba92c908",
+      "supportedHostVersions": [
+        "2026.9.9"
+      ],
+      "supportedTargets": [
+        "darwin/arm64",
+        "darwin/x64"
+      ],
       "payloadTreeSha256": "93954ccb17494ba182eb81de291dfbbbb05929a777454d9b8b89863878b2611e",
       "payloadManifestSha256": "dceb95e527525ccad419c7b09001fe725df0c0bce5861d659945cbb49171476e",
       "identityFile": "package.json",
       "identityFileSha256": "214e9551a924a9ced04ecf38c7ed8f6bff8beeab33431db12ed6250eaa959e95",
       "dependencyPath": "node_modules",
       "entryRelative": "openclaw.mjs",
+      "requiredPaths": [
+        "openclaw.mjs",
+        "package.json",
+        "node_modules"
+      ],
       "payloadRelative": "openclaw/2026.9.9-managed-v3",
       "manifestFile": "openclaw-2026.9.9-managed.json",
       "licenseFiles": [
@@ -26,11 +36,27 @@
           "sha256": "c1d1bbc550feee74853eba104e347341569cbbbe37a9f77659993ca0766277d5"
         }
       ],
-      "interpreter": {
-        "version": "24.21.0",
-        "architecture": "arm64",
-        "platform": "darwin",
-        "sha256": "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b"
+      "interpreters": {
+        "darwin/arm64": {
+          "version": "24.21.0",
+          "versionRange": ">=24.16.0 <25 || >=26.1.0",
+          "abi": "node-v24+",
+          "architecture": "arm64",
+          "platform": "darwin",
+          "sha256": [
+            "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b"
+          ],
+          "allowCompatibleVersion": true
+        },
+        "darwin/x64": {
+          "version": "24.21.0",
+          "versionRange": ">=24.16.0 <25 || >=26.1.0",
+          "abi": "node-v24+",
+          "architecture": "x64",
+          "platform": "darwin",
+          "sha256": [],
+          "allowCompatibleVersion": true
+        }
       },
       "managedProtocol": "openclaw-managed-v1",
       "managedModelReadProtocol": "openclaw-model-read-v1",
@@ -38,6 +64,6 @@
     }
   },
   "provenance": {
-    "scope": "Exact local 2026.9.9 original source and dependencies; App-owned model projection and managed compatibility patch. Global runtime is never changed."
+    "scope": "Dual-architecture (darwin/arm64 and darwin/x64) layered contract for OpenClaw 2026.9.9: strict SHA-256 on App-owned patch payload, host identity, patch anchors, and license files; structured containment/permission verification and dynamic immutable candidate sealing for user-installed local dependencies. Global runtime is never changed."
   }
 }

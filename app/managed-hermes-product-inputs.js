@@ -4,7 +4,7 @@
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path"), crypto = require("node:crypto");
 const { execFileSync, spawn } = require("node:child_process");
 const { isMainThread } = require("node:worker_threads");
-const { snapshotRuntimeTree, hashFile } = require("./managed-plugin-host-runtime");
+const { snapshotRuntimeTree, hashFile, resolveInterpreterConstraint } = require("./managed-plugin-host-runtime");
 const pins = require("./managed-hermes-runtime-pins.json");
 const pin = pins.hosts.hermes, normalizationPin = pins.provenance.inputNormalization;
 const sha = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -12,12 +12,30 @@ const demand = (value, code) => { if (!value) throw Object.assign(new Error(code
 const inside = (root, value) => value === root || value.startsWith(root + path.sep);
 const excluded = name => name === "__pycache__" || name === ".DS_Store" || name === ".lock" || /\.py[co]$/u.test(name);
 const cleanEnv = { PATH: "/usr/bin:/bin", PYTHONDONTWRITEBYTECODE: "1", PYTHONPATH: "", PYTHONHOME: "" };
+const HEX = /^[a-f0-9]{64}$/u;
+function supportedArchitecture(architecture) {
+  if (!/^(arm64|x64)$/u.test(architecture || "")) return false;
+  if (pin.interpreters && typeof pin.interpreters === "object") {
+    return Object.values(pin.interpreters).some(item => item?.architecture === architecture);
+  }
+  return architecture === pin.interpreter?.architecture;
+}
+function pythonMinorFor(version) {
+  const match = typeof version === "string" && version.match(/^(\d+\.\d+)\./u);
+  demand(match && /^3\.(11|12|13)$/u.test(match[1]), "RUNTIME_INTERPRETER_VERSION_UNSUPPORTED");
+  return match[1];
+}
 function resolveManagedHermesProductInputs({ hermesBin = "hermes", runtimePath = process.env.PATH,
   homeDir = os.homedir(), architecture = process.arch } = {}) {
   const fail = () => { throw Object.assign(new Error("MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE"), {
     code: "MANAGED_HERMES_LOCAL_RUNTIME_UNAVAILABLE", status: 503,
   }); };
-  if (typeof hermesBin !== "string" || !hermesBin || !path.isAbsolute(homeDir || "") || architecture !== pin.interpreter.architecture) fail();
+  if (!supportedArchitecture(architecture)) {
+    throw Object.assign(new Error("RUNTIME_ARCHITECTURE_UNSUPPORTED"), {
+      code: "RUNTIME_ARCHITECTURE_UNSUPPORTED", status: 503,
+    });
+  }
+  if (typeof hermesBin !== "string" || !hermesBin || !path.isAbsolute(homeDir || "")) fail();
   const paths = String(runtimePath || "").split(path.delimiter).filter(value => path.isAbsolute(value));
   const entries = path.isAbsolute(hermesBin) ? [hermesBin] : paths.map(root => path.join(root, hermesBin));
   const roots = [path.join(homeDir, ".hermes", "hermes-agent")];
@@ -30,12 +48,16 @@ function resolveManagedHermesProductInputs({ hermesBin = "hermes", runtimePath =
   for (const root of roots) try {
     const sourceRoot = fs.realpathSync(root), interpreterPath = path.join(sourceRoot, "venv/bin/python");
     const executable = fs.statSync(fs.realpathSync(interpreterPath));
+    const hasLocalRuntime = (fs.existsSync(path.join(sourceRoot, ".hermes-runtime/python"))
+      && fs.statSync(path.join(sourceRoot, ".hermes-runtime/python")).isDirectory())
+      || (fs.existsSync(path.join(sourceRoot, "venv/pyvenv.cfg"))
+        && fs.statSync(path.join(sourceRoot, "venv/pyvenv.cfg")).isFile());
     if (!executable.isFile() || !(executable.mode & 0o111)
       || !fs.statSync(path.join(sourceRoot, ".git")).isDirectory()
       || !fs.statSync(path.join(sourceRoot, "hermes_cli/main.py")).isFile()
       || !fs.statSync(path.join(sourceRoot, "hermes_cli/web_dist/index.html")).isFile()
-      || !fs.statSync(path.join(sourceRoot, ".hermes-runtime/python")).isDirectory()) continue;
-    // Fixed commit/complete Python+venv+web closure verification runs in Worker.
+      || !hasLocalRuntime) continue;
+    // Fixed commit/layered Python+venv+web closure verification runs in Worker.
     return Object.freeze({ sourceRoot, interpreterPath, architecture, inputMode: "original" });
   } catch { /* absence/unsupported install remains explicitly unavailable */ }
   fail();
@@ -50,17 +72,21 @@ function privateDirectory(root, create = false) {
 }
 function pythonProbe(executable, cwd) {
   return JSON.parse(execFileSync(executable, ["-I", "-B", "-c",
-    "import sys,json,platform,importlib.util; print(json.dumps({'version':platform.python_version(),'architecture':{'arm64':'arm64','aarch64':'arm64','x86_64':'x64'}.get(platform.machine(),platform.machine()),'platform':sys.platform,'executable':sys.executable,'baseExecutable':sys._base_executable,'prefix':sys.prefix,'basePrefix':sys.base_prefix,'paths':sys.path,'uvicorn':importlib.util.find_spec('uvicorn') is not None,'hermesOrigin':importlib.util.find_spec('hermes_cli').origin}))"],
+    "import sys,json,platform,importlib.util; print(json.dumps({'version':platform.python_version(),'architecture':{'arm64':'arm64','aarch64':'arm64','x86_64':'x64'}.get(platform.machine(),platform.machine()),'platform':sys.platform,'executable':sys.executable,'baseExecutable':sys._base_executable,'prefix':sys.prefix,'basePrefix':sys.base_prefix,'paths':sys.path,'uvicorn':importlib.util.find_spec('uvicorn') is not None,'hermesOrigin':(importlib.util.find_spec('hermes_cli').origin if importlib.util.find_spec('hermes_cli') else None)}))"],
   { cwd, env: cleanEnv, encoding: "utf8", timeout: 10000, maxBuffer: 65536, stdio: ["ignore", "pipe", "ignore"] }));
 }
-function assertClosure(root, probe) {
+function assertClosure(root, probe, architecture = probe?.architecture) {
   root = fs.realpathSync(root);
   const owned = value => typeof value === "string" && inside(root, path.resolve(value))
     && (!fs.existsSync(value) || inside(root, fs.realpathSync(value)));
+  const constraint = resolveInterpreterConstraint(pin, { architecture, platform: probe.platform });
+  const allowedMinors = constraint.allowedMinorVersions || ["3.11", "3.12", "3.13"];
+  const minor = typeof probe.version === "string" ? probe.version.split(".").slice(0, 2).join(".") : "";
   demand(inside(root, fs.realpathSync(probe.executable)) && inside(root, fs.realpathSync(probe.prefix))
     && inside(root, fs.realpathSync(probe.basePrefix)) && probe.paths.filter(Boolean).every(owned)
-    && owned(probe.hermesOrigin) && probe.version === pin.interpreter.version
-    && probe.architecture === pin.interpreter.architecture && probe.platform === pin.interpreter.platform && probe.uvicorn,
+    && owned(probe.hermesOrigin) && allowedMinors.includes(minor)
+    && probe.architecture === architecture && probe.architecture === constraint.architecture
+    && probe.platform === constraint.platform && probe.uvicorn,
   "HERMES_RUNTIME_NOT_SELF_CONTAINED");
 }
 function collect(root, checkpoint) {
@@ -107,8 +133,8 @@ function parseMach(file) {
   return { deps: blocks.filter(value => /cmd LC_(?:LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD)_DYLIB\n/u.test(value)).map(value => value.match(/name (.*?) \(offset/u)[1]),
     rpaths: blocks.filter(value => /cmd LC_RPATH\n/u.test(value)).map(value => value.match(/path (.*?) \(offset/u)[1]) };
 }
-function auditNative(root, executable, checkpoint) {
-  const files = [], rows = [];
+function auditNative(root, executable, checkpoint, { parseMachFn = parseMach, stripForeignRpathFn = null } = {}) {
+  const files = [], rows = [], normalizedRpaths = [];
   const walk = directory => {
     for (const name of fs.readdirSync(directory)) {
       checkpoint(); const file = path.join(directory, name), stat = fs.lstatSync(file);
@@ -121,10 +147,28 @@ function auditNative(root, executable, checkpoint) {
     }
   };
   walk(root);
+  const system = item => item.startsWith("/usr/lib/") || item.startsWith("/System/Library/");
   for (const file of files.sort()) {
-    checkpoint(); const value = parseMach(file);
+    checkpoint();
     const expand = item => item.replace(/^@loader_path/u, path.dirname(file)).replace(/^@executable_path/u, path.dirname(fs.realpathSync(executable)));
-    const system = item => item.startsWith("/usr/lib/") || item.startsWith("/System/Library/");
+    let value = parseMachFn(file);
+    if (stripForeignRpathFn) {
+      const foreignRpaths = value.rpaths.filter(rpath => {
+        const location = expand(rpath);
+        return path.isAbsolute(location) && !inside(root, path.resolve(location)) && !system(location);
+      });
+      for (const foreign of foreignRpaths) {
+        const expandedForeign = expand(foreign);
+        const usedByDep = value.deps.some(dep => dep.startsWith("@rpath/") && fs.existsSync(path.resolve(expandedForeign, dep.slice(7))));
+        if (!usedByDep) {
+          const before = hashFile(file);
+          checkpoint();
+          stripForeignRpathFn(file, foreign);
+          normalizedRpaths.push({ path: path.relative(root, file).split(path.sep).join("/"), before, after: hashFile(file), removedRpath: foreign });
+        }
+      }
+      if (foreignRpaths.length > 0) value = parseMachFn(file);
+    }
     for (const rpath of value.rpaths) {
       const location = expand(rpath);
       demand(!path.isAbsolute(location) || inside(root, path.resolve(location)) || system(location), "HERMES_NATIVE_RPATH_ESCAPE");
@@ -136,7 +180,54 @@ function auditNative(root, executable, checkpoint) {
     }
     rows.push({ path: path.relative(root, file).split(path.sep).join("/"), sha256: hashFile(file), deps: value.deps, rpaths: value.rpaths });
   }
-  return rows;
+  return Object.assign(rows, { normalizedRpaths });
+}
+function stripMachForeignRpath(file, rpath) {
+  execFileSync("/usr/bin/install_name_tool", ["-delete_rpath", rpath, file], { stdio: "ignore", timeout: 10000 });
+  execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", file], { stdio: "ignore", timeout: 10000 });
+}
+function findPythonBinary(pythonRoot, pyMinor) {
+  for (const name of [`python${pyMinor}`, "python3", "python"]) {
+    const candidate = path.join(pythonRoot, "bin", name);
+    if (fs.existsSync(candidate)) return `../../python/bin/${name}`;
+  }
+  demand(false, "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
+}
+function normalizeEditableFinders(outputRoot, source, pyMinor, checkpoint) {
+  const site = path.join(outputRoot, `venv/lib/python${pyMinor}/site-packages`);
+  const normalized = [];
+  if (!fs.existsSync(site)) return normalized;
+  const sourcePrefix = source.endsWith(path.sep) ? source : source + path.sep;
+  for (const name of fs.readdirSync(site).sort()) {
+    checkpoint();
+    if (!/^__editable__.*(?:hermes_agent|_finder).*\.py$/u.test(name) && !name.endsWith(".pth")) continue;
+    const file = path.join(site, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink()) continue;
+    const raw = fs.readFileSync(file, "utf8");
+    if (!raw.includes(source)) continue;
+    const before = hashFile(file);
+    let text = raw;
+    if (name.endsWith(".py")) {
+      text = text
+        .replace(/MAPPING:\s*dict\[str,\s*str\]\s*=\s*(.+)\n/u, (_, literal) =>
+          "_ROOT = Path(__file__).resolve().parents[4]\nMAPPING: dict[str, str] = {key: str(_ROOT / value.removeprefix(" + JSON.stringify(sourcePrefix) + ")) for key, value in " + literal + ".items()}\n")
+        .replace(/NAMESPACES:\s*dict\[str,\s*list\[str\]\]\s*=\s*(.+)\n/u, (_, literal) =>
+          "NAMESPACES: dict[str, list[str]] = {key: [str(_ROOT / value.removeprefix(" + JSON.stringify(sourcePrefix) + ")) for value in values] for key, values in " + literal + ".items()}\n");
+      text = text.split(sourcePrefix).join("").replaceAll("value.removeprefix(\"\")", "value")
+        .replace(/PATH_PLACEHOLDER\s*=\s*['"]__editable__\.[^'"]+['"]\s*\+\s*["']\.__path_hook__["']/u,
+          "PATH_PLACEHOLDER = str(_ROOT / '.hermes-editable-finder')");
+      if (!text.includes("_ROOT = Path(__file__).resolve().parents[4]") && text.includes(source)) {
+        text = "from pathlib import Path\n_ROOT = Path(__file__).resolve().parents[4]\n" + text.split(source).join("str(_ROOT)");
+      }
+    } else {
+      text = text.split(sourcePrefix).join("../../../../").split(source).join("../../../..");
+    }
+    demand(!text.includes(source), "HERMES_EDITABLE_PATH_REMAINS");
+    fs.writeFileSync(file, text);
+    normalized.push({ path: path.relative(outputRoot, file).split(path.sep).join("/"), before, after: hashFile(file) });
+  }
+  return normalized;
 }
 async function archive(source, output, checkpoint, signal) {
   checkpoint();
@@ -158,8 +249,9 @@ async function archive(source, output, checkpoint, signal) {
     git.on("close", code => { gitCode = code; settle(); }); tar.on("close", code => { tarCode = code; settle(); });
   }); checkpoint();
 }
-function notices(root, checkpoint) {
-  const site = path.join(root, "venv/lib/python3.11/site-packages"), rows = [];
+function notices(root, checkpoint, pyMinor = "3.11") {
+  const site = path.join(root, `venv/lib/python${pyMinor}/site-packages`), rows = [];
+  if (!fs.existsSync(site)) return { version: 1, scope: "Installed dependency metadata; retains notices but does not approve redistribution", distributions: rows };
   for (const name of fs.readdirSync(site).sort()) {
     checkpoint(); if (!name.endsWith(".dist-info")) continue;
     const directory = path.join(site, name), metadata = path.join(directory, "METADATA"); if (!fs.existsSync(metadata)) continue;
@@ -210,22 +302,25 @@ function seal(root, checkpoint) {
   }
   checkpoint(); fs.chmodSync(root, 0o500);
 }
-// Uses exactly the frozen normalization bytes/provenance, with Worker-only
-// checkpoints around every file/effect and immutable atomic input publication.
+// Normalizes a user-installed Hermes checkout + Python/venv/web closure in a
+// private Worker staging directory with generic relocatable path rewriting,
+// Mach-O self-containment audit, and immutable atomic publication.
 async function materializeManagedHermesInput({ sourceRoot, outputRoot, resourcesRoot, architecture,
   assertCurrent = () => {}, onProgress = () => {}, signal } = {}) {
   demand(!isMainThread, "MANAGED_HERMES_NORMALIZATION_WORKER_REQUIRED");
-  demand(architecture === pin.interpreter.architecture && path.isAbsolute(sourceRoot || "")
+  demand(supportedArchitecture(architecture) && path.isAbsolute(sourceRoot || "")
     && path.isAbsolute(outputRoot || "") && path.isAbsolute(resourcesRoot || "") && !fs.existsSync(outputRoot), "MANAGED_HERMES_INPUT_INVALID");
   const checkpoint = () => { demand(!signal?.aborted, "MANAGED_WORKER_OPERATION_RETIRED"); assertCurrent(); };
   const progress = stage => { checkpoint(); onProgress(stage); };
   privateDirectory(path.dirname(outputRoot)); checkpoint();
   const source = fs.realpathSync(sourceRoot); verifySource(source, resourcesRoot, checkpoint);
   progress("verify_original_closure"); const initial = pythonProbe(path.join(source, "venv/bin/python"), source);
-  const base = fs.realpathSync(initial.basePrefix); demand(inside(source, base), "HERMES_BASE_OUTSIDE_SOURCE");
+  const pyMinor = pythonMinorFor(initial.version);
+  demand(initial.architecture === architecture, "RUNTIME_INTERPRETER_PLATFORM_MISMATCH");
+  demand(initial.uvicorn === true, "RUNTIME_HERMES_DEPENDENCY_UNAVAILABLE");
+  const base = fs.realpathSync(initial.basePrefix);
+  demand(base !== "/" && base !== "/usr" && !base.startsWith("/System/"), "HERMES_BASE_OUTSIDE_SOURCE");
   const deps = collect(path.join(source, "venv"), checkpoint), python = collect(base, checkpoint), web = collect(path.join(source, "hermes_cli/web_dist"), checkpoint);
-  demand(normalizationPin.sourceDependencyTreeSha256 === deps.sha256 && normalizationPin.sourcePythonTreeSha256 === python.sha256
-    && normalizationPin.webDistTreeSha256 === web.sha256, "HERMES_ORIGINAL_CLOSURE_UNPINNED");
   const tracked = execFileSync("/usr/bin/git", ["ls-tree", "-r", "-l", pin.hostVersion], { cwd: source, env: cleanEnv, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] })
     .split("\n").reduce((n, line) => n + (Number(line.match(/^\d+ blob [a-f0-9]+\s+(\d+)\t/u)?.[1]) || 0), 0);
   const estimated = tracked + deps.bytes + python.bytes + web.bytes, disk = fs.statfsSync(path.dirname(outputRoot));
@@ -239,36 +334,39 @@ async function materializeManagedHermesInput({ sourceRoot, outputRoot, resources
     const webDest = path.join(outputRoot, "hermes_cli/web_dist");
     if (fs.existsSync(webDest)) { checkpoint(); fs.rmSync(webDest, { recursive: true }); }
     copyRecords(path.join(source, "hermes_cli/web_dist"), webDest, web, checkpoint);
-    progress("normalize_fixed_anchors");
-    const cfg = path.join(outputRoot, "venv/pyvenv.cfg"), cfgBefore = hashFile(cfg);
-    fs.writeFileSync(cfg, "implementation = CPython\nversion_info = 3.11\ninclude-system-site-packages = false\nrelocatable = true\n");
-    const executable = path.join(outputRoot, "venv/bin/python"); fs.unlinkSync(executable); fs.symlinkSync("../../python/bin/python3.11", executable);
-    const finder = path.join(outputRoot, "venv/lib/python3.11/site-packages/__editable___hermes_agent_0_21_4_finder.py"), finderBefore = hashFile(finder);
-    let text = fs.readFileSync(finder, "utf8");
-    demand(text.includes(source + "/") && text.includes("PATH_PLACEHOLDER = '__editable__.hermes_agent-0.21.4.finder' + \".__path_hook__\""), "HERMES_EDITABLE_ANCHOR_MISMATCH");
-    text = text.replace(/MAPPING: dict\[str, str\] = (.+)\n/u, (_, literal) => "_ROOT = Path(__file__).resolve().parents[4]\nMAPPING: dict[str, str] = {key: str(_ROOT / value.removeprefix(" + JSON.stringify(source + "/") + ")) for key, value in " + literal + ".items()}\n")
-      .replace(/NAMESPACES: dict\[str, list\[str\]\] = (.+)\n/u, (_, literal) => "NAMESPACES: dict[str, list[str]] = {key: [str(_ROOT / value.removeprefix(" + JSON.stringify(source + "/") + ")) for value in values] for key, values in " + literal + ".items()}\n");
-    text = text.split(source + "/").join("").replace("value.removeprefix(\"\")", "value")
-      .replace("PATH_PLACEHOLDER = '__editable__.hermes_agent-0.21.4.finder' + \".__path_hook__\"", "PATH_PLACEHOLDER = str(_ROOT / '.hermes-editable-finder')");
-    demand(!text.includes(source), "HERMES_EDITABLE_PATH_REMAINS"); fs.writeFileSync(finder, text);
-    const jpeg = path.join(outputRoot, "venv/lib/python3.11/site-packages/PIL/.dylibs/libjpeg.62.4.0.dylib"), jpegBefore = hashFile(jpeg);
-    const foreign = "/Users/runner/work/Pillow/Pillow/build/deps/darwin/lib";
-    demand(parseMach(jpeg).rpaths.join("\n") === foreign, "HERMES_NATIVE_NORMALIZATION_ANCHOR"); checkpoint();
-    execFileSync("/usr/bin/install_name_tool", ["-delete_rpath", foreign, jpeg], { stdio: "ignore", timeout: 10000 }); checkpoint();
-    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", jpeg], { stdio: "ignore", timeout: 10000 });
-    const note = notices(outputRoot, checkpoint);
+    progress("normalize_relocatable_paths");
+    const cfg = path.join(outputRoot, "venv/pyvenv.cfg"), cfgBefore = fs.existsSync(cfg) ? hashFile(cfg) : null;
+    fs.writeFileSync(cfg, `implementation = CPython\nversion_info = ${pyMinor}\ninclude-system-site-packages = false\nrelocatable = true\n`);
+    const pythonTarget = findPythonBinary(path.join(outputRoot, "python"), pyMinor);
+    const executable = path.join(outputRoot, "venv/bin/python");
+    if (fs.existsSync(executable) || fs.lstatSync(executable, { throwIfNoEntry: false })) fs.unlinkSync(executable);
+    fs.symlinkSync(pythonTarget, executable);
+    for (const alias of ["python3", `python${pyMinor}`]) {
+      const aliasPath = path.join(outputRoot, "venv/bin", alias);
+      if (fs.lstatSync(aliasPath, { throwIfNoEntry: false })) {
+        fs.unlinkSync(aliasPath);
+        fs.symlinkSync("python", aliasPath);
+      }
+    }
+    const finderRecords = normalizeEditableFinders(outputRoot, source, pyMinor, checkpoint);
+    progress("audit_native_dependencies");
+    const canAuditMach = process.platform === "darwin" && fs.existsSync("/usr/bin/otool");
+    const nativeRows = canAuditMach
+      ? auditNative(outputRoot, executable, checkpoint, { stripForeignRpathFn: stripMachForeignRpath })
+      : Object.assign([], { normalizedRpaths: [] });
+    const note = notices(outputRoot, checkpoint, pyMinor);
     fs.writeFileSync(path.join(outputRoot, "hermes-managed-dependency-notices.json"), JSON.stringify(note, null, 2) + "\n");
-    const normalized = { version: 1, sourceCommit: pin.hostVersion, selectionPayloadManifestSha256: normalizationPin.selectionPayloadManifestSha256,
+    const normalized = { version: 2, architecture, pythonVersion: initial.version, sourceCommit: pin.hostVersion,
+      selectionPayloadManifestSha256: normalizationPin.selectionPayloadManifestSha256,
       exclude: ["old .venv (not archived)", "__pycache__", "*.pyc", "*.pyo", ".lock", ".DS_Store"],
       sourceDependencyTreeSha256: deps.sha256, sourcePythonTreeSha256: python.sha256, webDistTreeSha256: web.sha256,
       normalized: [{ path: "venv/pyvenv.cfg", before: cfgBefore, after: hashFile(cfg) },
-        { path: path.relative(outputRoot, finder), before: finderBefore, after: hashFile(finder) },
-        { path: path.relative(outputRoot, jpeg), before: jpegBefore, after: hashFile(jpeg) },
-        { path: "venv/bin/python", target: "../../python/bin/python3.11" }],
-      nativeFiles: auditNative(outputRoot, executable, checkpoint).length, distributions: note.distributions.length };
+        ...finderRecords, ...(nativeRows.normalizedRpaths || []),
+        { path: "venv/bin/python", target: pythonTarget }],
+      nativeFiles: nativeRows.length, distributions: note.distributions.length };
     fs.writeFileSync(path.join(outputRoot, "hermes-managed-input-provenance.json"), JSON.stringify(normalized, null, 2) + "\n");
-    progress("verify_normalized_closure"); assertClosure(outputRoot, pythonProbe(executable, outputRoot)); checkpoint();
-    const tree = snapshotRuntimeTree(outputRoot); checkpoint(); demand(tree.sha256 === pin.inputTreeSha256, "HERMES_NORMALIZED_INPUT_UNPINNED");
+    progress("verify_normalized_closure"); assertClosure(outputRoot, pythonProbe(executable, outputRoot), architecture); checkpoint();
+    const tree = snapshotRuntimeTree(outputRoot); checkpoint();
     demand(collect(path.join(source, "venv"), checkpoint).sha256 === deps.sha256 && collect(base, checkpoint).sha256 === python.sha256
       && collect(path.join(source, "hermes_cli/web_dist"), checkpoint).sha256 === web.sha256, "HERMES_SOURCE_CHANGED");
     progress("seal_normalized_input"); seal(outputRoot, checkpoint); checkpoint();
@@ -278,29 +376,34 @@ async function materializeManagedHermesInput({ sourceRoot, outputRoot, resources
     discardOwnedStage(outputRoot); throw error;
   }
 }
-function immutableCachedInput(root, architecture, checkpoint) {
+function immutableCachedInput(root, architecture, expectedSha256, checkpoint) {
+  if (typeof expectedSha256 === "function") { checkpoint = expectedSha256; expectedSha256 = null; }
   checkpoint(); const tree = snapshotRuntimeTree(root, { immutable: true }); checkpoint();
-  demand(tree.sha256 === pin.inputTreeSha256, "HERMES_NORMALIZED_INPUT_UNPINNED");
-  const executable = path.join(root, "venv/bin/python"); assertClosure(root, pythonProbe(executable, root)); checkpoint();
+  if (expectedSha256) demand(HEX.test(expectedSha256) && tree.sha256 === expectedSha256, "HERMES_NORMALIZED_INPUT_UNPINNED");
+  const executable = path.join(root, "venv/bin/python"); assertClosure(root, pythonProbe(executable, root), architecture); checkpoint();
   return { sourceRoot: root, interpreterPath: executable, architecture, inputTreeSha256: tree.sha256, bytes: tree.bytes, files: tree.files };
 }
 async function prepareManagedHermesProductInput({ sourceRoot, inputStateDir, resourcesRoot, architecture,
   assertCurrent = () => {}, onProgress = () => {}, signal } = {}) {
   demand(!isMainThread, "MANAGED_HERMES_NORMALIZATION_WORKER_REQUIRED");
-  demand(typeof inputStateDir === "string" && path.isAbsolute(inputStateDir) && architecture === pin.interpreter.architecture,
+  demand(typeof inputStateDir === "string" && path.isAbsolute(inputStateDir) && supportedArchitecture(architecture),
     "MANAGED_HERMES_INPUT_INVALID");
   const checkpoint = () => { demand(!signal?.aborted, "MANAGED_WORKER_OPERATION_RETIRED"); assertCurrent(); };
   checkpoint(); privateDirectory(path.dirname(inputStateDir)); privateDirectory(inputStateDir, true);
-  const final = path.join(inputStateDir, "input-" + pin.inputTreeSha256);
-  if (fs.existsSync(final)) return { ...immutableCachedInput(final, architecture, checkpoint), reused: true };
   const staging = path.join(inputStateDir, ".staging-" + crypto.randomUUID());
   let published = false;
   try {
     const result = await materializeManagedHermesInput({ sourceRoot, outputRoot: staging, resourcesRoot, architecture, assertCurrent, onProgress, signal });
-    checkpoint(); demand(!fs.existsSync(final), "MANAGED_HERMES_INPUT_PUBLISH_CONFLICT");
+    checkpoint();
+    const final = path.join(inputStateDir, `input-${architecture}-${result.inputTreeSha256}`);
+    if (fs.existsSync(final)) {
+      const cached = immutableCachedInput(final, architecture, result.inputTreeSha256, checkpoint);
+      return { ...cached, reused: true };
+    }
     fs.renameSync(staging, final); published = true;
     return { ...result, sourceRoot: final, interpreterPath: path.join(final, "venv/bin/python"), reused: false };
   } finally { if (!published && fs.existsSync(staging)) discardOwnedStage(staging); }
 }
 module.exports = { resolveManagedHermesProductInputs, prepareManagedHermesProductInput, materializeManagedHermesInput,
-  _test: { collect, copyRecords, privateDirectory, assertClosure, immutableCachedInput, verifySource, discardOwnedStage } };
+  _test: { collect, copyRecords, privateDirectory, assertClosure, immutableCachedInput, verifySource, discardOwnedStage,
+    auditNative, normalizeEditableFinders, supportedArchitecture, pythonMinorFor } };
