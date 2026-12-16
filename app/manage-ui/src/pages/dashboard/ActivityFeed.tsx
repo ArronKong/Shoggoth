@@ -19,7 +19,8 @@ import { useStickyState } from "../../lib/useStickyState";
 import ApprovalRow from "./ApprovalRow";
 import { activityStatusRows } from "./activityStatusRows";
 import { DashboardActivitySkeleton } from "./DashboardSkeleton";
-import WatchActivityModal, { watchActivityPreview } from "./WatchActivityModal";
+import activityPreview from "./activityPreview";
+import WatchActivityModal from "./WatchActivityModal";
 
 // 任务包含定时任务与已投递的「帮你盯」消息。灵感单列。
 // - 首屏来自 summary.activityPage（默认筛选第一页）；筛选/加载更多走
@@ -47,8 +48,6 @@ export function isVisibleDashboardActivity(entry: DashboardActivityEntry): entry
 function fmtClock(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
-
-const stripMdMarks = (s: string): string => s.replace(/[*_`#]{1,}/g, "").replace(/\s+/g, " ").trim();
 
 const entryOrder = (a: DashboardActivityEntry, b: DashboardActivityEntry): number =>
   a.occurredAt !== b.occurredAt ? b.occurredAt - a.occurredAt : a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
@@ -261,7 +260,6 @@ export default function ActivityFeed({
   }, [hasMore, nextCursor, busy, fetchError, loading, unavailable]);
 
   const rowSubtitle = (e: VisibleActivity): string => {
-    if (e.kind === "condition_watch") return watchActivityPreview(e.summary);
     if (e.kind === "cron" && e.backendId === "shoggoth" && e.severity === "error" && e.run.error) {
       return translateGatewayError(e.run.error, t);
     }
@@ -269,9 +267,9 @@ export default function ActivityFeed({
     if (e.kind === "cron" && e.run.deliveryTarget === "group" && e.run.status === "ok" && !e.run.groupChat) return "";
     if (e.kind === "inspiration") {
       const state = t(`inspiration.status.${e.inspiration.status}`);
-      return e.summary ? `${state} · ${stripMdMarks(e.summary)}` : state;
+      return e.summary ? `${state} · ${activityPreview(e)}` : state;
     }
-    return e.summary ? stripMdMarks(e.summary) : "";
+    return activityPreview(e);
   };
 
   const kindLabel = (k: typeof KIND_FILTERS[number]): string =>

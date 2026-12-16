@@ -11,7 +11,7 @@ const { resolveCodexRuntimeLayout } = require("../app/agent-service/codex-runtim
 const { namedPermissionConfig, ownedShellEnvironmentConfig, boundedLocalFeatureConfig, assertOwnedFeatureInventory,
   permissionConfigArgs, wrapOwnedPermissionHost } = require("./codex-owned-permissions-fixture.cjs");
 const REPO = path.resolve(__dirname, ".."), MAIN = process.env.SHOGGOTH_TEST_RUNTIME_REPO || REPO;
-const EXPECTED_BINARY_SHA = "9248cfeebec9b4cc3034d5114caab10fbf426cbfa79dba410c5fa1b72762abd6";
+const EXPECTED_BINARY_SHA = "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53";
 const hash = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
 const beforeSource = Object.fromEntries(["app/agent-service/codex-runtime-host.js", "app/agent-service/codex-runtime-adapter.js", "app/agent-service/codex-schema-contract.js"].map(relative => [relative, hash(path.join(REPO, relative))]));
