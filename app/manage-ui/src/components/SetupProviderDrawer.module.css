@@ -1,0 +1,163 @@
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 420px;
+  max-width: 100vw;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-surface-1);
+  border-left: 1px solid var(--ui-hairline);
+  color: var(--ui-text-1);
+  box-shadow: var(--ui-shadow-hover);
+  animation: drawerSlideIn var(--ui-motion-modal-enter) var(--ui-motion-modal-ease);
+}
+
+@keyframes drawerSlideIn {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    animation: none;
+  }
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px 16px;
+  flex-shrink: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--ui-text-1);
+}
+
+.closeBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text-2);
+  cursor: pointer;
+  transition: background-color var(--ui-motion-state) ease, color var(--ui-motion-state) ease;
+}
+
+.closeBtn:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-text-1);
+}
+
+.closeBtn:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.tabsWrap {
+  padding: 0 24px 20px;
+  flex-shrink: 0;
+}
+
+.tablist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--ui-canvas);
+  border: 1px solid var(--ui-control-border);
+}
+
+.tab {
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color var(--ui-motion-state) ease, color var(--ui-motion-state) ease;
+}
+
+.tab:hover {
+  color: var(--ui-text-1);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+
+.tabActive,
+.tabActive:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-text-1);
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 24px 24px;
+}
+
+/* Remove top separator inherited from ShoggothProviderSetup when rendered inside the drawer. */
+.panel > div {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.footer {
+  flex-shrink: 0;
+  padding: 16px 24px 20px;
+  border-top: 1px solid var(--ui-hairline);
+  display: flex;
+  justify-content: center;
+}
+
+.notNowBtn {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text-2);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--ui-motion-state) ease, color var(--ui-motion-state) ease;
+}
+
+.notNowBtn:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-text-1);
+}
+
+.notNowBtn:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}

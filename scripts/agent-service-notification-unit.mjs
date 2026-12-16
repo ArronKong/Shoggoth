@@ -140,7 +140,7 @@ const doc = {
 };
 const localRequire = name => {
   if (name === "react") return { ...React, lazy: () => () => null };
-  if (name === "react-router-dom") return { useLocation: () => ({ pathname, search: "" }),
+  if (name === "react-router-dom") return { useLocation: () => ({ pathname, search: "" }), useNavigate: () => () => {},
     NavLink: () => null, Navigate: () => null, Route: () => null, Routes: () => null };
   if (name === "react-i18next") return { useTranslation: () => ({ t }) };
   if (name.endsWith("/components/ui")) return { useToast: () => toast };
@@ -154,6 +154,18 @@ const localRequire = name => {
   if (name.endsWith("/lib/agentServiceRestart")) return module.exports;
   if (name.endsWith("/lib/inspiration-navigation")) return { useInspirationReturnTarget: () => "/inspirations" };
   if (name.endsWith("/lib/pinnedPages")) return { usePinnedPages: () => [], usePagePinNotice: () => undefined };
+  if (name.endsWith("/lib/useOnboardingSetup")) return {
+    useOnboardingSetup: () => ({
+      showBanner: false,
+      drawerOpen: false,
+      providerSnapshot: null,
+      openDrawer: () => {},
+      closeDrawer: () => {},
+      dismissBanner: () => {},
+      handleBuiltInConfigured: async () => {},
+      handleCustomEndpointConfigured: async () => false,
+    }),
+  };
   if (name.endsWith("/lib/useScrollFade")) return { useScrollFade: () => ({}) };
   if (name.endsWith("/lib/usePinnedPageReorder")) return { usePinnedPageReorder: () => ({}) };
   if (name.endsWith("/lib/navigation-guard")) return { useNavigationRequest: () => () => {} };
