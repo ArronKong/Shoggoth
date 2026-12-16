@@ -712,6 +712,7 @@ class RemoteMcpClient {
   }
   async listTools() {
     await this.start();
+    if (this.closed || !this.client) throw clientError("MCP_SERVER_EXITED", "MCP 连接已关闭");
     const tools = []; const seen = new Set(); let cursor;
     do {
       let result;
