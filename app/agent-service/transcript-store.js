@@ -36,7 +36,7 @@ const MAX_CACHED_JOURNAL_BYTES = 256 * 1024 * 1024;
 const MAX_CACHED_CONTEXT_CONTENT_BYTES = 64 * 1024 * 1024;
 const MAX_USAGE_TOOL_ROWS = 32;
 const MAX_USAGE_ACTIVITY_ROWS = 240;
-const { normalizeBorrowedMemoryRefs, extractBorrowedMemoryRefs, mergeBorrowedMemoryRefs,
+const { normalizeBorrowedMemoryRefs, isBorrowedMemoryDerived, extractBorrowedMemoryRefs, mergeBorrowedMemoryRefs,
   isReferentialMemoryRequest, sanitizeBorrowedToolContent } = require("./shoggoth-memory/borrowed-memory-provenance.cjs");
 const { stableJson } = require("../core/object-json-helpers");
 
@@ -356,9 +356,9 @@ class TranscriptStore {
       profileId: state.profileId,
       sessionId: state.sessionId,
       eventId: record.type === "event.append" ? record.payload.id : record.payload.eventId,
-      revision: state.revision,
-      lastEventSeq: state.lastEventSeq,
-      sourceIdentity: state.indexDigests.at(-1),
+      revision: record.seq,
+      lastEventSeq: record.type === "event.append" ? record.payload.seq : state.lastEventSeq,
+      sourceIdentity: state.indexDigests[record.seq],
     });
     // Capture current subscriptions, rather than giving a later subscriber an
     // old commit. Membership checks also discard queued events after close,
@@ -432,7 +432,7 @@ class TranscriptStore {
       byId: new Map(),
       eventIdsByRun: new Map(),
       visibleUserEventsByRun: new Map(),
-      visibleNoticeCount: 0,
+      visibleNoticeCount: 0, watchNoticeIds: [],
       indexDigests: [INDEX_CHAIN_SEED],
       derivedTitleRevision: -1,
       derivedTitle: null,
@@ -495,7 +495,10 @@ class TranscriptStore {
       }
       state.lastEventSeq = event.seq;
       this._updateVisibleUserRun(state, event, 1);
-      if (isPublishedNoticeEvent(event)) state.visibleNoticeCount++;
+      if (isPublishedNoticeEvent(event)) {
+        state.visibleNoticeCount++;
+        if (event.content.proactiveNotice?.kind === "condition_watch") state.watchNoticeIds.push(event.id);
+      }
       if (event.kind === "status" && event.content?.transcriptType === "context.transfer") {
         state.contextTransferEvents.push(event);
       }
@@ -710,7 +713,7 @@ class TranscriptStore {
     return this._load(profileId, sessionId).events;
   }
 
-  _appendRecord(state, type, payload) {
+  _appendRecord(state, type, payload, following = null) {
     this._assertOpen(true);
     const targets = this._paths(state.profileId, state.sessionId);
     const record = {
@@ -720,7 +723,14 @@ class TranscriptStore {
       payload,
     };
     record.checksum = recordChecksum(record);
-    const line = `${stableJson(record)}\n`;
+    // An already completed dialogue can share one capacity check, journal
+    // write and fsync. Keep the same individually checksummed records on disk.
+    let line = `${stableJson(record)}\n`, second;
+    if (following) {
+      second = { schemaVersion: TRANSCRIPT_SCHEMA_VERSION, seq: record.seq + 1, type, payload: following };
+      second.checksum = recordChecksum(second);
+      line += `${stableJson(second)}\n`;
+    }
     const currentSize = lstatIfExists(targets.log)?.size || 0;
     if (currentSize + Buffer.byteLength(line, "utf8") > this.maxLogBytes) {
       throw transcriptError("TRANSCRIPT_LOG_TOO_LARGE", "Transcript journal 超过容量限制");
@@ -764,6 +774,7 @@ class TranscriptStore {
       throw failure;
     }
     this._validateRecord(record, state.revision + 1, state);
+    if (second) this._validateRecord(second, state.revision + 1, state);
     state.journalBytes += Buffer.byteLength(line, "utf8");
     this._bumpChangeRevision(state.profileId);
     if (type !== "event.append") this._bumpInvalidationRevision(state.profileId);
@@ -783,6 +794,7 @@ class TranscriptStore {
     }
     this._evictIdleSessions(this._sessionKey(state.profileId, state.sessionId));
     this._queueChange(state, record);
+    if (second) this._queueChange(state, second);
     return record;
   }
 
@@ -808,11 +820,37 @@ class TranscriptStore {
   appendEvent(input) {
     this._assertOpen(true);
     const state = this._load(input.profileId, input.sessionId);
+    const event = this._prepareEvent(state, input);
+    if (!state.byId.has(event.id)) this._appendRecord(state, "event.append", event);
+    return structuredClone(state.byId.get(event.id));
+  }
+
+  // Called only for two plain, already completed messages outside a WorkRun.
+  // Validate both before writing either and never replay a partial/conflicting pair.
+  appendDialogue({ profileId, sessionId, user, assistant }) {
+    this._assertOpen(true);
+    const state = this._load(profileId, sessionId);
+    const prepare = (kind, entry, offset) => this._prepareEvent(state, {
+      profileId, sessionId, kind, id: entry.id, content: entry.content,
+    }, offset);
+    const question = prepare("user", user, 1);
+    const answer = prepare("assistant", assistant, 2);
+    if (answer.seq !== question.seq + 1 || question.id === answer.id
+      || state.byId.has(question.id) !== state.byId.has(answer.id)) {
+      throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript dialogue 输入冲突");
+    }
+    if (!state.byId.has(question.id)) this._appendRecord(state, "event.append", question, answer);
+  }
+
+  _prepareEvent(state, input, offset = 1) {
     const existing = state.byId.get(input.id);
     let content = input.content;
     let contextContent = input.contextContent;
     const output = ["assistant", "tool_call", "tool_result", "artifact"].includes(input.kind);
-    const history = output || (input.kind === "user" && isReferentialMemoryRequest(content?.text))
+    const independentWatch = input.independentWatchPublication === true && !input.borrowedMemoryProjection
+      && isPublishedNoticeEvent(input) && content.proactiveNotice?.kind === "condition_watch"
+      && (!existing || !isBorrowedMemoryDerived(existing));
+    const history = (output && !independentWatch) || (input.kind === "user" && isReferentialMemoryRequest(content?.text))
       ? this._borrowedHistory(state, existing?.seq ?? state.lastEventSeq) : null;
     let inherited = history?.refs ?? [];
     let derived = content?.borrowedMemoryDerived === true;
@@ -869,7 +907,7 @@ class TranscriptStore {
       id: input.id,
       sessionId: input.sessionId,
       runId: input.runId ?? null,
-      seq: existing?.seq ?? state.lastEventSeq + 1,
+      seq: existing?.seq ?? state.lastEventSeq + offset,
       kind: input.kind,
       content,
       runtimeRef: input.runtimeRef ?? null,
@@ -889,14 +927,10 @@ class TranscriptStore {
     if (safe === false || safe?.then) {
       throw transcriptError("TRANSCRIPT_SECRET_REJECTED", "Transcript event 含敏感信息");
     }
-    if (existing) {
-      if (stableJson(existing) !== stableJson(event)) {
-        throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript event id 输入冲突");
-      }
-      return structuredClone(existing);
+    if (existing && stableJson(existing) !== stableJson(event)) {
+      throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript event id 输入冲突");
     }
-    this._appendRecord(state, "event.append", event);
-    return structuredClone(state.byId.get(event.id));
+    return event;
   }
 
   setContextExcluded(input) {
@@ -930,6 +964,11 @@ class TranscriptStore {
     if (runId === undefined) return state.events;
     if (runId === null) return state.events.filter(event => event.runId === null);
     return (state.eventIdsByRun.get(runId) || []).map(id => state.byId.get(id));
+  }
+
+  watchNoticesView(profileId, sessionId) {
+    const state = this._load(profileId, sessionId);
+    return state.watchNoticeIds.map(id => state.byId.get(id));
   }
 
   runEventsView(profileId, sessionId, runId) {

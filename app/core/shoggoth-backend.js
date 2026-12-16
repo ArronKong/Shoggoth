@@ -3,6 +3,8 @@ const { runtimeFailureDetail, failureDetailText } = require("../agent-service/ru
 const { classifyProviderFailureDetail } = require("../agent-service/runtime-provider-errors");
 const { CodexAutomationBackend, isCodexAutomationId, isCodexAutomationOwner } = require("./codex-automation-backend");
 const codexAutomationProtocol = require("../agent-service/codex-automation-protocol");
+const companionProtocol = require("../agent-service/screen-companion");
+const { createChatStreamHooks } = require("./chat-stream-hooks");
 const codexDesktopProtocol = require("../agent-service/codex-desktop-session-protocol");
 const { describeAgentWorkspace } = require("../agent-service/chat-workspace");
 const { claimsNativeAgentId,
@@ -312,6 +314,7 @@ const CHAT_REQUEST_MESSAGES = Object.freeze({
   RUNTIME_AUTH_REQUIRED: CHAT_PUBLIC_MESSAGES.RUNTIME_AUTH_REQUIRED,
   CRON_MODEL_UNAVAILABLE: DOMAIN_PUBLIC_MESSAGES.CRON_MODEL_UNAVAILABLE,
   CRON_MODEL_UPDATE_BUSY: DOMAIN_PUBLIC_MESSAGES.CRON_MODEL_UPDATE_BUSY,
+  CRON_UPDATE_BUSY: DOMAIN_PUBLIC_MESSAGES.CRON_UPDATE_BUSY,
   CHAT_ATTACHMENT_INVALID: CHAT_PUBLIC_MESSAGES.CHAT_ATTACHMENT_INVALID,
   CHAT_ATTACHMENT_DELIVERY_FAILED: CHAT_PUBLIC_MESSAGES.CHAT_ATTACHMENT_DELIVERY_FAILED,
   CHAT_PAGE_QUOTE_UNAVAILABLE: "引用的页面暂时无法读取，消息尚未发送。请重新引用后再试",
@@ -326,6 +329,9 @@ const CONNECTION_MODES = new Set(["builtin-service", "native-runtime"]);
 const CLIENT_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const SAFE_ADAPTER_ERRORS = new WeakSet();
 const PUBLIC_SERVICE_ERROR_CODES = new Set([
+  ...companionProtocol.ERRORS,
+  ...require("../agent-service/native-extension-protocol").ERROR_CODES,
+  ...Object.keys(require("../agent-service/follow-up-protocol").errors),
   ...Object.keys(cliVersionProtocol.ERRORS),
   ...Object.keys(APPLE_DEVICE_PUBLIC_MESSAGES),
   "RUNTIME_MAX_TOKENS", "RUNTIME_MAX_TURN_REQUESTS", "RUNTIME_REFUSED",
@@ -569,6 +575,7 @@ function normalizeRuntimeCliAuth(entries) {
       || result.has(entry.runtimeAccountId)) {
       throw new TypeError("ShoggothBackend runtimeCliAuth 条目无效");
     }
+    if (!isRuntimeAvailable(entry.runtime)) continue;
     result.set(entry.runtimeAccountId, Object.freeze({
       runtime: entry.runtime,
       runtimeAccountId: entry.runtimeAccountId,
@@ -800,6 +807,13 @@ function gatewaySessionKey(agentId, sessionKey) {
   return `agent:${agentId}:${sessionKey}`;
 }
 
+// Where a delivered watch notice was posted, as the chat page addresses it.
+function watchActivityConversation({ conversation, agentId }) {
+  if (conversation?.kind === "group") return { kind: "group", groupId: conversation.groupId, ownerScope: conversation.ownerScope };
+  if (conversation?.kind === "chat" && agentId) return { kind: "chat", sessionKey: gatewaySessionKey(agentId, conversation.sessionKey) };
+  return undefined;
+}
+
 function parseGatewaySessionKey(value) {
   const match = /^agent:([A-Za-z0-9][A-Za-z0-9._:-]*):([0-9a-f-]+)$/u.exec(String(value || ""));
   if (!match || !UUID_PATTERN.test(match[2])) {
@@ -1021,6 +1035,7 @@ function validateServiceEventPage(value, params) {
 
 function validateServiceResult(method, value, params) {
   try {
+    if (companionProtocol.METHODS.has(method)) return companionProtocol.validateResult(method, value);
     if (method === "provider.list") {
       if (!Array.isArray(value)) throw new TypeError("Invalid provider list");
       return value.map(require("../agent-service/product-store").validateModelProvider);
@@ -1055,7 +1070,14 @@ function validateServiceResult(method, value, params) {
     if (memoryProviderOwnerProtocol.METHODS.includes(method)) return memoryProviderOwnerProtocol.validateResult(method, value);
     if (method.startsWith("provider.endpoints.")) return validateCustomEndpointResult(method, value);
     if (INSPIRATION_SERVICE_METHOD_SET.has(method)) return validateInspirationServiceResult(method, value);
-    if (method === "watch.activities") return require("../agent-service/condition-watch-protocol").validateResult(method, value);
+    if (method === "watch.activities" || method === "watch.noticeTarget")
+      return require("../agent-service/condition-watch-protocol").validateResult(method, value);
+    if (method === "notification.cron.claim") {
+      if (!exactObject(value, ["accepted"]) || typeof value.accepted !== "boolean") throw safeError(null, "CHAT_RESPONSE_INVALID");
+      return value;
+    }
+    if (method.startsWith("nativeExtension.")) return require("../agent-service/native-extension-protocol").validateResult(method, value, params);
+    if (method.startsWith("followUp.")) return require("../agent-service/follow-up-protocol").validateResult(method, value, params);
     if (PROACTIVE_SERVICE_METHOD_SET.has(method)) return validateProactiveServiceResult(method, value, params);
     if (webSettingsProtocol.METHODS.includes(method)) return webSettingsProtocol.validateResult(value);
     if (learningProtocol.METHODS.has(method)) return learningProtocol.validateResult(method, value);
@@ -1212,6 +1234,7 @@ function sessionToRow(profile, value, backendId) {
     displayName: title,
     ...(derivedTitle ? { derivedTitle } : {}),
     ...(value.inspirationId ? { inspirationId: value.inspirationId } : {}),
+    ...(value.source === "companion" ? { source: "companion" } : {}),
     ...(value.proactiveTarget ? { source: "proactive", proactiveTarget: true, mainSession: true } : {}),
     ...(value.source === "codex-desktop" ? { source: "codex-desktop",
       ...(value.codexDesktopWriter ? { codexDesktopWriter: value.codexDesktopWriter } : {}) } : {}),
@@ -1263,6 +1286,12 @@ function displayHistoryMessage(message, item) {
   if (item.type !== "error" || item.role !== "system" || message.role !== "system"
     || message.content.length !== 1 || message.content[0]?.type !== "text") return message;
   const code = message.content[0].text;
+  if (code === "FOLLOW_UP_CREATED_REPLY_INTERRUPTED" && message.notice === "followUpCreated"
+    || code === "SCHEDULE_SAVED_REPLY_INTERRUPTED" && message.notice === "scheduleSaved"
+    || code === "TASKS_SAVED_REPLY_INTERRUPTED" && message.notice === "tasksSaved") {
+    message.content[0].text = RUNTIME_START_MESSAGES[code];
+    return message;
+  }
   if (typeof code === "string" && SAFE_CODE_PATTERN.test(code) && (RUNTIME_START_MESSAGES[code] || message.failure)) {
     // The durable error code remains the identity for terminal recovery.
     if (message.failure) message.failure = runtimeFailureDetail(message.failure);
@@ -1463,6 +1492,7 @@ class ShoggothBackend extends AgentBackend {
     try { new Intl.DateTimeFormat("en", { timeZone: this.timeZone }).format(0); } catch {
       throw new TypeError("ShoggothBackend timeZone 必须是有效 IANA 时区");
     }
+    this._pendingCompanionVoice = new Map();
     this._profilesByAgent = new Map();
     this._profilesById = new Map();
     this._sessionsByKey = new Map();
@@ -1585,9 +1615,13 @@ class ShoggothBackend extends AgentBackend {
         oauthAccountQuota: true,
         dashboardRuns: true,
         conditionWatchActivity: true,
+        followUps: true,
+        screenCompanion: true,
+        nativeExtensions: true,
         agentHarness: true,
         agentFiles: true,
         nativeCapacity: true,
+        memoryPreferences: true,
         nativeMemoryConfig: true,
         nativeMemorySharingConfig: true,
         runtimeBindings: true,
@@ -2144,6 +2178,7 @@ class ShoggothBackend extends AgentBackend {
     }
     for (const poll of this._polls) poll.cancelled = true;
     this._polls.clear();
+    this._pendingCompanionVoice.clear();
     this._profilesByAgent = new Map();
     this._profilesById = new Map();
     this._sessionsByKey = new Map();
@@ -2184,10 +2219,15 @@ class ShoggothBackend extends AgentBackend {
     if (this._state !== "started" && !this._startGenerationActive(generation)) return false;
     try {
       const status = await this._call("service.status", {}, { timeoutMs: this.serviceStatusTimeoutMs });
+      if (generation !== this._generation || !status.instanceNonce || !this._isServiceReady(status)) return false;
+      // LaunchAgent can confirm health between the adapter's readiness probes.
+      // Let this generation bind its own nonce before comparing the two samples.
+      if (!this._serviceInstanceNonce && this._startGenerationActive(generation)) {
+        if (!await this._startupServiceReady || generation !== this._generation) return false;
+      }
       // LaunchAgent may have replaced the process while the desktop was loading.
       // Only the same authenticated instance can keep this startup generation.
-      if (generation !== this._generation || !status.instanceNonce
-        || status.instanceNonce !== this._serviceInstanceNonce || !this._isServiceReady(status)) return false;
+      if (status.instanceNonce !== this._serviceInstanceNonce) return false;
       await this._startPromise;
       return generation === this._generation && this._state === "started" && !this._statusUncertain;
     } catch {
@@ -2775,8 +2815,10 @@ class ShoggothBackend extends AgentBackend {
       const runtime = binding?.runtime ?? DEFAULT_RUNTIME_ACCOUNTS.find(entry => entry.id === account)?.runtime;
       if (!runtime || !this._bindingAvailability("", runtime, account).available) throw safeError(null, "AGENT_CREATE_MODEL_UNAVAILABLE");
     }
-    if (runtimeAccountId !== null && !DEFAULT_RUNTIME_ACCOUNTS.some((account) => account.id === runtimeAccountId)) {
-      throw safeError(null, "INVALID_PARAMS");
+    if (runtimeAccountId !== null) {
+      const account = DEFAULT_RUNTIME_ACCOUNTS.find(entry => entry.id === runtimeAccountId);
+      if (!account) throw safeError(null, "INVALID_PARAMS");
+      if (!isRuntimeAvailable(account.runtime)) throw safeError(null, "NATIVE_RUNTIME_DISABLED");
     }
     const result = await this._call("agent.create", {
       operationId: spec.operationId || `agent-create-${this.randomUUID()}`,
@@ -3289,6 +3331,16 @@ class ShoggothBackend extends AgentBackend {
     return this._agentRuntimeBindings("agent.binding.setDefault", id, { bindingId, revision });
   }
 
+  // Sync returns the same validated Binding snapshot as list. Use one CLI
+  // inventory for this operation only, including the menu's account filter.
+  async _sessionRuntimeBindings(id) {
+    const profile = this._profileForManagedAgent(id);
+    const connectedAccounts = await this._connectedCliAccounts();
+    const bindings = await this._syncCliBindings(profile.id, connectedAccounts);
+    if (bindings.bindings.some(binding => binding.runtime.startsWith("ext-"))) await this._refreshExtensionRuntimeStatuses();
+    return { bindings, connectedAccounts };
+  }
+
   async _sessionRuntimeRequest(method, id, key, input = {}) {
     await this._ensureCodexDesktopSession(key);
     const selectingModel = method === "chat.session.runtime.model.set";
@@ -3304,8 +3356,24 @@ class ShoggothBackend extends AgentBackend {
     const generation = this._generation;
     const result = await this._call(method, params);
     if (method === "chat.session.runtime.switch" || selectingModel) {
-      await this._syncFederationTargetSession({ profileId: profile.id, sessionKey: target.sessionKey }, this._generation);
-      this._sessionActivityNotifier?.({ kind: "sessions.changed", sessionKey: key });
+      if (generation !== this._generation) return result;
+      const payload = { profileId: profile.id, sessionKey: target.sessionKey };
+      const notify = () => {
+        if (generation !== this._generation) return;
+        try { this._sessionActivityNotifier?.({ kind: "sessions.changed", sessionKey: key }); }
+        catch { /* A UI listener cannot undo the saved selection. */ }
+      };
+      // Keep the row current for immediate reads. If projection fails, repair
+      // it once in the background without replaying the committed write.
+      try {
+        await this._syncFederationTargetSession(payload, generation);
+        notify();
+      } catch {
+        const expectedSession = this._sessionsByKey.get(target.sessionKey);
+        if (generation === this._generation && expectedSession) {
+          void this._syncFederationTargetSession(payload, generation, { expectedSession }).then(notify, notify);
+        }
+      }
     } else if (method === "chat.session.runtime.state" && !target.session.contextCapabilities
       && result.contextUsage?.usedTokens != null && result.contextUsage.contextWindow != null) {
       // The picker reads the current session when a chat opens. If the
@@ -3455,9 +3523,10 @@ class ShoggothBackend extends AgentBackend {
     catch { /* the menu loads on demand */ }
   }
 
-  async _agentRuntimeModelGroups(profile, bindings, activeBindingId, onlyActiveBinding = false, absoluteSources = false) {
+  async _agentRuntimeModelGroups(profile, bindings, activeBindingId, onlyActiveBinding = false, absoluteSources = false,
+    connectedAccounts = null) {
     const id = profile.agentId;
-    const accounts = new Set(await this._connectedCliAccounts());
+    const accounts = new Set(connectedAccounts ?? await this._connectedCliAccounts());
     accounts.add(SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID);
     if (this._extensionRuntimeStatusesGeneration === this._generation) {
       for (const entry of this._extensionRuntimeStatuses?.values() || []) if (entry.availability === "available") accounts.add(entry.runtimeAccountId);
@@ -3503,9 +3572,9 @@ class ShoggothBackend extends AgentBackend {
     const target = this._sessionTarget(key);
     if (target.profile.id !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
     const desktop = target.session.source === "codex-desktop";
-    const bindings = await this.getAgentRuntimeBindings(id);
+    const { bindings, connectedAccounts } = await this._sessionRuntimeBindings(id);
     const selection = await this._sessionRuntimeRequest("chat.session.runtime.state", id, key);
-    const groups = await this._agentRuntimeModelGroups(profile, bindings, selection.bindingId, desktop);
+    const groups = await this._agentRuntimeModelGroups(profile, bindings, selection.bindingId, desktop, false, connectedAccounts);
     const currentBinding = bindings.bindings.find(binding => binding.id === selection.bindingId);
     const currentCapabilities = groups.find(group => group.bindingId === selection.bindingId)?.capabilities
       ?? this._chatCapabilitiesForProfile(currentBinding ? { ...profile, ...currentBinding, id: profile.id } : profile,
@@ -3527,7 +3596,8 @@ class ShoggothBackend extends AgentBackend {
         if (model.thinkingOptions) model.thinkingDefault = conversationThinkingDefault(model);
       }
     }
-    return { selection: { ...selection, model: selectedModel }, models,
+    const defaultRuntime = bindings.bindings.find(binding => binding.id === bindings.defaultBindingId)?.runtime;
+    return { selection: { ...selection, model: selectedModel }, defaultRuntime, models,
       runtimes: groups.map(({ models: _models, ...group }) => group),
       capabilities: { ...currentCapabilities, steer: activeCapabilities?.steer === true } };
   }
@@ -3582,7 +3652,7 @@ class ShoggothBackend extends AgentBackend {
     const target = this._sessionTarget(key);
     if (target.profile.agentId !== id) throw safeError(null, "CHAT_SESSION_INVALID");
     validateSessionRuntimeParams("chat.session.runtime.model.set", { ...input, profileId: target.profile.id, sessionKey: target.sessionKey });
-    const bindings = await this.getAgentRuntimeBindings(id);
+    const { bindings } = await this._sessionRuntimeBindings(id);
     const binding = bindings.bindings.find(entry => entry.id === input.bindingId);
     if (!binding) throw safeError(null, "AGENT_BINDING_NOT_FOUND");
     this._assertRuntimeEnabled({ agentId: id, ...binding });
@@ -3593,7 +3663,7 @@ class ShoggothBackend extends AgentBackend {
     const target = this._sessionTarget(key);
     if (target.profile.agentId !== id) throw safeError(null, "CHAT_SESSION_INVALID");
     validateSessionRuntimeParams("chat.session.runtime.switch", { profileId: target.profile.id, sessionKey: target.sessionKey, ...input });
-    const bindings = await this.getAgentRuntimeBindings(id);
+    const { bindings } = await this._sessionRuntimeBindings(id);
     const binding = bindings.bindings.find((entry) => entry.id === input?.bindingId);
     if (binding) this._assertRuntimeEnabled({ agentId: id, ...binding });
     return this._sessionRuntimeRequest("chat.session.runtime.switch", id, key, input);
@@ -3734,6 +3804,12 @@ class ShoggothBackend extends AgentBackend {
     return this._call("harness.memory.explain", { profileId: profile.id, id: memoryId });
   }
 
+  async listMemoryPreferences(id, evidenceId = null) {
+    return this._call("harness.memory.preferences.list", { profileId: this._profileForManagedAgent(id).id, evidenceId });
+  }
+  async decideMemoryPreference(id, input) {
+    return this._call("harness.memory.preferences.decide", { ...input, profileId: this._profileForManagedAgent(id).id });
+  }
   async listAgentMemoryCandidates(id, options = {}) {
     const profile = this._profileForManagedAgent(id);
     return {
@@ -3806,6 +3882,244 @@ class ShoggothBackend extends AgentBackend {
       throw safeError(null, "INVALID_PARAMS");
     }
     return this._profileForManagedAgent(options.agentId);
+  }
+
+  async listCompanionAgents() {
+    if (this._state !== "started") return [];
+    const rows = await this._call("companion.agents", {});
+    return rows.filter(row => this._profilesByAgent.get(row.agentId)?.id === row.profileId && !this._isCompanionDisabled(row));
+  }
+
+  _isCompanionDisabled(row) {
+    return this._state !== "started" || !this._bindingAvailability(row.agentId, row.runtime, row.runtimeAccountId).available;
+  }
+
+  // Query only the companion's current binding. A model choice must not move
+  // the agent to another account or change its default or ordinary chats.
+  async getCompanionModels({ profileId, agentId }) {
+    if (this._profilesByAgent.get(agentId)?.id !== profileId) throw safeError({ code: "COMPANION_STALE" });
+    const chat = await this._call("companion.session", { profileId });
+    if (chat && !this._sessionsByKey.has(chat.sessionKey)) {
+      await this._syncFederationTargetSession({ profileId, sessionKey: chat.sessionKey }, this._generation);
+    }
+    const key = chat && gatewaySessionKey(agentId, chat.sessionKey);
+    const { selection, models, runtimes } = key ? await this.getSessionRuntimeModels(agentId, key)
+      : await this.getAgentDefaultModels(agentId, { defaultBindingOnly: true });
+    const options = models.filter(row => row.bindingId === selection.bindingId
+      && row.modelProviderRef === selection.modelProviderRef);
+    const model = selection.model || options.find(row => row.isDefault)?.id || chat?.target.model;
+    return { key, selection, model, models: options, runtimes: runtimes.filter(row => row.bindingId === selection.bindingId) };
+  }
+
+  async openCompanion({ profileId, agentId, fresh, label, selectedModel }) {
+    if (this._profilesByAgent.get(agentId)?.id !== profileId) throw safeError({ code: "COMPANION_STALE" });
+    let chat = await this._call("companion.session", { profileId });
+    if (chat && !this._sessionsByKey.has(chat.sessionKey)) {
+      await this._syncFederationTargetSession({ profileId, sessionKey: chat.sessionKey }, this._generation);
+    }
+    if (!chat || fresh) {
+      const options = chat ? { parentSessionKey: gatewaySessionKey(agentId, chat.sessionKey) } : {};
+      const key = await this._createSession(agentId, options, "screen-companion-");
+      await this.renameSession(key, label);
+      try { this._sessionActivityNotifier?.({ kind: "sessions.changed", sessionKey: key }); }
+      catch { /* A UI observer cannot undo the new conversation. */ }
+      chat = await this._call("companion.session", { profileId });
+      if (!chat || gatewaySessionKey(agentId, chat.sessionKey) !== key) throw safeError({ code: "COMPANION_STALE" });
+    }
+    if (chat.target.profileId !== profileId || chat.target.agentId !== agentId
+      || this._isCompanionDisabled(chat.target)) throw safeError({ code: "COMPANION_UNAVAILABLE" });
+    if (selectedModel !== undefined && selectedModel !== chat.target.model) {
+      const { key, selection, models } = await this.getCompanionModels({ profileId, agentId });
+      if (key !== gatewaySessionKey(agentId, chat.sessionKey) || !models.some(row => row.id === selectedModel)) {
+        throw safeError({ code: "COMPANION_MODEL" });
+      }
+      const { bindingId, revision, modelProviderRef } = selection;
+      await this.selectSessionRuntimeModel(agentId, key, { bindingId, revision, model: selectedModel,
+        ...(modelProviderRef ? { modelProviderRef } : {}), acceptAdjustments: false });
+      chat = await this._call("companion.session", { profileId });
+      if (!chat || gatewaySessionKey(agentId, chat.sessionKey) !== key || chat.target.model !== selectedModel) {
+        throw safeError({ code: "COMPANION_STALE" });
+      }
+    }
+    return { ...chat, key: gatewaySessionKey(agentId, chat.sessionKey) };
+  }
+
+  async _refreshCompanionSession(profileId, sessionKey) {
+    const generation = this._generation;
+    const target = await this._syncFederationTargetSession({ profileId, sessionKey }, generation);
+    if (!target?.liveSession || generation !== this._generation) return;
+    for (const kind of ["sessions.changed", "session.message"]) {
+      this._sessionActivityNotifier?.({ kind, sessionKey: target.sessionKey });
+    }
+  }
+
+  async recordCompanionVoice({ profileId, agentId, sessionKey, turnId, question, answer }, { check }) {
+    const generation = this._generation;
+    const key = gatewaySessionKey(agentId, sessionKey);
+    const queue = this._pendingCompanionVoice.get(key) ?? [];
+    const entry = { turnId, question, answer };
+    // Register before the first await so a typed follow-up can never overtake
+    // this turn. No dependency on the lifetime of the microphone or socket.
+    const previous = queue.at(-1)?.promise;
+    entry.promise = (previous ?? Promise.resolve()).catch(() => {}).then(() => {
+      check();
+      if (this._generation !== generation || this._profilesByAgent.get(agentId)?.id !== profileId)
+        throw safeError({ code: "COMPANION_STALE" });
+      return this._call("companion.recordVoice", { profileId, agentId, sessionKey, turnId, question, answer });
+    });
+    queue.push(entry);
+    this._pendingCompanionVoice.set(key, queue);
+    try {
+      const receipt = await entry.promise;
+      if (this._generation === generation) void this._refreshCompanionSession(profileId, sessionKey).catch(() => {});
+      return receipt;
+    } catch (error) {
+      entry.failed = true;
+      throw error;
+    } finally {
+      queue.splice(queue.indexOf(entry), 1);
+      if (!queue.length && this._pendingCompanionVoice.get(key) === queue) this._pendingCompanionVoice.delete(key);
+    }
+  }
+
+  async getCompanionVoiceContext({ profileId, agentId, sessionKey }, { signal }) {
+    const generation = this._generation;
+    const check = () => {
+      signal.throwIfAborted();
+      if (this._generation !== generation || this._profilesByAgent.get(agentId)?.id !== profileId)
+        throw safeError({ code: "COMPANION_STALE" });
+    };
+    check();
+    // Only resolve the live binding. Do not open, create or mutate a session.
+    const pending = this._pendingCompanionVoice.get(gatewaySessionKey(agentId, sessionKey))?.slice(-3) ?? [];
+    const chat = await this._call("companion.voiceSession", { profileId }, { signal });
+    check();
+    if (chat?.sessionKey !== sessionKey || chat.target.profileId !== profileId || chat.target.agentId !== agentId
+      || this._isCompanionDisabled(chat.target)) throw safeError({ code: "COMPANION_STALE" });
+    const document = kind => this._call("harness.definition.read", { profileId, kind, revision: null }, { signal });
+    const [identity, soul, user, memory, background] = await Promise.all([
+      document("IDENTITY"), document("SOUL"), document("USER").catch(() => null), document("MEMORY").catch(() => null),
+      this._call("background.task.list", { sessionKey }, { signal }).catch(() => null),
+    ]);
+    check();
+    if (identity.revision !== soul.revision) throw safeError({ code: "COMPANION_STALE" });
+    // A warm read can race a completed turn's background write. Merge only
+    // turns absent from this snapshot, never wait for storage before speaking.
+    const history = chat.history.slice(-6);
+    for (const { turnId, question, answer, failed } of pending) {
+      if (!failed && !history.some(row => row.voiceId === turnId)) history.push(
+        { role: "user", text: question, voiceId: turnId }, { role: "assistant", text: answer, voiceId: turnId });
+    }
+    return { profileId, agentId, sessionKey, name: chat.target.name, identity: identity.content, soul: soul.content,
+      user: user?.content, memory: memory?.content,
+      history: history.slice(-6),
+      tasks: background?.tasks?.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 4)
+        .map(({ title, status }) => ({ title, status })) };
+  }
+
+  async companionAction({ profileId, agentId, sessionKey, fingerprint }, action, signal) {
+    if (this._profilesByAgent.get(agentId)?.id !== profileId) throw safeError({ code: "COMPANION_STALE" });
+    if (!["resolve", "execute", "lookup"].includes(action.method)) throw safeError({ code: "COMPANION_INVALID" });
+    return this._call("companion." + action.method, {
+      profileId, agentId, sessionKey, fingerprint, ...action.request,
+    }, { signal });
+  }
+
+  async checkCompanionFrame(request, options) {
+    return this._runCompanion({ ...request, saveScreenshots: false }, options, true);
+  }
+
+  async askCompanion(request, options) {
+    return this._runCompanion(request, options, false);
+  }
+
+  async _runCompanion({ data, profileId, agentId, question, sessionKey, pointer, saveScreenshots },
+    { signal, check, onText, onImageReady, onAccepted, onInteraction, onTool, onTarget, onEvent }, checkOnly) {
+    if (this._profilesByAgent.get(agentId)?.id !== profileId) throw safeError({ code: "COMPANION_UNAVAILABLE" });
+    if (!data || data.length > companionProtocol.MAX_FRAME) throw safeError({ code: "COMPANION_MEDIA" });
+    // Resolve the same session again in case its settings changed while the panel was open.
+    const chat = await this._call("companion.session", { profileId }, { signal });
+    check();
+    if (!chat || chat.sessionKey !== sessionKey || chat.target.agentId !== agentId) throw safeError({ code: "COMPANION_STALE" });
+    if (this._isCompanionDisabled(chat.target)) throw safeError({ code: "COMPANION_UNAVAILABLE" });
+    onTarget?.(chat.target);
+    const key = gatewaySessionKey(agentId, sessionKey);
+    const idempotencyKey = this.randomUUID();
+    const operationId = sendOperationId(sessionKey, idempotencyKey, this.randomUUID);
+    const refresh = () => this._refreshCompanionSession(profileId, sessionKey).catch(() => {});
+    let stopping;
+    const stop = () => { stopping = this.abortChat(key, undefined, { idempotencyKey }).catch(() => {}); };
+    let attachment, reply, failure, saved = false;
+    try {
+      const part = companionProtocol.PART;
+      for (let offset = 0; offset < data.length; offset += part) {
+        check();
+        await this._call("companion.frame", { operationId, offset, data: data.slice(offset, offset + part) }, { signal });
+      }
+      check();
+      ({ attachment } = await this._call("companion.prepare", { operationId, profileId, fingerprint: chat.target.fingerprint,
+        sessionKey, question, pointer, digest: companionProtocol.digest(data), saveScreenshots: saveScreenshots === true }, { signal }));
+      check();
+      // The screen_companion projection rejects the whole frame on any match.
+      // Only the exact JPEG bound to this digest can be used for direct voice.
+      if (checkOnly) return !!attachment;
+      onImageReady?.(require("../agent-service/transcript-store").transcriptEventId("chat-user", operationId));
+      check();
+      // The regular Chat consumer observes the full WorkRun. Aborting an
+      // observer alone does not stop an accepted turn. Stop only our key.
+      signal.addEventListener("abort", stop, { once: true });
+      const stream = createChatStreamHooks((state, payload) => {
+        check();
+        if (state === "aborted") failure = "COMPANION_CANCELED";
+        else if (state === "error" || payload.message?.errorCode) {
+          failure = companionProtocol.publicCode({ code: payload.errorCode || payload.message?.errorCode });
+        } else if (state === "final") {
+          // The structured message is read from Chat history after settlement.
+          reply = (payload.message?.content || []).filter(part => !part.activity).map(part => part.type === "page_artifact"
+            ? part.summary || part.title : part.text || "").join("\n\n");
+        } else {
+          if (state === "delta" && onText) onText(payload.message.content.map(part => part.text || "").join(""));
+          onEvent?.({ event: "chat", payload: { state, ...payload } });
+        }
+      }, idempotencyKey, onEvent);
+      await this.sendMessage(key, question, idempotencyKey, {
+        ...stream,
+        tool(data) {
+          check();
+          onTool?.(data);
+          onEvent?.({ event: "session.tool", payload: { data } });
+        },
+        prompt(request) { void refresh(); onInteraction?.(request); },
+        promptExpire() { onEvent?.({ event: "chat", payload: { state: "promptExpire" } }); },
+        error(_, meta) { failure = companionProtocol.publicCode(meta); },
+      }, { signal, attachments: [{ nativeRef: attachment }],
+        onAccepted() {
+          if (signal.aborted) stop();
+          else { onAccepted?.(); void refresh(); }
+        } });
+      check();
+      if (failure) throw safeError({ code: failure });
+      if (reply === undefined) {
+        failure = "COMPANION_VERIFY";
+        throw safeError({ code: failure });
+      }
+    } finally {
+      signal.removeEventListener("abort", stop);
+      if (stopping) await stopping;
+      // An uncertain receipt may still turn into a queued chat. Keep its
+      // checked handle until expiry instead of breaking the pending send.
+      if (failure !== "COMPANION_VERIFY") {
+        const released = await this._call("companion.discard", { operationId }).catch(() => null);
+        saved = released?.saved === true;
+      }
+      if (attachment && !checkOnly) await refresh();
+    }
+    return { text: reply, ...(saved ? { screenshotId: attachment.id } : saveScreenshots ? { screenshotMissing: true } : {}) };
+  }
+
+  async nativeExtensionRequest(method, params) {
+    require("../agent-service/native-extension-protocol").validateParams(method, params);
+    return this._call(method, params);
   }
 
   async connectorRequest(method, params = {}) {
@@ -4301,6 +4615,8 @@ class ShoggothBackend extends AgentBackend {
   _clearSessionRuntime(sessionKey, runId = null) {
     const active = this._activeBySession.get(sessionKey);
     if (runId === null || active?.runId === runId) this._activeBySession.delete(sessionKey);
+    const accepted = this._acceptedChatOperations.get(sessionKey);
+    if (runId === null || accepted?.runId === runId) this._acceptedChatOperations.delete(sessionKey);
     for (const [requestId, record] of this._promptByRequest) {
       if (record.sessionKey === sessionKey && (runId === null || record.runId === runId)) {
         this._promptByRequest.delete(requestId);
@@ -4324,12 +4640,20 @@ class ShoggothBackend extends AgentBackend {
     try {
       let timeoutMs = ENCRYPTED_MUTATION_METHODS.has(method)
         ? ENCRYPTED_MUTATION_TIMEOUT_MS : SERVICE_TIMEOUT_MS;
+      // Follow-up detail verifies the thread. Desktop confirmation also waits for the single submission and receipt.
+      if (["followUp.detail", "followUp.prepareGrant", "followUp.setGrant"].includes(method)) timeoutMs = 45_000;
+      if (method === "nativeExtension.test" || method === "nativeExtension.context") timeoutMs = 10_000;
+      if (method === "companion.prepare") timeoutMs = 125_000;
+      if (method === "companion.resolve") timeoutMs = 30_000;
+      if (method === "companion.execute" || method === "companion.lookup") timeoutMs = 50_000;
+      if (method === "followUp.approve" || method === "followUp.reconcile") timeoutMs = 95_000;
       // OAuth startup performs remote discovery and client registration before returning its browser URL.
       if (CONNECTOR_METHODS.includes(method)) timeoutMs = /(?:verify|add|import|credentials.update|rebind|update|signin.start|watch-connect.start)$/.test(method) ? 125_000 : SERVICE_TIMEOUT_MS;
       // Discovery/registration can perform several sequential network requests.
       if (method === "connector.mcp.signin.start") timeoutMs = 10 * 60_000;
       // Registry fetches have their own 15-second deadline; IPC must allow that request to settle.
       if (method === "connector.mcp.registry.list") timeoutMs = MCP_REGISTRY_TIMEOUT_MS;
+      if (method === "connector.mcp.approvals.resolve" && params?.requestId?.startsWith("deferred-")) timeoutMs = 50_000;
       if (LARK_CLI_METHODS.includes(method)) timeoutMs = method === "connector.lark.install" ? 90 * 60 * 1000 + 10_000
         : method === "connector.lark.setup.status" ? 130_000 : 30_000;
       if (OFFICIAL_SKILL_METHODS.includes(method)) timeoutMs = method === "connector.official.install" ? 90 * 60 * 1000 + 10_000
@@ -4364,6 +4688,7 @@ class ShoggothBackend extends AgentBackend {
         || method === "chat.session.runtime.model.set" || method === "agent.binding.setDefaultModel" || method === "group.member.models"
         || method === "agent.create" && params.initialModel
         || method === "group.members.model" && params.modelSelection !== null
+        || method === "followUp.command" && params.modelSelection
         || method === "cron.job.create" && params.modelSelection
         || method === "cron.job.update" && params.patch?.modelSelection) timeoutMs = MODEL_CATALOG_TIMEOUT_MS;
       if (method === "inspiration.media.read" && params.preview === true) timeoutMs = 610_000;
@@ -4388,9 +4713,14 @@ class ShoggothBackend extends AgentBackend {
         params,
       }, {
         timeoutMs,
+        ...(companionProtocol.METHODS.has(method) && options.signal ? { signal: options.signal } : {}),
       });
       return validateServiceResult(method, value, params);
     } catch (error) {
+      if (method === "followUp.capabilities") {
+        const protocol = require("../agent-service/follow-up-protocol");
+        if (protocol.unsupportedCapabilitiesError(error)) return protocol.disabledCapabilities();
+      }
       // Let the original request settle before optional support-file I/O.
       setImmediate(() => recordServiceRequestTimeout({ paths: this.paths, method, error }));
       throw safeError(error);
@@ -6126,6 +6456,13 @@ class ShoggothBackend extends AgentBackend {
     return webSettingsProtocol.validateResult(await this._call(method, webSettingsProtocol.validateParams(method, params)));
   }
 
+  // Internal desktop claim only. Never forward this via the REST-accessible
+  // proactiveCall method, which has a separate, closed request vocabulary.
+  async claimDesktopCron(receipt) {
+    if (typeof receipt !== "string" || !/^[a-f0-9]{64}$/u.test(receipt)) return { accepted: false };
+    return this._call("notification.cron.claim", { receipt });
+  }
+
   async proactiveCall(method, params) {
     const { validateParams, validateResult } = require("../agent-service/proactive-service-protocol");
     const canonical = validateParams(method, params);
@@ -6264,6 +6601,27 @@ class ShoggothBackend extends AgentBackend {
 
   listInspirations(query) { return this._inspirationCall("inspiration.list", query); }
   getInspirationCounts() { return this._call("inspiration.counts", {}); }
+  async followUp(method, params) {
+    require("../agent-service/follow-up-protocol").validateParams(method, params);
+    this._profileForManagedAgent(params.agentId);
+    if ((method === "followUp.detail" || method === "followUp.list") && params.sessionKey) {
+      const prefix = `agent:${params.agentId}:`;
+      if (!params.sessionKey.startsWith(prefix)) throw Object.assign(new Error("Follow-up not found"), { code: "WATCH_NOT_FOUND" });
+      params = { ...params, sessionKey: params.sessionKey.slice(prefix.length) };
+    }
+    const result = await this._call(method, params);
+    if (method === "followUp.capabilities" || require("../agent-service/follow-up-protocol").GRANTS.has(method)) return result;
+    const decorate = item => ({ ...item, sessionKey: gatewaySessionKey(params.agentId, item.sessionKey) });
+    return result.items ? { ...result, items: result.items.map(decorate) } : { item: decorate(result.item) };
+  }
+
+  async watchNoticeTarget(eventId) {
+    const params = require("../agent-service/condition-watch-protocol").validateParams("watch.noticeTarget", { eventId });
+    const { agentId, sessionKey } = await this._call("watch.noticeTarget", params);
+    this._profileForManagedAgent(agentId);
+    return { kind: "chat", backendId: this.id, agentId, sessionKey: gatewaySessionKey(agentId, sessionKey) };
+  }
+
   async getRecentConditionWatchActivities({ sinceMs = 0 } = {}) {
     const items = [];
     let cursor = null;
@@ -6271,7 +6629,8 @@ class ShoggothBackend extends AgentBackend {
       const page = await this._call("watch.activities", { sinceMs, cursor, limit: 50 });
       for (const hit of page.items) {
         items.push({ id: `condition_watch:${this.id}:${hit.id}`, kind: "condition_watch", backendId: this.id,
-          occurredAt: hit.occurredAt, title: hit.title, summary: hit.summary, agentId: hit.agentId ?? undefined, severity: "success" });
+          occurredAt: hit.occurredAt, title: hit.title, summary: hit.summary, agentId: hit.agentId ?? undefined, severity: "success",
+          ...(hit.summary && { sources: hit.sources ?? [], conversation: watchActivityConversation(hit) }) });
       }
       const next = page.nextCursor;
       if (cursor && next && (next.at > cursor.at || next.at === cursor.at && next.id >= cursor.id)) {
@@ -6769,7 +7128,8 @@ class ShoggothBackend extends AgentBackend {
       status,
       error: run.errorCode || undefined,
       summary: value.cronOutput?.disposition === "silent" ? undefined
-        : publishedGroupSummary && groupBound && status === "ok" ? value.groupReply?.preview : run.resultSummary || undefined,
+        : publishedGroupSummary && groupBound && status === "ok" ? value.groupReply?.preview
+          : run.resultSummary || value.replyPreview || undefined,
       ...(value.scheduleRecovery ? { scheduleRecovery: {
         ...value.scheduleRecovery, scheduledAt: value.createdAt, startedAt: run.startedAt,
       } } : {}),
@@ -6786,14 +7146,23 @@ class ShoggothBackend extends AgentBackend {
     return output;
   }
 
-  async _cronRunsForJob(jobId, profile, { failureSinceMs, groupReplySinceMs, includeScheduleRecovery = false } = {}) {
+  async _cronRunsForJob(jobId, profile, { failureSinceMs, groupReplySinceMs, previewSinceMs, includeScheduleRecovery = false } = {}) {
     const params = { jobId, status: null };
     const withFailure = Number.isSafeInteger(failureSinceMs) && failureSinceMs >= 0;
     const withGroupReply = Number.isSafeInteger(groupReplySinceMs) && groupReplySinceMs >= 0;
     const withDetails = { ...params,
       ...(withFailure ? { failureSinceMs } : {}), ...(withGroupReply ? { groupReplySinceMs } : {}) };
     let values;
-    if (includeScheduleRecovery) {
+    if (Number.isSafeInteger(previewSinceMs) && previewSinceMs >= 0) {
+      try {
+        values = await this._domainPage("cron.run.list", { ...withDetails, previewSinceMs,
+          ...(includeScheduleRecovery ? { includeScheduleRecovery } : {}) }, "runs");
+      } catch (error) {
+        // Keep recovery, group delivery and failure details on older Services.
+        if (!["INVALID_PARAMS", "RESPONSE_TOO_LARGE"].includes(error?.code)) throw error;
+      }
+    }
+    if (values === undefined && includeScheduleRecovery) {
       try {
         values = await this._domainPage("cron.run.list", { ...withDetails, includeScheduleRecovery: true }, "runs");
       } catch (error) {
@@ -6922,6 +7291,7 @@ class ShoggothBackend extends AgentBackend {
           jobId => this._cronRunsForJob(jobId, profile, {
             failureSinceMs: failedJobs.has(jobId) ? sinceMs : undefined,
             groupReplySinceMs: sinceMs,
+            previewSinceMs: sinceMs,
             includeScheduleRecovery: true,
           })),
       ]);
@@ -6944,33 +7314,94 @@ class ShoggothBackend extends AgentBackend {
 
   async getRecentKanbanActivities({ sinceMs = 0 } = {}) {
     this._assertDomainReady();
-    const items = [];
+    const profiles = await this._dashboardProfiles();
+    if (!profiles.length) return { supported: true, items: [] };
+    const pageBudget = { maxBytes: MAX_DOMAIN_AGGREGATE_BYTES, maxItems: MAX_DOMAIN_AGGREGATE_ITEMS };
     let aggregate = { bytes: 0, items: 0 };
-    for (const profile of await this._dashboardProfiles()) {
-      const boards = await this._listBoardsForProfile(profile);
-      for (const board of boards) {
-        const cards = await this._domainPage("kanban.card.list", { boardId: board.id, status: null }, "cards");
-        aggregate = this._assertDomainAggregate(cards, aggregate.bytes, aggregate.items);
-        for (const card of cards) {
-          if (card.profileId !== profile.id || card.boardId !== board.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
-          const activity = (action, at, identity, summary) => ({
-            id: `kanban:${this.id}:${card.id}:${identity}`, backendId: this.id, kind: "kanban",
-            occurredAt: at, severity: action === "completed" ? "success" : "error",
-            title: card.title, agentId: profile.agentId,
-            ...(summary ? { summary } : {}),
-            kanban: { taskId: card.id, board: board.id, action },
-          });
-          if (card.completion && card.completion.at >= sinceMs) {
-            items.push(activity("completed", card.completion.at, `completed:${card.completion.at}`, card.completion.note));
+
+    const scopedRunsPromise = Number.isSafeInteger(sinceMs) && sinceMs >= 0
+      ? this._page("run.list", {
+        profileId: null, sessionKey: null, status: "failed",
+        scope: { backendId: this.id, source: "kanban", sinceMs },
+      }, "runs", pageBudget).catch(error => {
+        // Older Services on the same wire version reject the optional scope.
+        if (error?.code !== "INVALID_PARAMS") throw error;
+        return undefined;
+      })
+      : Promise.resolve(undefined);
+
+    const cardsByBoardPromise = (async () => {
+      // Reserve one RPC slot for the scoped query while loading boards and cards.
+      const cardConcurrency = Math.max(1, MAX_PROFILE_SESSION_CONCURRENCY - 1);
+      const boardsByProfile = await mapBounded(
+        profiles,
+        cardConcurrency,
+        async profile => (await this._listBoardsForProfile(profile)).map(board => ({ profile, board })),
+      );
+      return mapBounded(
+        boardsByProfile.flat(),
+        cardConcurrency,
+        async ({ profile, board }) => {
+          const cards = await this._domainPage("kanban.card.list", { boardId: board.id, status: null }, "cards");
+          aggregate = this._assertDomainAggregate(cards, aggregate.bytes, aggregate.items);
+          for (const card of cards) {
+            if (card.profileId !== profile.id || card.boardId !== board.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
           }
-          if (card.updatedAt < sinceMs) continue;
-          const runs = await this._domainPage("kanban.run.list", { cardId: card.id, status: null }, "runs");
+          return { profile, board, cards };
+        },
+      );
+    })();
+
+    const [scopedRuns, cardsByBoard] = await Promise.all([scopedRunsPromise, cardsByBoardPromise]);
+
+    let runsByCard;
+    if (scopedRuns !== undefined) {
+      this._assertDomainAggregate(scopedRuns, aggregate.bytes, aggregate.items);
+      if (scopedRuns.some(run => run.source !== "kanban" || run.status !== "failed")) {
+        throw safeError(null, "CHAT_RESPONSE_INVALID");
+      }
+      runsByCard = new Map();
+      for (const run of scopedRuns) {
+        if (!runsByCard.has(run.sourceId)) runsByCard.set(run.sourceId, []);
+        runsByCard.get(run.sourceId).push(run);
+      }
+    } else {
+      const recentCards = [];
+      for (const { cards } of cardsByBoard) {
+        for (const card of cards) {
+          if (card.updatedAt >= sinceMs) recentCards.push(card);
+        }
+      }
+      const fallbackRuns = await mapBounded(
+        recentCards,
+        MAX_PROFILE_SESSION_CONCURRENCY,
+        async card => {
+          const runs = await this._domainPage("kanban.run.list", { cardId: card.id, status: "failed" }, "runs");
           aggregate = this._assertDomainAggregate(runs, aggregate.bytes, aggregate.items);
-          for (const run of runs) {
-            if (run.profileId !== profile.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
-            if (run.status === "failed" && run.finishedAt >= sinceMs) {
-              items.push(activity("failed", run.finishedAt, run.id, run.errorCode));
-            }
+          return [card.id, runs];
+        },
+      );
+      runsByCard = new Map(fallbackRuns);
+    }
+
+    const items = [];
+    for (const { profile, board, cards } of cardsByBoard) {
+      for (const card of cards) {
+        const activity = (action, at, identity, summary) => ({
+          id: `kanban:${this.id}:${card.id}:${identity}`, backendId: this.id, kind: "kanban",
+          occurredAt: at, severity: action === "completed" ? "success" : "error",
+          title: card.title, agentId: profile.agentId,
+          ...(summary ? { summary } : {}),
+          kanban: { taskId: card.id, board: board.id, action },
+        });
+        if (card.completion && card.completion.at >= sinceMs) {
+          items.push(activity("completed", card.completion.at, `completed:${card.completion.at}`, card.completion.note));
+        }
+        if (card.updatedAt < sinceMs) continue;
+        for (const run of runsByCard.get(card.id) || []) {
+          if (run.profileId !== profile.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
+          if (run.status === "failed" && run.finishedAt >= sinceMs) {
+            items.push(activity("failed", run.finishedAt, run.id, run.errorCode));
           }
         }
       }
@@ -7037,8 +7468,10 @@ class ShoggothBackend extends AgentBackend {
     const generation = this._generation;
     const runs = (await this._dashboardRuns()).filter(run => ["cron", "kanban", "inspiration"].includes(run.source));
     const items = await mapBounded(runs, MAX_PROFILE_SESSION_CONCURRENCY, async run => {
-      const title = run.source === "cron" ? await this._dashboardRunTitle(run) : undefined;
-      return this._dashboardRunningItem(run, title);
+      const job = run.source === "cron" ? await this._dashboardCronJob(run) : undefined;
+      const item = this._dashboardRunningItem(run, boundedText(job?.name, 512));
+      if (job && !job.systemManaged && !job.deliveryTarget) item.chatVisible = true;
+      return item;
     });
     if (this._generation !== generation) throw safeError(null, "BACKEND_NOT_READY");
     items.sort((left, right) => (right.startedAt || 0) - (left.startedAt || 0) || left.id.localeCompare(right.id));
@@ -7300,12 +7733,20 @@ class ShoggothBackend extends AgentBackend {
     return base;
   }
 
+  async _dashboardCronJob(run) {
+    try {
+      const { job } = await this._call("cron.job.get", { jobId: run.sourceId });
+      if (job.id === run.sourceId && job.profileId === run.profileId) return job;
+    } catch { /* A missing definition must not hide the run from the dashboard. */ }
+    return undefined;
+  }
+
   async _dashboardRunTitle(run) {
     // Optional source metadata must not make an otherwise readable Run unavailable.
     try {
       if (run.source === "cron") {
-        const { job } = await this._call("cron.job.get", { jobId: run.sourceId });
-        if (job.id === run.sourceId && job.profileId === run.profileId) return boundedText(job.name, 512);
+        const job = await this._dashboardCronJob(run);
+        return job && boundedText(job.name, 512);
       } else if (run.source === "kanban") {
         const { card } = await this._call("kanban.card.get", { cardId: run.sourceId });
         if (card.id === run.sourceId && card.profileId === run.profileId) return boundedText(card.title, 512);
@@ -7469,6 +7910,10 @@ class ShoggothBackend extends AgentBackend {
   }
 
   async createSession(agentId, options = {}) {
+    return this._createSession(agentId, options, "create-");
+  }
+
+  async _createSession(agentId, options, prefix) {
     const profile = this._profilesByAgent.get(agentId);
     if (!profile) throw safeError(null, "BACKEND_NOT_READY");
     let parent = null;
@@ -7477,14 +7922,15 @@ class ShoggothBackend extends AgentBackend {
       if (parent.agentId !== agentId) throw safeError(null, "CHAT_SESSION_INVALID");
     }
     const result = await this._call("chat.session.create", {
-      operationId: `create-${this.randomUUID()}`,
+      operationId: `${prefix}${this.randomUUID()}`,
       profileId: profile.id,
       workspace: options?.workspace ?? null,
       createdAt: this.now(),
       ...(parent ? { parentSessionKey: parent.sessionKey } : {}),
     });
     if (result.session.profileId !== profile.id) throw safeError(null, "CHAT_SESSION_INVALID");
-    this._upsertSession(profile, result.session);
+    // The creation receipt precedes the first authoritative session list.
+    this._upsertSession(profile, prefix === "screen-companion-" ? { ...result.session, source: "companion" } : result.session);
     return gatewaySessionKey(agentId, result.session.sessionKey);
   }
 
@@ -7500,6 +7946,7 @@ class ShoggothBackend extends AgentBackend {
       && isDeepStrictEqual(current.modelSettings ?? null, value.modelSettings ?? null);
     const session = {
       ...(current?.inspirationId ? { inspirationId: current.inspirationId, inspirationTitle: current.inspirationTitle } : {}),
+      ...(current?.source === "companion" ? { source: "companion" } : {}),
       ...(current?.cronJobId ? { cronJobId: current.cronJobId, cronRunIds: current.cronRunIds } : {}),
       ...(current?.proactiveTarget ? { source: "proactive", proactiveTarget: true } : {}),
       ...(current?.source === "codex-desktop" ? { source: "codex-desktop",
@@ -8168,6 +8615,8 @@ class ShoggothBackend extends AgentBackend {
   }
 
   async sendMessage(key, message, runId, hooks = {}, opts = {}) {
+    const voiceWrite = this._pendingCompanionVoice.get(key)?.at(-1)?.promise;
+    if (voiceWrite) await voiceWrite.catch(() => {}); // A failed save is reported by the panel, never disable typing.
     if (Object.hasOwn(opts, "pluginSelection")) throw Object.assign(new Error("旧插件选择已停用，请重新选择连接器账号"), { code: "PLUGIN_PLATFORM_RETIRED" });
     if (Object.hasOwn(opts,"connectorSelection")) throw Object.assign(new Error("OpenConnector 已退役，不能发送旧账号选择"), {code:"OPEN_CONNECTOR_RETIRED",receiptUncertain:true});
     const diagnosticStartedAt = Date.now();
@@ -8370,6 +8819,9 @@ class ShoggothBackend extends AgentBackend {
       recall?.stop(false);
       removeAbort?.();
       this._polls.delete(poll);
+      if (this._acceptedChatOperations.get(sessionKey)?.operationId === operationId) {
+        this._acceptedChatOperations.delete(sessionKey);
+      }
     }
   }
 
@@ -8736,7 +9188,9 @@ class ShoggothBackend extends AgentBackend {
     const textMeta = { runId: context.run.id, displayId: `native-run:${context.run.id}`, replyPhase };
     if (["text.delta", "text", "page_artifact"].includes(event.type)) {
       const view = reduceNativeContent(state, context.run.id, event);
-      if (view.hasUi) this._emitNativeContent(context, state, "delta", { replyPhase });
+      if (view.hasUi) this._emitNativeContent(context, state, "delta", { replyPhase,
+        ...(event.type === "text" && replyPhase === "commentary"
+          ? { sealedActivityId: payload.segmentId || `native-text:${context.run.id}:legacy` } : {}) });
     }
     if (event.type === "text.delta" && safeString(payload.delta, MAX_HISTORY_BYTES)) {
       state.text += payload.delta;
@@ -8974,9 +9428,9 @@ class ShoggothBackend extends AgentBackend {
     return record;
   }
 
-  async _readObservedRunHistory(context) {
+  async _readObservedRunHistory(context, options) {
     const bound = context.resolveTarget ? await context.resolveTarget() : undefined;
-    return this._getHistoryItems(context.key, bound);
+    return this._getHistoryItems(context.key, bound, options);
   }
 
   async _restoreNativeUiHistory(context, state) {
@@ -9048,12 +9502,26 @@ class ShoggothBackend extends AgentBackend {
       return;
     }
     let failure = runtimeFailureDetail(options.failure);
-    if (!failure && !Object.hasOwn(options, "failure")
+    const interruptedReply = context.run.source === "chat" && terminal.status === "interrupted"
+      && terminal.errorCode === "RUNTIME_TURN_INTERRUPTED";
+    if ((interruptedReply || (!failure && !Object.hasOwn(options, "failure")))
       && ["failed", "interrupted"].includes(terminal.status) && options.skipHistory !== true) {
       try {
-        const items = await this._readObservedRunHistory(context);
+        // The terminal has already been persisted before the live stream.
+        // Only read the recent tail for its Service-verified activation notice.
+        const items = await this._readObservedRunHistory(context, interruptedReply ? { limit: 12 } : undefined);
         const messages = reassembleHistory(items.filter(item => item.runId === terminal.id && item.type === "error"));
-        failure = messages.find(message => message.role === "system"
+        const savedTask = interruptedReply && messages.find(message => message.role === "system"
+          && (message.notice === "scheduleSaved" && message.errorCode === "SCHEDULE_SAVED_REPLY_INTERRUPTED"
+            || message.notice === "tasksSaved" && message.errorCode === "TASKS_SAVED_REPLY_INTERRUPTED"));
+        if (savedTask) {
+          terminal = { ...terminal, errorCode: savedTask.errorCode };
+          failure = undefined;
+        } else if (interruptedReply && messages.some(message => message.role === "system" && message.notice === "followUpCreated"
+          && message.errorCode === "FOLLOW_UP_CREATED_REPLY_INTERRUPTED")) {
+          terminal = { ...terminal, errorCode: "FOLLOW_UP_CREATED_REPLY_INTERRUPTED" };
+          failure = undefined;
+        } else failure ??= messages.find(message => message.role === "system"
           && message.errorCode === displayedRuntimeErrorCode(terminal.errorCode, message.failure))?.failure;
       } catch { /* Missing diagnostics never change the proven terminal status. */ }
     }
@@ -9264,13 +9732,18 @@ class ShoggothBackend extends AgentBackend {
       return { stateAuthority: "native-service", status: "terminal", runId: run.id, runStatus: run.status };
     };
     const cached = runId === undefined ? this._acceptedChatOperations.get(sessionKey) : null;
-    const operationId = idempotencyKey === undefined ? cached?.operationId
-      : sendOperationId(sessionKey, idempotencyKey, this.randomUUID);
+    const explicitOperationId = idempotencyKey === undefined
+      ? null : sendOperationId(sessionKey, idempotencyKey, this.randomUUID);
+    const operationId = explicitOperationId ?? cached?.operationId ?? null;
+    const usingCachedReceipt = !explicitOperationId && !!cached;
     let active;
     if (operationId) {
-      const original = cached?.operationId === operationId && !observeOnly
-        ? { status: "accepted", receipt: cached } : await this._readChatOperation(target, operationId);
-      if (original.status === "unresolved") return observation(null);
+      const original = await this._readChatOperation(target, operationId);
+      const evictCached = () => {
+        if (cached && this._acceptedChatOperations.get(sessionKey)?.operationId === cached.operationId) {
+          this._acceptedChatOperations.delete(sessionKey);
+        }
+      };
       if (original.status === "accepted") {
         if (observeOnly) return { ...observation(null), runId: original.receipt.runId };
         const canceled = await this._call("chat.send.cancel", { operationId, sessionKey });
@@ -9284,7 +9757,17 @@ class ShoggothBackend extends AgentBackend {
         }
         return latest.status === "found" ? observation(latest.run) : { ...observation(null), runId: canceled.runId };
       }
-      active = original.run;
+      if (original.status === "found" && ACTIVE_RUN_STATUSES.has(original.run.status)) {
+        if (cached?.operationId === operationId) evictCached();
+        active = original.run;
+      } else if (usingCachedReceipt) {
+        evictCached();
+        active = await this._findActiveRun(target);
+      } else {
+        if (cached?.operationId === operationId) evictCached();
+        if (original.status === "unresolved") return observation(null);
+        active = original.run;
+      }
     } else if (runId !== undefined) {
       if (!safeString(runId, 128)) throw safeError(null, "WORK_RUN_CONTROL_MISMATCH");
       const result = await this._call("run.get", { runId });

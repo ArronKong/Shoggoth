@@ -311,6 +311,7 @@ function createFederationHostServer(options = {}) {
   const appManagement = new AppManagementHost({ paths, now: options.now });
   const appStateReader = new AppStateHostReader({ registry, getStatuses: statuses, now: options.now });
   const perform = async (method, params, context = {}) => {
+    if (method === "followUp.approval") return { approved: options.checkFollowUpApproval?.(params) === true };
     if (method === "apple.device.invoke") {
       if (typeof options.appleDeviceHost?.invoke !== "function") throw hostError("APPLE_DEVICE_UNAVAILABLE");
       return options.appleDeviceHost.invoke(params, context);

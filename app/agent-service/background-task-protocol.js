@@ -12,6 +12,8 @@ const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_TITLE_CHARS = 80;
 const MAX_TASK_TITLE_BYTES = 512;
 const MAX_GENERATIONS = 16;
+const INPUT_REPORT_META = "ai.shoggoth/deliveredBackgroundReports";
+const MAX_INPUT_REPORTS = 8;
 const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "canceled", "interrupted", "skipped"]);
 const WAITING_RUN_STATUSES = new Set(["waiting_approval", "waiting_input"]);
 const TASK_STATUSES = Object.freeze(["starting", "queued", "running", "waiting_approval", "waiting_input",
@@ -119,6 +121,7 @@ function deriveTitle(brief) {
 }
 
 module.exports = {
+  INPUT_REPORT_META, MAX_INPUT_REPORTS,
   BACKGROUND_TASK_RUNTIMES, MAX_BRIEF_BYTES, MAX_GENERATIONS, MAX_MESSAGE_BYTES, MAX_TITLE_CHARS, MAX_TASK_TITLE_BYTES,
   PUBLIC_MESSAGES, REPORT_STATES, TASK_ID_PATTERN, TASK_STATUSES, TERMINAL_RUN_STATUSES, WAITING_RUN_STATUSES,
   BRIEF_MARKER, FOLLOW_UP_MARKER, STEER_PREFIX, visibleBackgroundInstruction, SIDE_CHAT_HEADER, validSelectionAnchor, sideChatOpening,

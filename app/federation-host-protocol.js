@@ -19,7 +19,7 @@ const FEDERATION_PROTOCOL_VERSION = 1;
 const FEDERATION_MAX_FRAME_BYTES = 64 * 1024;
 const FEDERATION_METHODS = Object.freeze([
   "apple.device.invoke",
-  "backend.status", "backend.require", "app.state.read", "app.manage",
+  "backend.status", "backend.require", "app.state.read", "app.manage", "followUp.approval",
   "notification.context", "model.projection.owner", "mcp.connection.owner", "mcp.connection.status", "mcp.connection.ack",
   "group.hosts.list", "group.host.test", "group.external.member", "group.external.role", "group.external.models",
   "inspiration.executor.ready",
@@ -164,6 +164,8 @@ function validCronJob(value, backendId) {
 
 function validateFederationParams(method, params) {
   if (!FEDERATION_METHOD_SET.has(method)) return false;
+  if (method === "followUp.approval") return exactObject(params, ["key", "consume"])
+    && typeof params.key === "string" && /^[a-f0-9]{64}$/u.test(params.key) && typeof params.consume === "boolean";
   if (method === "apple.device.invoke") {
     try { require("./core/apple-device-contract").validateAppleDeviceInvokeParams(params); return true; } catch { return false; }
   }
@@ -289,6 +291,7 @@ function safeJsonValue(value, state = { nodes: 0 }, depth = 0) {
 }
 
 function validateFederationResult(method, result, params) {
+  if (method === "followUp.approval") return exactObject(result, ["approved"]) && typeof result.approved === "boolean";
   if (method === "apple.device.invoke") {
     try { require("./core/apple-device-contract").validateAppleDeviceInvokeResult(params?.operation, result); return true; } catch { return false; }
   }

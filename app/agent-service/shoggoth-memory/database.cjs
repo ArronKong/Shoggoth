@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS memory_state (
   namespace TEXT NOT NULL, key TEXT NOT NULL, value TEXT, created_at INTEGER NOT NULL,
   expires_at INTEGER, version INTEGER NOT NULL, PRIMARY KEY(namespace,key)
 ) STRICT;
+-- Capacity checks run on every new recall receipt. Keep them off the
+-- potentially large payload rows and exclude tombstones without pruning them.
+CREATE INDEX IF NOT EXISTS idx_memory_state_live_expiry ON memory_state(namespace,expires_at) WHERE value IS NOT NULL;
 CREATE TABLE IF NOT EXISTS memory_clock (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL) STRICT;
 INSERT OR IGNORE INTO memory_clock VALUES (1,0);
 CREATE TABLE IF NOT EXISTS memory_entry_origins (

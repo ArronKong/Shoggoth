@@ -141,6 +141,11 @@ test("the nightly review purpose opens only review generation on a purpose-limit
   assert.match(output.text, /synthetic fact/u);
   assert.equal(f.calls.filter(call => call.prompt).length, 1);
   assert.equal(f.calls[0].binding.runtime, "pi", "the review keeps the configured memory text route");
+  await assert.rejects(async () => coordinator.generateMemoryDreamingText(request("unverified-dream")), { code: "MODEL_ONLY_UNSUPPORTED" });
+  f.service.runtimeManager.canGenerateModelOnly = (runtime, { purpose } = {}) => runtime === "pi" && purpose === "memory_dreaming";
+  assert.match((await coordinator.generateMemoryDreamingText(request("nightly-dream"))).text, /synthetic fact/u);
+  await assert.rejects(async () => coordinator.generateMemoryText(request("ordinary-recall")), { code: "MODEL_ONLY_UNSUPPORTED" });
+  assert.equal(f.calls.filter(call => call.prompt).length, 2);
 });
 
 // 11-08 03:00: Grok answered the nightly review, then a liveness check of its

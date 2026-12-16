@@ -1,5 +1,6 @@
 [
   "shoggoth-work-run-coordinator-unit.cjs",
+  "screen-companion-smoke.cjs",
   "codex-rollout-terminal-unit.cjs",
   "chat-reliability-admission-unit.cjs",
   "cron-report-index-unit.cjs",
@@ -9,6 +10,7 @@
   "mcp-role-isolation-unit.cjs",
   "shoggoth-transcript-store-unit.cjs",
   "shoggoth-context-compiler-unit.cjs",
+  "storage-optimization-unit.cjs",
   "inspiration-chat-recall-unit.cjs",
   "continuation-interaction-evidence-unit.cjs",
   "runtime-context-budget-service-unit.cjs",
@@ -16,6 +18,7 @@
   "context-request-budget-unit.cjs",
   "conversation-checkpoint-unit.cjs",
   "conversation-compaction-unit.cjs",
+  "conversation-compaction-hardening-unit.cjs",
   "shoggoth-memory-checkpoint-freshness-unit.cjs",
   "shoggoth-memory-removal-continuity-unit.cjs",
   "shoggoth-recall-policy-unit.cjs",
@@ -31,5 +34,6 @@
   "core-test-runner-unit.cjs",
   "native-prompt-ledger-unit.cjs",
   "backend-name-branch-ratchet-unit.cjs",
+  "media-sandbox-headers-unit.cjs",
   "object-json-helpers-unit.cjs"
 ]

@@ -11,7 +11,7 @@ const {
   MAX_OPERATION_FUTURE_SKEW_MS,
   computeNextOccurrence,
 } = require("./native-cron-store");
-const { validCronModelSelection, cronModelIdentity } = require("./native-cron-model");
+const { validCronModelSelection, cronModelIdentity, sameCronModel } = require("./native-cron-model");
 const {
   ACTIVE_WORK_RUN_STATUSES,
   TERMINAL_WORK_RUN_STATUSES,
@@ -20,6 +20,8 @@ const { serviceError } = require("./security");
 const { exactObject } = require("../core/object-json-helpers");
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const MAX_TIMER_SLICE_MS = 60_000;
+const CLOCK_DRIFT_RECOVERY_THRESHOLD_MS = 5_000;
 const TIMER_RETRY_DELAY_MS = 1_000;
 const MAX_SETTLED_TASKS = 256;
 const MAX_INFLIGHT_TASKS = 256;
@@ -102,6 +104,14 @@ function baseIntentFingerprint(kind, intent) {
   ]));
 }
 
+const EDITABLE_EXECUTION_FINGERPRINT_FIELDS = Object.freeze([
+  "workspace",
+  "prompt",
+  "threadPolicy",
+  "threadId",
+  "modelSelection",
+]);
+
 function executionFingerprint(execution) {
   return sha256(JSON.stringify([
     execution.profileId,
@@ -112,6 +122,24 @@ function executionFingerprint(execution) {
     ...(execution.groupDelivery ? [execution.groupDelivery] : []),
     ...(execution.modelSelection === undefined ? [] : [cronModelIdentity(execution.modelSelection)]),
   ]));
+}
+
+function changedCronExecutionBindingFields(job, patch) {
+  if (!job || !patch || typeof patch !== "object") return [];
+  const changed = [];
+  for (const field of EDITABLE_EXECUTION_FINGERPRINT_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(patch, field) || patch[field] === undefined) continue;
+    if (field === "modelSelection") {
+      if (!sameCronModel(patch.modelSelection, job.modelSelection)) changed.push(field);
+    } else if (patch[field] !== job[field]) {
+      changed.push(field);
+    }
+  }
+  return changed;
+}
+
+function changesCronExecutionBinding(job, patch) {
+  return changedCronExecutionBindingFields(job, patch).length > 0;
 }
 
 function occurrenceKey(jobId, scheduledAt, execution, disposition = "run") {
@@ -436,6 +464,7 @@ class NativeCronScheduler {
     this.openPromise = null;
     this.closePromise = null;
     this.tickPromise = null;
+    this.resumePromise = null;
     this.timer = null;
     this.inflight = new Map();
     this.activeByJob = new Map();
@@ -485,24 +514,39 @@ class NativeCronScheduler {
     this.#clearScheduledTimer();
     const pendingOpen = this.openPromise;
     const pendingTick = this.tickPromise;
+    const pendingResume = this.resumePromise;
     this.closePromise = (async () => {
-      await Promise.allSettled([pendingOpen, pendingTick].filter(Boolean));
+      await Promise.allSettled([pendingOpen, pendingTick, pendingResume].filter(Boolean));
       this.#clearScheduledTimer();
       this.state = "closed";
       this.openPromise = null;
       this.tickPromise = null;
+      this.resumePromise = null;
     })();
     return this.closePromise;
   }
 
-  tick() {
+  tick(options = {}) {
     if (this.poisonError) return Promise.reject(this.poisonError);
     if (this.state !== "open") {
       return Promise.reject(schedulerError("CRON_SCHEDULER_CLOSED", "Cron Scheduler 未打开"));
     }
-    if (this.tickPromise) return this.tickPromise;
+    const recovering = options?.recovering === true;
+    if (this.tickPromise) {
+      return recovering ? this.#queueResumeTick() : this.tickPromise;
+    }
+    return this.#runTick(recovering);
+  }
+
+  resume() {
+    if (this.poisonError || this.state !== "open") return Promise.resolve();
+    if (this.tickPromise) return this.#queueResumeTick();
+    return this.#runTick(true);
+  }
+
+  #runTick(recovering) {
     const generation = this.generation;
-    const task = this.#tickFor(generation, false).catch((error) => {
+    const task = this.#tickFor(generation, recovering).catch((error) => {
       const failure = this.#fatalOrOriginal(error);
       if (this.poisonError) throw failure;
       this.#handleTimerError(failure, generation);
@@ -513,6 +557,22 @@ class NativeCronScheduler {
     });
     this.tickPromise = wrapped;
     return wrapped;
+  }
+
+  #queueResumeTick() {
+    if (this.resumePromise) return this.resumePromise;
+    const generation = this.generation;
+    const followUp = this.tickPromise
+      .then(() => undefined, () => undefined)
+      .then(() => {
+        if (this.resumePromise === followUp) this.resumePromise = null;
+        if (this.poisonError || this.state !== "open" || this.generation !== generation) {
+          return undefined;
+        }
+        return this.resume();
+      });
+    this.resumePromise = followUp;
+    return followUp;
   }
 
   refreshMemoryTimer() {
@@ -787,7 +847,6 @@ class NativeCronScheduler {
     let cronRunCount = cronRuns.length;
     const runIndex = this.#buildRunIndex(cronRuns);
     const recovery = this.cronStore.recovery;
-    if (recovering) recovery?.discardUnbound(cronRuns);
     const durablePlans = this.#recoverDurableRuns(generation, cronRuns, runIndex);
     const executionPlans = new Map(durablePlans.map((plan) => [plan.run.id, plan]));
     const overlapReservations = new Map();
@@ -801,10 +860,16 @@ class NativeCronScheduler {
     // dispatch. Its durable receipt owns model retries and its own failures.
     try { this.memoryMaintenance?.tick(wallNow); } catch (error) { this.memoryMaintenanceError = error; }
     const monotonicNow = this.#monotonicTime();
+    const hasClockBaseline = this.lastWallNow !== null && this.lastMonotonicNow !== null;
+    const wallDelta = hasClockBaseline ? wallNow - this.lastWallNow : 0;
+    const monotonicDelta = hasClockBaseline ? monotonicNow - this.lastMonotonicNow : 0;
+    const clockDriftRecovery = hasClockBaseline
+      && wallDelta > 0
+      && (wallDelta - monotonicDelta) > CLOCK_DRIFT_RECOVERY_THRESHOLD_MS;
+    const effectiveRecovering = Boolean(recovering) || clockDriftRecovery;
     // wall clock 回拨不会倒退任何持久 nextRunAt；只重新计算下一次本地等待。
-    this.lastWallNow = wallNow;
-    this.lastMonotonicNow = monotonicNow;
     this.#observeWallClock(wallNow);
+    if (effectiveRecovering) recovery?.discardUnbound(cronRuns);
     let coalescedScanBudget = MAX_CRON_SCAN_STEPS;
     for (const initial of this.cronStore.listJobs({ enabled: true })) {
       this.#assertGeneration(generation);
@@ -813,7 +878,7 @@ class NativeCronScheduler {
       const frozen = this.#freezeJobExecution(job);
       if (!frozen.job.enabled || frozen.job.nextRunAt === null
         || frozen.job.nextRunAt > wallNow) continue;
-      const due = dueOccurrences(frozen.job, wallNow, recovering);
+      const due = dueOccurrences(frozen.job, wallNow, effectiveRecovering);
       const expired = recovery?.oneShotExpired(frozen.job, wallNow) === true && !this.isSystemCronJob(job.id);
       const plans = [];
       const reservation = this.#overlapReservation(overlapReservations, job.id);
@@ -857,7 +922,7 @@ class NativeCronScheduler {
             const proposedId = this.#newRunId();
             const missed = newDisposition === "CRON_MISFIRE_SKIPPED";
             const catchUp = newDisposition === null
-              && ((recovering && scheduledAt < wallNow) || job.nextRunAt < scheduledAt);
+              && ((effectiveRecovering && scheduledAt < wallNow) || job.nextRunAt < scheduledAt);
             if (recovery && (missed || catchUp)) {
               const coalesced = scheduledAt === due.occurrences[0]
                 ? countCoalesced(frozen.job, scheduledAt, runIndex, coalescedScanBudget)
@@ -919,6 +984,8 @@ class NativeCronScheduler {
       }
     }
     this.#assertGeneration(generation);
+    this.lastWallNow = wallNow;
+    this.lastMonotonicNow = monotonicNow;
     this.#scheduleNextTimer(generation);
     this.lastError = null;
     for (const plan of executionPlans.values()) {
@@ -1393,7 +1460,7 @@ class NativeCronScheduler {
       .filter((value) => value !== null)
       .sort((left, right) => left - right)[0];
     if (next === undefined) return;
-    const delay = Math.min(MAX_TIMER_DELAY_MS, Math.max(0, next - this.#wallNow()));
+    const delay = Math.min(MAX_TIMER_SLICE_MS, MAX_TIMER_DELAY_MS, Math.max(0, next - this.#wallNow()));
     this.#armTimer(generation, delay);
   }
 
@@ -1517,13 +1584,18 @@ class NativeCronScheduler {
 }
 
 module.exports = {
+  CLOCK_DRIFT_RECOVERY_THRESHOLD_MS,
+  EDITABLE_EXECUTION_FINGERPRINT_FIELDS,
   MAX_CRON_RUN_SCAN,
   MAX_CRON_SCAN_STEPS,
   MAX_INFLIGHT_TASKS,
   MAX_SETTLED_TASKS,
   MAX_TIMER_DELAY_MS,
+  MAX_TIMER_SLICE_MS,
   TIMER_RETRY_DELAY_MS,
   NativeCronScheduler,
+  changedCronExecutionBindingFields,
+  changesCronExecutionBinding,
   describeCronRun,
   dueOccurrences,
   occurrenceKey,
