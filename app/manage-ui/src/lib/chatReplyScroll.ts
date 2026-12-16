@@ -1,5 +1,6 @@
 const REPLY_TOP_GAP = 24;
-const REPLY_BUBBLE = "[data-chat-reply-bubble], [data-chat-reply-message] > :is(.chat-att-row, .chat-bubble.chat-md, .chat-bubble.is-streaming:has(> .chat-md))";
+// Interaction cards are part of the reply: a card before any text still anchors it.
+const REPLY_BUBBLE = "[data-chat-reply-bubble], [data-chat-reply-message] > :is(.chat-att-row, .chat-bubble.chat-md, .chat-bubble.is-streaming:has(> .chat-md), .chat-prompt)";
 
 export const CHAT_MEDIA_READY_EVENT = "chat-media-ready";
 

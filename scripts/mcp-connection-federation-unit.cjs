@@ -62,7 +62,7 @@ test("1025th ack evicts oldest accepted receipt by updatedAt, createdAt, request
  const f=await fixture();try{
   const file=path.join(f.paths.stateDir,"mcp-connection-acks-v1.json");
   fs.mkdirSync(f.paths.stateDir,{recursive:true,mode:0o700});
-  const base=Date.now()-60_000,receipts={};
+  const base=Date.now()-2*24*60*60*1000,receipts={};
   const make=(id,updatedAt,createdAt,status="accepted")=>({fingerprint:crypto.createHash("sha256").update(id).digest("hex"),sessionKey:"agent:agent-a:canonical",status,createdAt,updatedAt});
   receipts["mcp-request-tie-b"]=make("mcp-request-tie-b",base+50,base+10);
   receipts["mcp-request-tie-a"]=make("mcp-request-tie-a",base+50,base+10);
@@ -88,7 +88,7 @@ test("1025th ack evicts oldest accepted receipt by updatedAt, createdAt, request
   assert.equal(after["mcp-request-new-3"].status,"accepted");
  }finally{await f.remove();}
 });
-test("ack stays fail-closed when all 1024 slots are pending or within-window unknown, and only evicts expired unknown when no accepted exist",async()=>{
+test("ack never removes pending or unknown receipts even after 30 days",async()=>{
  const f=await fixture();try{
   const file=path.join(f.paths.stateDir,"mcp-connection-acks-v1.json");
   fs.mkdirSync(f.paths.stateDir,{recursive:true,mode:0o700});
@@ -104,16 +104,13 @@ test("ack stays fail-closed when all 1024 slots are pending or within-window unk
   assert.equal(f.calls.length,0,"fail-closed capacity error must not send on broker");
   assert.deepEqual(fs.readFileSync(file),before,"ledger file unchanged on capacity failure");
 
-  // Make one unknown receipt older than 30 days (safe retention window): now ack can evict that expired unknown, never pending.
+  // An old unknown result still needs its replay barrier.
   receipts["mcp-request-unk-0000"]=make("mcp-request-unk-0000","unknown",now-31*24*60*60*1000);
   fs.writeFileSync(file,JSON.stringify({schemaVersion:1,receipts})+"\n",{mode:0o600});
   await f.restart();
-  const res=await f.client.request("mcp.connection.ack",{...scope,requestId:"mcp-request-after-expired"});
-  assert.equal(res.status,"accepted");
-  assert.equal(f.calls.length,1);
-  const after=JSON.parse(fs.readFileSync(file,"utf8")).receipts;
-  assert.equal(Object.keys(after).length,1024);
-  assert.equal("mcp-request-unk-0000" in after,false,"expired unknown evicted when no accepted exist");
-  assert.equal("mcp-request-pend-0000" in after,true,"old pending receipt never evicted");
+  const unchanged=fs.readFileSync(file);
+  await assert.rejects(f.client.request("mcp.connection.ack",{...scope,requestId:"mcp-request-after-expired"}),{code:"MCP_CONNECTION_ACK_CAPACITY"});
+  assert.equal(f.calls.length,0);
+  assert.deepEqual(fs.readFileSync(file),unchanged);
  }finally{await f.remove();}
 });

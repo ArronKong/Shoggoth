@@ -5,6 +5,8 @@ const path = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { serviceError } = require("../security");
 const { OwnerMemoryReader } = require("./owner-memory-reader.cjs");
+const { rankCalendar } = require("./recall-calendar.cjs");
+const { windowOf, sourceDay } = require("./fact-index.cjs");
 const { MAX_REFS, normalizeBorrowedMemoryRefs, mergeBorrowedMemoryRefs, extractBorrowedMemoryRefs } = require("./borrowed-memory-provenance.cjs");
 const fail = (code, message) => { throw serviceError(code, message); };
 const ACCESS_PREFIX = "shared-memory:";
@@ -120,6 +122,7 @@ class SharedReadService {
     this.access.set(id, reference); this.access.set(virtualPath, reference);
     return { path: virtualPath, id, sourceRef: id, source: "memory", score: evidence.score ?? 0,
       ...dependency, borrowed: true, persistPolicy: "reference_only", snippet: evidence.snippet,
+      ...(evidence[sourceDay] !== undefined ? { [sourceDay]: evidence[sourceDay] } : {}),
       ...Object.fromEntries(["importance", "triggers", "projectKey", "provenance"].filter(key => evidence[key] !== undefined).map(key => [key, structuredClone(evidence[key])])),
       citation: `${dependency.ownerDisplayName} · ${evidence.citation}`, borrowedMemoryRefs: [dependency] };
   }
@@ -247,7 +250,7 @@ class SharedReadService {
         try {
           const method = input.candidateMode === "trigger" ? "triggerCandidates" : "search";
           const result = await this.reader[method]({ ...this.sourceInput(scoped, ownerProfileId), query: input.query,
-            maxResults: Math.min(input.maxResults ?? input.limit ?? 10, 20), minScore: input.minScore, lexicalOnly: input.lexicalOnly }, input.triggerOptions || {});
+            recallPlan: input.recallPlan, maxResults: Math.min(input.maxResults ?? input.limit ?? 10, 20), minScore: input.minScore, lexicalOnly: input.lexicalOnly }, input.triggerOptions || {});
           this.sourceInput(scoped, ownerProfileId).assertCurrent();
           if (!result.results.length) {
             sources.push({ ownerProfileId, values: [], semantic: result.semantic });
@@ -317,7 +320,7 @@ class SharedReadService {
     input.signal?.throwIfAborted();
     ranked.sort((a, b) => b.fused - a.fused || a.owner.localeCompare(b.owner));
     const results = []; let bytes = 0, selectionTruncated = false;
-    for (const entry of ranked) {
+    for (const entry of rankCalendar(ranked, input.recallPlan?.calendar, item => windowOf(item.value))) {
       if (results.length >= Math.min(input.maxResults ?? input.limit ?? 10, 20)) { selectionTruncated = true; break; }
       const size = Buffer.byteLength(entry.value.snippet || "");
       if (bytes + size > (input.maxBytes ?? 24 * 1024)) { selectionTruncated = true; continue; }
@@ -413,7 +416,7 @@ class SharedReadService {
     }
   }
   borrowedRefsForRun(runId) { return structuredClone(this.runs.get(runId)?.refs || []); }
-  hasRunDependencies(runId) { return this.runs.has(runId); }
+  hasRunDependencies(runId) { return this.runs.has(runId) || this.service.insights?.delivered.has(runId) === true; }
   ownersForRun(runId) {
     return [...new Set((this.runs.get(runId)?.refs || []).map(ref => ref.ownerProfileId))];
   }
@@ -532,6 +535,23 @@ class SharedReadService {
     if (this.suppressed(state.input.profileId, current)) fail("MEMORY_SHARED_SOURCE_REVOKED", "借阅内容已屏蔽");
   }
   async withRunReadProof(runId, signal, publish, { markRevoked = false } = {}) {
+    // A temporary quote follows the same pending-output barrier. Leave the
+    // read view before publication and never turn it into a borrowed ref.
+    const insights = this.service.insights;
+    const quote = insights?.delivered.get(runId);
+    if (quote) {
+      const proof = await this.service.withAsyncMemoryReadView(quote.id, signal, view => view.retainProof());
+      const commit = publish;
+      publish = () => {
+        signal?.throwIfAborted();
+        if (insights.delivered.get(runId) !== quote) fail("CONTEXT_SOURCE_STALE", "偏好引用已变化");
+        proof.read(view => this.service.withSuppliedReadView(quote.id, view, () => {
+          insights.assertCurrent(runId); view.assertFilesCurrent();
+        }));
+        return commit();
+      };
+      if (!this.runs.has(runId)) return publish();
+    }
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       const state = this.runs.get(runId);

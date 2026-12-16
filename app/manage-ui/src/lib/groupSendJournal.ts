@@ -45,12 +45,6 @@ const part = (value: string) => typeof value === "string" && value.length > 0 &&
 const sendKey = (scope: string, groupId: string, id: string) => JSON.stringify([scope, groupId, id]);
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 const terminal = (record: GroupSendRecord) => record.phase === "observed" || record.phase === "rejected";
-function compareTerminalSend(a: GroupSendRecord, b: GroupSendRecord): number {
-  const aTime = a.lastCheckedAt ?? a.createdAt, bTime = b.lastCheckedAt ?? b.createdAt;
-  if (aTime !== bTime) return aTime - bTime;
-  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-}
 const phases = new Set<SendPhase>(["prepared", "submitting", "accepted_awaiting_echo", "observed", "rejected", "needs_verification"]);
 function validAttachment(value: unknown): value is InspirationAttachment {
   const item = value as InspirationAttachment;
@@ -193,23 +187,26 @@ export class GroupSendJournal {
   private bounded(sends: GroupSendRecord[], drafts: ComposerSnapshot[], tx: IDBTransaction): Set<string> {
     const now = Date.now();
     let retained = sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
-    const draftsBytes = bytes(drafts);
-    let totalBytes = bytes(retained) + draftsBytes;
+    let totalBytes = bytes(retained) + bytes(drafts);
     if (retained.length > this.limits.records || totalBytes > this.limits.bytes) {
-      const evictable = retained.filter(terminal).sort(compareTerminalSend);
-      const evictedKeys = new Set<string>();
-      let remainingCount = retained.length;
-      for (const candidate of evictable) {
-        if (remainingCount <= this.limits.records && totalBytes <= this.limits.bytes) break;
-        evictedKeys.add(candidate.key);
-        totalBytes -= bytes(candidate) + (remainingCount > 1 ? 1 : 0);
-        remainingCount--;
+      const byAge = (a: GroupSendRecord, b: GroupSendRecord) => (a.lastCheckedAt ?? a.createdAt) - (b.lastCheckedAt ?? b.createdAt);
+      const candidates = [
+        ...retained.filter(row => row.phase === "observed").sort(byAge),
+        ...retained.filter(row => row.phase === "rejected").sort(byAge),
+      ];
+      const evicted = new Set<string>();
+      let remaining = retained.length;
+      for (const row of candidates) {
+        if (remaining <= this.limits.records && totalBytes <= this.limits.bytes) break;
+        evicted.add(row.key);
+        totalBytes -= bytes(row) + (remaining > 1 ? 1 : 0);
+        remaining--;
       }
-      if (evictedKeys.size > 0) retained = retained.filter(row => !evictedKeys.has(row.key));
+      if (evicted.size > 0) retained = retained.filter(row => !evicted.has(row.key));
     }
     if (retained.length > this.limits.records || drafts.length > this.limits.drafts
       || [...retained, ...drafts].some(row => bytes(row) > this.limits.entryBytes)
-      || bytes(retained) + draftsBytes > this.limits.bytes) throw new GroupJournalError("GROUP_JOURNAL_FULL");
+      || bytes(retained) + bytes(drafts) > this.limits.bytes) throw new GroupJournalError("GROUP_JOURNAL_FULL");
     const retainedKeys = new Set(retained.map(row => row.key));
     for (const row of sends) if (!retainedKeys.has(row.key)) tx.objectStore("send_journal").delete(row.key);
     return retainedKeys;
@@ -361,8 +358,9 @@ export class GroupSendJournal {
       if (current.phase === "accepted_awaiting_echo" && !["observed", "accepted_awaiting_echo"].includes(patch.phase ?? current.phase)) return current;
       const next = { ...current, ...patch, lastError: patch.lastError === undefined ? current.lastError : patch.lastError?.slice(0, 2000) ?? null,
         revision: current.revision + 1 };
-      const retainedKeys = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts, tx);
-      if (retainedKeys.has(next.key)) tx.objectStore("send_journal").put(next); return next;
+      const retained = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts, tx);
+      if (retained.has(next.key)) tx.objectStore("send_journal").put(next);
+      return next;
     });
     this.changed(record.ownerScope, record.groupId); return result;
   }
@@ -384,12 +382,15 @@ export class GroupSendJournal {
       const next: GroupSendRecord = { ...current, phase: "observed", acceptedMessageId: message.id, acceptedSeq: message.seq,
         discussionId, lastCheckedAt: Date.now(), lastError: null, revision: current.revision + 1 };
       let draft = drafts.find(row => row.ownerScope === record.ownerScope && row.groupId === record.groupId && row.draftId === record.draftId) ?? null;
+      let draftUpdated = false;
       if (draft && draft.revision === record.draftRevision && JSON.stringify(draft.composer) === JSON.stringify(record.composerSnapshot)) {
         draft = { ...draft, composer: emptyGroupComposer(), revision: draft.revision + 1, storageRevision: draft.storageRevision + 1, updatedAt: Date.now() };
-        tx.objectStore("composer_snapshots").put(draft);
+        draftUpdated = true;
       }
-      const retainedKeys = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts.filter(row => row.key !== draft?.key).concat(draft ? [draft] : []), tx);
-      if (retainedKeys.has(next.key)) tx.objectStore("send_journal").put(next); return { record: next, draft };
+      const retained = this.bounded([...sends.filter(row => row.key !== next.key), next], drafts.filter(row => row.key !== draft?.key).concat(draft ? [draft] : []), tx);
+      if (draftUpdated && draft) tx.objectStore("composer_snapshots").put(draft);
+      if (retained.has(next.key)) tx.objectStore("send_journal").put(next);
+      return { record: next, draft };
     });
     this.changed(record.ownerScope, record.groupId); return result;
   }

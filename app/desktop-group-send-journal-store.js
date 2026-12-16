@@ -14,12 +14,7 @@ const part = value => typeof value === "string" && value.length > 0 && value.len
 const number = value => Number.isSafeInteger(value) && value >= 0;
 const emptyComposer = () => ({ text: "", mentionIds: [], replyTo: null, replyTask: null, requestRef: null, newRequest: false, summaryMemberId: "", files: [] });
 const terminal = row => row.phase === "observed" || row.phase === "rejected";
-function compareTerminalSend(a, b) {
-  const aTime = a.lastCheckedAt ?? a.createdAt, bTime = b.lastCheckedAt ?? b.createdAt;
-  if (aTime !== bTime) return aTime - bTime;
-  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-}
+const serializeJournal = state => JSON.stringify(state) + "\n";
 const clone = value => JSON.parse(JSON.stringify(value));
 const failure = code => Object.assign(new Error(code), { code });
 function closed(value, required, optional = []) {
@@ -224,30 +219,37 @@ class DesktopGroupSendJournalStore {
     return guarded;
   }
   bounded(state, prune = true) {
+    let sends = state.sends;
     if (prune) {
       const now = Date.now();
-      state.sends = state.sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
-      let totalBytes = Buffer.byteLength(JSON.stringify(state));
-      if (state.sends.length > this.limits.records || totalBytes > this.limits.bytes) {
-        const evictable = state.sends.filter(terminal).sort(compareTerminalSend);
-        const evictedKeys = new Set();
-        let remainingCount = state.sends.length;
-        for (const candidate of evictable) {
-          if (remainingCount <= this.limits.records && totalBytes <= this.limits.bytes) break;
-          evictedKeys.add(candidate.key);
-          totalBytes -= Buffer.byteLength(JSON.stringify(candidate)) + (remainingCount > 1 ? 1 : 0);
-          remainingCount--;
+      sends = sends.filter(row => !terminal(row) || now - (row.lastCheckedAt ?? row.createdAt) < this.limits.confirmedRetentionMs);
+      let totalBytes = Buffer.byteLength(serializeJournal({ ...state, sends }));
+      if (sends.length > this.limits.records || totalBytes > this.limits.bytes) {
+        const byAge = (a, b) => (a.lastCheckedAt ?? a.createdAt) - (b.lastCheckedAt ?? b.createdAt);
+        const candidates = [
+          ...sends.filter(row => row.phase === "observed").sort(byAge),
+          ...sends.filter(row => row.phase === "rejected").sort(byAge),
+        ];
+        const evicted = new Set();
+        let remaining = sends.length;
+        for (const row of candidates) {
+          if (remaining <= this.limits.records && totalBytes <= this.limits.bytes) break;
+          evicted.add(row.key);
+          totalBytes -= Buffer.byteLength(JSON.stringify(row)) + (remaining > 1 ? 1 : 0);
+          remaining--;
         }
-        if (evictedKeys.size > 0) state.sends = state.sends.filter(row => !evictedKeys.has(row.key));
+        if (evicted.size > 0) sends = sends.filter(row => !evicted.has(row.key));
       }
     }
-    if (state.sends.length > this.limits.records || state.drafts.length > this.limits.drafts
-      || [...state.sends, ...state.drafts].some(row => Buffer.byteLength(JSON.stringify(row)) > this.limits.entryBytes)
-      || Buffer.byteLength(JSON.stringify(state)) > this.limits.bytes) throw failure("GROUP_JOURNAL_FULL");
+    const next = sends === state.sends ? state : { ...state, sends };
+    if (next.sends.length > this.limits.records || next.drafts.length > this.limits.drafts
+      || [...next.sends, ...next.drafts].some(row => Buffer.byteLength(JSON.stringify(row)) > this.limits.entryBytes)
+      || Buffer.byteLength(serializeJournal(next)) > this.limits.bytes) throw failure("GROUP_JOURNAL_FULL");
+    state.sends = sends;
     return state;
   }
   commit(value) {
-    const state = this.bounded(value), bytes = Buffer.from(`${JSON.stringify(state)}\n`, "utf8");
+    const state = this.bounded(value), bytes = Buffer.from(serializeJournal(state), "utf8");
     this.assertOriginal();
     try {
       atomicWritePrivateFile(this.file, bytes, { trustedRoot: this.trustedRoot, fs: this.guardedFs(), expectedIdentity: this.fileIdentity });
@@ -285,7 +287,7 @@ class DesktopGroupSendJournalStore {
           const current = this.readTarget(); let state;
           try { state = this.bounded(snapshot(JSON.parse(current.bytes.toString("utf8"))), false); }
           catch { throw failure("GROUP_JOURNAL_CORRUPT"); }
-          if (!current.bytes.equals(Buffer.from(`${JSON.stringify(state)}\n`, "utf8"))) throw failure("GROUP_JOURNAL_CORRUPT");
+          if (!current.bytes.equals(Buffer.from(serializeJournal(state), "utf8"))) throw failure("GROUP_JOURNAL_CORRUPT");
           this.state = state; this.fileIdentity = current.identity; this.fileBytes = current.bytes;
         } else {
           if (recovery !== "none") throw failure("GROUP_JOURNAL_COMMIT_UNKNOWN");

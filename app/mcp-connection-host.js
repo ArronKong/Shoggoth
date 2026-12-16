@@ -8,37 +8,8 @@ const { acquirePrivateWriterLease } = require("./agent-service/private-writer-le
 const { ensurePrivateDirectoryTree, lstatIfExists, serviceError } = require("./agent-service/security");
 const { mcpConnectorSubjectId } = require("./core/mcp-connector-identity");
 const FIXED_CONFIRMATION = "The requested MCP connector is ready. Continue the previous task using mcp_server_tools and mcp_server_call. No credentials are included in this message.";
-const MAX_ACK_RECEIPTS = 1024;
-const UNKNOWN_ACK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const error = code => serviceError(code,code);
 const fingerprint = value => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
-function compareAckReceipt([idA, a], [idB, b]) {
-  if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
-  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
-  return idA < idB ? -1 : idA > idB ? 1 : 0;
-}
-function selectEvictableAckReceipts(receipts, { maxCount = MAX_ACK_RECEIPTS, now = Date.now(), inFlight = null, unknownRetentionMs = UNKNOWN_ACK_RETENTION_MS } = {}) {
-  const entries = Object.entries(receipts);
-  const needed = entries.length - maxCount;
-  if (needed <= 0) return [];
-  const accepted = [], expiredUnknown = [];
-  for (const entry of entries) {
-    const [id, receipt] = entry;
-    if (receipt.status === "pending" || inFlight?.has(id)) continue;
-    if (receipt.status === "accepted") accepted.push(entry);
-    else if (receipt.status === "unknown" && now - receipt.updatedAt >= unknownRetentionMs) expiredUnknown.push(entry);
-  }
-  accepted.sort(compareAckReceipt);
-  expiredUnknown.sort(compareAckReceipt);
-  const evictable = [...accepted, ...expiredUnknown];
-  if (evictable.length < needed) throw error("MCP_CONNECTION_ACK_CAPACITY");
-  return evictable.slice(0, needed).map(([id]) => id);
-}
-function pruneAckReceipts(receipts, options = {}) {
-  const evicted = selectEvictableAckReceipts(receipts, options);
-  for (const id of evicted) delete receipts[id];
-  return evicted;
-}
 function brokerUrl(origin) {
   const url = new URL(origin);
   if (url.protocol !== "http:" || !["127.0.0.1","localhost"].includes(url.hostname) || url.username || url.password) throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
@@ -59,8 +30,27 @@ function sendFixedConfirmation({ origin, owner, requestId, WebSocket: Socket = W
   });
 }
 
+const MAX_ACK_RECEIPTS = 1024;
+// Both Service connection requests and grouped setup requests expire in 24h.
+// Start that window at confirmation, which is never earlier than issuance.
+const ACK_REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function makeAckRoom(receipts, limit, now, inFlight) {
+  const entries = Object.entries(receipts);
+  const needed = entries.length - limit;
+  if (needed <= 0) return receipts;
+  const safe = entries.filter(([id, r]) => r.status === "accepted"
+    && now - r.updatedAt >= ACK_REPLAY_WINDOW_MS && !inFlight?.has(id));
+  if (safe.length < needed) throw error("MCP_CONNECTION_ACK_CAPACITY");
+  safe.sort(([a, x], [b, y]) => x.updatedAt - y.updatedAt || x.createdAt - y.createdAt
+    || (a < b ? -1 : a > b ? 1 : 0));
+  const next = { ...receipts };
+  for (let i = 0; i < needed; i++) delete next[safe[i][0]];
+  return next;
+}
+
 function validateAckReceipts(value) {
-  if(!value||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).sort().join(",")!=="receipts,schemaVersion"||value.schemaVersion!==1||!value.receipts||Object.getPrototypeOf(value.receipts)!==Object.prototype||Object.keys(value.receipts).length>1024)throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
+  if(!value||Object.getPrototypeOf(value)!==Object.prototype||Object.keys(value).sort().join(",")!=="receipts,schemaVersion"||value.schemaVersion!==1||!value.receipts||Object.getPrototypeOf(value.receipts)!==Object.prototype)throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
   for(const[id,r]of Object.entries(value.receipts))if(!/^mcp-request-[A-Za-z0-9-]{1,100}$/u.test(id)||!r||Object.getPrototypeOf(r)!==Object.prototype||Object.keys(r).sort().join(",")!=="createdAt,fingerprint,sessionKey,status,updatedAt"||!/^[a-f0-9]{64}$/u.test(r.fingerprint)||!["pending","accepted","unknown"].includes(r.status)||typeof r.sessionKey!=="string"||!r.sessionKey.length||r.sessionKey.length>512||/[\u0000-\u001f\u007f]/u.test(r.sessionKey)||!Number.isSafeInteger(r.createdAt)||r.createdAt<0||!Number.isSafeInteger(r.updatedAt)||r.updatedAt<r.createdAt)throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
   return value.receipts;
 }
@@ -98,8 +88,10 @@ function prepareMcpConnectionAckRestore({paths,stagedStateDir,now=Date.now}) {
     const old=merged[id];if(old&&(old.fingerprint!==receipt.fingerprint||old.sessionKey!==receipt.sessionKey))throw error("MCP_CONNECTION_ACK_RESTORE_CONFLICT");
     merged[id]={...receipt,status:receipt.status==="pending"?"unknown":receipt.status};
   }
-  pruneAckReceipts(merged,{maxCount:MAX_ACK_RECEIPTS,now:now(),unknownRetentionMs:UNKNOWN_ACK_RETENTION_MS});
-  const value={schemaVersion:1,receipts:merged};validateAckReceipts(value);
+  // Reject identity conflicts before discarding anything. A backup and the
+  // live ledger may each fit while their union exceeds the limit.
+  const receipts = makeAckRoom(merged, MAX_ACK_RECEIPTS, now());
+  const value={schemaVersion:1,receipts};validateAckReceipts(value);
   if(source||staged){ensurePrivateDirectoryTree(stagedStateDir,paths.trustedRoot);atomicWritePrivateFile(stagePath,`${JSON.stringify(value)}\n`,{trustedRoot:paths.trustedRoot});}
   const verifySourceUnchanged=()=>{
     if(released)throw error("MCP_CONNECTION_ACK_RESTORE_SOURCE_CHANGED");
@@ -108,7 +100,7 @@ function prepareMcpConnectionAckRestore({paths,stagedStateDir,now=Date.now}) {
     if(Boolean(current)!==Boolean(source)||current&&(current.identity!==source.identity||current.sha256!==source.sha256))throw error("MCP_CONNECTION_ACK_RESTORE_SOURCE_CHANGED");
     return true;
   };
-  return {restoredCount:Object.keys(merged).length,verifySourceUnchanged,verify:()=>lease.verify(),release(){if(released)return false;const result=lease.release();released=true;return result;}};
+  return {restoredCount:Object.keys(receipts).length,verifySourceUnchanged,verify:()=>lease.verify(),release(){if(released)return false;const result=lease.release();released=true;return result;}};
   } catch(failure) { lease.release();throw failure; }
 }
 
@@ -128,7 +120,13 @@ class McpConnectionHost {
       this.receipts=validateAckReceipts(value);
     }catch{this.receipts=null;throw error("MCP_CONNECTION_HOST_UNAVAILABLE");}
   }
-  _persist() {this.writerLease.verify();ensurePrivateDirectoryTree(this.paths.stateDir,this.paths.trustedRoot);atomicWritePrivateFile(this.receiptPath,`${JSON.stringify({schemaVersion:1,receipts:this.receipts})}\n`,{trustedRoot:this.paths.trustedRoot});}
+  _persist() {
+    const receipts = this.receipts;
+    if (Object.keys(receipts).length > MAX_ACK_RECEIPTS) throw error("MCP_CONNECTION_ACK_CAPACITY");
+    this.writerLease.verify();
+    ensurePrivateDirectoryTree(this.paths.stateDir, this.paths.trustedRoot);
+    atomicWritePrivateFile(this.receiptPath, `${JSON.stringify({schemaVersion:1,receipts})}\n`, {trustedRoot:this.paths.trustedRoot});
+  }
   async owner(params) {
     if(this.closed)throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
     const session=await this.resolveSession(params);
@@ -142,15 +140,32 @@ class McpConnectionHost {
     if(old&&old.fingerprint!==digest||active&&active.fingerprint!==digest)throw error("FEDERATION_OPERATION_CONFLICT");
     if(active)return active.promise;
     if(old)return {requestId:params.requestId,status:old.status==="accepted"?"accepted":"unknown",sessionKey:old.sessionKey};
-    if(Object.keys(this.receipts).length>=MAX_ACK_RECEIPTS)selectEvictableAckReceipts(this.receipts,{maxCount:MAX_ACK_RECEIPTS-1,now:this.now(),inFlight:this.inFlight,unknownRetentionMs:UNKNOWN_ACK_RETENTION_MS});
     const record={fingerprint:digest,promise:null};
     record.promise=(async()=>{
       const {owner}=await this.owner(params);if(this.closed)throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
-      pruneAckReceipts(this.receipts,{maxCount:MAX_ACK_RECEIPTS-1,now:this.now(),inFlight:this.inFlight,unknownRetentionMs:UNKNOWN_ACK_RETENTION_MS});
-      const receipt={fingerprint:digest,sessionKey:owner.sessionKey,status:"pending",createdAt:this.now(),updatedAt:this.now()};this.receipts[params.requestId]=receipt;
-      try{this._persist();}catch{receipt.status="unknown";return {requestId:params.requestId,status:"unknown",sessionKey:owner.sessionKey};}
-      try{await this.send({origin:this.origin,owner,requestId:params.requestId,WebSocket:this.Socket,sockets:this.sockets});receipt.status="accepted";receipt.updatedAt=this.now();this._persist();}
-      catch{receipt.status="unknown";receipt.updatedAt=this.now();try{this._persist();}catch{}}
+      // owner() can yield the last slot to a sibling. Reserve synchronously
+      // after it returns, atomically persisting any cleanup with this intent.
+      const now = this.now();
+      const retained = makeAckRoom(this.receipts, MAX_ACK_RECEIPTS - 1, now, this.inFlight);
+      const receipt = {fingerprint:digest, sessionKey:owner.sessionKey, status:"pending", createdAt:now, updatedAt:now};
+      retained[params.requestId] = receipt;
+      this.receipts = retained;
+      try { this._persist(); }
+      catch {
+        // Retain the reservation in memory too. A sibling may still be sending.
+        receipt.status = "unknown";
+        return {requestId:params.requestId,status:"unknown",sessionKey:owner.sessionKey};
+      }
+      try {
+        await this.send({origin:this.origin,owner,requestId:params.requestId,WebSocket:this.Socket,sockets:this.sockets});
+        receipt.status = "accepted";
+        receipt.updatedAt = Math.max(now, this.now());
+        this._persist();
+      } catch {
+        receipt.status = "unknown";
+        receipt.updatedAt = Math.max(now, this.now());
+        try { this._persist(); } catch {}
+      }
       return {requestId:params.requestId,status:receipt.status,sessionKey:owner.sessionKey};
     })().finally(()=>this.inFlight.delete(params.requestId));this.inFlight.set(params.requestId,record);return record.promise;
   }
