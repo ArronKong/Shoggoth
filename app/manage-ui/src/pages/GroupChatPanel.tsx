@@ -29,6 +29,14 @@ import {
   sendGroupChatMessage, stopGroupChatDiscussion, updateGroupChat, deleteGroupChat, updateGroupChatMembers,
 } from "../api/client";
 import ChatPromptCard, { type ChatPromptResponse } from "./ChatPromptCard";
+import ChatExportMenu from "./ChatExportMenu";
+import {
+  formatGroupChatJson,
+  formatGroupChatMarkdown,
+  sanitizeChatExportFilename,
+  saveChatExport,
+  type ChatExportFormat,
+} from "../lib/chatExport";
 import { IconClip, IconRemoveAttachment, IconSend, IconStop } from "./chatIcons";
 import groupFilesTrigger from "../assets/figma/group-chat/group-files-trigger.svg";
 import {
@@ -152,6 +160,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
   const [mentionIds, setMentionIds] = useState<string[]>([]);
   const [mentionSpans, setMentionSpans] = useState<GroupDraftMention[] | null>(null);
   const [sending, setSending] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [stoppingScope, setStoppingScope] = useState<string | null>(null);
   const stoppingScopeRef = useRef<string | null>(null);
   const deletingScopeRef = useRef<string | null>(null);
@@ -611,6 +620,62 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       if (currentRequest()) setOlderLoadState("error");
     } finally {
       if (olderRequestRef.current === request) olderRequestRef.current = null;
+    }
+  };
+
+  const handleExportGroup = async (format: ChatExportFormat) => {
+    if (!view || view.group.id !== groupId || !messages.length || exporting) return;
+    setExporting(true);
+    try {
+      const byId = new Map<string, GroupChatMessage>();
+      for (const message of messages) byId.set(message.id, message);
+      let scope: "full" | "loaded" = "full";
+      let more = hasOlder;
+      let earliestSeq = messages[0]?.seq;
+      let pagesFetched = 0;
+
+      while (more && earliestSeq !== undefined && pagesFetched < 200) {
+        try {
+          const page = await listGroupChatMessages(groupId, { beforeSeq: earliestSeq, limit: PAGE });
+          if (!currentScope()) return;
+          if (!Array.isArray(page?.messages) || typeof page.hasMore !== "boolean" || (page.hasMore && !page.messages.length)
+            || page.messages.some(message => message?.groupId !== groupId || !Number.isSafeInteger(message.seq) || message.seq <= 0 || message.seq >= earliestSeq!)) {
+            throw new Error("Invalid group chat response");
+          }
+          for (const message of page.messages) byId.set(message.id, message);
+          const nextEarliest = page.messages.reduce((min, message) => Math.min(min, message.seq), earliestSeq);
+          more = page.hasMore && nextEarliest < earliestSeq;
+          earliestSeq = nextEarliest;
+          pagesFetched++;
+        } catch {
+          scope = "loaded";
+          break;
+        }
+      }
+      if (more) scope = "loaded";
+      if (!currentScope()) return;
+
+      const exportMessages = [...byId.values()].sort((a, b) => a.seq - b.seq);
+      const memberNames = Object.fromEntries(view.members.map((member) => [member.id, member.displayName]));
+      const input = {
+        groupId: view.group.id,
+        groupName: view.group.name,
+        scope,
+        memberNames,
+        messages: exportMessages,
+      };
+      const content = format === "json"
+        ? formatGroupChatJson(input)
+        : formatGroupChatMarkdown(input);
+      const name = sanitizeChatExportFilename(view.group.name || view.group.id, format);
+      const result = await saveChatExport({ name, content, format });
+      if (result.saved) {
+        toast.success(t(scope === "loaded" ? "chat.exportPartialSuccess" : "chat.exportSuccess"));
+      }
+    } catch {
+      toast.error(t("chat.exportFailed"));
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -1414,12 +1479,19 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
               </span>
             </span>
           </button>
-          <button type="button" className={`chat-headbtn chat-artifacts-trigger ${styles.filesTrigger}`} data-group-files-trigger
-            title={t("groupChat.files.open")} aria-label={t("groupChat.files.open")}
-            aria-expanded={expandedPanel === "files"}
-            onClick={() => expand("files")}>
-            <img src={groupFilesTrigger} alt="" />
-          </button>
+          <div className="chat-header__tools">
+            <ChatExportMenu
+              disabled={!view || messages.length === 0}
+              exporting={exporting}
+              onExport={(format) => { void handleExportGroup(format); }}
+            />
+            <button type="button" className={`chat-headbtn chat-artifacts-trigger ${styles.filesTrigger}`} data-group-files-trigger
+              title={t("groupChat.files.open")} aria-label={t("groupChat.files.open")}
+              aria-expanded={expandedPanel === "files"}
+              onClick={() => expand("files")}>
+              <img src={groupFilesTrigger} alt="" />
+            </button>
+          </div>
         </div>
         {view.group.status === "deleting" && <p role="status" className={styles.muted}>{t("groupChat.deletingNotice")}</p>}
         {expiredSearchScope === scopeKey && <p role="alert" className={styles.error}>{t("chat.globalSearchGroupLocateFailed")}</p>}
