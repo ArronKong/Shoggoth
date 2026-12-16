@@ -350,6 +350,7 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
     outputs:
@@ -370,10 +371,11 @@ jobs:
       - run: |
           npm ci --ignore-scripts
           node scripts/picomatch-security.cjs apply
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: signed-*
-          path: artifacts
+      - name: Download and verify signed build archives
+        run: |
+          node scripts/release-draft.cjs download-builds
+          test -s artifacts/signed-arm64/build-receipt.json
+          test -s artifacts/signed-x64/build-receipt.json
       - name: Merge architecture metadata and verify build receipts
         run: node scripts/release-draft.cjs assemble
       - name: Create or resume the matching draft without replacing assets

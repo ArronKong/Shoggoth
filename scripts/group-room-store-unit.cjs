@@ -365,7 +365,8 @@ test("stopping the group clears the queue and aborts background work", (t) => {
   f.finish(owner, "迟到的话"); f.finish(writer, "也迟到了");
   assert.equal(f.claim(), null);
   assert.deepEqual(f.view().queuedMemberIds, []);
-  assert.deepEqual(f.bodies(), ["用户: @all 各说一句"], "stopped turns post nothing");
+  assert.deepEqual(f.bodies(), ["用户: @all 各说一句", "[turn_stopped]"], "only the current speaker is announced");
+  assert.equal(f.store.listMessages({ groupId: f.groupId, limit: 100 }).messages.at(-1).system.memberId, writer.member.id);
 });
 
 test("a fresh session sees the latest messages including its own; later turns see only others' news", (t) => {
@@ -401,4 +402,303 @@ test("turn_failed persists sanitized upstream failure details and strips secrets
   assert.equal(JSON.stringify(failed.system.failure).includes("alice@example.com"), false);
   assert.equal(JSON.stringify(failed.system.failure).includes("secret.key"), false);
   assert.equal(JSON.stringify(failed.system.failure).includes("private stack"), false);
+});
+
+test("member removal and group stop release the floor, freeze streaming replies without duplicate turn_stopped, and preserve memberBusy", (t) => {
+  const f = fixture(t);
+  f.send("@写手 @程序员 依次回答");
+  const writer = f.claim(), original = f.run(writer);
+  const input = { opportunityId: original.id, runId: original.runId, fence: f.fence };
+  f.store.syncTurnMessages({ ...input, messages: [{ id: "partial-1", text: "移除前可见内容", pending: true }] });
+  const beforeRevision = f.view().group.messageRevision;
+  const removed = f.store.removeMember({ groupId: f.groupId, memberId: writer.member.id,
+    expectedRosterRevision: f.view().group.rosterRevision });
+  assert.equal(removed.aborts.length, 1);
+  assert.equal(removed.aborts[0].released, true);
+  assert.equal(removed.aborts[0].releasedReason, "stopped");
+  assert.equal(f.store.getOpportunity(original.id).state, "running");
+  assert.equal(f.view().activeTurns.find(turn => turn.opportunityId === original.id).floor, false);
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 0, "removal does not emit duplicate turn_stopped");
+  const frozen = f.store.listMessages({ groupId: f.groupId, limit: 100 }).messages.find(m => m.author.kind === "member");
+  assert.equal(frozen.origin.streaming, false);
+  assert.ok(f.view().group.messageRevision > beforeRevision);
+  // Healthy member claims the floor immediately even while removed member's hung run is still running.
+  const coder = f.claim();
+  assert.equal(coder.member.displayName, "程序员");
+  const coderRun = f.run(coder);
+  f.store.syncTurnMessages({ opportunityId: coderRun.id, runId: coderRun.runId, fence: f.fence,
+    messages: [{ id: "coder-1", text: "全群停止前内容", pending: true }] });
+  const stopped = f.store.stopDiscussion({ groupId: f.groupId });
+  const coderAbort = stopped.aborts.find(turn => turn.id === coderRun.id);
+  assert.equal(coderAbort.released, true);
+  assert.equal(coderAbort.releasedReason, "stopped");
+  assert.equal(f.store.getOpportunity(coderRun.id).state, "running");
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 1, "announce the speaker immediately");
+  f.store.stopDiscussion({ groupId: f.groupId });
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 1, "repeat stop is silent");
+  const coderMsg = f.store.listMessages({ groupId: f.groupId, limit: 100 }).messages
+    .find(m => m.origin?.opportunityId === coderRun.id);
+  assert.equal(coderMsg.origin.streaming, false);
+  // Next user message can schedule healthy Chief, while still-running coder stays busy.
+  f.send("@Chief @程序员 新消息");
+  const chief = f.claim();
+  assert.equal(chief.member.displayName, "Chief");
+  f.run(chief); f.finish(chief, "Chief 回复");
+  // Coder is still busy so claimNext puts coder's turn into busy inbox (released: true, state: queued) and does not claim it.
+  assert.equal(f.claim(), null);
+  assert.equal(f.store.getOpportunity(coderRun.id).state, "running");
+  // Once coder's stopped run ends, coder can claim its queued follow-up turn.
+  f.finish(coder, "迟到内容");
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 1);
+  assert.equal(f.bodies().some(body => body.includes("迟到内容")), false);
+  const coderNext = f.claim();
+  assert.equal(coderNext.member.displayName, "程序员");
+});
+
+test("requeue cancels aborted, removed-member, and cancelled-round turns; cancelOrphanedQueuedTurns cleans wedged queues", (t) => {
+  const f = fixture(t);
+  f.send("@写手 @程序员 讨论");
+  const writer = f.claim();
+  // Stop discussion before runId is recorded (pre-dispatch abort).
+  f.store.stopDiscussion({ groupId: f.groupId });
+  assert.equal(f.store.requeue({ opportunityId: writer.opportunity.id }), null);
+  assert.equal(f.store.getOpportunity(writer.opportunity.id).state, "cancelled");
+  assert.deepEqual(f.view().queuedMemberIds, []);
+  // Simulate a pre-existing wedged DB with an unreleased queued turn in a cancelled round.
+  f.send("@写手 再试");
+  const again = f.claim();
+  f.store.stopDiscussion({ groupId: f.groupId });
+  const wedged = f.store.getOpportunity(again.opportunity.id);
+  Object.assign(wedged, { state: "queued", floor: false, released: false, abortReason: null });
+  f.store.db.prepare("UPDATE opportunities SET state='queued', data=? WHERE id=?").run(JSON.stringify(wedged), wedged.id);
+  assert.deepEqual(f.view().queuedMemberIds, [again.member.id]);
+  const cleaned = f.store.cancelOrphanedQueuedTurns();
+  assert.deepEqual(cleaned, [f.groupId]);
+  assert.equal(f.store.getOpportunity(wedged.id).state, "cancelled");
+  assert.deepEqual(f.view().queuedMemberIds, []);
+});
+
+test("bindSession with opportunityId atomically writes turn.sessionKey without clearing freshSession", (t) => {
+  const f = fixture(t);
+  f.send("@写手 第一轮");
+  const writer = f.claim();
+  assert.equal(writer.opportunity.sessionKey, null);
+  assert.equal(writer.opportunity.freshSession, true);
+  f.store.bindSession({ groupId: f.groupId, memberId: writer.member.id, sessionKey: "session-first",
+    opportunityId: writer.opportunity.id, fence: f.fence });
+  const updated = f.store.getOpportunity(writer.opportunity.id);
+  assert.equal(updated.sessionKey, "session-first");
+  assert.equal(updated.freshSession, true);
+  assert.equal(f.store.getDiscussionBinding(f.groupId, writer.member.id).sessionKey, "session-first");
+});
+
+test("listGroups batched hydration matches single-group getGroup and lastMessage across all group states and readOnly mode", (t) => {
+  const { publicGroupView } = require("../app/agent-service/group-chat-service");
+  const { validateResult } = require("../app/agent-service/group-chat-protocol");
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "grs-list-parity-")));
+  fs.chmodSync(root, 0o700);
+  let clock = 10_000;
+  const tick = () => (clock += 50);
+  const paths = { stateDir: path.join(root, "state"), trustedRoot: root };
+  const store = new GroupChatStore({ paths, now: tick }).open();
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+
+  // Empty store returns [] cleanly.
+  assert.deepEqual(store.listGroups({ includeArchived: false }), []);
+  assert.deepEqual(store.listGroups({ includeArchived: true }), []);
+
+  const fence = store.advanceDriverFence();
+  const makeMembers = (tag, external = false) => [
+    { backendId: "shoggoth", agentId: `${tag}-a0`, profileId: `${tag}-p0`, displayName: "Chief" },
+    external
+      ? { backendId: "openclaw", agentId: `${tag}-ext`, profileId: null, displayName: "External" }
+      : { backendId: "shoggoth", agentId: `${tag}-a1`, profileId: `${tag}-p1`, displayName: "Writer" },
+    { backendId: "shoggoth", agentId: `${tag}-a2`, profileId: `${tag}-p2`, displayName: "Coder" },
+  ];
+
+  // 1. Idle group with no messages and an offline owner card (exercises currentOwner fallback).
+  const gIdleEmpty = store.createGroup({ operationId: "g-idle-empty", name: "Idle Empty", purpose: "", members: makeMembers("ie") }).groupId;
+  const ieMembers = store.getGroup(gIdleEmpty).members;
+  store.applyMemberCards({
+    groupId: gIdleEmpty,
+    updates: [
+      { memberId: ieMembers[0].id, displayName: "Chief", card: { availability: "offline", summary: "offline" } },
+      { memberId: ieMembers[1].id, displayName: "Writer", card: { availability: "online", summary: "ready" } },
+    ],
+  });
+
+  // 2. Idle group with messages and retired session keys.
+  const gIdleRetired = store.createGroup({ operationId: "g-idle-retired", name: "Idle Retired", purpose: "notes", members: makeMembers("ir") }).groupId;
+  store.appendUserMessage({ groupId: gIdleRetired, clientMessageId: "ir-1", body: "First message", mentionMemberIds: [] });
+  const irClaim = store.claimNext(gIdleRetired, fence);
+  store.bindSession({ groupId: gIdleRetired, memberId: irClaim.member.id, sessionKey: "sess-old-1", fence });
+  store.resetSession({ groupId: gIdleRetired, memberId: irClaim.member.id });
+  store.bindSession({ groupId: gIdleRetired, memberId: irClaim.member.id, sessionKey: "sess-new-2", fence });
+  store.recordRun({ opportunityId: irClaim.opportunity.id, runId: "run-ir-1", sessionKey: "sess-new-2", fence });
+  store.completeTurn({ opportunityId: irClaim.opportunity.id, fence, status: "completed", text: "Done with retired session" });
+
+  // 3. Archived group with a message.
+  const gArchived = store.createGroup({ operationId: "g-archived", name: "Archived", purpose: "", members: makeMembers("ar") }).groupId;
+  store.appendUserMessage({ groupId: gArchived, clientMessageId: "ar-1", body: "Archive me", mentionMemberIds: [] });
+  store.stopDiscussion({ groupId: gArchived });
+  store.updateGroup({
+    groupId: gArchived,
+    expectedMetadataRevision: store.getGroup(gArchived).group.metadataRevision,
+    patch: { status: "archived" },
+  });
+
+  // 4. Active round with multiple turns (completed, running with pending interaction, queued).
+  const gActiveRound = store.createGroup({ operationId: "g-active-round", name: "Active Round", purpose: "", members: makeMembers("act") }).groupId;
+  store.appendUserMessage({ groupId: gActiveRound, clientMessageId: "act-1", body: "@all Let's discuss", mentionMemberIds: [] });
+  const actFirst = store.claimNext(gActiveRound, fence);
+  store.bindSession({ groupId: gActiveRound, memberId: actFirst.member.id, sessionKey: "sess-act-0", fence });
+  store.recordRun({ opportunityId: actFirst.opportunity.id, runId: "run-act-0", sessionKey: "sess-act-0", fence });
+  store.completeTurn({ opportunityId: actFirst.opportunity.id, fence, status: "completed", text: "Opening done" });
+  const actSecond = store.claimNext(gActiveRound, fence);
+  store.bindSession({ groupId: gActiveRound, memberId: actSecond.member.id, sessionKey: "sess-act-1", fence });
+  store.recordRun({ opportunityId: actSecond.opportunity.id, runId: "run-act-1", sessionKey: "sess-act-1", fence });
+  store.markWaiting({
+    opportunityId: actSecond.opportunity.id,
+    interaction: { request: { requestId: "req-approve-1", kind: "runtime_approval" }, context: { tool: "shell" } },
+  });
+  // Claim third speaker while second is waiting for approval, leaving a running + waiting + queued mix.
+  const actThird = store.claimNext(gActiveRound, fence);
+  store.bindSession({ groupId: gActiveRound, memberId: actThird.member.id, sessionKey: "sess-act-2", fence });
+  store.recordRun({ opportunityId: actThird.opportunity.id, runId: "run-act-2", sessionKey: "sess-act-2", fence });
+  // Queue another turn for a busy member via user mention.
+  store.appendUserMessage({ groupId: gActiveRound, clientMessageId: "act-2", body: "@Writer follow up", mentionMemberIds: [actSecond.member.id] });
+
+  // 5. Cross-group queued external dispatch blocked by an unconfirmed external execution.
+  const sharedExternal = { backendId: "openclaw", agentId: "shared-ext", workspace: "/tmp/ws-shared", remote: { hostId: "host-1" } };
+  const gExtBlocker = store.createGroup({ operationId: "g-ext-blocker", name: "Ext Blocker", purpose: "", members: makeMembers("eb", true) }).groupId;
+  const ebExtMember = store.getGroup(gExtBlocker).members.find(m => m.backendId === "openclaw");
+  store.appendUserMessage({ groupId: gExtBlocker, clientMessageId: "eb-1", body: "Run external", mentionMemberIds: [ebExtMember.id] });
+  const ebClaim = store.claimNext(gExtBlocker, fence);
+  store.bindSession({ groupId: gExtBlocker, memberId: ebExtMember.id, sessionKey: "ext-sess-blocker", fence });
+  store.recordRun({ opportunityId: ebClaim.opportunity.id, runId: "run-ext-blocker", sessionKey: "ext-sess-blocker", runKind: "external", external: sharedExternal, fence });
+  store.markReconciliation({ id: ebClaim.opportunity.id, runId: "run-ext-blocker", type: "execution", reason: "GROUP_EXTERNAL_START_UNCONFIRMED", fence });
+
+  const gExtQueued = store.createGroup({ operationId: "g-ext-queued", name: "Ext Queued", purpose: "", members: makeMembers("eq", true) }).groupId;
+  const eqExtMember = store.getGroup(gExtQueued).members.find(m => m.backendId === "openclaw");
+  store.appendUserMessage({ groupId: gExtQueued, clientMessageId: "eq-1", body: "Run external queued", mentionMemberIds: [eqExtMember.id] });
+  const eqClaim = store.claimNext(gExtQueued, fence);
+  store.bindSession({ groupId: gExtQueued, memberId: eqExtMember.id, sessionKey: "ext-sess-queued", fence });
+  store.recordRun({ opportunityId: eqClaim.opportunity.id, runId: "run-ext-queued", sessionKey: "ext-sess-queued", runKind: "external", external: sharedExternal, fence });
+  store.recordExecutionObservation({ id: eqClaim.opportunity.id, runId: "run-ext-queued", status: "queued", dispatchState: "queued", sequence: 0, fence });
+
+  const assertParity = (targetStore, includeArchived) => {
+    const listed = targetStore.listGroups({ includeArchived });
+    assert.equal(listed.length, includeArchived ? 6 : 5);
+    const expected = listed.map((item) => {
+      const latestRow = targetStore.db.prepare("SELECT data FROM messages WHERE group_id=? ORDER BY seq DESC LIMIT 1").get(item.group.id);
+      return {
+        ...targetStore.getGroup(item.group.id),
+        lastMessage: latestRow ? JSON.parse(latestRow.data) : null,
+      };
+    });
+    assert.deepEqual(listed, expected);
+
+    // Verify specific rich fields were actually populated so the parity check isn't vacuous.
+    const byId = new Map(listed.map((item) => [item.group.id, item]));
+    assert.equal(byId.get(gIdleEmpty).currentOwnerId, ieMembers[1].id);
+    assert.equal(byId.get(gIdleEmpty).lastMessage, null);
+    assert.equal(byId.get(gIdleRetired).internalSessionKeys.length, 2);
+    assert.equal(byId.get(gActiveRound).round.order.length, 4);
+    assert.equal(byId.get(gActiveRound).pendingInteractions.length, 1);
+    assert.equal(byId.get(gActiveRound).queuedMemberIds.length, 1);
+    assert.equal(byId.get(gExtQueued).activeTurns[0].dispatchState, "queued");
+    assert.equal(byId.get(gExtQueued).activeTurns[0].queueReason, "execution_unconfirmed");
+
+    // Verify publicGroupView and validateResult compatibility.
+    const rpcPayload = validateResult("group.list", {
+      groups: listed.map((view) => publicGroupView(view, null)),
+      internalSessions: targetStore.listInternalSessions(),
+    }, { includeArchived });
+    assert.equal(rpcPayload.groups.length, listed.length);
+  };
+
+  assertParity(store, false);
+  assertParity(store, true);
+
+  // Verify openReadOnly() compatibility (cold preview path).
+  const expectedActive = store.listGroups({ includeArchived: false });
+  const expectedAll = store.listGroups({ includeArchived: true });
+  store.close();
+  const roStore = new GroupChatStore({ paths, now: tick, readOnly: true }).openReadOnly();
+  try {
+    assert.deepEqual(roStore.listGroups({ includeArchived: false }), expectedActive);
+    assert.deepEqual(roStore.listGroups({ includeArchived: true }), expectedAll);
+  } finally {
+    roStore.close();
+  }
+});
+
+test("listGroups stays at a constant bounded SQLite query count as idle group count grows", (t) => {
+  const measure = (groupCount) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `grs-qcount-${groupCount}-`)));
+    fs.chmodSync(root, 0o700);
+    let clock = 50_000;
+    const store = new GroupChatStore({
+      paths: { stateDir: path.join(root, "state"), trustedRoot: root },
+      now: () => (clock += 10),
+    }).open();
+    t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+    for (let i = 0; i < groupCount; i++) {
+      const { groupId } = store.createGroup({
+        operationId: `q-${i}`,
+        name: `Group ${i}`,
+        purpose: "",
+        members: [
+          { backendId: "shoggoth", agentId: `a-${i}-0`, profileId: `p-${i}-0`, displayName: "Chief" },
+          { backendId: "shoggoth", agentId: `a-${i}-1`, profileId: `p-${i}-1`, displayName: "Writer" },
+          { backendId: "shoggoth", agentId: `a-${i}-2`, profileId: `p-${i}-2`, displayName: "Coder" },
+        ],
+      });
+      store.appendUserMessage({ groupId, clientMessageId: `m-${i}`, body: `Hello ${i}`, mentionMemberIds: [] });
+      store.stopDiscussion({ groupId });
+    }
+    const origPrepare = store.db.prepare.bind(store.db);
+    let listGroupsCount = 0;
+    store.db.prepare = (sql) => {
+      listGroupsCount += 1;
+      return origPrepare(sql);
+    };
+    const groups = store.listGroups({ includeArchived: false });
+    let groupListCount = listGroupsCount;
+    store.db.prepare = (sql) => {
+      groupListCount += 1;
+      return origPrepare(sql);
+    };
+    store.listInternalSessions();
+    store.db.prepare = origPrepare;
+    assert.equal(groups.length, groupCount);
+    return { listGroupsCount, groupListCount };
+  };
+
+  const small = measure(5);
+  const large = measure(50);
+  assert.ok(small.listGroupsCount <= 8, `expected <= 8 queries for 5 groups, got ${small.listGroupsCount}`);
+  assert.ok(large.listGroupsCount <= 8, `expected <= 8 queries for 50 groups, got ${large.listGroupsCount}`);
+  assert.equal(large.listGroupsCount, small.listGroupsCount, "listGroups query count must stay constant as group count grows");
+  assert.ok(large.groupListCount <= 9, `expected <= 9 queries for group.list, got ${large.groupListCount}`);
+  assert.equal(large.groupListCount, small.groupListCount, "group.list query count must stay constant as group count grows");
+});
+
+test("listGroups seeks to the latest message by index without aggregating a group's history", t => {
+  const { store, send, groupId } = fixture(t);
+  send("first");
+  send("latest");
+  const prepare = store.db.prepare.bind(store.db);
+  let plan = [];
+  store.db.prepare = sql => {
+    if (/\bFROM messages\b/i.test(sql)) {
+      plan = prepare("EXPLAIN QUERY PLAN " + sql).all(groupId).map(row => row.detail);
+    }
+    return prepare(sql);
+  };
+  const [view] = store.listGroups();
+  assert.equal(view.lastMessage.body, "latest");
+  assert.ok(plan.some(step => /CORRELATED SCALAR SUBQUERY/i.test(step)), plan.join("\n"));
+  assert.ok(plan.some(step => /SEARCH .* USING COVERING INDEX .*\(group_id=\?\)/i.test(step)), plan.join("\n"));
+  assert.ok(!plan.some(step => /USE TEMP B-TREE/i.test(step)), plan.join("\n"));
 });

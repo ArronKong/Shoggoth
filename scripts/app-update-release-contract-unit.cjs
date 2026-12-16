@@ -54,7 +54,7 @@ assert.equal(release.jobs.validate.outputs.source_ci_run_id, "${{ steps.existing
 assert.equal(release.jobs.validate.steps.find(step => step.id === "existing-ci").run, "node scripts/release-source-ci.cjs");
 assert.match(release.jobs.build.if, /needs\.source-ci\.result == 'skipped' && needs\.validate\.outputs\.source_ci_run_id != ''/u);
 assert.equal(release.jobs["native-verification"].uses, "./.github/workflows/verify-signed-draft.yml");
-assert.deepEqual(release.jobs.draft.permissions, { contents: "write", "id-token": "write", attestations: "write" });
+assert.deepEqual(release.jobs.draft.permissions, { contents: "write", actions: "read", "id-token": "write", attestations: "write" });
 for (const [name, job] of Object.entries(release.jobs)) {
   if (name === "draft") continue;
   assert.equal(job.permissions?.["id-token"], undefined, `${name} must not grant id-token permission`);
@@ -145,10 +145,37 @@ const prReuse = ci.jobs["reviewed-pr-ci"];
 assert.equal(prReuse.if, "github.event_name == 'push' && github.ref == 'refs/heads/main'");
 assert.deepEqual(prReuse.permissions, release.jobs["source-ci"].permissions);
 assert.equal(prReuse.steps.at(-1).run, "node scripts/release-source-ci.cjs --pull-request-only");
+const ciTimeouts = {
+  "isolated-checks": {
+    job: 60,
+    steps: {
+      "Prepare sandboxed Linux desktop fixtures": 5,
+      "Native context handoff and lifecycle recovery": 20,
+    },
+  },
+  "macos-hook-checks": {
+    job: 45,
+    steps: {
+      "Native chat recovery and group re-entry in Electron": 15,
+      "Actual Pi tool loop with controlled model input": 10,
+    },
+  },
+};
 for (const name of ["isolated-checks", "macos-hook-checks"]) {
   const job = ci.jobs[name];
+  const expectedTimeouts = ciTimeouts[name];
   assert.equal(job.needs, "reviewed-pr-ci");
   assert.match(job.if, /needs\.reviewed-pr-ci\.result != 'success' \|\| needs\.reviewed-pr-ci\.outputs\.run_id == ''/u);
+  assert.ok(Number.isInteger(job["timeout-minutes"]) && job["timeout-minutes"] > 0,
+    `${name} must declare a positive integer timeout-minutes`);
+  assert.equal(job["timeout-minutes"], expectedTimeouts.job);
+  for (const [stepName, expectedMinutes] of Object.entries(expectedTimeouts.steps)) {
+    const step = job.steps.find(candidate => candidate.name === stepName);
+    assert.ok(step, `${name} must include step ${stepName}`);
+    assert.ok(Number.isInteger(step["timeout-minutes"]) && step["timeout-minutes"] > 0 && step["timeout-minutes"] < job["timeout-minutes"],
+      `${name} step ${stepName} must declare a positive integer timeout-minutes below the job limit`);
+    assert.equal(step["timeout-minutes"], expectedMinutes);
+  }
   assert.match(job.steps.find(step => step.id === "pr-tree").run, /git rev-parse HEAD.*GITHUB_SHA/u);
   assert.equal(job.steps.find(step => step.name?.startsWith("Tested PR #")).if, "github.event_name == 'pull_request'");
 }
