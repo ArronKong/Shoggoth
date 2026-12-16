@@ -65,6 +65,11 @@ export interface UseChatSidebarDataParams {
   showSessionUnread: any;
   disabledBackends: any;
   backendOfKnownAgent: any;
+  backendOfSession: any;
+  fixedKey: any;
+  routerNavigate: any;
+  sessionOpenIntentRef: any;
+  openingSessionRef: any;
   groupChats: any;
   activeAgentId: any;
   t: any;
@@ -135,7 +140,11 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     isSessionRunning,
     showSessionUnread,
     disabledBackends,
-    backendOfKnownAgent,
+    backendOfSession,
+    fixedKey,
+    routerNavigate,
+    sessionOpenIntentRef,
+    openingSessionRef,
     groupChats,
     activeAgentId,
     t,
@@ -158,7 +167,6 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     activeKeyRef,
     syntheticRowsRef,
     chatHistoryController,
-    ensureSessionRow,
     openSession,
     realTimeFetchedRef,
     setRealTimes,
@@ -294,14 +302,14 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
   // for the same socket. A slow or unavailable selection must not stall the sidebar.
   const [sidebarReadsStarted, setSidebarReadsStarted] = useState(false);
   useEffect(() => {
-    if (sidebarReadsStarted || !connected) return;
+    if (fixedKey || sidebarReadsStarted || !connected) return;
     if (historyVisible || historyError || activeGroupId) {
       setSidebarReadsStarted(true);
       return;
     }
     const fallback = window.setTimeout(() => setSidebarReadsStarted(true), 2500);
     return () => window.clearTimeout(fallback);
-  }, [sidebarReadsStarted, connected, historyVisible, historyError, activeGroupId]);
+  }, [fixedKey, sidebarReadsStarted, connected, historyVisible, historyError, activeGroupId]);
 
   const pendingSidebarReads = useRef(new Map<string, { revision: number; request: ReturnType<typeof send> }>());
   const readSidebarHistory = useCallback((key: string, revision: number) => {
@@ -373,8 +381,8 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
       // 的 agent 退回全量，行才不会空着。
       const foreground = sorted.filter((s) => !isBackgroundSession(s.key, s.kind));
       // Status follows the current interaction rather than the session's origin.
-      // Automatic Cron/heartbeat runs stay quiet, while user follow-ups remain
-      // visible even after the user switches to a different conversation.
+      // Scheduled work has a separate agent-level status. Only user turns
+      // participate in typing indicators and live conversation navigation.
       const statusSessions = sorted.filter((s) => !isBackgroundSession(s.key, s.kind)
         || interactiveRunsRef.current.has(s.key));
       return { agentId, sessions: sorted, foreground: foreground.length ? foreground : sorted, statusSessions };
@@ -433,8 +441,8 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     // 排序仍按最近消息），由 statusOf 灰下去。此前按 connected 过滤，
     // 网关一重启整组 agent 当场蒸发，是「聊着聊着 AI 全没了」的最后一刀。
     // 正在启动（startingBackends）本来就不该隐藏，现在天然涵盖。
-    return disabledBackends.size ? ranked.filter((g) => !disabledBackends.has(backendOfKnownAgent(g.agentId))) : ranked;
-  }, [sessions, agentRoster, groupInternalKeys, disabledBackends, realTimes, realTimeBounds, activeKey, activeGroupId, previewTimes, activeRealPreview, chosenSessions, unreadState, promptAttentionByKey, backgroundApprovals, showSessionUnread, isSessionRunning]);
+    return disabledBackends.size ? ranked.filter((g) => !disabledBackends.has(backendOfSession(g.sessions[0].key))) : ranked;
+  }, [sessions, agentRoster, groupInternalKeys, disabledBackends, realTimes, realTimeBounds, activeKey, activeGroupId, previewTimes, activeRealPreview, chosenSessions, unreadState, promptAttentionByKey, backgroundApprovals, showSessionUnread, isSessionRunning, backendOfSession]);
   // 单聊与群聊共用按最新消息倒序的列表。群资料修改不推进排序；无消息的群以创建时间兜底。
   const chatList = useMemo(() => [
     ...groupChats.map((group: any) => ({ kind: "group" as const, group, key: "group:" + group.group.id,
@@ -458,6 +466,23 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     observer.observe(list);
     return () => observer.disconnect();
   }, [chatList.length, updateAgentListFade]);
+
+  // A temporary main row can disappear when the first successful list
+  // contains only real session IDs. Follow that Agent, never a new selection.
+  const offlineSelection = useRef<{ key: string; backend: string; intent: number } | null>(null);
+  useEffect(() => {
+    if (active || !activeKey || activeGroupId) {
+      offlineSelection.current = active?.agentOffline && !activeGroupId
+        ? { key: active.key, backend: activeBackend, intent: sessionOpenIntentRef.current } : null;
+      return;
+    }
+    const previous = offlineSelection.current;
+    if (!previous || previous.key !== activeKey || previous.intent !== sessionOpenIntentRef.current || openingSessionRef.current) return;
+    const target = agents.find(group => group.agentId === activeAgentId)?.targetKey;
+    if (!target || backendOfSession(target) !== previous.backend) return;
+    offlineSelection.current = null;
+    void openSession(target);
+  }, [active, activeKey, activeAgentId, activeBackend, activeGroupId, agents, backendOfSession, openSession]);
 
   const activeAgentSessions = useMemo(
     () => agents.find((g) => g.agentId === activeAgentId)?.sessions ?? [],
@@ -525,7 +550,12 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
   // activeKey becomes non-null after the first pick, so it never re-selects
   // (selection stays sticky when the list reorders/refreshes).
   useEffect(() => {
-    if (activeKeyRef.current || agents.length === 0) return;
+    if (activeKeyRef.current) return;
+    if (fixedKey) {
+      void chatHistoryController.bootstrap(fixedKey);
+      return;
+    }
+    if (agents.length === 0) return;
     // A deep-link placeholder has no authoritative source yet. Its explicit
     // open resolves that first; automatic restoration must not race it.
     const restorableSessions = agents.flatMap(group => group.sessions)
@@ -536,7 +566,7 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     const first = restorableSessions[0];
     const main = restorableSessions.find(session => session.mainSession && agentOf(session.key) === agentOf(first.key));
     void chatHistoryController.bootstrap(restorable ? (last as string) : (main ?? first).key);
-  }, [agents, activeKey, chatHistoryController]);
+  }, [agents, activeKey, chatHistoryController, fixedKey]);
 
   // One-shot hand-off from a CLICKED chat desktop notification: the app-level
   // <Notifier/> stashed the session key in sessionStorage and navigated to
@@ -544,29 +574,33 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
   // and also while ChatPage is already mounted via the custom event the Notifier
   // dispatches. ChatPage itself never fires notifications — it only consumes the click.
   useEffect(() => {
+    if (fixedKey) return;
     const PENDING = "openclaw.pendingChatSession";
+    const openNotification = (key: string) => {
+      const row = sessionsRef.current.find((session: any) => session.key === key);
+      // A notification from before the upgrade may precede the roster.
+      // Resolve an unknown target via the same source check as deep links.
+      if (!row) {
+        routerNavigate("/chat?session=" + encodeURIComponent(key));
+        return;
+      }
+      if (isVisibleSession(row)) void openSession(key);
+    };
     try {
       const pending = sessionStorage.getItem(PENDING);
       if (pending) {
         sessionStorage.removeItem(PENDING);
-        if (isVisibleSession(sessionsRef.current.find((row: any) => row.key === pending) || { key: pending })) {
-          ensureSessionRow(pending);
-          openSession(pending);
-        }
+        openNotification(pending);
       }
     } catch { /* ignore */ }
     const onOpen = (e: Event) => {
       const key = (e as CustomEvent<string>).detail;
       try { sessionStorage.removeItem(PENDING); } catch { /* ignore */ }
-      if (typeof key === "string" && key) {
-        if (!isVisibleSession(sessionsRef.current.find((row: any) => row.key === key) || { key })) return;
-        ensureSessionRow(key);
-        openSession(key);
-      }
+      if (typeof key === "string" && key) openNotification(key);
     };
     window.addEventListener("openclaw:open-chat-session", onOpen as EventListener);
     return () => window.removeEventListener("openclaw:open-chat-session", onOpen as EventListener);
-  }, [ensureSessionRow, openSession]);
+  }, [fixedKey, openSession, routerNavigate]);
 
   // (The sub-line preview is no longer a separate shallow fetch — for the ACTIVE agent
   // it derives from the live thread via `activeRealPreview`; for every OTHER agent it is

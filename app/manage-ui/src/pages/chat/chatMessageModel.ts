@@ -4,10 +4,12 @@ import { validPluginAppCallId } from "../../lib/turnTimeline";
 import { type CodexDesktopWriterState } from "../../lib/codexDesktopWriter";
 import { type ChatToastNotice } from "../../components/ChatToast";
 import type { RuntimeContextUsage,RuntimeContextCapabilities,ProductContextState,ChatResponseMetadata as ResponseMetadata } from "../../types";
-import type { BackgroundTaskReportMeta } from "../../types";
+import type { BackgroundTask, BackgroundTaskReportMeta } from "../../types";
+import type { CompanionPanel } from "../../lib/desktop-companion";
+import { attachBackgroundCards } from "../../lib/chatBackgroundCards";
 import { readableAnnotationText,type ExcerptSource } from "../../lib/chatExcerpts";
 import { parseChatAnnotations,readableAnnotationReply,type AnnotatedMessage,type ChatAnnotation } from "../../lib/chatAnnotations";
-import { inspirationCitations,type InspirationCitation } from "../../lib/markdown";
+import { inspirationCitations, separateChatHtmlCards, type InspirationCitation, type HtmlArtifactPolicy } from "../../lib/markdown";
 import { withoutPlanSteps,type ChatPlanEntry as PlanEntry } from "../../lib/chatPlan";
 import { normalizeNativePagePart,nativePageSummary,legacyUiFallbackText,groupNativeUiHistory,type NativePageArtifactPart } from "../../lib/chatUiContent";
 import { chatSelectionAt,writeChatClipboard,type ChatClipboardAttachment } from "../../lib/chatClipboard";
@@ -38,6 +40,7 @@ import { sessionKindOf } from "../../lib/sessionKind";
 import { sessionDisplayTitle } from "../../lib/sessionDisplay";
 import { isInterSessionUserMessage,isScheduledCronUserMessage } from "../../lib/chatMessageVisibility";
 import {
+backendOfSessionRows,
 mergeLiveText
 } from "../../lib/chatBackend";
 import { watchMessage } from "../../lib/watchMessage";
@@ -79,6 +82,7 @@ export const offersCompactContext = (m: { errorCode?: string; automation?: strin
 export type LiveStatus = "running" | "online" | "offline" | "connecting" | "reconnecting";
 
 export interface SessionRow {
+  agentOffline?: boolean;
   spawnedBy?: string;
   parentSessionKey?: string;
   lastRunId?: string;
@@ -148,7 +152,7 @@ export function globalSearchHitIdentity(hit: GlobalChatSearchHit | GlobalGroupCh
   ].join("\u0000");
 }
 
-export type PartType = "text" | "thinking" | "toolCall" | "toolResult" | "plan" | "prompt" | "timeline" | "canvas" | "page_artifact";
+export type PartType = "text" | "thinking" | "toolCall" | "toolResult" | "plan" | "prompt" | "timeline" | "canvas" | "page_artifact" | "html_attachment";
 
 export interface GatewayContractSnapshot {
   protocol: number;
@@ -384,6 +388,7 @@ export interface Part {
   inspirationCitations?: InspirationCitation[];
   activity?: boolean; // explicit public progress, distinct from answer text
   pageArtifact?: NativePageArtifactPart;
+  htmlAttachment?: { artifactId: string; label: string };
   segmentId?: string;
   sourceEventId?: string;
   preview?: ChatCanvasWidgetPreview;
@@ -442,6 +447,7 @@ export interface ChatMsg {
   watchDetails?: WatchMessageDetails;
   // A report a background task posted into this chat; published like a notice.
   backgroundReport?: BackgroundTaskReportMeta;
+  backgroundCards?: BackgroundTask[];
   sourceEventIds?: string[];
   canonicalSourceEventId?: string;
   continuationSource?: { eventId: string; hasAttachments: boolean };
@@ -480,6 +486,9 @@ export interface ChatMsg {
   pending?: boolean;
   finalReplyStreaming?: boolean;
   promptResponse?: boolean;
+  promptRequestId?: string;
+  promptQuestion?: string;
+  promptQuote?: { id: string; text: string };
   interimReply?: true;
   interimActivityId?: number;
   turnTiming?: TurnTiming;
@@ -494,7 +503,20 @@ export interface ChatMsg {
   // Backend timeline row (not a turn): renders as a quiet one-line divider like
   // `divider`, NOT as the red system/error bubble. For model switches, `model`
   // carries the new model; `parts` keep the backend's raw text for the hover title.
-  notice?: "modelSwitch" | "runInterrupted" | "contextCompacted" | "contextRenewed" | "processComplete";
+  notice?: "modelSwitch" | "runInterrupted" | "followUpCreated" | "scheduleSaved" | "tasksSaved" | "contextCompacted" | "contextRenewed" | "processComplete";
+}
+
+export function savedTaskLabel(notice: ChatMsg["notice"]) {
+  if (notice === "followUpCreated") return "chatErrors:runtime.FOLLOW_UP_CREATED_REPLY_INTERRUPTED";
+  if (notice === "scheduleSaved") return "chatErrors:runtime.SCHEDULE_SAVED_REPLY_INTERRUPTED";
+  if (notice === "tasksSaved") return "chatErrors:runtime.TASKS_SAVED_REPLY_INTERRUPTED";
+}
+
+export function taskTerminalDisplay(code?: string): Pick<ChatMsg, "notice" | "errPrefix"> {
+  if (code === "FOLLOW_UP_CREATED_REPLY_INTERRUPTED") return { notice: "followUpCreated" };
+  if (code === "SCHEDULE_SAVED_REPLY_INTERRUPTED") return { notice: "scheduleSaved" };
+  if (code === "TASKS_SAVED_REPLY_INTERRUPTED") return { notice: "tasksSaved" };
+  return { errPrefix: "chat.errorPrefix" };
 }
 
 export type ChatTurnActivity = { steps: TurnStep[]; live?: boolean; runId?: string; timing?: TurnTiming; recoveredSteps?: TurnStep[] };
@@ -519,6 +541,9 @@ export function visibleTimelineSteps(steps: TurnStep[], projected = false) {
 export function agentOf(key: string): string {
   const segs = String(key || "").split(":");
   return segs[1] || segs[0] || key;
+}
+export function sessionAgentScope(row: SessionRow): string {
+  return JSON.stringify([backendOfSessionRows([row], row.key, agentOf(row.key)), agentOf(row.key)]);
 }
 export function inheritedModelChoice(
   models: UnifiedModel[],
@@ -813,7 +838,7 @@ export function chatHistoryWindow(raw: unknown[], size: number, key: string) {
   const visible = projected.filter(({ message: m }, index) =>
     (m.role === "user" || m.role === "assistant") && !m.notice && !isNoiseForPreview(m)
     && (!actionIds || !hidden.has(actionIds[index]))
-    && (m.parts.some(part => (part.type === "text" && !part.activity && !!part.text?.trim()) || part.type === "page_artifact" || part.type === "canvas")
+    && (m.parts.some(part => (part.type === "text" && !part.activity && !!part.text?.trim()) || part.type === "page_artifact" || part.type === "html_attachment" || part.type === "canvas")
       || !!m.images?.length || !!m.files?.length || !!m.errorMessage));
   const first = visible[Math.max(0, visible.length - size)];
   if (!first) return { start: 0, count: 0, needsEarlier: true };
@@ -920,7 +945,9 @@ export function relTime(ts: number | undefined, justNow: string): string {
 // the next open (in-app nav AND app restart — the loopback origin :18799 is
 // fixed, so localStorage persists). Seeded into state on mount, then overwritten
 // wholesale by the live WS fetch (stale-while-revalidate).
-export const SESSIONS_CACHE_KEY = "shoggoth.chat.sessions.v1";
+// v1 did not distinguish Companion from ordinary conversations. Never restore
+// its unmarked rows before the first authoritative session list arrives.
+export const SESSIONS_CACHE_KEY = "shoggoth.chat.sessions.v2";
 export function readSessionCache(): SessionRow[] {
   try {
     const raw = localStorage.getItem(SESSIONS_CACHE_KEY);
@@ -1015,7 +1042,7 @@ export function recordActivity(key: string, at: number): void {
 export function isUnreadReply(key: string, m: ChatMsg): boolean {
   return (m.role === "assistant" || sessionKindOf(key) === "channel" && m.role === "user" && !m.local)
     && !m.pending && !isNoiseForPreview(m)
-    && !!(!isHeartbeatAckText(lastText(m.parts)) || m.parts.some(p => p.type === "canvas" || p.type === "page_artifact") || m.images?.length || m.files?.length);
+    && !!(!isHeartbeatAckText(lastText(m.parts)) || m.parts.some(p => p.type === "canvas" || p.type === "page_artifact" || p.type === "html_attachment") || m.images?.length || m.files?.length);
 }
 export function latestUnreadReplyTime(key: string, messages: ChatMsg[]): number {
   return messages.reduce((latest, m) => isUnreadReply(key, m) ? Math.max(latest, m.ts ?? 0) : latest, 0);
@@ -1128,6 +1155,14 @@ export function knownInputEstimate(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
+export function publishedHtmlAttachment(block: unknown): Part["htmlAttachment"] {
+  if (!block || typeof block !== "object" || !("type" in block) || block.type !== "attachment" || !("attachment" in block)) return;
+  const file = block.attachment as { kind?: unknown; mimeType?: unknown; artifactId?: unknown; label?: unknown } | null;
+  if (file?.kind !== "document" || typeof file.mimeType !== "string" || file.mimeType.split(";")[0].trim().toLowerCase() !== "text/html"
+    || typeof file.artifactId !== "string" || !/^artifact_managed_media_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(file.artifactId)) return;
+  return { artifactId: file.artifactId, label: typeof file.label === "string" ? file.label : "" };
+}
+
 export function normalize(raw: any): ChatMsg {
   if (raw?.__archiveDivider) return { role: "system", parts: [], divider: raw.__archiveDivider };
   // Custom display records belong to the assistant's output. In particular,
@@ -1181,6 +1216,8 @@ export function normalize(raw: any): ChatMsg {
     nativeDisplayId: raw?.shoggoth?.nativeUiVersion === 1 && typeof raw.shoggoth.displayId === "string" ? raw.shoggoth.displayId : undefined,
     nativeRunId: raw?.shoggoth?.nativeUiVersion === 1 && typeof raw.shoggoth.runId === "string" ? raw.shoggoth.runId : undefined,
     promptResponse: role === "user" && raw?.shoggoth?.promptResponse === true ? true : undefined,
+    promptRequestId: typeof raw?.shoggoth?.promptRequestId === "string" ? raw.shoggoth.promptRequestId : undefined,
+    promptQuestion: typeof raw?.shoggoth?.promptQuestion === "string" ? raw.shoggoth.promptQuestion : undefined,
     activityRunId: typeof raw?.__openclaw?.runId === "string" && raw.__openclaw.runId.trim() ? raw.__openclaw.runId : undefined,
     canonicalSourceEventId: raw?.shoggoth?.contextExcluded !== true && typeof raw?.shoggoth?.sourceEventId === "string" ? raw.shoggoth.sourceEventId : undefined,
     continuationSource,
@@ -1206,7 +1243,7 @@ export function normalize(raw: any): ChatMsg {
     toolName: raw?.toolName,
     isError: raw?.isError === true,
     provenance: raw?.provenance && typeof raw.provenance === "object" ? raw.provenance : undefined,
-    notice: ["modelSwitch", "runInterrupted", "contextCompacted", "contextRenewed", "processComplete"].includes(raw?.notice) ? raw.notice : undefined,
+    notice: ["modelSwitch", "runInterrupted", "followUpCreated", "scheduleSaved", "tasksSaved", "contextCompacted", "contextRenewed", "processComplete"].includes(raw?.notice) ? raw.notice : undefined,
   };
   if (raw?.role === "custom" && (raw.display === false || raw.content === "")) return base;
   const media = normalizeOpenClawMediaFacts(raw?.__openclaw?.media);
@@ -1267,15 +1304,18 @@ export function normalize(raw: any): ChatMsg {
   }
   // assistant: split the content array into typed parts
   const content = raw?.content;
-  if (Array.isArray(content)) {
-    for (const c of content) {
+  const blocks = Array.isArray(content) ? content : content?.type === "attachment" ? [content] : null;
+  if (blocks) {
+    for (const c of blocks) {
       const cc = c as { type?: string; id?: unknown; toolCallId?: unknown; text?: string; thinking?: string; toolName?: string; name?: string; arguments?: unknown; args?: unknown; input?: unknown; is_error?: boolean; durationS?: unknown; planEntries?: unknown; pluginAppCallId?: unknown };
+      const htmlAttachment = publishedHtmlAttachment(cc);
       const pageArtifact = normalizeNativePagePart(cc);
       const legacyUiText = pageArtifact ? null : legacyUiFallbackText(cc);
       if (pageArtifact) base.parts.push({ type: "page_artifact", pageArtifact, segmentId: pageArtifact.segmentId, sourceEventId: pageArtifact.sourceEventId });
       else if (legacyUiText) base.parts.push({ type: "text", text: legacyUiText,
         ...(typeof (cc as any).segmentId === "string" ? { segmentId: (cc as any).segmentId } : {}),
         ...(typeof (cc as any).sourceEventId === "string" ? { sourceEventId: (cc as any).sourceEventId } : {}) });
+      else if (htmlAttachment) base.parts.push({ type: "html_attachment", htmlAttachment });
       else if (cc?.type === "thinking") base.parts.push({ type: "thinking", text: cc.thinking ?? "" });
       else if (cc?.type === "plan") {
         const planEntries = planEntriesFromBlock(cc);
@@ -1336,7 +1376,7 @@ export function normalize(raw: any): ChatMsg {
       p.type === "toolCall" ||
       p.type === "toolResult" ||
       (p.type === "plan" && !!p.planEntries?.length) ||
-      p.type === "canvas" || p.type === "page_artifact" ||
+      p.type === "canvas" || p.type === "page_artifact" || p.type === "html_attachment" ||
       (!!p.text?.trim() && p.text.trim() !== STREAM_ERROR_FALLBACK_TEXT),
   );
   if (base.parts.some(part => part.type === "page_artifact") && typeof raw?.errorMessage === "string") {
@@ -1599,7 +1639,7 @@ export function finalizeAssistant(prev: ChatMsg[], finalMsg: any, streamedTextOv
   // role since normalize defaults unknown roles to "user".)
   const raw =
     finalMsg && typeof finalMsg === "object" && !Array.isArray(finalMsg)
-      ? finalMsg.type === "canvas"
+      ? finalMsg.type === "canvas" || finalMsg.type === "attachment"
         ? { role: "assistant", content: finalMsg }
         : { ...finalMsg, role: "assistant" }
       : { role: "assistant", content: finalMsg };
@@ -1778,7 +1818,7 @@ export function isRealActivity(m: ChatMsg): boolean {
   // 但工具段不含心跳记号、单看无法识别，每 30 分钟把 agent 顶成「刚刚」。锚定正文后它自然不算；
   // 真实轮次最终都会落一条正文回复，时间锚到那条，分钟级无差。
   if (m.role === "assistant") {
-    return m.parts.some((p) => p.type === "canvas" || p.type === "page_artifact" || (p.type === "text" && !!p.text?.trim()));
+    return m.parts.some((p) => p.type === "canvas" || p.type === "page_artifact" || p.type === "html_attachment" || (p.type === "text" && !!p.text?.trim()));
   }
   return true;
 }
@@ -1832,16 +1872,90 @@ export function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   });
 }
 
-export function groupMessages(msgs: ChatMsg[], knownNotes?: readonly ChatAnnotation[]): Group[] {
+export function inputReports(history: ChatMsg[]) {
+  const reports = new Map<string, { question: ChatMsg; items: ChatMsg[] }>();
+  let waiting: ChatMsg | undefined;
+  for (const m of history) {
+    if (m.role === "user") waiting = undefined;
+    if (m.role === "assistant" && m.promptRequestId && m.nativeRunId) waiting = m;
+    if (waiting && m.id && m.backgroundReport) {
+      const pair = JSON.stringify([waiting.nativeRunId, waiting.promptRequestId]);
+      const block = reports.get(pair) ?? { question: waiting, items: [] };
+      block.items.push(m);
+      reports.set(pair, block);
+    }
+  }
+  return reports;
+}
+
+// A pending form and its saved question are two representations of one event.
+// Keep the editable form in its original slot, including after a window reopen.
+export function projectInputReports(messages: ChatMsg[], reports?: ReturnType<typeof inputReports>, answering?: string): ChatMsg[] {
+  const form = messages.find(m => m.pending && m.parts.some(p => p.type === "prompt"));
+  const prompt = form?.parts.find(p => p.type === "prompt")?.promptEntry;
+  const live = prompt && "version" in prompt && prompt.kind === "user_input" ? prompt : undefined;
+  if (!live && !reports?.size) return messages;
+  const saved = live && messages.find(m => m.role === "assistant" && m.nativeRunId === live.runId && m.promptRequestId === live.requestId);
+  const ids = new Set(messages.map(m => m.id));
+  // promptExpire can precede the submit receipt. Keep the existing publication
+  // visible during that gap, without creating an answer from submitted text.
+  const expired = !live && answering ? reports?.get(answering) : undefined;
+  return messages.flatMap(m => {
+    if (m.pending && expired && !ids.has(expired.question.id)) {
+      const block = [expired.question, ...expired.items.filter(report => !ids.has(report.id))];
+      return msgText(m) ? [m, ...block] : [...block, m];
+    }
+    if (saved && m === form) return [];
+    const row = m === saved ? form! : m;
+    const key = m === form && live ? live.requestId : m.promptRequestId;
+    const runId = m === form && live ? live.runId : m.nativeRunId;
+    const extra = key && runId && m.role === "assistant" ? reports?.get(JSON.stringify([runId, key]))?.items : undefined;
+    return extra ? [row, ...extra.filter(report => !ids.has(report.id))] : [row];
+  });
+}
+
+// Show the question immediately, then hand it off to Chat by its transcript
+// identity. Repeated questions and manually attached images stay independent.
+export function withCompanionQuestion(messages: ChatMsg[], panel: CompanionPanel): ChatMsg[] {
+  if (!panel.question) return messages;
+  const recorded = panel.userEventId && messages.some(message => message.role === "user"
+    && message.canonicalSourceEventId === panel.userEventId);
+  if (recorded && messages.at(-1)?.role !== "user") return messages;
+  const rows = messages.slice();
+  if (!recorded) {
+    const pending = rows.findIndex(m => m.pending);
+    rows.splice(pending < 0 ? rows.length : pending, 0, { role: "user", ts: panel.startedAt,
+      parts: [{ type: "text", text: panel.question }] });
+    if (pending >= 0) return rows;
+  }
+  if (rows.at(-1)?.role === "user") {
+    rows.push({ role: "assistant", pending: true, parts: [{ type: "text", text: "" }] });
+  }
+  return rows;
+}
+
+export function groupMessages(msgs: ChatMsg[], knownNotes?: readonly ChatAnnotation[], tasks?: BackgroundTask[]): Group[] {
   const groups: Group[] = [];
-  const messages = latestPageRevisions(msgs);
+  const messages = attachBackgroundCards(latestPageRevisions(msgs), tasks);
   const annotations = indexChatAnnotations(messages, knownNotes);
   // Published reminders are assistant bubbles with their own timestamp and actions.
   const standalone = (m: ChatMsg) => !!(m.divider || m.notice || m.proactiveNoticeId || m.backgroundReport
     || (m.role === "user" && (m.images?.length || m.files?.length)));
-  for (const m of messages) {
+  const questions = new Map<string, ChatMsg>();
+  for (let m of messages) {
     if (isContextMaintenanceNotice(m)) continue;
     const last = groups[groups.length - 1];
+    if (m.nativeRunId && m.promptRequestId) {
+      const pair = JSON.stringify([m.nativeRunId, m.promptRequestId]);
+      if (m.role === "assistant") questions.set(pair, m);
+      else if (m.promptResponse) {
+        const question = questions.get(pair);
+        if (question?.id && question !== last?.msgs.at(-1)) {
+          m = { ...m, promptQuote: { id: question.id, text: question.promptQuestion || msgText(question) } };
+        }
+        questions.delete(pair);
+      }
+    }
     // Group consecutive same-role messages into one visual block — INCLUDING
     // toolResults (was excluded), so a turn's tool-output cards stack tightly in
     // one group with a single footer instead of each becoming a separate, spaced,
@@ -1852,7 +1966,8 @@ export function groupMessages(msgs: ChatMsg[], knownNotes?: readonly ChatAnnotat
     // Identifiable assistant turns need their own activity footer even when no user message separates them.
     const differentTurn = m.role === "assistant" && (run && previousRun ? run !== previousRun
       : m.turnStartId && previous?.turnStartId && m.turnStartId !== previous.turnStartId);
-    if (last && previous && last.role === m.role && !differentTurn && !standalone(previous) && !standalone(m)) {
+    if (last && previous && last.role === m.role && !differentTurn && !standalone(previous) && !standalone(m)
+      && !previous.backgroundCards?.some(task => !task.selection)) {
       last.msgs.push(m);
       // g.ts 保留组内 FIRST 条的时间，但只作 footer 的兜底：footer 实际显示组内最后一条
       // 「可见」消息的时间（见 footer 渲染处 footerTs）。被隐藏的 heartbeat 会让不同时间的
@@ -1954,6 +2069,7 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
         latestProgressId = undefined;
         followsInput = true;
       }
+      if (sm.role === "assistant" && sm.promptRequestId && latestProgressId) interactionProgress.add(latestProgressId);
       for (const part of sm.parts) {
         if (part.type !== "text" || !part.activity || !part.segmentId) continue;
         latestProgressId = `progress:${part.segmentId}`;
@@ -2010,7 +2126,7 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
     const startedAt = input?.role === "user" && (!inputRunId || inputRunId === runId) ? input.ts : undefined;
     const finishedAt = reply?.role === "assistant" && !reply.pending && !reply.settledPending
       && !reply.openclawPreambleKey && !msgs[i]?.pending
-      && reply.parts.some(part => part.type === "canvas" || part.type === "page_artifact"
+      && reply.parts.some(part => part.type === "canvas" || part.type === "page_artifact" || part.type === "html_attachment"
         || (part.type === "text" && !part.activity && part.text?.trim())) ? reply.ts : undefined;
     const timing = snapshot?.timing ?? seg.find(message => message.turnTiming)?.turnTiming ?? settledSnapshot?.turnTiming
       ?? (startedAt != null && finishedAt != null && turnElapsedMs(startedAt, finishedAt) != null
@@ -2282,10 +2398,14 @@ export function hasMediaLinkCandidate(text: string | undefined): text is string 
   return Boolean(text && (text.includes("/managed-files/") || (text.includes("[") && (text.includes("](") || text.includes("]:")))));
 }
 
-export function keyThreadGroups(groups: ReturnType<typeof keyedChatGroups<Group>>) {
+export function keyThreadGroups(groups: ReturnType<typeof keyedChatGroups<Group>>, htmlPolicy: HtmlArtifactPolicy = "source") {
   return groups.map(group => {
     const messages = keyedChatMessages(group.item.msgs).map(message => {
+      const preview = htmlPolicy !== "source" && message.item.role === "assistant"
+        && !message.item.local && !isErrorTurn(message.item);
       const parts = keyedChatChildren(message.item, "part", message.item.parts).map(part => ({ ...part,
+        htmlAttachment: preview ? part.item.htmlAttachment : undefined,
+        htmlLayout: preview && part.item.type === "text" && part.item.text ? separateChatHtmlCards(part.item.text) : null,
         annotations: group.item.annotations.sent.get(part.item),
         replyNotes: group.item.annotations.replies.get(part.item) }));
       return {

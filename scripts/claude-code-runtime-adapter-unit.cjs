@@ -711,7 +711,7 @@ test("Claude Code Adapter 覆盖会话、审批、流式、Token、模型与物�
       prompt: "运行 pwd",
       agentWorkspace,
       turnDeveloperInstructions: "CURRENT_RUN_ONLY",
-      attachments: [image],
+      attachments: [image, { mimeType: "image/jpeg", inlineData: "aGVsbG8=" }],
       thinkingLevel: "high",
       context: "上下文",
       cwd: ctx.workspace,
@@ -724,6 +724,9 @@ test("Claude Code Adapter 覆盖会话、审批、流式、Token、模型与物�
     assert.equal(approvals.length, 1);
     assert.deepEqual(ctx.sdk.userMessages[0].content[1], { type: "image", source: {
       type: "base64", media_type: image.mimeType, data: image.data,
+    } });
+    assert.deepEqual(ctx.sdk.userMessages[0].content[2], { type: "image", source: {
+      type: "base64", media_type: "image/jpeg", data: "aGVsbG8=",
     } });
     assert.equal(approvals[0].sessionId, started.session.id);
     assert.equal(events.some((event) => event.type === "text_delta" && event.delta === "完成"), true);

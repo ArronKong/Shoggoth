@@ -1011,13 +1011,26 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       }
       case "stop":
         echo();
-        try {
-          await send("chat.abort", { sessionKey: key });
-          markInFlight(key, false);
-          if (activeKeyRef.current === key) setSending(false);
-          pushLocal(t("chat.stopRequested"));
-        } catch (e) {
-          pushLocal(t("chat.stopFailed", { msg: e instanceof Error ? e.message : String(e) }));
+        if (sessionSupportsDurableStop(key)) {
+          const outcome = await abortSession(key);
+          if (outcome === "requested" || outcome === "already_stopping" || outcome === "idle") {
+            pushLocal(t("chat.stopRequested"));
+          } else if (outcome === "disconnected") {
+            pushLocal(t("chat.stopFailed", { msg: t("chat.notConnected") }));
+          } else if (outcome === "unavailable") {
+            pushLocal(t("chat.stopFailed", { msg: t("chat.stopTargetUnavailable") }));
+          } else if (outcome === "busy") {
+            pushLocal(t("chat.stopFailed", { msg: t("chat.connectionError") }));
+          }
+        } else {
+          try {
+            await send("chat.abort", { sessionKey: key });
+            markInFlight(key, false);
+            if (activeKeyRef.current === key) setSending(false);
+            pushLocal(t("chat.stopRequested"));
+          } catch (e) {
+            pushLocal(t("chat.stopFailed", { msg: e instanceof Error ? e.message : String(e) }));
+          }
         }
         return true;
       case "clear":
@@ -1352,8 +1365,12 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       const saved = await pendingWrite.finally(() => awaitingPickRef.current.delete(key));
       if (activeKeyRef.current !== key || inputRef.current !== draft || attachmentsRef.current !== draftAttachments
         || readChatExcerpts(key) !== excerpts) return;
-      if (saved.model === false) {
-        const notice = { text: t("chat.modelSwitchFailedNotSent"), kind: "error" as const };
+      // A later pick can replace the one shown when Enter was pressed. Preserve
+      // the draft instead of submitting it on either route without confirmation.
+      const changed = saved.selection && (saved.selection.bindingId !== composerChoice.bindingId
+        || saved.selection.model !== composerChoice.model || saved.selection.modelProviderRef !== composerChoice.modelProviderRef);
+      if (saved.model === false || changed) {
+        const notice = { text: t(saved.model === false ? "chat.modelSwitchFailedNotSent" : "chat.modelChangedNotSent"), kind: "error" as const };
         setToast(notice);
         setTimeout(() => setToast((current: any) => current === notice ? null : current), 3200);
         return;
@@ -1681,24 +1698,23 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
     }
   };
 
-  // Stop the active session's run (composer Stop button → chat.abort).
-  const abortActive = async () => {
-    const key = activeKeyRef.current;
-    if (!key || serviceRecoveryBusyRef.current || recoveryBackends.has(backendOfSession(key))) return;
+  // Stop a session's active run (composer Stop button and /stop → durable native stop or chat.abort).
+  const abortSession = async (key: string): Promise<"requested" | "already_stopping" | "unavailable" | "disconnected" | "idle" | "busy" | "failed"> => {
+    if (!key || serviceRecoveryBusyRef.current || recoveryBackends.has(backendOfSession(key))) return "busy";
     if (sessionSupportsDurableStop(key)) {
-      if (nativeStopsRef.current.has(key)) return;
+      if (nativeStopsRef.current.has(key)) return "already_stopping";
       const backendId = backendOfSession(key);
       const tracked = readPendingTrackedSends().find(entry => entry.key === key && (!entry.backendId || entry.backendId === backendId));
       const runId = observedNativeRunBySessionRef.current.get(key);
       const target: PendingNativeChatStop | null = tracked ? { key, backendId, idempotencyKey: tracked.idem }
         : runId ? { key, backendId, runId } : null;
       if (!target) {
-        if (!inFlightRef.current.has(key)) return;
+        if (!inFlightRef.current.has(key)) return "idle";
         void loadHistory(key, { refresh: true });
         setError(t("chat.stopTargetUnavailable"));
-        return;
+        return "unavailable";
       }
-      if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+      if (wsRef.current?.readyState !== WebSocket.OPEN) return "disconnected";
       const next = new Map(nativeStopsRef.current).set(key, target);
       nativeStopsRef.current = next;
       setPendingNativeStops(next);
@@ -1707,7 +1723,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       const thread = threadRef.current;
       thread?.scrollTo({ top: thread.scrollTop, behavior: "instant" });
       await requestNativeStop(target, false);
-      return;
+      return "requested";
     }
     const previousScrollKey = stoppedScrollKeyRef.current;
     stoppedScrollKeyRef.current = key;
@@ -1719,7 +1735,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
     } catch (error) {
       if (stoppedScrollKeyRef.current === key) stoppedScrollKeyRef.current = previousScrollKey;
       setError(error instanceof Error ? error.message : String(error));
-      return;
+      return "failed";
     }
     markInFlight(key, false);
     if (activeKeyRef.current === key) {
@@ -1727,6 +1743,14 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       const timeline = liveTimelinesRef.current.get(key);
       setMessages((prev: any) => settlePendingAssistant(prev, timeline?.nativeRunId ? timeline.steps : undefined, timeline?.nativeRunId));
     }
+    return "requested";
+  };
+
+  // Stop the active session's run (composer Stop button → chat.abort).
+  const abortActive = async () => {
+    const key = activeKeyRef.current;
+    if (!key) return;
+    await abortSession(key);
   };
 
   // Manual refresh: re-pull sessions, groups, active history, and the current model menu.

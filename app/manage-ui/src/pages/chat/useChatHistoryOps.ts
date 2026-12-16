@@ -139,6 +139,8 @@ export interface UseChatHistoryOpsParams {
   archivePagesRef: any;
   ensureSessionRow: any;
   refreshSessions: any;
+  visibleInView: any;
+  setInput: any;
 }
 
 export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
@@ -245,6 +247,8 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     archivePagesRef,
     ensureSessionRow,
     refreshSessions,
+    visibleInView,
+    setInput,
   } = params;
 
   const loadEarlierHistory = useCallback(async () => {
@@ -472,19 +476,18 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     // A backend that is starting, busy or lost is re-probed every 3s for up to
     // 2 minutes, so its recovery shows at once; otherwise every 15s.
     let unsettledSince: number | null = null;
-    const markSettled = (settled: boolean) => {
-      if (settled) unsettledSince = null;
-      else unsettledSince ??= Date.now();
-    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const refreshStatus = async () => {
+      if (timer !== null) clearTimeout(timer);
       const sequence = ++statusSequence;
+      let settled = false;
       try {
-        const r = await fetch("/__api/status");
-        if (!r.ok) { markSettled(false); return; }
+        const r = await fetch("/__api/status", { signal: AbortSignal.timeout(10_000) });
+        if (!r.ok) return;
         const d = await r.json();
         if (!Array.isArray(d?.backends)) return;
         const rows: (BackendStatus & { info: { busy?: boolean } })[] = d.backends;
-        markSettled(rows.every((b) => !b?.id || b.disabled === true || (b.connected === true && b.info?.busy !== true)));
+        settled = rows.every((b) => !b?.id || b.disabled === true || (b.connected === true && b.info?.busy !== true && !b.info?.connectingAgentIds?.length));
         const starting = new Set(
           rows.filter((b) => !b?.connected && b?.info?.starting && b.id).map((b) => b.id as string),
         );
@@ -510,22 +513,21 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
         }
       } catch {
         /* offline / fetch failed → keep prior set */
-        markSettled(false);
+      } finally {
+        // Only the newest response sets the cadence, including the first
+        // probe and a readiness broadcast that overtook an older request.
+        if (!cancelled && sequence === statusSequence) {
+          if (settled) unsettledSince = null;
+          else unsettledSince ??= Date.now();
+          const fast = unsettledSince !== null && Date.now() - unsettledSince < 120_000;
+          timer = setTimeout(() => { void refreshStatus(); }, fast ? 3000 : 15000);
+        }
       }
     };
     void refreshStatus();
     // 后端就绪广播（agents.changed）要能就地复查状态，否则一个刚启动完的后端要
     // 等下一个 15s tick 才从 starting 转 connected——行可见但一直灰着。
     refreshStatusRef.current = refreshStatus;
-    // Light periodic re-probe so the "offline" dot flips reasonably fast even while
-    // focused (focus/visibility events alone miss a backend dropping mid-session).
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
-      if (cancelled) return;
-      const fast = unsettledSince !== null && Date.now() - unsettledSince < 120_000;
-      timer = setTimeout(() => { void refreshStatus().finally(schedule); }, fast ? 3000 : 15000);
-    };
-    schedule();
     const onVisible = () => {
       if (document.visibilityState === "visible") void refreshStatus();
     };
@@ -658,8 +660,8 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
   const sessionOpenIntentRef = useRef(0);
   const openingSessionRef = useRef<Promise<void> | null>(null);
   const openSession = useCallback((key: string) => {
+    if (!visibleInView(sessionsRef.current.find((row: any) => row.key === key) || { key })) return Promise.resolve();
     sessionOpenIntentRef.current += 1;
-    if (!isVisibleSession(sessionsRef.current.find((row: any) => row.key === key) || { key })) return Promise.resolve();
     setOpenGroup((group: any) => group?.fromLink ? null : group);
     cancelInitialScroll();
     if (pendingSearchJumpKeyRef.current && pendingSearchJumpKeyRef.current !== key) {
@@ -688,7 +690,7 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
       }
     }, clearOpening);
     return opening;
-  }, [chatHistoryController, cancelInitialScroll]);
+  }, [chatHistoryController, cancelInitialScroll, visibleInView]);
 
   // 会话深链 #/chat?session=<key>（工作板「打开会话」/官方 onOpenSession 语义）。
   // ChatPage 是保活常驻页（App.tsx 只挂一次且在 Router 内），react-router 的跳转走
@@ -756,6 +758,9 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     const locationIdentity = `${routerLocation.key}:${routerLocation.search}`;
     if (handledSessionLocationRef.current === locationIdentity) return;
     handledSessionLocationRef.current = locationIdentity;
+    const htmlDraft = routerLocation.state?.htmlPageDraft;
+    const draftText = htmlDraft?.scope === key && htmlDraft.backend === deepLinkBackend && typeof htmlDraft.text === "string"
+      ? htmlDraft.text : "";
     const handoff = consumeCronChatHandoff(rawDeepLinkBackend || backendOfSession(key), key)
       || (deepLinkBackend !== rawDeepLinkBackend ? consumeCronChatHandoff(deepLinkBackend, key) : null);
     routerNavigate("/chat", { replace: true });
@@ -772,8 +777,9 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
       refreshSessions: refreshList,
       isCurrent: () => handledSessionLocationRef.current === locationIdentity && activeKeyRef.current === key,
       onOpened: () => {
-        if (!handoff) return;
-        setQuote({ key, text: handoff.report });
+        if (!handoff && !draftText) return;
+        if (draftText) setInput((current: string) => current ? current + "\n" + draftText : draftText);
+        if (handoff) setQuote({ key, text: handoff.report });
         window.setTimeout(() => {
           if (activeKeyRef.current === key) composerRef.current?.focus();
         }, 60);

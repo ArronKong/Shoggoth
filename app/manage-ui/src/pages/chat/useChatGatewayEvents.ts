@@ -44,7 +44,7 @@ normalize,formatToolOutput,applyNativeUiDelta,
 canvasPartsFromContent,
 applyDelta,
 applyToolStream,
-settlePendingAssistant,finalizeAssistant,isRealActivity
+settlePendingAssistant,finalizeAssistant,isRealActivity,publishedHtmlAttachment,taskTerminalDisplay
 } from "./chatMessageModel";
 
 
@@ -57,6 +57,8 @@ export interface UseChatGatewayEventsParams {
   steerTextBaselineRef: any;
   liveTimelinesRef: any;
   wsRef: any;
+  hadConnectedRef: any;
+  fixedKey: any;
   setConnected: any;
   subagentActivity: any;
   setEverConnected: any;
@@ -78,7 +80,7 @@ export interface UseChatGatewayEventsParams {
   verifyPendingTrackedSends: any;
   requestNativeStop: any;
   pending: any;
-  t: any;
+  tRef: any;
   gatewayContractRef: any;
   execApprovals: any;
   setGatewayContract: any;
@@ -149,6 +151,8 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
     steerTextBaselineRef,
     liveTimelinesRef,
     wsRef,
+    hadConnectedRef,
+    fixedKey,
     setConnected,
     subagentActivity,
     setEverConnected,
@@ -170,7 +174,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
     verifyPendingTrackedSends,
     requestNativeStop,
     pending,
-    t,
+    tRef,
     gatewayContractRef,
     execApprovals,
     setGatewayContract,
@@ -200,7 +204,6 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
     backendOfSession,
     acceptTrackedSend,
     sessionSupportsDurableStop,
-    chatBackendDescriptors,
     telemetrySends,
     openclawPreamblesRef,
     timelineFeed,
@@ -241,7 +244,6 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
     // (or once retries keep failing past the grace window).
     let closed = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let hadConnected = false;
     let failedAttempts = 0;
     const connect = () => {
       if (closed) return;
@@ -258,15 +260,15 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
       const nativeFrames = createNativeChatFrameAssembler();
       let incoming = Promise.resolve();
       ws.onopen = async () => {
-      const isReconnect = hadConnected;
-      hadConnected = true;
+      const isReconnect = hadConnectedRef.current;
+      hadConnectedRef.current = true;
       failedAttempts = 0;
       setConnected(true);
       subagentActivity.connect([]);
       setEverConnected(true);
       emitGroupConnection();
       setError(null);
-      void refreshGroupChats();
+      if (!fixedKey) void refreshGroupChats();
       if (isReconnect) {
         // In-flight marks belong to the DEAD socket: their final/error events
         // are gone (Hermes runs emit only to the old connection; a restarted
@@ -301,7 +303,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
       ws.onclose = () => {
         // close 必须结算该 socket 的请求；随后再核对身份，避免旧 close 改写新连接状态。
         rejectPendingRpcForSocket(pending.current, ws,
-          Object.assign(new Error(t("chat.connectionError")), { receiptUncertain: true }));
+          Object.assign(new Error(tRef.current("chat.connectionError")), { receiptUncertain: true }));
         if (wsRef.current !== ws) return;
         wsRef.current = null;
         gatewayContractRef.current = null;
@@ -316,13 +318,15 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
         // 曾经连上过 → 这是**掉线**，不是错误：3s 自动重连就在跑，横幅走下面 `!connected`
         // 那支中性的「正在重连」。此前这里一律翻红「连接出错」，让一次几秒就自愈的抖动
         // 看起来像需要用户动手修的故障。只有冷启动连续失败（≈9s 仍连不上）才算真出错。
-        if (!hadConnected && failedAttempts >= 3) setError(t("chat.connectionError"));
+        if (!hadConnectedRef.current && failedAttempts >= 3) setError(tRef.current("chat.connectionError"));
       };
       const consumeMessage = async (ev: MessageEvent) => {
       let f: any;
       try {
         f = await nativeFrames.accept(JSON.parse(ev.data));
         if (!f || wsRef.current !== ws) return;
+        if (fixedKey && f.type === "event" && f.payload?.sessionKey && f.payload.sessionKey !== fixedKey
+          && !subagentActivity.relatedKeys(fixedKey).includes(f.payload.sessionKey)) return;
       } catch {
         return;
       }
@@ -358,7 +362,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
         if (f.ok === false) {
           const storageFull = f.error?.systemIssue === "STORAGE_FULL";
           if (storageFull) publishSystemIssue("STORAGE_FULL");
-          p.reject(Object.assign(new Error(storageFull ? t("common.diskFull") : f.error?.message || t("chat.requestFailed")), {
+          p.reject(Object.assign(new Error(storageFull ? tRef.current("common.diskFull") : f.error?.message || tRef.current("chat.requestFailed")), {
             ...(typeof f.error?.code === "string" ? { code: f.error.code } : {}),
             ...(f.error?.admissionAccepted === false ? { admissionAccepted: false } : {}),
             ...(f.error?.receiptUncertain === true ? { receiptUncertain: true } : {}),
@@ -500,7 +504,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
       if (f.type === "event" && f.event === "agents.changed") {
         // Service 恢复不一定重连 Proxy，也不一定产生 group.changed。
         if (activeGroupIdRef.current) emitGroupChanged(activeGroupIdRef.current);
-        else void refreshGroupChats();
+        else if (!fixedKey) void refreshGroupChats();
         // Backend topology changed: the proxy emits this when the gateway goes
         // degraded / comes back, and when a slow backend (Hermes) finishes
         // starting. Re-pull the list so agents appear/disappear without a reload.
@@ -593,7 +597,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
           const statsKey = `${sk}\0${p.runId}`;
           // Native successful runs expose their execution runtime in the exact
           // operation lookup already performed by the existing send observer.
-          if (!(p.state === "final" && trackedEvent && chatBackendDescriptors.get(backendOfSession(sk))?.surfaces.agentHarness)) {
+          if (!(p.state === "final" && trackedEvent && chatBackendDescriptorsRef.current.get(backendOfSession(sk))?.surfaces.agentHarness)) {
             const telemetry = telemetrySends.get(statsKey) ?? restoreChatTelemetryOperation(
               trackedEvent && pendingChatSendStore.telemetryId(trackedEvent.idem));
             if (telemetry) {
@@ -886,7 +890,9 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
             bumpSession(sk, finishedAt); // reply finished → float this agent to the top
             rememberChosen(sk); // 完成的回复 = 新消息 → 该 agent 行跟随这个会话
             const finalText = fullFinalText;
-            const isRealReply = canvasPartsFromContent(p.message?.content ?? p.message).length > 0 || !isHeartbeatAckText(finalText);
+            const content = p.message?.content ?? p.message;
+            const isRealReply = !isHeartbeatAckText(finalText) || canvasPartsFromContent(content).length > 0
+              || (Array.isArray(content) ? content.some(publishedHtmlAttachment) : !!publishedHtmlAttachment(content));
             // Final/session.message timestamps can be proxy emission times. bumpSession
             // schedules an authority probe; only chat.history advances unread watermarks.
             // bumpSession 只推进 updatedAt，而行时间/排序的口径早已换成 realTimes/previewTimes
@@ -972,7 +978,8 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
           if (sk) updateSessionMessages(sk, (prev: any) => [
             ...settlePendingAssistant(prev, p.errorCode?.startsWith("PRODUCT_COMPACTION_") ? undefined : liveTimelinesRef.current.get(sk)?.steps),
             { role: "system", nativeRunId, idempotencyKey: p.runId, recoveryDraftRestored, parts: [{ type: "text", text: p.errorMessage || "" }],
-              errorCode: p.errorCode, requiredInputTokens: knownInputEstimate(p.requiredInputTokens), errPrefix: "chat.errorPrefix" },
+              errorCode: p.errorCode, requiredInputTokens: knownInputEstimate(p.requiredInputTokens),
+              ...taskTerminalDisplay(p.errorCode) },
           ]);
           if (isActive) {
             if (sk && progressCardsRef.current.has(sk)) renderLiveStateForSession(sk);
@@ -1198,7 +1205,8 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
       if (retryTimer) clearTimeout(retryTimer);
       const currentSocket = wsRef.current;
       if (currentSocket) {
-        rejectPendingRpcForSocket(pending.current, currentSocket, new Error(t("chat.connectionError")));
+        rejectPendingRpcForSocket(pending.current, currentSocket,
+          Object.assign(new Error(tRef.current("chat.connectionError")), { receiptUncertain: true }));
       }
       try {
         currentSocket?.close();
@@ -1246,7 +1254,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
   // the 8.1 hello actually advertised. Both calls use the ordinary request-id
   // map, so disconnects reject promptly and late responses cannot cross sockets.
   useEffect(() => {
-    if (!activeKey || !gatewayContract) return;
+    if (fixedKey || !activeKey || !gatewayContract) return;
     void execApprovals.refresh();
     if (gatewaySupportsQuestions(gatewayContract)) {
       void recoverOpenClawQuestions(activeKey);
@@ -1254,5 +1262,5 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
     if (gatewaySupportsProgressCards(gatewayContract)) {
       void refreshOpenClawProgressCard(activeKey);
     }
-  }, [activeKey, gatewayContract, execApprovals, recoverOpenClawQuestions, refreshOpenClawProgressCard]);
+  }, [fixedKey, activeKey, gatewayContract, execApprovals, recoverOpenClawQuestions, refreshOpenClawProgressCard]);
 }

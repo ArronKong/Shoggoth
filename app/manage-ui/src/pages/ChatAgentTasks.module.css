@@ -1,0 +1,8 @@
+.tabs { align-self: flex-start; flex: none; max-width: 100%; margin-bottom: 16px; }
+.glassTabs { min-width: 0; }
+.glassTabs [role="tablist"] { --ui-text-1: #f3f5f9; --ui-surface-1: #10131b; --ft-color: #f3f5f9; }
+.pane { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-top: 8px; }
+.pane[data-immersive="true"] {
+  --muted-fg: rgba(255, 255, 255, .72);
+  --bg-hover: rgba(255, 255, 255, .10);
+}

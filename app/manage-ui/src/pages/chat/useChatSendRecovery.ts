@@ -36,7 +36,7 @@ export interface UseChatSendRecoveryParams {
   setQueueTick: any;
   restoreRejectedSend: any;
   activeKeyRef: any;
-  t: any;
+  tRef: any;
   setToast: any;
   liveTimelinesRef: any;
   timelineFeed: any;
@@ -78,7 +78,7 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
     setQueueTick,
     restoreRejectedSend,
     activeKeyRef,
-    t,
+    tRef,
     setToast,
     liveTimelinesRef,
     timelineFeed,
@@ -205,7 +205,7 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
             restored = restoreRejectedSend(entry.idem, entry.key);
           }
           if (activeKeyRef.current === entry.key) {
-            const notice = { text: t(resend ? "chat.resendingUnsentMessage"
+            const notice = { text: tRef.current(resend ? "chat.resendingUnsentMessage"
               : restored ? "chat.unsentMessageRestored" : "chat.messageNotSent"), kind: "success" as const };
             setToast(notice);
             setTimeout(() => setToast((current: any) => current === notice ? null : current), 7000);
@@ -282,7 +282,7 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
         if (pendingReceiptReadsRef.current.get(entry.key) === epoch) pendingReceiptReadsRef.current.delete(entry.key);
       }
     }));
-  }, [send, markInFlight, loadHistory, backendOfSession, t, timelineFeed, updateSessionMessages, replacePendingPrompts, clearNativeStop]);
+  }, [send, markInFlight, loadHistory, backendOfSession, timelineFeed, updateSessionMessages, replacePendingPrompts, clearNativeStop]);
   verifyTrackedSendRef.current = verifyPendingTrackedSends;
 
   const requestNativeStop = useCallback(async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<void> {

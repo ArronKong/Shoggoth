@@ -10,6 +10,10 @@ import { parseChatAnnotations } from "../../lib/chatAnnotations";
 import { ChatInspirationOpenContext } from "../../components/ChatMarkdown";
 import McpApprovalTarget from "../../components/McpApprovalTarget";
 import { ChatMediaContext } from "../../components/ChatMediaContext";
+import { prependChatQuote } from "../../lib/chatRuntime";
+import { ChatCronProvider, ChatCronStatus } from "../ChatCronStatus";
+import { FollowUpChatProvider } from "../ChatFollowUpContext";
+import { companionLog } from "../CompanionVoiceLog";
 import AgentAvatarView from "../../components/AgentAvatar";
 import { translateSlashDescription } from "../../lib/slashDescription";
 import { slashDescriptionDisplayText } from "../../i18n/slashDescriptions";
@@ -56,6 +60,7 @@ const SessionBoardView = lazy(() => import("../chat-session-board/SessionBoardVi
 const ImmersiveChat = lazy(() => import("../immersive/ImmersiveChat"));
 const GroupChatPanel = lazy(() => import("../GroupChatPanel"));
 const GroupChatCreateModal = lazy(() => import("../GroupChatCreateModal"));
+const CompanionApprovalInbox = lazy(() => import("../../components/McpApprovalInbox"));
 
 import { RuntimeResumeNotice } from "../../components/RuntimeFeatureNotice";
 
@@ -357,6 +362,19 @@ export interface RenderChatPageViewParams {
   listening: any;
   toggleTalk: any;
   sttSupported: any;
+  activeAgentState: any;
+  companion: any;
+  panel: any;
+  conversation: any;
+  fixedKey: any;
+  chatBackendScopeKey: any;
+  enabledChatBackends: any;
+  followUpsConnected: any;
+  messages: any;
+  setInput: any;
+  focusComposer: any;
+  agentConnectionState: any;
+  viewedSessionKey: any;
 }
 
 export function renderChatPageView(params: RenderChatPageViewParams) {
@@ -645,6 +663,19 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
     listening,
     toggleTalk,
     sttSupported,
+    activeAgentState,
+    companion,
+    panel,
+    conversation,
+    fixedKey,
+    chatBackendScopeKey,
+    enabledChatBackends,
+    followUpsConnected,
+    messages,
+    setInput,
+    focusComposer,
+    agentConnectionState,
+    viewedSessionKey,
   } = params;
 
   // slash 命令菜单（command 列表 + arg 子菜单）。同一份节点渲染进普通 composer 和沉浸
@@ -797,7 +828,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
       ? <div className="chat-archive-bar is-note" data-testid="chat-history-complete" role="status">{t("chat.historyStartReached")}</div>
       : null;
   };
-  const historyControl = !historyLoaded && showInstallNotice ? null : !historyLoaded && historyError ? (
+  const historyControl = !historyLoaded && (showInstallNotice || activeAgentState) ? null : !historyLoaded && historyError ? (
     activeRecoveryHint ? <div className="chat-archive-bar is-note">{activeRecoveryHint}</div> : (
       <button
         type="button"
@@ -866,8 +897,61 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
   };
   const turnPlaceholder = getTurnPlaceholder();
 
+  const renderThread = (items: typeof keyedThreadGroups) => (
+    <ChatThreadView
+      keyedThreadGroups={items} t={t} standaloneActivityFor={standaloneActivityFor}
+      footerActivityFor={footerActivityFor} openTimelineModal={openTimelineModal} respondPrompt={respondPrompt}
+      liveTurn={liveTurn} liveBubble={liveBubble} runWait={activeRunInFlight && activeKey ? runWaitBySession[activeKey] : undefined}
+      agentName={active ? sessionName(active) : undefined} groupRefs={groupRefs} openMenu={openMenu}
+      setLightbox={setLightbox} revealAttachmentFile={revealAttachmentFile}
+      activeBackend={activeBackend} activeKey={activeKey}
+      activeLegacyHtmlPolicy={activeLegacyHtmlPolicy}
+      sendCanvasWidgetPrompt={sendCanvasWidgetPrompt} canPinActiveCanvas={canPinActiveCanvas}
+      pinnedSessionBoardWidgets={pinnedSessionBoardWidgets} sessionBoardMutating={sessionBoardMutating} pinCanvasWidget={pinCanvasWidget}
+      jumpToQuoted={jumpToQuoted} latestUserMessageKey={latestUserMessageKey}
+      latestAssistantMessageKeys={latestAssistantMessageKeys} latestReplyMessages={latestReplyMessages} imageContext={imageContext}
+      renderGroupContinuation={renderGroupContinuation} renderBackgroundTasks={renderBackgroundTasks} openTaskDetails={openTaskDetails}
+      sending={sending} retryErrorGroup={retryErrorGroup} renderErrorRecovery={renderErrorRecovery} compactContext={compactContext} copyText={copyText} quoteGroup={quoteGroup}
+      pinnedIds={pinnedIds} pinGroup={pinGroup} deleteGroup={deleteGroup}
+    />
+  );
+  const approvalTarget = activePluginConversation && <McpApprovalTarget conversation={activePluginConversation}
+    agentName={active ? sessionName(active) : undefined}
+    enabled={(!!fixedKey || routerLocation.pathname === "/chat") && !activeGroupId && !immersive && historyVisible
+      && (!showSessionBoard || sessionBoardViewMode === "chat")} />;
+  const conversationDock = <>
+    {!immersive && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
+      <Suspense fallback={null}>
+        <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={!immersive && !activeGroupId && (!!fixedKey || routerLocation.pathname === "/chat")} />
+      </Suspense>
+    )}
+    {!immersive && planDock}
+  </>;
+  const quoteBar = quote && <ChatComposerQuote text={quote.text} onRemove={() => setQuote(null)}>
+    <QuoteImages media={quote.media} />
+  </ChatComposerQuote>;
+  const log = companion && conversation && companionLog(keyedThreadGroups, conversation.turns, renderThread, companion.state.locale === "zh-CN");
+  const submitPanel = async () => {
+    if (!companion || !input.trim() || panel?.question || activeRunInFlight) return;
+    // Explicit attachment/page quotes use the regular attachment transport.
+    if (quote?.media?.length || attachments.length || draftExcerpts.length) return submit();
+    const text = quote && quote.key === fixedKey ? prependChatQuote(input, quote.text) : input;
+    if (await companion.send(text)) setQuote(null);
+  };
+
   return (
     <ChatInspirationOpenContext.Provider value={openCitedIdea}>
+    <ChatCronProvider backendScope={chatBackendScopeKey} enabled={connected && (!!fixedKey || (sidebarReadsStarted
+      && (routerLocation.pathname === "/chat" || routerLocation.pathname === "/")))
+      && enabledChatBackends.some((id: string) => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)}>
+    <FollowUpChatProvider sessionKey={activeKey} backendId={activeBackend} agentId={activeAgentId}
+      connected={followUpsConnected} messages={messages} immersive={immersive}
+      onContinue={({ sessionKey, backendId, agentId }, text) => {
+        if (document.hidden || activeKeyRef.current !== sessionKey || activeGroupIdRef.current
+          || backendOfSession(sessionKey) !== backendId || agentOf(sessionKey) !== agentId) return;
+        setInput((current: string) => current ? current + "\n\n" + text : text);
+        focusComposer();
+      }}>
     <ChatMediaContext.Provider value={imageContext}>
     {citedIdea && <Suspense fallback={null}>
       <ChatInspirationDetail key={citedIdea.id} id={citedIdea.id} citedRevision={citedIdea.revision} open={citedIdeaOpen}
@@ -1028,7 +1112,29 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
       pluginConversation={activePluginConversation} onClose={() => setTimelineModal(null)} />
     {lightbox && <Suspense fallback={null}><ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} /></Suspense>}
     <GroupMemberConnectionContext.Provider value={groupMemberConnection}>
-    <div className="chat-shell">
+    {companion ? <>
+      <Suspense fallback={null}><CompanionApprovalInbox /></Suspense>
+      <div className={companion.logClass} role="log" data-chat-media-viewport data-native-ui-surface
+        ref={threadRef} onWheel={onThreadHistoryInput} onKeyDown={onThreadHistoryInput}
+        onScroll={({ currentTarget }) => {
+          currentTarget.toggleAttribute("data-scrolled", currentTarget.scrollTop > 0);
+          onThreadScroll();
+        }}>
+        {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
+        {historyControl}
+        {log?.earlier}
+        <div className={companion.latestClass} data-companion-turn>
+          {log?.latest}
+          {approvalTarget}
+          {conversationDock}
+          {queuedMessages}
+          {quoteBar}
+          {statusNotices}
+        </div>
+      </div>
+      {companion.renderComposer({ submit: () => void submitPanel(), running: activeRunInFlight, stop: () => void abortActive(),
+        waiting: !!activeKey && !!promptAttentionByKey[activeKey] })}
+    </> : <div className="chat-shell">
       <aside className="chat-aside">
         <div className="chat-aside__head">
           <div className="chat-aside__title-row">
@@ -1103,6 +1209,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
             const isActive = !activeGroupId && g.agentId === activeAgentId;
             // 有实时状态时显示其对应会话。空闲时当前助理预览正在阅读的会话。
             // 点击统一使用 g.targetKey，列表位置独立按真实消息时间排序。
+            const agentState = agentConnectionState(backendOfSession(rep.key), g.agentId);
             const previewKey = g.previewKey || rep.key;
             const rowTime = g.rowTime;
             return (
@@ -1123,6 +1230,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                     agent: { backendId: backendOfKnownAgent(g.agentId), agentId: g.agentId, name } });
                 }}
                 title={g.agentId}
+                data-agent-state={agentState}
               >
                 <AgentAvatarView agentId={g.agentId} name={name} className="chat-agent__avatar" version={avatarVersion} />
                 <span className="chat-agent__body">
@@ -1135,7 +1243,9 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                     )}
                   </span>
                   <span className="chat-agent__sub">
-                    {g.attention ? (
+                    {agentState ? (
+                      <span className="chat-agent__subtext">{t(`chat.liveStatus.${agentState}`)}</span>
+                    ) : g.attention ? (
                       <>
                         <span className="chat-agent__attention-dot" aria-hidden="true" />
                         <span className="chat-agent__subtext is-attention">{t(g.backgroundTaskId
@@ -1144,9 +1254,11 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                     ) : g.runningKey ? (
                       <ChatTypingText className="chat-agent__subtext" text={t("chat.liveStatus.running")} />
                     ) : (
-                      <span className="chat-agent__subtext">
-                        {(isActive ? activeRealPreview.text || previews[previewKey] : previews[previewKey]) || (g.sessions.length > 1 ? t("chat.sessionCount", { count: g.sessions.length }) : rep.model || sessionSub(rep))}
-                      </span>
+                      <ChatCronStatus placement="sidebar" backendId={backendOfSession(rep.key)} agentId={g.agentId}>
+                        <span className="chat-agent__subtext">
+                          {(isActive ? activeRealPreview.text || previews[previewKey] : previews[previewKey]) || (g.sessions.length > 1 ? t("chat.sessionCount", { count: g.sessions.length }) : rep.model || sessionSub(rep))}
+                        </span>
+                      </ChatCronStatus>
                     )}
                   </span>
                 </span>
@@ -1222,6 +1334,10 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                 ) : (
                   <div className="chat-header__meta" title={sessionSub(active)}>{friendlySessionLabel(active, t)}</div>
                 )}
+                {!immersive && viewedSessionKey && (activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
+                  <ChatCronStatus key={active.key} placement="header" backendId={activeBackend}
+                    agentId={agentOf(active.key)} agentName={sessionName(active)} />
+                )}
                 </div>
                 {SHOW_CHAT_CONTEXT_USAGE && active.contextCapabilities && <ChatContextUsage usage={active.contextUsage ?? null}
                   capabilities={active.contextCapabilities} product={active.productContext} busy={!connected || activeRunInFlight}
@@ -1274,6 +1390,8 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
               {(activeAgentHeaderPanel || agentHeaderPanelMounted) && (
                 <Suspense fallback={null}>
                   <ChatAgentPanel key={agentHeaderScope} kind={activeAgentHeaderPanel} backendId={activeBackend}
+                    followUpsConnected={followUpsConnected}
+                    onClose={() => setAgentHeaderPanel(null)}
                     backendName={activeBackendDescriptor?.name ?? activeBackend} agentId={agentOf(active.key)} name={sessionName(active)}
                     onRenamed={activeBackendDescriptor?.agentLifecycle?.update ? onProfileRenamed : undefined}
                     avatarVersion={avatarVersion} onEditAvatar={() => setAgentHeaderPanel({ scope: agentHeaderScope, kind: "avatar" })}
@@ -1303,26 +1421,8 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
               onKeyDownCapture={() => { cancelInitialScroll(); stoppedScrollKeyRef.current = null; }}>
               <div className="chat-thread__inner">
                 {historyControl}
-                <ChatThreadView
-                  keyedThreadGroups={keyedThreadGroups} t={t} standaloneActivityFor={standaloneActivityFor}
-                  footerActivityFor={footerActivityFor} openTimelineModal={openTimelineModal} respondPrompt={respondPrompt}
-                  liveTurn={liveTurn} liveBubble={liveBubble} runWait={activeRunInFlight && activeKey ? runWaitBySession[activeKey] : undefined}
-                  agentName={active ? sessionName(active) : undefined} groupRefs={groupRefs} openMenu={openMenu}
-                  setLightbox={setLightbox} revealAttachmentFile={revealAttachmentFile}
-                  activeBackend={activeBackend} activeKey={activeKey}
-                  activeLegacyHtmlPolicy={activeLegacyHtmlPolicy}
-                  sendCanvasWidgetPrompt={sendCanvasWidgetPrompt} canPinActiveCanvas={canPinActiveCanvas}
-                  pinnedSessionBoardWidgets={pinnedSessionBoardWidgets} sessionBoardMutating={sessionBoardMutating} pinCanvasWidget={pinCanvasWidget}
-                  jumpToQuoted={jumpToQuoted} latestUserMessageKey={latestUserMessageKey}
-                  latestAssistantMessageKeys={latestAssistantMessageKeys} latestReplyMessages={latestReplyMessages} imageContext={imageContext}
-                  renderGroupContinuation={renderGroupContinuation} renderBackgroundTasks={renderBackgroundTasks} openTaskDetails={openTaskDetails}
-                  sending={sending} retryErrorGroup={retryErrorGroup} renderErrorRecovery={renderErrorRecovery} compactContext={compactContext} copyText={copyText} quoteGroup={quoteGroup}
-                  pinnedIds={pinnedIds} pinGroup={pinGroup} deleteGroup={deleteGroup}
-                />
-                {activePluginConversation && <McpApprovalTarget conversation={activePluginConversation}
-                  agentName={active ? sessionName(active) : undefined}
-                  enabled={routerLocation.pathname === "/chat" && !activeGroupId && !immersive && historyVisible
-                    && (!showSessionBoard || sessionBoardViewMode === "chat")} />}
+                {renderThread(keyedThreadGroups)}
+                {approvalTarget}
               </div>
             </div>
 
@@ -1363,12 +1463,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                 ↓ {t("chat.latestMessage")}
               </button>
             )}
-            {!immersive && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
-              <Suspense fallback={null}>
-                <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={!immersive && !activeGroupId && routerLocation.pathname === "/chat"} />
-              </Suspense>
-            )}
-            {!immersive && planDock}
+            {conversationDock}
             <div
               className="chat-composer"
               data-chat-composer
@@ -1379,9 +1474,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
               {!immersive && queuedMessages}
               {!immersive && selectionTools}
               {activeCaps?.runtimeFeatures?.resume === "unsupported" && <RuntimeResumeNotice />}
-              {quote && <ChatComposerQuote text={quote.text} onRemove={() => setQuote(null)}>
-                <QuoteImages media={quote.media} />
-              </ChatComposerQuote>}
+              {quoteBar}
               {attachments.length > 0 && (
                 <div className="chat-att-row chat-att-row--pending">
                   {attachments.map((a: any) => (
@@ -1508,7 +1601,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
         )}
         {!immersive && statusNotices && <div className="chat-status-notices">{statusNotices}</div>}
       </section>
-    </div>
+    </div>}
     </GroupMemberConnectionContext.Provider>
     {/* 右键菜单：提升到 Fragment 顶层（.chat-shell 外）供普通/沉浸两模式共用——
         position:fixed + state 驱动，DOM 位置不影响视觉；z 抬到沉浸层(1000)之上
@@ -1581,6 +1674,9 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           onHistoryInput={onThreadHistoryInput}
           onLeaveHistoryTop={() => setHistoryBoundaryKey(null)}
           historyControl={historyControl}
+          approvalTarget={activePluginConversation && <McpApprovalTarget immersive conversation={activePluginConversation}
+            agentName={active ? sessionName(active) : undefined}
+            enabled={routerLocation.pathname === "/chat" && !activeGroupId && historyVisible} />}
           unreadAnchor={unreadAnchor ?? undefined}
           onDropFiles={onDropFiles}
           input={input}
@@ -1613,11 +1709,15 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           quoteImages={quote?.key === activeKey ? <QuoteImages media={quote.media} /> : undefined}
           clearQuote={() => setQuote(null)}
           sessionTitle={active ? sessionName(active) : ""}
-          sessionMeta={active ? friendlySessionLabel(active, t) : ""}
+          sessionMeta={active ? <>{friendlySessionLabel(active, t)}
+            {(activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
+              <ChatCronStatus placement="immersive" backendId={activeBackend} agentId={agentOf(active.key)} />
+            )}</> : ""}
 
           liveStatusKind={active ? statusOf(active.key) : "offline"}
           activeAgentId={activeKey ? agentOf(activeKey) : null}
           activeBackendId={activeBackend}
+          followUpsConnected={followUpsConnected}
           avatarVersion={avatarVersion}
           sessions={sessionMenuRows.map((s: any) => ({ ...s, active: s.key === activeKey }))}
           openSession={openSession}
@@ -1661,6 +1761,8 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
       </Suspense>
     )}
     </ChatMediaContext.Provider>
+    </FollowUpChatProvider>
+    </ChatCronProvider>
     </ChatInspirationOpenContext.Provider>
   );
 }

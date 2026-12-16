@@ -1,9 +1,11 @@
 import {
 backendTelemetryType,measureTelemetry,telemetryCount,telemetryList,useTelemetryOperations,useTelemetrySnapshot,type TelemetryOperation
 } from "../lib/productTelemetry";
-import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore } from "react";
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type Dispatch,type ReactNode,type SetStateAction } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import type { CompanionPanel, VoiceTurn } from "../lib/desktop-companion";
+import { companionMessages } from "./CompanionVoiceLog";
 import "../i18n/chatArtifactsResources";
 import { acknowledgeDashboardPrompt } from "../lib/dashboardPromptResponses";
 import { codexDesktopWriterHintKey } from "../lib/codexDesktopWriter";
@@ -83,11 +85,11 @@ shouldApplySessionBoardResult,type SessionBoardViewMode
 import {
 createTimeline,reduceTimeline,type TurnEvent,type TurnStep
 } from "../lib/turnTimeline";
-import { isVisibleSession } from "../lib/sessionKind";
+import { isBackgroundSession, isVisibleSession } from "../lib/sessionKind";
 import { sessionRuntimeReadiness } from "../lib/runtimeVisibility";
 import { createSubagentActivity } from "../lib/chatSubagentActivity";
 import { applyChatSessionAgentNames,mergeLinkedSessionRows,moveRenamedAgentDrafts } from "../lib/chatSessionNavigation";
-import { mergeIncompleteSessionRows } from "../lib/sessionListCompleteness";
+import { mergeIncompleteSessionRows, retainOfflineAgentSessions } from "../lib/sessionListCompleteness";
 import { isInterSessionUserMessage,isScheduledCronUserMessage } from "../lib/chatMessageVisibility";
 import { createAgentNameIndex,type AgentNameIndex } from "../lib/agentDisplay";
 import { isChatAgentListed,updateChatAgentRoster,type ChatAgentRoster } from "../lib/chatAgentRoster";
@@ -127,6 +129,7 @@ describeSession,getChatCacheScope,getSessionBoard,
 grantSessionBoardWidget,
 listSlashCommands,
 pinSessionCanvas,updateSessionBoard,
+reconnectAgent,
 revealAttachment,
 revealPath
 } from "../api/client";
@@ -169,9 +172,14 @@ Group,isRealActivity,
 collapseErrorRuns,groupMessages,NativeTurnTimeline,
 absorbTurnTimelines,MessageAttachment,
 copyChatMessage,
-ChatMessageMenuTarget
+ChatMessageMenuTarget,
+sessionAgentScope,
+sessionName,
+inputReports,
+projectInputReports,
+withCompanionQuestion
 } from "./chat/chatMessageModel";
-import { BackgroundTaskConversation } from "./chat/ChatThreadView";
+import { BackgroundTaskConversation, emptyChatThreadRun, updateChatThreadRun, useChatMarkdownImages } from "./chat/ChatThreadView";
 import {
 ChatPageHistoryFixture,
 createChatPageTestFixture,
@@ -195,13 +203,46 @@ export {
   chatAgentDisplayName,
   shouldRefreshChatAvatars,
   canSteerActiveChat,
+  emptyChatThreadRun,
+  updateChatThreadRun,
   BackgroundTaskConversation,
   createChatPageTestFixture,
 };
 
-function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicationsFolder: boolean }) {
+// A companion has a fixed conversation and its own window chrome, screenshot
+// capture and voice input. The broker, history, live events, cards and their
+// handlers below are the very same ones used by the full chat window.
+interface CompanionLayout {
+  state: CompanionPanel;
+  voiceTurns: VoiceTurn[];
+  logClass: string;
+  latestClass: string;
+  session(): Promise<{ result?: SessionRow }>;
+  hasThread(visible: boolean): void;
+  draft: string;
+  setDraft: Dispatch<SetStateAction<string>>;
+  inputRef: { current: HTMLTextAreaElement | null };
+  send(text: string): Promise<boolean>;
+  renderComposer(actions: { submit(): void; stop(): void; running: boolean; waiting: boolean }): ReactNode;
+}
+
+export function CompanionChatThread(props: CompanionLayout) {
+  return <ChatPageApp key={props.state.sessionKey} serviceNeedsApplicationsFolder={false} companion={props} />;
+}
+
+function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
+  serviceNeedsApplicationsFolder: boolean; companion?: CompanionLayout;
+}) {
+  const fixedKey = companion?.state.sessionKey;
+  const panel = companion?.state;
+  const fixedSession = useMemo<SessionRow | null>(() => fixedKey && panel ? {
+    key: fixedKey, backendId: panel.backendId, agentId: panel.agentId, agentName: panel.name,
+  } : null, [fixedKey, panel?.backendId, panel?.agentId, panel?.name]);
+  const readFixedSession = companion?.session;
   const routerLocation = useLocation();
   const { t, i18n } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const confirm = useConfirm();
   const appToast = useToast();
   const chatBackendCatalog = useBackendCatalog("chat");
@@ -212,6 +253,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     [chatBackendCatalog],
   );
   const wsRef = useRef<WebSocket | null>(null);
+  const hadConnectedRef = useRef(false);
   const pending = useRef<Map<string, PendingRpcEntry<WebSocket>>>(new Map());
   const reqId = useRef(1);
   const activeKeyRef = useRef<string | null>(null);
@@ -248,6 +290,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   // applies, so the first paint's times/order aren't a wall of stale "13h" rows
   // that visibly snap once the WS list lands.
   const [allSessions, setSessions] = useState<SessionRow[]>(() => {
+    if (fixedSession) return [fixedSession];
     const act = readActivity();
     return readSessionCache()
       .map((s) => {
@@ -258,7 +301,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   });
   // Keep source metadata for old links, while cache, live refresh and immersive
   // mode share the same visible list for selection, previews and unread counts.
-  const sessions = useMemo(() => allSessions.filter(isVisibleSession), [allSessions]);
+  const visibleInView = useCallback((row?: Partial<SessionRow>) =>
+    fixedKey ? row?.key === fixedKey : isVisibleSession(row), [fixedKey]);
+  const sessions = useMemo(() => allSessions.filter(visibleInView), [allSessions, visibleInView]);
   const sessionsRef = useRef<SessionRow[]>(allSessions);
   sessionsRef.current = allSessions;
   // sessions.list carries stable ids but OpenClaw does not guarantee a current
@@ -316,9 +361,23 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const [readyAgentIds, setReadyAgentIds] = useState<Set<string>>(new Set());
   // 用户保存的连接配置立即生效，不等待下一次 status 轮询。
   // 这是**明确意图**，与意外断线语义相反：它的 agent 行照旧整组消失，不留灰行。
-  const disabledBackends = useMemo(() => new Set(chatBackendCatalog
-    .filter(backend => !enabledChatBackends.includes(backend.id)).map(backend => backend.id)),
-  [chatBackendCatalog, enabledChatBackends]);
+  const disabledBackends = useMemo(() => new Set([
+    ...chatBackendCatalog.filter(backend => !enabledChatBackends.includes(backend.id)).map(backend => backend.id),
+    ...(backendStatuses ?? []).filter(backend => backend.disabled).map(backend => backend.id),
+  ]), [chatBackendCatalog, enabledChatBackends, backendStatuses]);
+  const [reconnectingAgents, setReconnectingAgents] = useState<ReadonlySet<string>>(new Set());
+  const [failedReconnect, setFailedReconnect] = useState<string | null>(null);
+  // sessions.list can observe a missing Dashboard before the next status poll.
+  // A positive status alone cannot prove that this Agent's sessions are usable.
+  const unavailableAgents = useMemo(() => new Set(allSessions.filter(row => row.agentOffline).map(sessionAgentScope)), [allSessions]);
+  const agentConnectionState = (backend: string, id: string) => {
+    const status = backendStatuses?.find(row => row.id === backend);
+    if (disabledBackends.has(backend) || !isChatAgentListed(agentRoster, backend, id)) return;
+    const scope = JSON.stringify([backend, id]);
+    if (reconnectingAgents.has(scope) || status?.info?.connectingAgentIds?.includes(id)) return "connecting";
+    if (status?.info?.reconnectableAgentIds?.includes(id)) return "offline";
+    if (unavailableAgents.has(scope)) return "connecting";
+  };
   const groupMemberConnection = useCallback((member: GroupChatMember) => {
     // Paired members use their own host's status from the member card.
     if (member.peerId) return undefined;
@@ -345,6 +404,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const [avatarVersion, setAvatarVersion] = useState(0);
   // 沉浸模式开关：fixed 覆盖层盖在 .chat-shell 之上，底下 ChatPage 保活不卸载。localStorage 持久。
   const [immersive, setImmersive] = useState<boolean>(() => {
+    if (fixedKey) return false;
     try { return localStorage.getItem("shoggoth.chat.immersive.v1") === "1"; } catch { return false; }
   });
   useEffect(() => {
@@ -376,7 +436,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const [createDialog, setCreateDialog] = useState<
     { kind: "agent"; backendId: string } | { kind: "group"; initial?: GroupCandidateAgent } | null
   >(null);
-  const { groups: allGroupChats, enabled: groupChatEnabled, refresh: refreshGroupChats } = useGroupChats();
+  const { groups: allGroupChats, enabled: groupChatEnabled, refresh: refreshGroupChats } = useGroupChats(!fixedKey);
   const [groupPanelCache] = useState(createGroupPanelCache);
   // 群功能关闭时不显示群，但内部会话的排除仍按全部群计算（见 groupInternalKeys）。
   const groupChats = useMemo(() => (groupChatEnabled ? allGroupChats : []), [groupChatEnabled, allGroupChats]);
@@ -467,6 +527,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   // 整体覆盖 sessions —— 合成行被抹掉后 active 变 null，面板退回「请选择会话」，而 activeKey
   // 仍非空导致自动落位 effect 也不重选。这里记住合成行，整体覆盖时并回去。
   const syntheticRowsRef = useRef<Map<string, SessionRow>>(new Map());
+  const retiredMainDrafts = useRef(new Map<string, string>());
   const mergeSynthetic = useCallback((rows: SessionRow[], authoritativeRows?: SessionRow[]): SessionRow[] =>
     mergeLinkedSessionRows(rows, syntheticRowsRef.current, authoritativeRows), []);
   // 落地一份新拉的 sessions：先把降级窗口里缺席后端的旧行接回（见 degradedBackendsRef），
@@ -477,7 +538,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     (all: SessionRow[], authoritative = false): void => {
       const merged = mergeIncompleteSessionRows(
         sessionsRef.current,
-        all,
+        retainOfflineAgentSessions(sessionsRef.current, all, sessionAgentScope),
         degradedBackendsRef.current,
         (row) => backendOfSessionRows([row], row.key || "", agentOf(row.key || "")),
       );
@@ -490,6 +551,23 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         agentNamesRef.current,
         sessionsRef.current,
       );
+      if (authoritative) {
+        // Only an actual replacement in the same backend and Agent can inherit
+        // a placeholder's input. Deletion and an incomplete listing cannot.
+        const retired = retiredMainDrafts.current;
+        const previousMain = sessionsRef.current.filter(row => row.agentOffline && row.key === `agent:${agentOf(row.key)}:main`);
+        if (previousMain.length || retired.size) {
+          const keys = new Set(named.map(row => row.key));
+          const owners = new Set(named.map(sessionAgentScope));
+          for (const [scope, source] of retired) {
+            if (!owners.has(scope) || keys.has(source)) retired.delete(scope);
+          }
+          for (const row of previousMain) {
+            const scope = sessionAgentScope(row);
+            if (!keys.has(row.key) && owners.has(scope)) retired.set(scope, row.key);
+          }
+        }
+      }
       sessionsRef.current = named;
       setSessions(named);
       writeSessionCache(named);
@@ -540,7 +618,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   // 都会把归档静默抹掉，且 archive.status 还停在 "loaded"。把归档前缀单独记下来，每次刷新后重新贴回去。
   const archivePrefixRef = useRef<{ key: string; msgs: ChatMsg[] }>({ key: "", msgs: [] });
   const archivePagesRef = useRef<{ key: string; raw: any[]; start: number } | null>(null);
-  const [input, setInput] = useState("");
+  const [localInput, setLocalInput] = useState("");
+  const input = companion?.draft ?? localInput;
+  const setInput = companion?.setDraft ?? setLocalInput;
   const restoredRecoveryRef = useRef<{ key: string; source: string | ChatMsg } | null>(null);
   const [startingContextRecoveries, setStartingContextRecoveries] = useState<Set<string>>(() => new Set());
   const [modelRecovery, setModelRecovery] = useState<{ key: string; tokens: number } | null>(null);
@@ -785,6 +865,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const canSendActiveSession = (key: string | null | undefined): boolean => {
     if (!key || !isChatAgentListed(agentRoster, backendOfSession(key), agentOf(key))) return false;
     const row = sessionsRef.current.find(session => session.key === key);
+    if (row?.agentOffline || agentConnectionState(backendOfSession(key), agentOf(key))) return false;
     if (row?.source === "codex-desktop" && row.codexDesktopWriter?.state === "busy") return false;
     const catalog = key === activeKey && runtimeModels.confirmed ? runtimeModels.data : undefined;
     return canSendSessionByReadiness(key, {
@@ -817,6 +898,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const [chatCaps, setChatCaps] = useState<Record<string, ChatCapabilities>>({});
   // Background tasks dispatched from the open chat; reloaded on Service changes.
   const [backgroundTasks, setBackgroundTasks] = useState<{ key: string; tasks: BackgroundTask[] } | null>(null);
+  const [liveReports, setLiveReports] = useState<{ key: string; reports: ReturnType<typeof inputReports> } | null>(null);
+  const [answeringInput, setAnsweringInput] = useState<{ key: string; pair: string } | null>(null);
   const [backgroundRevision, setBackgroundRevision] = useState(0);
   const [backgroundPoll, setBackgroundPoll] = useState(0);
   const [backgroundApprovalRevision, setBackgroundApprovalRevision] = useState(0);
@@ -870,7 +953,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const immersiveModelButtonRef = useRef<HTMLButtonElement>(null);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const mainComposerRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerRef = companion?.inputRef ?? mainComposerRef;
   const preparingSecretInputRef = useRef(new Set<string>());
   // Always points at the latest sendChatMessage, so a widget's sendPrompt (wired
   // once at mount) forwards through the current closure rather than a stale one.
@@ -1085,11 +1169,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const send = useCallback((method: string, params: unknown) => {
     return new Promise<any>((resolve, reject) => {
       const ws = wsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return reject(Object.assign(new Error(t("chat.notConnected")), { requestNotSent: true }));
+      if (!ws || ws.readyState !== WebSocket.OPEN) return reject(Object.assign(new Error(tRef.current("chat.notConnected")), { requestNotSent: true }));
       const id = String(reqId.current++);
       const timer = setTimeout(() => {
         const entry = takePendingRpc(pending.current, id, ws);
-        if (entry) entry.reject(Object.assign(new Error(t("chat.requestTimeout", { method })),
+        if (entry) entry.reject(Object.assign(new Error(tRef.current("chat.requestTimeout", { method })),
           { receiptUncertain: true }));
       }, 20000);
       pending.current.set(id, { socket: ws, timer, resolve, reject });
@@ -1292,12 +1376,12 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
 
   const commitOpenedHistory = useCallback((key: string, msgs: ChatMsg[], cacheVisible: boolean) => {
     const session = sessionsRef.current.find(row => row.key === key);
-    if (!isVisibleSession(session || { key })) return;
+    if (!visibleInView(session || { key })) return;
     const prevKey = activeKeyRef.current;
     // Reselecting the current session is an explicit latest-message request.
     // Running sessions also need their live tail: a local snapshot deliberately
     // suppresses canonical commits, so waiting for historyLoaded would never land.
-    const landOnUnread = prevKey !== key && pendingSearchJumpKeyRef.current !== key
+    const landOnUnread = !fixedKey && prevKey !== key && pendingSearchJumpKeyRef.current !== key
       && !inFlightRef.current.has(key) && !isSessionReplyPending(session);
     unreadLandingRef.current = landOnUnread
       ? { key, after: sessionReadAt(unreadStateRef.current, key), pending: true, confirmed: unreadReadyRef.current }
@@ -1309,7 +1393,25 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     }
     // Reopening the current session can finish after the user starts typing.
     // Its history must not restore an older draft or attachment snapshot.
-    if (prevKey !== key) {
+    if (!fixedKey && prevKey !== key) {
+      // Wait for the history switch to commit. A superseding click must never
+      // copy the placeholder input into the other Agent's composer.
+      if (session && !session.agentOffline && !isBackgroundSession(key, session.kind)) {
+        const scope = sessionAgentScope(session);
+        const source = retiredMainDrafts.current.get(scope);
+        if (source && source !== key) {
+          const text = draftsRef.current.get(source);
+          if (text) draftsRef.current.set(key, [draftsRef.current.get(key), text].filter(Boolean).join("\n"));
+          const added = attachmentDraftsRef.current.get(source);
+          if (added?.length) {
+            const existing = attachmentDraftsRef.current.get(key) ?? [];
+            attachmentDraftsRef.current.set(key, [...existing, ...added.filter(item => !existing.some(old => old.id === item.id))]);
+          }
+          draftsRef.current.delete(source);
+          attachmentDraftsRef.current.delete(source);
+          retiredMainDrafts.current.delete(scope);
+        }
+      }
       const restored = draftsRef.current.get(key) ?? "";
       setInput(restored);
       inputRef.current = restored;
@@ -1359,7 +1461,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     writeLastActive(key);
     rememberChosen(key);
     setSending(inFlightRef.current.has(key));
-  }, [decorateHistoryWithLiveState, historyPager, rememberChosen, replyScroll]);
+  }, [decorateHistoryWithLiveState, historyPager, rememberChosen, replyScroll, visibleInView]);
 
   const chatHistoryController = useMemo(() => createHistoryController<ChatMsg>({
     backendOfSession,
@@ -1381,11 +1483,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     latestWindow: historyPager.latestWindow,
     releaseCanonical: raw => historyPager.release(raw),
     isInFlight: (key) => inFlightRef.current.has(key),
+    observeLiveHistory: (key, msgs, raw) => {
+      if (historyPager.isProvisional(raw) || (historyPager.current?.sourceId
+        && historyPager.sourceOf(raw) !== historyPager.current.sourceId)) return;
+      const reports = inputReports(msgs);
+      setLiveReports(reports.size ? { key, reports } : null);
+    },
     commitOpen: commitOpenedHistory,
     commitCanonical: (key, msgs, raw) => {
       const previousSource = historyPager.current?.sourceId;
       const provisional = historyPager.isProvisional(raw);
       if (!historyPager.commit(raw)) return;
+      setLiveReports(null);
       if (previousSource && previousSource !== historyPager.current?.sourceId) clearArchiveForSource(key);
       commitCanonicalHistory(key, msgs);
       if (provisional) historyControllerRef.current?.markNeedsRevalidate(key);
@@ -1402,6 +1511,23 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   historyControllerRef.current = chatHistoryController;
 
   useEffect(() => () => chatHistoryController.cancelInitialReadRetry(), [chatHistoryController]);
+
+  // The capture host starts a normal WorkRun outside this socket. A history
+  // request attaches the normal observer, including any pending requests.
+  const observedPanelTurn = useRef<string>();
+  useEffect(() => {
+    if (!fixedKey || fixedKey !== activeKey || !connected || !historyLoaded) return;
+    if (!panel?.accepted || !panel.turnId || observedPanelTurn.current === panel.turnId) return;
+    observedPanelTurn.current = panel.turnId;
+    // Let the live observer deliver the terminal event before reloading. A
+    // second history read here at settlement would cancel that very observer.
+    void loadHistory(fixedKey, { refresh: true });
+  }, [fixedKey, activeKey, connected, historyLoaded, panel?.accepted, panel?.turnId, loadHistory]);
+  const hasThread = companion?.hasThread;
+  const hasRows = messages.length > 0 || !!companion?.voiceTurns.length;
+  useEffect(() => {
+    if (historyLoaded) hasThread?.(hasRows);
+  }, [hasRows, historyLoaded, hasThread]);
 
   useLayoutEffect(() => {
     if (activeKey) chatHistoryController.updateLive(activeKey, messages);
@@ -1435,7 +1561,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     setQueueTick,
     restoreRejectedSend,
     activeKeyRef,
-    t,
+    tRef,
     setToast,
     liveTimelinesRef,
     timelineFeed,
@@ -1526,13 +1652,27 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
 
   const refreshSessions = useCallback(async (): Promise<void> => {
     const ticket = sessionListGuard.begin();
+    if (fixedSession && readFixedSession) {
+      const { result } = await readFixedSession();
+      if (!sessionListGuard.isCurrent(ticket)) return;
+      if (result?.key === fixedSession.key) {
+        const row = { ...result, ...fixedSession };
+        sessionsRef.current = [row];
+        setSessions([row]);
+        setListLive(true);
+      }
+      return;
+    }
     let fetchedRows: SessionRow[] | null = null;
     // Roster reads remain independent: a slow/failing backend cannot block history.
     void fetchAgentDirectory()
       .then(({ names, roster }) => {
         if (!sessionListGuard.isCurrent(ticket)) return;
         agentNamesRef.current = names;
-        setAgentRoster(previous => updateChatAgentRoster(previous, roster, chatBackendCatalog.map(backend => backend.id)));
+        // Descriptor discovery can finish while the first socket is reading
+        // its roster. Use the latest catalog without restarting that socket.
+        const backendIds = [...chatBackendDescriptorsRef.current.keys()];
+        setAgentRoster(previous => updateChatAgentRoster(previous, roster, backendIds));
         setRosterObserved(!roster.degradedBackends?.length);
         commitSessions(fetchedRows || sessionsRef.current);
       })
@@ -1547,7 +1687,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     } catch (error) {
       if (sessionListGuard.isCurrent(ticket)) throw error;
     }
-  }, [commitSessions, fetchAgentDirectory, fetchAllSessions, sessionListGuard, chatBackendCatalog]);
+  }, [commitSessions, fetchAgentDirectory, fetchAllSessions, sessionListGuard, fixedSession, readFixedSession]);
 
   useEffect(
     () => () => {
@@ -1727,6 +1867,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       const promptBackend = backendOfSession(sk);
       const anchors = entry.requestId && sk === activeSessionKey
         ? promptHistoryAnchor(messagesRef.current, entry.requestId) : [];
+      const responding = "version" in entry && entry.kind === "user_input"
+        ? { key: sk, pair: JSON.stringify([entry.runId, entry.requestId]) } : null;
+      if (responding) setAnsweringInput(responding);
       try {
         let receipt: any;
         if (execApproval) {
@@ -1779,6 +1922,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         setToast({ text: t("chat.promptRespondFailed", { msg: message }), kind: "error" });
         setTimeout(() => setToast(null), 2600);
         throw secretQuestion ? new Error(t("chat.requestFailed")) : e;
+      } finally {
+        if (responding) setAnsweringInput(current => current === responding ? null : current);
       }
     },
     [backendOfSession, displayPromptsFor, execApprovals, renderLiveStateForSession, replacePendingPrompts, send, updateSessionMessages],
@@ -1843,6 +1988,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     steerTextBaselineRef,
     liveTimelinesRef,
     wsRef,
+    hadConnectedRef,
+    fixedKey,
     setConnected,
     subagentActivity,
     setEverConnected,
@@ -1864,7 +2011,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     verifyPendingTrackedSends,
     requestNativeStop,
     pending,
-    t,
+    tRef,
     gatewayContractRef,
     execApprovals,
     setGatewayContract,
@@ -2002,6 +2149,22 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
       replyScroll.follow(thread);
     }
   }, [replyScroll]);
+
+  // The native panel can be resized without changing a message. Follow the
+  // newest turn through resizes and asynchronous card mounts, unless reading up.
+  useLayoutEffect(() => {
+    const viewport = threadRef.current;
+    const tail = fixedKey && viewport?.querySelector("[data-companion-turn]");
+    if (!viewport || !tail) return;
+    const observer = new ResizeObserver(followNewContent);
+    observer.observe(viewport);
+    observer.observe(tail);
+    return () => observer.disconnect();
+  }, [fixedKey, followNewContent]);
+
+  useLayoutEffect(() => {
+    if (panel?.turnId || panel?.caption?.id) scrollThreadToBottom();
+  }, [panel?.turnId, panel?.caption?.id, scrollThreadToBottom]);
 
   const capturePrependAnchor = useCallback(() => {
     const thread = threadRef.current;
@@ -2142,7 +2305,26 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     archivePagesRef,
     ensureSessionRow,
     refreshSessions,
+    visibleInView,
+    setInput,
   });
+
+  // Retried list reads clear cached offline markers after a missed readiness
+  // broadcast. Do not refetch in response to each identical list response.
+  const waitingForAgentList = !!connected && !!backendStatuses?.some(status =>
+    status.connected && !disabledBackends.has(status.id) && status.info?.readyAgentIds?.some(id =>
+      unavailableAgents.has(JSON.stringify([status.id, id])) && isChatAgentListed(agentRoster, status.id, id)));
+  useEffect(() => {
+    if (!waitingForAgentList) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const retry = async () => {
+      await Promise.all([refreshStatusRef.current?.(), refreshSessions().catch(() => {})]);
+      if (!stopped) timer = setTimeout(retry, 15_000);
+    };
+    timer = setTimeout(retry, 3000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [waitingForAgentList, refreshSessions]);
 
   // Inject a local (client-generated) info/result message — used to render slash
   // command output that OpenClaw handles client-side (its gateway sends no echo).
@@ -2589,6 +2771,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     setActiveKey,
     messagesRef,
     setMessages,
+    activeBackend,
+    disabledBackends,
+    visibleInView,
   });
   useEffect(() => {
     setInspirationChatSession(activeKey ? { backendId: activeBackend, sessionKey: activeKey } : null);
@@ -2883,6 +3068,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const activeAdvancedMethods = activeAdvancedDescription?.methods;
   const activeRunInFlight = sending || (activeKey ? runningKeys.has(activeKey) : false);
   const activeAgentId = activeKey ? agentOf(activeKey) : null;
+  const followUpsConnected = connected && (connectedBackends == null || connectedBackends.has(activeBackend))
+    && !activeGroupId && (!!fixedKey || routerLocation.pathname === "/chat" || routerLocation.pathname === "/");
   const agentHeaderScope = JSON.stringify([activeBackend, activeKey]);
   const activeAgentHeaderPanel = agentHeaderPanel?.scope === agentHeaderScope && !immersive
     ? agentHeaderPanel.kind : null;
@@ -2953,8 +3140,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   }, [activeKey, activeBackend, immersive]);
   useEffect(() => {
     if (!activeAgentHeaderPanel) return;
-    // Base UI traps dialog focus without adding aria-modal to the popup.
-    const hasOpenDialog = () => document.querySelector("[role='dialog']:not([hidden]), [role='alertdialog']:not([hidden])");
+    // Base UI dialogs omit aria-modal. Toasts explicitly set it false and must not block Escape.
+    const hasOpenDialog = () => document.querySelector(":is([role='dialog'], [role='alertdialog']):not([hidden], [aria-modal='false'])");
     const outside = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest(".chat-header, [role='dialog']") || hasOpenDialog()) return;
@@ -2992,32 +3179,28 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     }
   }, [t]);
 
-  useEffect(() => {
-    const onMarkdownImageClick = (event: MouseEvent) => {
-      const image = (event.target as HTMLElement)?.closest?.("img.markdown-inline-image") as HTMLImageElement | null;
-      if (image) {
-        event.preventDefault();
-        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image" });
-        return;
-      }
-    };
-    document.addEventListener("click", onMarkdownImageClick);
-    return () => document.removeEventListener("click", onMarkdownImageClick);
-  }, []);
+  useChatMarkdownImages(setLightbox);
 
   // A pick shows at once and writes in the background, so it never locks the picker.
   const nativeModelSelectionDisabled = activeBackendDescriptor?.surfaces.agentHarness === true && !connected;
+  const latestModelPick = useRef(new Map<string, Promise<boolean>>()).current;
   const selectComposerModel = async (id: string, provider?: string, bindingId?: string, modelProviderRef?: string) => {
     if (!usesRuntimeModelPicker) { await changeModel(id, provider); return; }
     if (!active || !bindingId || nativeModelSelectionDisabled) return;
     const key = active.key;
-    if (await measureTelemetry("model_switch", backendOfSession(key),
+    const pick = measureTelemetry("model_switch", backendOfSession(key),
       () => runtimeModels.select(id, bindingId, active.permissionMode ?? null,
-        { modelProviderRef, activeTurn: inFlightRef.current.has(key) }), result => result ? "success" : "error")) {
+        { modelProviderRef, activeTurn: inFlightRef.current.has(key) }), result => result ? "success" : "error");
+    // Rapid picks share the final result. Refresh the roster once per conversation.
+    latestModelPick.set(key, pick);
+    try {
+      if (!await pick || latestModelPick.get(key) !== pick) return;
       if (activeKeyRef.current === key) setPickedModel(null);
       // The write already returned the selection; capabilities and the session row follow in the background.
       void runtimeModels.refresh();
-      void refreshSessions();
+      void refreshSessions().catch(() => {});
+    } finally {
+      if (latestModelPick.get(key) === pick) latestModelPick.delete(key);
     }
   };
   // A conversation with no model of its own, and whose runtime marks none as its
@@ -3034,7 +3217,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     autoModelSessionsRef.current.add(active.key);
     void runtimeModels.select(choices[0].id, data.selection.bindingId, active.permissionMode ?? null,
       { quiet: true, modelProviderRef: choices[0].modelProviderRef, activeTurn: inFlightRef.current.has(active.key) })
-      .then((selected) => (selected ? refreshSessions() : undefined));
+      .then((selected) => (selected ? refreshSessions() : undefined)).catch(() => {});
   }, [usesRuntimeModelPicker, active, runtimeModels, nativeModelSelectionDisabled, refreshSessions]);
   useEffect(() => {
     if (usesRuntimeModelPicker) void runtimeModels.refresh();
@@ -3047,6 +3230,31 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   const changePermissionMode = async (option: ChatPermissionModeOption) => {
     if (!activeKey) return;
     await patchSession({ permissionMode: option.id }, t("chat.labelPermission"));
+  };
+  const activeAgentState = active && !activeGroupId && activeAgentId
+    ? agentConnectionState(activeBackend, activeAgentId) : undefined;
+  const reconnectScope = JSON.stringify([activeBackend, activeAgentId]);
+  useEffect(() => {
+    if (activeAgentState && activeKey) chatHistoryController.markNeedsRevalidate(activeKey);
+    if (!activeAgentState && failedReconnect === reconnectScope) setFailedReconnect(null);
+  }, [activeAgentState, activeKey, chatHistoryController, failedReconnect, reconnectScope]);
+  const reconnectCurrentAgent = async () => {
+    if (!activeAgentId || activeAgentState !== "offline" || !connected) return;
+    setReconnectingAgents(previous => new Set(previous).add(reconnectScope));
+    setFailedReconnect(null);
+    try {
+      const result = await reconnectAgent(activeBackend, activeAgentId);
+      if (!result.connected) setFailedReconnect(reconnectScope);
+    } catch {
+      setFailedReconnect(reconnectScope);
+    } finally {
+      await Promise.all([refreshStatusRef.current?.(), refreshSessions().catch(() => {})]);
+      setReconnectingAgents(previous => {
+        const next = new Set(previous);
+        next.delete(reconnectScope);
+        return next;
+      });
+    }
   };
   const activeSendReady = sendController.canSend(active?.key);
   const writerHintKey = active?.source === "codex-desktop" ? codexDesktopWriterHintKey(active.codexDesktopWriter) : null;
@@ -3164,8 +3372,17 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
   ) : !connected ? (
     <ChatStatusNotice title={t(everConnected ? "chat.reconnectingBanner" : "chat.connecting")} className="chat-banner" testId="chat-connection-notice" />
   ) : null;
-  const statusNotices = recoveryCard || ((connectionNotice || verificationNotice || stopNotice)
-    ? <>{connectionNotice}{verificationNotice}{stopNotice}</> : null);
+  const agentNotice = connected && active && activeAgentState ? (
+    <ChatStatusNotice testId="chat-agent-reconnect-notice" className="chat-banner"
+      title={t(activeAgentState === "connecting" ? "chat.agentConnecting"
+        : failedReconnect === reconnectScope ? "chat.agentReconnectFailed" : "chat.agentOffline", { name: sessionName(active) })}
+      tone={activeAgentState === "connecting" ? "info" : "warning"}
+      action={<button type="button" disabled={activeAgentState === "connecting"} onClick={() => void reconnectCurrentAgent()}>
+        {t(activeAgentState === "connecting" ? "chat.connecting" : "settings.reconnect")}
+      </button>} />
+  ) : null;
+  const statusNotices = recoveryCard || ((agentNotice || connectionNotice || verificationNotice || stopNotice)
+    ? <>{agentNotice}{connectionNotice}{verificationNotice}{stopNotice}</> : null);
   useEffect(() => {
     if (!connected || active?.source !== "codex-desktop") return;
     const timer = window.setInterval(() => { void refreshSessions().catch(() => {}); }, 5000);
@@ -3217,6 +3434,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     if (nativeInstallBlocked && supportsAuthoritativeOperationRecovery(chatBackendDescriptors, backend)) return "offline";
     if (disabledBackends.has(backend) || recoveryBackends.has(backend)) return "offline";
     if (!connected) return everConnected ? "reconnecting" : "connecting";
+    const agentState = agentConnectionState(backend, agentOf(key));
+    if (agentState) return agentState;
     if (startingBackends.has(backend) || !connectedBackends?.has(backend)) {
       return connectedOnceBackendsRef.current.has(backend) ? "reconnecting" : "connecting";
     }
@@ -3231,10 +3450,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     });
   // Compute anonymous identities before hiding/folding messages, so deleting one
   // duplicate cannot change another's key. Keep backend ids intact for search/fork.
-  const actionableMessages = useMemo(() => keyedChatMessages(messages).map(({ item, key }) => ({
+  const visibleInputMessages = useMemo(() => projectInputReports(messages,
+    liveReports?.key === activeKey ? liveReports.reports : undefined,
+    answeringInput?.key === activeKey ? answeringInput.pair : undefined), [messages, activeKey, liveReports, answeringInput]);
+  const voiceTurns = companion?.voiceTurns;
+  const conversation = useMemo(() => voiceTurns && companionMessages(visibleInputMessages, voiceTurns),
+    [visibleInputMessages, voiceTurns]);
+  const displayMessages = useMemo(() => panel && conversation ? withCompanionQuestion(conversation.chat, panel) : visibleInputMessages,
+    [visibleInputMessages, panel, conversation]);
+  const actionableMessages = useMemo(() => keyedChatMessages(displayMessages).map(({ item, key }) => ({
     ...item,
     actionId: item.id || (item.pending || item.divider || item.notice ? undefined : `local:${key}`),
-  })), [messages]);
+  })), [displayMessages]);
   // Retain transcript snapshots for recovery/search, but render plans only above the input.
   const historyPlan = useMemo(() => latestChatPlan(messages), [messages]);
   const activePlan = activeKey ? pendingPlanRef.current.get(activeKey) ?? historyPlan : [];
@@ -3310,6 +3537,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
           ),
         ),
         readChatExcerpts(activeKey),
+        backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined,
       );
       // Keep hidden inter-session inputs through turn folding/grouping so they still
       // separate adjacent assistant turns, then remove only their visual projection.
@@ -3321,7 +3549,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
         return msgs.length > 0 ? [{ ...group, msgs, ts: msgs[0].ts }] : [];
       });
     },
-    [actionableMessages, hiddenIds, activeKey],
+    [actionableMessages, hiddenIds, activeKey, backgroundTasks],
   );
   // The thread only has its explicit pinned-only filter. Global search lives in
   // a modal and never mutates the active message projection.
@@ -3546,6 +3774,10 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     displayBindingId,
     displayModelProviderRef,
     setXhighOk,
+    panel,
+    activeAgentState,
+    fixedKey,
+    scrollThreadToBottom,
   });
   const {
     sidebarReadsStarted,
@@ -3599,6 +3831,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     showSessionUnread,
     disabledBackends,
     backendOfKnownAgent,
+    backendOfSession,
+    fixedKey,
+    routerNavigate,
+    sessionOpenIntentRef,
+    openingSessionRef,
     groupChats,
     activeAgentId,
     t,
@@ -3916,6 +4153,19 @@ function ChatPageApp({ serviceNeedsApplicationsFolder }: { serviceNeedsApplicati
     listening,
     toggleTalk,
     sttSupported,
+    activeAgentState,
+    companion,
+    panel,
+    conversation,
+    fixedKey,
+    chatBackendScopeKey,
+    enabledChatBackends,
+    followUpsConnected,
+    messages,
+    setInput,
+    focusComposer,
+    agentConnectionState,
+    viewedSessionKey,
   });
 }
 

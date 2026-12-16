@@ -13,8 +13,9 @@ import ChatResponseMetadata from "../ChatResponseMetadata";
 import { displayExcerptText } from "../../lib/chatAnnotations";
 import type { BackgroundTaskConversationProps } from "../chat-background-task/BackgroundTaskModal";
 import { connectBackgroundChat,type BackgroundChatConnection,type BackgroundChatEvent } from "../chat-background-task/backgroundTaskChat";
-import { formatReasoningMarkdown } from "../../lib/markdown";
+import { formatReasoningMarkdown, type HtmlArtifactPolicy } from "../../lib/markdown";
 import ChatMarkdown from "../../components/ChatMarkdown";
+import ChatHtmlCard, { ChatHtmlAttachmentCard } from "../../components/ChatHtmlCard";
 import ChatPublishedMedia from "../../components/ChatPublishedMedia";
 import type { ChatLightboxMedia } from "../../components/ChatMediaLightbox";
 import ChatPlanDock from "../../components/ChatPlanDock";
@@ -49,6 +50,7 @@ mergeLiveText
 import { usePageCache } from "../../lib/usePageCache";
 import ChatFileButton from "../../components/ChatFileButton";
 import WatchMessageAttribution from "../WatchMessageAttribution";
+import { FollowUpNotice, TrackingCards, trackingAnchor } from "../ChatFollowUpContext";
 import { ChatMessageContextMenu,ChatTaskDetailsButton,IconCopy,IconPin,IconQuote,IconTrash,MESSAGE_DELETION_ENABLED,MESSAGE_PINNING_ENABLED } from "../ChatMessageActions";
 import type {
 ChatCanvasWidgetPart,AgentArtifactsResult,
@@ -79,7 +81,7 @@ groupQuotePayload,messageImage,
 messageFile,
 messageMedia,
 attachmentQuoteText,ANSI_PATTERN,
-ansiToHtml,keyThreadGroups
+ansiToHtml,keyThreadGroups,savedTaskLabel
 } from "./chatMessageModel";
 
 const ChatPageArtifact = lazy(() => import("../../components/ChatPageArtifact"));
@@ -208,7 +210,13 @@ export function QuotedMessageRefs({ message, quotes, jumpToQuoted }: {
       <span className="chat-quote-ref__text">{quote.length > 300 ? quote.slice(0, 300) + "…" : quote}</span>
     </>;
     return jumpToQuoted ? <button key={key} type="button" className="chat-quote-ref"
-      title={`${preview}\n\n${t("chat.jumpToQuoted")}`} onClick={() => jumpToQuoted(quote)}>{content}</button>
+      title={`${preview}\n\n${t("chat.jumpToQuoted")}`} onClick={event => {
+        const id = message.promptQuote?.id;
+        if (!id) return jumpToQuoted(quote);
+        // Identically worded prompts can repeat. Target this event in this view.
+        event.currentTarget.closest("[data-chat-media-viewport]")
+          ?.querySelector(`[data-excerpt-event="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      }}>{content}</button>
       : <span key={key} className="chat-quote-ref" title={preview}>{content}</span>;
   });
 }
@@ -447,6 +455,17 @@ export function slashIconBody(name: string) {
 }
 
 
+export function renderChatHtmlCards(parts: ReturnType<typeof keyThreadGroups>[number]["messages"][number]["parts"], policy: HtmlArtifactPolicy | undefined, backend: string, nestedBackdrop?: boolean) {
+  if (!policy || policy === "source") return [];
+  return parts.flatMap(({ key, htmlLayout, htmlAttachment }, pi) => {
+    const props = { policy, partIndex: pi, backend, nestedBackdrop };
+    if (htmlAttachment) return [<ChatHtmlAttachmentCard key={`${policy.scope}:${htmlAttachment.artifactId}:${key}`}
+      {...props} attachment={htmlAttachment} cardKey={htmlAttachment.artifactId} />];
+    return htmlLayout?.cards.map((card, index) => <ChatHtmlCard key={`${policy.scope}:${key}:html:${index}`}
+      html={card.html} {...props} cardKey={`${key}:${index}`} />) || [];
+  });
+}
+
 export function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, nestedBackdrop?: boolean) {
   return parts.flatMap(({ item, key }) => item.type === "page_artifact" && item.pageArtifact
     ? [<Suspense key={key} fallback={null}>
@@ -530,9 +549,10 @@ export const ChatThreadView = memo(function ChatThreadView({
       const n = g.msgs[0];
       return (
         <div key={groupRenderKey} className="chat-reset-divider">
-          <span className="chat-reset-divider__label" title={n.parts.find((p) => p.text)?.text || undefined}>
-            {t(n.notice === "runInterrupted" ? "chat.runInterruptedNotice"
-              : n.notice === "processComplete" ? "chat.processCompleteNotice" : "chat.modelSwitchedNotice")}
+          <span className="chat-reset-divider__label" data-notice={n.notice}
+            title={savedTaskLabel(n.notice) ? undefined : n.parts.find((p) => p.text)?.text || undefined}>
+            {t(savedTaskLabel(n.notice) ?? (n.notice === "runInterrupted" ? "chat.runInterruptedNotice"
+              : n.notice === "processComplete" ? "chat.processCompleteNotice" : "chat.modelSwitchedNotice"))}
             {n.notice === "modelSwitch" && n.model ? ` · ${n.model}` : ""}
           </span>
         </div>
@@ -551,7 +571,7 @@ export const ChatThreadView = memo(function ChatThreadView({
       (m.images?.length ?? 0) > 0 ||
       (m.files?.length ?? 0) > 0 ||
       m.parts.some((p) =>
-        p.type === "canvas" || p.type === "page_artifact"
+        p.type === "canvas" || p.type === "page_artifact" || p.type === "html_attachment"
           ? true
           : p.type === "prompt"
           ? !!p.promptEntry
@@ -662,13 +682,15 @@ export const ChatThreadView = memo(function ChatThreadView({
                     <ChatRunWait state={runWait} />
                   </div>
                 )}
-                {keyedParts.map(({ item: p, key: k, annotations, replyNotes }, pi) => {
+                {keyedParts.map(({ item: p, key: k, annotations, replyNotes, htmlLayout }, pi) => {
+                const visibleText = htmlLayout?.prose ?? p.text;
+                if (htmlLayout && !visibleText && !m.watchDetails) return null;
                 if (p.type === "timeline") {
                   const preview = pi === m.parts.findIndex(part => part.type === "timeline")
                     ? renderActivityBubble(standaloneActivityFor(m), openTimelineModal) : null;
                   return preview ? <div key={k} className="chat-bubble is-activity-loading">{preview}</div> : null;
                 }
-                if (p.type === "page_artifact") return null;
+                if (p.type === "page_artifact" || p.type === "html_attachment") return null;
                 if (p.type === "canvas") {
                   if (!sendCanvasWidgetPrompt) return null;
                   return (
@@ -691,8 +713,10 @@ export const ChatThreadView = memo(function ChatThreadView({
                 if (m === liveMessage && liveActivity && (p.type === "thinking" || p.type === "toolCall" || p.type === "toolResult")) return null;
                 if (p.type === "prompt") {
                   if (!p.promptEntry) return null;
-                  return <ChatPromptCard key={k} entry={p.promptEntry} onRespond={respondPrompt}
-                    agentName={agentName} />;
+                  const entry = p.promptEntry;
+                  return <ChatPromptCard key={k} entry={entry} onRespond={respondPrompt} agentName={agentName}
+                    draftKey={"version" in entry && entry.kind === "user_input"
+                      ? JSON.stringify([activeBackend, activeKey, entry.runId, entry.requestId]) : undefined} />;
                 }
                 if (p.type === "thinking") {
                   if (!p.text?.trim()) return null;
@@ -772,10 +796,10 @@ export const ChatThreadView = memo(function ChatThreadView({
                   if (!p.text?.trim() && (!isLoading || waitingForPrompt || (m === livePending && liveBubble))) return null;
                   return (
                     <div key={k} className="chat-bubble is-streaming" data-qp={pi}>
-                      {p.text?.trim() ? (
+                      {visibleText?.trim() ? (
                         <ChatMarkdown
                           className="chat-md"
-                          excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={p.text} replyNotes={replyNotes}
+                          excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={visibleText} replyNotes={replyNotes}
                           htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
                           streamingCursor={!waitingForPrompt && isPendingTailPart(m.parts, pi)}
                         />
@@ -812,11 +836,14 @@ export const ChatThreadView = memo(function ChatThreadView({
                   );
                 }
                 if (m.watchDetails && p === m.parts.find(part => part.type === "text")) {
-                  return <div key={k} className="chat-bubble" data-qp={pi}>
-                    {p.text && <ChatMarkdown className="chat-md" text={p.text} replyNotes={replyNotes}
-                      excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
-                    <WatchMessageAttribution details={m.watchDetails} />
-                  </div>;
+                  return <Fragment key={k}>
+                    <div className="chat-bubble" data-qp={pi}>
+                      {visibleText && <ChatMarkdown className="chat-md" text={visibleText} replyNotes={replyNotes}
+                        excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
+                      {!m.watchDetails.cardKind && <WatchMessageAttribution details={m.watchDetails} />}
+                    </div>
+                    <FollowUpNotice details={m.watchDetails} noticeId={m.proactiveNoticeId} />
+                  </Fragment>;
                 }
                 if (!p.text?.trim()) return null;
                 // System-injected automation prompt (cron/heartbeat envelope) →
@@ -828,7 +855,8 @@ export const ChatThreadView = memo(function ChatThreadView({
                 // blockquote to one clickable line (jump to the quoted message) and
                 // render the body normally, instead of a full markdown blockquote.
                 const userBody = annotations?.body ?? p.text;
-                const qr = m.role === "user" ? parseQuoteFromText(userBody) : null;
+                const qr = m.promptQuote ? { quotes: [m.promptQuote.text], body: userBody }
+                  : m.role === "user" ? parseQuoteFromText(userBody) : null;
                 if (qr || annotations) {
                   const body = qr?.body ?? userBody;
                   return (
@@ -850,7 +878,7 @@ export const ChatThreadView = memo(function ChatThreadView({
                 // paths via /__media, URLs directly). See lib/agentMedia.ts.
                 const media =
                   m.role === "assistant"
-                    ? extractAgentMedia(p.text, imageContext)
+                    ? extractAgentMedia(visibleText ?? "", imageContext)
                     : { text: p.text, srcs: [] as string[] };
                 return (
                   <Fragment key={k}>
@@ -879,9 +907,11 @@ export const ChatThreadView = memo(function ChatThreadView({
                   </Fragment>
                 );
                 })}
+                {renderChatHtmlCards(keyedParts, activeLegacyHtmlPolicy, activeBackend, nestedPageReader)}
                 {setLightbox && publishedFileParts.length > 0 && (
                   <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openPublishedMedia} />
                 )}
+                {m.nativeRunId && <TrackingCards anchor={trackingAnchor(m)} />}
                 {renderGroupContinuation?.(m)}
               </div>
             ))}
@@ -985,7 +1015,7 @@ export function ChatProcessDialog({ open, steps, status, timing, notice, pluginC
   </Modal>;
 }
 
-export type BackgroundChatRun = {
+export type ChatThreadRun = {
   id?: string;
   active: boolean | null;
   timeline: TurnTimelineState;
@@ -997,15 +1027,15 @@ export type BackgroundChatRun = {
   plan?: PlanEntry[];
 };
 
-export const emptyBackgroundRun = (id?: string): BackgroundChatRun => ({
+export const emptyChatThreadRun = (id?: string): ChatThreadRun => ({
   id, active: null, timeline: createTimeline(), text: "", recent: [],
 });
 
-export function updateBackgroundRun(previous: BackgroundChatRun, { event, payload }: BackgroundChatEvent) {
+export function updateChatThreadRun(previous: ChatThreadRun, { event, payload }: BackgroundChatEvent) {
   const message = payload.message as { content?: unknown; shoggoth?: { runId?: unknown; nativeUiVersion?: unknown } } | undefined;
   const id = typeof payload.nativeRunId === "string" ? payload.nativeRunId
     : typeof message?.shoggoth?.runId === "string" ? message.shoggoth.runId : previous.id;
-  const state = id !== previous.id ? emptyBackgroundRun(id) : previous;
+  const state = id !== previous.id ? emptyChatThreadRun(id) : previous;
   let live = { ...state };
   const kind = typeof payload.state === "string" ? payload.state : "";
   const nativeReply = ["delta", "final", "aborted"].includes(kind) && message?.shoggoth?.nativeUiVersion === 1
@@ -1083,6 +1113,76 @@ export function updateBackgroundRun(previous: BackgroundChatRun, { event, payloa
   return live;
 }
 
+// Both the task dialog and companion show a scoped stream without selecting it in the main Chat.
+export function projectThreadRun(normalized: ChatMsg[], run: ChatThreadRun, timing?: TurnTiming, turnKey?: string) {
+  const groups = groupMessages(normalized);
+  const tail = groups.at(-1);
+  const pendingGroup = tail?.msgs.some(message => message.pending) ? tail : undefined;
+  const livePending = pendingGroup?.msgs.find(message => message.pending);
+  const owners = new Map<ReturnType<typeof activityOwnerOf>, ChatTurnActivity>();
+  const footerGroups = new Map<ReturnType<typeof activityOwnerOf>, Group>();
+  for (const group of groups) for (const message of group.msgs) {
+    const owner = activityOwnerOf(message);
+    const part = message.parts.find(part => part.type === "timeline" && part.steps?.length);
+    if (part?.steps) owners.set(owner, { steps: visibleTimelineSteps(part.steps, true), runId: message.nativeRunId, timing: part.turnTiming,
+      live: part.liveTimeline });
+    if (!message.pending && group.role !== "user" && message.parts.some(part => part.type === "text" && !part.activity && part.text?.trim()))
+      footerGroups.set(owner, group);
+  }
+  const runId = livePending?.nativeRunId;
+  const maintenanceWait = run.wait?.kind === "queued" || run.wait?.stage === "compacting" || run.wait?.stage === "reconnecting"
+    ? chatRunWaitActivity(run.wait) : undefined;
+  const activity = livePending && !livePending.finalReplyStreaming ? {
+    steps: withStartupWait(owners.get(activityOwnerOf(livePending))?.steps
+      ?? visibleTimelineSteps(run.timeline.steps, true), maintenanceWait), runId, live: true, timing,
+  } : undefined;
+  const keyed = keyedChatGroups(groups).map(group => turnKey && group.item === pendingGroup
+    ? { ...group, key: `group:live-activity:${turnKey}` } : group);
+  const activeOwner = livePending && activityOwnerOf(livePending);
+  const activityFor = (message: ChatMsg, group?: Group) => {
+    const owner = activityOwnerOf(message);
+    return owner !== activeOwner && footerGroups.get(owner) === group ? owners.get(owner) : undefined;
+  };
+  return {
+    keyed: keyThreadGroups(keyed), activity,
+    liveTurn: pendingGroup && livePending ? { group: pendingGroup, pending: livePending, activity } : undefined,
+    standaloneActivityFor: (message: ChatMsg) => activityFor(message),
+    footerActivityFor: (group: Group, message: ChatMsg) => activityFor(message, group),
+    resolveActivity(process: ChatTurnActivity | null) {
+      if (!process?.live) return process;
+      if (activity && activity.runId === process.runId) return activity;
+      return [...owners.values()].find(item => item.runId === process.runId) ?? process;
+    },
+  };
+}
+
+export function liveActivityBubble(livePending: ChatMsg | undefined, activeTurnActivity: ChatTurnActivity | undefined,
+  openTimelineModal: (activity: ChatTurnActivity) => void) {
+  const livePreview = renderActivityBubble(activeTurnActivity, openTimelineModal);
+  const liveTail = livePending?.parts.filter((part) => part.type !== "prompt").at(-1);
+  const liveLoading = !livePending?.finalReplyStreaming && liveTail?.type === "text" && !liveTail.text?.trim()
+    && !livePending?.parts.some(part => part.type === "prompt" && part.promptEntry && chatPromptAttentionOf([part.promptEntry]));
+  return livePreview || liveLoading ? {
+    preview: livePreview,
+    onOpen: livePreview && activeTurnActivity ? () => openTimelineModal(activeTurnActivity) : undefined,
+  } : undefined;
+}
+
+export function useChatMarkdownImages(setLightbox: (value: ChatLightboxMedia) => void) {
+  useEffect(() => {
+    const onMarkdownImageClick = (event: MouseEvent) => {
+      const image = (event.target as HTMLElement)?.closest?.("img.markdown-inline-image") as HTMLImageElement | null;
+      if (image) {
+        event.preventDefault();
+        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image" });
+        return;
+      }
+    };
+    document.addEventListener("click", onMarkdownImageClick);
+    return () => document.removeEventListener("click", onMarkdownImageClick);
+  }, [setLightbox]);
+}
+
 /** This view uses the same chat renderer and turn projection without changing the foreground selection. */
 export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId, excerptScope, setBrief, refreshKey, scrollRef, agentName,
   respond, quote, connect = connectBackgroundChat }: BackgroundTaskConversationProps) {
@@ -1093,7 +1193,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
   const [history, setHistory] = useState<unknown[] | null>(null);
   const [historyError, setHistoryError] = useState(false);
   const [earlier, setEarlier] = useState(false);
-  const [run, setRun] = useState(() => emptyBackgroundRun());
+  const [run, setRun] = useState(() => emptyChatThreadRun());
   const [process, setProcess] = useState<ChatTurnActivity | null>(null);
   const [lightbox, setLightbox] = useState<ChatLightboxMedia | null>(null);
   const [menu, setMenu] = useState<ChatMessageMenuTarget | null>(null);
@@ -1139,9 +1239,9 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
   useEffect(() => {
     pager.reset(scope);
     const connection = connect({ sessionKey, taskId }, {
-      ready: () => { ready.current = true; setRun(emptyBackgroundRun()); void load(); },
+      ready: () => { ready.current = true; setRun(emptyChatThreadRun()); void load(); },
       event: frame => {
-        setRun(previous => updateBackgroundRun(previous, frame));
+        setRun(previous => updateChatThreadRun(previous, frame));
         if (frame.event === "chat" && ["final", "aborted", "error"].includes(String(frame.payload.state))) void load();
       },
       disconnected: () => { ready.current = false; setHistoryError(true); },
@@ -1227,29 +1327,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
         const text = prependChatQuote(firstText.text, displayExcerptText(openingSelection));
         return [{ ...message, parts: message.parts.map(part => part === firstText ? { ...part, text } : part) }];
       });
-    const groups = groupMessages(normalized);
-    const tail = groups.at(-1);
-    const pendingGroup = tail?.msgs.some(message => message.pending) ? tail : undefined;
-    const livePending = pendingGroup?.msgs.find(message => message.pending);
-    const owners = new Map<ReturnType<typeof activityOwnerOf>, ChatTurnActivity>();
-    const footerGroups = new Map<ReturnType<typeof activityOwnerOf>, Group>();
-    for (const group of groups) for (const message of group.msgs) {
-      const owner = activityOwnerOf(message);
-      const part = message.parts.find(part => part.type === "timeline" && part.steps?.length);
-      if (part?.steps) owners.set(owner, { steps: visibleTimelineSteps(part.steps, true), runId: message.nativeRunId, timing: part.turnTiming,
-        live: part.liveTimeline });
-      if (!message.pending && group.role !== "user" && message.parts.some(part => part.type === "text" && !part.activity && part.text?.trim()))
-        footerGroups.set(owner, group);
-    }
-    const runId = livePending?.nativeRunId;
-    const maintenanceWait = run.wait?.kind === "queued" || run.wait?.stage === "compacting" || run.wait?.stage === "reconnecting"
-      ? chatRunWaitActivity(run.wait) : undefined;
-    const activity = livePending && !livePending.finalReplyStreaming ? {
-      steps: withStartupWait(owners.get(activityOwnerOf(livePending))?.steps
-        ?? visibleTimelineSteps(run.timeline.steps, true), maintenanceWait), runId, live: true, timing,
-    } : undefined;
-    return { keyed: keyThreadGroups(keyedChatGroups(groups)), liveTurn: pendingGroup && livePending ? { group: pendingGroup, pending: livePending, activity } : undefined,
-      owners, footerGroups, activity };
+    return projectThreadRun(normalized, run, timing);
   }, [briefId, isSideChat, openingSelection, detail.task.createdAt, detail.task.finishedAt, detail.task.startedAt, messages.sequence, run.id, run.timeline, run.wait]);
 
   useEffect(() => {
@@ -1269,13 +1347,9 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     positioned.current = true;
   }, [projection.keyed, scrollRef]);
 
-  const activeOwner = projection.liveTurn && activityOwnerOf(projection.liveTurn.pending);
   const openProcess = (activity: ChatTurnActivity) => setProcess(activity);
   const preview = renderActivityBubble(projection.activity, openProcess);
-  const openActivity = process?.live
-    ? projection.activity?.runId === process.runId ? projection.activity ?? process
-      : [...projection.owners.values()].find(item => item.runId === process.runId) ?? process
-    : process;
+  const openActivity = projection.resolveActivity(process);
   const plan = run.plan ?? latestChatPlan(messages.sequence);
   const showPlan = plan.length > 0 && dismissedPlan !== (run.id ?? scope);
   const copyBackgroundText = (text: string, media: MessageAttachment[] = []) => {
@@ -1303,14 +1377,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       liveTurn={projection.liveTurn} liveBubble={projection.liveTurn && (preview || !prompt && !run.text.trim())
         ? { preview, onOpen: projection.activity?.steps.length ? () => openProcess(projection.activity!) : undefined } : undefined}
       runWait={run.wait} openTimelineModal={openProcess}
-      standaloneActivityFor={message => {
-        const owner = activityOwnerOf(message);
-        return owner !== activeOwner && !projection.footerGroups.has(owner) ? projection.owners.get(owner) : undefined;
-      }}
-      footerActivityFor={(group, message) => {
-        const owner = activityOwnerOf(message);
-        return owner !== activeOwner && projection.footerGroups.get(owner) === group ? projection.owners.get(owner) : undefined;
-      }}
+      standaloneActivityFor={projection.standaloneActivityFor} footerActivityFor={projection.footerActivityFor}
       copyText={copyBackgroundText}
       quoteGroup={quoteBackgroundMessage}
       setLightbox={setLightbox}

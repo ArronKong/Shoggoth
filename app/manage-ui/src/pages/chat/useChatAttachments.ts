@@ -12,7 +12,6 @@ import {
 nativeChatMedia,
 uploadedAttachmentBytes,type ChatAttachment
 } from "../../lib/chatRuntime";
-import { isVisibleSession } from "../../lib/sessionKind";
 import {
 supportsBackendAttachments,
 supportsBackendSlash
@@ -65,6 +64,9 @@ export interface UseChatAttachmentsParams {
   setActiveKey: any;
   messagesRef: any;
   setMessages: any;
+  activeBackend: any;
+  disabledBackends: any;
+  visibleInView: any;
 }
 
 export function useChatAttachments(params: UseChatAttachmentsParams) {
@@ -102,6 +104,9 @@ export function useChatAttachments(params: UseChatAttachmentsParams) {
     setActiveKey,
     messagesRef,
     setMessages,
+    activeBackend,
+    disabledBackends,
+    visibleInView,
   } = params;
 
   const addFile = (picked: File | InspirationAttachment) => {
@@ -378,12 +383,14 @@ export function useChatAttachments(params: UseChatAttachmentsParams) {
 
   const active = useMemo(() => sessions.find((s: any) => s.key === activeKey) || null, [sessions, activeKey]);
   useEffect(() => {
-    if (!activeKey || isVisibleSession(allSessions.find((row: any) => row.key === activeKey) || { key: activeKey })) return;
+    if (!activeKey) return;
+    const row = allSessions.find((candidate: any) => candidate.key === activeKey);
+    if (!row || (visibleInView(row) && !disabledBackends.has(activeBackend))) return;
     activeKeyRef.current = null;
     setActiveKey(null);
     messagesRef.current = [];
     setMessages([]);
-  }, [allSessions, activeKey]);
+  }, [allSessions, activeKey, activeBackend, disabledBackends, visibleInView]);
 
   return {
     active,

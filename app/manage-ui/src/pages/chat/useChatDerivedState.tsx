@@ -4,7 +4,7 @@ import { formatChatTime as absTime } from "../../lib/chatTime";
 import { chatRunWaitActivity,withStartupWait } from "../../lib/chatRunWait";
 import ChatResponseMetadata from "../ChatResponseMetadata";
 import { listBackgroundTasks } from "../../api/client";
-import type { BackgroundTask,BackgroundTaskStatus } from "../../types";
+import type { BackgroundTaskStatus } from "../../types";
 import BackgroundTaskCard from "../chat-background-task/BackgroundTaskCard";
 import { readableAnnotationText } from "../../lib/chatExcerpts";
 import { readableAnnotationReply } from "../../lib/chatAnnotations";
@@ -45,11 +45,12 @@ visibleTimelineSteps,
 agentOf,msgText,isInjectedPrompt,isNoiseForPreview,stripPreviewMd,Group,isErrorTurn,groupSnippet,
 readableGroupPart,messageExcerptSource,chatErrorPresentation,messageImage,
 messageFile,hasMediaLinkCandidate,
-isPendingTailPart,keyThreadGroups
+isPendingTailPart,keyThreadGroups,savedTaskLabel
 } from "./chatMessageModel";
 import {
-renderActivityBubble,QuotedMessageRefs,renderPageArtifactCards
+renderActivityBubble,QuotedMessageRefs,renderPageArtifactCards,liveActivityBubble,renderChatHtmlCards
 } from "./ChatThreadView";
+import { trackingAnchor } from "../ChatFollowUpContext";
 
 
 export interface UseChatDerivedStateParams {
@@ -164,6 +165,10 @@ export interface UseChatDerivedStateParams {
   displayBindingId: any;
   displayModelProviderRef: any;
   setXhighOk: any;
+  panel: any;
+  activeAgentState: any;
+  fixedKey: any;
+  scrollThreadToBottom: any;
 }
 
 export function useChatDerivedState(params: UseChatDerivedStateParams) {
@@ -279,6 +284,10 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
     displayBindingId,
     displayModelProviderRef,
     setXhighOk,
+    panel,
+    activeAgentState,
+    fixedKey,
+    scrollThreadToBottom,
   } = params;
 
   const { activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn } = useMemo(() => {
@@ -341,10 +350,16 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
   }, [groups, activeKey, subagentActivity, subagentRevision]);
   // Keep the preview mounted as commentary is sealed or the reply resumes after user input.
   const keyedShownGroups = useMemo(() => keyedChatGroups(shownGroups).map(group =>
-    group.item === liveTurn?.group && liveTurn.id !== undefined
-      ? { ...group, key: `group:live-activity:${liveTurn.id}` } : group
-  ), [shownGroups, liveTurn?.group, liveTurn?.id]);
+    group.item === liveTurn?.group && (panel?.turnId || liveTurn.id !== undefined)
+      ? { ...group, key: `group:live-activity:${panel?.turnId ?? liveTurn.id}` } : group
+  ), [shownGroups, liveTurn?.group, liveTurn?.id, panel?.turnId]);
   const livePending = liveTurn?.pending;
+  const panelPrompt = fixedKey && livePending?.parts.find((part: any) => part.promptEntry)?.promptEntry?.requestId;
+  useLayoutEffect(() => {
+    if (!panelPrompt) return;
+    replyScroll.reset();
+    scrollThreadToBottom();
+  }, [panelPrompt, replyScroll, scrollThreadToBottom]);
   const startupWait = activeKey && activeRunInFlight ? runWaitBySession[activeKey] : undefined;
   // Routine startup phases keep the loader compact until live activity arrives.
   const maintenanceWait = startupWait?.kind === "queued" || startupWait?.stage === "compacting" || startupWait?.stage === "reconnecting"
@@ -352,14 +367,9 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
   const activeTurnActivity = livePending?.finalReplyStreaming ? undefined : maintenanceWait
     ? { ...liveTurn?.activity, live: true, steps: withStartupWait(liveTurn?.activity?.steps ?? [], maintenanceWait) }
     : liveTurn?.activity;
-  const livePreview = renderActivityBubble(activeTurnActivity, openTimelineModal);
-  const liveTail = livePending?.parts.filter((part: any) => part.type !== "prompt").at(-1);
-  const liveLoading = !livePending?.finalReplyStreaming && liveTail?.type === "text" && !liveTail.text?.trim()
-    && !livePending?.parts.some((part: any) => part.type === "prompt" && part.promptEntry && chatPromptAttentionOf([part.promptEntry]));
-  const liveBubble = useMemo(() => (livePreview || liveLoading ? {
-    preview: livePreview,
-    onOpen: livePreview && activeTurnActivity ? () => openTimelineModal(activeTurnActivity) : undefined,
-  } : undefined), [livePreview, liveLoading, activeTurnActivity, openTimelineModal]);
+  const liveBubble = useMemo(() => liveActivityBubble(livePending, activeTurnActivity, openTimelineModal),
+    [livePending, activeTurnActivity, openTimelineModal]);
+  const livePreview = liveBubble?.preview;
   const footerActivityFor = useCallback((group: Group, message: ChatMsg) => {
     const owner = activityOwnerOf(message);
     return activityFooterGroups.get(owner) === group && !pendingActivityOwners.has(owner) ? activityByOwner.get(owner) : undefined;
@@ -390,7 +400,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
   // settled transcript. Rebuild only when its projection changes; keep the same
   // key helpers so streaming slots, duplicate ids and archive prepends retain
   // their existing identity rules.
-  const keyedThreadGroups = useMemo(() => keyThreadGroups(keyedShownGroups), [keyedShownGroups]);
+  const keyedThreadGroups = useMemo(() => keyThreadGroups(keyedShownGroups, activeLegacyHtmlPolicy), [keyedShownGroups, activeLegacyHtmlPolicy]);
   const latestReplyMessages = useMemo(() => {
     const replies = new Set<ChatMsg>();
     if (latestSend?.key !== activeKey) return replies;
@@ -657,39 +667,13 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
     const timer = setInterval(() => setBackgroundPoll((value: any) => value + 1), 4000);
     return () => clearInterval(timer);
   }, [liveBackgroundTasks]);
-  const backgroundTasksByMessage = useMemo(() => {
-    const cards = new Map<ChatMsg, BackgroundTask[]>();
-    if (!activeKey || backgroundTasks?.key !== activeKey || !backgroundTasks.tasks.length) return cards;
-    const tasks = backgroundTasks.tasks;
-    const runs = new Set(tasks.filter((task: any) => !task.selection).map((task: any) => task.sourceRunId));
-    const sources = new Set(tasks.flatMap((task: any) => task.selection ? [task.selection.eventId] : []));
-    const runAnchors = new Map<string, ChatMsg>();
-    const sourceAnchors = new Map<string, ChatMsg>();
-    for (const { item: group } of keyedShownGroups) for (const message of group.msgs) {
-      if (message.backgroundReport) continue;
-      if (message.role === "assistant" && message.nativeRunId && runs.has(message.nativeRunId)) runAnchors.set(message.nativeRunId, message);
-      if (sources.size && !message.pending && (message.role === "user" || message.role === "assistant")) {
-        for (const id of [message.canonicalSourceEventId, ...(message.sourceEventIds ?? []), ...message.parts.map(part => part.sourceEventId)]) {
-          if (id && sources.has(id)) sourceAnchors.set(id, message);
-        }
-      }
-    }
-    for (const task of tasks) {
-      const anchor = task.selection ? sourceAnchors.get(task.selection.eventId) : task.sourceRunId ? runAnchors.get(task.sourceRunId) : undefined;
-      if (!anchor) continue;
-      const attached = cards.get(anchor);
-      if (attached) attached.push(task);
-      else cards.set(anchor, [task]);
-    }
-    return cards;
-  }, [activeKey, backgroundTasks, keyedShownGroups]);
   const openTaskDetails = useCallback((taskId: string, sideChat?: boolean) => {
     if (activeKey && activeKey === activeKeyRef.current && !activeGroupIdRef.current) setOpenBackgroundTask({ key: activeKey, taskId, sideChat });
   }, [activeKey]);
-  const renderBackgroundTasks = useCallback((message: ChatMsg) => (backgroundTasksByMessage.get(message) ?? []).map(task =>
+  const renderBackgroundTasks = useCallback((message: ChatMsg) => (message.backgroundCards ?? []).map(task =>
     <BackgroundTaskCard key={`background-task:${task.taskId}`} task={task} sourceSessionKey={activeKey ?? undefined}
       onOpen={() => openTaskDetails(task.taskId, Boolean(task.selection))} />),
-  [activeKey, backgroundTasksByMessage, openTaskDetails]);
+  [activeKey, openTaskDetails]);
 
   const immersiveMessages = useMemo(() => {
     if (!immersive) return [];
@@ -710,7 +694,8 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
           footer: "",
           dividerLabel: d
             ? `${d.fromReset ? t("chat.archiveResetAt", { time: when }) : t("chat.archiveEarlierAt", { time: when })}${d.truncated ? ` · ${t("chat.archiveTruncated")}` : ""}`
-            : n.notice === "runInterrupted" ? t("chat.runInterruptedNotice")
+            : savedTaskLabel(n.notice) ? t(savedTaskLabel(n.notice)!)
+              : n.notice === "runInterrupted" ? t("chat.runInterruptedNotice")
               : n.notice === "processComplete" ? t("chat.processCompleteNotice")
               : `${t("chat.modelSwitchedNotice")}${n.model ? ` · ${n.model}` : ""}`,
           dividerTitle: d ? undefined : n.parts.find((p) => p.text)?.text || undefined,
@@ -723,6 +708,10 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
       const annotationsByPart = new Map(keyedMessages.flatMap(message => message.parts.flatMap(part =>
         part.annotations ? [[part.item, part.annotations] as const] : [])));
       const replyByPart = g.annotations.replies;
+      const htmlByMessage = new Map(keyedMessages.filter(message => message.parts.some(part => part.htmlLayout || part.htmlAttachment))
+        .map(message => [message.item, renderChatHtmlCards(message.parts, activeLegacyHtmlPolicy, activeBackend)]));
+      const htmlProse = new Map(keyedMessages.flatMap(message => message.parts.flatMap(({ item, htmlLayout }) =>
+        htmlLayout ? [[item, htmlLayout.prose] as const] : [])));
       const hasAnnotations = (message: ChatMsg) => message.parts.some(part => annotationsByPart.has(part));
       for (const m of g.msgs) {
         const cls: Seg["cls"] =
@@ -735,13 +724,14 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
                 : "chat";
         const lastSeg = segs[segs.length - 1];
         if (lastSeg && lastSeg.cls === "chat" && cls === "chat" && m.actionId !== unreadAnchor?.messageId
+          && !htmlByMessage.has(m) && !htmlByMessage.has(lastSeg.msgs[lastSeg.msgs.length - 1])
           && !hasAnnotations(m) && !hasAnnotations(lastSeg.msgs[lastSeg.msgs.length - 1])
           && !m.parts.some(part => part.type === "timeline")) lastSeg.msgs.push(m);
         else segs.push({ cls, msgs: [m] });
       }
       // 时间常显，模型随消息操作显隐；挂在组的最后一个保留段上。
       const last = g.msgs[g.msgs.length - 1];
-      const ts = g.ts ?? last?.ts;
+      const ts = last?.ts ?? g.ts;
       const model = last?.model && last.model !== "gateway-injected" ? last.model : "";
       const metadata = [...g.msgs].reverse().find(message => message.responseMetadata)?.responseMetadata;
       const footer = ts ? absTime(ts) : "";
@@ -804,7 +794,10 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
           return;
         }
         // chat / local：assistant 的 MEDIA:<path/url> 指令行 → 图片（与普通模式同一解析）
-        const media = g.role === "assistant" && seg.cls === "chat" ? extractAgentMedia(segText, imageContext) : { text: segText, srcs: [] as string[] };
+        const htmlCards = htmlByMessage.get(m0);
+        const visibleText = htmlCards ? m0.parts.filter(p => p.type === "text")
+          .map(p => htmlProse.get(p) ?? readableGroupPart(g, p)).join("\n").trim() : segText;
+        const media = g.role === "assistant" && seg.cls === "chat" ? extractAgentMedia(visibleText, imageContext) : { text: segText, srcs: [] as string[] };
         const segImages = seg.msgs.flatMap(m => m.images ?? []);
         const segFiles = seg.msgs.flatMap(m => m.files ?? []);
         const imageMedia = seg.msgs.flatMap(m => (m.images ?? []).map((src, index) => messageImage(m, src, index)));
@@ -829,8 +822,10 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
         const textParts = seg.msgs.flatMap(m => m.parts.flatMap((p, pi) => p.type === "text" && p.text?.trim()
           ? [{ m, p, pi }] : []));
         const singlePart = textParts.length === 1 ? textParts[0] : undefined;
-        const quotedParts = new Map(textParts.flatMap(({ p }) => {
-          const quote = g.role === "user" ? parseQuoteFromText(annotationsByPart.get(p)?.body ?? p.text!) : null;
+        const quotedParts = new Map(textParts.flatMap(({ m, p }) => {
+          const body = annotationsByPart.get(p)?.body ?? p.text!;
+          const quote = m.promptQuote ? { quotes: [m.promptQuote.text], body }
+            : g.role === "user" ? parseQuoteFromText(body) : null;
           return quote ? [[p, quote] as const] : [];
         }));
         const richContent = textParts.length > 1 || quotedParts.size > 0
@@ -867,7 +862,8 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
                 if (p.type !== "text" || !p.text) return [];
                 const quoted = quotedParts.get(p);
                 const sentNotes = annotationsByPart.get(p)?.notes;
-                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
+                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(htmlProse.get(p) ?? p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
+                if (!body.trim() && !quoted && !sentNotes?.length) return [];
                 return [<Fragment key={key}>
                   {quoted && <QuotedMessageRefs message={m} quotes={quoted.quotes} jumpToQuoted={jumpToQuoted} />}
                   {(body.trim() || sentNotes?.length) && <ChatMarkdown text={body} sentNotes={sentNotes} replyNotes={replyByPart.get(p)}
@@ -877,15 +873,17 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
                 </Fragment>];
               }),
               renderGroupContinuation(m),
-            ]) : undefined,
-          pageCards: seg === lastChatSegment ? pageCards : undefined,
+            ]).filter(Boolean) : undefined,
+          pageCards: [...(htmlCards ?? []), ...(seg === lastChatSegment ? pageCards : [])],
           pending: (!!liveMessage && !awaitingPrompt && !loadingReply) || undefined,
           prompts: prompts.length ? prompts : undefined,
           // 悬浮操作/右键：无参闭包捕获 Group，动作与普通模式同一套 handler
           onCopy: segText || segmentMedia.length ? () => copyText(segText, segmentMedia) : undefined,
           onQuote: segText || segmentMedia.length ? () => quoteGroup(g) : undefined,
           onOpenActivity: !proactiveNoticeId && !reportTaskId && activity && !activity.live ? () => openTimelineModal(activity) : undefined,
+          trackingAnchor: seg.cls === "chat" ? trackingAnchor(seg.msgs.at(-1)) : undefined,
           watchDetails: seg.cls === "chat" ? seg.msgs[0].watchDetails : undefined,
+          proactiveNoticeId,
           onOpenTaskDetails: reportTaskId ? () => openTaskDetails(reportTaskId) : undefined,
           onPin: MESSAGE_PINNING_ENABLED && hasId ? () => pinGroup(g) : undefined,
           pinned: MESSAGE_PINNING_ENABLED && hasId ? g.msgs.some((m) => m.actionId && pinnedIds.has(m.actionId)) : undefined,
@@ -917,7 +915,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
   // 素材回退链兜退化。这是未滞回的原始相位——防抖/最短展示在 ImmersiveBackdrop 内做
   // （状态行要跟手，背景要稳，两边取用不同）。
   const immersivePhase = useMemo((): ImmersivePhase => {
-    if (!active) return "offline";
+    if (!active || activeAgentState) return "offline";
     const backend = backendOfSession(active.key);
     if (!connected) return "offline";
     if (connectedBackends != null && !connectedBackends.has(backend)) {
@@ -935,7 +933,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
     if (sending) return "waiting";
     if (last && !last.notice && (last.role === "system" || isErrorTurn(last))) return "error";
     return "idle";
-  }, [active, connected, connectedBackends, startingBackends, messages, sending]);
+  }, [active, activeAgentState, connected, connectedBackends, startingBackends, messages, sending]);
   // 轻量状态行的原料：末尾 pending 泡 parts 里的工具/思考流。liveToolsRef/
   // pendingThinkingRef 的每次变更都经 applyToolStream 回流进 messages，这里纯派生、
   // 零新订阅。没有过程信息（OpenClaw 首包前）返回 null。
