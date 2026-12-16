@@ -5,8 +5,24 @@ import { PageHead } from "../components/PageHead";
 import { SkeletonShape } from "../components/Skeleton";
 import { animate } from "animejs";
 import "./usage/UsagePage.css";
-import type { SessionPreview, SessionPreviewMessage, UsageDailyPoint, UsageTopSession } from "../types";
-import { getSessionPreview, getUsageBreakdown, getUsageSeries, listAgents } from "../api/client";
+import type {
+  SessionPreview,
+  SessionPreviewMessage,
+  SpendAlertPeriodState,
+  SpendAlertsSnapshot,
+  UsageDailyPoint,
+  UsageFilterParams,
+  UsageTopSession,
+} from "../types";
+import {
+  getSessionPreview,
+  getSpendAlerts,
+  getUsageBreakdown,
+  getUsageExportUrl,
+  getUsageSeries,
+  listAgents,
+  saveSpendAlerts,
+} from "../api/client";
 import BackendTabs from "../components/BackendTabs";
 import Modal from "../components/Modal";
 import { toSanitizedMarkdownHtml } from "../lib/markdown";
@@ -30,15 +46,29 @@ import {
 } from "./usage/charts";
 
 type Gran = "day" | "week" | "month";
-const USAGE_RANGES = ["7d", "30d", "90d", "1y", "all"] as const;
+const USAGE_RANGES = ["7d", "30d", "90d", "1y", "all", "custom"] as const;
 type RangeKey = (typeof USAGE_RANGES)[number];
 
 function isUsageRange(value: string): value is RangeKey {
   return (USAGE_RANGES as readonly string[]).includes(value);
 }
 
+function localIsoDate(daysAgo = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 // 长区间自动聚合（设计稿 6994-135 的 hero 卡无粒度切换控件）：1 年按周、全部按月。
-const granOf = (r: RangeKey): Gran => (r === "1y" ? "week" : r === "all" ? "month" : "day");
+const granOf = (r: RangeKey, from?: string, to?: string): Gran => {
+  if (r === "custom" && from && to) {
+    const spanDays = Math.ceil((new Date(`${to}T00:00:00`).getTime() - new Date(`${from}T00:00:00`).getTime()) / 86_400_000);
+    if (spanDays > 365) return "month";
+    if (spanDays > 90) return "week";
+    return "day";
+  }
+  return r === "1y" ? "week" : r === "all" ? "month" : "day";
+};
 
 interface Bucket {
   key: string;
@@ -101,6 +131,7 @@ const RANGE_KEY: Record<RangeKey, string> = {
   "90d": "usage.range90d",
   "1y": "usage.range1y",
   all: "usage.rankAll",
+  custom: "usage.rangeCustom",
 };
 
 const fmtPct = (n: number): string => `${n.toFixed(1)}%`;
@@ -161,16 +192,196 @@ export default function UsagePage() {
   useEffect(() => {
     if (storedRange !== range) setRange(range);
   }, [storedRange, range, setRange]);
+
+  // Custom date, model (multi-select), and agent filters
+  const [customFrom, setCustomFrom] = useState<string>(() => localIsoDate(6));
+  const [customTo, setCustomTo] = useState<string>(() => localIsoDate(0));
+  const [selectedModels, setSelectedModels] = useState<string[]>([]);
+  const [selectedAgent, setSelectedAgent] = useState<string>("");
+  const [knownModels, setKnownModels] = useState<string[]>([]);
+  const [openMenu, setOpenMenu] = useState<"models" | "agents" | "export" | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const toolbarMenusRef = useRef<HTMLDivElement>(null);
+
+  // Spend alerts modal & banner state
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [dismissedBannerKey, setDismissedBannerKey] = useState<string | null>(null);
+  const [dailyInput, setDailyInput] = useState("");
+  const [monthlyInput, setMonthlyInput] = useState("");
+  const [warningPctInput, setWarningPctInput] = useState("80");
+  const [desktopNotifInput, setDesktopNotifInput] = useState(true);
+  const [alertsSaving, setAlertsSaving] = useState(false);
+  const [alertsSaved, setAlertsSaved] = useState(false);
+  const [alertsFormError, setAlertsFormError] = useState<string | null>(null);
+
+  // Reset dimension filters when switching backend
+  useEffect(() => {
+    setSelectedModels([]);
+    setSelectedAgent("");
+    setKnownModels([]);
+    setOpenMenu(null);
+    setDismissedBannerKey(null);
+  }, [backend]);
+
+  // Close open toolbar popovers on outside click or Escape
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (toolbarMenusRef.current && !toolbarMenusRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const activeFilters = useMemo<UsageFilterParams | undefined>(() => {
+    const f: UsageFilterParams = {};
+    if (range === "custom") {
+      if (customFrom && customTo && customFrom <= customTo) {
+        f.from = customFrom;
+        f.to = customTo;
+      } else if (customFrom) {
+        f.from = customFrom;
+      } else if (customTo) {
+        f.to = customTo;
+      }
+    }
+    if (selectedModels.length > 0) f.models = selectedModels;
+    if (selectedAgent) f.agentId = selectedAgent;
+    return Object.keys(f).length > 0 ? f : undefined;
+  }, [range, customFrom, customTo, selectedModels, selectedAgent]);
+
+  const filterCacheKey = useMemo(() => {
+    if (!activeFilters) return "";
+    return `:${activeFilters.from || ""}:${activeFilters.to || ""}:${(activeFilters.models || []).join(",")}:${activeFilters.agentId || ""}`;
+  }, [activeFilters]);
+
   // Each source keeps its own failure boundary while sharing connection invalidation.
   const { data: series, loading: seriesLoading, error: seriesError, refresh: refreshSeries } = usePageCache(
-    `usage:series:${backend}:${range}`, () => getUsageSeries(backend, range), { loadingOnEmptyRefresh: true },
+    `usage:series:${backend}:${range}${filterCacheKey}`, () => getUsageSeries(backend, range, activeFilters), { loadingOnEmptyRefresh: true },
   );
   const { data: breakdown, loading: bdLoading, error: breakdownError, refresh: refreshBreakdown } = usePageCache(
-    `usage:breakdown:${backend}:${range}`, () => getUsageBreakdown(backend, range), { loadingOnEmptyRefresh: true },
+    `usage:breakdown:${backend}:${range}${filterCacheKey}`, () => getUsageBreakdown(backend, range, activeFilters), { loadingOnEmptyRefresh: true },
   );
   const { data: agents, refresh: refreshAgents } = usePageCache(
     `usage:agents:${backend}`, () => listAgents(backend),
   );
+  const { data: spendAlerts, refresh: refreshSpendAlerts } = usePageCache(
+    `usage:alerts:${backend}`, () => getSpendAlerts(backend),
+  );
+  const [alertsOverride, setAlertsOverride] = useState<SpendAlertsSnapshot | null>(null);
+  useEffect(() => {
+    setAlertsOverride(null);
+  }, [backend, spendAlerts]);
+  const effectiveAlerts = alertsOverride ?? spendAlerts ?? null;
+
+  // Keep knownModels populated so selecting one model doesn't hide others in the dropdown.
+  useEffect(() => {
+    const fromBd = (breakdown?.byModel ?? []).map((m) => m.model).filter(Boolean);
+    if (fromBd.length === 0) return;
+    setKnownModels((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const m of fromBd) {
+        if (!next.has(m)) {
+          next.add(m);
+          changed = true;
+        }
+      }
+      return changed ? [...next] : prev;
+    });
+  }, [breakdown?.byModel]);
+
+  const openAlertsModal = useCallback(() => {
+    const rule = effectiveAlerts?.rule;
+    setDailyInput(rule?.dailyLimitUsd != null ? String(rule.dailyLimitUsd) : "");
+    setMonthlyInput(rule?.monthlyLimitUsd != null ? String(rule.monthlyLimitUsd) : "");
+    setWarningPctInput(String(rule?.warningPercent ?? 80));
+    setDesktopNotifInput(rule?.desktopNotifications !== false);
+    setAlertsFormError(null);
+    setAlertsSaved(false);
+    setAlertsOpen(true);
+  }, [effectiveAlerts]);
+
+  const handleSaveAlerts = useCallback(async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setAlertsFormError(null);
+    const parseUsd = (raw: string): number | null | "invalid" => {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num < 0) return "invalid";
+      return num === 0 ? null : num;
+    };
+    const dailyLimitUsd = parseUsd(dailyInput);
+    const monthlyLimitUsd = parseUsd(monthlyInput);
+    const warningPercent = Math.round(Number(warningPctInput));
+    if (dailyLimitUsd === "invalid" || monthlyLimitUsd === "invalid"
+      || !Number.isInteger(warningPercent) || warningPercent < 1 || warningPercent > 100) {
+      setAlertsFormError(t("usage.alertsInvalidNumber"));
+      return;
+    }
+    setAlertsSaving(true);
+    try {
+      const updated = await saveSpendAlerts(backend, {
+        dailyLimitUsd,
+        monthlyLimitUsd,
+        warningPercent,
+        desktopNotifications: desktopNotifInput,
+      });
+      setAlertsOverride(updated);
+      setAlertsSaved(true);
+      setDismissedBannerKey(null);
+      window.setTimeout(() => setAlertsSaved(false), 1500);
+    } catch (error) {
+      setAlertsFormError(t("usage.alertsSaveError", { msg: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setAlertsSaving(false);
+    }
+  }, [backend, dailyInput, monthlyInput, warningPctInput, desktopNotifInput, t]);
+
+  const handleResetAlerts = useCallback(() => {
+    setDailyInput("");
+    setMonthlyInput("");
+    setWarningPctInput("80");
+    setDesktopNotifInput(true);
+    setAlertsFormError(null);
+  }, []);
+
+  const handleExport = useCallback(async (format: "csv" | "json") => {
+    setOpenMenu(null);
+    setExportError(null);
+    try {
+      const url = getUsageExportUrl(backend, range, format, activeFilters);
+      const res = await fetch(url);
+      if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText);
+        throw new Error(text || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get("Content-Disposition") || "";
+      const match = disp.match(/filename="([^"]+)"/u);
+      const filename = match ? match[1] : `shoggoth-usage-${backend}.${format}`;
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(href);
+    } catch (error) {
+      setExportError(t("usage.exportFailed", { msg: error instanceof Error ? error.message : String(error) }));
+    }
+  }, [backend, range, activeFilters, t]);
   const agentNames = useMemo(() => createAgentNameIndex(
     (agents || []).map(agent => ({ ...agent, backendId: backend })),
   ), [agents, backend]);
@@ -277,8 +488,8 @@ export default function UsagePage() {
   }, [previewFor, previewHasMore, previewLoading, previewLoadingMore, previewMsgs.length]);
 
   const refresh = useCallback(async () => {
-    await Promise.all([refreshSeries(), refreshBreakdown(), refreshAgents()]);
-  }, [refreshSeries, refreshBreakdown, refreshAgents]);
+    await Promise.all([refreshSeries(), refreshBreakdown(), refreshAgents(), refreshSpendAlerts()]);
+  }, [refreshSeries, refreshBreakdown, refreshAgents, refreshSpendAlerts]);
   useRegisterPageRefresh("/token", refresh);
   useRegisterPageLoading("/token", !usageUnavailable && (seriesPending || breakdownPending));
 
@@ -291,7 +502,7 @@ export default function UsagePage() {
     return () => window.clearTimeout(timer);
   }, [refreshing, refresh, series, breakdown]);
 
-  const buckets = useMemo(() => bucketSeries(series?.daily ?? [], granOf(range)), [series, range]);
+  const buckets = useMemo(() => bucketSeries(series?.daily ?? [], granOf(range, customFrom, customTo)), [series, range, customFrom, customTo]);
 
   // —— 用量趋势：in/out/cache(/reasoning) 堆叠，配色黑/品牌黄/灰（Figma 6994-135）——
   const trend = useMemo(() => {
@@ -392,26 +603,268 @@ export default function UsagePage() {
         : [d.messages, d.toolCalls]) as (number | null)[],
     }));
   const sessions = breakdown?.topSessions ?? [];
+  const agentOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of agents || []) {
+      map.set(a.id, resolveAgentDisplayName(agentNames, a.id, backend, a.name || a.id));
+    }
+    for (const s of sources) {
+      if (!map.has(s.id)) map.set(s.id, s.displayName);
+    }
+    return [...map.entries()].map(([id, name]) => ({ id, name }));
+  }, [agents, agentNames, backend, sources]);
+
+  const selectedAgentLabel = useMemo(() => {
+    if (!selectedAgent) return t("usage.allAgents");
+    return agentOptions.find((a) => a.id === selectedAgent)?.name || selectedAgent;
+  }, [selectedAgent, agentOptions, t]);
+
+  const hasActiveAlertRule = Boolean(
+    effectiveAlerts?.rule && (effectiveAlerts.rule.dailyLimitUsd != null || effectiveAlerts.rule.monthlyLimitUsd != null),
+  );
+
+  // Pick the highest-priority triggered spend alert for the inline banner (exceeded > warning, monthly > daily).
+  const activeBanner = useMemo<{ period: "daily" | "monthly"; state: SpendAlertPeriodState } | null>(() => {
+    if (!effectiveAlerts) return null;
+    const all: Array<{ period: "daily" | "monthly"; state: SpendAlertPeriodState }> = [
+      { period: "monthly", state: effectiveAlerts.monthly },
+      { period: "daily", state: effectiveAlerts.daily },
+    ];
+    const candidates = all.filter((item) => item.state.status === "warning" || item.state.status === "exceeded");
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => (a.state.status === "exceeded" ? 0 : 1) - (b.state.status === "exceeded" ? 0 : 1));
+    return candidates[0];
+  }, [effectiveAlerts]);
+
+  const bannerKey = activeBanner
+    ? `${backend}:${activeBanner.period}:${activeBanner.state.periodKey}:${activeBanner.state.status}`
+    : null;
+  const showBanner = Boolean(activeBanner && bannerKey && dismissedBannerKey !== bannerKey);
+  const showFallbackNotice = Boolean(
+    series?.filterNotice === "custom-date-fallback"
+    || (series?.filterMode === "fallback" && (selectedModels.length > 0 || selectedAgent)),
+  );
+  const costHasEstimate = Boolean((tot?.estimatedCostEntries ?? 0) > 0 || (tot?.missingCostEntries ?? 0) > 0);
+
+  const toggleModel = (model: string) => {
+    setSelectedModels((prev) => (prev.includes(model) ? prev.filter((m) => m !== model) : [...prev, model]));
+  };
 
   return (
     <div className="page management-page usage-page">
       <PageHead title={t("usage.pageTitle")} subtitle={t("usage.pageSubtitle")} />
-      <div className="toolbar">
-        <BackendTabs value={backend} onChange={setBackend} surface="usage" />
-        {/* 区间切换与后端切换同一个 PillTabs 组件（R206,用户拍板都用组件） */}
-        <PillTabs
-          value={range}
-          onChange={(v) => setRange(v as RangeKey)}
-          items={USAGE_RANGES.map((r) => ({
-            value: r,
-            label: t(RANGE_KEY[r]),
-          }))}
-          ariaLabel={t("usage.rangeAria")}
-        />
+      <div className="toolbar usage-toolbar">
+        <div className="usage-toolbar-left">
+          <BackendTabs value={backend} onChange={setBackend} surface="usage" />
+          {/* 区间切换与后端切换同一个 PillTabs 组件（R206,用户拍板都用组件） */}
+          <PillTabs
+            value={range}
+            onChange={(v) => setRange(v as RangeKey)}
+            items={USAGE_RANGES.map((r) => ({
+              value: r,
+              label: t(RANGE_KEY[r]),
+            }))}
+            ariaLabel={t("usage.rangeAria")}
+          />
+          {range === "custom" && (
+            <div className="usage-date-range">
+              <input
+                type="date"
+                className="usage-date-input"
+                aria-label={t("usage.fromDateAria")}
+                value={customFrom}
+                max={customTo || undefined}
+                onChange={(e) => setCustomFrom(e.target.value)}
+              />
+              <span className="usage-date-sep">–</span>
+              <input
+                type="date"
+                className="usage-date-input"
+                aria-label={t("usage.toDateAria")}
+                value={customTo}
+                min={customFrom || undefined}
+                onChange={(e) => setCustomTo(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="usage-toolbar-right" ref={toolbarMenusRef}>
+          {/* Model multi-select filter */}
+          <div className="usage-menu-wrap">
+            <button
+              type="button"
+              className={`usage-ctrl-btn ${selectedModels.length > 0 ? "is-active" : ""}`}
+              aria-expanded={openMenu === "models"}
+              onClick={() => setOpenMenu((cur) => (cur === "models" ? null : "models"))}
+            >
+              <span>
+                {selectedModels.length === 0
+                  ? t("usage.allModels")
+                  : selectedModels.length === 1
+                    ? selectedModels[0]
+                    : t("usage.modelsSelected", { count: selectedModels.length })}
+              </span>
+              <span className="usage-ctrl-chevron" aria-hidden="true">▾</span>
+            </button>
+            {openMenu === "models" && (
+              <div className="usage-popover usage-popover--wide" role="menu">
+                <div className="usage-popover-head">
+                  <button
+                    type="button"
+                    className="usage-popover-clear"
+                    onClick={() => setSelectedModels([])}
+                    disabled={selectedModels.length === 0}
+                  >
+                    {t("usage.allModels")}
+                  </button>
+                </div>
+                {knownModels.length === 0 ? (
+                  <div className="usage-popover-empty">{t("usage.noData")}</div>
+                ) : (
+                  <div className="usage-popover-list">
+                    {knownModels.map((model) => (
+                      <label key={model} className="usage-popover-check">
+                        <input
+                          type="checkbox"
+                          checked={selectedModels.includes(model)}
+                          onChange={() => toggleModel(model)}
+                        />
+                        <span className="usage-popover-label" title={model}>{model}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Agent single-select filter */}
+          <div className="usage-menu-wrap">
+            <button
+              type="button"
+              className={`usage-ctrl-btn ${selectedAgent ? "is-active" : ""}`}
+              aria-expanded={openMenu === "agents"}
+              onClick={() => setOpenMenu((cur) => (cur === "agents" ? null : "agents"))}
+            >
+              <span className="usage-ctrl-text">{selectedAgentLabel}</span>
+              <span className="usage-ctrl-chevron" aria-hidden="true">▾</span>
+            </button>
+            {openMenu === "agents" && (
+              <div className="usage-popover" role="menu">
+                <button
+                  type="button"
+                  className={`usage-popover-item ${!selectedAgent ? "is-selected" : ""}`}
+                  onClick={() => { setSelectedAgent(""); setOpenMenu(null); }}
+                >
+                  {t("usage.allAgents")}
+                </button>
+                {agentOptions.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={`usage-popover-item ${selectedAgent === a.id ? "is-selected" : ""}`}
+                    onClick={() => { setSelectedAgent(a.id); setOpenMenu(null); }}
+                  >
+                    <span className="usage-popover-label" title={a.name}>{a.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Spend Alerts trigger */}
+          <button
+            type="button"
+            className={`usage-ctrl-btn usage-ctrl-btn--subtle ${hasActiveAlertRule ? "has-dot" : ""}`}
+            onClick={openAlertsModal}
+          >
+            <svg className="usage-ctrl-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2a4 4 0 0 0-4 4v2.6L2.8 10.5a.5.5 0 0 0 .42.77h9.56a.5.5 0 0 0 .42-.77L12 8.6V6a4 4 0 0 0-4-4Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+              <path d="M6.4 12.8a1.7 1.7 0 0 0 3.2 0" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+            </svg>
+            <span>{t("usage.spendAlertsBtn")}</span>
+            {hasActiveAlertRule && (
+              <span
+                className={`usage-alert-dot ${activeBanner ? `is-${activeBanner.state.status}` : ""}`}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+
+          {/* Export dropdown */}
+          <div className="usage-menu-wrap">
+            <button
+              type="button"
+              className="usage-ctrl-btn usage-ctrl-btn--primary"
+              aria-expanded={openMenu === "export"}
+              onClick={() => setOpenMenu((cur) => (cur === "export" ? null : "export"))}
+            >
+              <span>{t("usage.exportBtn")}</span>
+              <span className="usage-ctrl-chevron" aria-hidden="true">▾</span>
+            </button>
+            {openMenu === "export" && (
+              <div className="usage-popover usage-popover--right" role="menu">
+                <button
+                  type="button"
+                  className="usage-popover-item"
+                  role="menuitem"
+                  onClick={() => { void handleExport("csv"); }}
+                >
+                  {t("usage.exportCsv")}
+                </button>
+                <button
+                  type="button"
+                  className="usage-popover-item"
+                  role="menuitem"
+                  onClick={() => { void handleExport("json"); }}
+                >
+                  {t("usage.exportJson")}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
+      {showBanner && activeBanner && (
+        <div
+          className={`usage-spend-banner ${activeBanner.state.status === "exceeded" ? "is-exceeded" : ""}`}
+          role="status"
+        >
+          <div className="usage-spend-banner-main">
+            <svg className="usage-spend-banner-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 2.2 16.2 14.8a.8.8 0 0 1-.7 1.2H2.5a.8.8 0 0 1-.7-1.2L9 2.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              <path d="M9 6.8v3.8M9 12.9h.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+            <p className="usage-spend-banner-text">
+              {t(activeBanner.period === "daily" ? "usage.spendBannerDaily" : "usage.spendBannerMonthly", {
+                spend: `${fmtCost(activeBanner.state.spendUsd)}${activeBanner.state.isEstimated ? t("usage.spendBannerEstimatedSuffix") : ""}`,
+                limit: fmtCost(activeBanner.state.limitUsd ?? 0),
+                pct: Math.round(activeBanner.state.percent ?? 0),
+              })}
+            </p>
+          </div>
+          <div className="usage-spend-banner-actions">
+            <button type="button" className="usage-spend-banner-edit" onClick={openAlertsModal}>
+              {t("usage.editAlerts")}
+            </button>
+            <button
+              type="button"
+              className="usage-spend-banner-close"
+              aria-label={t("usage.dismissBanner")}
+              onClick={() => setDismissedBannerKey(bannerKey)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
       {err && <div className="error">{t("usage.error", { msg: err })}</div>}
+      {exportError && <div className="error">{exportError}</div>}
       {usageUnavailable && <div className="error" role="alert">{t(series?.availabilityReason === "unsupported-range" ? "usage.rangeUnavailable" : "usage.dataUnavailable")}</div>}
+      {showFallbackNotice && !usageUnavailable && <div className="usage-hint">{t("usage.fallbackFilterNotice")}</div>}
       {refreshing && !usageUnavailable && <div className="usage-hint">{t("usage.refreshing")}</div>}
 
       {(showSeries || showBreakdown) && <div className="usage-row usage-row--hero">
@@ -422,7 +875,14 @@ export default function UsagePage() {
               {seriesPending ? <SkeletonShape style={{ width: "4.5ch" }} /> : <CountUp value={tot?.totalTokens ?? 0} fmt={fmtTokens} />}
             </div>
             <div className="usage-cost-summary">
-              <div className="usage-stat-label">{t("usage.totalCost")}</div>
+              <div className="usage-stat-label">
+                {t("usage.totalCost")}
+                {!seriesPending && costHasEstimate && (
+                  <span className="usage-estimated-pill" title={t("usage.estimatedCostNote")}>
+                    {t("usage.estimatedCostBadge")}
+                  </span>
+                )}
+              </div>
               <div className="usage-cost-value">
                 {seriesPending ? <SkeletonShape style={{ width: "4em" }} /> : <CountUp value={tot?.totalCost ?? 0} fmt={fmtCost} />}
               </div>
@@ -648,6 +1108,134 @@ export default function UsagePage() {
             )}
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={alertsOpen}
+        onClose={() => setAlertsOpen(false)}
+        title={t("usage.spendAlertsTitle")}
+        subtitle={t("usage.spendAlertsSubtitle")}
+        width={520}
+      >
+        <div className="usage-alerts-modal">
+          <div className="usage-alerts-status-row">
+            <span className={`usage-alerts-badge ${hasActiveAlertRule ? "is-active" : ""}`}>
+              {hasActiveAlertRule ? t("usage.spendAlertsActive") : t("usage.spendAlertsOff")}
+            </span>
+          </div>
+
+          <div className="usage-alerts-meters">
+            {(["daily", "monthly"] as const).map((period) => {
+              const state = effectiveAlerts?.[period];
+              const spend = state?.spendUsd ?? 0;
+              const limit = state?.limitUsd ?? null;
+              const pct = limit && limit > 0 ? Math.min(100, (spend / limit) * 100) : 0;
+              const status = state?.status ?? "ok";
+              return (
+                <div className="usage-alerts-meter" key={period}>
+                  <div className="usage-alerts-meter-head">
+                    <span className="usage-alerts-meter-label">
+                      {t(period === "daily" ? "usage.dailySpendLabel" : "usage.monthlySpendLabel")}
+                    </span>
+                    <span className="usage-alerts-meter-val">
+                      {fmtCost(spend)}
+                      {state?.isEstimated ? ` ${t("usage.estimatedCostBadge")}` : ""}
+                      {" / "}
+                      {limit != null ? fmtCost(limit) : t("usage.noLimitSet")}
+                    </span>
+                  </div>
+                  <div className="usage-alerts-meter-bar">
+                    <span
+                      className={`usage-alerts-meter-fill ${status === "exceeded" ? "is-exceeded" : status === "warning" ? "is-warning" : ""}`}
+                      style={{ width: `${limit != null ? pct : 0}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form className="usage-alerts-form" onSubmit={(e) => { void handleSaveAlerts(e); }}>
+            <div className="usage-alerts-grid">
+              <label className="usage-alerts-field">
+                <span>{t("usage.dailyLimitLabel")}</span>
+                <div className="usage-alerts-usd">
+                  <span>$</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    placeholder="0.00"
+                    value={dailyInput}
+                    onChange={(e) => setDailyInput(e.target.value)}
+                  />
+                </div>
+              </label>
+
+              <label className="usage-alerts-field">
+                <span>{t("usage.monthlyLimitLabel")}</span>
+                <div className="usage-alerts-usd">
+                  <span>$</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="0.00"
+                    value={monthlyInput}
+                    onChange={(e) => setMonthlyInput(e.target.value)}
+                  />
+                </div>
+              </label>
+            </div>
+
+            <label className="usage-alerts-field usage-alerts-field--narrow">
+              <span>{t("usage.warningPercentLabel")}</span>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                step="1"
+                value={warningPctInput}
+                onChange={(e) => setWarningPctInput(e.target.value)}
+              />
+            </label>
+
+            <label className="usage-alerts-check">
+              <input
+                type="checkbox"
+                checked={desktopNotifInput}
+                onChange={(e) => setDesktopNotifInput(e.target.checked)}
+              />
+              <span>{t("usage.desktopNotificationsLabel", { pct: warningPctInput || "80" })}</span>
+            </label>
+
+            <p className="usage-alerts-note">{t("usage.spendAlertsSoftNote")}</p>
+
+            {alertsFormError && <div className="error">{alertsFormError}</div>}
+
+            <div className="usage-alerts-actions">
+              <button
+                type="button"
+                className="usage-ctrl-btn usage-ctrl-btn--subtle"
+                onClick={handleResetAlerts}
+                disabled={alertsSaving}
+              >
+                {t("usage.resetAlerts")}
+              </button>
+              <button
+                type="submit"
+                className="usage-ctrl-btn usage-ctrl-btn--primary"
+                disabled={alertsSaving}
+              >
+                {alertsSaving
+                  ? t("usage.savingAlerts")
+                  : alertsSaved
+                    ? t("usage.savedAlerts")
+                    : t("usage.saveAlerts")}
+              </button>
+            </div>
+          </form>
+        </div>
       </Modal>
     </div>
   );
