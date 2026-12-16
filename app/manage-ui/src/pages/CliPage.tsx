@@ -7,6 +7,7 @@ import { usePageCache } from "../lib/usePageCache";
 import { useRegisterPageRefresh, useRegisterPageLoading } from "../lib/page-refresh";
 import { useStickyState } from "../lib/useStickyState";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 
 type InfoState = { loading: boolean; error: string | null; data: CliInfo | null };
 
@@ -166,7 +167,13 @@ export default function CliPage() {
 
       <div className="cli-body">
         <div className="cli-main-content">
-          {error && <div className="error">{t("cli.errorPrefix", { error })}</div>}
+          {error && (
+            <ErrorBanner
+              message={t("cli.errorPrefix", { error })}
+              onRetry={() => Promise.all([refresh(), refreshUsage()])}
+              loading={loading}
+            />
+          )}
           {!loading && !error && tools.length === 0 && <p className="muted">{t("cli.emptyPath")}</p>}
           {!loading && !error && tools.length > 0 && sorted.length === 0 && <p className="muted">{t("cli.noMatch")}</p>}
 

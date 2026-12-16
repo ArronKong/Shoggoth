@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import { SkeletonShape } from "../components/Skeleton";
 import type {
   CustomModelProvider,
@@ -1415,7 +1416,11 @@ export default function ModelsPage() {
       )}
 
       {(error || catalogError) && (
-        <div className="error">{t("models.error", { msg: error || catalogError })}</div>
+        <ErrorBanner
+          message={t("models.error", { msg: error || catalogError })}
+          onRetry={refreshAccountsAndModels}
+          loading={loading}
+        />
       )}
       {showModelsPane && !error && !catalogError && displayModels.length === 0 && (
         <p className="muted">{t("models.empty")}</p>
