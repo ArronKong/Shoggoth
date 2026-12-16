@@ -88,6 +88,20 @@ test("response byte limits and provider rate errors are enforced", async () => {
   await assert.rejects(requestPublic("https://public.example",{ lookup, maxBytes:4, request:fakeRequest([{body:"12345"}],[]) }), {code:"WEB_TOO_LARGE"});
   await assert.rejects(requestPublic("https://public.example",{ lookup, request:fakeRequest([{status:429}],[]) }), {code:"WEB_RATE_LIMITED"});
 });
+test("only an opt-in GitHub public GET exposes quota responses to the activity reader", async () => {
+  const lookup = async () => [{ address:"8.8.8.8", family:4 }];
+  const url = "https://api.github.com/repos/octo/example";
+  const options = status => ({ lookup, captureGithubQuota: true, request: fakeRequest([
+    { status, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1797134841" } }], []) });
+  for (const status of [403,429]) {
+    const response = await requestPublic(url, options(status));
+    assert.equal(response.status, status);
+    assert.equal(response.headers["x-ratelimit-remaining"], "0");
+    await assert.rejects(requestPublic(url, { ...options(status), captureGithubQuota:false }));
+    await assert.rejects(requestPublic("https://public.example", options(status)));
+    await assert.rejects(requestPublic(url, { ...options(status), providerRequest:true }));
+  }
+});
 test("HTML is extracted without executing or retaining scripts", async () => {
   const html = '<html><head><title>A &amp; B</title><style>HIDDEN</style></head><body><h1>Hello</h1><script>PRIVATE SCRIPT</script><p>world &#x4e2d;</p></body></html>';
   const value = extractHtml(html); assert.equal(value.title,"A & B"); assert.match(value.text,/Hello/); assert.match(value.text,/world 中/); assert.doesNotMatch(value.text,/HIDDEN|SCRIPT/);

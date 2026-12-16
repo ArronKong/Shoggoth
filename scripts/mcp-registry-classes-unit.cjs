@@ -38,6 +38,22 @@ test("featured GitHub remains discoverable when its version history fills the fi
  assert.equal(item.options[0].transport.url,"https://api.githubcopilot.com/mcp/");
  assert.ok(item.options[0].fields.some(f=>f.name==="Authorization"&&f.secret));
 });
+test("shutdown aborts concurrent registry reads and a new lifecycle can fetch the same key", async () => {
+  let first = true, calls = 0;
+  const client = new McpRegistryClient({ fetch: async (_, { signal }) => {
+    calls++;
+    if (first) await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    return new Response(JSON.stringify({ servers: [], metadata: {} }));
+  } });
+  const pending = ["mail", "web", "files", "code"].map(search =>
+    assert.rejects(client.list({ search }), { code: "MCP_REGISTRY_UNAVAILABLE" }));
+  client.cancelPendingReads();
+  await Promise.all(pending);
+  first = false;
+  assert.deepEqual((await client.list({ search: "mail" })).items, []);
+  assert.equal(calls, 5);
+});
+
 test("recorded Registry classes have exact provenance and fork/paid claims grant no special execution path",()=>{
  for(const e of manifest.entries)assert.equal(crypto.createHash("sha256").update(fs.readFileSync(path.join(dir,e.file))).digest("hex"),e.sha256,e.file);
  const fork=manifest.entries.find(e=>e.classes.includes("fork"));assert.equal(fork.synthetic,false);assert.equal(fork.provenance.fork,true);assert.ok(fork.provenance.parent.startsWith("https://github.com/"));

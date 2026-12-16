@@ -123,7 +123,31 @@ async function readJson(response) {
 }
 class McpRegistryClient {
   constructor(options={}) {this.fetch=options.fetch||require("./mcp-http-fetch").getMcpFetch();this.now=options.now||Date.now;this.ttlMs=options.ttlMs??5*60*1000;this.baseUrl=BASE;this.packageLauncher=options.packageLauncher||new McpPackageLauncher();this.cache=new Map();this.seenCursors=new Map();this.featured=Array.isArray(options.featured)?[...options.featured]:FEATURED;this.featuredConcurrency=Number.isInteger(options.featuredConcurrency)&&options.featuredConcurrency>0?options.featuredConcurrency:4;this.featuredCache=null;this.featuredInFlight=null;}
-  async _fetch(url) {const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);try{return await readJson(await this.fetch(url,{signal:controller.signal,redirect:"error",headers:{accept:"application/json"}}));}catch(e){if(typeof e?.code==="string"&&e.code.startsWith("MCP_"))throw e;fail("MCP_REGISTRY_UNAVAILABLE");}finally{clearTimeout(timer);}}
+  // Registry discovery may still be reading a response when the desktop
+  // closes. A stopped Service must not wait for the full network timeout.
+  #reads = new Set();
+  #cancelGeneration = 0;
+  cancelPendingReads() {
+    this.#cancelGeneration += 1;
+    for (const controller of this.#reads) controller.abort();
+  }
+  async _fetch(url) {
+    const controller = new AbortController();
+    this.#reads.add(controller);
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await this.fetch(url, { signal: controller.signal, redirect: "error", headers: { accept: "application/json" } });
+      const data = await readJson(response);
+      controller.signal.throwIfAborted();
+      return data;
+    } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("MCP_")) throw error;
+      fail("MCP_REGISTRY_UNAVAILABLE");
+    } finally {
+      this.#reads.delete(controller);
+      clearTimeout(timer);
+    }
+  }
   async _availability(item) {
     for(const option of item.options) {
       option.available=true;option.errorCode=null;
@@ -148,13 +172,14 @@ class McpRegistryClient {
   async listFeatured() {
     if(this.featuredCache&&this.now()-this.featuredCache.cachedAt<this.ttlMs)return clone(this.featuredCache);
     if(this.featuredInFlight)return this.featuredInFlight.then(clone);
+    const generation=this.#cancelGeneration;
     const run=(async()=>{
       const names=[...this.featured];
       const matched=new Array(names.length).fill(null);
       let cursor=0,hadFailure=false;
       const workerCount=Math.min(this.featuredConcurrency,names.length);
       await Promise.all(Array.from({length:workerCount},async()=>{
-        while(cursor<names.length){
+        while(cursor<names.length&&this.#cancelGeneration===generation){
           const index=cursor++;
           const name=names[index];
           try{
@@ -165,6 +190,7 @@ class McpRegistryClient {
           }
         }
       }));
+      if(this.#cancelGeneration!==generation)fail("MCP_REGISTRY_UNAVAILABLE");
       const items=matched.filter(Boolean);
       if(!items.length&&hadFailure)fail("MCP_REGISTRY_UNAVAILABLE");
       const result={items,nextCursor:null,featured:names,cachedAt:this.now()};

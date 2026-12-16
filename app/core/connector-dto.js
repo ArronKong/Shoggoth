@@ -182,8 +182,12 @@ function validateConnectorResult(method,value){
     &&Number.isSafeInteger(r.expiresAt)&&r.expiresAt>=0&&(r.errorCode===null||text(r.errorCode,128)&&/^[A-Z][A-Z0-9_]*$/u.test(r.errorCode));
   else if(method==="connector.mcp.approvals.list")valid=exact(r,["items","generation"])&&revision(r.generation)&&Array.isArray(r.items)&&r.items.length<=128&&r.items.every(a=>
     exact(a,["requestId","backendId","agentId","sessionId","toolName","serverId","argumentsPreview","argumentDigest","reason","createdAt","expiresAt"])
-    &&id(a.requestId)&&["openclaw","hermes"].includes(a.backendId)&&id(a.agentId)&&text(a.sessionId,4096)
-    &&(/^mcp_server_[a-z_]+$/u.test(a.toolName)||Object.hasOwn(require("./apple-device-contract").TOOL_OPERATIONS,a.toolName))
+    &&id(a.requestId)&&id(a.agentId)&&text(a.sessionId,4096)
+    &&(a.backendId==="shoggoth"
+      ? /^deferred-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(a.requestId)
+        &&a.toolName==="Write"&&["pi","opencode"].includes(a.serverId)&&a.sessionId.length>0&&a.expiresAt!==null
+      : ["openclaw","hermes"].includes(a.backendId)&&!a.requestId.startsWith("deferred-")
+        &&(/^mcp_server_[a-z_]+$/u.test(a.toolName)||Object.hasOwn(require("./apple-device-contract").TOOL_OPERATIONS,a.toolName)))
     &&(a.serverId===null||id(a.serverId))&&text(a.argumentsPreview,12002)&&/^[a-f0-9]{64}$/u.test(a.argumentDigest)&&text(a.reason,1024)
     &&Number.isSafeInteger(a.createdAt)&&a.createdAt>=0
     &&(a.expiresAt===null||Number.isSafeInteger(a.expiresAt)&&a.expiresAt>=a.createdAt));
@@ -192,5 +196,11 @@ function validateConnectorResult(method,value){
   else if(method==="connector.mcp.request.complete")valid=publicRequest(r);
   if(!valid)invalid();return r;
 }
-module.exports={CONNECTOR_METHODS:METHODS,RETIRED_CONNECTOR_METHODS:RETIRED,validateConnectorParams,validateConnectorResult,
+function deferredWriteApprovalKey(params) {
+  const { requestId, argumentDigest, approved } = validateConnectorParams("connector.mcp.approvals.resolve", params);
+  if (!requestId.startsWith("deferred-")) invalid();
+  return require("node:crypto").createHash("sha256")
+    .update(JSON.stringify(["pi-deferred-write-v1", requestId, argumentDigest, approved])).digest("hex");
+}
+module.exports={CONNECTOR_METHODS:METHODS,RETIRED_CONNECTOR_METHODS:RETIRED,validateConnectorParams,validateConnectorResult,deferredWriteApprovalKey,
   connectorId:id,connectorService:id,connectorText:text,connectorExact:exact,connectorJson:json,isPublicMcpServer:publicServer};

@@ -4,7 +4,9 @@ import type {
   AgentManagedFilesPage,
   InteractiveApprovalChoice,
   DesktopProductTelemetryBridge,
+  DesktopStorageBridge,
   UnifiedCronJob,
+  FollowUpItem, FollowUpDetail, FollowUpChange, FollowUpDesktopBridge,
   CodexAutomationSource, CodexAutomationModel, CodexAutomationRunResult,
   ChatCapabilities,
   ChatCacheScope,
@@ -183,6 +185,11 @@ export class ApiError extends Error {
 
 // 所有 JSON 请求共用结构化错误映射，调用方可以稳定定位字段与阶段。
 export async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  if (typeof init?.body === "string") {
+    const headers = new Headers(init.headers);
+    if (!headers.has("content-type")) headers.set("Content-Type", "application/json");
+    init = { ...init, headers };
+  }
   const res = await fetch(url, init);
   const text = await res.text();
   let data: unknown = {};
@@ -295,6 +302,66 @@ function searchParams(input: Record<string, unknown>): string {
   appendSearchParams(params, input);
   const qs = params.toString();
   return qs ? `?${qs}` : "";
+}
+
+// Approval and receipt checks are available only through the desktop preload.
+export function followUpDesktop() {
+  type Host = { followUp?: FollowUpDesktopBridge };
+  const host = window as Window & { openclawDesktop?: Host; companionPanel?: Host };
+  return host.openclawDesktop?.followUp ?? host.companionPanel?.followUp;
+}
+
+type FollowUpMailSource = "composio" | "native_gmail";
+export type FollowUpCapabilities = {
+  supported: boolean;
+  sources: (FollowUpMailSource | "product_offer" | "github_pr" | "workspace_file")[];
+  deadline: boolean;
+  analyze: boolean;
+  draft: boolean;
+  approve: boolean;
+};
+
+export async function getFollowUpCapabilities(backend: string, agentId: string, signal?: AbortSignal,
+  mail?: { account: string; source?: FollowUpMailSource }): Promise<FollowUpCapabilities> {
+  const query = new URLSearchParams({ backend, agentId });
+  if (mail) {
+    query.set("account", mail.account);
+    if (mail.source !== undefined) query.set("source", mail.source);
+  }
+  try {
+    return await jsonFetch<FollowUpCapabilities>(`/__api/follow-ups/capabilities?${query}`, { signal, cache: "no-store" });
+  } catch (error) {
+    if (error instanceof ApiError && [404, 405].includes(error.status)) {
+      return { supported: false, sources: [], deadline: false, analyze: false, draft: false, approve: false };
+    }
+    throw error;
+  }
+}
+
+type FollowUpListFilters = {
+  sessionKey?: string;
+  view?: "all" | "history";
+  state?: Exclude<FollowUpItem["state"], "completed" | "canceled" | "failed">;
+  cursor?: string;
+  limit?: number;
+};
+
+export function listFollowUps(backend: string, agentId: string, signal?: AbortSignal, filters: FollowUpListFilters = {}) {
+  return jsonFetch<{ supported: boolean; items: FollowUpItem[]; nextCursor?: string | null }>(
+    `/__api/follow-ups${searchParams({ ...filters, backend, agentId })}`, { signal, cache: "no-store" });
+}
+
+export function getFollowUp(backend: string, agentId: string, id: string, signal?: AbortSignal, sessionKey?: string, readVersion?: string) {
+  return jsonFetch<{ item: FollowUpDetail }>(
+    `/__api/follow-ups/detail${searchParams({ backend, agentId, id, sessionKey, readVersion })}`, { signal, cache: "no-store" });
+}
+
+export function changeFollowUp(backend: string, agentId: string, id: string,
+  expectedRevision: number, operationId: string, change: FollowUpChange) {
+  return jsonFetch<{ item: FollowUpItem }>("/__api/follow-ups/command", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ backend, agentId, id, expectedRevision, operationId, ...change }),
+  });
 }
 
 export async function listCronJobs(filters: CronListFilters = {}): Promise<UnifiedCronJob[]> {
@@ -902,6 +969,12 @@ export async function removeModelConfig(
     operationId,
   );
 }
+export function getDesktopStorage(): DesktopStorageBridge | null {
+  if (typeof window === "undefined") return null;
+  const storage = (window as unknown as { openclawDesktop?: { storage?: DesktopStorageBridge } }).openclawDesktop?.storage;
+  return typeof storage?.read === "function" && typeof storage.open === "function" ? storage : null;
+}
+
 // Browser previews have no telemetry bridge and never fall back to HTTP/fetch.
 export function getDesktopProductTelemetry(): DesktopProductTelemetryBridge | null {
   if (typeof window === "undefined") return null;
@@ -1854,12 +1927,21 @@ export async function listAgents(
   const { agents } = await jsonFetch<{ agents: UnifiedAgent[] }>(
     `/__api/agents?backend=${encodeURIComponent(backend)}&lifecycle=${encodeURIComponent(lifecycle)}`,
   );
-  return backend === "shoggoth" ? (agents || []).filter((agent) => !agent.runtime || isVisibleRuntime(agent.runtime))
-    : agents || [];
+  return agents || [];
+}
+
+export async function getChatHtmlAttachment(backend: string, sessionKey: string, artifactId: string) {
+  const query = new URLSearchParams({ sessionKey, artifactId });
+  const data = await jsonFetch<{ html?: unknown }>(agentUrl(backend, sessionKey.split(":")[1], "/chat-html-attachment") + "&" + query);
+  if (typeof data?.html !== "string" || !data.html) throw new Error("HTML attachment unavailable");
+  return { html: data.html };
 }
 
 function agentUrl(backend: string, id: string, suffix = ""): string {
   return `/__api/agents/${encodeURIComponent(id)}${suffix}?backend=${encodeURIComponent(backend)}`;
+}
+export async function reconnectAgent(backend: string, id: string): Promise<{ connected: boolean }> {
+  return jsonFetch(agentUrl(backend, id, "/reconnect"), { method: "POST" });
 }
 export async function getAgent(backend: string, id: string): Promise<UnifiedAgentDetail> {
   const { agent } = await jsonFetch<{ agent: UnifiedAgentDetail }>(agentUrl(backend, id));
@@ -2096,6 +2178,16 @@ export async function explainAgentMemory(backend: string, id: string, memoryId: 
   );
   return explanation;
 }
+export function listMemoryPreferences(backend: string, id: string, evidenceId?: string) {
+  return jsonFetch<{ enabled: boolean; items: import("../types").MemoryPreference[] }>(
+    agentUrl(backend, id, "/memory-preferences") + (evidenceId ? `&evidenceId=${encodeURIComponent(evidenceId)}` : ""),
+  );
+}
+export function decideMemoryPreference(backend: string, id: string, input: import("../types").PreferenceDecision) {
+  return jsonFetch<{ action: string; memoryId: string | null }>(agentUrl(backend, id, "/memory-preferences"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+}
 export async function listAgentMemoryCandidates(
   backend: string, id: string, status: "pending" | "accepted" | "rejected" | "all" = "pending",
   cursor = 0, limit = 50, expectedRevision?: number,
@@ -2291,7 +2383,7 @@ export function importManagedAgentFile(backend: string, id: string, file: File, 
 }
 
 export function getManagedAgentFile(backend: string, id: string, fileId: string, signal?: AbortSignal) {
-  return jsonFetch<{ file: AgentManagedFile; path: string | null }>(
+  return jsonFetch<{ file: AgentManagedFile; path: string | null; revealOnly?: boolean }>(
     agentUrl(backend, id, `/managed-files/${encodeURIComponent(fileId)}`), { signal },
   );
 }
@@ -2302,11 +2394,11 @@ export function locateManagedAgentFile(backend: string, id: string, fileId: stri
 
 export async function revealManagedAgentFile(backend: string, id: string, fileId: string, open = false) {
   if (open) {
-    const { file, path } = await getManagedAgentFile(backend, id, fileId);
+    const { file, path, revealOnly } = await getManagedAgentFile(backend, id, fileId);
     if (!path) throw new ApiError("The file is no longer available.", {
       status: 404, code: file.status === "deleted" ? "AGENT_FILE_DELETED" : "AGENT_FILE_MISSING",
     });
-    return openPath(path);
+    return revealOnly ? revealPath(path) : openPath(path);
   }
   const { path } = await locateManagedAgentFile(backend, id, fileId);
   await revealPath(path);
@@ -2908,8 +3000,8 @@ export async function getBackendRunDetail(
   );
 }
 
-export async function getDashboardLiveWork(): Promise<DashboardLiveWork> {
-  return jsonFetch<DashboardLiveWork>("/__api/dashboard/live");
+export async function getDashboardLiveWork(scope: "dashboard" | "chat-cron" = "dashboard"): Promise<DashboardLiveWork> {
+  return jsonFetch<DashboardLiveWork>(scope === "chat-cron" ? "/__api/dashboard/live?scope=chat-cron" : "/__api/dashboard/live");
 }
 
 export async function respondBackendPrompt(

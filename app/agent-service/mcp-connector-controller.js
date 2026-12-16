@@ -98,9 +98,12 @@ class McpConnectorController {
   }
   assertOpen() { if (this.closed) fail("MCP_CONNECTORS_UNAVAILABLE"); }
   stopAdmission() {
-    this.closed = true; this.runs.clear(); this.toolDescriptions.clear(); this.agentSetup.stop();
+    this.closed = true;
+    for (const id of this.runs.keys()) this.releaseRun(id);
+    this.toolDescriptions.clear(); this.agentSetup.stop();
     for (const timer of this.googleSignInTimers.values()) clearTimeout(timer);
     this.googleSignInTimers.clear();
+    this.registry?.cancelPendingReads?.();
   }
   // A Personal-mode callback may arrive after the settings sheet closes.
   // Poll only pending Google connections. Unchanged sign-in state never writes to the registry.
@@ -199,13 +202,26 @@ class McpConnectorController {
     try { this.persistRequests(); } catch (error) { this.requests.delete(request.requestId); throw error; }
     this.projectRequest(request);
   }
-  captureRun(run) {
+  captureRun(run, { external = false } = {}) {
     if (this.closed || !run?.id) return;
     if (this.runs.has(run.id)) return;
-    this.runs.set(run.id, { profileId: run.profileId, ids: new Set(this.store.list().servers.filter(s => this.store.isAvailable(s.id, run.profileId)).map(s => s.id)) });
-    if (this.runs.size > 512) this.runs.delete(this.runs.keys().next().value);
+    const ids = new Set(this.store.list().servers.filter(s => this.store.isAvailable(s.id, run.profileId)).map(s => s.id));
+    // Keep virtual servers out of the shared connector registry and federation.
+    const extensions = external ? null : this.nativeExtensions;
+    extensions?.captureRun(run);
+    this.runs.set(run.id, { profileId: run.profileId, ids, extensions });
+    if (this.runs.size > 512) this.releaseRun(this.runs.keys().next().value);
   }
-  releaseRun(id) { this.runs.delete(id); }
+  releaseRun(id) {
+    const snapshot = this.runs.get(id);
+    this.runs.delete(id);
+    snapshot?.extensions?.releaseRun(id);
+  }
+  extensionsForRun(profileId, runId) {
+    const snapshot = this.runs.get(runId);
+    return !this.closed && snapshot?.profileId === profileId && snapshot?.extensions === this.nativeExtensions
+      ? snapshot?.extensions : null;
+  }
   available(profileId, runId) {
     this.assertOpen();
     const snapshot = runId ? this.runs.get(runId) : null;

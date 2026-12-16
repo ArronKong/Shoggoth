@@ -175,7 +175,9 @@ const textModel = value => {
     : result.profileId !== undefined || result.bindingId !== undefined || result.model !== undefined) invalid();
   return result;
 };
-const memory = object({ search, textModel });
+const memoryFields = { search, textModel, temporal: bool, relations: bool };
+const memory = object(memoryFields);
+const agentMemory = object({ ...memoryFields, quickCapture: bool, preferences: bool });
 // Alias collisions use upstream's insertion order (last wins). Unlike Profile
 // maps, sorting these keys would change the user's model selection semantics.
 const models = value => {
@@ -227,7 +229,7 @@ const entries = value => {
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(key)
       || ["__proto__", "prototype", "constructor"].includes(key)) invalid();
-    shape[key] = object({ memory, models });
+    shape[key] = object({ memory: agentMemory, models });
   }
   return record(value, Object.fromEntries(Object.entries(shape).sort(([a], [b]) => a.localeCompare(b))));
 };
