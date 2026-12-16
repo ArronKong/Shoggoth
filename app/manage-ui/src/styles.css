@@ -57,7 +57,7 @@
   --ui-floating-surface-filter: blur(24px) saturate(160%);
   --ui-floating-surface-radius: var(--ui-radius-card);
   --ui-floating-surface-border: 0;
-  --ui-floating-surface-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.05);
+  --ui-floating-surface-shadow: 0 0 50px -12px rgba(0, 0, 0, 0.15);
   --ui-floating-surface-padding: 24px;
   --ui-motion-state: 140ms;
   --ui-motion-popover: 200ms;
@@ -149,7 +149,7 @@ body {
 }
 
 /* These controls also appear inside selectable Markdown and report content. */
-:where(button, summary, .code-block-header, .chat-html-bar) {
+:where(button, summary, .code-block-header) {
   user-select: none;
 }
 
@@ -385,7 +385,7 @@ body:has(.nav-pinned[data-reordering]) .nav-pin-notice { display: none; }
 /* ── 再点一次已选中的导航项 = 刷新本页，图标随即播一段动画（R371/R372/R373）。后端
    数据本来就没变化时页面一动不动，这段动画是「确实刷了」唯一的可见证据。
 
-   只有设置仍是整体旋转的 `<img>`（齿轮转动，语义天然贴合）——选择器必须钉在
+   设置与插件使用整体旋转的 `<img>`，选择器必须钉在
    `img.nav-icon` 上，否则内联 SVG 的图标会连壳一起转，压掉自己的专属动画。其余需要
    局部动画的图标是内联 SVG（components/NavIcons.tsx）；灵感的导出 SVG
    放在容器内，只让种子舒展回摆，不命中齿轮的整体旋转。
@@ -639,6 +639,13 @@ body[data-immersive] .nav-link:hover:not(.active) {
 }
 @media (max-height: 640px) {
   .nav-primary { --nav-primary-gap: 2px; }
+}
+/* 矮窗给十个主导航入口、底部设置与首个固定页各留出可点击的空间。 */
+@media (max-height: 574px) {
+  .nav-primary { --nav-primary-gap: 0px; }
+  .nav-primary-links .nav-link { height: 34px; }
+  .nav:has(.nav-bottom > :nth-child(2)) .nav-primary-links .nav-link { height: 30px; }
+  .nav:has(.nav-primary-links .active) .nav-blob-fill { scale: .85; }
 }
 @media (max-width: 720px) {
   .nav-primary { --nav-primary-inset: 106px; }

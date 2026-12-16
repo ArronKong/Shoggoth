@@ -20,6 +20,13 @@
 .settings-memory-agents { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 20px 0; font-size: 13px; }
 .settings-memory-agents p { margin: 0; }
 .settings-memory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding-top: 16px; border-top: 1px solid var(--ui-hairline); }
+.settings-memory-body form:has(.settings-memory-actions button[type="submit"]:enabled) .settings-memory-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--ui-surface-1);
+  padding: 12px 10px;
+}
 .settings-memory-actions p { flex: 1 1 160px; margin: 0; font-size: 12px; color: var(--ui-text-2); }
 @media (max-width: 720px) {
   .settings-memory-body { padding: 0 16px 16px; }
