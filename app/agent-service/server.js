@@ -3538,6 +3538,8 @@ function createAgentService(options) {
       }),
       getDomainAvailability: domainAvailabilitySnapshot,
       onFatalDomainError: (domain, error) => reportDomainFatal(domain, error, ownerToken),
+      getProfilesByBackend: (backendId) => productStore.listAgentProfiles()
+        .filter((profile) => profile.backendId === backendId),
       describeCronRun,
       getRunSessionKey: (run) => workRunCoordinator.getRunSessionKey?.(run) ?? null,
       getCronOutput: (run) => workRunCoordinator.getCronOutput?.(run) ?? null,
