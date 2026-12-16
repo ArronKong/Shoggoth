@@ -9,7 +9,15 @@ const McpConnectorIcon = lazy(() => import("./McpConnectorIcon"));
 // icon footprint visible while the first pending request loads the bundled logos.
 export default function ChatConnectorIcon(props: ComponentProps<typeof McpConnectorIconComponent>) {
   const fallback = mcpIconFallback(props.name, props.identity);
-  return <Suspense fallback={<span className={s.icon} data-tone={fallback.tone} aria-hidden="true">{fallback.initials}</span>}>
-    <McpConnectorIcon {...props} />
-  </Suspense>;
+  return (
+    <Suspense
+      fallback={
+        <span className={s.icon} data-tone={fallback.tone} aria-hidden="true">
+          {fallback.initials}
+        </span>
+      }
+    >
+      <McpConnectorIcon {...props} />
+    </Suspense>
+  );
 }

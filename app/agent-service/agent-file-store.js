@@ -4,20 +4,32 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { assertPrivateDirectory, ensurePrivateDirectoryTree, lstatIfExists } = require("./security");
-const { fsyncPrivateParent, readPrivateFile, recoverInterruptedPrivateFile, writeFully } = require("./private-file");
+const {
+  fsyncPrivateParent,
+  readPrivateFile,
+  recoverInterruptedPrivateFile,
+  writeFully,
+} = require("./private-file");
 const { isAgentHomeWorkspace } = require("./chat-workspace");
 const fileProtocol = require("./agent-file-protocol");
 
-const { FILE_ID, PROFILE_ID, UPLOAD_ID, MAX_FILE_BYTES, fail, filename, validateFile } = fileProtocol;
+const { FILE_ID, PROFILE_ID, UPLOAD_ID, MAX_FILE_BYTES, fail, filename, validateFile } =
+  fileProtocol;
 const RECORD = ".shoggoth-file.json";
 const STAGING = /^\.stage-[a-f0-9]{64}-[A-Za-z0-9]{6}$/u;
 const MAX_RECORD_BYTES = 8 * 1024;
 const MAX_FILES = 2048;
 const MAX_WRITES = 4;
-const IMPORT_SOURCE = Object.freeze({ kind: "import", runId: null, sourceId: null, sessionKey: null });
+const IMPORT_SOURCE = Object.freeze({
+  kind: "import",
+  runId: null,
+  sourceId: null,
+  sessionKey: null,
+});
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const sameInode = (a, b) => a.dev === b.dev && a.ino === b.ino;
-const sameFile = (a, b) => sameInode(a, b) && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+const sameFile = (a, b) =>
+  sameInode(a, b) && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 const owns = (stat) => typeof process.getuid !== "function" || stat.uid === process.getuid();
 const regular = (stat) => !!stat?.isFile() && stat.nlink === 1 && owns(stat);
 const privateRegular = (stat) => regular(stat) && (stat.mode & 0o077) === 0;
@@ -52,27 +64,51 @@ function fileIdFromStorageKey(key) {
   return FILE_ID.test(fileId) ? fileId : null;
 }
 
-async function readBoundedFile(target, { privateFile = false, offset = 0, limit = MAX_FILE_BYTES } = {}) {
+async function readBoundedFile(
+  target,
+  { privateFile = false, offset = 0, limit = MAX_FILE_BYTES } = {},
+) {
   const valid = privateFile ? privateRegular : regular;
   let handle;
   try {
     const before = await fs.promises.lstat(target);
-    if (!valid(before) || await fs.promises.realpath(target) !== target) fail("AGENT_FILE_INVALID");
+    if (!valid(before) || (await fs.promises.realpath(target)) !== target)
+      fail("AGENT_FILE_INVALID");
     if (before.size > MAX_FILE_BYTES) fail("AGENT_FILE_TOO_LARGE");
-    handle = await fs.promises.open(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    handle = await fs.promises.open(
+      target,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    );
     const opened = await handle.stat();
     if (!valid(opened) || !sameFile(before, opened)) fail("AGENT_FILE_SOURCE_CHANGED");
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > opened.size
-      || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_FILE_BYTES) fail("AGENT_FILE_INVALID");
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset > opened.size ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_FILE_BYTES
+    )
+      fail("AGENT_FILE_INVALID");
     const bytes = Buffer.alloc(Math.min(opened.size - offset, limit));
-    for (let written = 0; written < bytes.length;) {
-      const { bytesRead } = await handle.read(bytes, written, bytes.length - written, offset + written);
+    for (let written = 0; written < bytes.length; ) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        written,
+        bytes.length - written,
+        offset + written,
+      );
       if (!bytesRead) fail("AGENT_FILE_SOURCE_CHANGED");
       written += bytesRead;
     }
     const after = await handle.stat();
     const installed = await fs.promises.lstat(target);
-    if (!valid(after) || !valid(installed) || !sameFile(opened, after) || !sameFile(opened, installed)) {
+    if (
+      !valid(after) ||
+      !valid(installed) ||
+      !sameFile(opened, after) ||
+      !sameFile(opened, installed)
+    ) {
       fail("AGENT_FILE_SOURCE_CHANGED");
     }
     return bytes;
@@ -85,19 +121,39 @@ async function readBoundedFile(target, { privateFile = false, offset = 0, limit 
 }
 
 async function readWorkspaceOutput(paths, { profileId, workspace, relativePath }) {
-  if (typeof workspace !== "string" || !path.isAbsolute(workspace) || typeof relativePath !== "string"
-    || relativePath.includes("\\") || relativePath.split("/").some(part => !part || part === "." || part === "..")) {
+  if (
+    typeof workspace !== "string" ||
+    !path.isAbsolute(workspace) ||
+    typeof relativePath !== "string" ||
+    relativePath.includes("\\") ||
+    relativePath.split("/").some((part) => !part || part === "." || part === "..")
+  ) {
     fail("AGENT_FILE_INVALID");
   }
   const root = await fs.promises.realpath(workspace);
   if (root !== path.resolve(workspace)) fail("AGENT_FILE_INVALID");
   const target = path.join(root, relativePath);
-  const forbidden = [paths.cacheDir, paths.profileDir, paths.runtimeDir, path.join(paths.userDataRoot, "credentials"),
+  const forbidden = [
+    paths.cacheDir,
+    paths.profileDir,
+    paths.runtimeDir,
+    path.join(paths.userDataRoot, "credentials"),
     path.join(paths.userDataRoot, "config.json"),
-    ...[".codex", ".claude", ".pi", ".openclaw", ".hermes", ".config/opencode", "Library/Keychains"]
-      .map(dir => path.join(paths.homeDir, dir))];
-  if (forbidden.some(dir => inside(dir, target))
-    || (inside(paths.stateDir, target) && !isAgentHomeWorkspace(paths, profileId, root))) fail("AGENT_FILE_INVALID");
+    ...[
+      ".codex",
+      ".claude",
+      ".pi",
+      ".openclaw",
+      ".hermes",
+      ".config/opencode",
+      "Library/Keychains",
+    ].map((dir) => path.join(paths.homeDir, dir)),
+  ];
+  if (
+    forbidden.some((dir) => inside(dir, target)) ||
+    (inside(paths.stateDir, target) && !isAgentHomeWorkspace(paths, profileId, root))
+  )
+    fail("AGENT_FILE_INVALID");
   return readBoundedFile(target);
 }
 
@@ -118,11 +174,13 @@ class AgentFileStore {
     this.now = now;
   }
 
-  open() { this.#open = true; }
+  open() {
+    this.#open = true;
+  }
 
   async close() {
     this.#open = false;
-    await Promise.allSettled([...this.#pending.values()].map(item => item.promise));
+    await Promise.allSettled([...this.#pending.values()].map((item) => item.promise));
     this.#profiles.clear();
   }
 
@@ -132,14 +190,19 @@ class AgentFileStore {
     return root;
   }
 
-  forgetProfile(profileId) { this.#profiles.delete(profileId); }
+  forgetProfile(profileId) {
+    this.#profiles.delete(profileId);
+  }
 
   #assertActive(profileId) {
     if (!this.#open) fail("AGENT_FILE_UNAVAILABLE");
-    if (this.productStore.getAgentProfile(profileId)?.enabled !== true) fail("AGENT_FILE_NOT_FOUND");
+    if (this.productStore.getAgentProfile(profileId)?.enabled !== true)
+      fail("AGENT_FILE_NOT_FOUND");
   }
 
-  #directory(record) { return path.join(filesRoot(this.paths, record.file.profileId), record.file.fileId); }
+  #directory(record) {
+    return path.join(filesRoot(this.paths, record.file.profileId), record.file.fileId);
+  }
 
   #write(directory, record) {
     checkDirectory(directory);
@@ -151,12 +214,17 @@ class AgentFileStore {
     try {
       writeFully(fs, fd, JSON.stringify(record) + "\n");
       fs.fsyncSync(fd);
-    } finally { fs.closeSync(fd); }
+    } finally {
+      fs.closeSync(fd);
+    }
     // The published record is the recovery authority. An interrupted write
     // either leaves it intact or installs the complete new intent.
     fs.renameSync(temp, target);
-    try { fsyncPrivateParent(directory); }
-    catch (error) { fail("AGENT_FILE_COMMIT_UNCERTAIN", error); }
+    try {
+      fsyncPrivateParent(directory);
+    } catch (error) {
+      fail("AGENT_FILE_COMMIT_UNCERTAIN", error);
+    }
   }
 
   #read(directory, profileId, fileId) {
@@ -164,11 +232,22 @@ class AgentFileStore {
     const target = path.join(directory, RECORD);
     const recovery = recoverInterruptedPrivateFile(target, { trustedRoot: this.paths.trustedRoot });
     if (recovery === "uncertain") fail("AGENT_FILE_COMMIT_UNCERTAIN");
-    const record = JSON.parse(readPrivateFile(target, { trustedRoot: this.paths.trustedRoot, maxBytes: MAX_RECORD_BYTES }));
-    if (record.version !== 1 || !FILE_ID.test(record.intent) || record.file?.fileId !== fileId
-      || (record.pendingName !== null && filename(record.pendingName) !== record.pendingName)) fail("AGENT_FILE_INVALID");
+    const record = JSON.parse(
+      readPrivateFile(target, { trustedRoot: this.paths.trustedRoot, maxBytes: MAX_RECORD_BYTES }),
+    );
+    if (
+      record.version !== 1 ||
+      !FILE_ID.test(record.intent) ||
+      record.file?.fileId !== fileId ||
+      (record.pendingName !== null && filename(record.pendingName) !== record.pendingName)
+    )
+      fail("AGENT_FILE_INVALID");
     validateFile(record.file, profileId);
-    if (record.file.status === "missing" || (record.file.status === "deleted" && record.pendingName !== null)) fail("AGENT_FILE_INVALID");
+    if (
+      record.file.status === "missing" ||
+      (record.file.status === "deleted" && record.pendingName !== null)
+    )
+      fail("AGENT_FILE_INVALID");
     return record;
   }
 
@@ -184,18 +263,33 @@ class AgentFileStore {
     const before = lstatIfExists(original);
     const after = lstatIfExists(destination);
     if (before) {
-      if (!privateRegular(before) || before.size !== record.file.sizeBytes
-        || fs.realpathSync(original) !== original
-        || (after && (!privateRegular(after) || !sameInode(before, after)))) fail("AGENT_FILE_CONFLICT");
+      if (
+        !privateRegular(before) ||
+        before.size !== record.file.sizeBytes ||
+        fs.realpathSync(original) !== original ||
+        (after && (!privateRegular(after) || !sameInode(before, after)))
+      )
+        fail("AGENT_FILE_CONFLICT");
       fs.renameSync(original, destination);
       fsyncPrivateParent(dir);
     } else if (after) {
-      if (!privateRegular(after) || sha256(readPrivateFile(destination, {
-        trustedRoot: this.paths.trustedRoot, maxBytes: MAX_FILE_BYTES,
-      })) !== record.file.sha256) fail("AGENT_FILE_CONFLICT");
+      if (
+        !privateRegular(after) ||
+        sha256(
+          readPrivateFile(destination, {
+            trustedRoot: this.paths.trustedRoot,
+            maxBytes: MAX_FILE_BYTES,
+          }),
+        ) !== record.file.sha256
+      )
+        fail("AGENT_FILE_CONFLICT");
     }
-    const file = { ...record.file, name: record.pendingName, revision: record.file.revision + 1,
-      updatedAt: Math.max(this.now(), record.file.updatedAt + 1) };
+    const file = {
+      ...record.file,
+      name: record.pendingName,
+      revision: record.file.revision + 1,
+      updatedAt: Math.max(this.now(), record.file.updatedAt + 1),
+    };
     const settled = { ...record, pendingName: null, file };
     this.#write(dir, settled);
     return settled;
@@ -249,9 +343,17 @@ class AgentFileStore {
 
   list({ profileId, runId, sessionKey, cursor, limit, includeMissing }) {
     const records = [...this.#entries(profileId).values()]
-      .filter(({ file }) => file.status !== "deleted" && (!runId || file.source.runId === runId)
-        && (!sessionKey || file.source.sessionKey === sessionKey))
-      .sort((left, right) => right.file.updatedAt - left.file.updatedAt || left.file.fileId.localeCompare(right.file.fileId));
+      .filter(
+        ({ file }) =>
+          file.status !== "deleted" &&
+          (!runId || file.source.runId === runId) &&
+          (!sessionKey || file.source.sessionKey === sessionKey),
+      )
+      .sort(
+        (left, right) =>
+          right.file.updatedAt - left.file.updatedAt ||
+          left.file.fileId.localeCompare(right.file.fileId),
+      );
     const items = [];
     let index = 0;
     for (const record of records) {
@@ -271,18 +373,55 @@ class AgentFileStore {
   }
 
   import(input) {
-    return this.save({ ...input, source: IMPORT_SOURCE,
-      read: () => readBoundedFile(importPath(this.paths, input.uploadId), { privateFile: true }) });
+    return this.save({
+      ...input,
+      source: IMPORT_SOURCE,
+      read: () => readBoundedFile(importPath(this.paths, input.uploadId), { privateFile: true }),
+    });
   }
 
-  save({ profileId, operationId, name, mimeType, source, sizeBytes, sha256: digest, read, assertCurrent = () => {} }) {
+  save({
+    profileId,
+    operationId,
+    name,
+    mimeType,
+    source,
+    sizeBytes,
+    sha256: digest,
+    read,
+    assertCurrent = () => {},
+  }) {
     assertCurrent();
     const id = fileIdFor(profileId, operationId);
     const now = this.now();
-    const file = validateFile({ fileId: id, profileId, name: filename(name), mimeType, source, sizeBytes,
-      sha256: digest, createdAt: now, updatedAt: now, revision: 1, status: "available" }, profileId);
-    const intent = sha256(JSON.stringify([file.name, mimeType, source.kind, source.runId,
-      source.sourceId, source.sessionKey, sizeBytes, digest]));
+    const file = validateFile(
+      {
+        fileId: id,
+        profileId,
+        name: filename(name),
+        mimeType,
+        source,
+        sizeBytes,
+        sha256: digest,
+        createdAt: now,
+        updatedAt: now,
+        revision: 1,
+        status: "available",
+      },
+      profileId,
+    );
+    const intent = sha256(
+      JSON.stringify([
+        file.name,
+        mimeType,
+        source.kind,
+        source.runId,
+        source.sourceId,
+        source.sessionKey,
+        sizeBytes,
+        digest,
+      ]),
+    );
     const previous = this.#entries(profileId).get(id);
     if (previous) {
       if (previous.intent !== intent) fail("AGENT_FILE_CONFLICT");
@@ -295,7 +434,9 @@ class AgentFileStore {
     }
     if (this.#pending.size >= MAX_WRITES) fail("AGENT_FILE_UNAVAILABLE");
     const record = { version: 1, intent, pendingName: null, file };
-    const promise = this.#install(record, read, assertCurrent).finally(() => this.#pending.delete(id));
+    const promise = this.#install(record, read, assertCurrent).finally(() =>
+      this.#pending.delete(id),
+    );
     this.#pending.set(id, { intent, promise });
     return promise;
   }
@@ -304,7 +445,11 @@ class AgentFileStore {
     const { file } = record;
     const { profileId, fileId } = file;
     const bytes = await read();
-    if (!Buffer.isBuffer(bytes) || bytes.length !== file.sizeBytes || sha256(bytes) !== file.sha256) {
+    if (
+      !Buffer.isBuffer(bytes) ||
+      bytes.length !== file.sizeBytes ||
+      sha256(bytes) !== file.sha256
+    ) {
       fail("AGENT_FILE_SOURCE_CHANGED");
     }
     assertCurrent();
@@ -317,17 +462,20 @@ class AgentFileStore {
       try {
         await handle.writeFile(bytes);
         await handle.sync();
-      } finally { await handle.close(); }
+      } finally {
+        await handle.close();
+      }
       this.#write(stage, record);
       assertCurrent();
       const entries = this.#entries(profileId);
-      const count = [...entries.values()].filter(entry => entry.file.status !== "deleted").length;
+      const count = [...entries.values()].filter((entry) => entry.file.status !== "deleted").length;
       if (count >= MAX_FILES) fail("AGENT_FILE_CAPACITY");
       const directory = this.#directory(record);
       if (lstatIfExists(directory)) fail("AGENT_FILE_CONFLICT");
       fs.renameSync(stage, directory);
-      try { fsyncPrivateParent(root); }
-      catch (error) {
+      try {
+        fsyncPrivateParent(root);
+      } catch (error) {
         this.forgetProfile(profileId);
         fail("AGENT_FILE_COMMIT_UNCERTAIN", error);
       }
@@ -345,14 +493,19 @@ class AgentFileStore {
     if (!record) fail("AGENT_FILE_NOT_FOUND");
     const nextName = filename(name);
     const view = this.#view(record);
-    if (view.file.status !== "available") fail(view.file.status === "deleted" ? "AGENT_FILE_DELETED" : "AGENT_FILE_MISSING");
-    if (nextName === record.file.name
-      && [expectedRevision, expectedRevision + 1].includes(record.file.revision)) return { file: record.file };
+    if (view.file.status !== "available")
+      fail(view.file.status === "deleted" ? "AGENT_FILE_DELETED" : "AGENT_FILE_MISSING");
+    if (
+      nextName === record.file.name &&
+      [expectedRevision, expectedRevision + 1].includes(record.file.revision)
+    )
+      return { file: record.file };
     if (record.file.revision !== expectedRevision) fail("AGENT_FILE_CONFLICT");
     const directory = this.#directory(record);
     checkDirectory(directory);
     const target = lstatIfExists(this.#payload(record, nextName));
-    if (target && (!privateRegular(target) || !sameInode(target, fs.lstatSync(view.path)))) fail("AGENT_FILE_CONFLICT");
+    if (target && (!privateRegular(target) || !sameInode(target, fs.lstatSync(view.path))))
+      fail("AGENT_FILE_CONFLICT");
     try {
       const pending = { ...record, pendingName: nextName };
       this.#write(directory, pending);
@@ -378,8 +531,12 @@ class AgentFileStore {
     if (record.file.revision !== expectedRevision) fail("AGENT_FILE_CONFLICT");
     const stat = lstatIfExists(this.#payload(record));
     if (stat && !privateRegular(stat)) fail("AGENT_FILE_CONFLICT");
-    const file = { ...record.file, status: "deleted", revision: record.file.revision + 1,
-      updatedAt: Math.max(this.now(), record.file.updatedAt + 1) };
+    const file = {
+      ...record.file,
+      status: "deleted",
+      revision: record.file.revision + 1,
+      updatedAt: Math.max(this.now(), record.file.updatedAt + 1),
+    };
     const tombstone = { ...record, file };
     try {
       this.#write(directory, tombstone);
@@ -393,5 +550,14 @@ class AgentFileStore {
   }
 }
 
-module.exports = { AgentFileStore, fileIdFor, fileIdFromStorageKey, filesRoot, payloadPath,
-  importPath, readBoundedFile, readWorkspaceOutput, sha256 };
+module.exports = {
+  AgentFileStore,
+  fileIdFor,
+  fileIdFromStorageKey,
+  filesRoot,
+  payloadPath,
+  importPath,
+  readBoundedFile,
+  readWorkspaceOutput,
+  sha256,
+};

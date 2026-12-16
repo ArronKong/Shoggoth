@@ -101,7 +101,10 @@ export function createInitialModelEditorState(
     contextWindow: model?.contextWindow == null ? "" : String(model.contextWindow),
     maxTokens: model?.maxTokens == null ? "" : String(model.maxTokens),
     reasoning: model?.reasoning ?? false,
-    advanced: model?.advanced && Object.keys(model.advanced).length ? JSON.stringify(model.advanced, null, 2) : "",
+    advanced:
+      model?.advanced && Object.keys(model.advanced).length
+        ? JSON.stringify(model.advanced, null, 2)
+        : "",
   };
   return {
     mode,
@@ -159,24 +162,21 @@ export function modelEditorReducer(
       };
     case "apply-started":
       return { ...state, phase: "applying", operationId: action.operationId, result: null };
-    case "apply-result":
-      {
-        // 后端细分状态折叠为 UI 的 applied/partial/failed 三态；结果对象仍保留
-        // 原始状态用于可见明细。终态失败必须丢弃旧 operation，重试从新 preview 开始。
-        const terminalFailure = action.result.status === "failed" || action.result.status === "compensated";
-        const phase: ModelEditorPhase = action.result.status === "applied"
-          ? "applied"
-          : terminalFailure
-            ? "failed"
-            : "partial";
+    case "apply-result": {
+      // 后端细分状态折叠为 UI 的 applied/partial/failed 三态；结果对象仍保留
+      // 原始状态用于可见明细。终态失败必须丢弃旧 operation，重试从新 preview 开始。
+      const terminalFailure =
+        action.result.status === "failed" || action.result.status === "compensated";
+      const phase: ModelEditorPhase =
+        action.result.status === "applied" ? "applied" : terminalFailure ? "failed" : "partial";
       return {
         ...state,
-        operationId: terminalFailure ? null : (action.result.operationId || state.operationId),
+        operationId: terminalFailure ? null : action.result.operationId || state.operationId,
         preview: terminalFailure ? null : state.preview,
         result: action.result,
         phase,
       };
-      }
+    }
     case "reset":
       return action.state;
     default:
@@ -186,8 +186,10 @@ export function modelEditorReducer(
 
 // dirty 比较采用完整非密钥字段；API Key 只以“当前是否输入”参与，不保留原值。
 export function isModelEditorDirty(state: ModelEditorState): boolean {
-  return state.values.apiKey.length > 0
-    || JSON.stringify(baselineFromValues(state.values)) !== JSON.stringify(state.baseline);
+  return (
+    state.values.apiKey.length > 0 ||
+    JSON.stringify(baselineFromValues(state.values)) !== JSON.stringify(state.baseline)
+  );
 }
 
 function isPositiveIntegerText(value: string): boolean {
@@ -197,7 +199,9 @@ function isPositiveIntegerText(value: string): boolean {
 }
 
 // 与后端 normalizeModelChangeRequest 对齐，只返回稳定错误码；展示层负责按当前语言翻译。
-export function validateModelEditor(state: ModelEditorState): Partial<Record<ModelEditorField, string>> {
+export function validateModelEditor(
+  state: ModelEditorState,
+): Partial<Record<ModelEditorField, string>> {
   const errors: Partial<Record<ModelEditorField, string>> = {};
   const { values } = state;
   const fieldSupported = (field: string) => state.capabilities.fields?.[field] !== false;
@@ -212,11 +216,17 @@ export function validateModelEditor(state: ModelEditorState): Partial<Record<Mod
       errors.baseUrl = "base_url_invalid";
     }
   }
-  if (fieldSupported("contextWindow") && !isPositiveIntegerText(values.contextWindow)) errors.contextWindow = "context_positive_integer";
-  if (fieldSupported("maxTokens") && !isPositiveIntegerText(values.maxTokens)) errors.maxTokens = "max_tokens_positive_integer";
+  if (fieldSupported("contextWindow") && !isPositiveIntegerText(values.contextWindow))
+    errors.contextWindow = "context_positive_integer";
+  if (fieldSupported("maxTokens") && !isPositiveIntegerText(values.maxTokens))
+    errors.maxTokens = "max_tokens_positive_integer";
   if (state.capabilities.configurationDraft && values.advanced.trim()) {
-    try { const value = JSON.parse(values.advanced); if (!value || typeof value !== "object" || Array.isArray(value)) throw Error(); }
-    catch { errors.advanced = "invalid_json"; }
+    try {
+      const value = JSON.parse(values.advanced);
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw Error();
+    } catch {
+      errors.advanced = "invalid_json";
+    }
   }
   return errors;
 }
@@ -228,7 +238,10 @@ function optionalPositiveInteger(value: string): number | undefined {
 // 只在提交边界裁剪字符串和解析数字，输入期间不破坏用户正在编辑的文本。
 export function toModelChangeSpec(state: ModelEditorState): ModelChangeSpec {
   const { values } = state;
-  const advanced = state.capabilities.configurationDraft && values.advanced.trim() ? JSON.parse(values.advanced) : {};
+  const advanced =
+    state.capabilities.configurationDraft && values.advanced.trim()
+      ? JSON.parse(values.advanced)
+      : {};
   if (state.capabilities.configurationDraft && state.mode === "edit") {
     for (const field of ["name", "contextWindow", "maxTokens"] as const) {
       if (state.baseline[field].trim() && !values[field].trim()) advanced[field] = null;
@@ -246,14 +259,17 @@ export function toModelChangeSpec(state: ModelEditorState): ModelChangeSpec {
     model: {
       id: values.id.trim(),
       ...(fieldSupported("name") && values.name.trim() ? { name: values.name.trim() } : {}),
-      ...(fieldSupported("contextWindow") && optionalPositiveInteger(values.contextWindow) !== undefined
+      ...(fieldSupported("contextWindow") &&
+      optionalPositiveInteger(values.contextWindow) !== undefined
         ? { contextWindow: optionalPositiveInteger(values.contextWindow) }
         : {}),
       ...(fieldSupported("maxTokens") && optionalPositiveInteger(values.maxTokens) !== undefined
         ? { maxTokens: optionalPositiveInteger(values.maxTokens) }
         : {}),
       ...(fieldSupported("reasoning") ? { reasoning: values.reasoning } : {}),
-      ...(state.capabilities.configurationDraft && Object.keys(advanced).length ? { advanced } : {}),
+      ...(state.capabilities.configurationDraft && Object.keys(advanced).length
+        ? { advanced }
+        : {}),
     },
   };
 }

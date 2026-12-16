@@ -27,10 +27,10 @@ function testTopicSessionKeepsItsTranscriptSuffix() {
     sessionFile: `/tmp/${currentId}-topic-3.jsonl`,
   };
 
-  assert.deepEqual(
-    archiveTranscriptStemCandidates(entry, priorId),
-    [`${priorId}-topic-3`, priorId],
-  );
+  assert.deepEqual(archiveTranscriptStemCandidates(entry, priorId), [
+    `${priorId}-topic-3`,
+    priorId,
+  ]);
 }
 
 // 精确 reset 前缀只接受 transcript，不能把同 UUID 的 trajectory sidecar 当作聊天记录。

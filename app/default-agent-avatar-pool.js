@@ -3,7 +3,11 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomInt, randomUUID } = require("node:crypto");
-const { ensureAssetDirectory, resolveDesktopAssetFile, validAssetName } = require("./desktop-assets");
+const {
+  ensureAssetDirectory,
+  resolveDesktopAssetFile,
+  validAssetName,
+} = require("./desktop-assets");
 const manifest = require("./assets/agent-avatars/manifest.json");
 
 const LIBRARY_DIR = path.join(__dirname, "assets", "agent-avatars", "library");
@@ -32,7 +36,10 @@ function resolveAgentAvatarPreset(id) {
   return file ? resolveDesktopAssetFile(LIBRARY_DIR, file) : null;
 }
 
-function createDefaultAgentAvatarPool(assetPaths, { choose = randomInt, warn = console.warn, hasCustomAvatar = () => false } = {}) {
+function createDefaultAgentAvatarPool(
+  assetPaths,
+  { choose = randomInt, warn = console.warn, hasCustomAvatar = () => false } = {},
+) {
   const selectionsPath = path.join(assetPaths.avatarDir, SELECTIONS_FILE);
   let selections;
 
@@ -43,17 +50,24 @@ function createDefaultAgentAvatarPool(assetPaths, { choose = randomInt, warn = c
       const directory = fs.lstatSync(assetPaths.avatarDir);
       if (!directory.isDirectory()) throw new Error("avatar directory is not a regular directory");
       const stat = fs.lstatSync(selectionsPath);
-      if (!stat.isFile() || stat.size > MAX_SELECTIONS_BYTES) throw new Error("invalid avatar selections file");
+      if (!stat.isFile() || stat.size > MAX_SELECTIONS_BYTES)
+        throw new Error("invalid avatar selections file");
       const saved = JSON.parse(fs.readFileSync(selectionsPath, "utf8"));
-      if (saved.version !== 1 || !saved.assignments || typeof saved.assignments !== "object"
-        || Array.isArray(saved.assignments)) throw new Error("invalid avatar selections format");
+      if (
+        saved.version !== 1 ||
+        !saved.assignments ||
+        typeof saved.assignments !== "object" ||
+        Array.isArray(saved.assignments)
+      )
+        throw new Error("invalid avatar selections format");
       for (const [agentId, file] of Object.entries(saved.assignments)) {
         if (validAssetName(agentId) && filesByName.has(file) && !hasCustomAvatar(agentId)) {
           selections.set(agentId, file);
         }
       }
     } catch (error) {
-      if (error.code !== "ENOENT") warn(`[default-avatar] Could not read selections: ${error.message}`);
+      if (error.code !== "ENOENT")
+        warn(`[default-avatar] Could not read selections: ${error.message}`);
     }
   }
 
@@ -63,15 +77,24 @@ function createDefaultAgentAvatarPool(assetPaths, { choose = randomInt, warn = c
     try {
       ensureAssetDirectory(assetPaths.avatarDir);
       safeDirectory = true;
-      fs.writeFileSync(temporary, JSON.stringify({ version: 1, assignments: Object.fromEntries(selections) }), {
-        flag: "wx", mode: 0o600,
-      });
+      fs.writeFileSync(
+        temporary,
+        JSON.stringify({ version: 1, assignments: Object.fromEntries(selections) }),
+        {
+          flag: "wx",
+          mode: 0o600,
+        },
+      );
       fs.renameSync(temporary, selectionsPath);
     } catch (error) {
       warn(`[default-avatar] Could not save selections: ${error.message}`);
     } finally {
       if (safeDirectory) {
-        try { fs.rmSync(temporary, { force: true }); } catch { /* warning already emitted */ }
+        try {
+          fs.rmSync(temporary, { force: true });
+        } catch {
+          /* warning already emitted */
+        }
       }
     }
   }

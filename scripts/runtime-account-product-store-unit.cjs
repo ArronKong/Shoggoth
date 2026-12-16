@@ -14,12 +14,12 @@ const {
   eventChecksum,
   snapshotChecksum,
 } = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
-const { BUILTIN_CLI_AGENT_PROFILES } = require(path.join(
-  ROOT, "app", "agent-service", "builtin-cli-profiles.js",
-));
-const { RuntimeSwitchManager } = require(path.join(
-  ROOT, "scripts", "fixtures", "legacy-runtime-switch-manager.cjs",
-));
+const { BUILTIN_CLI_AGENT_PROFILES } = require(
+  path.join(ROOT, "app", "agent-service", "builtin-cli-profiles.js"),
+);
+const { RuntimeSwitchManager } = require(
+  path.join(ROOT, "scripts", "fixtures", "legacy-runtime-switch-manager.cjs"),
+);
 const {
   DEFAULT_RUNTIME_ACCOUNTS,
   NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
@@ -28,7 +28,9 @@ const {
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixturePaths() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-runtime-account-store-"));
@@ -51,8 +53,9 @@ function profile(id, overrides = {}) {
     name: id,
     runtime: "codex",
     runtimeProfileId: id,
-    runtimeAccountId: BUILTIN_CLI_AGENT_PROFILES.some(spec => spec.id === id)
-      ? require("../app/agent-service/runtime-account").DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[overrides.runtime || "codex"]
+    runtimeAccountId: BUILTIN_CLI_AGENT_PROFILES.some((spec) => spec.id === id)
+      ? require("../app/agent-service/runtime-account")
+          .DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[overrides.runtime || "codex"]
       : SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
     providerRef: null,
     defaultModel: null,
@@ -125,8 +128,10 @@ function workRun(id, profileValue, runtimeAccountId = profileValue.runtimeAccoun
 
 function appendEvents(target, events) {
   for (const event of events) {
-    if (event.schemaVersion < 12 && event.payload?.profile) event.payload.profile = legacyProfile(event.payload.profile);
-    if (event.schemaVersion <= 10 && event.payload?.provider) delete event.payload.provider.revision;
+    if (event.schemaVersion < 12 && event.payload?.profile)
+      event.payload.profile = legacyProfile(event.payload.profile);
+    if (event.schemaVersion <= 10 && event.payload?.provider)
+      delete event.payload.provider.revision;
     if (event.schemaVersion <= 10 && event.payload?.profile?.concurrency?.maxActive === null) {
       event.payload.profile.concurrency = { maxActive: 4, maxWorkspaceWrites: 4 };
     }
@@ -150,7 +155,9 @@ function writeSnapshot(target, snapshot) {
 
 function runtimeAccountAuthorityView(store) {
   return {
-    runtimeAccounts: store.listRuntimeAccounts().sort((left, right) => left.id.localeCompare(right.id)),
+    runtimeAccounts: store
+      .listRuntimeAccounts()
+      .sort((left, right) => left.id.localeCompare(right.id)),
     agentProfiles: store.listAgentProfiles().sort((left, right) => left.id.localeCompare(right.id)),
   };
 }
@@ -164,9 +171,15 @@ test("fresh current 静默合成七个固定账号且只写默认 Profile 事件
     SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
   );
   const events = fs.readFileSync(paths.eventLogPath, "utf8").trim().split("\n").map(JSON.parse);
-  assert.deepEqual(events.map((event) => event.type), ["agent_profile.put"]);
+  assert.deepEqual(
+    events.map((event) => event.type),
+    ["agent_profile.put"],
+  );
   assert.equal(events[0].schemaVersion, STORE_SCHEMA_VERSION);
-  assert.equal(events[0].payload.profile.bindings[0].runtimeAccountId, SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID);
+  assert.equal(
+    events[0].payload.profile.bindings[0].runtimeAccountId,
+    SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+  );
   store.close();
   const snapshot = JSON.parse(fs.readFileSync(paths.stateSnapshotPath, "utf8"));
   assert.deepEqual(snapshot.runtimeAccounts, DEFAULT_RUNTIME_ACCOUNTS);
@@ -177,9 +190,13 @@ test("RuntimeAccount CRUD、引用、runtime 与 built-in binding 全部 fail cl
   const paths = fixturePaths();
   const store = openStore(paths, { now: () => 200 });
   const account = store.putRuntimeAccount(managedAccount("managed-one", "future-runtime"));
-  assert.deepEqual(account, managedAccount("managed-one", "future-runtime", {
-    createdAt: 200, updatedAt: 200,
-  }));
+  assert.deepEqual(
+    account,
+    managedAccount("managed-one", "future-runtime", {
+      createdAt: 200,
+      updatedAt: 200,
+    }),
+  );
   assert.throws(
     () => store.putRuntimeAccount({ ...account, runtime: "antigravity" }),
     (error) => error.code === "RUNTIME_ACCOUNT_IDENTITY_IMMUTABLE",
@@ -189,58 +206,97 @@ test("RuntimeAccount CRUD、引用、runtime 与 built-in binding 全部 fail cl
     (error) => error.code === "UNKNOWN_RUNTIME_ACCOUNT",
   );
   assert.throws(
-    () => store.putAgentProfile(profile("runtime-mismatch", {
-      runtime: "antigravity", runtimeAccountId: account.id,
-    })),
+    () =>
+      store.putAgentProfile(
+        profile("runtime-mismatch", {
+          runtime: "antigravity",
+          runtimeAccountId: account.id,
+        }),
+      ),
     (error) => error.code === "RUNTIME_ACCOUNT_PROFILE_MISMATCH",
   );
-  store.putAgentProfile(profile("account-user", {
-    backendId: "shoggoth",
-    runtime: "future-runtime",
-    runtimeAccountId: account.id,
-  }));
-  assert.throws(() => store.deleteRuntimeAccount(account.id),
-    (error) => error.code === "RUNTIME_ACCOUNT_IN_USE");
-  assert.throws(() => store.deleteRuntimeAccount(NATIVE_CODEX_RUNTIME_ACCOUNT_ID),
-    (error) => error.code === "RUNTIME_ACCOUNT_DEFAULT");
+  store.putAgentProfile(
+    profile("account-user", {
+      backendId: "shoggoth",
+      runtime: "future-runtime",
+      runtimeAccountId: account.id,
+    }),
+  );
+  assert.throws(
+    () => store.deleteRuntimeAccount(account.id),
+    (error) => error.code === "RUNTIME_ACCOUNT_IN_USE",
+  );
+  assert.throws(
+    () => store.deleteRuntimeAccount(NATIVE_CODEX_RUNTIME_ACCOUNT_ID),
+    (error) => error.code === "RUNTIME_ACCOUNT_DEFAULT",
+  );
   const disposable = store.putRuntimeAccount(managedAccount("disposable"));
   assert.deepEqual(store.deleteRuntimeAccount(disposable.id), disposable);
   store.putModelProvider(provider("native-provider-ref"));
-  const nativeProvider = store.putAgentProfile(profile("native-provider", {
-    backendId: "shoggoth",
-    runtimeAccountId: NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
-    providerRef: "native-provider-ref",
-  }));
+  const nativeProvider = store.putAgentProfile(
+    profile("native-provider", {
+      backendId: "shoggoth",
+      runtimeAccountId: NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
+      providerRef: "native-provider-ref",
+    }),
+  );
   assert.equal(nativeProvider.runtimeAccountId, NATIVE_CODEX_RUNTIME_ACCOUNT_ID);
   assert.equal(nativeProvider.providerRef, "native-provider-ref");
   const builtin = BUILTIN_CLI_AGENT_PROFILES[0];
-  const configuredBuiltin = store.putAgentProfile(profile(builtin.id, {
-    ...builtin,
-    providerRef: "native-provider-ref",
-  }));
-  assert.equal(configuredBuiltin.runtimeAccountId, NATIVE_CODEX_RUNTIME_ACCOUNT_ID);
-  const providerlessManaged = store.putRuntimeAccount(managedAccount("managed-builtin-providerless"));
-  assert.throws(
-    () => store.putAgentProfile({
-      ...configuredBuiltin,
-      runtimeAccountId: providerlessManaged.id,
-      providerRef: null,
+  const configuredBuiltin = store.putAgentProfile(
+    profile(builtin.id, {
+      ...builtin,
+      providerRef: "native-provider-ref",
     }),
-    (error) => ["AGENT_PROFILE_IDENTITY_CONFLICT", "AGENT_BINDING_PROJECTION_READONLY", "RUNTIME_ACCOUNT_RUNTIME_MISMATCH", "RUNTIME_ACCOUNT_BINDING_MISMATCH", "RUNTIME_ACCOUNT_PROFILE_MISMATCH", "STORE_INVALID_RECORD"].includes(error.code),
+  );
+  assert.equal(configuredBuiltin.runtimeAccountId, NATIVE_CODEX_RUNTIME_ACCOUNT_ID);
+  const providerlessManaged = store.putRuntimeAccount(
+    managedAccount("managed-builtin-providerless"),
+  );
+  assert.throws(
+    () =>
+      store.putAgentProfile({
+        ...configuredBuiltin,
+        runtimeAccountId: providerlessManaged.id,
+        providerRef: null,
+      }),
+    (error) =>
+      [
+        "AGENT_PROFILE_IDENTITY_CONFLICT",
+        "AGENT_BINDING_PROJECTION_READONLY",
+        "RUNTIME_ACCOUNT_RUNTIME_MISMATCH",
+        "RUNTIME_ACCOUNT_BINDING_MISMATCH",
+        "RUNTIME_ACCOUNT_PROFILE_MISMATCH",
+        "STORE_INVALID_RECORD",
+      ].includes(error.code),
   );
   const grok = BUILTIN_CLI_AGENT_PROFILES[1];
   assert.throws(
-    () => store.putAgentProfile(profile(grok.id, {
-      ...grok,
-      runtimeAccountId: providerlessManaged.id,
-      providerRef: "native-provider-ref",
-    })),
-    (error) => ["AGENT_PROFILE_IDENTITY_CONFLICT", "AGENT_BINDING_PROJECTION_READONLY", "RUNTIME_ACCOUNT_RUNTIME_MISMATCH", "RUNTIME_ACCOUNT_BINDING_MISMATCH", "RUNTIME_ACCOUNT_PROFILE_MISMATCH", "STORE_INVALID_RECORD"].includes(error.code),
+    () =>
+      store.putAgentProfile(
+        profile(grok.id, {
+          ...grok,
+          runtimeAccountId: providerlessManaged.id,
+          providerRef: "native-provider-ref",
+        }),
+      ),
+    (error) =>
+      [
+        "AGENT_PROFILE_IDENTITY_CONFLICT",
+        "AGENT_BINDING_PROJECTION_READONLY",
+        "RUNTIME_ACCOUNT_RUNTIME_MISMATCH",
+        "RUNTIME_ACCOUNT_BINDING_MISMATCH",
+        "RUNTIME_ACCOUNT_PROFILE_MISMATCH",
+        "STORE_INVALID_RECORD",
+      ].includes(error.code),
   );
   assert.throws(
-    () => store.putAgentProfile(profile("long-account", {
-      runtimeAccountId: `a${"b".repeat(128)}`,
-    })),
+    () =>
+      store.putAgentProfile(
+        profile("long-account", {
+          runtimeAccountId: `a${"b".repeat(128)}`,
+        }),
+      ),
     (error) => error.code === "STORE_INVALID_RECORD",
   );
   store.close();
@@ -267,7 +323,10 @@ test("Codex built-in 切换 Profile Provider 时保持固定本机账号", () =>
   assert.equal(restored.runtimeAccountId, NATIVE_CODEX_RUNTIME_ACCOUNT_ID);
   assert.equal(store.deleteModelProvider("builtin-provider").id, "builtin-provider");
   const eventReplayed = openStore(paths, { now: () => 228 });
-  assert.equal(eventReplayed.getAgentProfile(spec.id).runtimeAccountId, NATIVE_CODEX_RUNTIME_ACCOUNT_ID);
+  assert.equal(
+    eventReplayed.getAgentProfile(spec.id).runtimeAccountId,
+    NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
+  );
   assert.equal(eventReplayed.getModelProvider("builtin-provider"), null);
   eventReplayed.close();
   store.close();
@@ -281,43 +340,61 @@ test("显式与共享的非 Codex managed 账号在 Profile 改绑后保留", ()
   store.putModelProvider(provider("explicit-provider"));
   store.putModelProvider(provider("shared-provider"));
 
-  const explicitAccount = store.putRuntimeAccount(managedAccount(
-    "explicit-managed-account",
-    "future-runtime",
-  ));
-  const explicitProfile = store.putAgentProfile(profile("explicit-owner", {
-    backendId: "shoggoth",
-    runtime: "future-runtime",
-    runtimeAccountId: explicitAccount.id,
-    providerRef: "explicit-provider",
-  }));
-  const addedexplicitProfile = store.addAgentRuntimeBinding(explicitProfile.id, {
-    runtime: "codex", runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-  }, { operationId: "switch-explicitProfile" });
-  store.setAgentDefaultBinding(explicitProfile.id, addedexplicitProfile.binding.id, { revision: addedexplicitProfile.revision });
+  const explicitAccount = store.putRuntimeAccount(
+    managedAccount("explicit-managed-account", "future-runtime"),
+  );
+  const explicitProfile = store.putAgentProfile(
+    profile("explicit-owner", {
+      backendId: "shoggoth",
+      runtime: "future-runtime",
+      runtimeAccountId: explicitAccount.id,
+      providerRef: "explicit-provider",
+    }),
+  );
+  const addedexplicitProfile = store.addAgentRuntimeBinding(
+    explicitProfile.id,
+    {
+      runtime: "codex",
+      runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+    },
+    { operationId: "switch-explicitProfile" },
+  );
+  store.setAgentDefaultBinding(explicitProfile.id, addedexplicitProfile.binding.id, {
+    revision: addedexplicitProfile.revision,
+  });
 
   assert.deepEqual(store.getRuntimeAccount(explicitAccount.id), explicitAccount);
 
-  const sharedAccount = store.putRuntimeAccount(managedAccount(
-    "shared-managed-account",
-    "future-runtime",
-  ));
-  const sharedOwner = store.putAgentProfile(profile("shared-owner", {
-    backendId: "shoggoth",
-    runtime: "future-runtime",
-    runtimeAccountId: sharedAccount.id,
-    providerRef: "shared-provider",
-  }));
-  store.putAgentProfile(profile("shared-peer", {
-    backendId: "shoggoth",
-    runtime: "future-runtime",
-    runtimeAccountId: sharedAccount.id,
-    providerRef: "shared-provider",
-  }));
-  const addedsharedOwner = store.addAgentRuntimeBinding(sharedOwner.id, {
-    runtime: "codex", runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-  }, { operationId: "switch-sharedOwner" });
-  store.setAgentDefaultBinding(sharedOwner.id, addedsharedOwner.binding.id, { revision: addedsharedOwner.revision });
+  const sharedAccount = store.putRuntimeAccount(
+    managedAccount("shared-managed-account", "future-runtime"),
+  );
+  const sharedOwner = store.putAgentProfile(
+    profile("shared-owner", {
+      backendId: "shoggoth",
+      runtime: "future-runtime",
+      runtimeAccountId: sharedAccount.id,
+      providerRef: "shared-provider",
+    }),
+  );
+  store.putAgentProfile(
+    profile("shared-peer", {
+      backendId: "shoggoth",
+      runtime: "future-runtime",
+      runtimeAccountId: sharedAccount.id,
+      providerRef: "shared-provider",
+    }),
+  );
+  const addedsharedOwner = store.addAgentRuntimeBinding(
+    sharedOwner.id,
+    {
+      runtime: "codex",
+      runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+    },
+    { operationId: "switch-sharedOwner" },
+  );
+  store.setAgentDefaultBinding(sharedOwner.id, addedsharedOwner.binding.id, {
+    revision: addedsharedOwner.revision,
+  });
 
   assert.deepEqual(store.getRuntimeAccount(sharedAccount.id), sharedAccount);
   store.close();
@@ -370,21 +447,30 @@ test("同一 RuntimeAccount 的 Profile Provider/Model 独立且 replay 一致",
   const store = openStore(paths, { now: () => time });
   store.putModelProvider(provider("provider-one"));
   store.putModelProvider(provider("provider-two"));
-  const first = store.putAgentProfile(profile("profile-one", {
-    providerRef: "provider-one",
-    defaultModel: "model-one",
-  }));
+  const first = store.putAgentProfile(
+    profile("profile-one", {
+      providerRef: "provider-one",
+      defaultModel: "model-one",
+    }),
+  );
   const account = store.getRuntimeAccount(first.runtimeAccountId);
   assert.equal(first.runtimeAccountId, SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID);
   assert.equal(account.providerRef, null);
-  const lastEvent = fs.readFileSync(paths.eventLogPath, "utf8").trim().split("\n").map(JSON.parse).at(-1);
+  const lastEvent = fs
+    .readFileSync(paths.eventLogPath, "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .at(-1);
   assert.deepEqual(Object.keys(lastEvent.payload), ["profile"]);
 
-  const second = store.putAgentProfile(profile("profile-two", {
-    runtimeAccountId: account.id,
-    providerRef: "provider-two",
-    defaultModel: "model-two",
-  }));
+  const second = store.putAgentProfile(
+    profile("profile-two", {
+      runtimeAccountId: account.id,
+      providerRef: "provider-two",
+      defaultModel: "model-two",
+    }),
+  );
   const staleProfileRevision = store.getAgentProfile("profile-one").updatedAt;
   time = 301;
   const updatedFirst = store.putAgentProfile({
@@ -409,8 +495,16 @@ test("同一 RuntimeAccount 的 Profile Provider/Model 独立且 replay 一致",
   const manager = new RuntimeSwitchManager({
     productStore: store,
     runtimeManager: { acquire() {}, stop() {} },
-    contextSnapshotStore: { get() { return null; } },
-    transcriptStore: { listEvents() { return []; } },
+    contextSnapshotStore: {
+      get() {
+        return null;
+      },
+    },
+    transcriptStore: {
+      listEvents() {
+        return [];
+      },
+    },
     assertExclusive() {},
     journal: {},
   });
@@ -440,14 +534,22 @@ test("runtime projection writes are rejected; dedicated Binding changes default 
   const paths = fixturePaths();
   const store = openStore(paths, { now: () => 400 });
   const original = store.putAgentProfile(profile("switch-profile"));
-  assert.throws(() => store.putAgentProfile({ ...original, runtime: "future-runtime" }),
-    { code: "AGENT_BINDING_PROJECTION_READONLY" });
+  assert.throws(() => store.putAgentProfile({ ...original, runtime: "future-runtime" }), {
+    code: "AGENT_BINDING_PROJECTION_READONLY",
+  });
   const account = store.putRuntimeAccount(managedAccount("switch-account", "future-runtime"));
-  const added = store.addAgentRuntimeBinding(original.id, { runtime: account.runtime, runtimeAccountId: account.id },
-    { operationId: "switch" });
-  const changed = store.setAgentDefaultBinding(original.id, added.binding.id, { revision: added.revision });
+  const added = store.addAgentRuntimeBinding(
+    original.id,
+    { runtime: account.runtime, runtimeAccountId: account.id },
+    { operationId: "switch" },
+  );
+  const changed = store.setAgentDefaultBinding(original.id, added.binding.id, {
+    revision: added.revision,
+  });
   assert.equal(store.getAgentProfile(original.id).runtimeAccountId, account.id);
-  store.setAgentDefaultBinding(original.id, original.defaultBindingId, { revision: changed.revision });
+  store.setAgentDefaultBinding(original.id, original.defaultBindingId, {
+    revision: changed.revision,
+  });
   assert.equal(store.getAgentProfile(original.id).runtimeAccountId, original.runtimeAccountId);
   store.close();
 });
@@ -477,8 +579,10 @@ test("RuntimeAccount snapshot/event 模型错误映射为存储损坏且 revisio
   const snapshot = JSON.parse(fs.readFileSync(snapshotPaths.stateSnapshotPath, "utf8"));
   snapshot.runtimeAccounts[0].kind = "unknown-kind";
   writeSnapshot(snapshotPaths.stateSnapshotPath, snapshot);
-  assert.throws(() => openStore(snapshotPaths),
-    (error) => error.code === "STORE_CORRUPT_SNAPSHOT");
+  assert.throws(
+    () => openStore(snapshotPaths),
+    (error) => error.code === "STORE_CORRUPT_SNAPSHOT",
+  );
 
   const eventPaths = fixturePaths();
   let time = 600;
@@ -486,29 +590,37 @@ test("RuntimeAccount snapshot/event 模型错误映射为存储损坏且 revisio
   const account = eventStore.putRuntimeAccount(managedAccount("revision-account"));
   time = 700;
   const latest = eventStore.putRuntimeAccount(account);
-  appendEvents(eventPaths.eventLogPath, [{
-    schemaVersion: STORE_SCHEMA_VERSION,
-    seq: 4,
-    aggregateId: latest.id,
-    type: "runtime_account.put",
-    time: 701,
-    payload: { account: { ...latest, updatedAt: 650 } },
-  }]);
-  assert.throws(() => openStore(eventPaths),
-    (error) => error.code === "STORE_CORRUPT_EVENT_LOG");
+  appendEvents(eventPaths.eventLogPath, [
+    {
+      schemaVersion: STORE_SCHEMA_VERSION,
+      seq: 4,
+      aggregateId: latest.id,
+      type: "runtime_account.put",
+      time: 701,
+      payload: { account: { ...latest, updatedAt: 650 } },
+    },
+  ]);
+  assert.throws(
+    () => openStore(eventPaths),
+    (error) => error.code === "STORE_CORRUPT_EVENT_LOG",
+  );
 
   const unknownPaths = fixturePaths();
   const unknownStore = openStore(unknownPaths);
-  appendEvents(unknownPaths.eventLogPath, [{
-    schemaVersion: STORE_SCHEMA_VERSION,
-    seq: 2,
-    aggregateId: "unknown-field-account",
-    type: "runtime_account.put",
-    time: 800,
-    payload: { account: { ...managedAccount("unknown-field-account"), extra: true } },
-  }]);
-  assert.throws(() => openStore(unknownPaths),
-    (error) => error.code === "STORE_CORRUPT_EVENT_LOG");
+  appendEvents(unknownPaths.eventLogPath, [
+    {
+      schemaVersion: STORE_SCHEMA_VERSION,
+      seq: 2,
+      aggregateId: "unknown-field-account",
+      type: "runtime_account.put",
+      time: 800,
+      payload: { account: { ...managedAccount("unknown-field-account"), extra: true } },
+    },
+  ]);
+  assert.throws(
+    () => openStore(unknownPaths),
+    (error) => error.code === "STORE_CORRUPT_EVENT_LOG",
+  );
 });
 
 (async () => {

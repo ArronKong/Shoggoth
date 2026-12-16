@@ -16,10 +16,16 @@ const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
 
-function archiveError(code, message) { return serviceError(code, message); }
+function archiveError(code, message) {
+  return serviceError(code, message);
+}
 function fsyncDirectory(target) {
   const fd = fs.openSync(target, fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0));
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 function removePartialTree(target) {
   const stat = lstatIfExists(target);
@@ -37,12 +43,20 @@ function decodeName(bytes, utf8) {
   if (!utf8 && bytes.some((value) => value > 0x7f)) {
     throw archiveError("SKILL_PATH_INVALID", "ZIP 非 ASCII 文件名必须声明 UTF-8");
   }
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-  catch { throw archiveError("SKILL_PATH_INVALID", "ZIP 文件名不是有效 UTF-8"); }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw archiveError("SKILL_PATH_INVALID", "ZIP 文件名不是有效 UTF-8");
+  }
 }
 function canonicalName(name) {
-  if (!name || name.includes("\0") || name.includes("\\") || name.startsWith("/")
-    || /^[A-Za-z]:/u.test(name)) {
+  if (
+    !name ||
+    name.includes("\0") ||
+    name.includes("\\") ||
+    name.startsWith("/") ||
+    /^[A-Za-z]:/u.test(name)
+  ) {
     throw archiveError("SKILL_PATH_INVALID", "ZIP 包含绝对路径或无效路径");
   }
   const directory = name.endsWith("/");
@@ -54,9 +68,12 @@ function canonicalName(name) {
   return { name: trimmed, parts, directory };
 }
 function packagePath(parts) {
-  if (parts.length === 0 || parts.length > MAX_PACKAGE_DEPTH
-    || parts.some(part => Buffer.byteLength(part, "utf8") > 255)
-    || Buffer.byteLength(parts.join("/"), "utf8") > 1024) {
+  if (
+    parts.length === 0 ||
+    parts.length > MAX_PACKAGE_DEPTH ||
+    parts.some((part) => Buffer.byteLength(part, "utf8") > 255) ||
+    Buffer.byteLength(parts.join("/"), "utf8") > 1024
+  ) {
     throw archiveError("SKILL_PATH_INVALID", "ZIP 包含无效路径或嵌套过深");
   }
   return parts.join("/");
@@ -66,7 +83,7 @@ function crc32(bytes) {
   for (const byte of bytes) {
     value ^= byte;
     for (let bit = 0; bit < 8; bit += 1) {
-      value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+      value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
     }
   }
   return (value ^ 0xffffffff) >>> 0;
@@ -88,9 +105,16 @@ function parseEntries(bytes) {
   const totalEntries = bytes.readUInt16LE(eocd + 10);
   const centralSize = bytes.readUInt32LE(eocd + 12);
   const centralOffset = bytes.readUInt32LE(eocd + 16);
-  if (disk !== 0 || centralDisk !== 0 || diskEntries !== totalEntries
-    || totalEntries === 0xffff || centralSize === 0xffffffff || centralOffset === 0xffffffff
-    || totalEntries > MAX_PACKAGE_FILES * 2 || centralOffset + centralSize !== eocd) {
+  if (
+    disk !== 0 ||
+    centralDisk !== 0 ||
+    diskEntries !== totalEntries ||
+    totalEntries === 0xffff ||
+    centralSize === 0xffffffff ||
+    centralOffset === 0xffffffff ||
+    totalEntries > MAX_PACKAGE_FILES * 2 ||
+    centralOffset + centralSize !== eocd
+  ) {
     throw archiveError("SKILL_INSTALL_INVALID", "不支持多卷、ZIP64 或异常中央目录");
   }
   const entries = [];
@@ -112,14 +136,20 @@ function parseEntries(bytes) {
     const externalAttributes = bytes.readUInt32LE(cursor + 38);
     const localOffset = bytes.readUInt32LE(cursor + 42);
     const end = cursor + 46 + nameLength + extraLength + commentLength;
-    if (end > eocd || startDisk !== 0 || compressedSize === 0xffffffff || size === 0xffffffff
-      || (flags & ~0x080e) !== 0 || ![0, 8].includes(method)) {
+    if (
+      end > eocd ||
+      startDisk !== 0 ||
+      compressedSize === 0xffffffff ||
+      size === 0xffffffff ||
+      (flags & ~0x080e) !== 0 ||
+      ![0, 8].includes(method)
+    ) {
       throw archiveError("SKILL_INSTALL_INVALID", "ZIP 条目使用了不支持的加密、压缩或扩展格式");
     }
     const rawName = bytes.subarray(cursor + 46, cursor + 46 + nameLength);
     const canonical = canonicalName(decodeName(rawName, Boolean(flags & 0x0800)));
     const host = madeBy >>> 8;
-    const unixType = host === 3 ? ((externalAttributes >>> 16) & 0o170000) : 0;
+    const unixType = host === 3 ? (externalAttributes >>> 16) & 0o170000 : 0;
     if (unixType && unixType !== 0o100000 && unixType !== 0o040000) {
       throw archiveError("UNSAFE_SYMLINK", "ZIP 包含 symlink 或特殊文件");
     }
@@ -130,8 +160,14 @@ function parseEntries(bytes) {
       throw archiveError("SKILL_INSTALL_INVALID", "ZIP 目录条目包含数据");
     }
     entries.push({
-      ...canonical, rawName: Buffer.from(rawName), flags, method, crc,
-      compressedSize, size, localOffset,
+      ...canonical,
+      rawName: Buffer.from(rawName),
+      flags,
+      method,
+      crc,
+      compressedSize,
+      size,
+      localOffset,
     });
     cursor = end;
   }
@@ -139,7 +175,7 @@ function parseEntries(bytes) {
   return { entries, centralOffset };
 }
 function stripPackageRoot(entries) {
-  entries = entries.filter(entry => !isSkillPackagingArtifact(entry.parts));
+  entries = entries.filter((entry) => !isSkillPackagingArtifact(entry.parts));
   const fileNames = new Set(entries.filter((entry) => !entry.directory).map((entry) => entry.name));
   let prefix = "";
   if (!fileNames.has("SKILL.md")) {
@@ -172,7 +208,10 @@ function inflateEntries(bytes, entries, centralOffset) {
   let totalBytes = 0;
   let fileCount = 0;
   for (const entry of entries) {
-    if (entry.localOffset + 30 > centralOffset || bytes.readUInt32LE(entry.localOffset) !== LOCAL_SIGNATURE) {
+    if (
+      entry.localOffset + 30 > centralOffset ||
+      bytes.readUInt32LE(entry.localOffset) !== LOCAL_SIGNATURE
+    ) {
       throw archiveError("SKILL_INSTALL_INVALID", "ZIP 本地文件头无效");
     }
     const flags = bytes.readUInt16LE(entry.localOffset + 6);
@@ -182,23 +221,40 @@ function inflateEntries(bytes, entries, centralOffset) {
     const nameStart = entry.localOffset + 30;
     const dataStart = nameStart + nameLength + extraLength;
     const dataEnd = dataStart + entry.compressedSize;
-    if (flags !== entry.flags || method !== entry.method || dataEnd > centralOffset
-      || !bytes.subarray(nameStart, nameStart + nameLength).equals(entry.rawName)) {
+    if (
+      flags !== entry.flags ||
+      method !== entry.method ||
+      dataEnd > centralOffset ||
+      !bytes.subarray(nameStart, nameStart + nameLength).equals(entry.rawName)
+    ) {
       throw archiveError("SKILL_INSTALL_INVALID", "ZIP 本地头与中央目录不一致");
     }
     ranges.push([entry.localOffset, dataEnd]);
-    if (entry.directory) { entry.bytes = Buffer.alloc(0); continue; }
+    if (entry.directory) {
+      entry.bytes = Buffer.alloc(0);
+      continue;
+    }
     fileCount += 1;
     totalBytes += entry.size;
-    if (fileCount > MAX_PACKAGE_FILES || entry.size > MAX_FILE_BYTES || totalBytes > MAX_PACKAGE_BYTES) {
+    if (
+      fileCount > MAX_PACKAGE_FILES ||
+      entry.size > MAX_FILE_BYTES ||
+      totalBytes > MAX_PACKAGE_BYTES
+    ) {
       throw archiveError("SKILL_PACKAGE_TOO_LARGE", "ZIP 解压后超过 Skill 容量上限");
     }
     const compressed = bytes.subarray(dataStart, dataEnd);
     let output;
     try {
-      output = entry.method === 0 ? Buffer.from(compressed)
-        : zlib.inflateRawSync(compressed, { maxOutputLength: Math.min(entry.size + 1, MAX_FILE_BYTES + 1) });
-    } catch { throw archiveError("SKILL_INSTALL_INVALID", "ZIP 条目解压失败"); }
+      output =
+        entry.method === 0
+          ? Buffer.from(compressed)
+          : zlib.inflateRawSync(compressed, {
+              maxOutputLength: Math.min(entry.size + 1, MAX_FILE_BYTES + 1),
+            });
+    } catch {
+      throw archiveError("SKILL_INSTALL_INVALID", "ZIP 条目解压失败");
+    }
     if (output.length !== entry.size || crc32(output) !== entry.crc) {
       throw archiveError("SKILL_INSTALL_INVALID", "ZIP 条目大小或 CRC 校验失败");
     }
@@ -216,18 +272,28 @@ function readArchive(target) {
   const fd = fs.openSync(target, flags);
   try {
     const before = fs.fstatSync(fd);
-    if (!before.isFile() || before.nlink !== 1 || before.size > MAX_ARCHIVE_BYTES
-      || (typeof process.getuid === "function" && before.uid !== process.getuid())) {
+    if (
+      !before.isFile() ||
+      before.nlink !== 1 ||
+      before.size > MAX_ARCHIVE_BYTES ||
+      (typeof process.getuid === "function" && before.uid !== process.getuid())
+    ) {
       throw archiveError("SKILL_INSTALL_INVALID", "ZIP 文件类型、owner 或大小无效");
     }
     const bytes = fs.readFileSync(fd);
     const after = fs.fstatSync(fd);
-    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size
-      || bytes.length !== before.size) {
+    if (
+      before.dev !== after.dev ||
+      before.ino !== after.ino ||
+      before.size !== after.size ||
+      bytes.length !== before.size
+    ) {
       throw archiveError("SKILL_PACKAGE_CHANGED", "ZIP 在读取期间发生变化");
     }
     return bytes;
-  } finally { fs.closeSync(fd); }
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 function extractSkillZip(archivePath, destination) {
   if (path.extname(archivePath).toLowerCase() !== ".zip" || lstatIfExists(destination)) {
@@ -249,10 +315,21 @@ function extractSkillZip(archivePath, destination) {
       }
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       directories.add(path.dirname(target));
-      const fd = fs.openSync(target, fs.constants.O_CREAT | fs.constants.O_EXCL
-        | fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW || 0), 0o600);
-      try { fs.writeFileSync(fd, entry.bytes); fs.fchmodSync(fd, 0o600); fs.fsyncSync(fd); }
-      finally { fs.closeSync(fd); }
+      const fd = fs.openSync(
+        target,
+        fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          fs.constants.O_WRONLY |
+          (fs.constants.O_NOFOLLOW || 0),
+        0o600,
+      );
+      try {
+        fs.writeFileSync(fd, entry.bytes);
+        fs.fchmodSync(fd, 0o600);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
     }
     [...directories].sort((left, right) => right.length - left.length).forEach(fsyncDirectory);
     return destination;

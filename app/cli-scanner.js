@@ -90,7 +90,14 @@ function categorizeCli(name) {
  */
 function getPathDirs() {
   const raw = process.env.PATH || "";
-  return [...new Set(raw.split(path.delimiter).map((entry) => entry.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      raw
+        .split(path.delimiter)
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /**
@@ -113,7 +120,14 @@ function isExecutableFile(filePath) {
 }
 
 // Locations the OS ships — never "installed by the user".
-const SYSTEM_DIR_PREFIXES = ["/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/", "/Library/Apple/", "/System/"];
+const SYSTEM_DIR_PREFIXES = [
+  "/bin/",
+  "/usr/bin/",
+  "/sbin/",
+  "/usr/sbin/",
+  "/Library/Apple/",
+  "/System/",
+];
 
 /** @param {string} p @returns {boolean} an OS-shipped location (not user-installed) */
 function isSystemToolPath(p) {
@@ -122,7 +136,11 @@ function isSystemToolPath(p) {
 
 /** @param {string} p @returns {string} symlink target, or "" if not a link / unreadable */
 function readlinkSafe(p) {
-  try { return fs.readlinkSync(p); } catch { return ""; }
+  try {
+    return fs.readlinkSync(p);
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -136,13 +154,18 @@ async function collectInstallHints() {
   const brewLeaves = new Set();
   for (const brewBin of ["brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew"]) {
     try {
-      const { stdout } = await execFileAsync(brewBin, ["leaves"], { timeout: 5000, maxBuffer: 1024 * 1024 });
+      const { stdout } = await execFileAsync(brewBin, ["leaves"], {
+        timeout: 5000,
+        maxBuffer: 1024 * 1024,
+      });
       for (const line of String(stdout).split(/\r?\n/)) {
         const short = line.trim().split("/").pop(); // tap/owner/name → name
         if (short) brewLeaves.add(short);
       }
       break; // succeeded — don't try the other brew locations
-    } catch { /* try next brew location */ }
+    } catch {
+      /* try next brew location */
+    }
   }
   return { brewLeaves };
 }
@@ -165,7 +188,8 @@ function classifyTool(fullPath, hints) {
       const known = hints.brewLeaves.size > 0;
       // brew unavailable → keep all (don't silently drop everything); otherwise
       // only top-level formulae count as user-installed, deps fall to homebrew-dep.
-      const isLeaf = !known || hints.brewLeaves.has(formula) || hints.brewLeaves.has(formula.split("@")[0]);
+      const isLeaf =
+        !known || hints.brewLeaves.has(formula) || hints.brewLeaves.has(formula.split("@")[0]);
       return { source: isLeaf ? "homebrew" : "homebrew-dep", userInstalled: isLeaf };
     }
     // npm global bins live in opt/homebrew/bin too (prefix=/opt/homebrew),
@@ -192,8 +216,11 @@ async function scanInstalledClis() {
   const dirs = getPathDirs();
   const sigParts = [];
   for (const dir of dirs) {
-    try { sigParts.push(`${dir}:${Math.round(fs.statSync(dir).mtimeMs)}`); }
-    catch { /* dir gone from $PATH */ }
+    try {
+      sigParts.push(`${dir}:${Math.round(fs.statSync(dir).mtimeMs)}`);
+    } catch {
+      /* dir gone from $PATH */
+    }
   }
   const sig = sigParts.join("|");
   if (_scanCache && _scanCache.sig === sig && Date.now() - _scanCache.at < 60_000) {
@@ -204,7 +231,9 @@ async function scanInstalledClis() {
       _scanInFlight = new Promise((resolve) => setImmediate(resolve))
         .then(() => scanClis(dirs, sig))
         .catch((err) => console.error("[cli-scanner] rescan failed:", err?.message || err))
-        .finally(() => { _scanInFlight = null; });
+        .finally(() => {
+          _scanInFlight = null;
+        });
     }
     return _scanCache.tools;
   }
@@ -274,11 +303,7 @@ async function resolveCliVersion(cliPath) {
   // `version` would run `rm version` / `touch version` / `mkdir version`
   // against the cwd. Losing the version string for such a tool beats
   // silently creating or deleting files.
-  const candidates = [
-    ["--version"],
-    ["-V"],
-    ["-v"],
-  ];
+  const candidates = [["--version"], ["-V"], ["-v"]];
 
   for (const args of candidates) {
     try {

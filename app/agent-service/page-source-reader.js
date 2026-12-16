@@ -8,7 +8,12 @@ function readDeadline(signal) {
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-function createPageSourceProvider({ connectors, manager, getProfile, request = requestPublic } = {}) {
+function createPageSourceProvider({
+  connectors,
+  manager,
+  getProfile,
+  request = requestPublic,
+} = {}) {
   function assertAccess(profileId, serverId) {
     if (!getProfile?.(profileId)?.enabled || !connectors?.isAvailable(serverId, profileId)) {
       throw pageError("PAGE_SOURCE_ACCESS_DENIED");
@@ -19,18 +24,31 @@ function createPageSourceProvider({ connectors, manager, getProfile, request = r
     async discover(profileId, serverId, signal) {
       if (!getProfile?.(profileId)?.enabled) return { connectors: [] };
       if (!serverId) {
-        return { connectors: connectors.list().servers.filter(s => connectors.isAvailable(s.id, profileId))
-          .slice(0, 64).map(s => s.id) };
+        return {
+          connectors: connectors
+            .list()
+            .servers.filter((s) => connectors.isAvailable(s.id, profileId))
+            .slice(0, 64)
+            .map((s) => s.id),
+        };
       }
       const assertCurrent = () => assertAccess(profileId, serverId);
       assertCurrent();
       const resources = await manager.resourceChannel(serverId, null, {
-        signal: readDeadline(signal), readOnce: true, assertCurrent,
+        signal: readDeadline(signal),
+        readOnce: true,
+        assertCurrent,
       });
       assertCurrent();
       // Leave space for the SDK text and protocol envelope.
       let bytes = 0;
-      return { serverId, resources: resources.slice(0, 64).filter(uri => (bytes += Buffer.byteLength(JSON.stringify(uri))) <= 8192) };
+      return {
+        serverId,
+        resources: resources
+          .slice(0, 64)
+          // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+          .filter((uri) => (bytes += Buffer.byteLength(JSON.stringify(uri))) <= 8192),
+      };
     },
 
     async read(binding, profileId, ownerSignal) {
@@ -39,7 +57,9 @@ function createPageSourceProvider({ connectors, manager, getProfile, request = r
         const url = publicUrl(binding.url);
         if (url.protocol !== "https:") throw pageError("PAGE_REQUEST_INVALID");
         const response = await request(url.href, {
-          signal, maxBytes: 40 * 1024, headers: { Accept: "application/json" },
+          signal,
+          maxBytes: 40 * 1024,
+          headers: { Accept: "application/json" },
           redirectTarget: (_from, to) => {
             if (to.protocol !== "https:") throw pageError("PAGE_REQUEST_INVALID");
             return to;
@@ -50,7 +70,11 @@ function createPageSourceProvider({ connectors, manager, getProfile, request = r
       const assertCurrent = () => assertAccess(profileId, binding.serverId);
       assertCurrent();
       try {
-        return await manager.resourceChannel(binding.serverId, binding.uri, { signal, readOnce: true, assertCurrent });
+        return await manager.resourceChannel(binding.serverId, binding.uri, {
+          signal,
+          readOnce: true,
+          assertCurrent,
+        });
       } finally {
         assertCurrent();
       }

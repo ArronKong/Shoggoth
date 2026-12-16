@@ -4,16 +4,33 @@ import backendModule from "../app/core/openclaw-backend.js";
 const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
 
 {
-  const disabled = normalizeOpenClawCronJob({ id: "disabled", enabled: false, state: { lastRunStatus: "ok" } });
+  const disabled = normalizeOpenClawCronJob({
+    id: "disabled",
+    enabled: false,
+    state: { lastRunStatus: "ok" },
+  });
   assert.equal(disabled.stateLabel, "disabled", "调度停用不能被上次成功掩盖");
   assert.equal(disabled.lastStatus, "ok", "上次执行结果仍独立保留");
-  assert.equal(normalizeOpenClawCronJob({ id: "enabled", enabled: true, state: { lastRunStatus: "error" } }).stateLabel, "scheduled");
+  assert.equal(
+    normalizeOpenClawCronJob({ id: "enabled", enabled: true, state: { lastRunStatus: "error" } })
+      .stateLabel,
+    "scheduled",
+  );
   for (const kind of ["heartbeat", "skillCollectionReview"]) {
     const managed = normalizeOpenClawCronJob({ id: kind, enabled: true, payload: { kind } });
-    assert.deepEqual(managed.actions, { edit: false, toggle: false, delete: false, run: true, reason: "system-managed" });
+    assert.deepEqual(managed.actions, {
+      edit: false,
+      toggle: false,
+      delete: false,
+      run: true,
+      reason: "system-managed",
+    });
   }
-  assert.deepEqual(normalizeOpenClawCronJob({ id: "client", payload: { kind: "agentTurn" } }).actions,
-    { edit: true, toggle: true, delete: true, run: true }, "普通客户端任务保留所有操作");
+  assert.deepEqual(
+    normalizeOpenClawCronJob({ id: "client", payload: { kind: "agentTurn" } }).actions,
+    { edit: true, toggle: true, delete: true, run: true },
+    "普通客户端任务保留所有操作",
+  );
 }
 
 {
@@ -71,8 +88,20 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
     if (params.offset === 0) {
       return {
         jobs: [
-          { id: "job-1", name: "one", enabled: true, schedule: { kind: "every", everyMs: 1_000 }, state: {} },
-          { id: "job-2", name: "two", enabled: true, schedule: { kind: "every", everyMs: 2_000 }, state: {} },
+          {
+            id: "job-1",
+            name: "one",
+            enabled: true,
+            schedule: { kind: "every", everyMs: 1_000 },
+            state: {},
+          },
+          {
+            id: "job-2",
+            name: "two",
+            enabled: true,
+            schedule: { kind: "every", everyMs: 2_000 },
+            state: {},
+          },
         ],
         snapshotRevision: "sha256:stable",
         total: 3,
@@ -84,7 +113,13 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
     }
     return {
       jobs: [
-        { id: "job-3", name: "three", enabled: true, schedule: { kind: "every", everyMs: 3_000 }, state: {} },
+        {
+          id: "job-3",
+          name: "three",
+          enabled: true,
+          schedule: { kind: "every", everyMs: 3_000 },
+          state: {},
+        },
       ],
       snapshotRevision: "sha256:stable",
       total: 3,
@@ -95,7 +130,10 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
     };
   };
   const jobs = await backend.getCronJobs();
-  assert.deepEqual(jobs.map((job) => job.id), ["openclaw:job-1", "openclaw:job-2", "openclaw:job-3"]);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ["openclaw:job-1", "openclaw:job-2", "openclaw:job-3"],
+  );
   assert.deepEqual(calls, [
     { includeDisabled: true, limit: 200, offset: 0 },
     { includeDisabled: true, limit: 200, offset: 2 },
@@ -106,7 +144,14 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
   const backend = new OpenClawBackend();
   backend._connect = async () => {};
   backend.request = async (_method, params) => ({
-    jobs: [{ id: params.offset === 0 ? "job-1" : "job-2", enabled: true, schedule: { kind: "every", everyMs: 1_000 }, state: {} }],
+    jobs: [
+      {
+        id: params.offset === 0 ? "job-1" : "job-2",
+        enabled: true,
+        schedule: { kind: "every", everyMs: 1_000 },
+        state: {},
+      },
+    ],
     snapshotRevision: "sha256:stable",
     total: 2,
     offset: params.offset,
@@ -140,15 +185,19 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
     requestCount += 1;
     const stableAttempt = requestCount > 2;
     return {
-      jobs: [{
-        id: params.offset === 0 ? "job-1" : "job-2",
-        enabled: true,
-        schedule: { kind: "every", everyMs: 1_000 },
-        state: {},
-      }],
+      jobs: [
+        {
+          id: params.offset === 0 ? "job-1" : "job-2",
+          enabled: true,
+          schedule: { kind: "every", everyMs: 1_000 },
+          state: {},
+        },
+      ],
       snapshotRevision: stableAttempt
         ? "sha256:stable"
-        : params.offset === 0 ? "sha256:before" : "sha256:after",
+        : params.offset === 0
+          ? "sha256:before"
+          : "sha256:after",
       total: 2,
       offset: params.offset,
       limit: 200,
@@ -157,7 +206,10 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
     };
   };
   const jobs = await backend.getCronJobs();
-  assert.deepEqual(jobs.map((job) => job.id), ["openclaw:job-1", "openclaw:job-2"]);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ["openclaw:job-1", "openclaw:job-2"],
+  );
   assert.equal(requestCount, 4);
 }
 
@@ -195,7 +247,16 @@ const { OpenClawBackend, normalizeOpenClawCronJob } = backendModule;
     if (method === "workboard.cards.list") {
       return {
         statuses: ["todo", "running", "review", "blocked"],
-        cards: [{ id: "card-1", title: "card", status: "todo", position: 0, taskId: "task-1", metadata: {} }],
+        cards: [
+          {
+            id: "card-1",
+            title: "card",
+            status: "todo",
+            position: 0,
+            taskId: "task-1",
+            metadata: {},
+          },
+        ],
       };
     }
     if (method === "sessions.list") return { sessions: [] };

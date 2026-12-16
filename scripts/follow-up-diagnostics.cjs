@@ -9,19 +9,34 @@ const { WATCH_DB, WATCH_LOCK } = require("../app/agent-service/condition-watch-s
 const { statIfExists } = require("../app/agent-service/private-file");
 
 function summarize(file, now = Date.now()) {
-  if (typeof file !== "string" || !path.isAbsolute(file) || path.basename(file) !== WATCH_DB
-    || fs.realpathSync(file) !== file || !Number.isSafeInteger(now) || now < 0
-    || [path.join(path.dirname(file), WATCH_LOCK), file + "-wal", file + "-shm", file + "-journal"]
-      .some(entry => statIfExists(fs, entry))) throw Error("OFFLINE_SNAPSHOT_REQUIRED");
+  if (
+    typeof file !== "string" ||
+    !path.isAbsolute(file) ||
+    path.basename(file) !== WATCH_DB ||
+    fs.realpathSync(file) !== file ||
+    !Number.isSafeInteger(now) ||
+    now < 0 ||
+    [
+      path.join(path.dirname(file), WATCH_LOCK),
+      file + "-wal",
+      file + "-shm",
+      file + "-journal",
+    ].some((entry) => statIfExists(fs, entry))
+  )
+    throw Error("OFFLINE_SNAPSHOT_REQUIRED");
   const db = openDatabase(file, { readOnly: true, immutable: true });
   try {
     db.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF");
-    if (db.prepare("PRAGMA user_version").get().user_version !== 6) throw Error("UNSUPPORTED_SNAPSHOT");
+    if (db.prepare("PRAGMA user_version").get().user_version !== 6)
+      throw Error("UNSUPPORTED_SNAPSHOT");
     const since = now - 30 * 86_400_000;
-    const hasSystem = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='follow_up_system_notices'").get();
+    const hasSystem = db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='follow_up_system_notices'")
+      .get();
     // Old v6 snapshots and crashes between submission and recording have
     // no OS proof. Neither counts as a failed delivery or a successful one.
-    const notices = db.prepare(`SELECT count(*) AS chats,
+    const notices = db
+      .prepare(`SELECT count(*) AS chats,
       count(*) FILTER(WHERE n.state='submitted') AS submitted,
       count(*) FILTER(WHERE n.state='suppressed') AS suppressed,
       count(*) FILTER(WHERE n.state='failed') AS failed,
@@ -33,18 +48,26 @@ function summarize(file, now = Date.now()) {
       count(*) FILTER(WHERE n.state='suppressed' AND n.reason='notifications_disabled') AS disabled,
       count(*) FILTER(WHERE n.state='suppressed' AND n.reason='source_or_monitor_changed') AS stale,
       count(*) FILTER(WHERE n.state='suppressed' AND n.reason='chat_recovered') AS recovered
-      FROM follow_up_outbox o LEFT JOIN ${hasSystem ? "follow_up_system_notices"
-        : "(SELECT NULL AS notice_id,NULL AS state,NULL AS reason)"} n ON n.notice_id=o.id
-      WHERE o.published_at BETWEEN ? AND ?`).get(since, now);
+      FROM follow_up_outbox o LEFT JOIN ${
+        hasSystem
+          ? "follow_up_system_notices"
+          : "(SELECT NULL AS notice_id,NULL AS state,NULL AS reason)"
+      } n ON n.notice_id=o.id
+      WHERE o.published_at BETWEEN ? AND ?`)
+      .get(since, now);
     // Count budget reservations separately from the measured token totals.
     // A timeout or missing provider usage must not be reported as zero cost.
-    const model = db.prepare(`SELECT count(*) AS reservations,
+    const model = db
+      .prepare(`SELECT count(*) AS reservations,
       count(*) FILTER(WHERE input_tokens IS NULL OR output_tokens IS NULL) AS incompleteUsage,
       sum(input_tokens) AS reportedInputTokens, sum(output_tokens) AS reportedOutputTokens
       FROM review_attempts r JOIN follow_ups f ON f.id=r.watch_id AND f.profile_id=r.profile_id
-      WHERE r.started_at BETWEEN ? AND ?`).get(since, now);
+      WHERE r.started_at BETWEEN ? AND ?`)
+      .get(since, now);
     return { retainedDays: 30, notices: { ...notices }, model: { ...model } };
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 
 module.exports = { summarize };

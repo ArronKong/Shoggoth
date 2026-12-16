@@ -10,7 +10,8 @@ const esbuild = require("esbuild");
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-skills-ui-"));
 const output = path.join(temporary, "test.cjs");
 const mocks = {
-  "./SelfImprovementPanel": "export default function SelfImprovementPanel(props) { return <learned-detail-fixture {...props} />; }",
+  "./SelfImprovementPanel":
+    "export default function SelfImprovementPanel(props) { return <learned-detail-fixture {...props} />; }",
   "../api/client": `
     export class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
     export const getSkillUsage = async () => [];
@@ -67,7 +68,8 @@ const mocks = {
         loading: false, error: null, refresh: async () => force(n => n + 1) };
     }
   `,
-  "../lib/page-refresh": "export function useRegisterPageRefresh() {} export function useRegisterPageLoading() {}",
+  "../lib/page-refresh":
+    "export function useRegisterPageRefresh() {} export function useRegisterPageLoading() {}",
   "../lib/backends": `
     import { useState } from 'react';
     const catalog = [{ id: 'native-fixture', name: 'Fixture', surfaces: { agentHarness: true } },
@@ -75,7 +77,8 @@ const mocks = {
     export const useBackendCatalog = () => catalog;
     export const useBackendState = () => useState(globalThis.initialBackend || 'native-fixture');
   `,
-  "../lib/useStickyState": "import { useState } from 'react'; export const useStickyState = (key, value) => useState(key === 'skills.status' ? 'off' : value);",
+  "../lib/useStickyState":
+    "import { useState } from 'react'; export const useStickyState = (key, value) => useState(key === 'skills.status' ? 'off' : value);",
   "../components/Field": `
     export const Field = ({children}) => children;
     export const Option = () => null;
@@ -91,15 +94,20 @@ const mocks = {
     export const useConfirm = () => confirm;
   `,
   "../lib/markdown": "export const toSanitizedMarkdownHtml = value => value;",
-  "../components/ChatMarkdown": "export default function ChatMarkdown({text, className}) { return <div className={className} data-markdown={text} />; }",
+  "../components/ChatMarkdown":
+    "export default function ChatMarkdown({text, className}) { return <div className={className} data-markdown={text} />; }",
   "../components/PageHead": "export const PageHead = ({actions}) => <header>{actions}</header>;",
-  "../components/BackendTabs": "export default function BackendTabs(props) { return <backend-tabs-fixture {...props} />; }",
+  "../components/BackendTabs":
+    "export default function BackendTabs(props) { return <backend-tabs-fixture {...props} />; }",
   "../components/Modal": `export default function Modal({ open, title, subtitle, children, onClose }) {
     return open ? <section role="dialog"><h2>{title}</h2>{subtitle}{children}<button aria-label="Close" onClick={onClose} /></section> : null;
   }`,
-  "./SkillsPage.module.css": "export default { detailModal: 'skill-detail-modal', detail: 'skill-detail-content' };",
-  "../components/FilterTabs": "export default function FilterTabs() { return <filter-tabs-fixture />; }",
-  "../components/SearchCapsule": "export default function SearchCapsule(props) { return <search-fixture {...props} />; }",
+  "./SkillsPage.module.css":
+    "export default { detailModal: 'skill-detail-modal', detail: 'skill-detail-content' };",
+  "../components/FilterTabs":
+    "export default function FilterTabs() { return <filter-tabs-fixture />; }",
+  "../components/SearchCapsule":
+    "export default function SearchCapsule(props) { return <search-fixture {...props} />; }",
   "react-i18next": `
     import en from ${JSON.stringify(path.join(ui, "src/i18n/locales/en.ts"))};
     const t = (key, vars = {}) => key.split('.').reduce((value, part) => value?.[part], en)
@@ -110,7 +118,11 @@ const mocks = {
 
 try {
   await esbuild.build({
-    stdin: { resolveDir: ui, sourcefile: "skills-test.tsx", loader: "tsx", contents: `
+    stdin: {
+      resolveDir: ui,
+      sourcefile: "skills-test.tsx",
+      loader: "tsx",
+      contents: `
       import assert from 'node:assert/strict';
       import React from 'react';
       import TestRenderer, { act } from 'react-test-renderer';
@@ -338,22 +350,41 @@ try {
         console.log('PASS Skills all-Agent catalog, hidden controls, scoped details/toggles/usage, all three backends scroll loading/retry, transport identity and bilingual labels');
       }
       export default main();
-    ` },
-    outfile: output, bundle: true, platform: "node", format: "cjs", jsx: "automatic", logLevel: "silent",
-    plugins: [{ name: "skills-test-boundaries", setup(build) {
-      build.onResolve({ filter: /.*/ }, args => {
-        // Keep React's Node async-act scheduler; bundling selects a browser
-        // MessageChannel fallback whose ports keep this test process alive.
-        if (/^(react|react-test-renderer)(\/|$)/.test(args.path)) {
-          return { path: require.resolve(args.path), external: true };
-        }
-        if (Object.hasOwn(mocks, args.path) && (args.importer.endsWith("SkillsPage.tsx")
-          || args.importer.endsWith("StandaloneMcpRepair.tsx") || args.path === "react-i18next")) {
-          return { path: args.path, namespace: "skills-mock" };
-        }
-      });
-      build.onLoad({ filter: /.*/, namespace: "skills-mock" }, args => ({ contents: mocks[args.path], loader: "tsx", resolveDir: ui }));
-    } }],
+    `,
+    },
+    outfile: output,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    jsx: "automatic",
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "skills-test-boundaries",
+        setup(build) {
+          build.onResolve({ filter: /.*/ }, (args) => {
+            // Keep React's Node async-act scheduler; bundling selects a browser
+            // MessageChannel fallback whose ports keep this test process alive.
+            if (/^(react|react-test-renderer)(\/|$)/.test(args.path)) {
+              return { path: require.resolve(args.path), external: true };
+            }
+            if (
+              Object.hasOwn(mocks, args.path) &&
+              (args.importer.endsWith("SkillsPage.tsx") ||
+                args.importer.endsWith("StandaloneMcpRepair.tsx") ||
+                args.path === "react-i18next")
+            ) {
+              return { path: args.path, namespace: "skills-mock" };
+            }
+          });
+          build.onLoad({ filter: /.*/, namespace: "skills-mock" }, (args) => ({
+            contents: mocks[args.path],
+            loader: "tsx",
+            resolveDir: ui,
+          }));
+        },
+      },
+    ],
   });
   await require(output).default;
 } finally {

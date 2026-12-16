@@ -21,7 +21,9 @@ const src = path.join(root, "app/manage-ui/src/lib/cronOccurrences.ts");
 const esbuild = path.join(root, "app/manage-ui/node_modules/.bin/esbuild");
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "cronocc-"));
 const out = path.join(outDir, "cronOccurrences.mjs");
-execFileSync(esbuild, [src, "--bundle", "--format=esm", "--loader:.ts=ts", `--outfile=${out}`], { stdio: "pipe" });
+execFileSync(esbuild, [src, "--bundle", "--format=esm", "--loader:.ts=ts", `--outfile=${out}`], {
+  stdio: "pipe",
+});
 
 const { hourlyOccurrencesOnDay, occurrencesOnDay } = await import(pathToFileURL(out).href);
 
@@ -30,17 +32,27 @@ const check = (name, cond) => results.push({ name, ok: !!cond });
 
 const DAY = new Date(2026, 6, 15); // Wed 2026-07-15, local
 const cronJob = (expr) => ({ id: "j", name: "j", schedule: { kind: "cron", expr } });
-const everyJob = (everyMs, anchorMs) => ({ id: "e", name: "e", schedule: { kind: "every", everyMs, anchorMs } });
+const everyJob = (everyMs, anchorMs) => ({
+  id: "e",
+  name: "e",
+  schedule: { kind: "every", everyMs, anchorMs },
+});
 
 // --- the reported bug -------------------------------------------------------
 {
   const hourly = hourlyOccurrencesOnDay(cronJob("*/15 * * * *"), DAY);
   check("*/15 → all 24 hours present", hourly.size === 24);
-  check("*/15 → 4 runs every hour", [...hourly.values()].every((h) => h.count === 4));
+  check(
+    "*/15 → 4 runs every hour",
+    [...hourly.values()].every((h) => h.count === 4),
+  );
   check("*/15 → 96 runs total", [...hourly.values()].reduce((a, h) => a + h.count, 0) === 96);
   check("*/15 → afternoon hour 14 is present (was empty before)", hourly.has(14));
-  check("*/15 → hour 14 first run is 14:00", new Date(hourly.get(14).first).getHours() === 14 &&
-    new Date(hourly.get(14).first).getMinutes() === 0);
+  check(
+    "*/15 → hour 14 first run is 14:00",
+    new Date(hourly.get(14).first).getHours() === 14 &&
+      new Date(hourly.get(14).first).getMinutes() === 0,
+  );
 
   // The month view keeps its bounded sample — that behavior is intentional.
   const day = occurrencesOnDay(cronJob("*/15 * * * *"), DAY);
@@ -52,7 +64,10 @@ const everyJob = (everyMs, anchorMs) => ({ id: "e", name: "e", schedule: { kind:
 // --- other schedules --------------------------------------------------------
 {
   const hourly = hourlyOccurrencesOnDay(cronJob("*/5 * * * *"), DAY);
-  check("*/5 → 24 hours, 12 runs each", hourly.size === 24 && [...hourly.values()].every((h) => h.count === 12));
+  check(
+    "*/5 → 24 hours, 12 runs each",
+    hourly.size === 24 && [...hourly.values()].every((h) => h.count === 12),
+  );
 }
 {
   const hourly = hourlyOccurrencesOnDay(cronJob("30 9 * * *"), DAY);
@@ -68,7 +83,10 @@ const everyJob = (everyMs, anchorMs) => ({ id: "e", name: "e", schedule: { kind:
   // every 30 minutes, anchored to midnight of that day
   const anchor = new Date(2026, 6, 15, 0, 0, 0, 0).getTime();
   const hourly = hourlyOccurrencesOnDay(everyJob(30 * 60_000, anchor), DAY);
-  check("every 30m → 24 hours × 2 runs", hourly.size === 24 && [...hourly.values()].every((h) => h.count === 2));
+  check(
+    "every 30m → 24 hours × 2 runs",
+    hourly.size === 24 && [...hourly.values()].every((h) => h.count === 2),
+  );
   check("every 30m → hour 20 present", hourly.has(20));
 }
 {
@@ -77,12 +95,18 @@ const everyJob = (everyMs, anchorMs) => ({ id: "e", name: "e", schedule: { kind:
   const job = { ...cronJob("0 * * * *"), createdAt };
   const hourly = hourlyOccurrencesOnDay(job, DAY);
   check("createdAt clipping → no runs before noon", ![...hourly.keys()].some((h) => h < 12));
-  check("createdAt clipping → runs from noon on", hourly.has(12) && hourly.has(23) && hourly.size === 12);
+  check(
+    "createdAt clipping → runs from noon on",
+    hourly.has(12) && hourly.has(23) && hourly.size === 12,
+  );
 }
 {
   // Unexpandable schedule falls back to the backend's nextRunAt.
   const nextRunAt = new Date(2026, 6, 15, 3, 7, 0, 0).getTime();
-  const hourly = hourlyOccurrencesOnDay({ id: "x", name: "x", schedule: { kind: "weird" }, nextRunAt }, DAY);
+  const hourly = hourlyOccurrencesOnDay(
+    { id: "x", name: "x", schedule: { kind: "weird" }, nextRunAt },
+    DAY,
+  );
   check("fallback → single bucket at nextRunAt's hour", hourly.size === 1 && hourly.has(3));
 }
 {
@@ -99,20 +123,29 @@ const everyJob = (everyMs, anchorMs) => ({ id: "e", name: "e", schedule: { kind:
   const staggered = new Date(2026, 6, 15, 16, 3, 5, 0).getTime();
   const hourly = hourlyOccurrencesOnDay({ ...cronJob("0 */8 * * *"), nextRunAt: staggered }, DAY);
   check("stagger → next-run hour bucket uses nextRunAt", hourly.get(16)?.first === staggered);
-  check("stagger → other hours keep the expanded base time", hourly.get(8)?.first === new Date(2026, 6, 15, 8, 0, 0, 0).getTime());
+  check(
+    "stagger → other hours keep the expanded base time",
+    hourly.get(8)?.first === new Date(2026, 6, 15, 8, 0, 0, 0).getTime(),
+  );
   check("stagger → run count per hour unchanged", hourly.get(16)?.count === 1);
   // 真实顺序：无 stagger 的 2 */4 (16:02) 先于带 stagger 的 0 */8 (16:03:05)。
   const plain = hourlyOccurrencesOnDay(
     { ...cronJob("2 */4 * * *"), nextRunAt: new Date(2026, 6, 15, 16, 2, 0, 0).getTime() },
     DAY,
   );
-  check("stagger → ordering now matches real fire order", plain.get(16).first < hourly.get(16).first);
+  check(
+    "stagger → ordering now matches real fire order",
+    plain.get(16).first < hourly.get(16).first,
+  );
 }
 {
   // 权威值只许把时间往后修：早于展开基准的 nextRunAt（陈旧快照）不得改写桶。
   const stale = new Date(2026, 6, 15, 16, 0, 0, 0).getTime();
   const hourly = hourlyOccurrencesOnDay({ ...cronJob("30 16 * * *"), nextRunAt: stale }, DAY);
-  check("stale nextRunAt → bucket keeps the expanded time", hourly.get(16)?.first === new Date(2026, 6, 15, 16, 30, 0, 0).getTime());
+  check(
+    "stale nextRunAt → bucket keeps the expanded time",
+    hourly.get(16)?.first === new Date(2026, 6, 15, 16, 30, 0, 0).getTime(),
+  );
 }
 
 fs.rmSync(outDir, { recursive: true, force: true });

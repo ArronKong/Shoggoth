@@ -16,11 +16,22 @@ export interface FusionLoaderProps {
 export type FusionLoaderSize = "sm" | "md";
 
 /** 两颗球通过 SVG alpha 阈值滤镜形成真正连续的液态融合边缘。 */
-export default function FusionLoader({ size = "md", label, ariaLabel, preserveBallEdges, className }: FusionLoaderProps) {
+export default function FusionLoader({
+  size = "md",
+  label,
+  ariaLabel,
+  preserveBallEdges,
+  className,
+}: FusionLoaderProps) {
   const filterId = `fusion-loader-${useId().replace(/:/g, "")}`;
-  const a11y = label || ariaLabel
-    ? ({ role: "status", "aria-live": "polite", ...(ariaLabel ? { "aria-label": ariaLabel } : {}) } as const)
-    : ({ "aria-hidden": true } as const);
+  const a11y =
+    label || ariaLabel
+      ? ({
+          role: "status",
+          "aria-live": "polite",
+          ...(ariaLabel ? { "aria-label": ariaLabel } : {}),
+        } as const)
+      : ({ "aria-hidden": true } as const);
   const bounds = preserveBallEdges
     ? { filterUnits: "userSpaceOnUse", x: -16, y: -16, width: 104, height: 68 }
     : { x: "-25%", y: "-50%", width: "150%", height: "200%" };
@@ -35,7 +46,11 @@ export default function FusionLoader({ size = "md", label, ariaLabel, preserveBa
               in="blur"
               type="matrix"
               result="fusion"
-              values={preserveBallEdges ? "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 16 -6.4" : "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10"}
+              values={
+                preserveBallEdges
+                  ? "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 16 -6.4"
+                  : "1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10"
+              }
             />
             {preserveBallEdges && <feComposite in="SourceGraphic" in2="fusion" operator="over" />}
           </filter>

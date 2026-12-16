@@ -30,7 +30,10 @@ async function testGetHistoryStampsStableIds() {
   ]);
 
   const h1 = await be.getHistory(sk);
-  assert.ok(h1.messages.every((m) => !!m.id), "every message has an id");
+  assert.ok(
+    h1.messages.every((m) => !!m.id),
+    "every message has an id",
+  );
   assert.equal(h1.messages[0].id, "hermes-msg-7", "historical real id preserved");
   assert.equal(h1.messages[1].id, "hermes-msg-8", "historical real id preserved");
   assert.equal(h1.messages[2].id, "hermes-local-2", "live append gets index-based local id");
@@ -47,7 +50,11 @@ async function testGetHistoryStampsStableIds() {
   assert.equal(h3.messages[4].id, "hermes-local-4", "new live append stamped");
   assert.equal(h3.messages[0].id, "hermes-msg-7", "old real id untouched");
   assert.equal(h3.messages[2].id, "hermes-local-2", "old local id untouched");
-  assert.equal(new Set(h3.messages.map((m) => m.id)).size, h3.messages.length, "ids unique within session");
+  assert.equal(
+    new Set(h3.messages.map((m) => m.id)).size,
+    h3.messages.length,
+    "ids unique within session",
+  );
 }
 
 async function testFetchHistoricalPreservesDashboardId() {
@@ -56,29 +63,81 @@ async function testFetchHistoricalPreservesDashboardId() {
   const server = http.createServer((req, res) => {
     if (/^\/api\/sessions\/.+\/messages$/.test(req.url)) {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({
-        messages: [
-          { id: 7, role: "user", content: "hi" },
-          { id: 8, role: "assistant", content: "yo" },
-          { id: 9, role: "system", content: "filtered out" },
-          { id: 10, role: "assistant", content: [{ type: "text", text: "structured" }] },
-          { id: 11, role: "user", content: federatedPrompt },
-          { id: 12, role: "assistant", content: "",
-            tool_calls: [{ id: "hermes-tool-12", function: {
-              name: "shoggoth_plugin_call", arguments: "{}" } }] },
-          { id: 13, role: "tool", content: "fixture result",
-            tool_name: "shoggoth_plugin_call", tool_call_id: "hermes-tool-12" },
-          { id: 14, role: "assistant", content: "", tool_calls: [{ id: "terminal-failed",
-            function: { name: "terminal", arguments: '{"command":"python3 report.py"}' } }] },
-          { id: 15, role: "tool", content: '{"exit_code":1,"output":"fixture error"}',
-            tool_name: "terminal", tool_call_id: "terminal-failed" },
-          { id: 16, role: "tool", content: '{"jobs":[{"status":"error"}],"success":true}',
-            tool_name: "cronjob_manage", tool_call_id: "successful-directory" },
-          { id: 17, role: "assistant", content: "", tool_calls: [{ id: "empty-result",
-            function: { name: "skill_view", arguments: '{"name":"fixture"}' } }] },
-          { id: 18, role: "tool", content: "", tool_name: "skill_view", tool_call_id: "empty-result" },
-        ],
-      }));
+      res.end(
+        JSON.stringify({
+          messages: [
+            { id: 7, role: "user", content: "hi" },
+            { id: 8, role: "assistant", content: "yo" },
+            { id: 9, role: "system", content: "filtered out" },
+            { id: 10, role: "assistant", content: [{ type: "text", text: "structured" }] },
+            { id: 11, role: "user", content: federatedPrompt },
+            {
+              id: 12,
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id: "hermes-tool-12",
+                  function: {
+                    name: "shoggoth_plugin_call",
+                    arguments: "{}",
+                  },
+                },
+              ],
+            },
+            {
+              id: 13,
+              role: "tool",
+              content: "fixture result",
+              tool_name: "shoggoth_plugin_call",
+              tool_call_id: "hermes-tool-12",
+            },
+            {
+              id: 14,
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id: "terminal-failed",
+                  function: { name: "terminal", arguments: '{"command":"python3 report.py"}' },
+                },
+              ],
+            },
+            {
+              id: 15,
+              role: "tool",
+              content: '{"exit_code":1,"output":"fixture error"}',
+              tool_name: "terminal",
+              tool_call_id: "terminal-failed",
+            },
+            {
+              id: 16,
+              role: "tool",
+              content: '{"jobs":[{"status":"error"}],"success":true}',
+              tool_name: "cronjob_manage",
+              tool_call_id: "successful-directory",
+            },
+            {
+              id: 17,
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id: "empty-result",
+                  function: { name: "skill_view", arguments: '{"name":"fixture"}' },
+                },
+              ],
+            },
+            {
+              id: 18,
+              role: "tool",
+              content: "",
+              tool_name: "skill_view",
+              tool_call_id: "empty-result",
+            },
+          ],
+        }),
+      );
     } else {
       res.writeHead(404);
       res.end("{}");
@@ -97,20 +156,36 @@ async function testFetchHistoricalPreservesDashboardId() {
     assert.equal(fetched[1].id, "hermes-msg-8", "real autoincrement id mapped");
     assert.equal(fetched[2].id, "hermes-msg-10", "id kept even for structured content");
     assert.equal(typeof fetched[2].content[0].text, "string", "structured content stringified");
-    assert.deepEqual(fetched[3].provenance, provenance,
-      "canonical Hermes history restores federation provenance from its durable marker");
-    assert.equal(fetched[4].content[0].id, "hermes-tool-12",
-      "host tool call id survives dashboard history mapping");
-    assert.equal(fetched[5].toolCallId, "hermes-tool-12",
-      "tool result carries the same host call id");
+    assert.deepEqual(
+      fetched[3].provenance,
+      provenance,
+      "canonical Hermes history restores federation provenance from its durable marker",
+    );
+    assert.equal(
+      fetched[4].content[0].id,
+      "hermes-tool-12",
+      "host tool call id survives dashboard history mapping",
+    );
+    assert.equal(
+      fetched[5].toolCallId,
+      "hermes-tool-12",
+      "tool result carries the same host call id",
+    );
     assert.deepEqual(fetched[6].content[0].arguments, { command: "python3 report.py" });
     assert.equal(fetched[7].isError, true, "stored nonzero terminal outcome stays failed");
     assert.equal(fetched[8].isError, false, "failed jobs are returned data, not a failed read");
-    assert.equal(fetched[10].toolCallId, "empty-result", "empty output still preserves the completion event");
+    assert.equal(
+      fetched[10].toolCallId,
+      "empty-result",
+      "empty output still preserves the completion event",
+    );
 
     // End-to-end: a fresh session seeds from the dashboard → all real ids, no local stamps.
     const hg = await be.getHistory("agent:hermes-default:abc-uuid");
-    assert.ok(hg.messages.every((m) => m.id.startsWith("hermes-msg-")), "fresh seed yields only real ids");
+    assert.ok(
+      hg.messages.every((m) => m.id.startsWith("hermes-msg-")),
+      "fresh seed yields only real ids",
+    );
   } finally {
     server.close();
   }
@@ -124,7 +199,9 @@ async function testSendPersistsFederationProvenance() {
   be.transcripts.set(sessionKey, []);
   be._gatewayChatEnabled = () => false;
   let submitted;
-  be._sendViaAcp = async (args) => { submitted = args.message; };
+  be._sendViaAcp = async (args) => {
+    submitted = args.message;
+  };
 
   await be._sendMessageInner(
     sessionKey,

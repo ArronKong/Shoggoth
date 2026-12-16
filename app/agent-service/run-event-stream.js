@@ -21,15 +21,23 @@ function streamError(code, message) {
 }
 
 function validOpaqueId(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= 128
-    && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value)
+  );
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function requirePositiveLimit(value, name) {
@@ -61,9 +69,18 @@ function canonicalJsonSnapshotBounded(payload, maxBytes, tooLargeCode) {
 
   function visit(value, depth) {
     if (depth > MAX_CANONICAL_DEPTH) tooLarge();
-    if (value === null) { charge(4); return null; }
-    if (typeof value === "string") { chargeString(value); return value; }
-    if (typeof value === "boolean") { charge(value ? 4 : 5); return value; }
+    if (value === null) {
+      charge(4);
+      return null;
+    }
+    if (typeof value === "string") {
+      chargeString(value);
+      return value;
+    }
+    if (typeof value === "boolean") {
+      charge(value ? 4 : 5);
+      return value;
+    }
     if (typeof value === "number") {
       if (!Number.isFinite(value)) invalid();
       const encoded = JSON.stringify(value);
@@ -93,9 +110,12 @@ function canonicalJsonSnapshotBounded(payload, maxBytes, tooLargeCode) {
       }
       const prototype = Object.getPrototypeOf(value);
       if (prototype !== Object.prototype && prototype !== null) invalid();
-      if (Object.getOwnPropertySymbols(value).some((symbol) => (
-        Object.prototype.propertyIsEnumerable.call(value, symbol)
-      ))) invalid();
+      if (
+        Object.getOwnPropertySymbols(value).some((symbol) =>
+          Object.prototype.propertyIsEnumerable.call(value, symbol),
+        )
+      )
+        invalid();
       charge(2);
       const clone = Object.create(null);
       let keyCount = 0;
@@ -132,15 +152,13 @@ function createRunEventStream(options = {}) {
   if (!validOpaqueId(options.runId)) {
     throw streamError("RUN_EVENT_STREAM_INVALID", "runId 无效");
   }
-  if (typeof options.getSnapshot !== "function"
-    || typeof options.assertSecretSafe !== "function") {
+  if (typeof options.getSnapshot !== "function" || typeof options.assertSecretSafe !== "function") {
     throw streamError(
       "RUN_EVENT_STREAM_CALLBACK_REQUIRED",
       "RunEventStream 需要 snapshot 与 secret-safe callback",
     );
   }
-  if (options.onSubscriberError !== undefined
-    && typeof options.onSubscriberError !== "function") {
+  if (options.onSubscriberError !== undefined && typeof options.onSubscriberError !== "function") {
     throw streamError("RUN_EVENT_STREAM_INVALID", "onSubscriberError 必须是函数");
   }
   const randomUUID = options.randomUUID || crypto.randomUUID;
@@ -154,7 +172,10 @@ function createRunEventStream(options = {}) {
     options.maxTotalBytes ?? MAX_EVENT_TOTAL_BYTES,
     "maxTotalBytes",
   );
-  const maxEventBytes = requirePositiveLimit(options.maxEventBytes ?? MAX_EVENT_BYTES, "maxEventBytes");
+  const maxEventBytes = requirePositiveLimit(
+    options.maxEventBytes ?? MAX_EVENT_BYTES,
+    "maxEventBytes",
+  );
   const maxSnapshotBytes = requirePositiveLimit(
     options.maxSnapshotBytes ?? MAX_SNAPSHOT_BYTES,
     "maxSnapshotBytes",
@@ -162,10 +183,12 @@ function createRunEventStream(options = {}) {
   if (maxSnapshotBytes > MAX_SNAPSHOT_BYTES) {
     throw streamError("RUN_EVENT_STREAM_INVALID", "maxSnapshotBytes 超过协议上限");
   }
-  if (maxEvents > MAX_RUN_EVENT_COUNT
-    || maxTotalBytes > MAX_RUN_EVENT_TOTAL_BYTES
-    || maxEventBytes > MAX_RUN_EVENT_BYTES
-    || maxEventBytes > maxTotalBytes) {
+  if (
+    maxEvents > MAX_RUN_EVENT_COUNT ||
+    maxTotalBytes > MAX_RUN_EVENT_TOTAL_BYTES ||
+    maxEventBytes > MAX_RUN_EVENT_BYTES ||
+    maxEventBytes > maxTotalBytes
+  ) {
     throw streamError("RUN_EVENT_STREAM_INVALID", "Run event ring 容量配置无效");
   }
   let sequence = 0;
@@ -179,7 +202,7 @@ function createRunEventStream(options = {}) {
   let mutationCallbackDepth = 0;
 
   function consumeThenable(value, onReject = () => {}) {
-    if ((value === null || (typeof value !== "object" && typeof value !== "function"))) {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
       return false;
     }
     let then;
@@ -208,12 +231,22 @@ function createRunEventStream(options = {}) {
     try {
       snapshot = canonicalJsonSnapshotBounded(value, byteLimit, tooLargeCode);
       if (options.projectSnapshot) {
-        snapshot = canonicalJsonSnapshotBounded(callMutationCallback(() => options.projectSnapshot(
-          snapshot, Object.freeze({ ...context }))), byteLimit, tooLargeCode);
+        snapshot = canonicalJsonSnapshotBounded(
+          callMutationCallback(() =>
+            options.projectSnapshot(snapshot, Object.freeze({ ...context })),
+          ),
+          byteLimit,
+          tooLargeCode,
+        );
       }
     } catch (error) {
-      if (Object.hasOwn(require("../core/chat-secret-contract").SECRET_MESSAGES, error?.code || "")) {
-        throw streamError(error.code, require("../core/chat-secret-contract").SECRET_MESSAGES[error.code]);
+      if (
+        Object.hasOwn(require("../core/chat-secret-contract").SECRET_MESSAGES, error?.code || "")
+      ) {
+        throw streamError(
+          error.code,
+          require("../core/chat-secret-contract").SECRET_MESSAGES[error.code],
+        );
       }
       if (["RUN_EVENT_TOO_LARGE", "RUN_EVENT_SNAPSHOT_TOO_LARGE"].includes(error?.code)) {
         throw error;
@@ -222,12 +255,16 @@ function createRunEventStream(options = {}) {
     }
     let accepted;
     try {
-      accepted = callMutationCallback(
-        () => options.assertSecretSafe(snapshot, Object.freeze({ ...context })),
+      accepted = callMutationCallback(() =>
+        options.assertSecretSafe(snapshot, Object.freeze({ ...context })),
       );
     } catch (error) {
       if (error?.code === "RUN_EVENT_REENTRANT") throw error;
-      if (error?.code === "credentials_locked") throw streamError("SECRET_PROCESSING_UNAVAILABLE", require("../core/chat-secret-contract").SECRET_MESSAGES.SECRET_PROCESSING_UNAVAILABLE);
+      if (error?.code === "credentials_locked")
+        throw streamError(
+          "SECRET_PROCESSING_UNAVAILABLE",
+          require("../core/chat-secret-contract").SECRET_MESSAGES.SECRET_PROCESSING_UNAVAILABLE,
+        );
       throw streamError("RUN_EVENT_SECRET_REJECTED", "Run event 未通过敏感信息检查");
     }
     if (accepted === false || consumeThenable(accepted)) {
@@ -281,7 +318,10 @@ function createRunEventStream(options = {}) {
     if (subscriber.pending || (subscriber.draining && !replay)) {
       if (subscriber.seq < baseSeq || event.seq - subscriber.seq > 256) {
         subscribers.delete(subscriber);
-        reportSubscriberError(streamError("RUN_EVENT_SUBSCRIBER_LAGGED", "实时订阅积压，可按游标重新订阅"), event);
+        reportSubscriberError(
+          streamError("RUN_EVENT_SUBSCRIBER_LAGGED", "实时订阅积压，可按游标重新订阅"),
+          event,
+        );
       }
       return;
     }
@@ -290,21 +330,31 @@ function createRunEventStream(options = {}) {
       const result = subscriber.listener(event);
       if (result && typeof result.then === "function") {
         subscriber.pending = true;
-        Promise.resolve(result).catch(error => reportSubscriberError(error, event)).then(() => {
-          subscriber.pending = false;
-          // The shared bounded replay ring is the only backlog for a slow
-          // listener. A gap requires the same snapshot as a reconnect.
-          subscriber.draining = true;
-          try {
-            while (subscribers.has(subscriber) && !subscriber.pending && subscriber.seq < sequence) {
-              const next = items[subscriber.seq - baseSeq];
-              if (!next) break;
-              deliver(subscriber, next.event, true);
+        Promise.resolve(result)
+          .catch((error) => reportSubscriberError(error, event))
+          .then(() => {
+            subscriber.pending = false;
+            // The shared bounded replay ring is the only backlog for a slow
+            // listener. A gap requires the same snapshot as a reconnect.
+            subscriber.draining = true;
+            try {
+              while (
+                subscribers.has(subscriber) &&
+                !subscriber.pending &&
+                subscriber.seq < sequence
+              ) {
+                const next = items[subscriber.seq - baseSeq];
+                if (!next) break;
+                deliver(subscriber, next.event, true);
+              }
+            } finally {
+              subscriber.draining = false;
             }
-          } finally { subscriber.draining = false; }
-        });
+          });
       }
-    } catch (error) { reportSubscriberError(error, event); }
+    } catch (error) {
+      reportSubscriberError(error, event);
+    }
   }
 
   function notifySubscribers(event) {
@@ -327,11 +377,14 @@ function createRunEventStream(options = {}) {
   function reportSubscriberError(error, event) {
     if (!options.onSubscriberError) return;
     try {
-      const result = options.onSubscriberError(error, Object.freeze({
-        runId,
-        streamId,
-        seq: event.seq,
-      }));
+      const result = options.onSubscriberError(
+        error,
+        Object.freeze({
+          runId,
+          streamId,
+          seq: event.seq,
+        }),
+      );
       consumeThenable(result);
     } catch {}
   }
@@ -345,8 +398,12 @@ function createRunEventStream(options = {}) {
         throw streamError("RUN_EVENT_REENTRANT", "mutation callback 禁止重入 append");
       }
       assertOpen();
-      if (typeof type !== "string" || type.length === 0 || type.length > 128
-        || !/^[a-z][a-z0-9._-]*$/u.test(type)) {
+      if (
+        typeof type !== "string" ||
+        type.length === 0 ||
+        type.length > 128 ||
+        !/^[a-z][a-z0-9._-]*$/u.test(type)
+      ) {
         throw streamError("RUN_EVENT_INVALID", "Run event type 无效");
       }
       const envelope = {
@@ -387,9 +444,12 @@ function createRunEventStream(options = {}) {
 
     subscribe(cursor, listener) {
       assertOpen();
-      if (!exactObject(cursor, ["streamId", "afterSeq"])
-        || (cursor.streamId !== null && !UUID_PATTERN.test(cursor.streamId))
-        || !Number.isSafeInteger(cursor.afterSeq) || cursor.afterSeq < 0) {
+      if (
+        !exactObject(cursor, ["streamId", "afterSeq"]) ||
+        (cursor.streamId !== null && !UUID_PATTERN.test(cursor.streamId)) ||
+        !Number.isSafeInteger(cursor.afterSeq) ||
+        cursor.afterSeq < 0
+      ) {
         throw streamError("RUN_EVENT_CURSOR_INVALID", "Run event cursor 无效");
       }
       if (typeof listener !== "function") {
@@ -401,24 +461,24 @@ function createRunEventStream(options = {}) {
       }
       const gap = reset
         ? {
-          code: "STREAM_RESET",
-          requestedStreamId: cursor.streamId,
-          currentStreamId: streamId,
-          requestedAfterSeq: cursor.afterSeq,
-          baseSeq,
-          latestSeq: sequence,
-        }
+            code: "STREAM_RESET",
+            requestedStreamId: cursor.streamId,
+            currentStreamId: streamId,
+            requestedAfterSeq: cursor.afterSeq,
+            baseSeq,
+            latestSeq: sequence,
+          }
         : cursor.afterSeq < baseSeq
           ? { code: "CURSOR_GAP", requestedAfterSeq: cursor.afterSeq, baseSeq }
           : null;
       const snapshot = gap
         ? currentSnapshot({
-          kind: "snapshot",
-          runId,
-          streamId,
-          baseSeq,
-          latestSeq: sequence,
-        })
+            kind: "snapshot",
+            runId,
+            streamId,
+            baseSeq,
+            latestSeq: sequence,
+          })
         : null;
       const events = gap
         ? []

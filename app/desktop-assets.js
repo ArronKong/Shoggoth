@@ -7,7 +7,16 @@ const { randomUUID } = require("node:crypto");
 const { resolveServicePaths } = require("./agent-service/paths");
 
 const AVATAR_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"];
-const BG_STATES = new Set(["offline", "starting", "idle", "waiting", "thinking", "tool", "responding", "error"]);
+const BG_STATES = new Set([
+  "offline",
+  "starting",
+  "idle",
+  "waiting",
+  "thinking",
+  "tool",
+  "responding",
+  "error",
+]);
 const BG_VIDEO_EXTS = new Set([".mp4", ".webm"]);
 const BG_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 
@@ -24,8 +33,14 @@ function resolveDesktopAssetPaths({ homeDir = os.homedir(), userDataRoot } = {})
 }
 
 function validAssetName(name) {
-  return typeof name === "string" && name.length > 0
-    && !name.includes("/") && !name.includes("\\") && !name.includes("..") && !name.includes("\0");
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("..") &&
+    !name.includes("\0")
+  );
 }
 
 // Neither serving nor migration follows asset symlinks outside the selected directory.
@@ -35,7 +50,9 @@ function resolveDesktopAssetFile(directory, name) {
     if (!fs.lstatSync(directory).isDirectory()) return null;
     const file = path.join(directory, name);
     return fs.lstatSync(file).isFile() ? file : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function avatarKey(name) {
@@ -47,13 +64,17 @@ function avatarKey(name) {
 function backgroundKey(name) {
   const ext = path.extname(name).toLowerCase();
   const state = path.basename(name, path.extname(name)).toLowerCase();
-  return validAssetName(name) && BG_STATES.has(state)
-    && (BG_VIDEO_EXTS.has(ext) || BG_IMAGE_EXTS.has(ext)) ? state : null;
+  return validAssetName(name) &&
+    BG_STATES.has(state) &&
+    (BG_VIDEO_EXTS.has(ext) || BG_IMAGE_EXTS.has(ext))
+    ? state
+    : null;
 }
 
 function ensureAssetDirectory(directory) {
   fs.mkdirSync(directory, { recursive: true });
-  if (!fs.lstatSync(directory).isDirectory()) throw new Error("asset directory must not be a symlink");
+  if (!fs.lstatSync(directory).isDirectory())
+    throw new Error("asset directory must not be a symlink");
 }
 
 /** Copy legacy assets without deleting originals or overwriting any current asset.
@@ -70,7 +91,9 @@ function migrateLegacyDesktopAssets(paths, { warn = console.warn } = {}) {
       let names;
       try {
         if (!fs.lstatSync(source).isDirectory()) continue;
-        names = fs.readdirSync(source).filter(name => keyForName(name) && resolveDesktopAssetFile(source, name));
+        names = fs
+          .readdirSync(source)
+          .filter((name) => keyForName(name) && resolveDesktopAssetFile(source, name));
       } catch (error) {
         if (error.code === "ENOENT") continue;
         throw error;
@@ -78,19 +101,29 @@ function migrateLegacyDesktopAssets(paths, { warn = console.warn } = {}) {
       if (!names.length) continue;
       // Publish the currently visible variant first. A later failed copy must
       // not switch an agent/state to a lower-priority historical image.
-      names.sort((a, b) => keyForName === avatarKey
-        ? AVATAR_EXTS.indexOf(path.extname(a).toLowerCase()) - AVATAR_EXTS.indexOf(path.extname(b).toLowerCase())
-        : fs.statSync(path.join(source, b)).mtimeMs - fs.statSync(path.join(source, a)).mtimeMs);
+      names.sort((a, b) =>
+        keyForName === avatarKey
+          ? AVATAR_EXTS.indexOf(path.extname(a).toLowerCase()) -
+            AVATAR_EXTS.indexOf(path.extname(b).toLowerCase())
+          : fs.statSync(path.join(source, b)).mtimeMs - fs.statSync(path.join(source, a)).mtimeMs,
+      );
       ensureAssetDirectory(destination);
       const existing = new Set(fs.readdirSync(destination).map(keyForName).filter(Boolean));
       for (const name of names) {
-        if (existing.has(keyForName(name))) { result.skipped += 1; continue; }
+        if (existing.has(keyForName(name))) {
+          result.skipped += 1;
+          continue;
+        }
         const temporary = path.join(destination, `.migrating-${randomUUID()}.tmp`);
         try {
           const input = resolveDesktopAssetFile(source, name);
           if (!input) continue;
           const stat = fs.statSync(input);
-          fs.copyFileSync(input, temporary, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+          fs.copyFileSync(
+            input,
+            temporary,
+            fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+          );
           fs.utimesSync(temporary, stat.atime, stat.mtime);
           // link is exclusive, unlike rename, and the temporary lives on the same volume.
           fs.linkSync(temporary, path.join(destination, name));
@@ -102,7 +135,9 @@ function migrateLegacyDesktopAssets(paths, { warn = console.warn } = {}) {
             existing.add(keyForName(name));
             warn(`[desktop-assets] Could not migrate ${name}: ${error.message}`);
           }
-        } finally { fs.rmSync(temporary, { force: true }); }
+        } finally {
+          fs.rmSync(temporary, { force: true });
+        }
       }
     } catch (error) {
       result.errors += 1;
@@ -113,7 +148,13 @@ function migrateLegacyDesktopAssets(paths, { warn = console.warn } = {}) {
 }
 
 module.exports = {
-  AVATAR_EXTS, BG_STATES, BG_VIDEO_EXTS, BG_IMAGE_EXTS,
-  resolveDesktopAssetPaths, resolveDesktopAssetFile, validAssetName,
-  ensureAssetDirectory, migrateLegacyDesktopAssets,
+  AVATAR_EXTS,
+  BG_STATES,
+  BG_VIDEO_EXTS,
+  BG_IMAGE_EXTS,
+  resolveDesktopAssetPaths,
+  resolveDesktopAssetFile,
+  validAssetName,
+  ensureAssetDirectory,
+  migrateLegacyDesktopAssets,
 };

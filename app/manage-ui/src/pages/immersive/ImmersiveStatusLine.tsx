@@ -24,7 +24,13 @@ export interface ImmersiveLiveStatus {
   thinkingText?: string; // 全量累积推理文本（原文；详情里 <pre> 展示）
 }
 
-export default function ImmersiveStatusLine({ phase, live }: { phase: ImmersivePhase; live: ImmersiveLiveStatus | null }) {
+export default function ImmersiveStatusLine({
+  phase,
+  live,
+}: {
+  phase: ImmersivePhase;
+  live: ImmersiveLiveStatus | null;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   // 完成后淡出收起：live 消失时先保留末帧内容播放淡出动画，再卸载。
@@ -58,7 +64,8 @@ export default function ImmersiveStatusLine({ phase, live }: { phase: ImmersiveP
 
   // The reply loader and retry feedback cover startup states.
   if (!shown || live?.wait || shown.wait) return null;
-  const toolTitle = (tool: ImmersiveLiveTool) => tool.title || toolActivityTitle(tool.name, undefined, t);
+  const toolTitle = (tool: ImmersiveLiveTool) =>
+    tool.title || toolActivityTitle(tool.name, undefined, t);
   const runningTool = [...shown.tools].reverse().find((x) => !x.done);
   const thinkingLines = (shown.thinkingText || "").trim().split("\n").filter(Boolean);
   const preview = thinkingLines[thinkingLines.length - 1]?.slice(0, 48) ?? "";
@@ -74,27 +81,41 @@ export default function ImmersiveStatusLine({ phase, live }: { phase: ImmersiveP
           : t("chat.liveThinking");
   return (
     <div className={closing ? `${styles.wrap} ${styles.closing}` : styles.wrap}>
-      <button type="button" className={styles.pill} onClick={() => setOpen((v) => !v)} title={t("chat.liveDetail")}>
+      <button
+        type="button"
+        className={styles.pill}
+        onClick={() => setOpen((v) => !v)}
+        title={t("chat.liveDetail")}
+      >
         <span className={styles.dot} />
         <span className={styles.label}>{label}</span>
         <span className={styles.chev}>{open ? "▾" : "▸"}</span>
       </button>
       {open && (
         <>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
           <div className={styles.backdrop} onMouseDown={() => setOpen(false)} />
           <div className={styles.pop}>
             <div className={styles.popTitle}>{t("chat.liveDetail")}</div>
-            {shown.thinkingText?.trim() ? <pre className={styles.thinking}>{shown.thinkingText.trim()}</pre> : null}
+            {shown.thinkingText?.trim() ? (
+              <pre className={styles.thinking}>{shown.thinkingText.trim()}</pre>
+            ) : null}
             {shown.tools.length > 0 && (
               <div className={styles.toolList}>
                 {shown.tools.map((x, i) => (
-                  <div key={i} className={x.isError ? `${styles.toolRow} ${styles.toolErr}` : styles.toolRow}>
+                  <div
+                    // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                    key={i}
+                    className={x.isError ? `${styles.toolRow} ${styles.toolErr}` : styles.toolRow}
+                  >
                     <span className={styles.toolMark}>{x.isError ? "✗" : x.done ? "✓" : "▸"}</span>
                     <span className={styles.toolName} title={x.name || undefined}>
                       {toolTitle(x)}
                     </span>
                     {x.durationS != null && (
-                      <span className={styles.toolDur}>{x.durationS >= 10 ? Math.round(x.durationS) : x.durationS.toFixed(1)}s</span>
+                      <span className={styles.toolDur}>
+                        {x.durationS >= 10 ? Math.round(x.durationS) : x.durationS.toFixed(1)}s
+                      </span>
                     )}
                   </div>
                 ))}

@@ -62,7 +62,9 @@ export default function GlassLab() {
   const texRef = useRef<HTMLCanvasElement | null>(null);
   const renderer = useRef<LiquidGlassGL | null>(null);
   const inited = useRef(false);
-  const drag = useRef<{ mode: "move" | "resize"; sx: number; sy: number; start: Rect } | null>(null);
+  const drag = useRef<{ mode: "move" | "resize"; sx: number; sy: number; start: Rect } | null>(
+    null,
+  );
   const hitRef = useRef<HTMLDivElement>(null);
 
   // Refs the render loop reads so it always sees the latest lens / params.
@@ -104,7 +106,8 @@ export default function GlassLab() {
       });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      if (message === "WebGL not available") console.info("[GlassLab] WebGL unavailable; using fallback");
+      if (message === "WebGL not available")
+        console.info("[GlassLab] WebGL unavailable; using fallback");
       else console.error("[GlassLab] WebGL init failed:", e);
       setFailed(true);
     }
@@ -143,7 +146,12 @@ export default function GlassLab() {
       inited.current = true;
       const w = Math.min(380, stage.w * 0.5);
       const h = Math.min(250, stage.h * 0.4);
-      setRect({ x: (stage.w - w) / 2, y: clamp(stage.h * 0.16, 16, Math.max(16, stage.h - h)), w, h });
+      setRect({
+        x: (stage.w - w) / 2,
+        y: clamp(stage.h * 0.16, 16, Math.max(16, stage.h - h)),
+        w,
+        h,
+      });
     } else {
       setRect((r) => {
         const w = Math.min(r.w, stage.w);
@@ -170,7 +178,12 @@ export default function GlassLab() {
       // RAF 中也检查 DPR，覆盖窗口仅跨屏、CSS 尺寸未变化的场景。
       const previousTextureWidth = tex.width;
       const previousTextureHeight = tex.height;
-      const dpr = syncGlassBackingStore(gc, tex, currentStage.clientWidth, currentStage.clientHeight);
+      const dpr = syncGlassBackingStore(
+        gc,
+        tex,
+        currentStage.clientWidth,
+        currentStage.clientHeight,
+      );
       // resize 会清空离屏 2D 画布，强制同一视频时间戳重新绘制一帧。
       if (tex.width !== previousTextureWidth || tex.height !== previousTextureHeight) lastT = -1;
       if (v.readyState >= 2 && v.currentTime !== lastT) {
@@ -181,7 +194,11 @@ export default function GlassLab() {
         }
       }
       const rc = rectRef.current;
-      r.render([{ cx: rc.x + rc.w / 2, cy: rc.y + rc.h / 2, w: rc.w, h: rc.h }], configRef.current, dpr);
+      r.render(
+        [{ cx: rc.x + rc.w / 2, cy: rc.y + rc.h / 2, w: rc.w, h: rc.h }],
+        configRef.current,
+        dpr,
+      );
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -218,7 +235,8 @@ export default function GlassLab() {
     hitRef.current?.releasePointerCapture?.(e.pointerId);
   };
 
-  const set = <K extends keyof GlassConfig>(key: K, value: GlassConfig[K]) => setConfig((p) => ({ ...p, [key]: value }));
+  const set = <K extends keyof GlassConfig>(key: K, value: GlassConfig[K]) =>
+    setConfig((p) => ({ ...p, [key]: value }));
 
   return (
     <div className={`page management-page ${styles.lab}`}>
@@ -226,7 +244,18 @@ export default function GlassLab() {
 
       <div className={styles.body}>
         <div className={styles.stage} ref={stageRef}>
-          <video ref={videoRef} className={styles.video} src="/glass-bg.mp4" autoPlay loop muted playsInline aria-hidden="true" />
+          {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: preserve baseline aria-hidden markup */}
+          <video
+            ref={videoRef}
+            className={styles.video}
+            src="/glass-bg.mp4"
+            autoPlay
+            loop
+            muted
+            playsInline
+            aria-hidden="true"
+          />
+          {/* biome-ignore lint/a11y/noAriaHiddenOnFocusable: preserve baseline aria-hidden markup */}
           <canvas ref={glRef} className={styles.gl} aria-hidden="true" />
           {failed && <div className={styles.failed}>{t("glassLab.noWebgl")}</div>}
           <div
@@ -243,20 +272,84 @@ export default function GlassLab() {
         </div>
 
         <aside className={styles.panel}>
-          <Slider label={t("glassLab.strength")} value={config.refraction} min={0} max={10} step={0.01} onChange={(v) => set("refraction", v)} />
-          <Slider label={t("glassLab.bevel")} value={config.zRadius} min={4} max={450} step={1} onChange={(v) => set("zRadius", v)} />
-          <Slider label={t("glassLab.radius")} value={config.cornerRadius} min={0} max={600} step={1} onChange={(v) => set("cornerRadius", v)} />
-          <Slider label={t("glassLab.chroma")} value={config.chromAberration} min={0} max={1.5} step={0.005} onChange={(v) => set("chromAberration", v)} />
-          <Slider label={t("glassLab.specular")} value={config.specular} min={0} max={10} step={0.05} onChange={(v) => set("specular", v)} />
-          <Slider label={t("glassLab.fresnel")} value={config.fresnel} min={0} max={10} step={0.05} onChange={(v) => set("fresnel", v)} />
-          <Slider label={t("glassLab.highlight")} value={config.edgeHighlight} min={0} max={10} step={0.05} onChange={(v) => set("edgeHighlight", v)} />
-          <Slider label={t("glassLab.blur")} value={config.blurAmount} min={0} max={5} step={0.02} onChange={(v) => set("blurAmount", v)} />
+          <Slider
+            label={t("glassLab.strength")}
+            value={config.refraction}
+            min={0}
+            max={10}
+            step={0.01}
+            onChange={(v) => set("refraction", v)}
+          />
+          <Slider
+            label={t("glassLab.bevel")}
+            value={config.zRadius}
+            min={4}
+            max={450}
+            step={1}
+            onChange={(v) => set("zRadius", v)}
+          />
+          <Slider
+            label={t("glassLab.radius")}
+            value={config.cornerRadius}
+            min={0}
+            max={600}
+            step={1}
+            onChange={(v) => set("cornerRadius", v)}
+          />
+          <Slider
+            label={t("glassLab.chroma")}
+            value={config.chromAberration}
+            min={0}
+            max={1.5}
+            step={0.005}
+            onChange={(v) => set("chromAberration", v)}
+          />
+          <Slider
+            label={t("glassLab.specular")}
+            value={config.specular}
+            min={0}
+            max={10}
+            step={0.05}
+            onChange={(v) => set("specular", v)}
+          />
+          <Slider
+            label={t("glassLab.fresnel")}
+            value={config.fresnel}
+            min={0}
+            max={10}
+            step={0.05}
+            onChange={(v) => set("fresnel", v)}
+          />
+          <Slider
+            label={t("glassLab.highlight")}
+            value={config.edgeHighlight}
+            min={0}
+            max={10}
+            step={0.05}
+            onChange={(v) => set("edgeHighlight", v)}
+          />
+          <Slider
+            label={t("glassLab.blur")}
+            value={config.blurAmount}
+            min={0}
+            max={5}
+            step={0.02}
+            onChange={(v) => set("blurAmount", v)}
+          />
 
           <div className={styles.actions}>
-            <button type="button" className={styles.saveBtn} onClick={() => persistPresets([...presets, config])}>
+            <button
+              type="button"
+              className={styles.saveBtn}
+              onClick={() => persistPresets([...presets, config])}
+            >
               {t("glassLab.save")}
             </button>
-            <button type="button" className={styles.resetBtn} onClick={() => setConfig(DEFAULT_CONFIG)}>
+            <button
+              type="button"
+              className={styles.resetBtn}
+              onClick={() => setConfig(DEFAULT_CONFIG)}
+            >
               {t("glassLab.reset")}
             </button>
           </div>
@@ -264,6 +357,7 @@ export default function GlassLab() {
           {presets.length > 0 && (
             <div className={styles.presets}>
               {presets.map((p, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
                 <span key={i} className={styles.preset}>
                   <button type="button" className={styles.presetLoad} onClick={() => setConfig(p)}>
                     {t("glassLab.presetN", { n: i + 1 })}

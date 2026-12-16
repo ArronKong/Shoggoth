@@ -73,7 +73,11 @@ export class LiquidGlassGL {
   private onContextFailure?: () => void;
 
   constructor(canvas: HTMLCanvasElement, opts: { onContextFailure?: () => void } = {}) {
-    const gl = canvas.getContext("webgl", { premultipliedAlpha: false, alpha: true, antialias: false });
+    const gl = canvas.getContext("webgl", {
+      premultipliedAlpha: false,
+      alpha: true,
+      antialias: false,
+    });
     if (!gl) throw new Error("WebGL not available");
     this.canvas = canvas;
     this.gl = gl;
@@ -98,10 +102,28 @@ export class LiquidGlassGL {
     this.uni.blit = this.locs(this.blitP, ["u_tex", "u_scale", "u_offset"]);
     this.uni.blur = this.locs(this.blurP, ["u_tex", "u_dir"]);
     this.uni.glass = this.locs(this.glassP, [
-      "u_bgTex", "u_blurTex", "u_center", "u_size", "u_res", "u_radius", "u_pad",
-      "u_refract", "u_chroma", "u_edgeHL", "u_spec", "u_fresnel", "u_distort",
-      "u_alpha", "u_sat", "u_tint", "u_zRadius", "u_brightness",
-      "u_shadowAlpha", "u_shadowSpread", "u_shadowOffY", "u_bevelMode",
+      "u_bgTex",
+      "u_blurTex",
+      "u_center",
+      "u_size",
+      "u_res",
+      "u_radius",
+      "u_pad",
+      "u_refract",
+      "u_chroma",
+      "u_edgeHL",
+      "u_spec",
+      "u_fresnel",
+      "u_distort",
+      "u_alpha",
+      "u_sat",
+      "u_tint",
+      "u_zRadius",
+      "u_brightness",
+      "u_shadowAlpha",
+      "u_shadowSpread",
+      "u_shadowOffY",
+      "u_bevelMode",
     ]);
 
     this.quadBuf = gl.createBuffer()!;
@@ -109,7 +131,11 @@ export class LiquidGlassGL {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     this.panelBuf = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.panelBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]),
+      gl.STATIC_DRAW,
+    );
 
     this.bgTex = gl.createTexture()!;
     this.initialized = true;
@@ -188,6 +214,7 @@ export class LiquidGlassGL {
     const key = `${config.blurAmount}`;
     if (!this.bgReady || key !== this.blurKey) {
       // copy bgTex → blurA
+      // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is not a React hook
       gl.useProgram(this.blitP);
       gl.bindFramebuffer(gl.FRAMEBUFFER, blurA.fbo);
       gl.viewport(0, 0, blurA.w, blurA.h);
@@ -200,6 +227,7 @@ export class LiquidGlassGL {
 
       if (config.blurAmount > 0) {
         const spread = config.blurAmount * 2.5;
+        // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is not a React hook
         gl.useProgram(this.blurP);
         gl.uniform1i(this.uni.blur.u_tex, 0);
         for (let i = 0; i < BLUR_ITERATIONS; i++) {
@@ -227,6 +255,7 @@ export class LiquidGlassGL {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is not a React hook
     gl.useProgram(this.glassP);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.bgTex);
@@ -288,8 +317,14 @@ export class LiquidGlassGL {
     gl.deleteBuffer(this.quadBuf);
     gl.deleteBuffer(this.panelBuf);
     gl.deleteTexture(this.bgTex);
-    if (this.blurA) { gl.deleteFramebuffer(this.blurA.fbo); gl.deleteTexture(this.blurA.tex); }
-    if (this.blurB) { gl.deleteFramebuffer(this.blurB.fbo); gl.deleteTexture(this.blurB.tex); }
+    if (this.blurA) {
+      gl.deleteFramebuffer(this.blurA.fbo);
+      gl.deleteTexture(this.blurA.tex);
+    }
+    if (this.blurB) {
+      gl.deleteFramebuffer(this.blurB.fbo);
+      gl.deleteTexture(this.blurB.tex);
+    }
     this.initialized = false;
   }
 
@@ -297,8 +332,14 @@ export class LiquidGlassGL {
   private ensureFBOs(w: number, h: number): void {
     if (this.blurA && this.blurA.w === w && this.blurA.h === h) return;
     const gl = this.gl;
-    if (this.blurA) { gl.deleteFramebuffer(this.blurA.fbo); gl.deleteTexture(this.blurA.tex); }
-    if (this.blurB) { gl.deleteFramebuffer(this.blurB.fbo); gl.deleteTexture(this.blurB.tex); }
+    if (this.blurA) {
+      gl.deleteFramebuffer(this.blurA.fbo);
+      gl.deleteTexture(this.blurA.tex);
+    }
+    if (this.blurB) {
+      gl.deleteFramebuffer(this.blurB.fbo);
+      gl.deleteTexture(this.blurB.tex);
+    }
     this.blurA = this.makeFBO(w, h);
     this.blurB = this.makeFBO(w, h);
     this.bgReady = false;

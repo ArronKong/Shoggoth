@@ -1,8 +1,6 @@
 "use strict";
 
-const {
-  mcpElicitationUsesApprovalWait,
-} = require("../core/shoggoth-interaction-contract");
+const { mcpElicitationUsesApprovalWait } = require("../core/shoggoth-interaction-contract");
 // Human input and approvals live until answered, canceled, or their owning
 // runtime/connection ends. They do not have an elapsed-time deadline.
 const DEFAULT_APPROVAL_TIMEOUT_MS = null;

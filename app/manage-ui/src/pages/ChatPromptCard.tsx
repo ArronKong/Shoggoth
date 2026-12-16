@@ -47,7 +47,7 @@ export function isApprovalPrompt(entry: ChatPromptEntry): boolean {
 }
 
 export function chatPromptAttentionOf(entries: ChatPromptEntry[]): ChatPromptAttention | null {
-  const pending = entries.filter(entry => !("interrupted" in entry && entry.interrupted));
+  const pending = entries.filter((entry) => !("interrupted" in entry && entry.interrupted));
   if (!pending.length) return null;
   return pending.some(isApprovalPrompt) ? "approval" : "input";
 }
@@ -55,10 +55,17 @@ export function chatPromptAttentionOf(entries: ChatPromptEntry[]): ChatPromptAtt
 export function interruptedApprovalEntry(value: unknown): ChatPromptEntry | null {
   if (!value || typeof value !== "object") return null;
   const request = value as InteractiveRequestV1;
-  if (request.version !== 1 || !["runtime_approval", "mcp_permission", "product_confirmation"].includes(request.kind)
-    || typeof request.requestId !== "string" || typeof request.runId !== "string"
-    || typeof request.message !== "string" || !Array.isArray(request.fields) || request.fields.length !== 0
-    || !Array.isArray(request.approvalChoices)) return null;
+  if (
+    request.version !== 1 ||
+    !["runtime_approval", "mcp_permission", "product_confirmation"].includes(request.kind) ||
+    typeof request.requestId !== "string" ||
+    typeof request.runId !== "string" ||
+    typeof request.message !== "string" ||
+    !Array.isArray(request.fields) ||
+    request.fields.length !== 0 ||
+    !Array.isArray(request.approvalChoices)
+  )
+    return null;
   return { ...request, id: `interrupted-${request.runId}-${request.requestId}`, interrupted: true };
 }
 
@@ -70,11 +77,15 @@ export interface ChatPromptResponse {
   questionAnswers?: Record<string, string[]>;
 }
 
-function isOpenClawQuestionPromptEntry(entry: ChatPromptEntry): entry is OpenClawQuestionPromptEntry {
-  return entry.kind === "openclaw_question"
-    && "status" in entry
-    && "expiresAtMs" in entry
-    && Array.isArray(entry.questions);
+function isOpenClawQuestionPromptEntry(
+  entry: ChatPromptEntry,
+): entry is OpenClawQuestionPromptEntry {
+  return (
+    entry.kind === "openclaw_question" &&
+    "status" in entry &&
+    "expiresAtMs" in entry &&
+    Array.isArray(entry.questions)
+  );
 }
 
 function confirmationOptionLabel(label: string): string {
@@ -91,24 +102,56 @@ function isCancelOption(label: string): boolean {
 function directConfirmationField(request: InteractiveRequestV1 | null): InteractiveFieldV1 | null {
   if (request?.fields.length !== 1) return null;
   const field = request.fields[0];
-  return (field.type === "choice" || field.type === "choice_or_text") && !field.secret && field.options.length === 2
-    && field.options.filter((option) => isCancelOption(option.label)).length === 1
-    ? field : null;
+  return (field.type === "choice" || field.type === "choice_or_text") &&
+    !field.secret &&
+    field.options.length === 2 &&
+    field.options.filter((option) => isCancelOption(option.label)).length === 1
+    ? field
+    : null;
 }
 
-function PromptAnswerInput({ secret, label, value, disabled, placeholder, onChange, onSubmit }: {
-  secret?: boolean; label: string; value: string; disabled: boolean; placeholder: string;
-  onChange: (value: string) => void; onSubmit?: () => void;
+function PromptAnswerInput({
+  secret,
+  label,
+  value,
+  disabled,
+  placeholder,
+  onChange,
+  onSubmit,
+}: {
+  secret?: boolean;
+  label: string;
+  value: string;
+  disabled: boolean;
+  placeholder: string;
+  onChange: (value: string) => void;
+  onSubmit?: () => void;
 }) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing && (secret || event.metaKey || event.ctrlKey) && onSubmit) {
-      event.preventDefault(); onSubmit();
+    if (
+      event.key === "Enter" &&
+      !event.nativeEvent.isComposing &&
+      (secret || event.metaKey || event.ctrlKey) &&
+      onSubmit
+    ) {
+      event.preventDefault();
+      onSubmit();
     }
   };
-  const props = { className: "chat-prompt__input", "aria-label": label, value, disabled, placeholder,
-    autoComplete: "off", onKeyDown };
-  return secret ? <input {...props} type="password" onChange={(event) => onChange(event.target.value)} />
-    : <textarea {...props} rows={3} onChange={(event) => onChange(event.target.value)} />;
+  const props = {
+    className: "chat-prompt__input",
+    "aria-label": label,
+    value,
+    disabled,
+    placeholder,
+    autoComplete: "off",
+    onKeyDown,
+  };
+  return secret ? (
+    <input {...props} type="password" onChange={(event) => onChange(event.target.value)} />
+  ) : (
+    <textarea {...props} rows={3} onChange={(event) => onChange(event.target.value)} />
+  );
 }
 
 // Choices remain editable until explicit submission; secret answers stay masked
@@ -133,13 +176,24 @@ export default function ChatPromptCard({
   const { t } = useTranslation();
   const [value, setValue] = useState("");
   const [legacySelection, setLegacySelection] = useState("");
-  const [answers, setAnswers] = useState<Record<string, string>>(() => draftKey ? inputDrafts.get(draftKey)?.answers || {} : {});
-  const [customFields, setCustomFields] = useState<Set<string>>(() => new Set(draftKey ? inputDrafts.get(draftKey)?.customFields : []));
+  const [answers, setAnswers] = useState<Record<string, string>>(() =>
+    draftKey ? inputDrafts.get(draftKey)?.answers || {} : {},
+  );
+  const [customFields, setCustomFields] = useState<Set<string>>(
+    () => new Set(draftKey ? inputDrafts.get(draftKey)?.customFields : []),
+  );
   useEffect(() => {
     if (!draftKey || !("version" in entry) || entry.version !== 1) return;
-    const safeAnswers = Object.fromEntries(entry.fields.filter((field) => !field.secret && answers[field.id] !== undefined).map((field) => [field.id, answers[field.id]]));
-    inputDrafts.delete(draftKey); inputDrafts.set(draftKey, { answers: safeAnswers,
-      customFields: [...customFields].filter(id => Object.hasOwn(safeAnswers, id)) });
+    const safeAnswers = Object.fromEntries(
+      entry.fields
+        .filter((field) => !field.secret && answers[field.id] !== undefined)
+        .map((field) => [field.id, answers[field.id]]),
+    );
+    inputDrafts.delete(draftKey);
+    inputDrafts.set(draftKey, {
+      answers: safeAnswers,
+      customFields: [...customFields].filter((id) => Object.hasOwn(safeAnswers, id)),
+    });
     while (inputDrafts.size > 128) inputDrafts.delete(inputDrafts.keys().next().value!);
   }, [answers, customFields, draftKey, entry]);
   const [questionSelections, setQuestionSelections] = useState<Record<string, string[]>>({});
@@ -149,6 +203,7 @@ export default function ChatPromptCard({
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
   const submittingRef = useRef(false);
   const openClawQuestion = isOpenClawQuestionPromptEntry(entry) ? entry : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!openClawQuestion) return;
     const clearDrafts = () => {
@@ -175,7 +230,12 @@ export default function ChatPromptCard({
     return () => window.clearTimeout(timer);
   }, [openClawQuestion?.expiresAtMs, openClawQuestion?.id, openClawQuestion?.status]);
   const respond = async (data: ChatPromptResponse) => {
-    if (submittingRef.current || dismissedApprovalId === entry.id || ("interrupted" in entry && entry.interrupted)) return;
+    if (
+      submittingRef.current ||
+      dismissedApprovalId === entry.id ||
+      ("interrupted" in entry && entry.interrupted)
+    )
+      return;
     submittingRef.current = true;
     setSubmitting(true);
     // Hide approvals on click; keep the request until its owner acknowledges it.
@@ -186,7 +246,7 @@ export default function ChatPromptCard({
       if (draftKey) inputDrafts.delete(draftKey);
     } catch {
       // The owner shows the error; restore the same request for an explicit retry.
-      setDismissedApprovalId(current => current === entry.id ? null : current);
+      setDismissedApprovalId((current) => (current === entry.id ? null : current));
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -194,9 +254,10 @@ export default function ChatPromptCard({
   };
 
   if (openClawQuestion) {
-    const expired = openClawQuestion.status === "expired"
-      || openClawQuestion.expiresAtMs <= Date.now()
-      || expiredQuestionId === openClawQuestion.id;
+    const expired =
+      openClawQuestion.status === "expired" ||
+      openClawQuestion.expiresAtMs <= Date.now() ||
+      expiredQuestionId === openClawQuestion.id;
     const pending = openClawQuestion.status === "pending" && !expired;
     const answerValues = (question: OpenClawQuestion) => {
       const selected = questionSelections[question.questionId] ?? [];
@@ -204,8 +265,9 @@ export default function ChatPromptCard({
       const other = question.isSecret ? rawOther : rawOther.trim();
       return other ? [...selected, other] : selected;
     };
-    const ready = openClawQuestion.questions.length > 0
-      && openClawQuestion.questions.every((question) => answerValues(question).length > 0);
+    const ready =
+      openClawQuestion.questions.length > 0 &&
+      openClawQuestion.questions.every((question) => answerValues(question).length > 0);
     const toggleOption = (question: OpenClawQuestion, label: string) => {
       setQuestionSelections((previous) => {
         const selected = previous[question.questionId] ?? [];
@@ -222,7 +284,10 @@ export default function ChatPromptCard({
     };
     const updateOther = (question: OpenClawQuestion, nextValue: string) => {
       setQuestionFreeText((previous) => ({ ...previous, [question.questionId]: nextValue }));
-      if (!question.multiSelect && (question.isSecret ? nextValue.length > 0 : nextValue.trim().length > 0)) {
+      if (
+        !question.multiSelect &&
+        (question.isSecret ? nextValue.length > 0 : nextValue.trim().length > 0)
+      ) {
         setQuestionSelections((previous) => ({ ...previous, [question.questionId]: [] }));
       }
     };
@@ -241,49 +306,66 @@ export default function ChatPromptCard({
     return (
       <section className="chat-prompt chat-prompt--input" aria-busy={submitting}>
         <div className="chat-prompt__content">
-        <div className="chat-prompt__head">
-          <span className="chat-prompt__badge">{t("chat.promptClarify")}</span>
-        </div>
-        {openClawQuestion.questions.map((question) => (
-          <fieldset key={question.questionId} className="chat-prompt__field">
-            <legend className="chat-prompt__field-label">{question.header}</legend>
-            <span className="chat-prompt__desc">{question.question}</span>
-            {pending ? (
-              <>
-                {question.options.length > 0 ? (
-                  <ChatPromptChoices label={question.header} multiple={question.multiSelect}
-                    options={question.options.map((option) => ({ ...option, value: option.label }))}
-                    selected={questionSelections[question.questionId] ?? []} disabled={submitting}
-                    onChoose={(label) => toggleOption(question, label)} />
-                ) : null}
-                {question.isOther || question.options.length === 0 ? (
-                  <PromptAnswerInput
-                    secret={question.isSecret}
-                    label={question.options.length > 0 ? `${question.header} · ${t("chat.promptOtherAnswer")}` : question.header}
-                    value={questionFreeText[question.questionId] ?? ""}
-                    disabled={submitting}
-                    placeholder={question.options.length > 0 ? t("chat.promptOtherPlaceholder") : t("chat.promptPlaceholder")}
-                    onChange={(nextValue) => updateOther(question, nextValue)}
-                  />
-                ) : null}
-                {question.secretStore ? (
-                  <span className="chat-prompt__desc">
-                    {question.secretStore.name} · {question.secretStore.kind}
-                    {question.secretStore.reason ? ` — ${question.secretStore.reason}` : ""}
-                    {question.secretStore.allowedHosts?.length
-                      ? ` · ${t("chat.promptSecretHosts", { hosts: question.secretStore.allowedHosts.join(", ") })}`
-                      : ""}
-                    {question.secretStoreExisting
-                      ? ` · ${t("chat.promptSecretExisting", {
-                        time: new Date(question.secretStoreExisting.updatedAtMs).toLocaleString(),
-                      })}`
-                      : ""}
-                  </span>
-                ) : null}
-              </>
-            ) : null}
-          </fieldset>
-        ))}
+          <div className="chat-prompt__head">
+            <span className="chat-prompt__badge">{t("chat.promptClarify")}</span>
+          </div>
+          {openClawQuestion.questions.map((question) => (
+            <fieldset key={question.questionId} className="chat-prompt__field">
+              <legend className="chat-prompt__field-label">{question.header}</legend>
+              <span className="chat-prompt__desc">{question.question}</span>
+              {pending ? (
+                <>
+                  {question.options.length > 0 ? (
+                    <ChatPromptChoices
+                      label={question.header}
+                      multiple={question.multiSelect}
+                      options={question.options.map((option) => ({
+                        ...option,
+                        value: option.label,
+                      }))}
+                      selected={questionSelections[question.questionId] ?? []}
+                      disabled={submitting}
+                      onChoose={(label) => toggleOption(question, label)}
+                    />
+                  ) : null}
+                  {question.isOther || question.options.length === 0 ? (
+                    <PromptAnswerInput
+                      secret={question.isSecret}
+                      label={
+                        question.options.length > 0
+                          ? `${question.header} · ${t("chat.promptOtherAnswer")}`
+                          : question.header
+                      }
+                      value={questionFreeText[question.questionId] ?? ""}
+                      disabled={submitting}
+                      placeholder={
+                        question.options.length > 0
+                          ? t("chat.promptOtherPlaceholder")
+                          : t("chat.promptPlaceholder")
+                      }
+                      onChange={(nextValue) => updateOther(question, nextValue)}
+                    />
+                  ) : null}
+                  {question.secretStore ? (
+                    <span className="chat-prompt__desc">
+                      {question.secretStore.name} · {question.secretStore.kind}
+                      {question.secretStore.reason ? ` — ${question.secretStore.reason}` : ""}
+                      {question.secretStore.allowedHosts?.length
+                        ? ` · ${t("chat.promptSecretHosts", { hosts: question.secretStore.allowedHosts.join(", ") })}`
+                        : ""}
+                      {question.secretStoreExisting
+                        ? ` · ${t("chat.promptSecretExisting", {
+                            time: new Date(
+                              question.secretStoreExisting.updatedAtMs,
+                            ).toLocaleString(),
+                          })}`
+                        : ""}
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
+            </fieldset>
+          ))}
         </div>
         {pending ? (
           <div className="chat-prompt__row chat-prompt__actions">
@@ -299,7 +381,9 @@ export default function ChatPromptCard({
               type="button"
               className="chat-prompt__btn is-deny"
               disabled={submitting}
-              onClick={() => { void respond({ action: "cancel" }); }}
+              onClick={() => {
+                void respond({ action: "cancel" });
+              }}
             >
               {t("setup.skip")}
             </button>
@@ -314,37 +398,50 @@ export default function ChatPromptCard({
   }
 
   const canonical = "version" in entry && entry.version === 1 ? entry : null;
-  const legacy = canonical ? null : entry as LegacyChatPromptEntry;
+  const legacy = canonical ? null : (entry as LegacyChatPromptEntry);
   const isApproval = isApprovalPrompt(entry);
-  if (isApproval) return dismissedApprovalId === entry.id ? null : <ChatApprovalCard entry={entry} submitting={submitting} compact={compactApproval}
-    agentName={agentName} onChoose={(choice) => { void respond({ choice }); }} />;
+  if (isApproval)
+    return dismissedApprovalId === entry.id ? null : (
+      <ChatApprovalCard
+        entry={entry}
+        submitting={submitting}
+        compact={compactApproval}
+        agentName={agentName}
+        onChoose={(choice) => {
+          void respond({ choice });
+        }}
+      />
+    );
   const heading =
-    (canonical?.kind === "product_confirmation" ? t("chat.promptProductConfirmation")
-      : canonical?.kind === "user_input" ? t("chat.promptNeedsInput") : canonical?.title)
-      || (legacy?.kind === "approval"
+    (canonical?.kind === "product_confirmation"
+      ? t("chat.promptProductConfirmation")
+      : canonical?.kind === "user_input"
+        ? t("chat.promptNeedsInput")
+        : canonical?.title) ||
+    (legacy?.kind === "approval"
       ? t("chat.promptApproval")
       : legacy?.kind === "mcp_tool_approval"
         ? t("chat.promptToolApproval")
-      : legacy?.kind === "clarify"
-        ? t("chat.promptClarify")
-        : legacy?.kind === "sudo"
-          ? t("chat.promptSudo")
-          : legacy?.kind === "secret"
-            ? t("chat.promptSecret")
-            : legacy?.kind || "");
+        : legacy?.kind === "clarify"
+          ? t("chat.promptClarify")
+          : legacy?.kind === "sudo"
+            ? t("chat.promptSudo")
+            : legacy?.kind === "secret"
+              ? t("chat.promptSecret")
+              : legacy?.kind || "");
   const needsInput = !isApproval;
   const questions: InteractiveFieldV1[] = canonical
     ? canonical.fields
     : legacy?.questions?.length && legacy.questions.length > 1
       ? legacy.questions.map((question) => ({
-        id: question.id,
-        type: "text" as const,
-        label: question.title || question.header || question.question || question.id,
-        description: question.description || "",
-        required: question.required !== false,
-        secret: false,
-        options: [],
-      }))
+          id: question.id,
+          type: "text" as const,
+          label: question.title || question.header || question.question || question.id,
+          description: question.description || "",
+          required: question.required !== false,
+          secret: false,
+          options: [],
+        }))
       : [];
   const confirmation = directConfirmationField(canonical);
   if (confirmation && canonical) {
@@ -357,7 +454,9 @@ export default function ChatPromptCard({
           <span className="chat-prompt__badge">{confirmation.label || heading}</span>
         </div>
         {message ? <div className="chat-prompt__q">{message}</div> : null}
-        {description && !sameDescription ? <div className="chat-prompt__q">{description}</div> : null}
+        {description && !sameDescription ? (
+          <div className="chat-prompt__q">{description}</div>
+        ) : null}
         <div className="chat-prompt__row chat-prompt__actions">
           {confirmation.options.map((option) => (
             <button
@@ -366,7 +465,9 @@ export default function ChatPromptCard({
               className={`chat-prompt__btn ${isCancelOption(option.label) ? "is-deny" : "is-primary"}`}
               title={option.description || undefined}
               disabled={submitting}
-              onClick={() => { void respond({ action: "submit", answers: { [confirmation.id]: option.value } }); }}
+              onClick={() => {
+                void respond({ action: "submit", answers: { [confirmation.id]: option.value } });
+              }}
             >
               {confirmationOptionLabel(option.label)}
             </button>
@@ -375,8 +476,9 @@ export default function ChatPromptCard({
       </div>
     );
   }
-  const multiAnswerReady = questions.every((question) => question.required === false
-    || (answers[question.id] ?? "").trim().length > 0);
+  const multiAnswerReady = questions.every(
+    (question) => question.required === false || (answers[question.id] ?? "").trim().length > 0,
+  );
   const submitAnswers = () => {
     const submitted: Record<string, string> = {};
     for (const question of questions) {
@@ -390,79 +492,154 @@ export default function ChatPromptCard({
         });
       }
     }
-    void respond(canonical
-      ? { action: "submit", answers: submitted }
-      : { answers: submitted });
+    void respond(canonical ? { action: "submit", answers: submitted } : { answers: submitted });
   };
   const legacyAnswer = legacySelection || value;
-  const questionActions = <div className="chat-prompt__row chat-prompt__actions">
-    <button type="button" className="chat-prompt__btn is-primary"
-      disabled={submitting || (questions.length > 0 ? !multiAnswerReady : !legacyAnswer.trim())}
-      onClick={() => { if (questions.length > 0) submitAnswers(); else void respond({ value: legacyAnswer }); }}>
-      {t("chat.promptSubmit")}
-    </button>
-    {canonical ? <button type="button" className="chat-prompt__btn is-deny" disabled={submitting}
-      onClick={() => { void respond({ action: "cancel", answers: {} }); }}>{t("common.cancel")}</button> : null}
-  </div>;
+  const questionActions = (
+    <div className="chat-prompt__row chat-prompt__actions">
+      <button
+        type="button"
+        className="chat-prompt__btn is-primary"
+        disabled={submitting || (questions.length > 0 ? !multiAnswerReady : !legacyAnswer.trim())}
+        onClick={() => {
+          if (questions.length > 0) submitAnswers();
+          else void respond({ value: legacyAnswer });
+        }}
+      >
+        {t("chat.promptSubmit")}
+      </button>
+      {canonical ? (
+        <button
+          type="button"
+          className="chat-prompt__btn is-deny"
+          disabled={submitting}
+          onClick={() => {
+            void respond({ action: "cancel", answers: {} });
+          }}
+        >
+          {t("common.cancel")}
+        </button>
+      ) : null}
+    </div>
+  );
   return (
-    <section className={`chat-prompt chat-prompt--input${compactInput ? " chat-prompt--compact" : ""}`} aria-busy={submitting}>
+    <section
+      className={`chat-prompt chat-prompt--input${compactInput ? " chat-prompt--compact" : ""}`}
+      aria-busy={submitting}
+    >
       <div className="chat-prompt__content">
         <div className="chat-prompt__head">
           <span className="chat-prompt__badge">{heading}</span>
-          {legacy?.description ? <span className="chat-prompt__desc">{legacy.description}</span> : null}
+          {legacy?.description ? (
+            <span className="chat-prompt__desc">{legacy.description}</span>
+          ) : null}
         </div>
         {legacy?.command ? <pre className="chat-prompt__cmd">{legacy.command}</pre> : null}
-        {(canonical?.message || legacy?.question)
-          ? <div className="chat-prompt__q">{canonical?.message || legacy?.question}</div> : null}
+        {canonical?.message || legacy?.question ? (
+          <div className="chat-prompt__q">{canonical?.message || legacy?.question}</div>
+        ) : null}
         {legacy?.kind === "clarify" && legacy.choices?.length ? (
-          <ChatPromptChoices label={legacy.question || heading}
+          <ChatPromptChoices
+            label={legacy.question || heading}
             options={legacy.choices.map((choice) => ({ value: choice, label: choice }))}
-            selected={legacySelection ? [legacySelection] : []} disabled={submitting}
-            onChoose={(choice) => { setLegacySelection(choice); setValue(""); }} />
+            selected={legacySelection ? [legacySelection] : []}
+            disabled={submitting}
+            onChoose={(choice) => {
+              setLegacySelection(choice);
+              setValue("");
+            }}
+          />
         ) : null}
         {questions.length > 0 ? (
           <div className="chat-prompt__fields">
             {questions.map((question) => (
               <fieldset key={question.id} className="chat-prompt__field">
-                <legend className="chat-prompt__field-label">{question.label}
-                  {question.required === false ? <span className="chat-prompt__optional">{t("chat.promptOptional")}</span> : null}
+                <legend className="chat-prompt__field-label">
+                  {question.label}
+                  {question.required === false ? (
+                    <span className="chat-prompt__optional">{t("chat.promptOptional")}</span>
+                  ) : null}
                 </legend>
-                {question.description && question.description.trim() !== canonical?.message.trim()
-                  ? <span className="chat-prompt__desc">{question.description}</span> : null}
+                {question.description &&
+                question.description.trim() !== canonical?.message.trim() ? (
+                  <span className="chat-prompt__desc">{question.description}</span>
+                ) : null}
                 {question.type === "choice" || question.type === "choice_or_text" ? (
-                  <ChatPromptChoices label={question.label} options={question.options}
-                    selected={customFields.has(question.id) || answers[question.id] === undefined ? [] : [answers[question.id]]} disabled={submitting}
+                  <ChatPromptChoices
+                    label={question.label}
+                    options={question.options}
+                    selected={
+                      customFields.has(question.id) || answers[question.id] === undefined
+                        ? []
+                        : [answers[question.id]]
+                    }
+                    disabled={submitting}
                     onChoose={(choice) => {
                       setAnswers((previous) => ({ ...previous, [question.id]: choice }));
-                      setCustomFields(previous => { const next = new Set(previous); next.delete(question.id); return next; });
-                    }} />
+                      setCustomFields((previous) => {
+                        const next = new Set(previous);
+                        next.delete(question.id);
+                        return next;
+                      });
+                    }}
+                  />
                 ) : null}
                 {question.type === "choice_or_text" ? (
+                  // biome-ignore lint/a11y/noLabelWithoutControl: preserve baseline label markup
                   <label className="chat-prompt__custom-answer">
                     <span className="chat-prompt__desc">{t("chat.promptCustomAnswer")}</span>
-                    <PromptAnswerInput secret={question.secret} label={`${question.label} · ${t("chat.promptCustomAnswer")}`}
-                      value={customFields.has(question.id) ? answers[question.id] ?? "" : ""}
-                      disabled={submitting} placeholder={t("chat.promptCustomPlaceholder")}
+                    <PromptAnswerInput
+                      secret={question.secret}
+                      label={`${question.label} · ${t("chat.promptCustomAnswer")}`}
+                      value={customFields.has(question.id) ? (answers[question.id] ?? "") : ""}
+                      disabled={submitting}
+                      placeholder={t("chat.promptCustomPlaceholder")}
                       onChange={(nextValue) => {
                         setAnswers((previous) => ({ ...previous, [question.id]: nextValue }));
-                        setCustomFields(previous => new Set(previous).add(question.id));
-                      }} />
+                        setCustomFields((previous) => new Set(previous).add(question.id));
+                      }}
+                    />
                   </label>
                 ) : question.type === "text" ? (
-                  <PromptAnswerInput secret={question.secret} label={question.label} value={answers[question.id] ?? ""}
-                    disabled={submitting} placeholder={t("chat.promptPlaceholder")}
-                    onChange={(nextValue) => setAnswers((previous) => ({ ...previous, [question.id]: nextValue }))} />
+                  <PromptAnswerInput
+                    secret={question.secret}
+                    label={question.label}
+                    value={answers[question.id] ?? ""}
+                    disabled={submitting}
+                    placeholder={t("chat.promptPlaceholder")}
+                    onChange={(nextValue) =>
+                      setAnswers((previous) => ({ ...previous, [question.id]: nextValue }))
+                    }
+                  />
                 ) : null}
               </fieldset>
             ))}
           </div>
         ) : needsInput ? (
-          <PromptAnswerInput secret={legacy?.kind === "sudo" || legacy?.kind === "secret"}
-            label={legacy?.choices?.length ? t("chat.promptOtherAnswer") : legacy?.question || heading}
-            value={value} disabled={submitting}
-            placeholder={legacy?.choices?.length ? t("chat.promptOtherPlaceholder") : t("chat.promptPlaceholder")}
-            onChange={(nextValue) => { setValue(nextValue); setLegacySelection(""); }}
-            onSubmit={legacyAnswer.trim() ? () => { void respond({ value: legacyAnswer }); } : undefined} />
+          <PromptAnswerInput
+            secret={legacy?.kind === "sudo" || legacy?.kind === "secret"}
+            label={
+              legacy?.choices?.length ? t("chat.promptOtherAnswer") : legacy?.question || heading
+            }
+            value={value}
+            disabled={submitting}
+            placeholder={
+              legacy?.choices?.length
+                ? t("chat.promptOtherPlaceholder")
+                : t("chat.promptPlaceholder")
+            }
+            onChange={(nextValue) => {
+              setValue(nextValue);
+              setLegacySelection("");
+            }}
+            onSubmit={
+              legacyAnswer.trim()
+                ? () => {
+                    void respond({ value: legacyAnswer });
+                  }
+                : undefined
+            }
+          />
         ) : null}
       </div>
       {questionActions}

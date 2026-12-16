@@ -9,16 +9,21 @@ const {
 const { serviceError } = require("./agent-service/security");
 const { PRESET_KINDS, presetProviderId } = require("./agent-service/codex-session-provider");
 const { validStopImpact } = require("./agent-service/stop-impact");
-const {
-  SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-} = require("./agent-service/runtime-account");
+const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./agent-service/runtime-account");
 
 const PROVIDER_KINDS = new Set([
-  "openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses",
+  "openai-api-key",
+  "openrouter",
+  "ollama",
+  "lmstudio",
+  "custom-responses",
   "amazon-bedrock",
 ]);
 const VALIDATION_STATUSES = new Set([
-  "unverified", "protocol_valid", "agent_compatible", "invalid",
+  "unverified",
+  "protocol_valid",
+  "agent_compatible",
+  "invalid",
 ]);
 const BACKGROUND_ACTIONS = new Set(["install", "start", "stop", "repair"]);
 const BACKGROUND_UNAVAILABLE_REASONS = new Set([
@@ -41,18 +46,28 @@ function hostError(code, message) {
 }
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return false;
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return (
+      descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    );
   });
 }
 
 function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function data(value, key) {
@@ -62,8 +77,13 @@ function data(value, key) {
 
 function safeString(value, maxBytes, nullable = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function providerAuthState(provider) {
@@ -75,7 +95,9 @@ function providerAuthState(provider) {
 function baseUrlHost(value) {
   if (value === null) return null;
   let parsed;
-  try { parsed = new URL(value); } catch {
+  try {
+    parsed = new URL(value);
+  } catch {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider URL is invalid");
   }
   if (!new Set(["http:", "https:"]).has(parsed.protocol) || !parsed.hostname) {
@@ -87,37 +109,60 @@ function baseUrlHost(value) {
 function projectSafeProvider(value) {
   const hasModels = ownDataObject(value) && Object.prototype.hasOwnProperty.call(value, "models");
   const fields = [
-    "id", "kind", "name", "baseUrl", "model", "credentialRef", "headers",
-    "awsRegion", "awsProfile", "validationStatus", ...(hasModels ? ["models"] : []),
+    "id",
+    "kind",
+    "name",
+    "baseUrl",
+    "model",
+    "credentialRef",
+    "headers",
+    "awsRegion",
+    "awsProfile",
+    "validationStatus",
+    ...(hasModels ? ["models"] : []),
   ];
   if (!exactObject(value, fields)) {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider response is invalid");
   }
   const provider = Object.fromEntries(fields.map((field) => [field, data(value, field)]));
-  if (!safeString(provider.id, 128) || !PROVIDER_KINDS.has(provider.kind)
-    || !safeString(provider.name, 512) || !safeString(provider.baseUrl, 4096, true)
-    || !safeString(provider.model, 1024, true)
-    || !safeString(provider.credentialRef, 128, true)
-    || !VALIDATION_STATUSES.has(provider.validationStatus)) {
+  if (
+    !safeString(provider.id, 128) ||
+    !PROVIDER_KINDS.has(provider.kind) ||
+    !safeString(provider.name, 512) ||
+    !safeString(provider.baseUrl, 4096, true) ||
+    !safeString(provider.model, 1024, true) ||
+    !safeString(provider.credentialRef, 128, true) ||
+    !VALIDATION_STATUSES.has(provider.validationStatus)
+  ) {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider response is invalid");
   }
   // Custom endpoints now persist multiple models. Validate that Service shape
   // without adding private storage fields to the renderer's summary DTO.
-  if (hasModels && (provider.kind !== "custom-responses" || !Array.isArray(provider.models)
-    || provider.models.length === 0 || provider.models.length > 500
-    || new Set(provider.models).size !== provider.models.length
-    || !provider.models.includes(provider.model)
-    || provider.models.some((model) => !safeString(model, 512) || model !== model.trim()
-      || /[\u0000-\u001f\u007f]/u.test(model)))) {
+  if (
+    hasModels &&
+    (provider.kind !== "custom-responses" ||
+      !Array.isArray(provider.models) ||
+      provider.models.length === 0 ||
+      provider.models.length > 500 ||
+      new Set(provider.models).size !== provider.models.length ||
+      !provider.models.includes(provider.model) ||
+      provider.models.some(
+        (model) =>
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+          !safeString(model, 512) || model !== model.trim() || /[\u0000-\u001f\u007f]/u.test(model),
+      ))
+  ) {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider response is invalid");
   }
   const host = baseUrlHost(provider.baseUrl);
   // The custom endpoint editor needs the full API root. Never project URL
   // credentials, query strings or fragments from legacy/malformed records.
-  const customUrl = provider.kind === "custom-responses" && provider.baseUrl
-    ? new URL(provider.baseUrl) : null;
-  const editableBaseUrl = customUrl && !customUrl.username && !customUrl.password
-    && !customUrl.search && !customUrl.hash ? provider.baseUrl : null;
+  const customUrl =
+    provider.kind === "custom-responses" && provider.baseUrl ? new URL(provider.baseUrl) : null;
+  const editableBaseUrl =
+    customUrl && !customUrl.username && !customUrl.password && !customUrl.search && !customUrl.hash
+      ? provider.baseUrl
+      : null;
   return {
     id: provider.id,
     kind: provider.kind,
@@ -131,10 +176,13 @@ function projectSafeProvider(value) {
 }
 
 function projectServiceStatus(value) {
-  if (!ownDataObject(value) || data(value, "healthy") !== true
-    || !Number.isSafeInteger(data(value, "protocolVersion"))
-    || !safeString(data(value, "serviceVersion"), 128)
-    || !Number.isSafeInteger(data(value, "startedAt"))) {
+  if (
+    !ownDataObject(value) ||
+    data(value, "healthy") !== true ||
+    !Number.isSafeInteger(data(value, "protocolVersion")) ||
+    !safeString(data(value, "serviceVersion"), 128) ||
+    !Number.isSafeInteger(data(value, "startedAt"))
+  ) {
     throw hostError("HOST_SERVICE_STATUS_INVALID", "Service status response is invalid");
   }
   const domain = data(value, "domainAvailability");
@@ -142,7 +190,8 @@ function projectServiceStatus(value) {
     const entry = data(domain, name);
     if (typeof entry === "boolean") return entry;
     return ownDataObject(entry) && typeof data(entry, "available") === "boolean"
-      ? data(entry, "available") : null;
+      ? data(entry, "available")
+      : null;
   };
   const kanbanAvailable = ownDataObject(domain) ? domainAvailable("kanban") : null;
   const cronAvailable = ownDataObject(domain) ? domainAvailable("cron") : null;
@@ -187,7 +236,9 @@ function projectBackgroundStatus(value) {
   }
   if (data(value, "supported") === false) {
     const reason = data(value, "reason");
-    return unavailableBackgroundStatus(typeof reason === "string" ? reason : "unsupported-platform");
+    return unavailableBackgroundStatus(
+      typeof reason === "string" ? reason : "unsupported-platform",
+    );
   }
   for (const field of ["installed", "enabled", "loaded", "needsRepair"]) {
     if (typeof data(value, field) !== "boolean") {
@@ -216,13 +267,19 @@ function profileSummary(profile, ready) {
 
 function validateMutationIdentity(input, fields) {
   const targetedFields = [...fields, "profileId"];
-  const profileId = exactObject(input, fields) ? null
-    : exactObject(input, targetedFields) ? data(input, "profileId") : undefined;
-  if (profileId === undefined || (profileId !== null
-    && (!safeString(profileId, 128) || !OPAQUE_ID_PATTERN.test(profileId)))
-    || !safeString(data(input, "operationId"), 128)
-    || !OPAQUE_ID_PATTERN.test(data(input, "operationId"))
-    || !Number.isSafeInteger(data(input, "createdAt")) || data(input, "createdAt") < 0) {
+  const profileId = exactObject(input, fields)
+    ? null
+    : exactObject(input, targetedFields)
+      ? data(input, "profileId")
+      : undefined;
+  if (
+    profileId === undefined ||
+    (profileId !== null && (!safeString(profileId, 128) || !OPAQUE_ID_PATTERN.test(profileId))) ||
+    !safeString(data(input, "operationId"), 128) ||
+    !OPAQUE_ID_PATTERN.test(data(input, "operationId")) ||
+    !Number.isSafeInteger(data(input, "createdAt")) ||
+    data(input, "createdAt") < 0
+  ) {
     throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider onboarding parameters are invalid");
   }
   return profileId;
@@ -234,13 +291,24 @@ function normalizeProviderConfiguration(input) {
     throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider onboarding parameters are invalid");
   }
   const provider = Object.fromEntries(fields.map((field) => [field, data(input, field)]));
-  if (!safeString(provider.id, 128) || !OPAQUE_ID_PATTERN.test(provider.id)
-    || !PROVIDER_KINDS.has(provider.kind) || !safeString(provider.name, 512)
-    || !safeString(provider.model, 1024) || !safeString(provider.baseUrl, 4096, true)
-    || !safeString(provider.awsRegion, 128, true) || !safeString(provider.awsProfile, 128, true)) {
+  if (
+    !safeString(provider.id, 128) ||
+    !OPAQUE_ID_PATTERN.test(provider.id) ||
+    !PROVIDER_KINDS.has(provider.kind) ||
+    !safeString(provider.name, 512) ||
+    !safeString(provider.model, 1024) ||
+    !safeString(provider.baseUrl, 4096, true) ||
+    !safeString(provider.awsRegion, 128, true) ||
+    !safeString(provider.awsProfile, 128, true)
+  ) {
     throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider onboarding parameters are invalid");
   }
-  const common = { id: provider.id, kind: provider.kind, name: provider.name, model: provider.model };
+  const common = {
+    id: provider.id,
+    kind: provider.kind,
+    name: provider.name,
+    model: provider.model,
+  };
   if (provider.kind === "custom-responses") {
     if (provider.baseUrl === null || provider.awsRegion !== null || provider.awsProfile !== null) {
       throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Custom Responses configuration is invalid");
@@ -263,35 +331,58 @@ function safeAuthUrl(value) {
   if (!safeString(value, 4096)) return false;
   try {
     const parsed = new URL(value);
-    return (parsed.protocol === "https:" || parsed.protocol === "http:")
-      && !parsed.username && !parsed.password && Boolean(parsed.hostname);
-  } catch { return false; }
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      !parsed.username &&
+      !parsed.password &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function validateRuntimeHostInput(method, input) {
-  try { return validateRuntimeAccountServiceParams(method, input); } catch {
-    throw hostError("HOST_RUNTIME_ACCOUNT_PARAMS_INVALID", "Runtime account parameters are invalid");
+  try {
+    return validateRuntimeAccountServiceParams(method, input);
+  } catch {
+    throw hostError(
+      "HOST_RUNTIME_ACCOUNT_PARAMS_INVALID",
+      "Runtime account parameters are invalid",
+    );
   }
 }
 
 function projectRuntimeResult(method, value) {
-  try { return validateRuntimeAccountServiceResult(method, value); } catch {
+  try {
+    return validateRuntimeAccountServiceResult(method, value);
+  } catch {
     throw hostError("HOST_RUNTIME_ACCOUNT_RESPONSE_INVALID", "Runtime account response is invalid");
   }
 }
 
 function createProductHostController(options = {}) {
-  if (typeof options.serviceRequest !== "function" || !options.launchAgent
-    || typeof options.launchAgent.status !== "function") {
-    throw hostError("HOST_CONTROLLER_DEPENDENCY_REQUIRED", "Product host dependencies are required");
+  if (
+    typeof options.serviceRequest !== "function" ||
+    !options.launchAgent ||
+    typeof options.launchAgent.status !== "function"
+  ) {
+    throw hostError(
+      "HOST_CONTROLLER_DEPENDENCY_REQUIRED",
+      "Product host dependencies are required",
+    );
   }
-  if (options.onProfileConfigured !== undefined
-    && typeof options.onProfileConfigured !== "function") {
+  if (
+    options.onProfileConfigured !== undefined &&
+    typeof options.onProfileConfigured !== "function"
+  ) {
     throw hostError("HOST_CONTROLLER_DEPENDENCY_REQUIRED", "Profile refresh callback is invalid");
   }
-  if (options.onBackgroundReady !== undefined
-    && typeof options.onBackgroundReady !== "function") {
-    throw hostError("HOST_CONTROLLER_DEPENDENCY_REQUIRED", "Background refresh callback is invalid");
+  if (options.onBackgroundReady !== undefined && typeof options.onBackgroundReady !== "function") {
+    throw hostError(
+      "HOST_CONTROLLER_DEPENDENCY_REQUIRED",
+      "Background refresh callback is invalid",
+    );
   }
   const serviceRequest = options.serviceRequest;
   const launchAgent = options.launchAgent;
@@ -325,7 +416,9 @@ function createProductHostController(options = {}) {
         enabledOnly: false,
       });
       let page;
-      try { page = validateChatServiceResult("profile.list", raw); } catch {
+      try {
+        page = validateChatServiceResult("profile.list", raw);
+      } catch {
         throw hostError("HOST_PROFILE_RESPONSE_INVALID", "Profile list response is invalid");
       }
       for (const profile of page.profiles) {
@@ -357,29 +450,42 @@ function createProductHostController(options = {}) {
       throw hostError("HOST_AUTH_RESPONSE_INVALID", "Account authority response is invalid");
     }
     const authSource = data(auth, "authSource");
-    return { profile, accountType: type,
+    return {
+      profile,
+      accountType: type,
       ...(type === "chatgpt" && authSource === "native-codex" ? { authSource } : {}),
     };
   }
 
   async function configurableProfile(profileId = null) {
     const profiles = await readProfiles();
-    const candidates = profiles.filter((profile) => profile.enabled === true
-      && profile.backendId === "shoggoth" && profile.runtime === "codex"
-      && profile.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID);
-    const matches = profileId === null
-      ? candidates.filter((profile) => profile.isDefault === true)
-      : candidates.filter((profile) => profile.id === profileId);
+    const candidates = profiles.filter(
+      (profile) =>
+        profile.enabled === true &&
+        profile.backendId === "shoggoth" &&
+        profile.runtime === "codex" &&
+        profile.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+    );
+    const matches =
+      profileId === null
+        ? candidates.filter((profile) => profile.isDefault === true)
+        : candidates.filter((profile) => profile.id === profileId);
     if (matches.length !== 1) {
-      throw hostError("HOST_PROFILE_RESPONSE_INVALID", "Shoggoth Codex profile is unavailable or ambiguous");
+      throw hostError(
+        "HOST_PROFILE_RESPONSE_INVALID",
+        "Shoggoth Codex profile is unavailable or ambiguous",
+      );
     }
     return matches[0];
   }
 
   async function assertProfileProviderMutationIsExclusive(profile, providerId) {
     const profiles = await readProfiles();
-    if (profiles.some((candidate) => candidate.id !== profile.id
-      && candidate.providerRef === providerId)) {
+    if (
+      profiles.some(
+        (candidate) => candidate.id !== profile.id && candidate.providerRef === providerId,
+      )
+    ) {
       throw hostError(
         "HOST_PROVIDER_TARGET_FORBIDDEN",
         "Provider configuration belongs to another Agent profile",
@@ -399,10 +505,10 @@ function createProductHostController(options = {}) {
     let cursor = null;
     let bytes = 0;
     for (let pageIndex = 0; pageIndex < MAX_RUNTIME_ACCOUNT_PAGES; pageIndex += 1) {
-      const params = method === "runtime.account.list"
-        || method === "runtime.account.backups.list"
-        ? { cursor, limit: 100 }
-        : { runtimeAccountId, cursor, limit: 100 };
+      const params =
+        method === "runtime.account.list" || method === "runtime.account.backups.list"
+          ? { cursor, limit: 100 }
+          : { runtimeAccountId, cursor, limit: 100 };
       const page = await runtimeRequest(method, params);
       for (const item of page[key]) {
         if (itemIds.has(item.id)) {
@@ -422,8 +528,7 @@ function createProductHostController(options = {}) {
         }
       }
       if (!page.hasMore) return items;
-      if (page.nextCursor === null || page.nextCursor === cursor
-        || cursors.has(page.nextCursor)) {
+      if (page.nextCursor === null || page.nextCursor === cursor || cursors.has(page.nextCursor)) {
         throw hostError(
           "HOST_RUNTIME_ACCOUNT_RESPONSE_INVALID",
           "Runtime account cursor does not advance",
@@ -437,7 +542,8 @@ function createProductHostController(options = {}) {
 
   const controller = {
     suspendBackgroundActions() {
-      if (backgroundMaintenance) throw hostError("SERVICE_MAINTENANCE_BUSY", "Background maintenance is active");
+      if (backgroundMaintenance)
+        throw hostError("SERVICE_MAINTENANCE_BUSY", "Background maintenance is active");
       backgroundMaintenance = true;
       backgroundIntentGeneration += 1;
       let released = false;
@@ -449,7 +555,8 @@ function createProductHostController(options = {}) {
       };
     },
     async ensureBackgroundRunning() {
-      if (backgroundMaintenance) throw hostError("SERVICE_QUIESCED", "Background maintenance is active");
+      if (backgroundMaintenance)
+        throw hostError("SERVICE_QUIESCED", "Background maintenance is active");
       const intentGeneration = backgroundIntentGeneration;
       let initialRaw;
       try {
@@ -490,8 +597,11 @@ function createProductHostController(options = {}) {
     },
 
     isBackgroundStartupCurrent(result) {
-      return Boolean(result && typeof result === "object"
-        && backgroundStartupAuthorities.get(result) === backgroundIntentGeneration);
+      return Boolean(
+        result &&
+          typeof result === "object" &&
+          backgroundStartupAuthorities.get(result) === backgroundIntentGeneration,
+      );
     },
 
     async getStatus() {
@@ -500,29 +610,41 @@ function createProductHostController(options = {}) {
         serviceRequest("service.status", {}),
         launchAgent.status(),
       ]);
-      const service = serviceResult.status === "fulfilled" ? projectServiceStatus(serviceResult.value) : null;
+      const service =
+        serviceResult.status === "fulfilled" ? projectServiceStatus(serviceResult.value) : null;
       if (sequence === serviceStatusSequence) {
         if (service) serviceRecoveryCode = null;
         else {
           try {
-            if (Object.getOwnPropertyDescriptor(serviceResult.reason, "code")?.value === "SERVICE_RECOVERY_REQUIRED") {
+            if (
+              Object.getOwnPropertyDescriptor(serviceResult.reason, "code")?.value ===
+              "SERVICE_RECOVERY_REQUIRED"
+            ) {
               serviceRecoveryCode = "SERVICE_RECOVERY_REQUIRED";
             }
-          } catch { /* Hostile error objects cannot supply a recovery identity. */ }
+          } catch {
+            /* Hostile error objects cannot supply a recovery identity. */
+          }
         }
       }
       return {
-        service: serviceRecoveryCode ? unavailableServiceStatus(serviceRecoveryCode) : service || unavailableServiceStatus(),
+        service: serviceRecoveryCode
+          ? unavailableServiceStatus(serviceRecoveryCode)
+          : service || unavailableServiceStatus(),
         // 后台安装状态和 Service 健康状态是两个独立信号，任一失败都不能遮蔽另一侧。
-        background: backgroundResult.status === "fulfilled"
-          ? projectBackgroundStatus(backgroundResult.value)
-          : unavailableBackgroundStatus(),
+        background:
+          backgroundResult.status === "fulfilled"
+            ? projectBackgroundStatus(backgroundResult.value)
+            : unavailableBackgroundStatus(),
       };
     },
 
     async listProviders(input = { profileId: null }) {
-      if (!exactObject(input, ["profileId"]) || !safeString(data(input, "profileId"), 128, true)
-        || (data(input, "profileId") !== null && !OPAQUE_ID_PATTERN.test(data(input, "profileId")))) {
+      if (
+        !exactObject(input, ["profileId"]) ||
+        !safeString(data(input, "profileId"), 128, true) ||
+        (data(input, "profileId") !== null && !OPAQUE_ID_PATTERN.test(data(input, "profileId")))
+      ) {
         throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider profile selector is invalid");
       }
       const [raw, authority] = await Promise.all([
@@ -544,15 +666,22 @@ function createProductHostController(options = {}) {
         authState: authority.accountType === "chatgpt" ? "authenticated" : "missing",
         ...(authority.authSource ? { authSource: authority.authSource } : {}),
         ...(authority.profile.providerRef === null && authority.profile.defaultModel
-          ? { defaultModel: authority.profile.defaultModel } : {}),
+          ? { defaultModel: authority.profile.defaultModel }
+          : {}),
       };
       return {
-        profile: profileSummary(authority.profile, authority.profile.providerRef === null
-            // A null model delegates to Codex's own default, just as chat does.
-            // An authenticated account does not need another login/configuration.
-            ? authority.accountType === "chatgpt"
-            : providers.some((provider) => provider.id === authority.profile.providerRef
-              && ["protocol_valid", "agent_compatible"].includes(provider.validationStatus))),
+        profile: profileSummary(
+          authority.profile,
+          authority.profile.providerRef === null
+            ? // A null model delegates to Codex's own default, just as chat does.
+              // An authenticated account does not need another login/configuration.
+              authority.accountType === "chatgpt"
+            : providers.some(
+                (provider) =>
+                  provider.id === authority.profile.providerRef &&
+                  ["protocol_valid", "agent_compatible"].includes(provider.validationStatus),
+              ),
+        ),
         providers: [chatgpt, ...providers],
       };
     },
@@ -563,9 +692,11 @@ function createProductHostController(options = {}) {
       // timeout waiting behind other Homes, even when each scan is bounded.
       const storage = [];
       for (const account of accounts) {
-        storage.push(await runtimeRequest("runtime.account.storage.read", {
-          runtimeAccountId: account.id,
-        }));
+        storage.push(
+          await runtimeRequest("runtime.account.storage.read", {
+            runtimeAccountId: account.id,
+          }),
+        );
       }
       if (storage.some((item, index) => item.runtimeAccountId !== accounts[index].id)) {
         throw hostError(
@@ -573,7 +704,9 @@ function createProductHostController(options = {}) {
           "Runtime account storage references are inconsistent",
         );
       }
-      return { accounts: accounts.map((account, index) => ({ ...account, storage: storage[index] })) };
+      return {
+        accounts: accounts.map((account, index) => ({ ...account, storage: storage[index] })),
+      };
     },
 
     async readRuntimeAccount(input) {
@@ -582,8 +715,10 @@ function createProductHostController(options = {}) {
         runtimeRequest("runtime.account.read", params),
         runtimeRequest("runtime.account.storage.read", params),
       ]);
-      if (account.id !== params.runtimeAccountId
-        || storage.runtimeAccountId !== params.runtimeAccountId) {
+      if (
+        account.id !== params.runtimeAccountId ||
+        storage.runtimeAccountId !== params.runtimeAccountId
+      ) {
         throw hostError(
           "HOST_RUNTIME_ACCOUNT_RESPONSE_INVALID",
           "Runtime account detail references are inconsistent",
@@ -625,8 +760,11 @@ function createProductHostController(options = {}) {
     },
 
     async listChatGptModels(input = { profileId: null }) {
-      if (!exactObject(input, ["profileId"]) || !safeString(data(input, "profileId"), 128, true)
-        || (data(input, "profileId") !== null && !OPAQUE_ID_PATTERN.test(data(input, "profileId")))) {
+      if (
+        !exactObject(input, ["profileId"]) ||
+        !safeString(data(input, "profileId"), 128, true) ||
+        (data(input, "profileId") !== null && !OPAQUE_ID_PATTERN.test(data(input, "profileId")))
+      ) {
         throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider profile selector is invalid");
       }
       const authority = await profileAndAuth(data(input, "profileId"));
@@ -645,19 +783,34 @@ function createProductHostController(options = {}) {
           source: "chatgpt",
         });
         let page;
-        try { page = validateProfileServiceResult("profile.models.list", raw); } catch {
-          throw hostError("HOST_MODEL_RESPONSE_INVALID", "ChatGPT model catalog response is invalid");
+        try {
+          page = validateProfileServiceResult("profile.models.list", raw);
+        } catch {
+          throw hostError(
+            "HOST_MODEL_RESPONSE_INVALID",
+            "ChatGPT model catalog response is invalid",
+          );
         }
         for (const model of page.models) {
           bytes += Buffer.byteLength(JSON.stringify(model), "utf8");
           models.push(model);
           if (models.length > MAX_MODEL_ROWS || bytes > MAX_MODEL_BYTES) {
-            throw hostError("HOST_MODEL_RESPONSE_INVALID", "ChatGPT model catalog exceeds host budget");
+            throw hostError(
+              "HOST_MODEL_RESPONSE_INVALID",
+              "ChatGPT model catalog exceeds host budget",
+            );
           }
         }
         if (!page.hasMore) return { models };
-        if (page.nextCursor === null || page.nextCursor === cursor || cursors.has(page.nextCursor)) {
-          throw hostError("HOST_MODEL_RESPONSE_INVALID", "ChatGPT model catalog cursor does not advance");
+        if (
+          page.nextCursor === null ||
+          page.nextCursor === cursor ||
+          cursors.has(page.nextCursor)
+        ) {
+          throw hostError(
+            "HOST_MODEL_RESPONSE_INVALID",
+            "ChatGPT model catalog cursor does not advance",
+          );
         }
         cursors.add(page.nextCursor);
         cursor = page.nextCursor;
@@ -668,7 +821,8 @@ function createProductHostController(options = {}) {
     async getBackgroundStopImpact() {
       try {
         const impact = await serviceRequest("service.stopImpact", {});
-        if (!validStopImpact(impact)) throw hostError("HOST_STOP_IMPACT_INVALID", "Invalid stop impact");
+        if (!validStopImpact(impact))
+          throw hostError("HOST_STOP_IMPACT_INVALID", "Invalid stop impact");
         return impact;
       } catch {
         // An unreachable/older Service is unknown, never evidence of zero runs.
@@ -677,8 +831,11 @@ function createProductHostController(options = {}) {
     },
 
     async stopBackground(input) {
-      if (!exactObject(input, ["revision"]) || typeof input.revision !== "string"
-        || (input.revision !== "unavailable" && !/^[a-f0-9]{64}$/u.test(input.revision))) {
+      if (
+        !exactObject(input, ["revision"]) ||
+        typeof input.revision !== "string" ||
+        (input.revision !== "unavailable" && !/^[a-f0-9]{64}$/u.test(input.revision))
+      ) {
         throw hostError("SHOGGOTH_STOP_CONFIRMATION_REQUIRED", "Stop confirmation is required");
       }
       const intentGeneration = ++backgroundIntentGeneration;
@@ -690,7 +847,8 @@ function createProductHostController(options = {}) {
     },
 
     async runBackgroundAction(action) {
-      if (backgroundMaintenance) throw hostError("SERVICE_QUIESCED", "Background maintenance is active");
+      if (backgroundMaintenance)
+        throw hostError("SERVICE_QUIESCED", "Background maintenance is active");
       // 手动操作代表新的用户意图；必须在任何 await 前同步失效自动启动和旧手动结果。
       const intentGeneration = ++backgroundIntentGeneration;
       const launchAction = action === "install" ? "start" : action;
@@ -711,16 +869,21 @@ function createProductHostController(options = {}) {
     },
 
     async configureProvider(input) {
-      const profileId = validateMutationIdentity(
-        input,
-        ["operationId", "createdAt", "secret", "provider"],
-      );
+      const profileId = validateMutationIdentity(input, [
+        "operationId",
+        "createdAt",
+        "secret",
+        "provider",
+      ]);
       const providerInput = normalizeProviderConfiguration(data(input, "provider"));
       const secret = data(input, "secret");
-      const requiresSecret = new Set(["openai-api-key", "openrouter", "custom-responses"])
-        .has(providerInput.kind);
-      if ((requiresSecret && !safeString(secret, 64 * 1024))
-        || (!requiresSecret && secret !== null)) {
+      const requiresSecret = new Set(["openai-api-key", "openrouter", "custom-responses"]).has(
+        providerInput.kind,
+      );
+      if (
+        (requiresSecret && !safeString(secret, 64 * 1024)) ||
+        (!requiresSecret && secret !== null)
+      ) {
         throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider credential input is invalid");
       }
       const profile = await configurableProfile(profileId);
@@ -778,10 +941,11 @@ function createProductHostController(options = {}) {
     },
 
     async bindChatGpt(input) {
-      const profileId = validateMutationIdentity(
-        input,
-        ["operationId", "defaultModel", "createdAt"],
-      );
+      const profileId = validateMutationIdentity(input, [
+        "operationId",
+        "defaultModel",
+        "createdAt",
+      ]);
       if (!safeString(data(input, "defaultModel"), 1024)) {
         throw hostError("HOST_PROVIDER_PARAMS_INVALID", "ChatGPT model is invalid");
       }
@@ -805,9 +969,17 @@ function createProductHostController(options = {}) {
     // assistant default (new conversations, HEARTBEAT, scheduled work).
     // Conversations keep their own choices.
     async bindEndpoint(input) {
-      const profileId = validateMutationIdentity(input, ["operationId", "providerRef", "defaultModel", "createdAt"]);
-      if (!safeString(data(input, "providerRef"), 128) || !OPAQUE_ID_PATTERN.test(data(input, "providerRef"))
-        || !safeString(data(input, "defaultModel"), 1024)) {
+      const profileId = validateMutationIdentity(input, [
+        "operationId",
+        "providerRef",
+        "defaultModel",
+        "createdAt",
+      ]);
+      if (
+        !safeString(data(input, "providerRef"), 128) ||
+        !OPAQUE_ID_PATTERN.test(data(input, "providerRef")) ||
+        !safeString(data(input, "defaultModel"), 1024)
+      ) {
         throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Endpoint binding is invalid");
       }
       const profile = await configurableProfile(profileId);
@@ -833,9 +1005,18 @@ function createProductHostController(options = {}) {
       }
       const profile = await configurableProfile(profileId);
       const raw = await serviceRequest("provider.list", {});
-      const provider = Array.isArray(raw) ? raw.find((candidate) => candidate?.id === providerId) : undefined;
-      if (!provider || !PRESET_KINDS.includes(provider.kind) || presetProviderId(provider.kind, profile) !== providerId) {
-        throw hostError("HOST_PROVIDER_TARGET_FORBIDDEN", "Provider is not configured for this assistant");
+      const provider = Array.isArray(raw)
+        ? raw.find((candidate) => candidate?.id === providerId)
+        : undefined;
+      if (
+        !provider ||
+        !PRESET_KINDS.includes(provider.kind) ||
+        presetProviderId(provider.kind, profile) !== providerId
+      ) {
+        throw hostError(
+          "HOST_PROVIDER_TARGET_FORBIDDEN",
+          "Provider is not configured for this assistant",
+        );
       }
       if (profile.providerRef === providerId) {
         throw hostError("HOST_PROVIDER_IN_USE", "The assistant default provider cannot be removed");
@@ -861,11 +1042,17 @@ function createProductHostController(options = {}) {
     },
 
     async startChatGptLogin(input) {
-      const profileId = exactObject(input, ["mode"]) ? null
-        : exactObject(input, ["mode", "profileId"]) ? data(input, "profileId") : undefined;
-      if (profileId === undefined || (profileId !== null
-        && (!safeString(profileId, 128) || !OPAQUE_ID_PATTERN.test(profileId)))
-        || data(input, "mode") !== "browser") {
+      const profileId = exactObject(input, ["mode"])
+        ? null
+        : exactObject(input, ["mode", "profileId"])
+          ? data(input, "profileId")
+          : undefined;
+      if (
+        profileId === undefined ||
+        (profileId !== null &&
+          (!safeString(profileId, 128) || !OPAQUE_ID_PATTERN.test(profileId))) ||
+        data(input, "mode") !== "browser"
+      ) {
         throw hostError("HOST_AUTH_PARAMS_INVALID", "ChatGPT login parameters are invalid");
       }
       const profile = await configurableProfile(profileId);
@@ -873,9 +1060,12 @@ function createProductHostController(options = {}) {
         runtimeProfileId: profile.runtimeProfileId,
         mode: "browser",
       });
-      if (!ownDataObject(result) || data(result, "mode") !== "browser"
-        || !["waiting", "succeeded", "failed"].includes(data(result, "status"))
-        || !safeAuthUrl(data(result, "authUrl"))) {
+      if (
+        !ownDataObject(result) ||
+        data(result, "mode") !== "browser" ||
+        !["waiting", "succeeded", "failed"].includes(data(result, "status")) ||
+        !safeAuthUrl(data(result, "authUrl"))
+      ) {
         throw hostError("HOST_AUTH_RESPONSE_INVALID", "ChatGPT login response is invalid");
       }
       return {

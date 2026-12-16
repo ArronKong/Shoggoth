@@ -1,11 +1,7 @@
-import type {
-  ShoggothProductStatus,
-  ShoggothProviderSnapshot,
-} from "../types";
+import type { ShoggothProductStatus, ShoggothProviderSnapshot } from "../types";
 
 const STARTUP_RETRY_DELAYS_MS = [
-  250, 500, 1_000, 2_000, 3_000,
-  5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000,
+  250, 500, 1_000, 2_000, 3_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000,
 ] as const;
 
 type Wait = (delayMs: number) => Promise<void>;
@@ -16,8 +12,13 @@ function waitFor(delayMs: number): Promise<void> {
 }
 
 export function shouldRecoverShoggothStartup(status: ShoggothProductStatus | null): boolean {
-  if (!status || status.service.healthy || status.background.supported !== true
-    || status.background.needsRepair !== false) return false;
+  if (
+    !status ||
+    status.service.healthy ||
+    status.background.supported !== true ||
+    status.background.needsRepair !== false
+  )
+    return false;
   // A clean install can be sampled before the plist is written or during any
   // install/enable/bootstrap transition. This recovery only observes status,
   // so bounded polling of an explicitly stopped agent cannot start it again.
@@ -53,7 +54,9 @@ export async function recoverShoggothStartup(options: {
         return "recovered";
       }
       let providers: ShoggothProviderSnapshot;
-      try { providers = await options.getProviders(); } catch {
+      try {
+        providers = await options.getProviders();
+      } catch {
         if (!isCurrent()) return "canceled";
         options.onStatus(status);
         return "recovered";

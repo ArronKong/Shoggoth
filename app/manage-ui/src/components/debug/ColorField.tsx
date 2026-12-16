@@ -33,9 +33,16 @@ function parse(css: string): RGBA {
   const rgb = /^rgba?\(([^)]+)\)$/i.exec(s);
   if (rgb) {
     const parts = rgb[1].split(/[,/]/).map((p) => parseFloat(p.trim()));
-    return { r: parts[0] || 0, g: parts[1] || 0, b: parts[2] || 0, a: parts[3] === undefined ? 1 : parts[3] };
+    return {
+      r: parts[0] || 0,
+      g: parts[1] || 0,
+      b: parts[2] || 0,
+      a: parts[3] === undefined ? 1 : parts[3],
+    };
   }
-  const srgb = /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(s);
+  const srgb = /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)$/i.exec(
+    s,
+  );
   if (srgb) {
     return {
       r: parseFloat(srgb[1]) * 255,
@@ -47,7 +54,11 @@ function parse(css: string): RGBA {
   const hex = /^#([0-9a-f]{3,8})$/i.exec(s);
   if (hex) {
     let h = hex[1];
-    if (h.length === 3 || h.length === 4) h = h.split("").map((c) => c + c).join("");
+    if (h.length === 3 || h.length === 4)
+      h = h
+        .split("")
+        .map((c) => c + c)
+        .join("");
     const n = (i: number) => parseInt(h.slice(i * 2, i * 2 + 2), 16);
     return { r: n(0), g: n(1), b: n(2), a: h.length === 8 ? n(3) / 255 : 1 };
   }
@@ -69,8 +80,12 @@ function format(c: RGBA): string {
 }
 
 function rgbToHsv({ r, g, b }: RGBA): { h: number; s: number; v: number } {
-  const R = r / 255, G = g / 255, B = b / 255;
-  const max = Math.max(R, G, B), min = Math.min(R, G, B), d = max - min;
+  const R = r / 255,
+    G = g / 255,
+    B = b / 255;
+  const max = Math.max(R, G, B),
+    min = Math.min(R, G, B),
+    d = max - min;
   let h = 0;
   if (d) {
     if (max === R) h = ((G - B) / d) % 6;
@@ -83,10 +98,18 @@ function rgbToHsv({ r, g, b }: RGBA): { h: number; s: number; v: number } {
 }
 
 function hsvToRgb(h: number, s: number, v: number): { r: number; g: number; b: number } {
-  const S = s / 100, V = v / 100;
-  const c = V * S, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = V - c;
+  const S = s / 100,
+    V = v / 100;
+  const c = V * S,
+    x = c * (1 - Math.abs(((h / 60) % 2) - 1)),
+    m = V - c;
   const t = [
-    [c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x],
+    [c, x, 0],
+    [x, c, 0],
+    [0, c, x],
+    [0, x, c],
+    [x, 0, c],
+    [c, 0, x],
   ][Math.floor((h % 360) / 60)];
   return { r: (t[0] + m) * 255, g: (t[1] + m) * 255, b: (t[2] + m) * 255 };
 }
@@ -165,7 +188,8 @@ export function ColorField({
       // Coordinates are viewport coordinates, which only hold because the popover is
       // portalled to <body>. Rendered inside the panel it would inherit the panel's
       // `transform` as its containing block and land a full panel-offset away.
-      const W = 232, H = 300;
+      const W = 232,
+        H = 300;
       setPos({
         top: r.bottom + 6 + H > window.innerHeight ? Math.max(8, r.top - H - 6) : r.bottom + 6,
         left: Math.min(Math.max(8, r.right - W), window.innerWidth - W - 8),
@@ -206,7 +230,9 @@ export function ColorField({
   };
 
   const pickScreen = async () => {
-    const Dropper = (window as unknown as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } }).EyeDropper;
+    const Dropper = (
+      window as unknown as { EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> } }
+    ).EyeDropper;
     if (!Dropper) return;
     try {
       const res = await new Dropper().open();
@@ -222,9 +248,21 @@ export function ColorField({
   const fields: { tag: string; val: string; set: (n: number) => void }[] =
     mode === "RGB"
       ? [
-          { tag: "R", val: String(num(rgba.r)), set: (n) => emit({ ...rgba, r: clamp(n, 0, 255) }) },
-          { tag: "G", val: String(num(rgba.g)), set: (n) => emit({ ...rgba, g: clamp(n, 0, 255) }) },
-          { tag: "B", val: String(num(rgba.b)), set: (n) => emit({ ...rgba, b: clamp(n, 0, 255) }) },
+          {
+            tag: "R",
+            val: String(num(rgba.r)),
+            set: (n) => emit({ ...rgba, r: clamp(n, 0, 255) }),
+          },
+          {
+            tag: "G",
+            val: String(num(rgba.g)),
+            set: (n) => emit({ ...rgba, g: clamp(n, 0, 255) }),
+          },
+          {
+            tag: "B",
+            val: String(num(rgba.b)),
+            set: (n) => emit({ ...rgba, b: clamp(n, 0, 255) }),
+          },
         ]
       : mode === "HSB"
         ? [
@@ -246,7 +284,10 @@ export function ColorField({
         title={value}
         aria-label={value}
       >
-        <span className={styles.colorSwatchFill} style={{ background: colorPart || "transparent" }} />
+        <span
+          className={styles.colorSwatchFill}
+          style={{ background: colorPart || "transparent" }}
+        />
       </button>
       <input
         className={styles.scrubInput}
@@ -255,74 +296,108 @@ export function ColorField({
         spellCheck={false}
       />
 
-      {open && createPortal(
-        <div className={styles.picker} data-debug-ui="picker" data-debug-color="1" style={{ top: pos.top, left: pos.left }}>
+      {open &&
+        createPortal(
           <div
-            className={styles.pickerSv}
-            style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hue} 100% 50%))` }}
-            onPointerDown={dragBox}
+            className={styles.picker}
+            data-debug-ui="picker"
+            data-debug-color="1"
+            style={{ top: pos.top, left: pos.left }}
           >
-            <span className={styles.pickerKnob} style={{ left: `${hsv.s}%`, top: `${100 - hsv.v}%`, background: solid }} />
-          </div>
+            <div
+              className={styles.pickerSv}
+              style={{
+                background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hue} 100% 50%))`,
+              }}
+              onPointerDown={dragBox}
+            >
+              <span
+                className={styles.pickerKnob}
+                style={{ left: `${hsv.s}%`, top: `${100 - hsv.v}%`, background: solid }}
+              />
+            </div>
 
-          <div className={styles.pickerRails}>
-            <button type="button" className={styles.pickerEye} onClick={pickScreen} title="吸管">
-              ⌖
-            </button>
-            <div className={styles.pickerRailCol}>
-              <div className={styles.pickerHue} onPointerDown={(e) => dragRail(e, (r) => setHsv(r * 360, hsv.s, hsv.v))}>
-                <span className={styles.pickerKnob} style={{ left: `${(hue / 360) * 100}%`, top: "50%", background: `hsl(${hue} 100% 50%)` }} />
-              </div>
-              <div
-                className={styles.pickerAlpha}
-                style={{ backgroundImage: `linear-gradient(to right, transparent, ${solid}), var(--checker)` }}
-                onPointerDown={(e) => dragRail(e, (r) => emit({ ...rgba, a: Math.round(r * 100) / 100 }))}
-              >
-                <span className={styles.pickerKnob} style={{ left: `${rgba.a * 100}%`, top: "50%", background: colorPart }} />
+            <div className={styles.pickerRails}>
+              <button type="button" className={styles.pickerEye} onClick={pickScreen} title="吸管">
+                ⌖
+              </button>
+              <div className={styles.pickerRailCol}>
+                <div
+                  className={styles.pickerHue}
+                  onPointerDown={(e) => dragRail(e, (r) => setHsv(r * 360, hsv.s, hsv.v))}
+                >
+                  <span
+                    className={styles.pickerKnob}
+                    style={{
+                      left: `${(hue / 360) * 100}%`,
+                      top: "50%",
+                      background: `hsl(${hue} 100% 50%)`,
+                    }}
+                  />
+                </div>
+                <div
+                  className={styles.pickerAlpha}
+                  style={{
+                    backgroundImage: `linear-gradient(to right, transparent, ${solid}), var(--checker)`,
+                  }}
+                  onPointerDown={(e) =>
+                    dragRail(e, (r) => emit({ ...rgba, a: Math.round(r * 100) / 100 }))
+                  }
+                >
+                  <span
+                    className={styles.pickerKnob}
+                    style={{ left: `${rgba.a * 100}%`, top: "50%", background: colorPart }}
+                  />
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className={styles.pickerFoot}>
-            <select className={styles.pickerMode} value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-              <option>HEX</option>
-              <option>RGB</option>
-              <option>HSB</option>
-            </select>
-            {mode === "HEX" ? (
-              <input
-                className={styles.pickerNum}
-                value={`#${hx(rgba.r)}${hx(rgba.g)}${hx(rgba.b)}`}
-                onChange={(e) => {
-                  const c = parse(e.target.value);
-                  setHue(rgbToHsv(c).h);
-                  emit({ ...c, a: rgba.a });
-                }}
-                spellCheck={false}
-              />
-            ) : (
-              fields.map((f) => (
+            <div className={styles.pickerFoot}>
+              <select
+                className={styles.pickerMode}
+                value={mode}
+                onChange={(e) => setMode(e.target.value as Mode)}
+              >
+                <option>HEX</option>
+                <option>RGB</option>
+                <option>HSB</option>
+              </select>
+              {mode === "HEX" ? (
                 <input
-                  key={f.tag}
                   className={styles.pickerNum}
-                  value={f.val}
-                  title={f.tag}
-                  onChange={(e) => f.set(parseFloat(e.target.value) || 0)}
+                  value={`#${hx(rgba.r)}${hx(rgba.g)}${hx(rgba.b)}`}
+                  onChange={(e) => {
+                    const c = parse(e.target.value);
+                    setHue(rgbToHsv(c).h);
+                    emit({ ...c, a: rgba.a });
+                  }}
                   spellCheck={false}
                 />
-              ))
-            )}
-            <input
-              className={`${styles.pickerNum} ${styles.pickerAlphaNum}`}
-              value={Math.round(rgba.a * 100)}
-              title="alpha %"
-              onChange={(e) => emit({ ...rgba, a: clamp((parseFloat(e.target.value) || 0) / 100, 0, 1) })}
-              spellCheck={false}
-            />
-          </div>
-        </div>,
-        document.body,
-      )}
+              ) : (
+                fields.map((f) => (
+                  <input
+                    key={f.tag}
+                    className={styles.pickerNum}
+                    value={f.val}
+                    title={f.tag}
+                    onChange={(e) => f.set(parseFloat(e.target.value) || 0)}
+                    spellCheck={false}
+                  />
+                ))
+              )}
+              <input
+                className={`${styles.pickerNum} ${styles.pickerAlphaNum}`}
+                value={Math.round(rgba.a * 100)}
+                title="alpha %"
+                onChange={(e) =>
+                  emit({ ...rgba, a: clamp((parseFloat(e.target.value) || 0) / 100, 0, 1) })
+                }
+                spellCheck={false}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

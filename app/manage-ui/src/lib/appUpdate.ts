@@ -11,7 +11,11 @@ export type AppUpdateStatus =
   | "error"
   | "installing";
 
-type AppUpdateInstallPhase = "checkingSpace" | "stoppingBackground" | "preparingPackage" | "restarting";
+type AppUpdateInstallPhase =
+  | "checkingSpace"
+  | "stoppingBackground"
+  | "preparingPackage"
+  | "restarting";
 
 export type AppUpdateState = {
   supported: boolean;
@@ -46,9 +50,12 @@ export type DesktopAppUpdateBridge = {
 
 export const APP_UPDATE_SECTION_ID = "settings-app-update";
 
-export const appUpdateBridge = () => (window as unknown as {
-  openclawDesktop?: { appUpdate?: DesktopAppUpdateBridge };
-}).openclawDesktop?.appUpdate;
+export const appUpdateBridge = () =>
+  (
+    window as unknown as {
+      openclawDesktop?: { appUpdate?: DesktopAppUpdateBridge };
+    }
+  ).openclawDesktop?.appUpdate;
 
 export function observeAppUpdateState(
   bridge: DesktopAppUpdateBridge,
@@ -64,8 +71,15 @@ export function observeAppUpdateState(
   });
   // A push received while the initial snapshot is in flight is already newer.
   void bridge.getState().then(
-    (state) => { if (active && !receivedEvent) onState(state); },
-    () => { if (active && !receivedEvent) onReadError?.(); },
+    (state) => {
+      if (active && !receivedEvent) onState(state);
+    },
+    () => {
+      if (active && !receivedEvent) onReadError?.();
+    },
   );
-  return () => { active = false; dispose(); };
+  return () => {
+    active = false;
+    dispose();
+  };
 }

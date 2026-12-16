@@ -16,7 +16,9 @@ function backend(id, name, kind, fixture) {
     getBackendDescriptor() {
       return { id, name, surfaces: { kanban: { kind } } };
     },
-    async listAgents() { return fixture.agents || []; },
+    async listAgents() {
+      return fixture.agents || [];
+    },
     async getBoards() {
       if (fixture.boardsError) throw fixture.boardsError;
       return fixture.boards || [];
@@ -27,12 +29,23 @@ function backend(id, name, kind, fixture) {
       return fixture.taskBoards?.[opts?.board || "default"] || fixture.taskBoard || { columns: [] };
     },
     async getTask(idValue) {
-      return { id: idValue, title: idValue, body: "", column: fixture.currentStatus || "todo", backendId: id };
+      return {
+        id: idValue,
+        title: idValue,
+        body: "",
+        column: fixture.currentStatus || "todo",
+        backendId: id,
+      };
     },
     async createBoard(spec) {
       fixture.createdBoards ||= [];
       fixture.createdBoards.push(spec);
-      return { id: `${id}-board-${spec.slug}`, slug: spec.slug, name: spec.name, agentId: spec.agentId };
+      return {
+        id: `${id}-board-${spec.slug}`,
+        slug: spec.slug,
+        name: spec.name,
+        agentId: spec.agentId,
+      };
     },
     async deleteBoard(slug, hard) {
       fixture.deletedBoards ||= [];
@@ -43,7 +56,12 @@ function backend(id, name, kind, fixture) {
     async createTask(spec, opts) {
       fixture.createdTasks ||= [];
       fixture.createdTasks.push({ spec, opts });
-      return { id: `${id}-created`, title: spec.title, column: spec.status || "backlog", backendId: id };
+      return {
+        id: `${id}-created`,
+        title: spec.title,
+        column: spec.status || "backlog",
+        backendId: id,
+      };
     },
     async moveTask(idValue, status, position, opts) {
       fixture.moves ||= [];
@@ -72,48 +90,92 @@ async function main() {
     const openclaw = {
       agents: [{ id: "main", name: "Main", backendId: "openclaw" }],
       taskBoard: {
-        columns: [{ id: "scheduled", tasks: [{
-          id: "oc-1", title: "Timed", column: "scheduled", agentId: "main",
-          wb: { metadata: { automation: { boardId: "research", scheduledAt: 2_000_000_000_000 } } },
-        }] }],
+        columns: [
+          {
+            id: "scheduled",
+            tasks: [
+              {
+                id: "oc-1",
+                title: "Timed",
+                column: "scheduled",
+                agentId: "main",
+                wb: {
+                  metadata: { automation: { boardId: "research", scheduledAt: 2_000_000_000_000 } },
+                },
+              },
+            ],
+          },
+        ],
         capabilities: { run: true, archive: true },
       },
     };
     const hermes = {
-      agents: [{ id: "hermes-builder", name: "Builder", kanbanAssignee: "builder", backendId: "hermes" }],
+      agents: [
+        { id: "hermes-builder", name: "Builder", kanbanAssignee: "builder", backendId: "hermes" },
+      ],
       boards: [{ slug: "research", name: "Research", total: 1 }],
       taskBoards: {
         research: {
-          columns: [{ id: "triage", tasks: [{ id: "he-1", title: "Idea", column: "triage", agentId: "hermes-builder" }] }],
+          columns: [
+            {
+              id: "triage",
+              tasks: [{ id: "he-1", title: "Idea", column: "triage", agentId: "hermes-builder" }],
+            },
+          ],
           capabilities: { drag: true, archive: true, completionSummary: true },
         },
       },
     };
     const native = {
       agents: [{ id: "shoggoth-codex", name: "Codex", backendId: "codex" }],
-      boards: [{ id: "native-board", slug: "research", name: "Research", total: 1, agentId: "shoggoth-codex" }],
+      boards: [
+        {
+          id: "native-board",
+          slug: "research",
+          name: "Research",
+          total: 1,
+          agentId: "shoggoth-codex",
+        },
+      ],
       taskBoards: {
         "native-board": {
-          columns: [{ id: "queued", tasks: [{ id: "na-1", title: "Queued", column: "queued", agentId: "shoggoth-codex" }] }],
+          columns: [
+            {
+              id: "queued",
+              tasks: [{ id: "na-1", title: "Queued", column: "queued", agentId: "shoggoth-codex" }],
+            },
+          ],
           capabilities: { run: true, archive: true },
         },
       },
     };
     const pi = {
       agents: [{ id: "shoggoth-pi", name: "Pi", backendId: "pi" }],
-      boards: [{
-        id: "pi-default-board",
-        slug: "agent-pi-profile",
-        projectKey: "default",
-        name: "Pi",
-        total: 1,
-        agentId: "shoggoth-pi",
-      }],
+      boards: [
+        {
+          id: "pi-default-board",
+          slug: "agent-pi-profile",
+          projectKey: "default",
+          name: "Pi",
+          total: 1,
+          agentId: "shoggoth-pi",
+        },
+      ],
       taskBoards: {
         "pi-default-board": {
-          columns: [{ id: "backlog", tasks: [{
-            id: "pi-1", title: "Pi default task", column: "backlog", agentId: "shoggoth-pi",
-          }] }],
+          columns: [
+            {
+              id: "backlog",
+              tasks: [
+                {
+                  id: "pi-1",
+                  title: "Pi default task",
+                  column: "backlog",
+                  agentId: "shoggoth-pi",
+                },
+              ],
+            },
+          ],
           capabilities: { run: true, archive: true },
         },
       },
@@ -131,11 +193,17 @@ async function main() {
     assert.equal(board.project.name, "研究项目");
     assert.equal(board.project.sources.length, 3);
     assert.equal(board.project.total, 3);
-    assert.deepEqual(board.columns.map((column) => column.id), [
-      "triage", "ready", "in_progress", "review", "blocked", "done", "archived",
-    ]);
-    assert.equal(board.columns.find((column) => column.id === "triage").tasks[0].backendId, "hermes");
-    const scheduled = board.columns.find((column) => column.id === "ready").tasks.find((task) => task.id === "oc-1");
+    assert.deepEqual(
+      board.columns.map((column) => column.id),
+      ["triage", "ready", "in_progress", "review", "blocked", "done", "archived"],
+    );
+    assert.equal(
+      board.columns.find((column) => column.id === "triage").tasks[0].backendId,
+      "hermes",
+    );
+    const scheduled = board.columns
+      .find((column) => column.id === "ready")
+      .tasks.find((task) => task.id === "oc-1");
     assert.equal(scheduled.rawStatus, "scheduled");
     assert.equal(scheduled.scheduledAt, 2_000_000_000_000);
     assert.ok(board.agents.some((agent) => agent.agentKey === "openclaw:main"));
@@ -143,52 +211,115 @@ async function main() {
 
     const defaultBoard = await registry.getFederatedKanban({ project: "default" });
     assert.equal(defaultBoard.project.key, "default");
-    assert.ok(defaultBoard.project.sources.some((source) => (
-      source.backendId === "pi" && source.boardId === "pi-default-board"
-    )));
+    assert.ok(
+      defaultBoard.project.sources.some(
+        (source) => source.backendId === "pi" && source.boardId === "pi-default-board",
+      ),
+    );
     assert.equal(defaultBoard.columns.find((column) => column.id === "ready").tasks[0].id, "pi-1");
 
     await registry.createFederatedTask("default", "pi:shoggoth-pi", {
-      title: "Created on Pi", status: "ready",
+      title: "Created on Pi",
+      status: "ready",
     });
-    assert.equal(pi.createdBoards, undefined, "logical default must reuse Pi's physical default board");
+    assert.equal(
+      pi.createdBoards,
+      undefined,
+      "logical default must reuse Pi's physical default board",
+    );
     assert.equal(pi.createdTasks.at(-1).spec.board, "pi-default-board");
 
-    await registry.moveFederatedTask({
-      backendId: "hermes", id: "he-1", rawStatus: "triage", sourceBoard: "research",
-    }, "ready");
+    await registry.moveFederatedTask(
+      {
+        backendId: "hermes",
+        id: "he-1",
+        rawStatus: "triage",
+        sourceBoard: "research",
+      },
+      "ready",
+    );
     assert.equal(hermes.moves.at(-1).status, "ready");
     assert.equal(hermes.moves.at(-1).opts.board, "research");
-    await assert.rejects(() => registry.moveFederatedTask({
-      backendId: "hermes", id: "he-1", rawStatus: "triage", sourceBoard: "research",
-    }, "in_progress"), /无法移动/u);
+    await assert.rejects(
+      () =>
+        registry.moveFederatedTask(
+          {
+            backendId: "hermes",
+            id: "he-1",
+            rawStatus: "triage",
+            sourceBoard: "research",
+          },
+          "in_progress",
+        ),
+      /无法移动/u,
+    );
 
-    await registry.moveFederatedTask({
-      backendId: "hermes", id: "he-archived", rawStatus: "archived", sourceBoard: "research",
-    }, "blocked");
+    await registry.moveFederatedTask(
+      {
+        backendId: "hermes",
+        id: "he-archived",
+        rawStatus: "archived",
+        sourceBoard: "research",
+      },
+      "blocked",
+    );
     assert.deepEqual(hermes.archives.at(-1), {
-      id: "he-archived", archived: false, opts: { board: "research" },
+      id: "he-archived",
+      archived: false,
+      opts: { board: "research" },
     });
     assert.equal(hermes.moves.at(-1).status, "blocked");
     const archiveCount = hermes.archives.length;
-    await assert.rejects(() => registry.moveFederatedTask({
-      backendId: "hermes", id: "he-archived", rawStatus: "archived", sourceBoard: "research",
-    }, "review"), /无法移动/u);
-    assert.equal(hermes.archives.length, archiveCount, "unsupported target must not partially unarchive");
+    await assert.rejects(
+      () =>
+        registry.moveFederatedTask(
+          {
+            backendId: "hermes",
+            id: "he-archived",
+            rawStatus: "archived",
+            sourceBoard: "research",
+          },
+          "review",
+        ),
+      /无法移动/u,
+    );
+    assert.equal(
+      hermes.archives.length,
+      archiveCount,
+      "unsupported target must not partially unarchive",
+    );
 
-    await registry.moveFederatedTask({
-      backendId: "codex", id: "na-new", rawStatus: "backlog", sourceBoard: "native-board",
-    }, "blocked");
-    assert.deepEqual(native.moves.slice(-2).map((move) => move.status), ["queued", "waiting"]);
-    await registry.moveFederatedTask({
-      backendId: "codex", id: "na-new", rawStatus: "waiting", sourceBoard: "native-board",
-    }, "archived");
+    await registry.moveFederatedTask(
+      {
+        backendId: "codex",
+        id: "na-new",
+        rawStatus: "backlog",
+        sourceBoard: "native-board",
+      },
+      "blocked",
+    );
+    assert.deepEqual(
+      native.moves.slice(-2).map((move) => move.status),
+      ["queued", "waiting"],
+    );
+    await registry.moveFederatedTask(
+      {
+        backendId: "codex",
+        id: "na-new",
+        rawStatus: "waiting",
+        sourceBoard: "native-board",
+      },
+      "archived",
+    );
     assert.deepEqual(native.archives.at(-1), {
-      id: "na-new", archived: true, opts: { board: "native-board" },
+      id: "na-new",
+      archived: true,
+      opts: { board: "native-board" },
     });
 
     const created = await registry.createFederatedTask("research", "openclaw:main", {
-      title: "Created", status: "triage",
+      title: "Created",
+      status: "triage",
     });
     assert.equal(openclaw.createdTasks[0].spec.agentId, "main");
     assert.equal(openclaw.createdTasks[0].spec.status, "triage");
@@ -196,29 +327,47 @@ async function main() {
     assert.equal(store.projectForTask("openclaw", "openclaw-created"), "research");
 
     await registry.createFederatedTask("research", "hermes:hermes-builder", {
-      title: "Already complete", body: "Completion note", status: "done",
+      title: "Already complete",
+      body: "Completion note",
+      status: "done",
     });
     assert.equal(hermes.createdTasks.at(-1).spec.status, "todo");
     assert.equal(hermes.moves.at(-1).status, "done");
     assert.equal(hermes.moves.at(-1).opts.summary, "Completion note");
 
-    await assert.rejects(() => registry.deleteFederatedKanbanProject("research"), /Codex.*不支持永久删除/u,
-      "a native source must block the whole deletion during preflight");
-    assert.equal(openclaw.deletedTasks, undefined, "preflight rejection must not delete OpenClaw tasks");
-    assert.equal(hermes.deletedBoards, undefined, "preflight rejection must not delete Hermes boards");
+    await assert.rejects(
+      () => registry.deleteFederatedKanbanProject("research"),
+      /Codex.*不支持永久删除/u,
+      "a native source must block the whole deletion during preflight",
+    );
+    assert.equal(
+      openclaw.deletedTasks,
+      undefined,
+      "preflight rejection must not delete OpenClaw tasks",
+    );
+    assert.equal(
+      hermes.deletedBoards,
+      undefined,
+      "preflight rejection must not delete Hermes boards",
+    );
 
     native.boards = [];
     hermes.boardsError = new Error("Hermes unavailable");
-    await assert.rejects(() => registry.deleteFederatedKanbanProject("research"), /hermes 当前不可用/u,
-      "an unavailable backend must block the whole deletion during preflight");
+    await assert.rejects(
+      () => registry.deleteFederatedKanbanProject("research"),
+      /hermes 当前不可用/u,
+      "an unavailable backend must block the whole deletion during preflight",
+    );
     assert.equal(openclaw.deletedTasks, undefined);
     assert.equal(hermes.deletedBoards, undefined);
 
     hermes.boardsError = null;
     openclaw.deleteTaskError = new Error("OpenClaw delete failed");
     await assert.rejects(() => registry.deleteFederatedKanbanProject("research"), /部分失败/u);
-    assert.ok(store.listProjects().some((project) => project.key === "research"),
-      "a partial backend failure must retain the local project for retry");
+    assert.ok(
+      store.listProjects().some((project) => project.key === "research"),
+      "a partial backend failure must retain the local project for retry",
+    );
     assert.equal(store.projectForTask("openclaw", "oc-1"), "research");
 
     openclaw.deleteTaskError = null;

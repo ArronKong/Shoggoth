@@ -18,9 +18,14 @@ function normalizeHandle(value) {
 
 // handle 由显示名派生：保留字母、数字、下划线和连字符，空白折叠为连字符。
 function deriveHandle(displayName) {
-  const base = normalizeHandle(displayName).trim().replace(/\s+/gu, "-")
-    .split("").filter((char) => TOKEN_CHAR.test(char)).join("")
-    .replace(/-{2,}/gu, "-").replace(/^-+|-+$/gu, "")
+  const base = normalizeHandle(displayName)
+    .trim()
+    .replace(/\s+/gu, "-")
+    .split("")
+    .filter((char) => TOKEN_CHAR.test(char))
+    .join("")
+    .replace(/-{2,}/gu, "-")
+    .replace(/^-+|-+$/gu, "")
     .slice(0, 24);
   return base || "agent";
 }
@@ -54,15 +59,23 @@ function mentionableLines(text) {
     offset += line.length + (lines[index + 1]?.length ?? 0);
     if (fence) {
       const close = fenceOf(line);
-      if (close && close[0] === fence[0] && close.length >= fence.length
-        && line.trim() === close) fence = null;
+      if (close && close[0] === fence[0] && close.length >= fence.length && line.trim() === close)
+        fence = null;
       continue;
     }
     const open = fenceOf(line);
-    if (open) { fence = open; inQuote = false; continue; }
+    if (open) {
+      fence = open;
+      inQuote = false;
+      continue;
+    }
     const blank = line.trim() === "";
     // 引用块及其惰性续行（直到空行）都属于引用。
-    if (/^ {0,3}>/u.test(line) || (inQuote && !blank)) { inQuote = true; previousBlank = false; continue; }
+    if (/^ {0,3}>/u.test(line) || (inQuote && !blank)) {
+      inQuote = true;
+      previousBlank = false;
+      continue;
+    }
     inQuote = false;
     if (previousBlank && /^(?: {4}|\t)/u.test(line) && !blank) continue;
     previousBlank = blank;
@@ -77,7 +90,10 @@ function mentionSites(line) {
   let index = 0;
   while (index < line.length) {
     const char = line[index];
-    if (char === "\\" && index + 1 < line.length) { index += 2; continue; }
+    if (char === "\\" && index + 1 < line.length) {
+      index += 2;
+      continue;
+    }
     if (char === "`") {
       let ticks = 1;
       while (line[index + ticks] === "`") ticks += 1;
@@ -119,15 +135,20 @@ function readToken(text) {
 function* scanMentions(text, members) {
   const candidates = [
     ...members.map(({ memberId, handle }) => ({ memberId, handle: normalizeHandle(handle) })),
-    ...BROADCAST_HANDLES.map(handle => ({ memberId: null, handle })),
+    ...BROADCAST_HANDLES.map((handle) => ({ memberId: null, handle })),
   ].sort((left, right) => right.handle.length - left.handle.length);
   for (const { line, start } of mentionableLines(text)) {
     for (const at of mentionSites(line)) {
       const site = line.slice(at + 1);
       const normalized = normalizeHandle(site);
-      const match = candidates.find(candidate => normalized.startsWith(candidate.handle)
-        && !(ASCII_WORD_CHAR.test(candidate.handle.at(-1))
-          && ASCII_WORD_CHAR.test(normalized[candidate.handle.length] ?? "")));
+      const match = candidates.find(
+        (candidate) =>
+          normalized.startsWith(candidate.handle) &&
+          !(
+            ASCII_WORD_CHAR.test(candidate.handle.at(-1)) &&
+            ASCII_WORD_CHAR.test(normalized[candidate.handle.length] ?? "")
+          ),
+      );
       yield { start: start + at, site, match };
     }
   }
@@ -139,7 +160,10 @@ function findMentionSpans(text, members) {
   for (const { start, site, match } of scanMentions(text, members)) {
     if (!match || start < (spans.at(-1)?.end ?? 0)) continue;
     let length = 0;
-    while (length < site.length && normalizeHandle(site.slice(0, length)).length < match.handle.length) {
+    while (
+      length < site.length &&
+      normalizeHandle(site.slice(0, length)).length < match.handle.length
+    ) {
       length += String.fromCodePoint(site.codePointAt(length)).length;
     }
     if (length && normalizeHandle(site.slice(0, length)) === match.handle) {
@@ -169,7 +193,10 @@ function parseMentions(text, members, options = {}) {
     } else if (match) {
       if (!memberIds.includes(match.memberId)) {
         memberIds.push(match.memberId);
-        handoffs.push({ memberId: match.memberId, excerpt: `@${[...site].slice(0, 180).join("")}` });
+        handoffs.push({
+          memberId: match.memberId,
+          excerpt: `@${[...site].slice(0, 180).join("")}`,
+        });
       }
     } else {
       const token = readToken(site);

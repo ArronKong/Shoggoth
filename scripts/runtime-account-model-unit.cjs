@@ -33,20 +33,32 @@ function expectInvalid(value) {
 }
 
 test("固定八个默认账号覆盖内置 Codex 与七个原生 Runtime", () => {
-  assert.deepEqual(DEFAULT_RUNTIME_ACCOUNTS.map((account) => account.id), [
-    "shoggoth-internal-codex-default-v1",
-    "native-codex-default-v1",
-    "native-grok-build-default-v1",
-    "native-antigravity-default-v1",
-    "native-pi-default-v1",
-    "native-claude-code-default-v1",
-    "native-opencode-default-v1",
-    "native-deepseek-harness-default-v1",
-  ]);
-  assert.deepEqual(DEFAULT_RUNTIME_ACCOUNTS.map((account) => account.runtime), [
-    "codex", "codex", "grok-build", "antigravity", "pi", "claude-code", "opencode",
-    "deepseek-harness",
-  ]);
+  assert.deepEqual(
+    DEFAULT_RUNTIME_ACCOUNTS.map((account) => account.id),
+    [
+      "shoggoth-internal-codex-default-v1",
+      "native-codex-default-v1",
+      "native-grok-build-default-v1",
+      "native-antigravity-default-v1",
+      "native-pi-default-v1",
+      "native-claude-code-default-v1",
+      "native-opencode-default-v1",
+      "native-deepseek-harness-default-v1",
+    ],
+  );
+  assert.deepEqual(
+    DEFAULT_RUNTIME_ACCOUNTS.map((account) => account.runtime),
+    [
+      "codex",
+      "codex",
+      "grok-build",
+      "antigravity",
+      "pi",
+      "claude-code",
+      "opencode",
+      "deepseek-harness",
+    ],
+  );
   assert.equal(DEFAULT_RUNTIME_ACCOUNTS.every(Object.isFrozen), true);
   assert.equal(Object.isFrozen(DEFAULT_RUNTIME_ACCOUNTS), true);
   assert.equal(new Set(DEFAULT_RUNTIME_ACCOUNTS.map((account) => account.id)).size, 8);
@@ -64,7 +76,10 @@ test("Runtime 映射到稳定且存在的默认 RuntimeAccount", () => {
   });
   assert.equal(Object.isFrozen(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME), true);
   const ids = new Set(DEFAULT_RUNTIME_ACCOUNTS.map((account) => account.id));
-  assert.equal(Object.values(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME).every((id) => ids.has(id)), true);
+  assert.equal(
+    Object.values(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME).every((id) => ids.has(id)),
+    true,
+  );
 });
 
 test("schema 常量不可变且每个默认账号都严格 round-trip", () => {
@@ -72,7 +87,13 @@ test("schema 常量不可变且每个默认账号都严格 round-trip", () => {
   assert.equal(Object.isFrozen(RUNTIME_ACCOUNT_SCHEMA.fields), true);
   assert.deepEqual(RUNTIME_ACCOUNT_SCHEMA.fields, RUNTIME_ACCOUNT_FIELDS);
   assert.deepEqual(RUNTIME_ACCOUNT_SCHEMA.builtInRuntimes, [
-    "codex", "grok-build", "antigravity", "pi", "claude-code", "opencode", "deepseek-harness",
+    "codex",
+    "grok-build",
+    "antigravity",
+    "pi",
+    "claude-code",
+    "opencode",
+    "deepseek-harness",
   ]);
   assert.equal(Object.prototype.hasOwnProperty.call(RUNTIME_ACCOUNT_SCHEMA, "runtimes"), false);
   for (const account of DEFAULT_RUNTIME_ACCOUNTS) {
@@ -173,10 +194,13 @@ test("非默认 managed 账号兼容格式合法的未来 Runtime，但 Provider
   };
   assert.deepEqual(validateRuntimeAccount(future), future);
   expectInvalid({ ...future, providerRef: "provider-one" });
-  assert.equal(runtimeAccountMatchesProfile(future, {
-    id: "future-profile",
-    runtime: "future-runtime",
-  }), true);
+  assert.equal(
+    runtimeAccountMatchesProfile(future, {
+      id: "future-profile",
+      runtime: "future-runtime",
+    }),
+    true,
+  );
 });
 
 test("Profile 与 RuntimeAccount runtime 相同才兼容", () => {

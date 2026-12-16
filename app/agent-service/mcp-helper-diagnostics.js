@@ -14,12 +14,16 @@ const AUTHENTICATION_MESSAGES = Object.freeze({
 });
 
 const MCP_HELPER_STARTUP_CODES = Object.freeze([
-  "MCP_HELPER_ARGUMENTS_INVALID", "MCP_HELPER_FAILED", ...Object.keys(AUTHENTICATION_MESSAGES),
+  "MCP_HELPER_ARGUMENTS_INVALID",
+  "MCP_HELPER_FAILED",
+  ...Object.keys(AUTHENTICATION_MESSAGES),
 ]);
 
 // Order fixes the typed error status bytes (2–4) in the nonce-bound crypto worker response.
 const MCP_AUTH_STORAGE_CODES = Object.freeze([
-  "MCP_HELPER_STORAGE_UNAVAILABLE", "MCP_HELPER_STORAGE_FULL", "MCP_HELPER_CACHE_UNAVAILABLE",
+  "MCP_HELPER_STORAGE_UNAVAILABLE",
+  "MCP_HELPER_STORAGE_FULL",
+  "MCP_HELPER_CACHE_UNAVAILABLE",
 ]);
 const MCP_DIAGNOSTIC_STAGES = Object.freeze({
   service: "mcp.service_request",
@@ -32,34 +36,71 @@ const MCP_DIAGNOSTIC_STAGES = Object.freeze({
 // Keep the observed stage across sanitized error wrappers without adding it to
 // the public error object or forwarding a raw exception across IPC.
 const failureStages = new WeakMap();
-function mcpFailureStage(error) { return failureStages.get(error); }
+function mcpFailureStage(error) {
+  return failureStages.get(error);
+}
 function markMcpFailureStage(error, cause, stage) {
-  const observed = mcpFailureStage(cause) ?? (Object.hasOwn(MCP_DIAGNOSTIC_STAGES, stage) ? MCP_DIAGNOSTIC_STAGES[stage] : undefined);
+  const observed =
+    mcpFailureStage(cause) ??
+    (Object.hasOwn(MCP_DIAGNOSTIC_STAGES, stage) ? MCP_DIAGNOSTIC_STAGES[stage] : undefined);
   if (observed) failureStages.set(error, observed);
   return error;
 }
 
 const FILE_FAILURES = new Set([
-  "EACCES", "EPERM", "EIO", "EROFS", "ENOTDIR", "EISDIR", "ELOOP", "EMFILE", "ENFILE",
-  "UNSAFE_PATH", "UNSAFE_SYMLINK", "UNSAFE_OWNER", "UNSAFE_PERMISSIONS", "UNSAFE_HARDLINK", "UNSAFE_FILE_CHANGED",
-  "MCP_AUTH_STORE_CORRUPT", "MCP_AUTH_NOT_INITIALIZED", "MCP_AUTH_COMMIT_UNCERTAIN",
-  "MCP_AUTH_WRITE_FAILED", "MCP_AUTH_STORE_CAPACITY",
-  "FEDERATION_MCP_AUTH_INVALID", "PRIVATE_FILE_TOO_LARGE",
+  "EACCES",
+  "EPERM",
+  "EIO",
+  "EROFS",
+  "ENOTDIR",
+  "EISDIR",
+  "ELOOP",
+  "EMFILE",
+  "ENFILE",
+  "UNSAFE_PATH",
+  "UNSAFE_SYMLINK",
+  "UNSAFE_OWNER",
+  "UNSAFE_PERMISSIONS",
+  "UNSAFE_HARDLINK",
+  "UNSAFE_FILE_CHANGED",
+  "MCP_AUTH_STORE_CORRUPT",
+  "MCP_AUTH_NOT_INITIALIZED",
+  "MCP_AUTH_COMMIT_UNCERTAIN",
+  "MCP_AUTH_WRITE_FAILED",
+  "MCP_AUTH_STORE_CAPACITY",
+  "FEDERATION_MCP_AUTH_INVALID",
+  "PRIVATE_FILE_TOO_LARGE",
 ]);
 
 function ownErrorField(error, key) {
-  try { return Object.getOwnPropertyDescriptor(error, key)?.value; } catch { return undefined; }
+  try {
+    return Object.getOwnPropertyDescriptor(error, key)?.value;
+  } catch {
+    return undefined;
+  }
 }
 
 function mcpAuthStorageFailure(error, { missingIsStorage = false } = {}) {
   if (storageIssueCode(error) === "STORAGE_FULL") return "MCP_HELPER_STORAGE_FULL";
-  for (let cause = error, depth = 0; cause && depth < 4; cause = ownErrorField(cause, "cause"), depth += 1) {
+  for (
+    let cause = error, depth = 0;
+    cause && depth < 4;
+    cause = ownErrorField(cause, "cause"), depth += 1
+  ) {
     const code = ownErrorField(cause, "code");
     if (MCP_AUTH_STORAGE_CODES.includes(code)) return code;
-    if (FILE_FAILURES.has(code) || missingIsStorage && code === "ENOENT") return "MCP_HELPER_STORAGE_UNAVAILABLE";
+    if (FILE_FAILURES.has(code) || (missingIsStorage && code === "ENOENT"))
+      return "MCP_HELPER_STORAGE_UNAVAILABLE";
   }
   return null;
 }
 
-module.exports = { AUTHENTICATION_MESSAGES, MCP_HELPER_STARTUP_CODES, MCP_AUTH_STORAGE_CODES, mcpAuthStorageFailure,
-  MCP_DIAGNOSTIC_STAGES, mcpFailureStage, markMcpFailureStage };
+module.exports = {
+  AUTHENTICATION_MESSAGES,
+  MCP_HELPER_STARTUP_CODES,
+  MCP_AUTH_STORAGE_CODES,
+  mcpAuthStorageFailure,
+  MCP_DIAGNOSTIC_STAGES,
+  mcpFailureStage,
+  markMcpFailureStage,
+};

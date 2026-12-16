@@ -15,8 +15,12 @@ const T0 = 1783900800000; // 本地零点（毫秒）；对应秒 1783900800
 // ---------- A. 契约默认实现 ----------
 
 class StubBackend extends AgentBackend {
-  get id() { return "stub"; }
-  async getStatus() { return { id: "stub", name: "Stub", connected: false, info: { error: "unreachable" } }; }
+  get id() {
+    return "stub";
+  }
+  async getStatus() {
+    return { id: "stub", name: "Stub", connected: false, info: { error: "unreachable" } };
+  }
 }
 
 async function testContractDefaults() {
@@ -45,10 +49,18 @@ async function testDefaultHealthTargetsFromStatus() {
 
 function ocEntry(ts, i, over = {}) {
   // 真实 CronRunLogEntry 形状（cron.d.ts）：ts 必填毫秒、action:"finished"
-  return Object.assign({
-    ts, jobId: `j${i}`, action: "finished", status: "ok", summary: `run ${i}`,
-    sessionKey: `agent:main:cron:${i}`, jobName: `任务${i}`,
-  }, over);
+  return Object.assign(
+    {
+      ts,
+      jobId: `j${i}`,
+      action: "finished",
+      status: "ok",
+      summary: `run ${i}`,
+      sessionKey: `agent:main:cron:${i}`,
+      jobName: `任务${i}`,
+    },
+    over,
+  );
 }
 
 function mkOcBackend(pages) {
@@ -68,12 +80,23 @@ function mkOcBackend(pages) {
 }
 
 async function testOcPagesUntilMidnightBoundary() {
-  const page0 = { entries: Array.from({ length: 200 }, (_, i) => ocEntry(T0 + 100000 - i * 10, i)), hasMore: true, nextOffset: 200 };
-  const page1 = { entries: [ocEntry(T0 + 5, 200), ocEntry(T0 - 100, 201)], hasMore: true, nextOffset: 400 };
+  const page0 = {
+    entries: Array.from({ length: 200 }, (_, i) => ocEntry(T0 + 100000 - i * 10, i)),
+    hasMore: true,
+    nextOffset: 200,
+  };
+  const page1 = {
+    entries: [ocEntry(T0 + 5, 200), ocEntry(T0 - 100, 201)],
+    hasMore: true,
+    nextOffset: 400,
+  };
   const b = mkOcBackend([page0, page1]);
   const r = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
   assert.equal(b.calls.length, 2, "跨过零点后不再翻页");
-  assert.deepEqual(b.calls.map((c) => c.params.offset || 0), [0, 200]);
+  assert.deepEqual(
+    b.calls.map((c) => c.params.offset || 0),
+    [0, 200],
+  );
   assert.equal(b.calls[0].params.scope, "all");
   assert.equal(b.calls[0].params.sortDir, "desc");
   assert.equal(r.runs.length, 201, "零点之前的行不进结果");
@@ -86,7 +109,11 @@ async function testOcPagesUntilMidnightBoundary() {
 }
 
 async function testOcLimitTruncates() {
-  const page0 = { entries: Array.from({ length: 10 }, (_, i) => ocEntry(T0 + 1000 - i, i)), hasMore: true, nextOffset: 200 };
+  const page0 = {
+    entries: Array.from({ length: 10 }, (_, i) => ocEntry(T0 + 1000 - i, i)),
+    hasMore: true,
+    nextOffset: 200,
+  };
   const b = mkOcBackend([page0]);
   const r = await b.getRecentCronRuns({ sinceMs: T0, limit: 5 });
   assert.equal(r.runs.length, 5);
@@ -105,7 +132,9 @@ async function testOcStopsWhenNoMore() {
 
 async function testOcRpcFailureIsFailSoft() {
   const b = mkOcBackend([]);
-  b.request = async () => { throw new Error("gateway down"); };
+  b.request = async () => {
+    throw new Error("gateway down");
+  };
   const r = await b.getRecentCronRuns({ sinceMs: T0, limit: 100 });
   assert.deepEqual(r.runs, []);
 }
@@ -114,7 +143,10 @@ async function testOcRpcFailureIsFailSoft() {
 
 async function testOcKanbanActivities() {
   const card = {
-    id: "c-1", title: "发布", status: "done", agentId: "main",
+    id: "c-1",
+    title: "发布",
+    status: "done",
+    agentId: "main",
     events: [
       { id: "e1", kind: "created", at: T0 + 1000, toStatus: "todo" },
       { id: "e2", kind: "moved", at: T0 + 5000, fromStatus: "review", toStatus: "done" },
@@ -138,7 +170,9 @@ async function testOcKanbanActivities() {
 
 async function testOcKanbanUnavailableOnRpcFailure() {
   const b = mkOcBackend([]);
-  b.request = async () => { throw new Error("no workboard"); };
+  b.request = async () => {
+    throw new Error("no workboard");
+  };
   const r = await b.getRecentKanbanActivities({ sinceMs: T0 });
   assert.equal(r.supported, false);
   assert.equal(r.reason, "unavailable");
@@ -149,12 +183,17 @@ async function testOcKanbanUnavailableOnRpcFailure() {
 
 function mkHermes({ jobs, runsByLocalId = {}, messagesBySessionId = {}, status = 200 }) {
   const b = new HermesBackend({});
-  b._readCronExecutionHistory = async () => { throw new Error("fixture without local ledger"); };
+  b._readCronExecutionHistory = async () => {
+    throw new Error("fixture without local ledger");
+  };
   b.dashboards = new Map([
     ["default", { baseUrl: "http://127.0.0.1:9119", token: "tok1" }],
     ["bull", { baseUrl: "http://127.0.0.1:9120", token: "tok2" }],
   ]);
-  b.profileById = new Map([["hermes-default", "default"], ["hermes-bull", "bull"]]);
+  b.profileById = new Map([
+    ["hermes-default", "default"],
+    ["hermes-bull", "bull"],
+  ]);
   b.getCronJobs = async () => jobs;
   b.calls = [];
   b._httpGetJson = async (url, token) => {
@@ -175,8 +214,13 @@ function mkHermes({ jobs, runsByLocalId = {}, messagesBySessionId = {}, status =
 }
 
 const H_JOB = {
-  id: "hermes-default:5ec8", backendId: "hermes", name: "早报", agentId: "hermes-default",
-  lastRunAt: T0 + 50000, lastStatus: "error", lastError: "boom",
+  id: "hermes-default:5ec8",
+  backendId: "hermes",
+  name: "早报",
+  agentId: "hermes-default",
+  lastRunAt: T0 + 50000,
+  lastStatus: "error",
+  lastError: "boom",
 };
 
 async function testHermesRunsRealRowsSecondsAndMerge() {
@@ -188,7 +232,10 @@ async function testHermesRunsRealRowsSecondsAndMerge() {
   const b = mkHermes({ jobs: [H_JOB], runsByLocalId: { "5ec8": rows } });
   const r = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
   assert.equal(r.runs.length, 2);
-  assert.ok(b.calls[0].url.includes("/api/cron/jobs/5ec8/runs"), `localId 去前缀: ${b.calls[0].url}`);
+  assert.ok(
+    b.calls[0].url.includes("/api/cron/jobs/5ec8/runs"),
+    `localId 去前缀: ${b.calls[0].url}`,
+  );
   assert.ok(b.calls[0].url.includes("limit=100"));
   assert.equal(b.calls[0].token, "tok1", "用对应 dashboard 的 token");
   const [newest, older] = r.runs;
@@ -211,16 +258,31 @@ async function testHermesEnrichesOnlyJobsWithLedgerRows() {
     jobs: [H_JOB, idle, legacy],
     runsByLocalId: { "5ec8": [{ id: "matched-session", started_at: startedAt + 1000 }] },
   });
-  b._readCronExecutionHistory = async profile => {
+  b._readCronExecutionHistory = async (profile) => {
     if (profile !== "default") throw Error("No ledger on older dashboard");
-    return { items: [{ id: "ledger-run", jobId: "5ec8", startedAt, finishedAt: startedAt + 3000, status: "error" }] };
+    return {
+      items: [
+        {
+          id: "ledger-run",
+          jobId: "5ec8",
+          startedAt,
+          finishedAt: startedAt + 3000,
+          status: "error",
+        },
+      ],
+    };
   };
   const result = await b.getRecentCronRuns({ sinceMs: T0 });
-  assert.deepEqual(b.calls.map(call => new URL(call.url).pathname), [
-    "/api/cron/jobs/5ec8/runs", "/api/cron/jobs/legacy/runs",
-  ], "Only matching ledger rows and profiles without a ledger need the session lookup");
-  assert.equal(result.runs.find(run => run.runId === "ledger-run").sessionKey, "matched-session");
-  assert.ok(result.runs.some(run => run.jobId === legacy.id), "The older dashboard still synthesizes its latest run");
+  assert.deepEqual(
+    b.calls.map((call) => new URL(call.url).pathname),
+    ["/api/cron/jobs/5ec8/runs", "/api/cron/jobs/legacy/runs"],
+    "Only matching ledger rows and profiles without a ledger need the session lookup",
+  );
+  assert.equal(result.runs.find((run) => run.runId === "ledger-run").sessionKey, "matched-session");
+  assert.ok(
+    result.runs.some((run) => run.jobId === legacy.id),
+    "The older dashboard still synthesizes its latest run",
+  );
 }
 
 async function testHermesDashboardUsesFinalAssistantAsSummaryAndCachesIt() {
@@ -230,18 +292,24 @@ async function testHermesDashboardUsesFinalAssistantAsSummaryAndCachesIt() {
   const job = { ...H_JOB, lastStatus: "ok", lastError: undefined };
   const b = mkHermes({
     jobs: [job],
-    runsByLocalId: { "5ec8": [
-      { id: sessionId, started_at: 1783900850, ended_at: 1783900860, preview: prompt },
-    ] },
-    messagesBySessionId: { [sessionId]: [
-      { role: "user", content: prompt },
-      { role: "assistant", content: "中间进度" },
-      { role: "assistant", content: final },
-    ] },
+    runsByLocalId: {
+      "5ec8": [{ id: sessionId, started_at: 1783900850, ended_at: 1783900860, preview: prompt }],
+    },
+    messagesBySessionId: {
+      [sessionId]: [
+        { role: "user", content: prompt },
+        { role: "assistant", content: "中间进度" },
+        { role: "assistant", content: final },
+      ],
+    },
   });
 
   const first = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
-  assert.equal(first.runs[0].summary, final.slice(0, 2000), "Dashboard 摘要取最后一条 assistant 并按统一上限裁剪");
+  assert.equal(
+    first.runs[0].summary,
+    final.slice(0, 2000),
+    "Dashboard 摘要取最后一条 assistant 并按统一上限裁剪",
+  );
   assert.ok(!first.runs[0].summary.includes("[IMPORTANT:"), "调度输入不得作为产出摘要");
 
   const second = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
@@ -255,48 +323,80 @@ async function testHermesDashboardNeverFallsBackToPromptPreview() {
   const prompt = "[IMPORTANT: You are running as a scheduled cron job. DELIVER...]";
   const failed = mkHermes({
     jobs: [H_JOB],
-    runsByLocalId: { "5ec8": [
-      { id: "cron_5ec8_failed", started_at: 1783900850, ended_at: 1783900860, preview: prompt },
-    ] },
+    runsByLocalId: {
+      "5ec8": [
+        { id: "cron_5ec8_failed", started_at: 1783900850, ended_at: 1783900860, preview: prompt },
+      ],
+    },
     messagesBySessionId: { cron_5ec8_failed: [{ role: "assistant", content: "未完成的中间文本" }] },
   });
   const failedResult = await failed.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
   assert.equal(failedResult.runs[0].summary, undefined, "失败 run 不展示中间文本或输入 preview");
   assert.equal(failedResult.runs[0].error, "boom", "失败行保留真实错误供活动流显示");
-  assert.equal(failed.calls.filter((c) => c.url.includes("/messages")).length, 0, "已知失败 run 不请求转录");
+  assert.equal(
+    failed.calls.filter((c) => c.url.includes("/messages")).length,
+    0,
+    "已知失败 run 不请求转录",
+  );
 
   const successJob = { ...H_JOB, lastStatus: "ok", lastError: undefined };
   const unavailable = mkHermes({
     jobs: [successJob],
-    runsByLocalId: { "5ec8": [
-      { id: "cron_5ec8_missing", started_at: 1783900850, ended_at: 1783900860, preview: prompt },
-    ] },
+    runsByLocalId: {
+      "5ec8": [
+        { id: "cron_5ec8_missing", started_at: 1783900850, ended_at: 1783900860, preview: prompt },
+      ],
+    },
   });
   const unavailableResult = await unavailable.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
-  assert.equal(unavailableResult.runs[0].summary, undefined, "转录不可用时留空，不回退输入 preview");
+  assert.equal(
+    unavailableResult.runs[0].summary,
+    undefined,
+    "转录不可用时留空，不回退输入 preview",
+  );
 }
 
 async function testHermesDashboardCapsSummaryFanoutAtFirstHundred() {
   const jobs = [
-    { ...H_JOB, id: "hermes-default:a", name: "A", lastRunAt: undefined, lastStatus: undefined, lastError: undefined },
-    { ...H_JOB, id: "hermes-default:b", name: "B", lastRunAt: undefined, lastStatus: undefined, lastError: undefined },
+    {
+      ...H_JOB,
+      id: "hermes-default:a",
+      name: "A",
+      lastRunAt: undefined,
+      lastStatus: undefined,
+      lastError: undefined,
+    },
+    {
+      ...H_JOB,
+      id: "hermes-default:b",
+      name: "B",
+      lastRunAt: undefined,
+      lastStatus: undefined,
+      lastError: undefined,
+    },
   ];
-  const rows = (prefix, offset) => Array.from({ length: 80 }, (_, index) => ({
-    id: `${prefix}-${index}`,
-    started_at: T0 / 1000 + offset + index,
-    ended_at: T0 / 1000 + offset + index + 1,
-    preview: "[IMPORTANT: scheduled input]",
-  }));
+  const rows = (prefix, offset) =>
+    Array.from({ length: 80 }, (_, index) => ({
+      id: `${prefix}-${index}`,
+      started_at: T0 / 1000 + offset + index,
+      ended_at: T0 / 1000 + offset + index + 1,
+      preview: "[IMPORTANT: scheduled input]",
+    }));
   const b = mkHermes({
     jobs,
     runsByLocalId: { a: rows("a", 100), b: rows("b", 1000) },
   });
   let summaryRows = null;
-  b._fillCronRunSummaries = async (runs) => { summaryRows = runs; };
+  b._fillCronRunSummaries = async (runs) => {
+    summaryRows = runs;
+  };
   const result = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
   assert.equal(result.runs.length, 160, "全量 runs 仍保留");
   assert.equal(summaryRows.length, 100, "仅最近 100 条补转录摘要");
-  assert.ok(result.runs.every((run) => run.summary === undefined), "未补摘要的行也不得泄漏 prompt preview");
+  assert.ok(
+    result.runs.every((run) => run.summary === undefined),
+    "未补摘要的行也不得泄漏 prompt preview",
+  );
 }
 
 async function testHermes404FallsBackSynthesizedLatestOnly() {
@@ -311,7 +411,10 @@ async function testHermes404FallsBackSynthesizedLatestOnly() {
 
 async function testHermesFullPageMarksTruncated() {
   const rows = Array.from({ length: 100 }, (_, i) => ({
-    id: `cron_5ec8_${i}`, started_at: 1783900800 + i, ended_at: null, preview: "",
+    id: `cron_5ec8_${i}`,
+    started_at: 1783900800 + i,
+    ended_at: null,
+    preview: "",
   }));
   const b = mkHermes({ jobs: [H_JOB], runsByLocalId: { "5ec8": rows } });
   const r = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
@@ -323,7 +426,12 @@ async function testHermesFiltersYesterdayRows() {
     { id: "a", started_at: 1783900805, ended_at: null },
     { id: "b", started_at: 1783900800 - 60, ended_at: null }, // 昨天
   ];
-  const jobWithoutLastRun = { ...H_JOB, lastRunAt: undefined, lastStatus: undefined, lastError: undefined };
+  const jobWithoutLastRun = {
+    ...H_JOB,
+    lastRunAt: undefined,
+    lastStatus: undefined,
+    lastError: undefined,
+  };
   const b = mkHermes({ jobs: [jobWithoutLastRun], runsByLocalId: { "5ec8": rows } });
   const r = await b.getRecentCronRuns({ sinceMs: T0, limit: 5000 });
   assert.equal(r.runs.length, 1);
@@ -358,26 +466,42 @@ const K_ROWS = [
   { id: 2, task_id: "t1", run_id: null, kind: "claimed", created_at: SEC(T0) + 2 },
   { id: 3, task_id: "t1", run_id: null, kind: "done", created_at: SEC(T0) + 3 },
 ];
-const K_BOARD = { columns: [{ id: "todo", tasks: [{ id: "t1", title: "写周报" }] }], latest_event_id: 3 };
+const K_BOARD = {
+  columns: [{ id: "todo", tasks: [{ id: "t1", title: "写周报" }] }],
+  latest_event_id: 3,
+};
 
 async function withKanbanWs(onConn, fn) {
   const server = http.createServer();
   const wss = new WebSocketServer({ server, path: "/api/plugins/kanban/events" });
   const state = { connections: 0, port: 0 };
-  wss.on("connection", (ws, req) => { state.connections++; onConn(ws, req); });
+  wss.on("connection", (ws, req) => {
+    state.connections++;
+    onConn(ws, req);
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   state.port = server.address().port;
   try {
     return await fn(state);
   } finally {
-    try { wss.close(); } catch { /* closing */ }
-    try { server.close(); } catch { /* closing */ }
+    try {
+      wss.close();
+    } catch {
+      /* closing */
+    }
+    try {
+      server.close();
+    } catch {
+      /* closing */
+    }
   }
 }
 
 function mkHermesKanban({ port, journal, board = K_BOARD, boardStatus = 200 }) {
   const b = new HermesBackend({});
-  b.dashboards = new Map([["default", { baseUrl: `http://127.0.0.1:${port}`, token: "tok", port }]]);
+  b.dashboards = new Map([
+    ["default", { baseUrl: `http://127.0.0.1:${port}`, token: "tok", port }],
+  ]);
   b.profileById = new Map([["hermes-default", "default"]]);
   if (journal) b.attachDashboardJournal(journal);
   b._kanbanDrainDeadlineMs = 400;
@@ -389,41 +513,47 @@ function mkHermesKanban({ port, journal, board = K_BOARD, boardStatus = 200 }) {
 }
 
 async function testHermesKanbanColdDrainAndSkipWhenCaughtUp() {
-  await withKanbanWs((ws, req) => {
-    const u = new URL(req.url, "http://x");
-    assert.equal(u.searchParams.get("token"), "tok", "WS 带 token 参数");
-    const since = Number(u.searchParams.get("since") || "0");
-    ws.send(JSON.stringify({ events: K_ROWS.filter((r) => r.id > since), cursor: 3 }));
-  }, async (srv) => {
-    const journal = createDashboardJournal(tmpJournalFile());
-    const b = mkHermesKanban({ port: srv.port, journal });
-    const r = await b.getRecentKanbanActivities({ sinceMs: T0 });
-    assert.equal(r.supported, true);
-    const actions = r.items.map((x) => x.kanban.action).sort();
-    assert.deepEqual(actions, ["completed", "started"], "昨天的行被当天过滤 + 真实词表映射");
-    assert.equal(r.items[0].title, "写周报", "标题从 /board 快照补齐");
-    assert.equal(journal.getKanbanCursor("hermes:default"), 3, "cursor 持久化");
-    assert.ok(!r.truncated);
-    const r2 = await b.getRecentKanbanActivities({ sinceMs: T0 });
-    assert.equal(srv.connections, 1, "cursor 已追平 latest → 不再连 WS");
-    assert.equal(r2.items.length, 2, "留存事件仍完整");
-  });
+  await withKanbanWs(
+    (ws, req) => {
+      const u = new URL(req.url, "http://x");
+      assert.equal(u.searchParams.get("token"), "tok", "WS 带 token 参数");
+      const since = Number(u.searchParams.get("since") || "0");
+      ws.send(JSON.stringify({ events: K_ROWS.filter((r) => r.id > since), cursor: 3 }));
+    },
+    async (srv) => {
+      const journal = createDashboardJournal(tmpJournalFile());
+      const b = mkHermesKanban({ port: srv.port, journal });
+      const r = await b.getRecentKanbanActivities({ sinceMs: T0 });
+      assert.equal(r.supported, true);
+      const actions = r.items.map((x) => x.kanban.action).sort();
+      assert.deepEqual(actions, ["completed", "started"], "昨天的行被当天过滤 + 真实词表映射");
+      assert.equal(r.items[0].title, "写周报", "标题从 /board 快照补齐");
+      assert.equal(journal.getKanbanCursor("hermes:default"), 3, "cursor 持久化");
+      assert.ok(!r.truncated);
+      const r2 = await b.getRecentKanbanActivities({ sinceMs: T0 });
+      assert.equal(srv.connections, 1, "cursor 已追平 latest → 不再连 WS");
+      assert.equal(r2.items.length, 2, "留存事件仍完整");
+    },
+  );
 }
 
 async function testHermesKanbanSurvivesRestart() {
-  await withKanbanWs((ws, req) => {
-    const since = Number(new URL(req.url, "http://x").searchParams.get("since") || "0");
-    ws.send(JSON.stringify({ events: K_ROWS.filter((r) => r.id > since), cursor: 3 }));
-  }, async (srv) => {
-    const file = tmpJournalFile();
-    const b1 = mkHermesKanban({ port: srv.port, journal: createDashboardJournal(file) });
-    await b1.getRecentKanbanActivities({ sinceMs: T0 });
-    assert.equal(srv.connections, 1);
-    const b2 = mkHermesKanban({ port: srv.port, journal: createDashboardJournal(file) });
-    const r = await b2.getRecentKanbanActivities({ sinceMs: T0 });
-    assert.equal(srv.connections, 1, "重启后 cursor=latest → 无需回放");
-    assert.equal(r.items.length, 2, "当天事件从 journal 恢复");
-  });
+  await withKanbanWs(
+    (ws, req) => {
+      const since = Number(new URL(req.url, "http://x").searchParams.get("since") || "0");
+      ws.send(JSON.stringify({ events: K_ROWS.filter((r) => r.id > since), cursor: 3 }));
+    },
+    async (srv) => {
+      const file = tmpJournalFile();
+      const b1 = mkHermesKanban({ port: srv.port, journal: createDashboardJournal(file) });
+      await b1.getRecentKanbanActivities({ sinceMs: T0 });
+      assert.equal(srv.connections, 1);
+      const b2 = mkHermesKanban({ port: srv.port, journal: createDashboardJournal(file) });
+      const r = await b2.getRecentKanbanActivities({ sinceMs: T0 });
+      assert.equal(srv.connections, 1, "重启后 cursor=latest → 无需回放");
+      assert.equal(r.items.length, 2, "当天事件从 journal 恢复");
+    },
+  );
 }
 
 async function testHermesKanbanPluginDisabled() {
@@ -434,16 +564,19 @@ async function testHermesKanbanPluginDisabled() {
 }
 
 async function testHermesKanbanDrainDeadlineTruncates() {
-  await withKanbanWs((ws) => {
-    ws.send(JSON.stringify({ events: [K_ROWS[1]], cursor: 2 })); // 停在 2 < latest 3，然后沉默
-  }, async (srv) => {
-    const journal = createDashboardJournal(tmpJournalFile());
-    const b = mkHermesKanban({ port: srv.port, journal });
-    const r = await b.getRecentKanbanActivities({ sinceMs: T0 });
-    assert.equal(r.truncated, true, "deadline 未追平 → truncated（不吊死 45s 轮询）");
-    assert.equal(r.items.length, 1, "已收部分照常返回");
-    assert.equal(journal.getKanbanCursor("hermes:default"), 2, "部分 cursor 也持久化");
-  });
+  await withKanbanWs(
+    (ws) => {
+      ws.send(JSON.stringify({ events: [K_ROWS[1]], cursor: 2 })); // 停在 2 < latest 3，然后沉默
+    },
+    async (srv) => {
+      const journal = createDashboardJournal(tmpJournalFile());
+      const b = mkHermesKanban({ port: srv.port, journal });
+      const r = await b.getRecentKanbanActivities({ sinceMs: T0 });
+      assert.equal(r.truncated, true, "deadline 未追平 → truncated（不吊死 45s 轮询）");
+      assert.equal(r.items.length, 1, "已收部分照常返回");
+      assert.equal(journal.getKanbanCursor("hermes:default"), 2, "部分 cursor 也持久化");
+    },
+  );
 }
 
 // ---------- F. Hermes 健康目标 + registry 采样 ----------
@@ -462,17 +595,28 @@ async function testHermesHealthTargets() {
   assert.ok(t.every((x) => x.backendId === "hermes"));
   b._startingAt = Date.now();
   const st = await b.getHealthTargets();
-  assert.ok(st.every((x) => x.state === "unknown"), "启动窗（R130）不产出确定态");
+  assert.ok(
+    st.every((x) => x.state === "unknown"),
+    "启动窗（R130）不产出确定态",
+  );
 }
 
 async function testRegistrySamplerFailSoft() {
   class Down extends AgentBackend {
-    get id() { return "down"; }
-    async getStatus() { return { id: "down", name: "d", connected: false, info: { error: "unreachable" } }; }
+    get id() {
+      return "down";
+    }
+    async getStatus() {
+      return { id: "down", name: "d", connected: false, info: { error: "unreachable" } };
+    }
   }
   class Boom extends AgentBackend {
-    get id() { return "boom"; }
-    async getHealthTargets() { throw new Error("boom"); }
+    get id() {
+      return "boom";
+    }
+    async getHealthTargets() {
+      throw new Error("boom");
+    }
   }
   const registry = new BackendRegistry();
   registry.register(new Down());
@@ -493,7 +637,12 @@ async function testRegistrySamplerFailSoft() {
 function mkArtifactFixture() {
   const dir = fs.mkdtempSync(pathMod.join(os.tmpdir(), "shoggoth-art-"));
   const midnight = new Date().setHours(0, 0, 0, 0);
-  return { dir, midnight, yesterday: new Date(midnight - 3600_000), today: new Date(midnight + 3600_000) };
+  return {
+    dir,
+    midnight,
+    yesterday: new Date(midnight - 3600_000),
+    today: new Date(midnight + 3600_000),
+  };
 }
 
 function writeFileAt(p, mtime) {
@@ -510,14 +659,21 @@ async function testOcArtifactsSinceMsFilter() {
   process.env.OPENCLAW_HOME = dir;
   try {
     const b = new OpenClawBackend({});
-    b._configSnapshot = async () => { throw new Error("offline"); }; // 只用固定根，避免连真网关
+    b._configSnapshot = async () => {
+      throw new Error("offline");
+    }; // 只用固定根，避免连真网关
     const r = await b.getRecentArtifacts({ limit: 20, sinceMs: midnight });
     assert.equal(r.supported, true);
-    assert.deepEqual(r.items.map((x) => x.name), ["today.png"], "mtime < 本地零点的文件被过滤");
+    assert.deepEqual(
+      r.items.map((x) => x.name),
+      ["today.png"],
+      "mtime < 本地零点的文件被过滤",
+    );
     const all = await b.getRecentArtifacts({ limit: 20, sinceMs: 0 });
     assert.equal(all.items.length, 2, "sinceMs=0 仍取全部（smoke 离线确定性）");
   } finally {
-    if (prev === undefined) delete process.env.OPENCLAW_HOME; else process.env.OPENCLAW_HOME = prev;
+    if (prev === undefined) delete process.env.OPENCLAW_HOME;
+    else process.env.OPENCLAW_HOME = prev;
   }
 }
 
@@ -525,29 +681,49 @@ async function testOcPreviewValidation() {
   const { dir, today } = mkArtifactFixture();
   writeFileAt(pathMod.join(dir, "workspace", "pic.png"), today);
   writeFileAt(pathMod.join(dir, "workspace", "note.md"), today);
-  const outside = pathMod.join(fs.mkdtempSync(pathMod.join(os.tmpdir(), "shoggoth-out-")), "evil.png");
+  const outside = pathMod.join(
+    fs.mkdtempSync(pathMod.join(os.tmpdir(), "shoggoth-out-")),
+    "evil.png",
+  );
   writeFileAt(outside, today);
   fs.symlinkSync(outside, pathMod.join(dir, "workspace", "link.png"));
   const prev = process.env.OPENCLAW_HOME;
   process.env.OPENCLAW_HOME = dir;
   try {
     const b = new OpenClawBackend({});
-    b._configSnapshot = async () => { throw new Error("offline"); };
+    b._configSnapshot = async () => {
+      throw new Error("offline");
+    };
     const okRes = await b.resolveArtifactPreview(pathMod.join(dir, "workspace", "pic.png"));
     assert.ok(okRes && okRes.absPath.endsWith("pic.png"), "根内图片 → absPath");
     assert.equal(await b.resolveArtifactPreview(outside), null, "根外路径拒绝");
-    assert.equal(await b.resolveArtifactPreview(pathMod.join(dir, "workspace", "note.md")), null, "非图片拒绝");
-    assert.equal(await b.resolveArtifactPreview(pathMod.join(dir, "workspace", "link.png")), null, "symlink 逃逸拒绝");
+    assert.equal(
+      await b.resolveArtifactPreview(pathMod.join(dir, "workspace", "note.md")),
+      null,
+      "非图片拒绝",
+    );
+    assert.equal(
+      await b.resolveArtifactPreview(pathMod.join(dir, "workspace", "link.png")),
+      null,
+      "symlink 逃逸拒绝",
+    );
     assert.equal(await b.resolveArtifactPreview(""), null);
   } finally {
-    if (prev === undefined) delete process.env.OPENCLAW_HOME; else process.env.OPENCLAW_HOME = prev;
+    if (prev === undefined) delete process.env.OPENCLAW_HOME;
+    else process.env.OPENCLAW_HOME = prev;
   }
 }
 
 function mkHermesArtifacts(dir, { mode = "local" } = {}) {
   const b = new HermesBackend({ getConfig: () => ({ hermesMode: mode, hermesRemotes: [] }) });
-  b.dashboards = new Map([["default", { baseUrl: "http://127.0.0.1:1", token: "t" }], ["bull", { baseUrl: "http://127.0.0.1:2", token: "t" }]]);
-  b.profileById = new Map([["hermes-default", "default"], ["hermes-bull", "bull"]]);
+  b.dashboards = new Map([
+    ["default", { baseUrl: "http://127.0.0.1:1", token: "t" }],
+    ["bull", { baseUrl: "http://127.0.0.1:2", token: "t" }],
+  ]);
+  b.profileById = new Map([
+    ["hermes-default", "default"],
+    ["hermes-bull", "bull"],
+  ]);
   b.getCronJobs = async () => [];
   b._httpGetJson = async () => ({ status: 404, json: null }); // kanban 缺席 → 忽略
   return b;
@@ -566,7 +742,11 @@ async function testHermesArtifactsScan() {
     const r = await b.getRecentArtifacts({ limit: 20, sinceMs: midnight });
     assert.equal(r.supported, true);
     const names = r.items.map((x) => x.name).sort();
-    assert.deepEqual(names, ["chart.jpg", "daily.md", "报告.png"], `今日文件（含命名 profile），got ${names}`);
+    assert.deepEqual(
+      names,
+      ["chart.jpg", "daily.md", "报告.png"],
+      `今日文件（含命名 profile），got ${names}`,
+    );
     const bullItem = r.items.find((x) => x.name === "chart.jpg");
     assert.equal(bullItem.agentId, "hermes-bull", "命名 profile 归因到对应 agent");
     // 远程模式 → reason:"remote"
@@ -575,7 +755,8 @@ async function testHermesArtifactsScan() {
     assert.equal(rr.supported, false);
     assert.equal(rr.reason, "remote");
   } finally {
-    if (prev === undefined) delete process.env.HERMES_HOME; else process.env.HERMES_HOME = prev;
+    if (prev === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = prev;
   }
 }
 
@@ -589,29 +770,47 @@ async function testHermesPreviewValidation() {
     const okRes = await b.resolveArtifactPreview(pathMod.join(dir, "output", "pic.png"));
     assert.ok(okRes && okRes.absPath.endsWith("pic.png"));
     assert.equal(await b.resolveArtifactPreview("/etc/hosts"), null, "根外拒绝");
-    assert.equal(await b.resolveArtifactPreview(pathMod.join(dir, "output", "nope.png")), null, "不存在拒绝");
+    assert.equal(
+      await b.resolveArtifactPreview(pathMod.join(dir, "output", "nope.png")),
+      null,
+      "不存在拒绝",
+    );
   } finally {
-    if (prev === undefined) delete process.env.HERMES_HOME; else process.env.HERMES_HOME = prev;
+    if (prev === undefined) delete process.env.HERMES_HOME;
+    else process.env.HERMES_HOME = prev;
   }
 }
 
 // ---------- runner ----------
 
 const tests = [
-  testContractDefaults, testDefaultHealthTargetsFromStatus,
-  testOcPagesUntilMidnightBoundary, testOcLimitTruncates, testOcStopsWhenNoMore,
-  testOcRpcFailureIsFailSoft, testOcKanbanActivities, testOcKanbanUnavailableOnRpcFailure,
-  testHermesRunsRealRowsSecondsAndMerge, testHermes404FallsBackSynthesizedLatestOnly,
+  testContractDefaults,
+  testDefaultHealthTargetsFromStatus,
+  testOcPagesUntilMidnightBoundary,
+  testOcLimitTruncates,
+  testOcStopsWhenNoMore,
+  testOcRpcFailureIsFailSoft,
+  testOcKanbanActivities,
+  testOcKanbanUnavailableOnRpcFailure,
+  testHermesRunsRealRowsSecondsAndMerge,
+  testHermes404FallsBackSynthesizedLatestOnly,
   testHermesEnrichesOnlyJobsWithLedgerRows,
   testHermesDashboardUsesFinalAssistantAsSummaryAndCachesIt,
   testHermesDashboardNeverFallsBackToPromptPreview,
   testHermesDashboardCapsSummaryFanoutAtFirstHundred,
-  testHermesFullPageMarksTruncated, testHermesFiltersYesterdayRows, testHermesUnknownProfileSkipped,
-  testHermesKanbanColdDrainAndSkipWhenCaughtUp, testHermesKanbanSurvivesRestart,
-  testHermesKanbanPluginDisabled, testHermesKanbanDrainDeadlineTruncates,
-  testHermesHealthTargets, testRegistrySamplerFailSoft,
-  testOcArtifactsSinceMsFilter, testOcPreviewValidation,
-  testHermesArtifactsScan, testHermesPreviewValidation,
+  testHermesFullPageMarksTruncated,
+  testHermesFiltersYesterdayRows,
+  testHermesUnknownProfileSkipped,
+  testHermesKanbanColdDrainAndSkipWhenCaughtUp,
+  testHermesKanbanSurvivesRestart,
+  testHermesKanbanPluginDisabled,
+  testHermesKanbanDrainDeadlineTruncates,
+  testHermesHealthTargets,
+  testRegistrySamplerFailSoft,
+  testOcArtifactsSinceMsFilter,
+  testOcPreviewValidation,
+  testHermesArtifactsScan,
+  testHermesPreviewValidation,
 ];
 
 (async () => {

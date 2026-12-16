@@ -79,10 +79,16 @@ try {
   } = compiled.mod;
 
   check("OpenClaw 完整 key trim 后保持 canonical", () => {
-    assert.equal(canonicalCronSessionKey(" ada ", "  agent:ada:cron:run-42  "), "agent:ada:cron:run-42");
+    assert.equal(
+      canonicalCronSessionKey(" ada ", "  agent:ada:cron:run-42  "),
+      "agent:ada:cron:run-42",
+    );
   });
   check("Hermes 裸 ID 与 agentId trim 后归一化", () => {
-    assert.equal(canonicalCronSessionKey(" hermes-worker ", " run-session-42 "), "agent:hermes-worker:run-session-42");
+    assert.equal(
+      canonicalCronSessionKey(" hermes-worker ", " run-session-42 "),
+      "agent:hermes-worker:run-session-42",
+    );
   });
   check("空值和空白值不回退 main", () => {
     assert.equal(canonicalCronSessionKey("ada", undefined), null);
@@ -100,13 +106,21 @@ try {
   });
 
   check("write 先清旧 handoff 再写实际正文", () => {
-    const storage = installSessionStorage(JSON.stringify({ sessionKey: "agent:ada:x", report: "old" }));
+    const storage = installSessionStorage(
+      JSON.stringify({ sessionKey: "agent:ada:x", report: "old" }),
+    );
     writeCronChatHandoff("agent:ada:x", "  report body  ");
     assert.equal(storage.calls.remove, 1);
-    assert.deepEqual(JSON.parse(storage.value()), { sessionKey: "agent:ada:x", report: "  report body  " });
+    assert.deepEqual(JSON.parse(storage.value()), {
+      sessionKey: "agent:ada:x",
+      report: "  report body  ",
+    });
   });
   check("write 失败不会遗留旧同 session 正文", () => {
-    const storage = installSessionStorage(JSON.stringify({ sessionKey: "agent:ada:x", report: "old" }), { set: true });
+    const storage = installSessionStorage(
+      JSON.stringify({ sessionKey: "agent:ada:x", report: "old" }),
+      { set: true },
+    );
     writeCronChatHandoff("agent:ada:x", "new");
     assert.equal(storage.value(), null);
   });
@@ -128,12 +142,19 @@ try {
   });
 
   check("consume 返回精确匹配的非空 payload 并消费", () => {
-    const storage = installSessionStorage(JSON.stringify({ sessionKey: "agent:ada:x", report: " report " }));
-    assert.deepEqual(consumeCronChatHandoff("agent:ada:x"), { sessionKey: "agent:ada:x", report: " report " });
+    const storage = installSessionStorage(
+      JSON.stringify({ sessionKey: "agent:ada:x", report: " report " }),
+    );
+    assert.deepEqual(consumeCronChatHandoff("agent:ada:x"), {
+      sessionKey: "agent:ada:x",
+      report: " report ",
+    });
     assert.equal(storage.value(), null);
   });
   check("consume 对不匹配 key 只消费不应用", () => {
-    const storage = installSessionStorage(JSON.stringify({ sessionKey: "agent:ada:y", report: "report" }));
+    const storage = installSessionStorage(
+      JSON.stringify({ sessionKey: "agent:ada:y", report: "report" }),
+    );
     assert.equal(consumeCronChatHandoff("agent:ada:x"), null);
     assert.equal(storage.value(), null);
   });
@@ -149,7 +170,10 @@ try {
     assert.equal(storage.value(), null);
   });
   check("consume remove 失败时不应用 payload", () => {
-    const storage = installSessionStorage(JSON.stringify({ sessionKey: "agent:ada:x", report: "report" }), { remove: true });
+    const storage = installSessionStorage(
+      JSON.stringify({ sessionKey: "agent:ada:x", report: "report" }),
+      { remove: true },
+    );
     assert.equal(consumeCronChatHandoff("agent:ada:x"), null);
     assert.notEqual(storage.value(), null);
   });
@@ -218,17 +242,37 @@ try {
   });
   check("Dashboard 原生群任务按运行 ID 选择已投递正文和群聊目标", () => {
     const groupChat = { groupId: "newsroom", ownerScope: "fixture-owner" };
-    const run = { ...openRun, backendId: "shoggoth", runId: "requested-run", deliveryTarget: "group" };
-    const delivery = { runId: "requested-run", startedAt: 2000, fullText: "published report", groupChat };
+    const run = {
+      ...openRun,
+      backendId: "shoggoth",
+      runId: "requested-run",
+      deliveryTarget: "group",
+    };
+    const delivery = {
+      runId: "requested-run",
+      startedAt: 2000,
+      fullText: "published report",
+      groupChat,
+    };
     assert.deepEqual(selectCronRunHandoffSource(run, delivery), {
-      sessionKey: null, report: "published report", groupChat,
+      sessionKey: null,
+      report: "published report",
+      groupChat,
     });
-    assert.deepEqual(selectCronRunHandoffSource(run, { ...delivery, runId: "other-run", startedAt: 1000 }), {
-      sessionKey: null, report: null,
-    });
-    assert.deepEqual(selectCronRunHandoffSource(run, { runId: "requested-run", summary: "raw progress" }), {
-      sessionKey: null, report: null,
-    });
+    assert.deepEqual(
+      selectCronRunHandoffSource(run, { ...delivery, runId: "other-run", startedAt: 1000 }),
+      {
+        sessionKey: null,
+        report: null,
+      },
+    );
+    assert.deepEqual(
+      selectCronRunHandoffSource(run, { runId: "requested-run", summary: "raw progress" }),
+      {
+        sessionKey: null,
+        report: null,
+      },
+    );
   });
 } finally {
   compiled.cleanup();
@@ -243,7 +287,10 @@ check("Cron 使用共享正文选择器与 canonical key", () => {
   assert.match(cron, /canonicalCronSessionKey\(deliveryJob\?\.agentId, delivery\?\.sessionKey\)/);
   assert.match(cron, /firstNonBlankText\(delivery\?\.fullText, delivery\?\.summary\)/);
   assert.match(cron, /writeCronChatHandoff\(backendId, sessionKey, report\)/);
-  assert.match(cron, /backend=\$\{encodeURIComponent\(backendId\)\}&session=\$\{encodeURIComponent\(sessionKey\)\}/);
+  assert.match(
+    cron,
+    /backend=\$\{encodeURIComponent\(backendId\)\}&session=\$\{encodeURIComponent\(sessionKey\)\}/,
+  );
   assert.match(cron, /deliverySessionKey && deliveryReport/);
 });
 
@@ -251,31 +298,56 @@ check("Dashboard 正文与 session 共用同运行 handoff selector", () => {
   assert.match(dashboard, /selectCronRunHandoffSource\(openRun, delivery\)/);
   assert.match(dashboard, /const visibleRunText = .*: runHandoff\.report;/);
   assert.match(dashboard, /writeCronChatHandoff\(backendId, sessionKey, report\)/);
-  assert.match(dashboard, /backend=\$\{encodeURIComponent\(backendId\)\}&session=\$\{encodeURIComponent\(sessionKey\)\}/);
+  assert.match(
+    dashboard,
+    /backend=\$\{encodeURIComponent\(backendId\)\}&session=\$\{encodeURIComponent\(sessionKey\)\}/,
+  );
   assert.match(dashboard, /runSessionKey && visibleRunText && visibleRunText\.trim\(\)/);
   assert.match(dashboard, /askInChat\(openRun\.backendId, runSessionKey, visibleRunText\)/);
-  assert.match(dashboard, /navigate\(`\/cron\?job=\$\{encodeURIComponent\(openRun\.jobId\)\}&edit=1`\)/);
+  assert.match(
+    dashboard,
+    /navigate\(`\/cron\?job=\$\{encodeURIComponent\(openRun\.jobId\)\}&edit=1`\)/,
+  );
 });
 
-const deepLinkEffect = chat.match(
-  /useEffect\(\(\) => \{\s*if \(routerLocation\.pathname !== "\/chat"\)([\s\S]*?)\n  \}, \[routerLocation, routerNavigate, connected\]\);/,
-)?.[1] || "";
+const deepLinkEffect =
+  chat.match(
+    /useEffect\(\(\) => \{\s*if \(routerLocation\.pathname !== "\/chat"\)([\s\S]*?)\n  \}, \[routerLocation, routerNavigate, connected\]\);/,
+  )?.[1] || "";
 check("Chat 深链同步 location guard 且复用 consume helper", () => {
   assert.ok(deepLinkEffect, "必须找到 Chat session 深链 effect");
   assert.match(
     deepLinkEffect,
     /const locationIdentity = `\$\{routerLocation\.key\}:\$\{routerLocation\.search\}`;/,
   );
-  assert.match(deepLinkEffect, /locationIdentity[\s\S]*?handledSessionLocationRef\.current === locationIdentity/);
+  assert.match(
+    deepLinkEffect,
+    /locationIdentity[\s\S]*?handledSessionLocationRef\.current === locationIdentity/,
+  );
   assert.match(deepLinkEffect, /handledSessionLocationRef\.current = locationIdentity/);
-  assert.match(deepLinkEffect, /=== "shoggoth" && !connected\) return;[\s\S]*?const locationIdentity/);
-  assert.match(deepLinkEffect, /isCurrent: \(\) => handledSessionLocationRef\.current === locationIdentity && activeKeyRef\.current === key/);
-  assert.match(deepLinkEffect, /consumeCronChatHandoff\(rawDeepLinkBackend \|\| backendOfSession\(key\), key\)/);
+  assert.match(
+    deepLinkEffect,
+    /=== "shoggoth" && !connected\) return;[\s\S]*?const locationIdentity/,
+  );
+  assert.match(
+    deepLinkEffect,
+    /isCurrent: \(\) => handledSessionLocationRef\.current === locationIdentity && activeKeyRef\.current === key/,
+  );
+  assert.match(
+    deepLinkEffect,
+    /consumeCronChatHandoff\(rawDeepLinkBackend \|\| backendOfSession\(key\), key\)/,
+  );
   assert.doesNotMatch(deepLinkEffect, /sessionStorage\.(?:getItem|removeItem)/);
   assert.match(deepLinkEffect, /setQuote\(\{ key, text: handoff\.report \}\)/);
   assert.match(deepLinkEffect, /openChatSessionLink\(key, \{/);
-  assert.match(deepLinkEffect, /ensureSession: \(\) => ensure\(key, undefined, seed \|\| \(deepLinkBackend \? \{ backendId: deepLinkBackend \} : undefined\)\)/);
-  assert.match(deepLinkEffect, /openSession: \(targetKey\) => openSessionDeepRef\.current\(targetKey\)/);
+  assert.match(
+    deepLinkEffect,
+    /ensureSession: \(\) => ensure\(key, undefined, seed \|\| \(deepLinkBackend \? \{ backendId: deepLinkBackend \} : undefined\)\)/,
+  );
+  assert.match(
+    deepLinkEffect,
+    /openSession: \(targetKey\) => openSessionDeepRef\.current\(targetKey\)/,
+  );
   assert.match(deepLinkEffect, /refreshSessions: refreshList/);
   assert.match(deepLinkEffect, /onOpened: \(\) => \{/);
   assert.doesNotMatch(deepLinkEffect, /chat\.send/);
@@ -283,9 +355,10 @@ check("Chat 深链同步 location guard 且复用 consume helper", () => {
 });
 
 check("Chat 自动落位以 activeKeyRef 同步值为准", () => {
-  const autoLandEffect = chat.match(
-    /useEffect\(\(\) => \{\s*if \(activeKeyRef\.current \|\| agents\.length === 0\) return;([\s\S]*?)\n  \}, \[agents, activeKey, chatHistoryController\]\);/,
-  )?.[1] || "";
+  const autoLandEffect =
+    chat.match(
+      /useEffect\(\(\) => \{\s*if \(activeKeyRef\.current \|\| agents\.length === 0\) return;([\s\S]*?)\n  \}, \[agents, activeKey, chatHistoryController\]\);/,
+    )?.[1] || "";
   assert.ok(autoLandEffect, "自动落位 effect 必须检查 activeKeyRef.current");
   assert.match(autoLandEffect, /chatHistoryController\.bootstrap\(/);
 });

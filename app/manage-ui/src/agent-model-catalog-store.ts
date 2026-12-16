@@ -8,7 +8,9 @@ export interface AgentModelCatalogState {
 }
 
 export const EMPTY_AGENT_MODEL_CATALOG: AgentModelCatalogState = {
-  loading: false, error: null, revision: 0,
+  loading: false,
+  error: null,
+  revision: 0,
 };
 
 // All consumers of an Agent share one snapshot and one in-flight read. The
@@ -32,25 +34,40 @@ export function createAgentModelCatalogStore(
       backend,
       agentId,
       getSnapshot: () => state,
-      get retained() { return listeners.size > 0 || !!pending; },
+      get retained() {
+        return listeners.size > 0 || !!pending;
+      },
       subscribe(listener: () => void) {
         listeners.add(listener);
-        return () => { listeners.delete(listener); prune(); };
+        return () => {
+          listeners.delete(listener);
+          prune();
+        };
       },
       refresh(): Promise<void> {
         if (pending) return pending;
         const requestGeneration = generation;
         publish({ ...state, loading: true, error: null });
-        const request = Promise.resolve().then(() => fetcher(backend, agentId)).then(
-          data => {
-            if (requestGeneration === generation) publish({ ...state, data, loading: false, error: null });
-          },
-          error => {
-            if (requestGeneration !== generation) return;
-            publish({ ...state, loading: false, error: error instanceof Error ? error.message : String(error) });
-            throw error;
-          },
-        ).finally(() => { if (pending === request) pending = undefined; });
+        const request = Promise.resolve()
+          .then(() => fetcher(backend, agentId))
+          .then(
+            (data) => {
+              if (requestGeneration === generation)
+                publish({ ...state, data, loading: false, error: null });
+            },
+            (error) => {
+              if (requestGeneration !== generation) return;
+              publish({
+                ...state,
+                loading: false,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              throw error;
+            },
+          )
+          .finally(() => {
+            if (pending === request) pending = undefined;
+          });
         pending = request;
         return request;
       },

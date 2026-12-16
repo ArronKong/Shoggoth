@@ -82,10 +82,7 @@ test("canonical entries 显式为空时 fail-closed", () => {
     () => readCanonicalAgentEntries({ agents: { entries: {} } }),
     "empty_agent_entries",
   );
-  expectConfigError(
-    () => writeCanonicalAgentEntries({}, []),
-    "empty_agent_entries",
-  );
+  expectConfigError(() => writeCanonicalAgentEntries({}, []), "empty_agent_entries");
 });
 
 test("legacy list 显式迁移后只保留 canonical entries", () => {

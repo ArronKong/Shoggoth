@@ -10,7 +10,9 @@ const { TokenUsageStore } = require("../app/agent-service/token-usage-store");
 const { MAX_USAGE_RESULT_BYTES } = require("../app/agent-service/token-usage-protocol");
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixture(prefix = "shoggoth-token-usage-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -33,7 +35,9 @@ function usage(overrides = {}) {
     threadId: "thread-default",
     turnId: "turn-default",
     responseId: "response-default",
-    runId: "run-default", runtime: "codex", runtimeAccountId: "native-codex-default-v1",
+    runId: "run-default",
+    runtime: "codex",
+    runtimeAccountId: "native-codex-default-v1",
     model: "gpt-5.6-sol",
     provider: "chatgpt",
     usage: {
@@ -71,7 +75,9 @@ test("exact response usage 持久化、幂等且冲突不追加", () => {
     const reopened = new TokenUsageStore({ paths }).open();
     assert.deepEqual(reopened.list({ threadId: "thread-default" }), [first]);
     reopened.close();
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("按本地日、Agent、模型与会话汇总真实 token 分项", () => {
@@ -80,35 +86,39 @@ test("按本地日、Agent、模型与会话汇总真实 token 分项", () => {
   try {
     const store = new TokenUsageStore({ paths, now: () => now }).open();
     store.record(usage());
-    store.record(usage({
-      responseId: "response-second",
-      turnId: "turn-second",
-      model: "gpt-5.6-terra",
-      usage: {
-        totalTokens: 30,
-        inputTokens: 20,
-        cachedInputTokens: 0,
-        cacheWriteInputTokens: 0,
-        outputTokens: 10,
-        reasoningOutputTokens: 0,
-      },
-      createdAt: new Date(2026, 0, 9, 23, 0, 0).getTime(),
-    }));
-    store.record(usage({
-      responseId: "response-old",
-      turnId: "turn-old",
-      source: "cron",
-      sourceId: "job-old",
-      usage: {
-        totalTokens: 5,
-        inputTokens: 3,
-        cachedInputTokens: 0,
-        cacheWriteInputTokens: 0,
-        outputTokens: 2,
-        reasoningOutputTokens: 0,
-      },
-      createdAt: new Date(2025, 10, 1, 10, 0, 0).getTime(),
-    }));
+    store.record(
+      usage({
+        responseId: "response-second",
+        turnId: "turn-second",
+        model: "gpt-5.6-terra",
+        usage: {
+          totalTokens: 30,
+          inputTokens: 20,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: 0,
+          outputTokens: 10,
+          reasoningOutputTokens: 0,
+        },
+        createdAt: new Date(2026, 0, 9, 23, 0, 0).getTime(),
+      }),
+    );
+    store.record(
+      usage({
+        responseId: "response-old",
+        turnId: "turn-old",
+        source: "cron",
+        sourceId: "job-old",
+        usage: {
+          totalTokens: 5,
+          inputTokens: 3,
+          cachedInputTokens: 0,
+          cacheWriteInputTokens: 0,
+          outputTokens: 2,
+          reasoningOutputTokens: 0,
+        },
+        createdAt: new Date(2025, 10, 1, 10, 0, 0).getTime(),
+      }),
+    );
 
     const today = store.summarize("today");
     assert.equal(today.series.daily.length, 1);
@@ -130,14 +140,22 @@ test("按本地日、Agent、模型与会话汇总真实 token 分项", () => {
     assert.equal(month.breakdown.bySource[0].totalTokens, 180);
     assert.equal(month.breakdown.topSessions.length, 1);
     assert.equal(month.breakdown.topSessions[0].models.length, 2);
-    assert.deepEqual(month.series.daily.map((row) => row.date), ["2026-01-09", "2026-01-10"]);
+    assert.deepEqual(
+      month.series.daily.map((row) => row.date),
+      ["2026-01-09", "2026-01-10"],
+    );
 
     const all = store.summarize("all");
     assert.equal(all.series.totals.totalTokens, 185);
     assert.equal(all.breakdown.topSessions.length, 2);
-    assert.deepEqual(all.series.daily.map((row) => row.date), ["2025-11-01", "2026-01-01"]);
+    assert.deepEqual(
+      all.series.daily.map((row) => row.date),
+      ["2025-11-01", "2026-01-01"],
+    );
     store.close();
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("backend 归属范围只汇总 Service 解析的 profileIds，且投影稳定 backendId", () => {
@@ -146,35 +164,40 @@ test("backend 归属范围只汇总 Service 解析的 profileIds，且投影稳�
   try {
     const store = new TokenUsageStore({ paths, now: () => now }).open();
     store.record(usage({ profileId: "profile-shoggoth" }));
-    store.record(usage({
-      profileId: "profile-codex",
-      agentId: "codex-agent",
-      agentName: "Codex",
-      sourceId: "session-codex",
-      threadId: "thread-codex",
-      turnId: "turn-codex",
-      responseId: "response-codex",
-      usage: { ...usage().usage, totalTokens: 250 },
-    }));
-    store.record(usage({
-      profileId: "profile-grok",
-      agentId: "grok-agent",
-      agentName: "Grok",
-      sourceId: "session-grok",
-      threadId: "thread-grok",
-      turnId: "turn-grok",
-      responseId: "response-grok",
-      usage: { ...usage().usage, totalTokens: 350 },
-    }));
+    store.record(
+      usage({
+        profileId: "profile-codex",
+        agentId: "codex-agent",
+        agentName: "Codex",
+        sourceId: "session-codex",
+        threadId: "thread-codex",
+        turnId: "turn-codex",
+        responseId: "response-codex",
+        usage: { ...usage().usage, totalTokens: 250 },
+      }),
+    );
+    store.record(
+      usage({
+        profileId: "profile-grok",
+        agentId: "grok-agent",
+        agentName: "Grok",
+        sourceId: "session-grok",
+        threadId: "thread-grok",
+        turnId: "turn-grok",
+        responseId: "response-grok",
+        usage: { ...usage().usage, totalTokens: 350 },
+      }),
+    );
 
     const scoped = store.summarize("today", {
       backendId: "codex",
       profileIds: new Set(["profile-codex"]),
     });
     assert.equal(scoped.series.totals.totalTokens, 250);
-    assert.deepEqual(scoped.breakdown.bySource.map((row) => [row.backendId, row.profile]), [
-      ["codex", "profile-codex"],
-    ]);
+    assert.deepEqual(
+      scoped.breakdown.bySource.map((row) => [row.backendId, row.profile]),
+      [["codex", "profile-codex"]],
+    );
     assert.equal(scoped.breakdown.topSessions[0].key, "codex:chat:session-codex");
     const empty = store.summarize("today", {
       backendId: "grok-build",
@@ -186,12 +209,15 @@ test("backend 归属范围只汇总 Service 解析的 profileIds，且投影稳�
       { backendId: "Codex", profileIds: new Set(["profile-codex"]) },
       { backendId: "codex", profileIds: ["profile-codex"] },
       { backendId: "codex", profileIds: new Set([""]) },
-    ]) assert.throws(
-      () => store.summarize("today", invalid),
-      (error) => error.code === "TOKEN_USAGE_INVALID",
-    );
+    ])
+      assert.throws(
+        () => store.summarize("today", invalid),
+        (error) => error.code === "TOKEN_USAGE_INVALID",
+      );
     store.close();
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("长区间按周/月收敛且排行始终落在单帧预算内", () => {
@@ -200,17 +226,19 @@ test("长区间按周/月收敛且排行始终落在单帧预算内", () => {
   try {
     const store = new TokenUsageStore({ paths, now: () => now }).open();
     for (let index = 0; index < 400; index += 1) {
-      store.record(usage({
-        profileId: `profile-${index % 40}`,
-        agentId: `agent-${index % 40}`,
-        agentName: `Agent ${index % 40}`,
-        sourceId: `session-${index}`,
-        threadId: `thread-${index}`,
-        turnId: `turn-${index}`,
-        responseId: `response-${index}`,
-        model: `model-${index % 40}`,
-        createdAt: now - index * 24 * 60 * 60 * 1000,
-      }));
+      store.record(
+        usage({
+          profileId: `profile-${index % 40}`,
+          agentId: `agent-${index % 40}`,
+          agentName: `Agent ${index % 40}`,
+          sourceId: `session-${index}`,
+          threadId: `thread-${index}`,
+          turnId: `turn-${index}`,
+          responseId: `response-${index}`,
+          model: `model-${index % 40}`,
+          createdAt: now - index * 24 * 60 * 60 * 1000,
+        }),
+      );
     }
 
     const year = store.summarize("1y");
@@ -224,7 +252,9 @@ test("长区间按周/月收敛且排行始终落在单帧预算内", () => {
     assert.ok(Buffer.byteLength(JSON.stringify(all.series), "utf8") <= MAX_USAGE_RESULT_BYTES);
     assert.ok(Buffer.byteLength(JSON.stringify(all.breakdown), "utf8") <= MAX_USAGE_RESULT_BYTES);
     store.close();
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("reported cost overrides estimates, zero is valid, unknown prices stay missing and old rows remain readable", () => {
@@ -245,7 +275,9 @@ test("reported cost overrides estimates, zero is valid, unknown prices stay miss
     const reopened = new TokenUsageStore({ paths, now: () => now }).open();
     assert.deepEqual(reopened.summarize("today").series.totals, totals);
     reopened.close();
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("崩溃尾行可截断，中间损坏、symlink 与敏感值 fail closed", () => {
@@ -254,7 +286,7 @@ test("崩溃尾行可截断，中间损坏、symlink 与敏感值 fail closed", 
     const store = new TokenUsageStore({ paths: first.paths }).open();
     store.record(usage());
     store.close();
-    fs.appendFileSync(first.paths.tokenUsagePath, "{\"version\":");
+    fs.appendFileSync(first.paths.tokenUsagePath, '{"version":');
     const recovered = new TokenUsageStore({ paths: first.paths }).open();
     assert.equal(recovered.list().length, 1);
     assert.equal(fs.readFileSync(first.paths.tokenUsagePath, "utf8").endsWith("\n"), true);
@@ -267,7 +299,9 @@ test("崩溃尾行可截断，中间损坏、symlink 与敏感值 fail closed", 
       () => new TokenUsageStore({ paths: first.paths }).open(),
       (error) => error.code === "TOKEN_USAGE_STORE_CORRUPT",
     );
-  } finally { fs.rmSync(first.root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(first.root, { recursive: true, force: true });
+  }
 
   const second = fixture();
   try {
@@ -282,7 +316,9 @@ test("崩溃尾行可截断，中间损坏、symlink 与敏感值 fail closed", 
       (error) => error.code === "UNSAFE_SYMLINK",
     );
     assert.equal(fs.readFileSync(victim, "utf8"), "survive");
-  } finally { fs.rmSync(second.root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(second.root, { recursive: true, force: true });
+  }
 
   const third = fixture();
   try {
@@ -296,7 +332,9 @@ test("崩溃尾行可截断，中间损坏、symlink 与敏感值 fail closed", 
     );
     assert.equal(fs.readFileSync(third.paths.tokenUsagePath, "utf8"), "");
     store.close();
-  } finally { fs.rmSync(third.root, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(third.root, { recursive: true, force: true });
+  }
 });
 
 (async () => {

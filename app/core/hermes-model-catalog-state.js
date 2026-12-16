@@ -38,9 +38,10 @@ function buildHermesModelCatalogState(profileSnapshots) {
     const choices = Array.isArray(snapshot.choices) ? snapshot.choices : [];
     const rows = Array.isArray(snapshot.catalogRows) ? snapshot.catalogRows : [];
     const models = Array.isArray(snapshot.models) ? [...snapshot.models] : [];
-    const identities = snapshot.identities instanceof Set
-      ? new Set(snapshot.identities)
-      : new Set(choices.map((choice) => catalogKey(choice.provider, choice.id)));
+    const identities =
+      snapshot.identities instanceof Set
+        ? new Set(snapshot.identities)
+        : new Set(choices.map((choice) => catalogKey(choice.provider, choice.id)));
     modelsByProfile.set(profile, models);
     modelsByProfileIdentity.set(profile, identities);
     catalogRows.push(...clone(rows));
@@ -49,7 +50,10 @@ function buildHermesModelCatalogState(profileSnapshots) {
       if (seen.has(identity)) continue;
       seen.add(identity);
       modelChoices.push(clone(choice));
-      modelMeta.set(identity, clone(snapshot.meta instanceof Map ? snapshot.meta.get(identity) : {}));
+      modelMeta.set(
+        identity,
+        clone(snapshot.meta instanceof Map ? snapshot.meta.get(identity) : {}),
+      );
     }
   }
 

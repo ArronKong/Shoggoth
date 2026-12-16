@@ -30,13 +30,22 @@ function prepareAntigravityWorkspaceExecution(options) {
     fileSystem.symlinkSync(canonical, path.join(root, "antigravity-acp"), "dir");
     const identity = fileSystem.lstatSync(root);
     let disposed = false;
-    return Object.freeze({ geminiHome: root, cwd,
+    return Object.freeze({
+      geminiHome: root,
+      cwd,
       dispose() {
         if (disposed) return;
         const current = fileSystem.lstatSync(root);
-        if (!current.isDirectory() || current.isSymbolicLink()
-          || current.dev !== identity.dev || current.ino !== identity.ino) {
-          throw serviceError("WORKSPACE_RUNTIME_GUARD_UNSAFE", "Antigravity's managed native directory changed");
+        if (
+          !current.isDirectory() ||
+          current.isSymbolicLink() ||
+          current.dev !== identity.dev ||
+          current.ino !== identity.ino
+        ) {
+          throw serviceError(
+            "WORKSPACE_RUNTIME_GUARD_UNSAFE",
+            "Antigravity's managed native directory changed",
+          );
         }
         // rm removes the ACP directory link itself; the shared session/auth
         // directory remains intact. Call only after the native group stopped.
@@ -53,8 +62,12 @@ function prepareAntigravityWorkspaceExecution(options) {
 function antigravityWorkspaceSessionMeta(workspaceExecutionVersion) {
   // ACP persists filters. Send a real empty denylist when leaving this mode,
   // since omitting metadata would restore the previous persisted allowlist.
-  return { agy: workspaceExecutionVersion === 1
-    ? { enabledTools: ["ask_question", "finish"] } : { disabledTools: [] } };
+  return {
+    agy:
+      workspaceExecutionVersion === 1
+        ? { enabledTools: ["ask_question", "finish"] }
+        : { disabledTools: [] },
+  };
 }
 
 module.exports = { prepareAntigravityWorkspaceExecution, antigravityWorkspaceSessionMeta };

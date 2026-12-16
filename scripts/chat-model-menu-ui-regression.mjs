@@ -50,7 +50,14 @@ function leftPaddingPx(declarations) {
   const padding = declarations.get("padding");
   if (!padding) return 0;
   const parts = padding.split(/\s+/).filter(Boolean);
-  const left = parts.length === 1 ? parts[0] : parts.length === 2 ? parts[1] : parts.length === 3 ? parts[1] : parts[3];
+  const left =
+    parts.length === 1
+      ? parts[0]
+      : parts.length === 2
+        ? parts[1]
+        : parts.length === 3
+          ? parts[1]
+          : parts[3];
   return parsePx(left) ?? 0;
 }
 
@@ -59,8 +66,16 @@ const chatCss = readText(cssPath);
 
 assert.equal(menuSource.includes("showAll"), false, "模型菜单不应再维护 showAll 状态");
 assert.equal(menuSource.includes("setShowAll"), false, "模型菜单不应再渲染 show-all 切换按钮");
-assert.equal(menuSource.includes("model-menu__toggle"), false, "模型菜单 DOM 不应包含 show-all 按钮 class");
-assert.equal(menuSource.includes("VIS_DEFAULT_PER_PROVIDER"), false, "模型菜单不应按 provider 截断默认显示数量");
+assert.equal(
+  menuSource.includes("model-menu__toggle"),
+  false,
+  "模型菜单 DOM 不应包含 show-all 按钮 class",
+);
+assert.equal(
+  menuSource.includes("VIS_DEFAULT_PER_PROVIDER"),
+  false,
+  "模型菜单不应按 provider 截断默认显示数量",
+);
 assert.equal(menuSource.includes("hiddenTotal"), false, "模型菜单默认全展开后不应再计算隐藏数量");
 assert.match(
   menuSource,

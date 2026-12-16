@@ -1,8 +1,20 @@
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const RESERVED_APP_PATHS = ["/__api", "/__chatws", "/__media", "/__widget", "/avatar"];
 const LOCAL_FILESYSTEM_ROOTS = [
-  "/Users/", "/Volumes/", "/Applications/", "/private/", "/tmp/", "/var/", "/opt/", "/home/",
-  "/Library/", "/System/", "/etc/", "/usr/", "/bin/", "/sbin/",
+  "/Users/",
+  "/Volumes/",
+  "/Applications/",
+  "/private/",
+  "/tmp/",
+  "/var/",
+  "/opt/",
+  "/home/",
+  "/Library/",
+  "/System/",
+  "/etc/",
+  "/usr/",
+  "/bin/",
+  "/sbin/",
 ];
 
 function withoutSourceLocation(value: string): string {
@@ -10,14 +22,18 @@ function withoutSourceLocation(value: string): string {
 }
 
 function isLocalPath(value: string): boolean {
-  return !/[\u0000-\u001f\u007f]/.test(value)
-    && (value.startsWith("~/") || LOCAL_FILESYSTEM_ROOTS.some((prefix) => value.startsWith(prefix)));
+  return (
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+    !/[\u0000-\u001f\u007f]/.test(value) &&
+    (value.startsWith("~/") || LOCAL_FILESYSTEM_ROOTS.some((prefix) => value.startsWith(prefix)))
+  );
 }
 
 function decodePath(value: string): string | null {
   try {
     const decoded = withoutSourceLocation(decodeURIComponent(value));
-    if (RESERVED_APP_PATHS.some((prefix) => decoded === prefix || decoded.startsWith(`${prefix}/`))) return null;
+    if (RESERVED_APP_PATHS.some((prefix) => decoded === prefix || decoded.startsWith(`${prefix}/`)))
+      return null;
     return isLocalPath(decoded) ? decoded : null;
   } catch {
     return null;
@@ -34,9 +50,11 @@ export function localFilePathFromHref(href: string): string | null {
     if (url.protocol === "file:" && (!url.host || LOOPBACK_HOSTS.has(url.hostname))) {
       return decodePath(url.pathname);
     }
-    if ((url.protocol === "http:" || url.protocol === "https:")
-      && LOOPBACK_HOSTS.has(url.hostname)
-      && LOCAL_FILESYSTEM_ROOTS.some((prefix) => url.pathname.startsWith(prefix))) {
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      LOOPBACK_HOSTS.has(url.hostname) &&
+      LOCAL_FILESYSTEM_ROOTS.some((prefix) => url.pathname.startsWith(prefix))
+    ) {
       return decodePath(url.pathname);
     }
   } catch {
@@ -50,16 +68,24 @@ const BARE_WEB_TLD_RE = /\.(?:com|org|net|edu|gov|cn)$/i;
 /** Decode a safe workspace-relative file href such as `images/1.jpg` or `./out/report.pdf`. */
 export function relativeSessionFilePathFromHref(href: string): string | null {
   const raw = String(href || "").trim();
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
   if (!raw || raw.length > 4096 || /[\u0000-\u001f\u007f]/.test(raw)) return null;
-  if (raw.startsWith("/") || raw.startsWith("~/") || raw.startsWith("\\")
-    || raw.startsWith("#") || raw.startsWith("?")
-    || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+  if (
+    raw.startsWith("/") ||
+    raw.startsWith("~/") ||
+    raw.startsWith("\\") ||
+    raw.startsWith("#") ||
+    raw.startsWith("?") ||
+    /^[a-z][a-z0-9+.-]*:/i.test(raw)
+  )
+    return null;
   let decoded: string;
   try {
     decoded = withoutSourceLocation(decodeURIComponent(raw));
   } catch {
     return null;
   }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
   if (!decoded || /[\u0000-\u001f\u007f\\?#]/.test(decoded)) return null;
   const stripped = decoded.replace(/^(?:\.\/)+/, "");
   if (!stripped || stripped === "." || stripped.startsWith("/")) return null;
@@ -87,8 +113,10 @@ function plainPathLabel(tail: string): string {
   const words = tail.matchAll(/[^\s<>"'`，。；：！？、（）【】《》“”‘’]+|[^\S\r\n\t]+/gy);
   // A filename ends the path before trailing prose. While a directory or
   // filename is unfinished, retain spaces only when a slash or suffix follows.
-  const fileEnd = /[^/]\.[a-z\d]{1,16}(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?[.,;:!?)]*$/i;
-  let label = words.next().value?.[0] || "", pending = label;
+  const fileEnd =
+    /[^/]\.[a-z\d]{1,16}(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?[.,;:!?)]*$/i;
+  let label = words.next().value?.[0] || "",
+    pending = label;
   if (!localFilePathFromText(label) || fileEnd.test(label)) return label;
   for (const [word] of words) {
     // A second absolute path or URL starts a separate reference.
@@ -115,12 +143,12 @@ export function findLocalFileLinks(text: string, wholePath = false): LocalFileLi
     if (start < consumed || (start > 0 && /[\w/\\.:~%+@-]/.test(text[start - 1]))) continue;
     const tail = text.slice(start);
     // Quotes make spaces unambiguous, as does a code span containing just a path.
-    const quote = ({ '"': '"', "'": "'", "“": "”", "‘": "’", "《": "》" } as Record<string, string>)[text[start - 1]];
+    const quote = (
+      { '"': '"', "'": "'", "“": "”", "‘": "’", "《": "》" } as Record<string, string>
+    )[text[start - 1]];
     const quoteEnd = quote ? tail.indexOf(quote) : -1;
     const quoted = quoteEnd >= 0 && !/[\r\n]/.test(tail.slice(0, quoteEnd));
-    let label = quoted
-      ? tail.slice(0, quoteEnd)
-      : plainPathLabel(tail);
+    let label = quoted ? tail.slice(0, quoteEnd) : plainPathLabel(tail);
     if (!quoted) {
       // Keep balanced parentheses in filenames, but exclude surrounding prose.
       const pairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
@@ -131,8 +159,15 @@ export function findLocalFileLinks(text: string, wholePath = false): LocalFileLi
       let end = label.length;
       while (end > 0) {
         const ch = label[end - 1];
-        if (/[.,;:!?]/.test(ch)) { end--; continue; }
-        if (pairs[ch] && balance[ch] < 0) { balance[ch]++; end--; continue; }
+        if (/[.,;:!?]/.test(ch)) {
+          end--;
+          continue;
+        }
+        if (pairs[ch] && balance[ch] < 0) {
+          balance[ch]++;
+          end--;
+          continue;
+        }
         break;
       }
       label = label.slice(0, end);

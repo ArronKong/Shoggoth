@@ -9,17 +9,26 @@ const { test, after } = require("node:test");
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-profile-reconnect-"));
 process.env.HERMES_HOME = home;
-for (const profile of ["coder", "owl"]) fs.mkdirSync(path.join(home, "profiles", profile), { recursive: true });
+for (const profile of ["coder", "owl"])
+  fs.mkdirSync(path.join(home, "profiles", profile), { recursive: true });
 after(() => fs.rmSync(home, { recursive: true, force: true }));
 const { HermesBackend } = require("../app/core/hermes-backend");
 
 const id = "hermes-coder";
 const dashboard = (profile, port) => ({
-  profile, port, baseUrl: `http://127.0.0.1:${port}`, token: profile, spawned: false,
+  profile,
+  port,
+  baseUrl: `http://127.0.0.1:${port}`,
+  token: profile,
+  spawned: false,
 });
 function fixture() {
   const config = { hermesMode: "local" };
-  const be = new HermesBackend({ port: 9119, getConfig: () => config, bin: path.join(home, "no-cli") });
+  const be = new HermesBackend({
+    port: 9119,
+    getConfig: () => config,
+    bin: path.join(home, "no-cli"),
+  });
   be._installProfileRows(["default", "coder"]);
   const primary = dashboard("default", 9119);
   be.dashboards.set("default", primary);
@@ -28,7 +37,11 @@ function fixture() {
   be._startHooks = { onPartialReady: () => notify.push(be.getSessionRows()) };
   be._httpGet = async (url, { token }) => {
     if (url.endsWith("/")) throw Object.assign(new Error("unused port"), { code: "ECONNREFUSED" });
-    if (url.endsWith("/api/status")) return { status: 200, body: JSON.stringify({ hermes_home: be._hermesHomeForProfile(token) }) };
+    if (url.endsWith("/api/status"))
+      return {
+        status: 200,
+        body: JSON.stringify({ hermes_home: be._hermesHomeForProfile(token) }),
+      };
     assert.match(url, /\/api\/sessions\?/u);
     return { status: 200, body: JSON.stringify({ sessions: [{ id: token + "-chat" }] }) };
   };
@@ -37,7 +50,14 @@ function fixture() {
     spawned.push(candidate);
     return candidate;
   };
-  return { be, config, primary, spawned, notify, row: () => be.sessionRows.find(r => r.agentId === id) };
+  return {
+    be,
+    config,
+    primary,
+    spawned,
+    notify,
+    row: () => be.sessionRows.find((r) => r.agentId === id),
+  };
 }
 
 test("offline roster, HTTP/JSON failure, healthy empty list and removal", async () => {
@@ -49,7 +69,11 @@ test("offline roster, HTTP/JSON failure, healthy empty list and removal", async 
   await be.refreshSessions();
   assert.equal(row().sessionId, "coder-chat");
   assert.equal(row().agentOffline, undefined);
-  for (const response of [{ status: 503 }, { status: 200, body: "{" }, { status: 200, body: "{}" }]) {
+  for (const response of [
+    { status: 503 },
+    { status: 200, body: "{" },
+    { status: 200, body: "{}" },
+  ]) {
     be._httpGet = async () => response;
     await be.refreshSessions();
     assert.equal(row().sessionId, "coder-chat");
@@ -88,16 +112,18 @@ test("foreign port skipped, two profiles cannot claim one port", async () => {
   const { be, spawned } = fixture();
   be._installProfileRows(["default", "coder", "owl"]);
   const get = be._httpGet;
-  be._httpGet = async (url, opts) => url.endsWith(":9120/")
-    ? { status: 200, body: '__HERMES_SESSION_TOKEN__="default"' } : get(url, opts);
+  be._httpGet = async (url, opts) =>
+    url.endsWith(":9120/")
+      ? { status: 200, body: '__HERMES_SESSION_TOKEN__="default"' }
+      : get(url, opts);
   await Promise.all([be.reconnectAgent(id), be.reconnectAgent("hermes-owl")]);
-  assert.deepEqual(spawned.map(d => d.port).sort(), [9121, 9122]);
+  assert.deepEqual(spawned.map((d) => d.port).sort(), [9121, 9122]);
 });
 
 test("unverified candidate is discarded and other profiles are unaffected", async () => {
   const { be, primary, notify } = fixture();
   const discarded = [];
-  be._discardStartedDashboard = async d => discarded.push(d);
+  be._discardStartedDashboard = async (d) => discarded.push(d);
   be._dashboardIdentity = async () => ({ home });
   await assert.rejects(be.reconnectAgent(id), /身份/);
   assert.equal(discarded.length, 1);
@@ -153,7 +179,7 @@ test("stale session fetch cannot replace a recovered profile or a new identity",
   const { be, row } = fixture();
   const gate = Promise.withResolvers();
   const get = be._httpGet;
-  be._httpGet = (url, options) => options.token === "default" ? gate.promise : get(url, options);
+  be._httpGet = (url, options) => (options.token === "default" ? gate.promise : get(url, options));
   const late = be.refreshSessions();
   await be.reconnectAgent(id);
   gate.resolve({ status: 503 });
@@ -175,7 +201,10 @@ test("wrong profile at stale port and a timeout never grant ownership", async ()
   };
   assert.deepEqual((await be.getStatus()).info.readyAgentIds, ["hermes-default"]);
   await be.reconnectAgent(id);
-  assert.deepEqual(spawned.map(d => d.port), [9121]);
+  assert.deepEqual(
+    spawned.map((d) => d.port),
+    [9121],
+  );
 });
 
 test("a disabled backend cannot trigger automatic process startup", async () => {
@@ -195,7 +224,10 @@ test("targeted retry status check does not start every dashboard", async () => {
   const { info } = await be.getStatus({ retryStart: false });
   assert.ok(info.reconnectableAgentIds.includes(id));
   await be.reconnectAgent(id);
-  assert.deepEqual(spawned.map(d => d.profile), ["coder"]);
+  assert.deepEqual(
+    spawned.map((d) => d.profile),
+    ["coder"],
+  );
 });
 
 test("an old profile listing cannot resurrect a confirmed deletion", async () => {
@@ -215,19 +247,25 @@ test("an old profile listing cannot resurrect a confirmed deletion", async () =>
 test("fresh local profiles can use main but 503, missing and corrupt stores never erase history", async () => {
   const { be, row, spawned } = fixture();
   const get = be._httpGet;
-  const emptyStore = { status: 503, body: JSON.stringify({
-    detail: "Session store is not initialized. Start this profile's gateway to initialize it.",
-  }) };
+  const emptyStore = {
+    status: 503,
+    body: JSON.stringify({
+      detail: "Session store is not initialized. Start this profile's gateway to initialize it.",
+    }),
+  };
   let failure = emptyStore;
-  be._httpGet = async (url, opts) => opts.token === "coder" && url.includes("/api/sessions?") && failure
-    ? failure : get(url, opts);
+  be._httpGet = async (url, opts) =>
+    opts.token === "coder" && url.includes("/api/sessions?") && failure ? failure : get(url, opts);
   await be.reconnectAgent(id);
   assert.equal(row().key, "agent:hermes-coder:main");
   assert.equal(row().agentOffline, undefined);
   failure = null;
   await be.refreshSessions();
-  for (failure of [emptyStore, { status: 503, body: '{"detail":"busy"}' },
-    { status: 200, body: '{"sessions":[],"storage":{"coder":"corrupt"}}' }]) {
+  for (failure of [
+    emptyStore,
+    { status: 503, body: '{"detail":"busy"}' },
+    { status: 200, body: '{"sessions":[],"storage":{"coder":"corrupt"}}' },
+  ]) {
     await be.refreshSessions();
     assert.equal(row().agentOffline, true);
     assert.equal(row().sessionId, "coder-chat");
@@ -243,14 +281,15 @@ test("fresh local profiles can use main but 503, missing and corrupt stores neve
   assert.equal((await be.getStatus()).info.agentConnectionErrors, undefined);
 });
 
-test("two failed cold launches get one delayed retry without disturbing healthy profiles", async t => {
+test("two failed cold launches get one delayed retry without disturbing healthy profiles", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { be, row, spawned } = fixture();
   const start = be._spawnOrReuseDashboard.bind(be);
   const read = be._httpGet;
-  be._httpGet = (url, options) => url.endsWith("/api/profiles")
-    ? { status: 200, body: JSON.stringify({ profiles: ["default", "owl", "coder"] }) }
-    : read(url, options);
+  be._httpGet = (url, options) =>
+    url.endsWith("/api/profiles")
+      ? { status: 200, body: JSON.stringify({ profiles: ["default", "owl", "coder"] }) }
+      : read(url, options);
   be.refreshModelChoices = async () => [];
   let attempts = 0;
   be._spawnOrReuseDashboard = async (profile, ...args) => {
@@ -271,14 +310,16 @@ test("two failed cold launches get one delayed retry without disturbing healthy 
     assert.equal(row().sessionId, "coder-chat");
     assert.equal((await be.getStatus()).info.agentConnectionErrors, undefined);
     assert.equal(be.dashboards.get("owl"), other);
-    assert.deepEqual(spawned.map(d => d.profile).sort(), ["coder", "default", "owl"]);
+    assert.deepEqual(spawned.map((d) => d.profile).sort(), ["coder", "default", "owl"]);
     be._queueProfileRecovery(id, "coder");
     t.mock.timers.tick(60_000);
     assert.equal(attempts, 3);
-  } finally { await be.stop(); }
+  } finally {
+    await be.stop();
+  }
 });
 
-test("an owned Dashboard exiting after readiness marks only that profile offline and can recover", async t => {
+test("an owned Dashboard exiting after readiness marks only that profile offline and can recover", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { be, row, primary } = fixture();
   const proc = Object.assign(new (require("node:events").EventEmitter)(), { exitCode: null });
@@ -290,7 +331,8 @@ test("an owned Dashboard exiting after readiness marks only that profile offline
   assert.equal(row().agentOffline, true);
   const identity = be._dashboardIdentity.bind(be);
   let first = true;
-  be._dashboardIdentity = (...args) => first ? (first = false, null) : identity(...args);
+  // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+  be._dashboardIdentity = (...args) => (first ? ((first = false), null) : identity(...args));
   t.mock.timers.tick(10_000);
   await be._profileReconnects.get(id).promise;
   assert.equal(row().agentOffline, undefined);
@@ -298,7 +340,7 @@ test("an owned Dashboard exiting after readiness marks only that profile offline
   assert.notEqual(be.dashboards.get("coder"), previous);
 });
 
-test("delayed recovery cannot cross stop, disable, deletion or a conflicting identity", async t => {
+test("delayed recovery cannot cross stop, disable, deletion or a conflicting identity", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const change of ["stop", "disable", "delete", "conflict"]) {
     const { be, config, spawned } = fixture();
@@ -308,7 +350,7 @@ test("delayed recovery cannot cross stop, disable, deletion or a conflicting ide
     if (change === "disable") config.disabledBackends = ["hermes"];
     if (change === "delete") be._installProfileRows(["default"]);
     t.mock.timers.tick(20_000);
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(spawned.length, 0, change);
     assert.equal(be._profileReconnects.size, 0);
   }
@@ -320,8 +362,10 @@ test("reconnect uses the sorted startup port when API order differs and reuses a
   const get = be._httpGet;
   be._installedCliVersion = async () => null;
   be._dashboardCwdIsRoot = async () => false;
-  be._httpGet = async (url, opts) => url.endsWith(":9120/")
-    ? { status: 200, body: '__HERMES_SESSION_TOKEN__="coder"' } : get(url, opts);
+  be._httpGet = async (url, opts) =>
+    url.endsWith(":9120/")
+      ? { status: 200, body: '__HERMES_SESSION_TOKEN__="coder"' }
+      : get(url, opts);
   await be.reconnectAgent(id);
   assert.equal(be.dashboards.get("coder").reused, true);
   assert.equal(spawned.length, 0);
@@ -331,7 +375,8 @@ test("a status probe racing with a successful reconnect rechecks current sibling
   const { be } = fixture();
   const gate = Promise.withResolvers();
   const compute = be._computeDashboardStatusRows.bind(be);
-  be._computeDashboardStatusRows = entries => entries.length === 1 ? gate.promise : compute(entries);
+  be._computeDashboardStatusRows = (entries) =>
+    entries.length === 1 ? gate.promise : compute(entries);
   const pending = be.getStatus();
   await be.reconnectAgent(id);
   gate.resolve([]);

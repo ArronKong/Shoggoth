@@ -1,4 +1,12 @@
-import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import LiquidPill from "../../../manage-ui/src/components/LiquidPill";
 import filterTabs from "../../../manage-ui/src/components/FilterTabs.module.css";
 import { centerTabAtEdge } from "../../../manage-ui/src/lib/centerTabAtEdge";
@@ -48,10 +56,7 @@ export function Page({
 }: PageProps): React.JSX.Element {
   const host = useContext(PageHostContext);
   const effectiveWidth = host.widthOverride ?? width;
-  const theme = useMemo(
-    () => createPageTheme(host.themeKind, palette),
-    [host.themeKind, palette],
-  );
+  const theme = useMemo(() => createPageTheme(host.themeKind, palette), [host.themeKind, palette]);
 
   useEffect(() => {
     host.onWidthResolved?.(width);
@@ -85,18 +90,12 @@ export function Page({
       <SectionLayoutContext.Provider
         value={{ depth: 0, inGrid: false, pageWidth: effectiveWidth, registerHeadingId }}
       >
-        <div
-          className="spk-root"
-          data-theme={theme.kind}
-          lang={lang || undefined}
-        >
+        <div className="spk-root" data-theme={theme.kind} lang={lang || undefined}>
           <article className={`spk-page spk-page--${effectiveWidth}`}>
             {heroChild ? <div style={{ marginBottom: 24 }}>{heroChild}</div> : null}
             <header className="spk-page-header">
               <h1 className="spk-page-title">{title}</h1>
-              {summary ? (
-                <p className="spk-page-summary">{renderRichInline(summary)}</p>
-              ) : null}
+              {summary ? <p className="spk-page-summary">{renderRichInline(summary)}</p> : null}
             </header>
             <div className="spk-page-body">{restChildren}</div>
             {sources && sources.length > 0 ? (
@@ -131,9 +130,7 @@ export function Section({
   const resolvedId = useMemo(() => {
     if (id) return id;
     if (!heading) return undefined;
-    return layout.registerHeadingId
-      ? layout.registerHeadingId(heading)
-      : slugifyHeading(heading);
+    return layout.registerHeadingId ? layout.registerHeadingId(heading) : slugifyHeading(heading);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, heading]);
 
@@ -168,6 +165,7 @@ export function Section({
                     onClick={() => setOpen((v) => !v)}
                   >
                     <svg
+                      aria-hidden="true"
                       className={`spk-section-chevron${open ? " spk-section-chevron--open" : ""}`}
                       viewBox="0 0 16 16"
                       fill="none"
@@ -210,7 +208,14 @@ function CalloutIcon({ tone }: { tone?: CalloutProps["tone"] }) {
   if (!tone) return null;
   if (tone === "success") {
     return (
-      <svg className="spk-callout-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <svg
+        aria-hidden="true"
+        className="spk-callout-icon"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      >
         <circle cx="10" cy="10" r="8" />
         <path d="M6.8 10.3L9 12.5L13.5 7.8" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
@@ -218,7 +223,14 @@ function CalloutIcon({ tone }: { tone?: CalloutProps["tone"] }) {
   }
   if (tone === "warning") {
     return (
-      <svg className="spk-callout-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <svg
+        aria-hidden="true"
+        className="spk-callout-icon"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      >
         <path d="M10 2.8L18 16.8H2L10 2.8Z" strokeLinejoin="round" />
         <path d="M10 8v4" strokeLinecap="round" />
         <circle cx="10" cy="14.2" r="0.8" fill="currentColor" stroke="none" />
@@ -227,14 +239,28 @@ function CalloutIcon({ tone }: { tone?: CalloutProps["tone"] }) {
   }
   if (tone === "danger") {
     return (
-      <svg className="spk-callout-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <svg
+        aria-hidden="true"
+        className="spk-callout-icon"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      >
         <circle cx="10" cy="10" r="8" />
         <path d="M7.2 7.2L12.8 12.8M12.8 7.2L7.2 12.8" strokeLinecap="round" />
       </svg>
     );
   }
   return (
-    <svg className="spk-callout-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
+    <svg
+      aria-hidden="true"
+      className="spk-callout-icon"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+    >
       <circle cx="10" cy="10" r="8" />
       <path d="M10 9v5" strokeLinecap="round" />
       <circle cx="10" cy="6.2" r="0.9" fill="currentColor" stroke="none" />
@@ -264,17 +290,27 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
   const listRef = useRef<HTMLDivElement | null>(null);
   const selectedTop = useRef<number | null>(null);
   const jumpFrame = useRef(0);
-  const [selection, setSelection] = useState<{ id: string | null; animate: boolean }>({ id: null, animate: false });
+  const [selection, setSelection] = useState<{ id: string | null; animate: boolean }>({
+    id: null,
+    animate: false,
+  });
   const { id: activeId, animate } = selection;
-  const resolved = useMemo(() => (items ?? []).map((item) => ({
-    ...item,
-    targetId: item.id || slugifyHeading(item.label),
-  })), [items]);
+  const resolved = useMemo(
+    () =>
+      (items ?? []).map((item) => ({
+        ...item,
+        targetId: item.id || slugifyHeading(item.label),
+      })),
+    [items],
+  );
   const { ref: observeRow, ...fade } = useScrollFade(true, resolved, false, "horizontal");
-  const setRow = useCallback((row: HTMLDivElement | null) => {
-    listRef.current = row;
-    observeRow(row);
-  }, [observeRow]);
+  const setRow = useCallback(
+    (row: HTMLDivElement | null) => {
+      listRef.current = row;
+      observeRow(row);
+    },
+    [observeRow],
+  );
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -284,21 +320,37 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
 
     const syncActive = () => {
       frame = 0;
-      if (jumpFrame.current || (selectedTop.current !== null && Math.abs(window.scrollY - selectedTop.current) <= 1)) return;
+      if (
+        jumpFrame.current ||
+        (selectedTop.current !== null && Math.abs(window.scrollY - selectedTop.current) <= 1)
+      )
+        return;
       selectedTop.current = null;
       const cutoff = nav.offsetHeight + TOC_SECTION_GAP + 1;
-      const sections = resolved.flatMap(({ targetId }) => {
-        const section = document.getElementById(targetId);
-        return section?.getClientRects().length ? [{ targetId, top: section.getBoundingClientRect().top }] : [];
-      }).sort((a, b) => a.top - b.top);
+      const sections = resolved
+        .flatMap(({ targetId }) => {
+          const section = document.getElementById(targetId);
+          return section?.getClientRects().length
+            ? [{ targetId, top: section.getBoundingClientRect().top }]
+            : [];
+        })
+        .sort((a, b) => a.top - b.top);
       const scroll = document.scrollingElement;
-      const atBottom = scroll && scroll.scrollTop > 0
-        && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
-      const current = atBottom ? sections.at(-1) : sections.filter(section => section.top <= cutoff).at(-1) ?? sections[0];
+      const atBottom =
+        scroll &&
+        scroll.scrollTop > 0 &&
+        scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
+      const current = atBottom
+        ? sections.at(-1)
+        : (sections.filter((section) => section.top <= cutoff).at(-1) ?? sections[0]);
       const id = current?.targetId ?? null;
-      setSelection(previous => previous.id === id ? previous : { id, animate: previous.id !== null });
+      setSelection((previous) =>
+        previous.id === id ? previous : { id, animate: previous.id !== null },
+      );
     };
-    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(syncActive); };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(syncActive);
+    };
     const stopJump = () => {
       if (!jumpFrame.current) return;
       window.cancelAnimationFrame(jumpFrame.current);
@@ -306,7 +358,9 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
       selectedTop.current = null;
       schedule();
     };
-    const scroll = () => { if (!jumpFrame.current) schedule(); };
+    const scroll = () => {
+      if (!jumpFrame.current) schedule();
+    };
     const resize = () => {
       stopJump();
       selectedTop.current = null;
@@ -319,8 +373,12 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
       if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return;
       const end = row.scrollWidth - row.clientWidth;
       if (event.deltaY > 0 ? row.scrollLeft >= end - 1 : row.scrollLeft <= 1) return;
-      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
-        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row.clientWidth : 1;
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? row.clientWidth
+            : 1;
       event.preventDefault();
       row.scrollLeft += event.deltaY * unit;
     };
@@ -390,17 +448,31 @@ export function TableOfContents({ items, title }: TableOfContentsProps): React.J
 
   return (
     <nav ref={navRef} className="spk-toc" aria-label={title || "On this page"}>
-      <div ref={setRow} className={`spk-toc-list ${filterTabs.scrollable}`} data-scrollbar="hidden" {...fade}>
+      <div
+        ref={setRow}
+        className={`spk-toc-list ${filterTabs.scrollable}`}
+        data-scrollbar="hidden"
+        {...fade}
+      >
         <div className="spk-toc-track" data-instant={!animate || undefined}>
-          <LiquidPill value={activeId ?? ""} activeSelector={CURRENT_TOC_LINK}
-            className="spk-toc-pill" animate={animate} />
+          <LiquidPill
+            value={activeId ?? ""}
+            activeSelector={CURRENT_TOC_LINK}
+            className="spk-toc-pill"
+            animate={animate}
+          />
           <ul className="spk-toc-items">
             {resolved.map((item, i) => (
-              <li key={`${item.targetId}-${i}`}
-                style={item.depth ? { paddingInlineStart: item.depth * 14 } : undefined}>
-                <button type="button" className="spk-toc-link"
+              <li
+                key={`${item.targetId}-${i}`}
+                style={item.depth ? { paddingInlineStart: item.depth * 14 } : undefined}
+              >
+                <button
+                  type="button"
+                  className="spk-toc-link"
                   aria-current={activeId === item.targetId ? "location" : undefined}
-                  onClick={(event) => jumpTo(item.targetId, event.detail > 0)}>
+                  onClick={(event) => jumpTo(item.targetId, event.detail > 0)}
+                >
                   {item.label}
                 </button>
               </li>

@@ -141,6 +141,8 @@ jobs:
           node scripts/picomatch-security.cjs apply
           npm --prefix app/manage-ui ci --ignore-scripts
           node scripts/picomatch-security.cjs apply app/manage-ui
+      - name: Lint and format check
+        run: npm run check
       - name: Prepare sandboxed Linux desktop fixtures
         timeout-minutes: 5
         shell: bash

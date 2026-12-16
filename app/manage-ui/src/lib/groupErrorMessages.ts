@@ -298,7 +298,10 @@ const PROTOCOL_ZH_TO_CODE = new Map<string, string>([
   ["这个后端的 Agent 暂不支持入群", "GROUP_CHAT_MEMBER_UNSUPPORTED"],
   ["多 Agent 群聊已在设置中关闭", "GROUP_CHAT_DISABLED"],
   ["Agent 不存在或未启用", "GROUP_CHAT_PROFILE_UNAVAILABLE"],
-  ["所选模型当前不可用，请在成员设置中重新选择或跟随 Agent 默认模型", "GROUP_CHAT_MODEL_UNAVAILABLE"],
+  [
+    "所选模型当前不可用，请在成员设置中重新选择或跟随 Agent 默认模型",
+    "GROUP_CHAT_MODEL_UNAVAILABLE",
+  ],
   ["暂时无法读取该成员的模型目录，请重试", "GROUP_CHAT_MODEL_CATALOG_UNAVAILABLE"],
   ["这位成员现在没有可以重试的回合", "GROUP_CHAT_NOTHING_TO_RETRY"],
   ["待答请求已达上限，请等待或停止已有请求后再发送", "GROUP_CHAT_QUEUE_LIMIT"],
@@ -315,7 +318,10 @@ const PROTOCOL_ZH_TO_CODE = new Map<string, string>([
   ["任务不存在", "GROUP_TASK_NOT_FOUND"],
   ["群聊数据需要恢复核对", "GROUP_CHAT_STORE_CORRUPT"],
   ["群聊记录需要恢复，请重新启动 Shoggoth 后核对原消息", "SERVICE_RECOVERY_REQUIRED"],
-  ["群聊记录需要恢复，请在「设置 → 后台服务」修复或重启后台（或按 ⌘Q 退出并重开 Shoggoth）后核对原消息", "SERVICE_RECOVERY_REQUIRED"],
+  [
+    "群聊记录需要恢复，请在「设置 → 后台服务」修复或重启后台（或按 ⌘Q 退出并重开 Shoggoth）后核对原消息",
+    "SERVICE_RECOVERY_REQUIRED",
+  ],
 ]);
 const PROTOCOL_CODES = new Set(PROTOCOL_ZH_TO_CODE.values());
 const BARE_ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
@@ -326,10 +332,16 @@ function compactDiagnostic(text: string, max = 140): string {
   return chars.length <= max ? flat : `${chars.slice(0, max).join("")}…`;
 }
 
-function failureDiagnosticTitle(code: string, failure: RuntimeFailureDetail | undefined, t: TFn): string | undefined {
+function failureDiagnosticTitle(
+  code: string,
+  failure: RuntimeFailureDetail | undefined,
+  t: TFn,
+): string | undefined {
   const parts: string[] = [];
   if (failure?.message) {
-    const meta = [failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.upstreamCode].filter(Boolean).join(" · ");
+    const meta = [failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.upstreamCode]
+      .filter(Boolean)
+      .join(" · ");
     parts.push(meta ? `${failure.message} (${meta})` : failure.message);
   }
   if (code) parts.push(t("chat.gwErrors.errorCode", { code }));
@@ -343,12 +355,22 @@ function classifyUpstreamReason(failure: RuntimeFailureDetail, t: TFn): string |
   if (/^Insufficient Balance\b/iu.test(msg) || status === 402 || /^QUOTA$/iu.test(upstream)) {
     return t("groupChat.errors.upstream.insufficientBalance");
   }
-  if (status === 401 || /\b(?:invalid[_ ]?(?:x-)?api[_ ]?key|unauthoriz(?:ed)?|invalid credentials|authentication failed|oauth.*expired)\b/iu.test(msg)) {
+  if (
+    status === 401 ||
+    /\b(?:invalid[_ ]?(?:x-)?api[_ ]?key|unauthoriz(?:ed)?|invalid credentials|authentication failed|oauth.*expired)\b/iu.test(
+      msg,
+    )
+  ) {
     return t("groupChat.errors.upstream.unauthorized");
   }
   if (status === 403) return t("groupChat.errors.upstream.forbidden");
   if (status === 404) return t("groupChat.errors.upstream.notFound");
-  if (status === 429 || /\b(?:rate[\s_-]*limit|too[\s_-]*many[\s_-]*requests|RESOURCE_EXHAUSTED)\b/iu.test(`${msg} ${upstream}`)) {
+  if (
+    status === 429 ||
+    /\b(?:rate[\s_-]*limit|too[\s_-]*many[\s_-]*requests|RESOURCE_EXHAUSTED)\b/iu.test(
+      `${msg} ${upstream}`,
+    )
+  ) {
     return t("groupChat.errors.upstream.rateLimited");
   }
   if (status !== undefined && status >= 500 && status <= 599) {
@@ -370,7 +392,8 @@ function dynamicGroupTurnKey(code: string): string | null {
   if (code.startsWith("MEMORY_")) return "memoryFailed";
   if (code.startsWith("GROUP_HOST_")) return "hostFailed";
   if (code.startsWith("HERMES_") || code.startsWith("OPENCLAW_")) {
-    if (/(?:INTERACTION|QUESTION)_UNSUPPORTED$/u.test(code)) return "groupChat.event.needsInteraction";
+    if (/(?:INTERACTION|QUESTION)_UNSUPPORTED$/u.test(code))
+      return "groupChat.event.needsInteraction";
     if (/(?:UNCONFIRMED|UNCERTAIN|STATUS_UNKNOWN)$/u.test(code)) return "externalUncertain";
     if (/(?:WORKSPACE|AGENT_UNAVAILABLE)/u.test(code)) return "workspaceUnavailable";
     return "groupChat.event.backendFailed";
@@ -392,26 +415,46 @@ export function formatGroupTurnFailure(
     return { text: t(TURN_FAILURE_KEYS[code], { name: memberName }), title };
   }
 
-  if (code === "RUNTIME_QUOTA_EXHAUSTED" && failure?.message && /^Free usage limit reached\b/iu.test(failure.message)) {
+  if (
+    code === "RUNTIME_QUOTA_EXHAUSTED" &&
+    failure?.message &&
+    /^Free usage limit reached\b/iu.test(failure.message)
+  ) {
     return { text: t("groupChat.errors.turn.freeQuota", { name: memberName }), title };
   }
 
   // When a generic or unknown turn error carries a sanitized upstream failure, surface a clear natural-language cause.
-  if (failure && (GENERIC_FAILURE_CODES.has(code) || (!Object.hasOwn(GROUP_TURN_ERROR_MAP, code) && !dynamicGroupTurnKey(code)))) {
+  if (
+    failure &&
+    (GENERIC_FAILURE_CODES.has(code) ||
+      (!Object.hasOwn(GROUP_TURN_ERROR_MAP, code) && !dynamicGroupTurnKey(code)))
+  ) {
     if (/^Free usage limit reached\b/iu.test(failure.message)) {
       return { text: t("groupChat.errors.turn.freeQuota", { name: memberName }), title };
     }
     const classified = classifyUpstreamReason(failure, t);
     if (classified) {
-      return { text: t("groupChat.errors.turn.genericWithReason", { name: memberName, reason: classified }), title };
+      return {
+        text: t("groupChat.errors.turn.genericWithReason", {
+          name: memberName,
+          reason: classified,
+        }),
+        title,
+      };
     }
     const translated = translateGatewayError(failure.message, t);
     if (translated && !BARE_ERROR_CODE.test(translated)) {
-      return { text: t("groupChat.errors.turn.genericWithReason", { name: memberName, reason: compactDiagnostic(translated) }), title };
+      return {
+        text: t("groupChat.errors.turn.genericWithReason", {
+          name: memberName,
+          reason: compactDiagnostic(translated),
+        }),
+        title,
+      };
     }
   }
 
-  const mapped = code ? GROUP_TURN_ERROR_MAP[code] ?? dynamicGroupTurnKey(code) : null;
+  const mapped = code ? (GROUP_TURN_ERROR_MAP[code] ?? dynamicGroupTurnKey(code)) : null;
   if (mapped) {
     const key = mapped.includes(".") ? mapped : `groupChat.errors.turn.${mapped}`;
     return { text: t(key, { name: memberName }), title };
@@ -420,7 +463,10 @@ export function formatGroupTurnFailure(
   if (code) {
     const known = translateKnownErrorCode(code, t);
     if (known) {
-      return { text: t("groupChat.errors.turn.withDetail", { name: memberName, reason: known }), title };
+      return {
+        text: t("groupChat.errors.turn.withDetail", { name: memberName, reason: known }),
+        title,
+      };
     }
   }
 
@@ -454,10 +500,20 @@ export function formatGroupJournalError(raw: string, t: TFn): { text: string; ti
 }
 
 export function formatGroupError(cause: unknown, t: TFn): string {
-  const code = cause && typeof cause === "object" && "code" in cause && typeof (cause as { code?: unknown }).code === "string"
-    ? (cause as { code: string }).code : "";
-  const message = cause && typeof cause === "object" && "message" in cause && typeof (cause as { message?: unknown }).message === "string"
-    ? (cause as { message: string }).message : String(cause ?? "");
+  const code =
+    cause &&
+    typeof cause === "object" &&
+    "code" in cause &&
+    typeof (cause as { code?: unknown }).code === "string"
+      ? (cause as { code: string }).code
+      : "";
+  const message =
+    cause &&
+    typeof cause === "object" &&
+    "message" in cause &&
+    typeof (cause as { message?: unknown }).message === "string"
+      ? (cause as { message: string }).message
+      : String(cause ?? "");
   const raw = message.trim();
   if (code && JOURNAL_CODES.has(code)) return t(`groupChat.errors.journal.${code}`);
   if (code && PROTOCOL_CODES.has(code)) return t(`groupChat.errors.protocol.${code}`);

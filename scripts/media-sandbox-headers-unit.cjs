@@ -20,15 +20,15 @@ process.env.HOME = fakeHome;
 const { startStaticServer } = require("../app/static-server");
 
 const SVG_MARKER = Buffer.from(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">'
-  + '<rect width="32" height="32" fill="#09f"/>'
-  + '<script>window.__svgXssExecuted = true;</script>'
-  + "</svg>",
-  "utf8"
+  '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' +
+    '<rect width="32" height="32" fill="#09f"/>' +
+    "<script>window.__svgXssExecuted = true;</script>" +
+    "</svg>",
+  "utf8",
 );
 const PNG_PIXEL = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5ZkAAAAASUVORK5CYII=",
-  "base64"
+  "base64",
 );
 
 function writeFixture(filePath, content) {
@@ -53,8 +53,14 @@ test.after(() => {
 });
 
 test("untrusted media endpoints enforce sandboxed CSP, nosniff, and CORP headers on SVG and raster responses", async () => {
-  const hermesSvg = writeFixture(path.join(fakeHome, ".hermes/desktop-attachments/marker.svg"), SVG_MARKER);
-  const hermesPng = writeFixture(path.join(fakeHome, ".hermes/desktop-attachments/marker.png"), PNG_PIXEL);
+  const hermesSvg = writeFixture(
+    path.join(fakeHome, ".hermes/desktop-attachments/marker.svg"),
+    SVG_MARKER,
+  );
+  const hermesPng = writeFixture(
+    path.join(fakeHome, ".hermes/desktop-attachments/marker.png"),
+    PNG_PIXEL,
+  );
   const openclawSvg = writeFixture(path.join(fakeHome, ".openclaw/marker.svg"), SVG_MARKER);
   writeFixture(path.join(fakeHome, ".openclaw/desktop/agent-avatars/marker-agent.svg"), SVG_MARKER);
   writeFixture(path.join(fakeHome, ".openclaw/desktop/agent-avatars/raster-agent.png"), PNG_PIXEL);
@@ -64,14 +70,32 @@ test("untrusted media endpoints enforce sandboxed CSP, nosniff, and CORP headers
   const previewPng = writeFixture(path.join(tempRoot, "artifacts/preview.png"), PNG_PIXEL);
 
   const inspirationFixtures = new Map([
-    ["svg-item", {
-      attachment: { id: "svg-item", name: "vector.svg", mimeType: "image/svg+xml", size: SVG_MARKER.length, local: false },
-      content: SVG_MARKER.toString("base64"),
-    }],
-    ["png-item", {
-      attachment: { id: "png-item", name: "photo.png", mimeType: "image/png", size: PNG_PIXEL.length, local: false },
-      content: PNG_PIXEL.toString("base64"),
-    }],
+    [
+      "svg-item",
+      {
+        attachment: {
+          id: "svg-item",
+          name: "vector.svg",
+          mimeType: "image/svg+xml",
+          size: SVG_MARKER.length,
+          local: false,
+        },
+        content: SVG_MARKER.toString("base64"),
+      },
+    ],
+    [
+      "png-item",
+      {
+        attachment: {
+          id: "png-item",
+          name: "photo.png",
+          mimeType: "image/png",
+          size: PNG_PIXEL.length,
+          local: false,
+        },
+        content: PNG_PIXEL.toString("base64"),
+      },
+    ],
   ]);
 
   const mockBackend = {
@@ -94,15 +118,21 @@ test("untrusted media endpoints enforce sandboxed CSP, nosniff, and CORP headers
   const server = await startStaticServer(0, { homeDir: fakeHome, userDataRoot, registry });
   try {
     // 1. GET /__media (rel and path forms, SVG and PNG)
-    const mediaRelSvg = await fetch(`${server.url}/__media?rel=.hermes/desktop-attachments/marker.svg`);
+    const mediaRelSvg = await fetch(
+      `${server.url}/__media?rel=.hermes/desktop-attachments/marker.svg`,
+    );
     assertSandboxedMediaHeaders(mediaRelSvg, "image/svg+xml");
     assert.deepEqual(Buffer.from(await mediaRelSvg.arrayBuffer()), SVG_MARKER);
 
-    const mediaRelPng = await fetch(`${server.url}/__media?rel=.hermes/desktop-attachments/marker.png`);
+    const mediaRelPng = await fetch(
+      `${server.url}/__media?rel=.hermes/desktop-attachments/marker.png`,
+    );
     assertSandboxedMediaHeaders(mediaRelPng, "image/png");
     assert.deepEqual(Buffer.from(await mediaRelPng.arrayBuffer()), PNG_PIXEL);
 
-    const mediaPathSvg = await fetch(`${server.url}/__media?path=${encodeURIComponent(openclawSvg)}`);
+    const mediaPathSvg = await fetch(
+      `${server.url}/__media?path=${encodeURIComponent(openclawSvg)}`,
+    );
     assertSandboxedMediaHeaders(mediaPathSvg, "image/svg+xml");
     assert.deepEqual(Buffer.from(await mediaPathSvg.arrayBuffer()), SVG_MARKER);
 
@@ -116,18 +146,25 @@ test("untrusted media endpoints enforce sandboxed CSP, nosniff, and CORP headers
     assert.deepEqual(Buffer.from(await avatarPng.arrayBuffer()), PNG_PIXEL);
 
     // 3. GET /__api/dashboard/preview (SVG and PNG)
-    const dashSvg = await fetch(`${server.url}/__api/dashboard/preview?backend=openclaw&path=preview.svg`);
+    const dashSvg = await fetch(
+      `${server.url}/__api/dashboard/preview?backend=openclaw&path=preview.svg`,
+    );
     assertSandboxedMediaHeaders(dashSvg, "image/svg+xml");
     assert.deepEqual(Buffer.from(await dashSvg.arrayBuffer()), SVG_MARKER);
 
-    const dashPng = await fetch(`${server.url}/__api/dashboard/preview?backend=openclaw&path=preview.png`);
+    const dashPng = await fetch(
+      `${server.url}/__api/dashboard/preview?backend=openclaw&path=preview.png`,
+    );
     assertSandboxedMediaHeaders(dashPng, "image/png");
     assert.deepEqual(Buffer.from(await dashPng.arrayBuffer()), PNG_PIXEL);
 
     // 4. GET /__api/inspirations/media (SVG forced attachment + sandboxed; PNG inline + sandboxed)
     const inspSvg = await fetch(`${server.url}/__api/inspirations/media?id=svg-item`);
     assertSandboxedMediaHeaders(inspSvg, "image/svg+xml");
-    assert.match(inspSvg.headers.get("content-disposition") || "", /^attachment; filename\*=UTF-8''vector\.svg$/u);
+    assert.match(
+      inspSvg.headers.get("content-disposition") || "",
+      /^attachment; filename\*=UTF-8''vector\.svg$/u,
+    );
     assert.deepEqual(Buffer.from(await inspSvg.arrayBuffer()), SVG_MARKER);
 
     const inspPng = await fetch(`${server.url}/__api/inspirations/media?id=png-item`);

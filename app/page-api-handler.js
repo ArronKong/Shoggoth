@@ -12,8 +12,9 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_FRAME_TICKETS = 64;
 const FRAME_PERMISSIONS_POLICY =
   "camera=(), microphone=(), geolocation=(), display-capture=(), payment=(), usb=(), serial=(), bluetooth=()";
-const EXPIRED_THUMBNAIL = '<!doctype html><meta charset="utf-8">'
-  + '<script>window.parent.postMessage({type:"shoggoth-page:frame-expired"},"*");</script>';
+const EXPIRED_THUMBNAIL =
+  '<!doctype html><meta charset="utf-8">' +
+  '<script>window.parent.postMessage({type:"shoggoth-page:frame-expired"},"*");</script>';
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -136,8 +137,15 @@ function createPageApiHandler({ store, registry } = {}) {
           const page = remote ? remote.page : await getFallbackStore().getPage(id);
           if (!page) return sendJson(res, 404, { ok: false, error: "page not found" });
           res.setHeader("Cache-Control", "no-store");
-          return sendJson(res, 200, { ok: true, page: { id: page.id, revision: page.revision,
-            firstAvailableRevision: page.firstAvailableRevision ?? page.revision, title: page.title } });
+          return sendJson(res, 200, {
+            ok: true,
+            page: {
+              id: page.id,
+              revision: page.revision,
+              firstAvailableRevision: page.firstAvailableRevision ?? page.revision,
+              title: page.title,
+            },
+          });
         }
         if (remote) return sendJson(res, 200, remote);
         const page = await getFallbackStore().getPage(id);
@@ -199,8 +207,14 @@ function createPageApiHandler({ store, registry } = {}) {
       // POST /__api/pages/render
       if (segs.length === 2 && segs[1] === "render" && method === "POST") {
         const body = await readJsonBody(req);
-        if (body?.revision !== undefined && (!Number.isSafeInteger(body.revision) || body.revision < 1
-          || !body.id || body.source !== undefined)) return sendJson(res, 400, { ok: false, code: "PAGE_REQUEST_INVALID" });
+        if (
+          body?.revision !== undefined &&
+          (!Number.isSafeInteger(body.revision) ||
+            body.revision < 1 ||
+            !body.id ||
+            body.source !== undefined)
+        )
+          return sendJson(res, 400, { ok: false, code: "PAGE_REQUEST_INVALID" });
         const standalone = body?.standalone === true;
         const spec = {
           id: typeof body?.id === "string" ? body.id : undefined,
@@ -213,7 +227,7 @@ function createPageApiHandler({ store, registry } = {}) {
           standalone,
         };
         const remote = await tryRegistry((reg) => reg.renderPage(spec));
-        const result = remote || await getFallbackStore().renderHtml(spec);
+        const result = remote || (await getFallbackStore().renderHtml(spec));
         if (!result.ok) {
           return sendJson(res, 200, result);
         }
@@ -235,7 +249,11 @@ function createPageApiHandler({ store, registry } = {}) {
         if (remote && remote.supported !== false) return sendJson(res, 200, remote);
         const { PageController } = require("./agent-service/page-controller");
         localSourceController ??= new PageController({ store: getFallbackStore() });
-        return sendJson(res, 200, await localSourceController.handleRpc("page.source.read", params));
+        return sendJson(
+          res,
+          200,
+          await localSourceController.handleRpc("page.source.read", params),
+        );
       }
 
       // POST /__api/pages/save
@@ -273,10 +291,13 @@ function createPageApiHandler({ store, registry } = {}) {
 
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (error) {
-      const status = ["PAGE_NOT_FOUND", "PAGE_REVISION_UNAVAILABLE"].includes(error?.code) ? 404
-        : error?.code === "PAGE_DELETE_FORBIDDEN" ? 403
-        : error?.code === "PAGE_REQUEST_INVALID" ? 400
-        : error?.statusCode || 500;
+      const status = ["PAGE_NOT_FOUND", "PAGE_REVISION_UNAVAILABLE"].includes(error?.code)
+        ? 404
+        : error?.code === "PAGE_DELETE_FORBIDDEN"
+          ? 403
+          : error?.code === "PAGE_REQUEST_INVALID"
+            ? 400
+            : error?.statusCode || 500;
       return sendJson(res, status, {
         ok: false,
         code: error?.code || undefined,

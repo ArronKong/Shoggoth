@@ -4,9 +4,7 @@
 const assert = require("node:assert/strict");
 const { CodexRuntimeAdapter } = require("../app/agent-service/codex-runtime-adapter");
 const { CodexRuntimePool } = require("../app/agent-service/codex-runtime-pool");
-const {
-  NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
-} = require("../app/agent-service/runtime-account");
+const { NATIVE_CODEX_RUNTIME_ACCOUNT_ID } = require("../app/agent-service/runtime-account");
 
 const cycles = Number(process.argv[2] || 50);
 if (!Number.isSafeInteger(cycles) || cycles < 1 || cycles > 1_000) {
@@ -40,12 +38,16 @@ function makeHost(runtimeProfileId) {
       await Promise.resolve();
       this.startupStage = "running";
     },
-    async stop() { stopped += 1; },
+    async stop() {
+      stopped += 1;
+    },
     subscribe: () => () => {},
     subscribeAccountAuth: () => () => {},
     registerServerRequestHandler: () => () => {},
     async threadStart(input) {
-      return { thread: { id: `${runtimeProfileId}-thread-${instance}`, threadSource: input.threadSource } };
+      return {
+        thread: { id: `${runtimeProfileId}-thread-${instance}`, threadSource: input.threadSource },
+      };
     },
     async threadResume(input) {
       return { thread: { id: input.threadId, threadSource: `source-${runtimeProfileId}` } };
@@ -71,18 +73,24 @@ function makeHost(runtimeProfileId) {
     const warm = await bounded(adapter.acquire(binding), `warm acquire ${index}`);
     assert.equal(warm, cold, "warm acquire 必须复用同一 handle");
 
-    const started = await bounded(cold.sessionStart({
-      source: `source-${runtimeProfileId}`,
-      persistent: true,
-    }), `cold session start ${index}`);
+    const started = await bounded(
+      cold.sessionStart({
+        source: `source-${runtimeProfileId}`,
+        persistent: true,
+      }),
+      `cold session start ${index}`,
+    );
     assert.equal(started.session.source, `source-${runtimeProfileId}`);
 
     await bounded(adapter.stop(binding), `stop ${index}`);
     const restarted = await bounded(adapter.acquire(binding), `restart acquire ${index}`);
     assert.notEqual(restarted, cold, "restart 必须取得新 generation handle");
-    const resumed = await bounded(restarted.sessionResume({
-      sessionId: started.session.id,
-    }), `restart resume ${index}`);
+    const resumed = await bounded(
+      restarted.sessionResume({
+        sessionId: started.session.id,
+      }),
+      `restart resume ${index}`,
+    );
     assert.equal(resumed.session.id, started.session.id);
     await bounded(adapter.stop(binding), `restart stop ${index}`);
   }
@@ -93,7 +101,9 @@ function makeHost(runtimeProfileId) {
   assert.equal(stopped, created);
   assert.equal(pool.entries.size, 0);
   assert.equal(adapter.handles.size, 0);
-  console.log(`PASS Runtime cold/warm/restart soak ${cycles}/${cycles}; hosts=${created}; residual=0`);
+  console.log(
+    `PASS Runtime cold/warm/restart soak ${cycles}/${cycles}; hosts=${created}; residual=0`,
+  );
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

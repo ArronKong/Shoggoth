@@ -15,14 +15,22 @@ function validUsd(value) {
 }
 
 function estimateUsageCost(model, parts, rates = RATES) {
-  const key = typeof model === "string" ? model.toLowerCase().replace(/^openai\//u, "").replace(/-\d{4}-\d{2}-\d{2}$/u, "") : "";
+  const key =
+    typeof model === "string"
+      ? model
+          .toLowerCase()
+          .replace(/^openai\//u, "")
+          .replace(/-\d{4}-\d{2}-\d{2}$/u, "")
+      : "";
   const rate = rates[key];
   if (!rate) return null;
   const fields = ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"];
-  if (fields.some(field => !Number.isFinite(parts[field] ?? 0) || (parts[field] ?? 0) < 0)) return null;
+  if (fields.some((field) => !Number.isFinite(parts[field] ?? 0) || (parts[field] ?? 0) < 0))
+    return null;
   // input/output here are exclusive of caches/reasoning respectively.
-  const total = fields.reduce((sum, field, index) => sum + (parts[field] || 0) * rate[index], 0)
-    + (parts.reasoningTokens || 0) * rate[3];
+  const total =
+    fields.reduce((sum, field, index) => sum + (parts[field] || 0) * rate[index], 0) +
+    (parts.reasoningTokens || 0) * rate[3];
   return total / 1_000_000;
 }
 

@@ -14,8 +14,11 @@ function contains(root, target) {
 }
 
 function folderName(displayName) {
-  const cleaned = displayName.normalize("NFKC")
-    .replace(/[\\/:*?"<>|\p{Cc}]/gu, "-").trim().replace(/^[. ]+|[. ]+$/gu, "");
+  const cleaned = displayName
+    .normalize("NFKC")
+    .replace(/[\\/:*?"<>|\p{Cc}]/gu, "-")
+    .trim()
+    .replace(/^[. ]+|[. ]+$/gu, "");
   let result = "";
   let bytes = 0;
   for (const character of cleaned) {
@@ -36,8 +39,13 @@ function suffixedName(entry, used, bases) {
 }
 
 function describeAgentDirectory(paths, profile) {
-  if (typeof paths?.agentsDir !== "string" || !path.isAbsolute(paths.agentsDir)
-    || typeof profile?.id !== "string" || !PROFILE_ID.test(profile.id)) return undefined;
+  if (
+    typeof paths?.agentsDir !== "string" ||
+    !path.isAbsolute(paths.agentsDir) ||
+    typeof profile?.id !== "string" ||
+    !PROFILE_ID.test(profile.id)
+  )
+    return undefined;
   const agentDir = path.join(paths.agentsDir, profile.id);
   const fallback = { path: agentDir, exists: false };
   try {
@@ -47,15 +55,24 @@ function describeAgentDirectory(paths, profile) {
     if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return fallback;
     const target = path.relative(directory, agentDir);
     const matches = (name) => {
-      try { return fs.readlinkSync(path.join(directory, name)) === target; }
-      catch { return false; }
+      try {
+        return fs.readlinkSync(path.join(directory, name)) === target;
+      } catch {
+        return false;
+      }
     };
     // A collision can give this profile a suffixed name on disk.
     const preferred = typeof profile.name === "string" ? folderName(profile.name) : "";
-    const name = preferred && matches(preferred) ? preferred
-      : fs.readdirSync(directory, { withFileTypes: true }).find(item => item.isSymbolicLink() && matches(item.name))?.name;
+    const name =
+      preferred && matches(preferred)
+        ? preferred
+        : fs
+            .readdirSync(directory, { withFileTypes: true })
+            .find((item) => item.isSymbolicLink() && matches(item.name))?.name;
     if (name) return { path: path.join(directory, name), exists: true };
-  } catch { /* A link can disappear while the Service refreshes the names. */ }
+  } catch {
+    /* A link can disappear while the Service refreshes the names. */
+  }
   return fallback;
 }
 
@@ -63,14 +80,23 @@ function describeAgentDirectory(paths, profile) {
 // state tree so its readers and backups only encounter the real ID directories.
 function syncAgentNameLinks(paths, profiles) {
   const directory = path.join(paths.userDataRoot, LINKS_DIRECTORY);
-  if (!contains(paths.trustedRoot, directory) || contains(paths.stateDir, directory)
-    || fs.realpathSync(paths.userDataRoot) !== paths.userDataRoot
-    || fs.realpathSync(paths.agentsDir) !== paths.agentsDir) {
-    throw serviceError("UNSAFE_PATH", "Agent folder links require a canonical path outside the Service state");
+  if (
+    !contains(paths.trustedRoot, directory) ||
+    contains(paths.stateDir, directory) ||
+    fs.realpathSync(paths.userDataRoot) !== paths.userDataRoot ||
+    fs.realpathSync(paths.agentsDir) !== paths.agentsDir
+  ) {
+    throw serviceError(
+      "UNSAFE_PATH",
+      "Agent folder links require a canonical path outside the Service state",
+    );
   }
   assertPrivateDirectory(paths.agentsDir);
-  try { fs.mkdirSync(directory, { mode: 0o700 }); }
-  catch (error) { if (error.code !== "EEXIST") throw error; }
+  try {
+    fs.mkdirSync(directory, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
   assertPrivateDirectory(directory);
 
   const prefix = path.relative(directory, paths.agentsDir) + path.sep;
@@ -90,8 +116,14 @@ function syncAgentNameLinks(paths, profiles) {
   const entries = [];
   const bases = new Map();
   for (const profile of profiles) {
-    if (typeof profile.id !== "string" || !PROFILE_ID.test(profile.id)
-      || !fs.lstatSync(path.join(paths.agentsDir, profile.id), { throwIfNoEntry: false })?.isDirectory()) continue;
+    if (
+      typeof profile.id !== "string" ||
+      !PROFILE_ID.test(profile.id) ||
+      !fs
+        .lstatSync(path.join(paths.agentsDir, profile.id), { throwIfNoEntry: false })
+        ?.isDirectory()
+    )
+      continue;
     const base = folderName(profile.name);
     const key = filenameKey(base);
     entries.push({ id: profile.id, base, key, target: prefix + profile.id });
@@ -101,8 +133,10 @@ function syncAgentNameLinks(paths, profiles) {
 
   const wanted = new Map();
   for (const entry of entries) {
-    const name = bases.get(entry.key) === 1 && !used.has(entry.key)
-      ? entry.base : suffixedName(entry, used, bases);
+    const name =
+      bases.get(entry.key) === 1 && !used.has(entry.key)
+        ? entry.base
+        : suffixedName(entry, used, bases);
     wanted.set(name, entry);
     used.add(filenameKey(name));
   }

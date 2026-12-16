@@ -4,7 +4,7 @@ const { checkedVoiceText } = require("./desktop-companion-context");
 
 // All state belongs to one open Companion panel. Each utterance still has a
 // separate transcript, abort controller, tool IDs, grants and playback queue.
-const digest = s => createHash("sha256").update(s).digest("hex");
+const digest = (s) => createHash("sha256").update(s).digest("hex");
 function sessionKey(profile, direct, context) {
   // History grows as the socket answers. Re-seed it only after a reconnect.
   const { history, ...settings } = context ?? {};
@@ -13,20 +13,29 @@ function sessionKey(profile, direct, context) {
 function describeScreen(frame, key) {
   if (!Array.isArray(frame.windows)) return;
   const clean = (s, limit) => {
-    if (typeof s !== "string" || /[\\/\u0000-\u001f\u202a-\u202e\u2066-\u2069]|[\w.+-]+@[\w.-]+\./u.test(s)) return "";
+    if (
+      typeof s !== "string" ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: preserve baseline control-character regex
+      /[\\/\u0000-\u001f\u202a-\u202e\u2066-\u2069]|[\w.+-]+@[\w.-]+\./u.test(s)
+    )
+      return "";
     return Array.from(checkedVoiceText(s, key)).slice(0, limit).join("");
   };
   const windows = [];
   const frontmost = clean(frame.windows[0]?.app, 64);
   for (const entry of frame.windows.slice(0, 20)) {
-    const app = clean(entry?.app, 64), title = clean(entry?.title, 96);
+    const app = clean(entry?.app, 64),
+      title = clean(entry?.title, 96);
     if (!app) continue;
     windows.push({ app, ...(title && title !== app && { title }) });
   }
   if (windows.length) return { ...(frontmost && { frontmost }), visible: windows };
 }
 function frameKey(frame) {
-  return createHash("sha256").update(frame.data).update(JSON.stringify([frame.context, frame.frame])).digest("hex");
+  return createHash("sha256")
+    .update(frame.data)
+    .update(JSON.stringify([frame.context, frame.frame]))
+    .digest("hex");
 }
 
 // Keep only the newest checked image while the provider's video slot is busy.
@@ -47,24 +56,35 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
   function acquire(key, open) {
     const old = connection;
     clearTimeout(idleTimer);
-    if (old?.ready && !old.busy && old.key === key && old.socket.readyState === 1 && !old.expiring) {
+    if (
+      old?.ready &&
+      !old.busy &&
+      old.key === key &&
+      old.socket.readyState === 1 &&
+      !old.expiring
+    ) {
       old.busy = true;
       return { socket: old.socket, reused: true };
     }
     close();
     const socket = open();
-    const conn = connection = { key, socket, busy: true, sentAt: -Infinity };
-    const retire = () => { if (connection === conn) close(); };
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const conn = (connection = { key, socket, busy: true, sentAt: -Infinity });
+    const retire = () => {
+      if (connection === conn) close();
+    };
     socket.on("error", retire);
     socket.once("close", retire);
     // Between utterances no handler may start a tool or a reply.
-    socket.on("message", raw => {
+    socket.on("message", (raw) => {
       if (connection !== conn || (conn.busy && !raw.includes('"goAway"'))) return;
       try {
         const e = JSON.parse(raw.toString());
         if (e.goAway) conn.expiring = true;
         if (!conn.busy && (e.error || e.toolCall || e.serverContent?.modelTurn)) retire();
-      } catch { retire(); }
+      } catch {
+        retire();
+      }
     });
     return { socket, reused: false };
   }
@@ -93,13 +113,19 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     try {
       if (c.socket.readyState !== 1 || c.socket.bufferedAmount > 3 * 1024 * 1024) return close();
       if (c.last !== frame.key) {
-        c.socket.send(JSON.stringify({ realtimeInput: { video: { mimeType: "image/jpeg", data: frame.data } } }));
+        c.socket.send(
+          JSON.stringify({
+            realtimeInput: { video: { mimeType: "image/jpeg", data: frame.data } },
+          }),
+        );
         c.sentAt = performance.now();
         c.last = frame.key;
       }
       c.resolve?.(true);
       c.waiting = c.resolve = null;
-    } catch { close(); }
+    } catch {
+      close();
+    }
   }
   function update(frame) {
     const c = connection;
@@ -107,7 +133,10 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     const key = frameKey(frame);
     if (c.last === key && !c.pending) return Promise.resolve(true);
     c.pending = { key, data: frame.data };
-    const waiting = c.waiting ??= new Promise(resolve => { c.resolve = resolve; });
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const waiting = (c.waiting ??= new Promise((resolve) => {
+      c.resolve = resolve;
+    }));
     flush(c);
     return waiting;
   }
@@ -116,7 +145,16 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     connection.ready = true;
     flush(connection);
   }
-  return { acquire, ready, release, update, close, get connected() { return !!connection; } };
+  return {
+    acquire,
+    ready,
+    release,
+    update,
+    close,
+    get connected() {
+      return !!connection;
+    },
+  };
 }
 
 module.exports = { createGeminiSession, describeScreen, sessionKey };

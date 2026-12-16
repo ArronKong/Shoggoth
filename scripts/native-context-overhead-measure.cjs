@@ -14,21 +14,39 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const DEFAULT_ROOT = path.join(os.homedir(), "Library", "Application Support", "Shoggoth", "shoggoth-core");
+const DEFAULT_ROOT = path.join(
+  os.homedir(),
+  "Library",
+  "Application Support",
+  "Shoggoth",
+  "shoggoth-core",
+);
 
 // events: transcript payloads in order. Returns the first tool-free turn's usage.
 function firstToolFreeTurn(events) {
-  let sawUser = false, tools = 0;
+  let sawUser = false,
+    tools = 0;
   for (const event of events) {
-    if (event?.kind === "user") { sawUser = true; tools = 0; continue; }
-    if (event?.kind === "tool_call") { tools += 1; continue; }
+    if (event?.kind === "user") {
+      sawUser = true;
+      tools = 0;
+      continue;
+    }
+    if (event?.kind === "tool_call") {
+      tools += 1;
+      continue;
+    }
     const content = event?.content;
     if (event?.kind !== "status" || content?.transcriptType !== "terminal") continue;
     if (!sawUser) continue;
     const usage = content.responseMetadata?.usage;
     if (tools !== 0 || !Number.isSafeInteger(usage?.inputTokens)) return null;
-    return { runtime: event.runtimeRef?.runtime ?? null, inputTokens: usage.inputTokens,
-      cachedInputTokens: usage.cachedInputTokens ?? null, occurredAt: event.occurredAt ?? null };
+    return {
+      runtime: event.runtimeRef?.runtime ?? null,
+      inputTokens: usage.inputTokens,
+      cachedInputTokens: usage.cachedInputTokens ?? null,
+      occurredAt: event.occurredAt ?? null,
+    };
   }
   return null;
 }
@@ -40,19 +58,32 @@ function summarize(samples) {
     if (!byRuntime.has(sample.runtime)) byRuntime.set(sample.runtime, []);
     byRuntime.get(sample.runtime).push(sample);
   }
-  return [...byRuntime].sort(([a], [b]) => a.localeCompare(b)).map(([runtime, list]) => {
-    const values = list.map(item => item.inputTokens).sort((a, b) => a - b);
-    const latest = list.reduce((a, b) => ((b.occurredAt ?? 0) > (a.occurredAt ?? 0) ? b : a));
-    return { runtime, samples: values.length, min: values[0], median: values[Math.floor((values.length - 1) / 2)],
-      max: values.at(-1), latest: latest.inputTokens, latestAt: latest.occurredAt };
-  });
+  return [...byRuntime]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([runtime, list]) => {
+      const values = list.map((item) => item.inputTokens).sort((a, b) => a - b);
+      const latest = list.reduce((a, b) => ((b.occurredAt ?? 0) > (a.occurredAt ?? 0) ? b : a));
+      return {
+        runtime,
+        samples: values.length,
+        min: values[0],
+        median: values[Math.floor((values.length - 1) / 2)],
+        max: values.at(-1),
+        latest: latest.inputTokens,
+        latestAt: latest.occurredAt,
+      };
+    });
 }
 
 function readTranscript(file) {
   const events = [];
   for (const line of fs.readFileSync(file, "utf8").split("\n")) {
     if (!line) continue;
-    try { events.push(JSON.parse(line).payload); } catch { /* skip a torn line */ }
+    try {
+      events.push(JSON.parse(line).payload);
+    } catch {
+      /* skip a torn line */
+    }
   }
   return events;
 }
@@ -83,8 +114,10 @@ if (require.main === module) {
     process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
   } else {
     for (const row of rows) {
-      console.log(`${row.runtime.padEnd(18)} n=${String(row.samples).padStart(3)}  min=${row.min}  median=${row.median}`
-        + `  max=${row.max}  latest=${row.latest}`);
+      console.log(
+        `${row.runtime.padEnd(18)} n=${String(row.samples).padStart(3)}  min=${row.min}  median=${row.median}` +
+          `  max=${row.max}  latest=${row.latest}`,
+      );
     }
   }
 }

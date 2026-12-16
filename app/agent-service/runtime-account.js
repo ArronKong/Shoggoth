@@ -89,13 +89,7 @@ const DEFAULT_RUNTIME_ACCOUNTS = Object.freeze([
     "system",
     "system-default",
   ),
-  defaultAccount(
-    NATIVE_PI_RUNTIME_ACCOUNT_ID,
-    "pi",
-    "native-user",
-    "system",
-    "system-default",
-  ),
+  defaultAccount(NATIVE_PI_RUNTIME_ACCOUNT_ID, "pi", "native-user", "system", "system-default"),
   defaultAccount(
     NATIVE_CLAUDE_CODE_RUNTIME_ACCOUNT_ID,
     "claude-code",
@@ -149,8 +143,12 @@ function exactRuntimeAccount(record) {
   let descriptors;
   let keys;
   try {
-    if (!record || typeof record !== "object" || Array.isArray(record)
-      || Object.getPrototypeOf(record) !== Object.prototype) {
+    if (
+      !record ||
+      typeof record !== "object" ||
+      Array.isArray(record) ||
+      Object.getPrototypeOf(record) !== Object.prototype
+    ) {
       throw invalidRuntimeAccount("RuntimeAccount must be a plain object");
     }
     keys = Reflect.ownKeys(record);
@@ -160,9 +158,12 @@ function exactRuntimeAccount(record) {
     throw invalidRuntimeAccount("RuntimeAccount cannot be inspected safely");
   }
   const fields = Object.hasOwn(descriptors, "maxActive")
-    ? [...RUNTIME_ACCOUNT_FIELDS, "maxActive"] : RUNTIME_ACCOUNT_FIELDS;
-  if (keys.length !== fields.length
-    || keys.some((key) => typeof key !== "string" || !fields.includes(key))) {
+    ? [...RUNTIME_ACCOUNT_FIELDS, "maxActive"]
+    : RUNTIME_ACCOUNT_FIELDS;
+  if (
+    keys.length !== fields.length ||
+    keys.some((key) => typeof key !== "string" || !fields.includes(key))
+  ) {
     throw invalidRuntimeAccount("RuntimeAccount fields are invalid");
   }
   for (const field of fields) {
@@ -171,9 +172,7 @@ function exactRuntimeAccount(record) {
       throw invalidRuntimeAccount(`RuntimeAccount.${field} must be an enumerable data property`);
     }
   }
-  return Object.fromEntries(
-    fields.map((field) => [field, descriptors[field].value]),
-  );
+  return Object.fromEntries(fields.map((field) => [field, descriptors[field].value]));
 }
 
 function validOpaqueId(value) {
@@ -190,9 +189,7 @@ function assertFixedDefaultIdentity(account) {
     throw invalidRuntimeAccount("RuntimeAccount default id is not reserved");
   }
   if (!fixed) return;
-  for (const field of [
-    "runtime", "kind", "installationKind", "homeKind", "isDefault",
-  ]) {
+  for (const field of ["runtime", "kind", "installationKind", "homeKind", "isDefault"]) {
     if (account[field] !== fixed[field]) {
       throw invalidRuntimeAccount(`RuntimeAccount.${field} conflicts with its reserved identity`);
     }
@@ -216,32 +213,43 @@ function validateRuntimeAccountShape(record) {
   if (!HOME_KIND_SET.has(account.homeKind)) {
     throw invalidRuntimeAccount("RuntimeAccount.homeKind is invalid");
   }
-  if (account.providerRef !== null
-    && (typeof account.providerRef !== "string"
-      || !PROVIDER_REF_PATTERN.test(account.providerRef))) {
+  if (
+    account.providerRef !== null &&
+    (typeof account.providerRef !== "string" || !PROVIDER_REF_PATTERN.test(account.providerRef))
+  ) {
     throw invalidRuntimeAccount("RuntimeAccount.providerRef is invalid");
   }
   if (typeof account.isDefault !== "boolean") {
     throw invalidRuntimeAccount("RuntimeAccount.isDefault must be a boolean");
   }
-  if (!validTimestamp(account.createdAt) || !validTimestamp(account.updatedAt)
-    || (account.createdAt !== null && account.updatedAt !== null
-      && account.updatedAt < account.createdAt)) {
+  if (
+    !validTimestamp(account.createdAt) ||
+    !validTimestamp(account.updatedAt) ||
+    (account.createdAt !== null &&
+      account.updatedAt !== null &&
+      account.updatedAt < account.createdAt)
+  ) {
     throw invalidRuntimeAccount("RuntimeAccount timestamps are invalid");
   }
 
   if (account.kind === "native-user") {
-    if (account.installationKind !== "system" || account.homeKind !== "system-default"
-      || account.providerRef !== null) {
+    if (
+      account.installationKind !== "system" ||
+      account.homeKind !== "system-default" ||
+      account.providerRef !== null
+    ) {
       throw invalidRuntimeAccount("Native RuntimeAccount configuration is invalid");
     }
     const fixed = DEFAULT_ACCOUNT_BY_ID.get(account.id);
     if (!fixed || fixed.kind !== "native-user") {
       throw invalidRuntimeAccount("Native RuntimeAccount must use its reserved default identity");
     }
-  } else if ((account.installationKind !== "bundled"
-      && !(account.runtime.startsWith("ext-") && account.installationKind === "system")) || account.homeKind !== "managed-shared"
-    || (account.runtime !== "codex" && account.providerRef !== null)) {
+  } else if (
+    (account.installationKind !== "bundled" &&
+      !(account.runtime.startsWith("ext-") && account.installationKind === "system")) ||
+    account.homeKind !== "managed-shared" ||
+    (account.runtime !== "codex" && account.providerRef !== null)
+  ) {
     throw invalidRuntimeAccount("Managed RuntimeAccount configuration is invalid");
   }
 
@@ -251,12 +259,19 @@ function validateRuntimeAccountShape(record) {
 
 function validateRuntimeAccount(record) {
   const account = validateRuntimeAccountShape(record);
-  if (Object.hasOwn(account, "maxActive") && account.maxActive !== null
-    && (!Number.isSafeInteger(account.maxActive) || account.maxActive < 1 || account.maxActive > 100)) {
-    throw invalidRuntimeAccount("RuntimeAccount.maxActive must be null or an integer from 1 to 100");
+  if (
+    Object.hasOwn(account, "maxActive") &&
+    account.maxActive !== null &&
+    (!Number.isSafeInteger(account.maxActive) || account.maxActive < 1 || account.maxActive > 100)
+  ) {
+    throw invalidRuntimeAccount(
+      "RuntimeAccount.maxActive must be null or an integer from 1 to 100",
+    );
   }
   if (account.providerRef !== null) {
-    throw invalidRuntimeAccount("RuntimeAccount.providerRef must be null; credentials belong to the Agent provider");
+    throw invalidRuntimeAccount(
+      "RuntimeAccount.providerRef must be null; credentials belong to the Agent provider",
+    );
   }
   return account;
 }
@@ -272,9 +287,16 @@ function freezeRuntimeAccount(record) {
 function profileRuntime(profile) {
   let descriptor;
   try {
-    if (!profile || typeof profile !== "object" || Array.isArray(profile)
-      || Object.getPrototypeOf(profile) !== Object.prototype) {
-      throw runtimeAccountError("RUNTIME_ACCOUNT_PROFILE_INVALID", "AgentProfile must be a plain object");
+    if (
+      !profile ||
+      typeof profile !== "object" ||
+      Array.isArray(profile) ||
+      Object.getPrototypeOf(profile) !== Object.prototype
+    ) {
+      throw runtimeAccountError(
+        "RUNTIME_ACCOUNT_PROFILE_INVALID",
+        "AgentProfile must be a plain object",
+      );
     }
     descriptor = Object.getOwnPropertyDescriptor(profile, "runtime");
   } catch (error) {
@@ -284,8 +306,11 @@ function profileRuntime(profile) {
       "AgentProfile cannot be inspected safely",
     );
   }
-  if (!descriptor?.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, "value")
-    || !validRuntime(descriptor.value)) {
+  if (
+    !descriptor?.enumerable ||
+    !Object.prototype.hasOwnProperty.call(descriptor, "value") ||
+    !validRuntime(descriptor.value)
+  ) {
     throw runtimeAccountError("RUNTIME_ACCOUNT_PROFILE_INVALID", "AgentProfile.runtime is invalid");
   }
   return descriptor.value;

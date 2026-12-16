@@ -10,9 +10,10 @@ function resolveDesktopProxyPort({ isPackaged, env = process.env } = {}) {
   if (isPackaged) return DEFAULT_PROXY_PORT;
   const value = env[DEVELOPMENT_PORT_VARIABLE];
   if (value === undefined || value === "") return DEFAULT_PROXY_PORT;
-  if (typeof value !== "string" || !/^[1-9][0-9]{0,4}$/u.test(value)
-    || Number(value) > 65535) {
-    throw Object.assign(new Error("Development proxy port is invalid"), { code: "DESKTOP_DEVELOPMENT_PROXY_PORT_INVALID" });
+  if (typeof value !== "string" || !/^[1-9][0-9]{0,4}$/u.test(value) || Number(value) > 65535) {
+    throw Object.assign(new Error("Development proxy port is invalid"), {
+      code: "DESKTOP_DEVELOPMENT_PROXY_PORT_INVALID",
+    });
   }
   return Number(value);
 }

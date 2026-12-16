@@ -10,8 +10,18 @@ const { serviceError } = require("./security");
 const unsafe = () => serviceError("UNSAFE_PATH", "Agent 附件接收路径无效");
 
 function inboundTarget(root, id, name) {
-  if (![id, name].every(part => typeof part === "string" && part.length && path.basename(part) === part
-    && part !== "." && part !== ".." && !part.includes("\0"))) throw unsafe();
+  if (
+    ![id, name].every(
+      (part) =>
+        typeof part === "string" &&
+        part.length &&
+        path.basename(part) === part &&
+        part !== "." &&
+        part !== ".." &&
+        !part.includes("\0"),
+    )
+  )
+    throw unsafe();
   return path.join(root, "inbound", id, name);
 }
 
@@ -27,8 +37,11 @@ function existingCopy(target) {
 function publish(root, id, name, original) {
   const target = inboundTarget(root, id, name);
   const enter = (component, expected) => {
-    try { fs.mkdirSync(component, { mode: 0o700 }); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
+    try {
+      fs.mkdirSync(component, { mode: 0o700 });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
     if (!fs.lstatSync(component).isDirectory()) throw unsafe();
     process.chdir(component);
     if (fs.realpathSync(".") !== expected) throw unsafe();
@@ -43,8 +56,11 @@ function publish(root, id, name, original) {
   const temp = path.join(stage, "file");
   try {
     fs.copyFileSync(original, temp, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL);
-    try { fs.linkSync(temp, name); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
+    try {
+      fs.linkSync(temp, name);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
@@ -53,26 +69,38 @@ function publish(root, id, name, original) {
 
 function deliveryError(error) {
   if (error.stderr?.toString().trim() === "UNSAFE_PATH") return unsafe();
-  return serviceError("CHAT_ATTACHMENT_DELIVERY_FAILED", "附件未能写入 Agent 的 inbound 目录", error);
+  return serviceError(
+    "CHAT_ATTACHMENT_DELIVERY_FAILED",
+    "附件未能写入 Agent 的 inbound 目录",
+    error,
+  );
 }
 
 // Single-file callers supply Service paths and the owning profile. Batch
 // preparation resolves the same workspace once for all attachments.
 function delivery(workspaceOrPaths, args) {
   const direct = typeof workspaceOrPaths === "string";
-  const root = direct ? workspaceOrPaths : fs.realpathSync(ensureAgentWorkspace(workspaceOrPaths, args.shift()));
+  const root = direct
+    ? workspaceOrPaths
+    : fs.realpathSync(ensureAgentWorkspace(workspaceOrPaths, args.shift()));
   const [attachment, original] = args;
   const name = path.basename(original);
   const target = inboundTarget(root, attachment.id, name);
-  return { target, args: [__filename, root, attachment.id, name, original],
-    options: { cwd: root, env: { ELECTRON_RUN_AS_NODE: "1" }, timeout: 30_000 } };
+  return {
+    target,
+    args: [__filename, root, attachment.id, name, original],
+    options: { cwd: root, env: { ELECTRON_RUN_AS_NODE: "1" }, timeout: 30_000 },
+  };
 }
 
 function deliverInboundFile(workspaceOrPaths, ...args) {
   const job = delivery(workspaceOrPaths, args);
   if (!existingCopy(job.target)) {
-    try { execFileSync(process.execPath, job.args, { ...job.options, stdio: "pipe" }); }
-    catch (error) { throw deliveryError(error); }
+    try {
+      execFileSync(process.execPath, job.args, { ...job.options, stdio: "pipe" });
+    } catch (error) {
+      throw deliveryError(error);
+    }
   }
   return job.target;
 }
@@ -80,15 +108,22 @@ function deliverInboundFile(workspaceOrPaths, ...args) {
 async function deliverInboundFileAsync(workspaceOrPaths, ...args) {
   const job = delivery(workspaceOrPaths, args);
   if (!existingCopy(job.target)) {
-    try { await execFileAsync(process.execPath, job.args, job.options); }
-    catch (error) { throw deliveryError(error); }
+    try {
+      await execFileAsync(process.execPath, job.args, job.options);
+    } catch (error) {
+      throw deliveryError(error);
+    }
   }
   return job.target;
 }
 
 if (require.main === module) {
-  try { publish(...process.argv.slice(2)); }
-  catch (error) { process.stderr.write(error.code || "CHAT_ATTACHMENT_DELIVERY_FAILED"); process.exitCode = 1; }
+  try {
+    publish(...process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write(error.code || "CHAT_ATTACHMENT_DELIVERY_FAILED");
+    process.exitCode = 1;
+  }
 }
 
 module.exports = { deliverInboundFile, deliverInboundFileAsync };

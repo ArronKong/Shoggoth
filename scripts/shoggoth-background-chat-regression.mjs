@@ -22,13 +22,22 @@ try {
     trustedRoot: root,
   });
   const profile = {
-    id: "profile-1", backendId: "shoggoth", agentId: "shoggoth-profile-1", name: "Shoggoth",
-    runtime: "codex", runtimeProfileId: "shoggoth-profile-1",
-    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID, providerRef: null,
-    defaultModel: null, defaultCwd: null,
+    id: "profile-1",
+    backendId: "shoggoth",
+    agentId: "shoggoth-profile-1",
+    name: "Shoggoth",
+    runtime: "codex",
+    runtimeProfileId: "shoggoth-profile-1",
+    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+    providerRef: null,
+    defaultModel: null,
+    defaultCwd: null,
     permissionPolicy: { approvalPolicy: "on-request", sandbox: "read-only" },
-    concurrency: { maxActive: 1, maxWorkspaceWrites: 0 }, isDefault: true, enabled: true,
-    createdAt: 1, updatedAt: 1,
+    concurrency: { maxActive: 1, maxWorkspaceWrites: 0 },
+    isDefault: true,
+    enabled: true,
+    createdAt: 1,
+    updatedAt: 1,
   };
   const session = {
     id: "33333333-3333-4333-8333-333333333333",
@@ -46,98 +55,169 @@ try {
   const transcriptStore = new TranscriptStore({ paths, now: () => 100 });
   transcriptStore.open();
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("user", "one"), runId: "run-1", kind: "user",
-    content: { text: "question" }, runtimeRef: null, contextExcluded: false, occurredAt: 10,
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("user", "one"),
+    runId: "run-1",
+    kind: "user",
+    content: { text: "question" },
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 10,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("status", "turn-started"), runId: "run-1", kind: "status",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("status", "turn-started"),
+    runId: "run-1",
+    kind: "status",
     content: { transcriptType: "status", method: "turn/started", status: "inProgress" },
-    runtimeRef: null, contextExcluded: false, occurredAt: 11,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 11,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("reasoning", "empty"), runId: "run-1", kind: "status",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("reasoning", "empty"),
+    runId: "run-1",
+    kind: "status",
     content: { transcriptType: "reasoning", method: "item/started", reasoning: [] },
-    runtimeRef: null, contextExcluded: false, occurredAt: 12,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 12,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("reasoning", "visible"), runId: "run-1", kind: "status",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("reasoning", "visible"),
+    runId: "run-1",
+    kind: "status",
     content: { transcriptType: "reasoning", method: "item/completed", reasoning: ["inspect"] },
-    runtimeRef: null, contextExcluded: false, occurredAt: 13,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 13,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("plan", "visible"), runId: "run-1", kind: "status",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("plan", "visible"),
+    runId: "run-1",
+    kind: "status",
     content: {
-      transcriptType: "plan", method: "turn/plan/updated",
-      plan: [{ step: "Inspect repository", status: "completed" }, { step: "Apply fix", status: "inProgress" }],
+      transcriptType: "plan",
+      method: "turn/plan/updated",
+      plan: [
+        { step: "Inspect repository", status: "completed" },
+        { step: "Apply fix", status: "inProgress" },
+      ],
     },
-    runtimeRef: null, contextExcluded: false, occurredAt: 13,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 13,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("tool", "failed-start"), runId: "run-1", kind: "tool_call",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("tool", "failed-start"),
+    runId: "run-1",
+    kind: "tool_call",
     content: {
-      transcriptType: "tool.start", method: "item/started",
+      transcriptType: "tool.start",
+      method: "item/started",
       tool: {
-        kind: "mcpToolCall", name: "shoggoth/cron_run_now", status: "inProgress",
+        kind: "mcpToolCall",
+        name: "shoggoth/cron_run_now",
+        status: "inProgress",
         displayArgs: { jobId: "job-1" },
       },
     },
-    runtimeRef: null, contextExcluded: false, occurredAt: 14,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 14,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("tool", "failed-result"), runId: "run-1", kind: "tool_result",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("tool", "failed-result"),
+    runId: "run-1",
+    kind: "tool_result",
     content: {
-      transcriptType: "tool.result", method: "item/completed",
+      transcriptType: "tool.result",
+      method: "item/completed",
       tool: {
-        kind: "mcpToolCall", name: "shoggoth/cron_run_now", status: "failed",
-        resultSummary: "permission denied", durationMs: 250,
+        kind: "mcpToolCall",
+        name: "shoggoth/cron_run_now",
+        status: "failed",
+        resultSummary: "permission denied",
+        durationMs: 250,
       },
     },
-    runtimeRef: null, contextExcluded: false, occurredAt: 15,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 15,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("tool", "completed-start"), runId: "run-1", kind: "tool_call",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("tool", "completed-start"),
+    runId: "run-1",
+    kind: "tool_call",
     content: {
-      transcriptType: "tool.start", method: "item/started",
+      transcriptType: "tool.start",
+      method: "item/started",
       tool: { kind: "mcpToolCall", name: "shoggoth/cron_list", status: "inProgress" },
     },
-    runtimeRef: null, contextExcluded: false, occurredAt: 16,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 16,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("tool", "completed-result"), runId: "run-1", kind: "tool_result",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("tool", "completed-result"),
+    runId: "run-1",
+    kind: "tool_result",
     content: {
-      transcriptType: "tool.result", method: "item/completed",
+      transcriptType: "tool.result",
+      method: "item/completed",
       tool: { kind: "mcpToolCall", name: "shoggoth/cron_list", status: "completed" },
     },
-    runtimeRef: null, contextExcluded: false, occurredAt: 17,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 17,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("assistant", "one"), runId: "run-1", kind: "assistant",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("assistant", "one"),
+    runId: "run-1",
+    kind: "assistant",
     content: { text: "durable answer", transcriptType: "text" },
     runtimeRef: {
-      runtime: "codex", runtimeProfileId: profile.runtimeProfileId,
+      runtime: "codex",
+      runtimeProfileId: profile.runtimeProfileId,
       runtimeAccountId: profile.runtimeAccountId,
-      sessionId: "runtime-session-1", turnId: "runtime-turn-1",
+      sessionId: "runtime-session-1",
+      turnId: "runtime-turn-1",
     },
     contextExcluded: false,
     occurredAt: 20,
   });
   transcriptStore.appendEvent({
-    profileId: profile.id, sessionId: session.id,
-    id: transcriptEventId("error", "one"), runId: "run-1", kind: "error",
+    profileId: profile.id,
+    sessionId: session.id,
+    id: transcriptEventId("error", "one"),
+    runId: "run-1",
+    kind: "error",
     content: {
-      transcriptType: "terminal", status: "interrupted", errorCode: "CODEX_PROMPT_TIMEOUT",
+      transcriptType: "terminal",
+      status: "interrupted",
+      errorCode: "CODEX_PROMPT_TIMEOUT",
     },
-    runtimeRef: null, contextExcluded: false, occurredAt: 21,
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: 21,
   });
   const runtimeHome = path.join(paths.stateDir, "runtimes", "codex", profile.runtimeProfileId);
   fs.mkdirSync(runtimeHome, { recursive: true, mode: 0o700 });
@@ -146,47 +226,64 @@ try {
 
   const chatSessionStore = {
     listSessions: () => [structuredClone(session)],
-    getSession: (key) => key === session.sessionKey ? structuredClone(session) : null,
-    createSession() { throw new Error("unexpected createSession"); },
+    getSession: (key) => (key === session.sessionKey ? structuredClone(session) : null),
+    createSession() {
+      throw new Error("unexpected createSession");
+    },
     listPendingRemoteOperations: () => [],
   };
   const coordinator = {
     listRuns: () => [],
     getRun: () => null,
-    send() { throw new Error("unexpected send"); },
-    subscribeRun() { throw new Error("unexpected subscribe"); },
+    send() {
+      throw new Error("unexpected send");
+    },
+    subscribeRun() {
+      throw new Error("unexpected subscribe");
+    },
   };
   const controller = createChatServiceController({
     paths,
     productStore: {
       listAgentProfiles: () => [structuredClone(profile)],
-      getAgentProfile: (id) => id === profile.id ? structuredClone(profile) : null,
+      getAgentProfile: (id) => (id === profile.id ? structuredClone(profile) : null),
     },
     chatSessionStore,
     transcriptStore,
     coordinator,
-    runtimePool: { get() { throw new Error("Runtime home must not be read"); } },
+    runtimePool: {
+      get() {
+        throw new Error("Runtime home must not be read");
+      },
+    },
     cursorSecret: Buffer.alloc(32, 7),
   });
   await controller.open();
-  const history = await controller.handle("chat.history", {
-    sessionKey: session.sessionKey,
-    cursor: null,
-    limit: 100,
-  }, "response-1");
+  const history = await controller.handle(
+    "chat.history",
+    {
+      sessionKey: session.sessionKey,
+      cursor: null,
+      limit: 100,
+    },
+    "response-1",
+  );
   assert.equal(history.hasMore, false);
   const messages = history.messages.map((item) => item.payload.message);
-  assert.deepEqual(messages.map((message) => [message.role, message.content[0].type]), [
-    ["user", "text"],
-    ["assistant", "thinking"],
-    ["assistant", "plan"],
-    ["assistant", "toolCall"],
-    ["toolResult", "toolResult"],
-    ["assistant", "toolCall"],
-    ["toolResult", "toolResult"],
-    ["assistant", "text"],
-    ["system", "text"],
-  ]);
+  assert.deepEqual(
+    messages.map((message) => [message.role, message.content[0].type]),
+    [
+      ["user", "text"],
+      ["assistant", "thinking"],
+      ["assistant", "plan"],
+      ["assistant", "toolCall"],
+      ["toolResult", "toolResult"],
+      ["assistant", "toolCall"],
+      ["toolResult", "toolResult"],
+      ["assistant", "text"],
+      ["system", "text"],
+    ],
+  );
   assert.equal(messages[1].content[0].thinking, "inspect");
   assert.deepEqual(messages[2].content[0].planEntries, [
     { content: "Inspect repository", status: "completed" },
@@ -201,28 +298,41 @@ try {
   assert.equal(messages[6].content[0].is_error, false);
   assert.equal(messages[7].content[0].text, "durable answer");
   assert.equal(messages[8].content[0].text, "CODEX_PROMPT_TIMEOUT");
-  assert.equal(messages.some((message) => (
-    message.content.some((part) => typeof part.text === "string" && part.text.startsWith("{"))
-  )), false, "结构化 Transcript 事件不得降级成 JSON 错误文本");
+  assert.equal(
+    messages.some((message) =>
+      message.content.some((part) => typeof part.text === "string" && part.text.startsWith("{")),
+    ),
+    false,
+    "结构化 Transcript 事件不得降级成 JSON 错误文本",
+  );
   const pagedIds = [];
   let cursor = null;
   for (let pageIndex = 0; pageIndex < 10; pageIndex += 1) {
-    const page = await controller.handle("chat.history", {
-      sessionKey: session.sessionKey,
-      cursor,
-      limit: 3,
-    }, `response-page-${pageIndex}`);
+    const page = await controller.handle(
+      "chat.history",
+      {
+        sessionKey: session.sessionKey,
+        cursor,
+        limit: 3,
+      },
+      `response-page-${pageIndex}`,
+    );
     pagedIds.unshift(...page.messages.map((item) => item.id));
     if (!page.hasMore) break;
     assert.notEqual(page.nextCursor, null);
     assert.notEqual(page.nextCursor, cursor);
     cursor = page.nextCursor;
   }
-  assert.deepEqual(pagedIds, history.messages.map((item) => item.id),
-    "过滤生命周期事件后分页不得丢失或重复可见消息");
+  assert.deepEqual(
+    pagedIds,
+    history.messages.map((item) => item.id),
+    "过滤生命周期事件后分页不得丢失或重复可见消息",
+  );
   await controller.close();
   transcriptStore.close();
-  console.log("ok - UI/Runtime 退出且 Codex home 删除后，chat.history 仍由 Shoggoth Transcript 返回");
+  console.log(
+    "ok - UI/Runtime 退出且 Codex home 删除后，chat.history 仍由 Shoggoth Transcript 返回",
+  );
   console.log("1 background chat regression passed");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

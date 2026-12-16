@@ -42,28 +42,35 @@ function fixture(options = {}) {
   const shared = options.shared || {
     currentProfile: initialProfile,
     otherProfiles: structuredClone(options.otherProfiles || []),
-    currentAccount: structuredClone(DEFAULT_RUNTIME_ACCOUNTS.find(
-      (account) => account.id === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    )),
-    providers: new Map([[PROVIDER_ID, provider()], [
-    "provider-openai",
-    provider({
-      id: "provider-openai",
-      kind: "openai-api-key",
-      name: "OpenAI API Key",
-      baseUrl: null,
-      credentialRef: null,
-      model: "gpt-5",
-    }),
-    ]]),
+    currentAccount: structuredClone(
+      DEFAULT_RUNTIME_ACCOUNTS.find(
+        (account) => account.id === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+      ),
+    ),
+    providers: new Map([
+      [PROVIDER_ID, provider()],
+      [
+        "provider-openai",
+        provider({
+          id: "provider-openai",
+          kind: "openai-api-key",
+          name: "OpenAI API Key",
+          baseUrl: null,
+          credentialRef: null,
+          model: "gpt-5",
+        }),
+      ],
+    ]),
     ledger: new Map(),
     completeError: null,
   };
   if (!Array.isArray(shared.otherProfiles)) shared.otherProfiles = [];
   if (!shared.currentAccount) {
-    shared.currentAccount = structuredClone(DEFAULT_RUNTIME_ACCOUNTS.find(
-      (account) => account.id === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    ));
+    shared.currentAccount = structuredClone(
+      DEFAULT_RUNTIME_ACCOUNTS.find(
+        (account) => account.id === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+      ),
+    );
   }
   const providers = shared.providers;
   const calls = [];
@@ -71,8 +78,9 @@ function fixture(options = {}) {
   const productStore = {
     getAgentProfile(id) {
       calls.push(["getAgentProfile", id]);
-      const selected = [shared.currentProfile, ...shared.otherProfiles]
-        .find((candidate) => candidate.id === id);
+      const selected = [shared.currentProfile, ...shared.otherProfiles].find(
+        (candidate) => candidate.id === id,
+      );
       return structuredClone(selected || null);
     },
     listAgentProfiles() {
@@ -102,7 +110,10 @@ function fixture(options = {}) {
     lookupMcpToolCall(input) {
       calls.push(["ledger.lookup", structuredClone(input)]);
       const existing = shared.ledger.get(`${input.profileId}\0${input.callId}`) || null;
-      if (existing && (existing.name !== input.name || existing.fingerprint !== input.fingerprint)) {
+      if (
+        existing &&
+        (existing.name !== input.name || existing.fingerprint !== input.fingerprint)
+      ) {
         throw Object.assign(new Error("ledger conflict"), { code: "MCP_TOOL_CALL_CONFLICT" });
       }
       return structuredClone(existing);
@@ -153,25 +164,32 @@ function fixture(options = {}) {
               async accountRead() {
                 calls.push(["runtime.accountRead"]);
                 if (options.runtimeReadError) throw options.runtimeReadError;
-                return structuredClone(options.runtimeAccountResult || {
-                  account: { type: "chatgpt", planType: "plus" },
-                  requiresOpenaiAuth: true,
-                });
+                return structuredClone(
+                  options.runtimeAccountResult || {
+                    account: { type: "chatgpt", planType: "plus" },
+                    requiresOpenaiAuth: true,
+                  },
+                );
               },
             }),
         async modelList(params) {
           calls.push(["runtime.modelList", structuredClone(params)]);
-          const models = options.models || [{
-            id: "gpt-5",
-            model: "gpt-5",
-            displayName: "GPT-5",
-            description: "ChatGPT fixture model",
-            contextWindow: 128_000, contextWindowKind: "total", configuredOutputTokens: 20_000, inputTokenLimit: 120_000,
-            hidden: false,
-            isDefault: true,
-            defaultReasoningEffort: "medium",
-            supportedReasoningEfforts: [],
-          }];
+          const models = options.models || [
+            {
+              id: "gpt-5",
+              model: "gpt-5",
+              displayName: "GPT-5",
+              description: "ChatGPT fixture model",
+              contextWindow: 128_000,
+              contextWindowKind: "total",
+              configuredOutputTokens: 20_000,
+              inputTokenLimit: 120_000,
+              hidden: false,
+              isDefault: true,
+              defaultReasoningEffort: "medium",
+              supportedReasoningEfforts: [],
+            },
+          ];
           return { data: structuredClone(models), nextCursor: null };
         },
       };
@@ -189,21 +207,26 @@ function fixture(options = {}) {
   const accountAuthManager = {
     async read(input) {
       calls.push(["auth.read", structuredClone(input)]);
-      return options.authResult || {
-        account: { type: "chatgpt", planType: "plus" },
-        requiresOpenaiAuth: true,
-        login: null,
-      };
+      return (
+        options.authResult || {
+          account: { type: "chatgpt", planType: "plus" },
+          requiresOpenaiAuth: true,
+          login: null,
+        }
+      );
     },
   };
   const bootstrap = {
     async configureOpenAiApiKey(input) {
-      calls.push(["bootstrap.configure", {
-        profileId: input.profile.id,
-        providerId: input.provider.id,
-        defaultModel: input.defaultModel,
-        secret: input.secret,
-      }]);
+      calls.push([
+        "bootstrap.configure",
+        {
+          profileId: input.profile.id,
+          providerId: input.provider.id,
+          defaultModel: input.defaultModel,
+          secret: input.secret,
+        },
+      ]);
       input.assertCurrent();
       if (options.bootstrapError) throw options.bootstrapError;
       return {
@@ -227,10 +250,13 @@ function fixture(options = {}) {
       };
     },
     async clearUnreferencedOpenAiApiKey(input) {
-      calls.push(["bootstrap.clear", {
-        profileId: input.profile.id,
-        providerRef: input.providerRef,
-      }]);
+      calls.push([
+        "bootstrap.clear",
+        {
+          profileId: input.profile.id,
+          providerRef: input.providerRef,
+        },
+      ]);
       input.assertCurrent();
       if (options.clearError) throw options.clearError;
       return { cleared: true };
@@ -257,8 +283,12 @@ function fixture(options = {}) {
     calls,
     providers,
     shared,
-    get profile() { return structuredClone(shared.currentProfile); },
-    get nowCalls() { return nowCalls; },
+    get profile() {
+      return structuredClone(shared.currentProfile);
+    },
+    get nowCalls() {
+      return nowCalls;
+    },
   };
 }
 
@@ -274,21 +304,30 @@ function bindParams(overrides = {}) {
 }
 
 async function testProtocolIsExactDescriptorSafeAndNeverReturnsSecrets() {
-  assert.deepEqual(validateProfileServiceParams("profile.models.list", {
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-    cursor: null,
-    limit: 100,
-  }), {
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-    cursor: null,
-    limit: 100,
-  });
-  assert.deepEqual(validateProfileServiceParams("profile.auth.read", {
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-  }), { profileId: DEFAULT_AGENT_PROFILE_ID });
-  assert.deepEqual(validateProfileServiceResult("profile.auth.read", {
-    status: "authenticated",
-  }), { status: "authenticated" });
+  assert.deepEqual(
+    validateProfileServiceParams("profile.models.list", {
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      cursor: null,
+      limit: 100,
+    }),
+    {
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      cursor: null,
+      limit: 100,
+    },
+  );
+  assert.deepEqual(
+    validateProfileServiceParams("profile.auth.read", {
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+    }),
+    { profileId: DEFAULT_AGENT_PROFILE_ID },
+  );
+  assert.deepEqual(
+    validateProfileServiceResult("profile.auth.read", {
+      status: "authenticated",
+    }),
+    { status: "authenticated" },
+  );
   assert.throws(
     () => validateProfileServiceResult("profile.auth.read", { status: "maybe" }),
     (error) => error.code === "PROFILE_RESPONSE_INVALID",
@@ -299,7 +338,12 @@ async function testProtocolIsExactDescriptorSafeAndNeverReturnsSecrets() {
     (error) => error.code === "INVALID_PARAMS",
   );
   const hostile = Object.create(Object.prototype, {
-    operationId: { enumerable: true, get() { throw new Error("getter ran"); } },
+    operationId: {
+      enumerable: true,
+      get() {
+        throw new Error("getter ran");
+      },
+    },
     profileId: { enumerable: true, value: DEFAULT_AGENT_PROFILE_ID },
     providerRef: { enumerable: true, value: PROVIDER_ID },
     defaultModel: { enumerable: true, value: "openai/gpt-5" },
@@ -318,42 +362,49 @@ async function testProtocolIsExactDescriptorSafeAndNeverReturnsSecrets() {
     secret: "sk-test-not-a-real-secret",
   });
   assert.equal(configured.secret, "sk-test-not-a-real-secret");
-  assert.deepEqual(validateProfileServiceParams("profile.clear", {
-    operationId: "profile-clear-one",
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-    providerRef: "provider-openai",
-    defaultModel: "gpt-5",
-    createdAt: NOW,
-  }), {
-    operationId: "profile-clear-one",
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-    providerRef: "provider-openai",
-    defaultModel: "gpt-5",
-    createdAt: NOW,
-  });
-  assert.throws(
-    () => validateProfileServiceParams("profile.clear", {
-      operationId: "profile-clear-invalid",
+  assert.deepEqual(
+    validateProfileServiceParams("profile.clear", {
+      operationId: "profile-clear-one",
       profileId: DEFAULT_AGENT_PROFILE_ID,
-      providerRef: null,
+      providerRef: "provider-openai",
       defaultModel: "gpt-5",
       createdAt: NOW,
     }),
+    {
+      operationId: "profile-clear-one",
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      providerRef: "provider-openai",
+      defaultModel: "gpt-5",
+      createdAt: NOW,
+    },
+  );
+  assert.throws(
+    () =>
+      validateProfileServiceParams("profile.clear", {
+        operationId: "profile-clear-invalid",
+        profileId: DEFAULT_AGENT_PROFILE_ID,
+        providerRef: null,
+        defaultModel: "gpt-5",
+        createdAt: NOW,
+      }),
     (error) => error.code === "INVALID_PARAMS",
   );
   const output = validateProfileServiceResult("profile.configure", {
     profile: defaultAgentProfile(NOW),
   });
   assert.ok(!JSON.stringify(output).includes("secret"));
-  assert.deepEqual(validateProfileServiceResult("profile.models.list", {
-    models: [{ id: "gpt-5", displayName: "GPT-5", description: "Model", isDefault: true }],
-    nextCursor: null,
-    hasMore: false,
-  }), {
-    models: [{ id: "gpt-5", displayName: "GPT-5", description: "Model", isDefault: true }],
-    nextCursor: null,
-    hasMore: false,
-  });
+  assert.deepEqual(
+    validateProfileServiceResult("profile.models.list", {
+      models: [{ id: "gpt-5", displayName: "GPT-5", description: "Model", isDefault: true }],
+      nextCursor: null,
+      hasMore: false,
+    }),
+    {
+      models: [{ id: "gpt-5", displayName: "GPT-5", description: "Model", isDefault: true }],
+      nextCursor: null,
+      hasMore: false,
+    },
+  );
 }
 
 async function testChatGptModelCatalogAndBindingUseSameRuntimeAuthority() {
@@ -364,22 +415,40 @@ async function testChatGptModelCatalogAndBindingUseSameRuntimeAuthority() {
     limit: 100,
   });
   assert.deepEqual(page, {
-    models: [{ id: "gpt-5", displayName: "GPT-5", description: "ChatGPT fixture model", isDefault: true, inputTokenLimit: 108_000 }],
+    models: [
+      {
+        id: "gpt-5",
+        displayName: "GPT-5",
+        description: "ChatGPT fixture model",
+        isDefault: true,
+        inputTokenLimit: 108_000,
+      },
+    ],
     nextCursor: null,
     hasMore: false,
   });
-  assert.equal(ctx.calls.some(([kind]) => kind === "runtime.modelList"), true);
+  assert.equal(
+    ctx.calls.some(([kind]) => kind === "runtime.modelList"),
+    true,
+  );
 
   const unavailable = fixture();
   await assert.rejects(
-    () => unavailable.controller.handle("profile.bind", bindParams({
-      operationId: "profile-chatgpt-model-unavailable",
-      providerRef: null,
-      defaultModel: "gpt-not-in-catalog",
-    })),
+    () =>
+      unavailable.controller.handle(
+        "profile.bind",
+        bindParams({
+          operationId: "profile-chatgpt-model-unavailable",
+          providerRef: null,
+          defaultModel: "gpt-not-in-catalog",
+        }),
+      ),
     (error) => error.code === "PROFILE_MODEL_NOT_AVAILABLE",
   );
-  assert.equal(unavailable.calls.some(([kind]) => kind === "putAgentProfile"), false);
+  assert.equal(
+    unavailable.calls.some(([kind]) => kind === "putAgentProfile"),
+    false,
+  );
 }
 
 async function testNonCodexProfileModelCatalogUsesBoundRuntimeWithoutChatGptAuthority() {
@@ -400,13 +469,15 @@ async function testNonCodexProfileModelCatalogUsesBoundRuntimeWithoutChatGptAuth
       ledger: new Map(),
       completeError: null,
     },
-    models: [{
-      model: "grok-4.6",
-      displayName: "Grok 4.6",
-      description: "Grok Build fixture model",
-      hidden: false,
-      isDefault: true,
-    }],
+    models: [
+      {
+        model: "grok-4.6",
+        displayName: "Grok 4.6",
+        description: "Grok Build fixture model",
+        hidden: false,
+        isDefault: true,
+      },
+    ],
   });
   const page = await ctx.controller.handle("profile.models.list", {
     profileId: grokProfile.id,
@@ -414,39 +485,59 @@ async function testNonCodexProfileModelCatalogUsesBoundRuntimeWithoutChatGptAuth
     limit: 100,
   });
   assert.deepEqual(page, {
-    models: [{
-      id: "grok-4.6",
-      displayName: "Grok 4.6",
-      description: "Grok Build fixture model",
-      isDefault: true,
-    }],
+    models: [
+      {
+        id: "grok-4.6",
+        displayName: "Grok 4.6",
+        description: "Grok Build fixture model",
+        isDefault: true,
+      },
+    ],
     nextCursor: null,
     hasMore: false,
   });
-  assert.equal(ctx.calls.some(([kind]) => kind === "runtime.modelList"), true);
-  assert.equal(ctx.calls.some(([kind]) => kind === "auth.read"), false);
+  assert.equal(
+    ctx.calls.some(([kind]) => kind === "runtime.modelList"),
+    true,
+  );
+  assert.equal(
+    ctx.calls.some(([kind]) => kind === "auth.read"),
+    false,
+  );
 }
 
 async function testRuntimeAuthStatusIsVerifiedByOwningRuntime() {
   const codex = fixture();
-  assert.deepEqual(await codex.controller.handle("profile.auth.read", {
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-  }), { status: "authenticated" });
-  assert.equal(codex.calls.some(([kind]) => kind === "runtime.accountRead"), true);
+  assert.deepEqual(
+    await codex.controller.handle("profile.auth.read", {
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+    }),
+    { status: "authenticated" },
+  );
+  assert.equal(
+    codex.calls.some(([kind]) => kind === "runtime.accountRead"),
+    true,
+  );
 
   const codexWithoutRequiredOpenAiAuth = fixture({
     runtimeAccountResult: { account: null, requiresOpenaiAuth: false, login: null },
   });
-  assert.deepEqual(await codexWithoutRequiredOpenAiAuth.controller.handle("profile.auth.read", {
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-  }), { status: "authenticated" });
+  assert.deepEqual(
+    await codexWithoutRequiredOpenAiAuth.controller.handle("profile.auth.read", {
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+    }),
+    { status: "authenticated" },
+  );
 
   const codexMissingAuth = fixture({
     runtimeAccountResult: { account: null, requiresOpenaiAuth: true, login: null },
   });
-  assert.deepEqual(await codexMissingAuth.controller.handle("profile.auth.read", {
-    profileId: DEFAULT_AGENT_PROFILE_ID,
-  }), { status: "unauthenticated" });
+  assert.deepEqual(
+    await codexMissingAuth.controller.handle("profile.auth.read", {
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+    }),
+    { status: "unauthenticated" },
+  );
 
   const grokProfile = {
     ...defaultAgentProfile(NOW - 1000),
@@ -466,13 +557,22 @@ async function testRuntimeAuthStatusIsVerifiedByOwningRuntime() {
       completeError: null,
     },
     authenticationState: {
-      authenticated: false, credentialPresent: true, methodId: null, methods: [],
+      authenticated: false,
+      credentialPresent: true,
+      methodId: null,
+      methods: [],
     },
   });
-  assert.deepEqual(await grok.controller.handle("profile.auth.read", {
-    profileId: grokProfile.id,
-  }), { status: "unverified" });
-  assert.equal(grok.calls.some(([kind]) => kind === "runtime.authenticationState"), true);
+  assert.deepEqual(
+    await grok.controller.handle("profile.auth.read", {
+      profileId: grokProfile.id,
+    }),
+    { status: "unverified" },
+  );
+  assert.equal(
+    grok.calls.some(([kind]) => kind === "runtime.authenticationState"),
+    true,
+  );
 
   const grokMissingAuth = fixture({
     shared: {
@@ -482,34 +582,57 @@ async function testRuntimeAuthStatusIsVerifiedByOwningRuntime() {
       completeError: null,
     },
     authenticationState: {
-      authenticated: false, credentialPresent: false, methodId: null, methods: [],
+      authenticated: false,
+      credentialPresent: false,
+      methodId: null,
+      methods: [],
     },
   });
-  assert.deepEqual(await grokMissingAuth.controller.handle("profile.auth.read", {
-    profileId: grokProfile.id,
-  }), { status: "unauthenticated" });
+  assert.deepEqual(
+    await grokMissingAuth.controller.handle("profile.auth.read", {
+      profileId: grokProfile.id,
+    }),
+    { status: "unauthenticated" },
+  );
 
   for (const code of ["CODEX_NATIVE_AUTH_READ_FAILED", "CODEX_RUNTIME_CLEANUP_INCOMPLETE"]) {
-    const failed = fixture({ runtimeReadError: Object.assign(new Error("private upstream data"), { code }) });
-    await assert.rejects(failed.controller.handle("profile.auth.read", { profileId: DEFAULT_AGENT_PROFILE_ID }),
-      error => error.code === code && !error.message.includes("private upstream"));
+    const failed = fixture({
+      runtimeReadError: Object.assign(new Error("private upstream data"), { code }),
+    });
+    await assert.rejects(
+      failed.controller.handle("profile.auth.read", { profileId: DEFAULT_AGENT_PROFILE_ID }),
+      (error) => error.code === code && !error.message.includes("private upstream"),
+    );
   }
-  for (const code of ["CODEX_RUNTIME_VERSION_MISMATCH", "CLAUDE_CODE_VERSION_UNSUPPORTED",
-    "PI_VERSION_UNSUPPORTED", "GROK_ACP_INITIALIZE_INVALID", "OPENCODE_VERSION_UNSUPPORTED",
-    "DEEPSEEK_HARNESS_PROTOCOL_UNSUPPORTED", "ANTIGRAVITY_ACP_INITIALIZE_INVALID"]) {
-    const failed = fixture({ runtimeReadError: Object.assign(new Error("private upstream data"), { code }) });
-    await assert.rejects(failed.controller.handle("profile.auth.read", { profileId: DEFAULT_AGENT_PROFILE_ID }),
-      error => error.code === "RUNTIME_INCOMPATIBLE" && !error.message.includes("private upstream"));
+  for (const code of [
+    "CODEX_RUNTIME_VERSION_MISMATCH",
+    "CLAUDE_CODE_VERSION_UNSUPPORTED",
+    "PI_VERSION_UNSUPPORTED",
+    "GROK_ACP_INITIALIZE_INVALID",
+    "OPENCODE_VERSION_UNSUPPORTED",
+    "DEEPSEEK_HARNESS_PROTOCOL_UNSUPPORTED",
+    "ANTIGRAVITY_ACP_INITIALIZE_INVALID",
+  ]) {
+    const failed = fixture({
+      runtimeReadError: Object.assign(new Error("private upstream data"), { code }),
+    });
+    await assert.rejects(
+      failed.controller.handle("profile.auth.read", { profileId: DEFAULT_AGENT_PROFILE_ID }),
+      (error) =>
+        error.code === "RUNTIME_INCOMPATIBLE" && !error.message.includes("private upstream"),
+    );
   }
   const malformed = fixture({
     runtimeAccountResult: { account: null, requiresOpenaiAuth: "yes", login: null },
   });
   await assert.rejects(
-    () => malformed.controller.handle("profile.auth.read", {
-      profileId: DEFAULT_AGENT_PROFILE_ID,
-    }),
-    (error) => error.code === "PROFILE_AUTH_STATUS_UNAVAILABLE"
-      && error.message === "Runtime auth status is unavailable",
+    () =>
+      malformed.controller.handle("profile.auth.read", {
+        profileId: DEFAULT_AGENT_PROFILE_ID,
+      }),
+    (error) =>
+      error.code === "PROFILE_AUTH_STATUS_UNAVAILABLE" &&
+      error.message === "Runtime auth status is unavailable",
   );
 }
 
@@ -521,8 +644,9 @@ async function testBindValidatedProviderAndInvalidateRuntime() {
   assert.equal(result.profile.defaultModel, "openai/gpt-5");
   assert.equal(ctx.nowCalls, 1, "mutation timestamp fence samples now once");
   assert.deepEqual(
-    ctx.calls.filter(([kind]) => kind === "putAgentProfile"
-      || kind === "runtime.stop").map(([kind]) => kind),
+    ctx.calls
+      .filter(([kind]) => kind === "putAgentProfile" || kind === "runtime.stop")
+      .map(([kind]) => kind),
     ["putAgentProfile", "runtime.stop"],
   );
 }
@@ -539,9 +663,12 @@ async function testSharedRuntimeAccountKeepsProviderProfileScoped() {
     isDefault: false,
   };
   const ctx = fixture({ otherProfiles: [second] });
-  const result = await ctx.controller.handle("profile.bind", bindParams({
-    operationId: "profile-bind-shared-account",
-  }));
+  const result = await ctx.controller.handle(
+    "profile.bind",
+    bindParams({
+      operationId: "profile-bind-shared-account",
+    }),
+  );
   assert.equal(result.profile.providerRef, PROVIDER_ID);
   assert.equal(ctx.shared.currentAccount.providerRef, null);
   assert.equal(ctx.shared.otherProfiles[0].providerRef, "provider-openai");
@@ -561,37 +688,66 @@ async function testSharedRuntimeAccountKeepsProviderProfileScoped() {
 async function testProfileMutationDoesNotAdvanceRuntimeAccountAdmission() {
   const admissionCalls = [];
   const admission = {
-    beginMutation(value) { admissionCalls.push(["begin", structuredClone(value)]); },
-    finishMutation(value) { admissionCalls.push(["finish", structuredClone(value)]); },
-    cancelMutation(value) { admissionCalls.push(["cancel", structuredClone(value)]); },
+    beginMutation(value) {
+      admissionCalls.push(["begin", structuredClone(value)]);
+    },
+    finishMutation(value) {
+      admissionCalls.push(["finish", structuredClone(value)]);
+    },
+    cancelMutation(value) {
+      admissionCalls.push(["cancel", structuredClone(value)]);
+    },
   };
   const success = fixture({ runtimeAccountAdmission: admission });
-  await success.controller.handle("profile.bind", bindParams({
-    operationId: "profile-bind-admission",
-  }));
+  await success.controller.handle(
+    "profile.bind",
+    bindParams({
+      operationId: "profile-bind-admission",
+    }),
+  );
   assert.deepEqual(admissionCalls, []);
 }
 
 async function testBindRejectsUnvalidatedMismatchedOrUnauthorizedTargets() {
   for (const [label, mutate, expectedCode] of [
-    ["unverified", (ctx) => ctx.providers.set(PROVIDER_ID, provider({ validationStatus: "unverified" })), "PROFILE_PROVIDER_NOT_READY"],
-    ["invalid", (ctx) => ctx.providers.set(PROVIDER_ID, provider({ validationStatus: "invalid" })), "PROFILE_PROVIDER_NOT_READY"],
+    [
+      "unverified",
+      (ctx) => ctx.providers.set(PROVIDER_ID, provider({ validationStatus: "unverified" })),
+      "PROFILE_PROVIDER_NOT_READY",
+    ],
+    [
+      "invalid",
+      (ctx) => ctx.providers.set(PROVIDER_ID, provider({ validationStatus: "invalid" })),
+      "PROFILE_PROVIDER_NOT_READY",
+    ],
     ["model mismatch", () => {}, "PROFILE_MODEL_MISMATCH"],
   ]) {
     const ctx = fixture();
     mutate(ctx);
-    const params = label === "model mismatch" ? bindParams({ defaultModel: "wrong-model" }) : bindParams();
-    await assert.rejects(() => ctx.controller.handle("profile.bind", params), (error) => error.code === expectedCode);
-    assert.equal(ctx.calls.some(([kind]) => kind === "putAgentProfile"), false, label);
+    const params =
+      label === "model mismatch" ? bindParams({ defaultModel: "wrong-model" }) : bindParams();
+    await assert.rejects(
+      () => ctx.controller.handle("profile.bind", params),
+      (error) => error.code === expectedCode,
+    );
+    assert.equal(
+      ctx.calls.some(([kind]) => kind === "putAgentProfile"),
+      false,
+      label,
+    );
   }
   const ctx = fixture();
   await assert.rejects(
     () => ctx.controller.handle("profile.bind", bindParams({ profileId: "some-other-profile" })),
     (error) => error.code === "PROFILE_NOT_FOUND",
   );
-  for (const unauthorized of [{ backendId: "codex" }, { runtime: "grok-build" }, {
-    runtimeAccountId: "native-codex-default-v1",
-  }]) {
+  for (const unauthorized of [
+    { backendId: "codex" },
+    { runtime: "grok-build" },
+    {
+      runtimeAccountId: "native-codex-default-v1",
+    },
+  ]) {
     const profile = {
       ...defaultAgentProfile(NOW - 900),
       id: `unauthorized-${Object.keys(unauthorized)[0]}`,
@@ -602,10 +758,14 @@ async function testBindRejectsUnvalidatedMismatchedOrUnauthorizedTargets() {
     };
     const denied = fixture({ otherProfiles: [profile] });
     await assert.rejects(
-      () => denied.controller.handle("profile.bind", bindParams({
-        operationId: `deny-${Object.keys(unauthorized)[0]}`,
-        profileId: profile.id,
-      })),
+      () =>
+        denied.controller.handle(
+          "profile.bind",
+          bindParams({
+            operationId: `deny-${Object.keys(unauthorized)[0]}`,
+            profileId: profile.id,
+          }),
+        ),
       (error) => error.code === "PROFILE_TARGET_FORBIDDEN",
     );
   }
@@ -622,16 +782,21 @@ async function testNonDefaultManagedProfileCanBindWithoutChangingDefaultSibling(
   };
   const ctx = fixture({ otherProfiles: [second] });
   const defaultBefore = ctx.profile;
-  const result = await ctx.controller.handle("profile.bind", bindParams({
-    operationId: "profile-bind-non-default",
-    profileId: second.id,
-  }));
+  const result = await ctx.controller.handle(
+    "profile.bind",
+    bindParams({
+      operationId: "profile-bind-non-default",
+      profileId: second.id,
+    }),
+  );
   assert.equal(result.profile.id, second.id);
   assert.equal(result.profile.providerRef, PROVIDER_ID);
   assert.deepEqual(ctx.profile, defaultBefore);
   assert.equal(ctx.shared.otherProfiles[0].providerRef, PROVIDER_ID);
   assert.deepEqual(
-    ctx.calls.filter(([kind]) => kind === "runtime.stop").map(([, binding]) => binding.runtimeProfileId),
+    ctx.calls
+      .filter(([kind]) => kind === "runtime.stop")
+      .map(([, binding]) => binding.runtimeProfileId),
     [second.runtimeProfileId],
   );
 }
@@ -649,23 +814,36 @@ async function testOpenAiBindRejectsProviderOwnedByAnotherProfile() {
   };
   const denied = fixture({ otherProfiles: [owner] });
   await assert.rejects(
-    () => denied.controller.handle("profile.bind", bindParams({
-      operationId: "profile-bind-openai-foreign-owner",
-      providerRef: "provider-openai",
-      defaultModel: "gpt-5",
-    })),
+    () =>
+      denied.controller.handle(
+        "profile.bind",
+        bindParams({
+          operationId: "profile-bind-openai-foreign-owner",
+          providerRef: "provider-openai",
+          defaultModel: "gpt-5",
+        }),
+      ),
     (error) => error.code === "PROFILE_PROVIDER_TARGET_FORBIDDEN",
   );
-  assert.equal(denied.calls.some(([kind]) => kind === "putAgentProfile"), false);
-  assert.equal(denied.calls.some(([kind]) => kind === "runtime.stop"), false);
+  assert.equal(
+    denied.calls.some(([kind]) => kind === "putAgentProfile"),
+    false,
+  );
+  assert.equal(
+    denied.calls.some(([kind]) => kind === "runtime.stop"),
+    false,
+  );
 
   const own = fixture({ otherProfiles: [owner] });
-  const rebound = await own.controller.handle("profile.bind", bindParams({
-    operationId: "profile-bind-openai-existing-owner",
-    profileId: owner.id,
-    providerRef: "provider-openai",
-    defaultModel: "gpt-5",
-  }));
+  const rebound = await own.controller.handle(
+    "profile.bind",
+    bindParams({
+      operationId: "profile-bind-openai-existing-owner",
+      profileId: owner.id,
+      providerRef: "provider-openai",
+      defaultModel: "gpt-5",
+    }),
+  );
   assert.equal(rebound.profile.id, owner.id);
   assert.equal(rebound.profile.providerRef, "provider-openai");
 }
@@ -693,58 +871,75 @@ async function testProfileClearIsCasBoundAndClearsOnlyTargetOpenAiProvider() {
   assert.equal(result.profile.providerRef, null);
   assert.equal(result.profile.defaultModel, null);
   assert.deepEqual(ctx.profile, defaultBefore);
-  assert.deepEqual(ctx.calls.filter(([kind]) => kind === "bootstrap.clear"), [[
-    "bootstrap.clear",
-    { profileId: second.id, providerRef: "provider-openai" },
-  ]]);
+  assert.deepEqual(
+    ctx.calls.filter(([kind]) => kind === "bootstrap.clear"),
+    [["bootstrap.clear", { profileId: second.id, providerRef: "provider-openai" }]],
+  );
   const putCount = ctx.calls.filter(([kind]) => kind === "putAgentProfile").length;
   const stopCount = ctx.calls.filter(([kind]) => kind === "runtime.stop").length;
   const clearCount = ctx.calls.filter(([kind]) => kind === "bootstrap.clear").length;
-  assert.deepEqual(await ctx.controller.handle("profile.clear", {
-    operationId: "profile-clear-non-default",
-    profileId: second.id,
-    providerRef: "provider-openai",
-    defaultModel: "gpt-5",
-    createdAt: NOW - 10,
-  }), result);
+  assert.deepEqual(
+    await ctx.controller.handle("profile.clear", {
+      operationId: "profile-clear-non-default",
+      profileId: second.id,
+      providerRef: "provider-openai",
+      defaultModel: "gpt-5",
+      createdAt: NOW - 10,
+    }),
+    result,
+  );
   assert.equal(ctx.calls.filter(([kind]) => kind === "putAgentProfile").length, putCount);
   assert.equal(ctx.calls.filter(([kind]) => kind === "runtime.stop").length, stopCount);
   assert.equal(ctx.calls.filter(([kind]) => kind === "bootstrap.clear").length, clearCount);
 
   const stale = fixture({ otherProfiles: [second] });
   await assert.rejects(
-    () => stale.controller.handle("profile.clear", {
-      operationId: "profile-clear-stale-provider",
-      profileId: second.id,
-      providerRef: PROVIDER_ID,
-      defaultModel: "openai/gpt-5",
-      createdAt: NOW - 10,
-    }),
+    () =>
+      stale.controller.handle("profile.clear", {
+        operationId: "profile-clear-stale-provider",
+        profileId: second.id,
+        providerRef: PROVIDER_ID,
+        defaultModel: "openai/gpt-5",
+        createdAt: NOW - 10,
+      }),
     (error) => error.code === "PROFILE_OPERATION_CONFLICT",
   );
-  assert.equal(stale.calls.some(([kind]) => kind === "putAgentProfile"), false);
+  assert.equal(
+    stale.calls.some(([kind]) => kind === "putAgentProfile"),
+    false,
+  );
 }
 
 async function testChatGptNullBindingRequiresAuthenticatedAuthority() {
   const ctx = fixture();
-  const result = await ctx.controller.handle("profile.bind", bindParams({
-    operationId: "profile-chatgpt-one",
-    providerRef: null,
-    defaultModel: "gpt-5",
-  }));
+  const result = await ctx.controller.handle(
+    "profile.bind",
+    bindParams({
+      operationId: "profile-chatgpt-one",
+      providerRef: null,
+      defaultModel: "gpt-5",
+    }),
+  );
   assert.equal(result.profile.providerRef, null);
   assert.equal(result.profile.defaultModel, "gpt-5");
-  assert.equal(ctx.calls.some(([kind]) => kind === "auth.read"), true);
+  assert.equal(
+    ctx.calls.some(([kind]) => kind === "auth.read"),
+    true,
+  );
 
   const unauthenticated = fixture({
     authResult: { account: null, requiresOpenaiAuth: true, login: null },
   });
   await assert.rejects(
-    () => unauthenticated.controller.handle("profile.bind", bindParams({
-      operationId: "profile-chatgpt-two",
-      providerRef: null,
-      defaultModel: "gpt-5",
-    })),
+    () =>
+      unauthenticated.controller.handle(
+        "profile.bind",
+        bindParams({
+          operationId: "profile-chatgpt-two",
+          providerRef: null,
+          defaultModel: "gpt-5",
+        }),
+      ),
     (error) => error.code === "PROFILE_AUTH_REQUIRED",
   );
 }
@@ -794,7 +989,11 @@ async function testOpenAiConfigureUsesNarrowBootstrapThenBinds() {
   assert.equal(result.profile.providerRef, "provider-openai");
   assert.equal(result.profile.defaultModel, "gpt-5");
   assert.deepEqual(
-    ctx.calls.filter(([kind]) => kind.startsWith("bootstrap") || kind === "putAgentProfile" || kind === "runtime.stop")
+    ctx.calls
+      .filter(
+        ([kind]) =>
+          kind.startsWith("bootstrap") || kind === "putAgentProfile" || kind === "runtime.stop",
+      )
       .map(([kind]) => kind),
     ["bootstrap.configure", "putAgentProfile", "runtime.stop", "bootstrap.commit"],
   );
@@ -802,35 +1001,45 @@ async function testOpenAiConfigureUsesNarrowBootstrapThenBinds() {
 }
 
 async function testKnownBindFailureCompensatesButUncertainFailurePoisons() {
-  const known = fixture({ putError: Object.assign(new Error("known"), { code: "STORE_WRITE_FAILED" }) });
+  const known = fixture({
+    putError: Object.assign(new Error("known"), { code: "STORE_WRITE_FAILED" }),
+  });
   await assert.rejects(
-    () => known.controller.handle("profile.configure", {
-      ...bindParams({
-        operationId: "profile-configure-known",
-        providerRef: "provider-openai",
-        defaultModel: "gpt-5",
+    () =>
+      known.controller.handle("profile.configure", {
+        ...bindParams({
+          operationId: "profile-configure-known",
+          providerRef: "provider-openai",
+          defaultModel: "gpt-5",
+        }),
+        secret: "sk-test-not-a-real-secret",
       }),
-      secret: "sk-test-not-a-real-secret",
-    }),
     (error) => error.code === "INTERNAL_ERROR",
   );
-  assert.equal(known.calls.some(([kind]) => kind === "bootstrap.compensate"), true);
+  assert.equal(
+    known.calls.some(([kind]) => kind === "bootstrap.compensate"),
+    true,
+  );
 
   const uncertain = fixture({
     putError: Object.assign(new Error("uncertain"), { code: "STORE_COMMIT_UNCERTAIN" }),
   });
   await assert.rejects(
-    () => uncertain.controller.handle("profile.configure", {
-      ...bindParams({
-        operationId: "profile-configure-uncertain",
-        providerRef: "provider-openai",
-        defaultModel: "gpt-5",
+    () =>
+      uncertain.controller.handle("profile.configure", {
+        ...bindParams({
+          operationId: "profile-configure-uncertain",
+          providerRef: "provider-openai",
+          defaultModel: "gpt-5",
+        }),
+        secret: "sk-test-not-a-real-secret",
       }),
-      secret: "sk-test-not-a-real-secret",
-    }),
     (error) => error.code === "PROFILE_COMMIT_UNCERTAIN",
   );
-  assert.equal(uncertain.calls.some(([kind]) => kind === "bootstrap.compensate"), false);
+  assert.equal(
+    uncertain.calls.some(([kind]) => kind === "bootstrap.compensate"),
+    false,
+  );
   await assert.rejects(
     () => uncertain.controller.handle("profile.bind", bindParams({ operationId: "after-poison" })),
     (error) => error.code === "PROFILE_COMMIT_UNCERTAIN",
@@ -842,9 +1051,15 @@ async function testRuntimeInvalidationFailurePoisonsController() {
   const ctx = fixture({
     stopError: new Error("stop failed"),
     runtimeAccountAdmission: {
-      beginMutation(value) { admissionCalls.push(["begin", structuredClone(value)]); },
-      finishMutation(value) { admissionCalls.push(["finish", structuredClone(value)]); },
-      cancelMutation(value) { admissionCalls.push(["cancel", structuredClone(value)]); },
+      beginMutation(value) {
+        admissionCalls.push(["begin", structuredClone(value)]);
+      },
+      finishMutation(value) {
+        admissionCalls.push(["finish", structuredClone(value)]);
+      },
+      cancelMutation(value) {
+        admissionCalls.push(["cancel", structuredClone(value)]);
+      },
     },
   });
   await assert.rejects(
@@ -861,18 +1076,22 @@ async function testRuntimeInvalidationFailurePoisonsController() {
 async function testPostBindingBootstrapCommitFailurePoisonsWithoutCompensation() {
   const ctx = fixture({ commitError: new Error("credential cleanup failed") });
   await assert.rejects(
-    () => ctx.controller.handle("profile.configure", {
-      ...bindParams({
-        operationId: "profile-configure-commit-failure",
-        providerRef: "provider-openai",
-        defaultModel: "gpt-5",
+    () =>
+      ctx.controller.handle("profile.configure", {
+        ...bindParams({
+          operationId: "profile-configure-commit-failure",
+          providerRef: "provider-openai",
+          defaultModel: "gpt-5",
+        }),
+        secret: "sk-test-not-a-real-secret",
       }),
-      secret: "sk-test-not-a-real-secret",
-    }),
     (error) => error.code === "PROFILE_COMMIT_UNCERTAIN",
   );
   assert.equal(ctx.profile.providerRef, "provider-openai");
-  assert.equal(ctx.calls.some(([kind]) => kind === "bootstrap.compensate"), false);
+  assert.equal(
+    ctx.calls.some(([kind]) => kind === "bootstrap.compensate"),
+    false,
+  );
 }
 
 async function testDurableCompletedReplayPrecedesClockAndMutableDependenciesAcrossRestart() {
@@ -881,7 +1100,10 @@ async function testDurableCompletedReplayPrecedesClockAndMutableDependenciesAcro
   const result = await first.controller.handle("profile.bind", params);
   const record = [...first.shared.ledger.values()][0];
   assert.equal(record.status, "completed");
-  assert.match(record.callId, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  assert.match(
+    record.callId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+  );
   first.shared.currentProfile.enabled = false;
   first.shared.providers.clear();
   const restarted = fixture({
@@ -890,12 +1112,17 @@ async function testDurableCompletedReplayPrecedesClockAndMutableDependenciesAcro
   });
   assert.deepEqual(await restarted.controller.handle("profile.bind", params), result);
   assert.equal(restarted.nowCalls, 0);
-  assert.equal(restarted.calls.some(([kind]) => kind === "getAgentProfile" || kind === "getModelProvider"), false);
+  assert.equal(
+    restarted.calls.some(([kind]) => kind === "getAgentProfile" || kind === "getModelProvider"),
+    false,
+  );
 }
 
 async function testPendingConfigureRecoversWithRetrySecretAndNeverPersistsRawSecret() {
   const first = fixture();
-  first.shared.completeError = Object.assign(new Error("ledger completion uncertain"), { code: "STORE_COMMIT_UNCERTAIN" });
+  first.shared.completeError = Object.assign(new Error("ledger completion uncertain"), {
+    code: "STORE_COMMIT_UNCERTAIN",
+  });
   const input = {
     ...bindParams({
       operationId: "profile-configure-pending-restart",
@@ -915,46 +1142,90 @@ async function testPendingConfigureRecoversWithRetrySecretAndNeverPersistsRawSec
   first.shared.completeError = null;
   const restarted = fixture({ shared: first.shared });
   await assert.rejects(
-    () => restarted.controller.handle("profile.configure", { ...input, secret: "different-secret" }),
+    () =>
+      restarted.controller.handle("profile.configure", { ...input, secret: "different-secret" }),
     (error) => error.code === "PROFILE_OPERATION_CONFLICT",
   );
-  assert.equal(restarted.calls.some(([kind]) => kind === "bootstrap.configure"), false);
+  assert.equal(
+    restarted.calls.some(([kind]) => kind === "bootstrap.configure"),
+    false,
+  );
   const recovered = await restarted.controller.handle("profile.configure", input);
   assert.equal(recovered.profile.providerRef, "provider-openai");
-  assert.equal(restarted.calls.some(([kind]) => kind === "bootstrap.configure"), true,
-    "pending recovery 必须重放 key bootstrap；相同 binding 也可能是一次轮换");
-  assert.equal(restarted.calls.filter(([kind]) => kind === "runtime.stop").length, 1,
-    "pending recovery 必须再次确认 runtime generation 已失效");
+  assert.equal(
+    restarted.calls.some(([kind]) => kind === "bootstrap.configure"),
+    true,
+    "pending recovery 必须重放 key bootstrap；相同 binding 也可能是一次轮换",
+  );
+  assert.equal(
+    restarted.calls.filter(([kind]) => kind === "runtime.stop").length,
+    1,
+    "pending recovery 必须再次确认 runtime generation 已失效",
+  );
   assert.equal([...first.shared.ledger.values()][0].status, "completed");
 }
 
 async function testKnownFailureIsDurablyReplayedAsFixedPublicCode() {
-  const first = fixture({ putError: Object.assign(new Error("private path /secret"), { code: "STORE_WRITE_FAILED" }) });
+  const first = fixture({
+    putError: Object.assign(new Error("private path /secret"), { code: "STORE_WRITE_FAILED" }),
+  });
   const params = bindParams({ operationId: "profile-known-failure-restart" });
-  await assert.rejects(() => first.controller.handle("profile.bind", params), (error) => error.code === "INTERNAL_ERROR");
+  await assert.rejects(
+    () => first.controller.handle("profile.bind", params),
+    (error) => error.code === "INTERNAL_ERROR",
+  );
   const completed = [...first.shared.ledger.values()][0];
   assert.deepEqual(completed.result, { ok: false, publicCode: "INTERNAL_ERROR" });
   const restarted = fixture({ shared: first.shared, nowError: new Error("clock must not run") });
-  await assert.rejects(() => restarted.controller.handle("profile.bind", params), (error) => error.code === "INTERNAL_ERROR");
+  await assert.rejects(
+    () => restarted.controller.handle("profile.bind", params),
+    (error) => error.code === "INTERNAL_ERROR",
+  );
   assert.equal(restarted.nowCalls, 0);
 }
 
 async function testRuntimeFeaturesAreScopedReadOnlyAndExact() {
-  const evidence = { version: 1, scope: { secret: "must stay internal" }, observations: {
-    "attachment.file": { state: "supported" }, "session.resume": { state: "unsupported" },
-    "context.compact.native": { state: "unverified" }, "turn.steer": { state: "unsupported" },
-  } };
+  const evidence = {
+    version: 1,
+    scope: { secret: "must stay internal" },
+    observations: {
+      "attachment.file": { state: "supported" },
+      "session.resume": { state: "unsupported" },
+      "context.compact.native": { state: "unverified" },
+      "turn.steer": { state: "unsupported" },
+    },
+  };
   const ctx = fixture({ capabilityEvidence: evidence });
   const params = { profileId: DEFAULT_AGENT_PROFILE_ID };
   const result = await ctx.controller.handle("profile.capabilities.read", params);
-  assert.deepEqual(result, { attachments: ["file"], resume: "unsupported", compact: "unverified", steer: "unsupported" });
-  assert.equal(ctx.calls.some(([kind]) => /auth|modelList|bootstrap|runtime.stop|ledger/u.test(kind)), false);
-  for (const bad of [{ ...result, scope: evidence.scope }, { ...result, attachments: ["image", "image"] },
-    { ...result, resume: true }]) assert.throws(() => validateProfileServiceResult("profile.capabilities.read", bad),
-      { code: "PROFILE_RESPONSE_INVALID" });
-  assert.deepEqual(validateProfileServiceParams("profile.binding.capabilities.read", { ...params, bindingId: "binding" }),
-    { ...params, bindingId: "binding" });
-  assert.throws(() => validateProfileServiceParams("profile.binding.capabilities.read", params), { code: "INVALID_PARAMS" });
+  assert.deepEqual(result, {
+    attachments: ["file"],
+    resume: "unsupported",
+    compact: "unverified",
+    steer: "unsupported",
+  });
+  assert.equal(
+    ctx.calls.some(([kind]) => /auth|modelList|bootstrap|runtime.stop|ledger/u.test(kind)),
+    false,
+  );
+  for (const bad of [
+    { ...result, scope: evidence.scope },
+    { ...result, attachments: ["image", "image"] },
+    { ...result, resume: true },
+  ])
+    assert.throws(() => validateProfileServiceResult("profile.capabilities.read", bad), {
+      code: "PROFILE_RESPONSE_INVALID",
+    });
+  assert.deepEqual(
+    validateProfileServiceParams("profile.binding.capabilities.read", {
+      ...params,
+      bindingId: "binding",
+    }),
+    { ...params, bindingId: "binding" },
+  );
+  assert.throws(() => validateProfileServiceParams("profile.binding.capabilities.read", params), {
+    code: "INVALID_PARAMS",
+  });
   await ctx.controller.close();
 }
 

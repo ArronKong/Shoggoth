@@ -14,21 +14,21 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
     this.write = this.sum = 0;
     this.mic = new Float32Array(40);
     this.enabled = true;
-    this.noise = .003;
+    this.noise = 0.003;
     this.reset();
     this.port.onmessage = ({ data } = {}) => {
-      if (data === 'playback' || data === 'drained') {
-        this.playing = data === 'playback';
+      if (data === "playback" || data === "drained") {
+        this.playing = data === "playback";
         return;
       }
       // A native Live session owns the input clock until both speakers
       // fall silent. Don't cut off a new utterance racing the idle event.
-      if (data === 'idle' && this.voiced >= 8) return;
+      if (data === "idle" && this.voiced >= 8) return;
       this.streaming = false;
       this.reference.fill(0);
       this.write = this.sum = 0;
       this.reset();
-      this.enabled = data !== 'pause';
+      this.enabled = data !== "pause";
     };
   }
 
@@ -53,54 +53,60 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
     if (!energy) return false;
     const ref = this.reference;
     for (let lag = 40; lag <= ref.length; lag++) {
-      let power = 0, cross = 0, index = (this.write + ref.length - lag) % ref.length;
+      let power = 0,
+        cross = 0,
+        index = (this.write + ref.length - lag) % ref.length;
       for (let i = 0; i < this.mic.length; i++) {
         const sample = ref[index++];
         if (index === ref.length) index = 0;
         power += sample * sample;
         cross += this.mic[i] * sample;
       }
-      if (power > .0001 && cross * cross > .81 * power * energy) return true;
+      if (power > 0.0001 && cross * cross > 0.81 * power * energy) return true;
     }
     return false;
   }
 
   flush(type) {
     const pcm = new Int16Array(this.frames.length * this.samples);
-    this.frames.forEach((frame, i) => pcm.set(frame, i * this.samples));
+    this.frames.forEach((frame, i) => {
+      pcm.set(frame, i * this.samples);
+    });
     this.sent += this.frames.length;
     this.frames = [];
-    this.port.postMessage({ type, pcm: new Uint8Array(pcm.buffer), quietMs: this.silence * 20 }, [pcm.buffer]);
+    this.port.postMessage({ type, pcm: new Uint8Array(pcm.buffer), quietMs: this.silence * 20 }, [
+      pcm.buffer,
+    ]);
   }
 
   consume() {
     let rms = Math.sqrt(this.power / this.frame.length);
-    if (this.playing && rms > .006 && this.echo()) {
+    if (this.playing && rms > 0.006 && this.echo()) {
       this.frame.fill(0);
       rms = 0;
     }
     // Echo cancellation is requested on the input track. Require sustained
     // energy above the room noise for cut-in, never a single playback peak.
-    const threshold = this.playing && !this.duplex ? .019 : .009;
-    const loud = rms > Math.max(threshold, Math.min(.045, this.noise * 3));
+    const threshold = this.playing && !this.duplex ? 0.019 : 0.009;
+    const loud = rms > Math.max(threshold, Math.min(0.045, this.noise * 3));
     this.frames.push(this.frame);
     if (!this.voiced && !loud) {
-      this.noise = .98 * this.noise + .02 * rms;
+      this.noise = 0.98 * this.noise + 0.02 * rms;
       if (!this.streaming && this.frames.length > 15) this.frames.shift();
     } else if (loud) {
       this.silence = 0;
       if (++this.voiced === 8) {
         this.streaming = this.duplex;
-        this.port.postMessage({ type: 'speaking' });
+        this.port.postMessage({ type: "speaking" });
       }
     } else if (++this.silence >= (this.voiced < 8 ? 10 : this.realtime ? 26 : 45)) {
       if (this.voiced < 8) {
-        if (this.streaming) this.flush('chunk');
+        if (this.streaming) this.flush("chunk");
         this.reset();
         return;
       }
       this.enabled = this.bargeIn;
-      this.flush('turn');
+      this.flush("turn");
       this.reset();
       return;
     }
@@ -108,10 +114,11 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
       // Never auto-submit a partial instruction on a time limit.
       this.enabled = false;
       this.reset();
-      this.port.postMessage({ type: 'tooLong' });
+      this.port.postMessage({ type: "tooLong" });
       return;
     }
-    if ((this.streaming || (this.realtime && this.voiced >= 8)) && this.frames.length >= 2) this.flush('chunk');
+    if ((this.streaming || (this.realtime && this.voiced >= 8)) && this.frames.length >= 2)
+      this.flush("chunk");
     this.pos = this.power = 0;
     this.frame = new Int16Array(this.samples);
   }
@@ -119,7 +126,8 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
   process(inputs) {
     const samples = inputs[0]?.[0];
     if (!samples || !this.enabled) return true;
-    const output = inputs[1]?.[0], stride = this.samples / this.mic.length;
+    const output = inputs[1]?.[0],
+      stride = this.samples / this.mic.length;
     for (let i = 0; i < samples.length && this.enabled; i++) {
       const sample = Math.max(-1, Math.min(1, samples[i]));
       this.power += sample * sample;
@@ -135,4 +143,4 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('companion-voice', CompanionVoiceProcessor);
+registerProcessor("companion-voice", CompanionVoiceProcessor);

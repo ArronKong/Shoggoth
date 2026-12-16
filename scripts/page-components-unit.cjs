@@ -18,7 +18,9 @@ async function verifyRevisionStorage() {
   const dir = path.join(storageDir, "records", id);
   const source = "legacy published source";
   const hash = crypto.createHash("sha256").update(source).digest("hex");
-  const compiler = { compile: async text => ({ ok: true, compiledJs: text, metadata: { title: text } }) };
+  const compiler = {
+    compile: async (text) => ({ ok: true, compiledJs: text, metadata: { title: text } }),
+  };
   const options = { storageDir, includeBuiltins: false, compiler };
   let store = new ShoggothPageStore(options);
   try {
@@ -27,7 +29,13 @@ async function verifyRevisionStorage() {
     fs.writeFileSync(path.join(dir, "compiled.js"), "legacy compiled code");
     fs.writeFileSync(path.join(dir, "assets.json"), JSON.stringify({ "asset:cover": "original" }));
     const index = path.join(storageDir, "index.json");
-    fs.writeFileSync(index, JSON.stringify({ schemaVersion: 1, pages: [{ id, revision: 4, title: "Legacy", sourceHash: hash }] }));
+    fs.writeFileSync(
+      index,
+      JSON.stringify({
+        schemaVersion: 1,
+        pages: [{ id, revision: 4, title: "Legacy", sourceHash: hash }],
+      }),
+    );
     assert.equal(await store.getPage(id, 3), null);
     await store.attachAsset(id, "cover", "updated");
     await store.close();
@@ -50,10 +58,15 @@ async function verifyRevisionStorage() {
     assert.equal((await store.getPage(id, 4)).source, source);
     assert.equal((await store.getPage(id, 5)).assets["asset:cover"], "updated");
     assert.equal(await store.getPage(id, 27), null);
-    assert.equal((await store.renderHtml({ id, revision: 3 })).diagnostics[0].code, "PAGE_REVISION_UNAVAILABLE");
+    assert.equal(
+      (await store.renderHtml({ id, revision: 3 })).diagnostics[0].code,
+      "PAGE_REVISION_UNAVAILABLE",
+    );
     await store.deletePage(id);
     assert.equal(fs.existsSync(dir), false);
-    console.log("PASS legacy migration, immutable assets, all 23 versions, atomic publication and restart");
+    console.log(
+      "PASS legacy migration, immutable assets, all 23 versions, atomic publication and restart",
+    );
   } finally {
     await store.close();
     fs.rmSync(storageDir, { recursive: true, force: true });
@@ -64,24 +77,46 @@ async function verifyLiveSourceBindings() {
   const { validDataSources } = require("../app/agent-service/page-data-sources");
   const { PageController } = require("../app/agent-service/page-controller");
   const binding = { id: "sample", kind: "https-json", url: "https://example.com/sample" };
-  for (const invalid of [[binding, binding], [{ ...binding, id: "constructor" }], [{ ...binding, refreshSeconds: 0 }],
-    [{ ...binding, headers: {} }], ...["http://example.com", "https://localhost", "https://127.0.0.1",
-      "https://user:password@example.com"].map(url => [{ ...binding, url }])]) {
+  for (const invalid of [
+    [binding, binding],
+    [{ ...binding, id: "constructor" }],
+    [{ ...binding, refreshSeconds: 0 }],
+    [{ ...binding, headers: {} }],
+    ...[
+      "http://example.com",
+      "https://localhost",
+      "https://127.0.0.1",
+      "https://user:password@example.com",
+    ].map((url) => [{ ...binding, url }]),
+  ]) {
     assert.equal(validDataSources(invalid), false);
   }
-  const store = new ShoggothPageStore({ includeBuiltins: false, compiler: {
-    compile: async source => ({ ok: true, compiledJs: source, metadata: { title: "Sample" } }),
-  } });
-  let calls = 0, next;
-  const controller = new PageController({ store, sourceProvider: { read() {
-    calls++;
-    return new Promise(resolve => { next = resolve; });
-  } } });
+  const store = new ShoggothPageStore({
+    includeBuiltins: false,
+    compiler: {
+      compile: async (source) => ({ ok: true, compiledJs: source, metadata: { title: "Sample" } }),
+    },
+  });
+  let calls = 0,
+    next;
+  const controller = new PageController({
+    store,
+    sourceProvider: {
+      read() {
+        calls++;
+        return new Promise((resolve) => {
+          next = resolve;
+        });
+      },
+    },
+  });
   const page = { id: "live-test", source: "fixture" };
-  const read = revision => controller.handleRpc("page.source.read", { id: page.id, revision, sourceId: binding.id });
+  const read = (revision) =>
+    controller.handleRpc("page.source.read", { id: page.id, revision, sourceId: binding.id });
   try {
     await store.savePage({ ...page, dataSources: [binding] });
-    const first = read(1), second = read(1);
+    const first = read(1),
+      second = read(1);
     await new Promise(setImmediate);
     assert.equal(calls, 1);
     next(false);
@@ -95,8 +130,12 @@ async function verifyLiveSourceBindings() {
     await assert.rejects(read(2), { code: "PAGE_REQUEST_INVALID" });
     assert.equal(calls, 2);
     assert.deepEqual((await store.getPage(page.id, 1)).dataSources, [binding]);
-  } finally { await controller.close(); }
-  console.log("PASS live binding validation, concurrent readers, falsy JSON, in-flight revision change and removal");
+  } finally {
+    await controller.close();
+  }
+  console.log(
+    "PASS live binding validation, concurrent readers, falsy JSON, in-flight revision change and removal",
+  );
 }
 
 async function main() {
@@ -113,7 +152,9 @@ async function main() {
         console.error(`FAIL compiling ${p.id}:`, JSON.stringify(full.diagnostics, null, 2));
       }
       assert.ok(full.compiledJs, `seeded page ${p.id} must compile cleanly`);
-      console.log(`PASS seeded compile: ${p.id} ("${p.title}", width=${p.width}, ${p.compileDurationMs}ms)`);
+      console.log(
+        `PASS seeded compile: ${p.id} ("${p.title}", width=${p.width}, ${p.compileDurationMs}ms)`,
+      );
     }
 
     // Policy rejection tests
@@ -157,7 +198,9 @@ async function main() {
         res.diagnostics.some((d) => d.code === tc.code),
         `${tc.name} expected diagnostic ${tc.code}, got ${JSON.stringify(res.diagnostics)}`,
       );
-      console.log(`PASS rejection (${tc.name}): ${res.diagnostics[0].code} at L${res.diagnostics[0].line}`);
+      console.log(
+        `PASS rejection (${tc.name}): ${res.diagnostics[0].code} at L${res.diagnostics[0].line}`,
+      );
     }
 
     const nativeSubstitutes = [
@@ -175,7 +218,9 @@ async function main() {
     for (const [children, replacement] of nativeSubstitutes) {
       const result = await store.compileOnly(pageWith(children));
       assert.equal(result.ok, false, children);
-      const diagnostic = result.diagnostics.find(item => item.code === "PAGE_STANDARD_COMPONENT_REQUIRED");
+      const diagnostic = result.diagnostics.find(
+        (item) => item.code === "PAGE_STANDARD_COMPONENT_REQUIRED",
+      );
       assert.ok(diagnostic?.message.includes(replacement), children);
       assert.equal(diagnostic.line, 2);
       assert.ok(diagnostic.column > 0);
@@ -195,12 +240,18 @@ export default function App() {
     console.log("PASS standard replacements, inline semantics and compatibility alias");
 
     // Standalone HTML render test
-    const rendered = await store.renderHtml({ id: "us-stocks-15d", theme: "dark", standalone: true });
+    const rendered = await store.renderHtml({
+      id: "us-stocks-15d",
+      theme: "dark",
+      standalone: true,
+    });
     assert.equal(rendered.ok, true, "renderHtml should succeed");
     assert.ok(rendered.html.includes("<!doctype html>"), "html doctype");
     assert.ok(rendered.html.includes("connect-src 'none'"), "strict CSP");
     assert.ok(rendered.html.includes("__SHOGGOTH_PAGE_RUNTIME__"), "runtime embedded");
-    console.log(`PASS standalone HTML export: ${(Buffer.byteLength(rendered.html) / 1024).toFixed(1)} KiB`);
+    console.log(
+      `PASS standalone HTML export: ${(Buffer.byteLength(rendered.html) / 1024).toFixed(1)} KiB`,
+    );
   } finally {
     await store.compiler.close();
   }

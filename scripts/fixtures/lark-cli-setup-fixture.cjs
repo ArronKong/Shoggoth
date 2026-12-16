@@ -1,12 +1,14 @@
 "use strict";
-const fs = require("node:fs"), path = require("node:path");
+const fs = require("node:fs"),
+  path = require("node:path");
 const { prepareFixture } = require("./lark-cli-fixture.cjs");
 const { sha256 } = require("../../app/agent-service/lark-cli-installer");
 
 // A real subprocess protocol fixture. Every file belongs to the test HOME;
 // confirmation gates never contact Feishu or the user's account/keychain.
 async function prepareSetupFixture(input, { autoApproveAfterMs = 0, qrBinary = null } = {}) {
-  if (path.resolve(input.homeDir) !== path.resolve(input.root, "../../../..")) throw new Error("Setup fixture requires an isolated test HOME");
+  if (path.resolve(input.homeDir) !== path.resolve(input.root, "../../../.."))
+    throw new Error("Setup fixture requires an isolated test HOME");
   const prepared = await prepareFixture(input);
   const executable = path.join(input.root, "bin/lark-cli");
   const program = `#!${process.execPath}

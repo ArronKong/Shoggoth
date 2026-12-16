@@ -38,9 +38,17 @@ function renderListItems(
           const label = depth === 0 ? `${idx + 1}.` : `${String.fromCharCode(97 + (idx % 26))}.`;
           prefix = <span className="spk-list-num">{label}</span>;
         } else if (marker === "pro" && depth === 0) {
-          prefix = <span className="spk-list-marker-pro" aria-hidden="true">+</span>;
+          prefix = (
+            <span className="spk-list-marker-pro" aria-hidden="true">
+              +
+            </span>
+          );
         } else if (marker === "con" && depth === 0) {
-          prefix = <span className="spk-list-marker-con" aria-hidden="true">−</span>;
+          prefix = (
+            <span className="spk-list-marker-con" aria-hidden="true">
+              −
+            </span>
+          );
         } else {
           prefix = (
             <span
@@ -197,10 +205,7 @@ export function CodeBlock({ children, maxHeight }: CodeBlockProps): React.JSX.El
       <button type="button" className="spk-codeblock-copy" onClick={handleCopy}>
         {copied ? "已复制" : "复制"}
       </button>
-      <pre
-        className="spk-codeblock-pre"
-        style={maxHeight ? { maxHeight } : undefined}
-      >
+      <pre className="spk-codeblock-pre" style={maxHeight ? { maxHeight } : undefined}>
         <code>{children}</code>
       </pre>
     </div>
@@ -223,7 +228,9 @@ export function Properties({ items }: PropertiesProps): React.JSX.Element | null
   );
 }
 
-function isTonedCell(cell: TableCell): cell is { text: string; tone?: "success" | "warning" | "danger" } {
+function isTonedCell(
+  cell: TableCell,
+): cell is { text: string; tone?: "success" | "warning" | "danger" } {
   return (
     typeof cell === "object" &&
     cell !== null &&
@@ -241,10 +248,7 @@ function looksNumeric(cell: TableCell): boolean {
 }
 
 export function Table({ columns, rows, emphasis, align }: TableProps): React.JSX.Element {
-  const colCount = Math.max(
-    columns.length,
-    ...rows.map((r) => r.length),
-  );
+  const colCount = Math.max(columns.length, ...rows.map((r) => r.length));
   const headers = Array.from({ length: colCount }, (_, i) => columns[i] ?? "");
 
   const resolvedAlign = headers.map((_, colIdx) => {
@@ -252,7 +256,10 @@ export function Table({ columns, rows, emphasis, align }: TableProps): React.JSX
     if (explicit === "start") return "left";
     if (explicit === "end") return "right";
     if (colIdx === 0) return "left";
-    const sample = rows.slice(0, 8).map((r) => r[colIdx]).filter((v) => v !== undefined);
+    const sample = rows
+      .slice(0, 8)
+      .map((r) => r[colIdx])
+      .filter((v) => v !== undefined);
     const numRatio = sample.length ? sample.filter(looksNumeric).length / sample.length : 0;
     return numRatio >= 0.6 ? "right" : "left";
   });
@@ -292,8 +299,14 @@ export function Table({ columns, rows, emphasis, align }: TableProps): React.JSX
                     className={`${isEmph ? "spk-table-emphasis" : ""}${toneClass}${longText ? " spk-table-cell--long" : ""}`}
                     style={{
                       textAlign: resolvedAlign[cIdx] as "left" | "right",
-                      whiteSpace: resolvedAlign[cIdx] === "right" && looksNumeric(cell) ? "nowrap" : undefined,
-                      color: cIdx === 0 && !isEmph && !toneClass ? "var(--spk-text-secondary)" : undefined,
+                      whiteSpace:
+                        resolvedAlign[cIdx] === "right" && looksNumeric(cell)
+                          ? "nowrap"
+                          : undefined,
+                      color:
+                        cIdx === 0 && !isEmph && !toneClass
+                          ? "var(--spk-text-secondary)"
+                          : undefined,
                     }}
                   >
                     {content}
@@ -337,8 +350,19 @@ export function LinkCards({ links, numbered = false }: LinkCardsProps): React.JS
               ) : markUrl ? (
                 <img src={markUrl} alt="" style={{ width: 16, height: 16, objectFit: "contain" }} />
               ) : (
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
-                  <path d="M6.5 9.5L9.5 6.5M7 4.5L8.4 3.1a2.8 2.8 0 014 4L11 8.5M9 11.5L7.6 12.9a2.8 2.8 0 01-4-4L5 7.5" strokeLinecap="round" />
+                <svg
+                  aria-hidden="true"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                >
+                  <path
+                    d="M6.5 9.5L9.5 6.5M7 4.5L8.4 3.1a2.8 2.8 0 014 4L11 8.5M9 11.5L7.6 12.9a2.8 2.8 0 01-4-4L5 7.5"
+                    strokeLinecap="round"
+                  />
                 </svg>
               )}
             </span>
@@ -346,7 +370,16 @@ export function LinkCards({ links, numbered = false }: LinkCardsProps): React.JS
               <div className="spk-linkcard-title">{link.title}</div>
               {meta ? <div className="spk-linkcard-meta">{meta}</div> : null}
             </div>
-            <svg className="spk-linkcard-arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <svg
+              aria-hidden="true"
+              className="spk-linkcard-arrow"
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+            >
               <path d="M5 11L11 5M6 5h5v5" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </a>
@@ -359,10 +392,7 @@ export function LinkCards({ links, numbered = false }: LinkCardsProps): React.JS
 export function Metrics({ metrics }: MetricsProps): React.JSX.Element {
   const cols = Math.min(4, Math.max(1, metrics.length));
   return (
-    <div
-      className="spk-metrics"
-      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-    >
+    <div className="spk-metrics" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
       {metrics.map((m, i) => (
         <div key={i} className="spk-metric">
           <div className="spk-metric-value">{m.value}</div>
@@ -405,6 +435,7 @@ export function Avatar({ name, size = 32, neutral = false }: AvatarProps): React
   const bg = neutral ? theme.fill.secondary : seriesColor(theme, hashHueIndex(name));
   const fg = neutral ? theme.text.secondary : theme.text.onColor;
   return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
     <span
       title={name}
       aria-label={name}
@@ -458,7 +489,10 @@ export function AvatarStack({
         ))}
         {overflow > 0 ? (
           <span
-            title={people.slice(visible.length).map((p) => p.name).join("、")}
+            title={people
+              .slice(visible.length)
+              .map((p) => p.name)
+              .join("、")}
             style={{
               marginLeft: -overlap,
               width: size,
@@ -480,7 +514,9 @@ export function AvatarStack({
       </div>
       {label ? (
         <div style={{ display: "flex", flexDirection: "column" }}>
-          <span style={{ fontSize: 14, lineHeight: "19px", fontWeight: 500, color: theme.text.primary }}>
+          <span
+            style={{ fontSize: 14, lineHeight: "19px", fontWeight: 500, color: theme.text.primary }}
+          >
             {label}
           </span>
           <span style={{ fontSize: 12, lineHeight: "16px", color: theme.text.tertiary }}>

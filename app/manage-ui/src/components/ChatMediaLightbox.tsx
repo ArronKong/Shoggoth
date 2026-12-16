@@ -3,7 +3,10 @@ import { useTranslation } from "react-i18next";
 
 export type ChatLightboxMedia = { src: string; kind: "image" | "video" };
 
-export default function ChatMediaLightbox({ media, onClose }: {
+export default function ChatMediaLightbox({
+  media,
+  onClose,
+}: {
   media: ChatLightboxMedia;
   onClose: () => void;
 }) {
@@ -14,7 +17,8 @@ export default function ChatMediaLightbox({ media, onClose }: {
     const opener = document.activeElement;
     dialogRef.current?.focus({ preventScroll: true });
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      if (opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true });
     };
   }, []);
 
@@ -30,15 +34,32 @@ export default function ChatMediaLightbox({ media, onClose }: {
   }, [onClose]);
 
   return (
-    <div ref={dialogRef} className="chat-lightbox" role="dialog" aria-modal="true" tabIndex={-1}
+    // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
+    <div
+      ref={dialogRef}
+      className="chat-lightbox"
+      role="dialog"
+      aria-modal="true"
+      tabIndex={-1}
       aria-label={t(media.kind === "video" ? "chat.videoPlayback" : "chat.imageViewer")}
-      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <button type="button" className="chat-lightbox__close" aria-label={t("common.close")} onClick={onClose}>
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <button
+        type="button"
+        className="chat-lightbox__close"
+        aria-label={t("common.close")}
+        onClick={onClose}
+      >
         <span aria-hidden="true">✕</span>
       </button>
-      {media.kind === "video"
-        ? <video className="chat-lightbox__video" src={media.src} controls autoPlay playsInline />
-        : <img className="chat-lightbox__img" src={media.src} alt="" />}
+      {media.kind === "video" ? (
+        // biome-ignore lint/a11y/useMediaCaption: preserve baseline media element
+        <video className="chat-lightbox__video" src={media.src} controls autoPlay playsInline />
+      ) : (
+        <img className="chat-lightbox__img" src={media.src} alt="" />
+      )}
     </div>
   );
 }

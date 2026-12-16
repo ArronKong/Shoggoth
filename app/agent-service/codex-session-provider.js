@@ -14,14 +14,29 @@ const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-accoun
 const { providerConfigAlias } = require("./codex-runtime-config");
 
 const CHATGPT_SELECTION = "@chatgpt";
-const PRESET_KINDS = Object.freeze(["openai-api-key", "openrouter", "ollama", "lmstudio", "amazon-bedrock"]);
-const CODEX_CUSTOM_CONFIG_KINDS = new Set(["openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses"]);
+const PRESET_KINDS = Object.freeze([
+  "openai-api-key",
+  "openrouter",
+  "ollama",
+  "lmstudio",
+  "amazon-bedrock",
+]);
+const CODEX_CUSTOM_CONFIG_KINDS = new Set([
+  "openai-api-key",
+  "openrouter",
+  "ollama",
+  "lmstudio",
+  "custom-responses",
+]);
 const ENDPOINT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 
 function providerError(code = "SESSION_MODEL_PROVIDER_UNAVAILABLE") {
-  return serviceError(code, code === "SESSION_MODEL_PROVIDER_UNAVAILABLE"
-    ? "此会话选择的模型来源已不可用，请在模型菜单重新选择模型"
-    : "模型来源选择无效");
+  return serviceError(
+    code,
+    code === "SESSION_MODEL_PROVIDER_UNAVAILABLE"
+      ? "此会话选择的模型来源已不可用，请在模型菜单重新选择模型"
+      : "模型来源选择无效",
+  );
 }
 
 function validProviderSelection(value) {
@@ -29,7 +44,10 @@ function validProviderSelection(value) {
 }
 
 function supportsSessionProviders(profile) {
-  return profile?.runtime === "codex" && profile.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID;
+  return (
+    profile?.runtime === "codex" &&
+    profile.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID
+  );
 }
 
 function isEndpointProvider(provider) {
@@ -52,7 +70,9 @@ function presetProviderId(kind, profile) {
 
 // A provider another Profile uses as its default is managed there.
 function ownedElsewhere(profiles, profile, providerId) {
-  return profiles.some((candidate) => candidate.id !== profile.id && candidate.providerRef === providerId);
+  return profiles.some(
+    (candidate) => candidate.id !== profile.id && candidate.providerRef === providerId,
+  );
 }
 
 // Same ownership rule as CustomEndpointService.list: an endpoint referenced by
@@ -60,8 +80,15 @@ function ownedElsewhere(profiles, profile, providerId) {
 function shoggothEndpoints(productStore) {
   if (typeof productStore?.listModelProviders !== "function") return [];
   const profiles = productStore.listAgentProfiles();
-  return productStore.listModelProviders().filter((provider) => isEndpointProvider(provider)
-    && !profiles.some((profile) => profile.providerRef === provider.id && profile.backendId !== "shoggoth"))
+  return productStore
+    .listModelProviders()
+    .filter(
+      (provider) =>
+        isEndpointProvider(provider) &&
+        !profiles.some(
+          (profile) => profile.providerRef === provider.id && profile.backendId !== "shoggoth",
+        ),
+    )
     .sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -71,12 +98,19 @@ function presetProviders(productStore, profile) {
   if (typeof productStore?.listModelProviders !== "function") return [];
   const profiles = productStore.listAgentProfiles();
   const owned = new Set(PRESET_KINDS.map((kind) => presetProviderId(kind, profile)));
-  return productStore.listModelProviders()
-    .filter((provider) => PRESET_KINDS.includes(provider.kind)
-      && (provider.id === profile.providerRef
-        || (owned.has(provider.id) && !ownedElsewhere(profiles, profile, provider.id))))
-    .sort((left, right) => PRESET_KINDS.indexOf(left.kind) - PRESET_KINDS.indexOf(right.kind)
-      || left.id.localeCompare(right.id));
+  return productStore
+    .listModelProviders()
+    .filter(
+      (provider) =>
+        PRESET_KINDS.includes(provider.kind) &&
+        (provider.id === profile.providerRef ||
+          (owned.has(provider.id) && !ownedElsewhere(profiles, profile, provider.id))),
+    )
+    .sort(
+      (left, right) =>
+        PRESET_KINDS.indexOf(left.kind) - PRESET_KINDS.indexOf(right.kind) ||
+        left.id.localeCompare(right.id),
+    );
 }
 
 // Every non-ChatGPT source of this Profile: presets, then custom endpoints.
@@ -84,17 +118,23 @@ function presetProviders(productStore, profile) {
 function sourceProviders(productStore, profile) {
   if (!supportsSessionProviders(profile)) return [];
   const presets = presetProviders(productStore, profile);
-  const endpoints = shoggothEndpoints(productStore).filter((provider) => !presets.some((preset) => preset.id === provider.id));
+  const endpoints = shoggothEndpoints(productStore).filter(
+    (provider) => !presets.some((preset) => preset.id === provider.id),
+  );
   return [...presets, ...endpoints];
 }
 
 function isSourceProvider(productStore, profile, providerRef) {
-  return providerRef === null || sourceProviders(productStore, profile).some((provider) => provider.id === providerRef);
+  return (
+    providerRef === null ||
+    sourceProviders(productStore, profile).some((provider) => provider.id === providerRef)
+  );
 }
 
 // Returns the providerRef a selection names; throws when it is not available.
 function resolveProviderSelection(productStore, profile, selection) {
-  if (selection === null || selection === undefined || !supportsSessionProviders(profile)) return profile.providerRef;
+  if (selection === null || selection === undefined || !supportsSessionProviders(profile))
+    return profile.providerRef;
   if (!validProviderSelection(selection)) throw providerError("SESSION_MODEL_PROVIDER_INVALID");
   if (selection === CHATGPT_SELECTION) return null;
   if (!isSourceProvider(productStore, profile, selection)) throw providerError();
@@ -105,7 +145,8 @@ function resolveProviderSelection(productStore, profile, selection) {
 // that belongs to that provider change; every other field stays the Profile's.
 function applyProviderRef(productStore, profile, providerRef) {
   if (providerRef === undefined || providerRef === profile.providerRef) return profile;
-  if (!supportsSessionProviders(profile) || !isSourceProvider(productStore, profile, providerRef)) throw providerError();
+  if (!supportsSessionProviders(profile) || !isSourceProvider(productStore, profile, providerRef))
+    throw providerError();
   const provider = providerRef === null ? null : productStore.getModelProvider(providerRef);
   return { ...profile, providerRef, defaultModel: provider?.model ?? null };
 }
@@ -127,7 +168,8 @@ function codexModelProvider(productStore, providerRef) {
   const provider = productStore.getModelProvider(providerRef);
   if (!provider) throw providerError();
   if (provider.kind === "chatgpt") return Object.freeze({ kind: "chatgpt", configId: "openai" });
-  if (provider.kind === "amazon-bedrock") return Object.freeze({ kind: provider.kind, configId: "amazon-bedrock" });
+  if (provider.kind === "amazon-bedrock")
+    return Object.freeze({ kind: provider.kind, configId: "amazon-bedrock" });
   if (!CODEX_CUSTOM_CONFIG_KINDS.has(provider.kind)) throw providerError();
   return Object.freeze({ kind: provider.kind, configId: providerConfigAlias(provider) });
 }
@@ -142,7 +184,11 @@ function routeRequiresOpenaiAuth(productStore, contract) {
   if (contract?.runtime !== undefined && !supportsSessionProviders(contract)) return true;
   const providerRef = contract?.provider?.providerRef;
   if (providerRef === undefined) return true;
-  try { return providerRequiresOpenaiAuth(productStore, providerRef); } catch { return true; }
+  try {
+    return providerRequiresOpenaiAuth(productStore, providerRef);
+  } catch {
+    return true;
+  }
 }
 
 // The model provider a bundled-account Codex turn routes to: the frozen
@@ -151,8 +197,13 @@ function routeModelProvider(productStore, contract) {
   if (!supportsSessionProviders(contract)) return undefined;
   if (contract.provider) return codexModelProvider(productStore, contract.provider.providerRef);
   try {
-    return codexModelProvider(productStore, productStore.getAgentProfile?.(contract.profileId)?.providerRef ?? null);
-  } catch { return undefined; }
+    return codexModelProvider(
+      productStore,
+      productStore.getAgentProfile?.(contract.profileId)?.providerRef ?? null,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 // The Codex pool keys hosts by [profile, account, providerRef, model-secret

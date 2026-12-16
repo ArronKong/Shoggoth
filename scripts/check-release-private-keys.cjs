@@ -6,8 +6,10 @@ const { createPrivateKey } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const PRIVATE_KEY_BLOCK = /-----BEGIN ((?:(?:ENCRYPTED|RSA|EC|DSA|OPENSSH) )?PRIVATE KEY)-----([\s\S]{0,131072}?)-----END \1-----/gu;
-const PRIVATE_KEY_FILE = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:p8|p12|pfx|key|kdbx|keychain-db))$/iu;
+const PRIVATE_KEY_BLOCK =
+  /-----BEGIN ((?:(?:ENCRYPTED|RSA|EC|DSA|OPENSSH) )?PRIVATE KEY)-----([\s\S]{0,131072}?)-----END \1-----/gu;
+const PRIVATE_KEY_FILE =
+  /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:p8|p12|pfx|key|kdbx|keychain-db))$/iu;
 // Elsewhere (the pre-package scan of resources/, a public export) an npm config
 // that only sets these keys holds no credential. Any other line, including
 // tokens, passwords, registries and scoped `//host/:_authToken` settings, keeps
@@ -16,12 +18,15 @@ const HARMLESS_NPMRC_KEYS = new Set(["audit", "cache", "fund"]);
 
 function isHarmlessNpmrc(name, bytes) {
   if (!/(?:^|\/)\.npmrc$/iu.test(name)) return false;
-  return bytes.toString("utf8").split(/\r?\n/u).every((line) => {
-    const setting = line.trim();
-    if (!setting || setting.startsWith("#") || setting.startsWith(";")) return true;
-    const key = /^([a-z][a-z0-9-]*)\s*=/u.exec(setting)?.[1];
-    return Boolean(key) && HARMLESS_NPMRC_KEYS.has(key);
-  });
+  return bytes
+    .toString("utf8")
+    .split(/\r?\n/u)
+    .every((line) => {
+      const setting = line.trim();
+      if (!setting || setting.startsWith("#") || setting.startsWith(";")) return true;
+      const key = /^([a-z][a-z0-9-]*)\s*=/u.exec(setting)?.[1];
+      return Boolean(key) && HARMLESS_NPMRC_KEYS.has(key);
+    });
 }
 
 function allowedNpmrc(name, bytes) {
@@ -40,8 +45,11 @@ function isPrivateKeyBlock(block, body) {
   try {
     createPrivateKey(normalized);
     return true;
-  } catch { /* Encrypted keys and deliberately invalid test fixtures need a second check. */ }
-  const encoded = body.replace(/\\r\\n|\\n/gu, "\n")
+  } catch {
+    /* Encrypted keys and deliberately invalid test fixtures need a second check. */
+  }
+  const encoded = body
+    .replace(/\\r\\n|\\n/gu, "\n")
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => /^[A-Za-z0-9+/=]{16,}$/u.test(line))
@@ -66,7 +74,9 @@ function inspectFile(name, bytes, findings) {
       if (hasPrivateJwk(JSON.parse(bytes.toString("utf8")))) {
         findings.push({ path: name, reason: "private JWK" });
       }
-    } catch { /* Non-JSON files with these suffixes remain covered by the other checks. */ }
+    } catch {
+      /* Non-JSON files with these suffixes remain covered by the other checks. */
+    }
   }
   if (/\.der$/iu.test(name)) {
     for (const type of ["pkcs8", "pkcs1", "sec1"]) {
@@ -74,7 +84,9 @@ function inspectFile(name, bytes, findings) {
         createPrivateKey({ key: bytes, format: "der", type });
         findings.push({ path: name, reason: "DER private key" });
         break;
-      } catch { /* Public certificates and unrelated DER data are allowed. */ }
+      } catch {
+        /* Public certificates and unrelated DER data are allowed. */
+      }
     }
   }
 }
@@ -87,7 +99,8 @@ function scanAsar(archive, relative, findings) {
     const stat = asar.statFile(archive, name);
     if (stat.files) continue;
     if (stat.link) {
-      if (PRIVATE_KEY_FILE.test(name)) findings.push({ path: `${relative}:${name}`, reason: "credential symlink name" });
+      if (PRIVATE_KEY_FILE.test(name))
+        findings.push({ path: `${relative}:${name}`, reason: "credential symlink name" });
       continue;
     }
     inspectFile(`${relative}:${name}`, asar.extractFile(archive, name), findings);
@@ -130,7 +143,10 @@ function scanDirectory(root) {
   };
   visit(absoluteRoot);
   if (findings.length) {
-    const summary = findings.slice(0, 20).map(({ path: file, reason }) => `${file} (${reason})`).join("; ");
+    const summary = findings
+      .slice(0, 20)
+      .map(({ path: file, reason }) => `${file} (${reason})`)
+      .join("; ");
     throw new Error(`PRIVATE_KEY_MATERIAL_FOUND: ${findings.length} finding(s): ${summary}`);
   }
   return { fileCount };
@@ -138,7 +154,9 @@ function scanDirectory(root) {
 
 if (require.main === module) {
   if (process.argv.length !== 3) {
-    console.error("Usage: node scripts/check-release-private-keys.cjs <public-source-export-or-App>");
+    console.error(
+      "Usage: node scripts/check-release-private-keys.cjs <public-source-export-or-App>",
+    );
     process.exitCode = 2;
   } else {
     try {

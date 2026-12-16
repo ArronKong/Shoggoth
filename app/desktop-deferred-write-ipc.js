@@ -34,14 +34,28 @@ function onChat(url, item) {
   if (hash === "#/chat") return true;
   if (!hash.startsWith("#/chat?")) return false;
   const query = new URLSearchParams(hash.slice(7));
-  return !query.has("group") && !query.has("ownerScope")
-    && query.getAll("backend").length <= 1 && (!query.has("backend") || query.get("backend") === "shoggoth")
-    && query.getAll("session").length === 1
-    && [item.sessionId, "agent:" + item.agentId + ":" + item.sessionId].includes(query.get("session"));
+  return (
+    !query.has("group") &&
+    !query.has("ownerScope") &&
+    query.getAll("backend").length <= 1 &&
+    (!query.has("backend") || query.get("backend") === "shoggoth") &&
+    query.getAll("session").length === 1 &&
+    [item.sessionId, "agent:" + item.agentId + ":" + item.sessionId].includes(query.get("session"))
+  );
 }
 
-function registerDesktopDeferredWriteIpc({ ipcMain, getMainWindow, getCompanionChat, getUiOrigin, getRegistry, getLocale, dialog }) {
-  let disposed = false, busy = false, pending = null;
+function registerDesktopDeferredWriteIpc({
+  ipcMain,
+  getMainWindow,
+  getCompanionChat,
+  getUiOrigin,
+  getRegistry,
+  getLocale,
+  dialog,
+}) {
+  let disposed = false,
+    busy = false,
+    pending = null;
   ipcMain.handle(channel, async (event, ...args) => {
     const owner = !disposed && chatCardOwner(event, getMainWindow, getCompanionChat, getUiOrigin);
     if (!owner) return failure("MCP_REQUEST_ACCESS_DENIED");
@@ -53,45 +67,83 @@ function registerDesktopDeferredWriteIpc({ ipcMain, getMainWindow, getCompanionC
       const { win, url, panel } = owner;
       const registry = getRegistry();
       const backend = registry?.getServiceBackend("shoggoth");
-      const current = () => !disposed && registry === getRegistry() && owner.current() && win.isVisible() && win.isFocused();
+      const current = () =>
+        !disposed &&
+        registry === getRegistry() &&
+        owner.current() &&
+        win.isVisible() &&
+        win.isFocused();
       if (!backend || !current()) return failure("MCP_REQUEST_ACCESS_DENIED");
       const result = validateConnectorResult(list, await backend.connectorRequest(list, {}), {});
-      const item = result.items.find(a => a.requestId === request.requestId && a.backendId === "shoggoth");
+      const item = result.items.find(
+        (a) => a.requestId === request.requestId && a.backendId === "shoggoth",
+      );
       if (!item || item.argumentDigest !== request.argumentDigest) return failure();
-      if (panel ? item.backendId !== panel.backendId || item.agentId !== panel.agentId || item.sessionId !== panel.sessionId
-        : !onChat(url, item)) return failure();
-      const displayed = async () => current() && await win.webContents.executeJavaScriptInIsolatedWorld(
-        1001, [{ code: visibleCard(item) }]) === true && current() && item.expiresAt > Date.now();
-      if (!await displayed()) return failure();
+      if (
+        panel
+          ? item.backendId !== panel.backendId ||
+            item.agentId !== panel.agentId ||
+            item.sessionId !== panel.sessionId
+          : !onChat(url, item)
+      )
+        return failure();
+      const displayed = async () =>
+        current() &&
+        (await win.webContents.executeJavaScriptInIsolatedWorld(1001, [
+          { code: visibleCard(item) },
+        ])) === true &&
+        current() &&
+        item.expiresAt > Date.now();
+      if (!(await displayed())) return failure();
       if (request.approved) {
         const file = JSON.parse(item.argumentsPreview);
-        if (!file?.file_path || !file.content || JSON.stringify({ file_path: file.file_path, content: file.content }, null, 2)
-          !== item.argumentsPreview) return failure();
+        if (
+          !file?.file_path ||
+          !file.content ||
+          JSON.stringify({ file_path: file.file_path, content: file.content }, null, 2) !==
+            item.argumentsPreview
+        )
+          return failure();
         const zh = getLocale()?.startsWith("zh");
         const runtime = item.serverId === "opencode" ? "OpenCode" : "Pi";
         const decision = await dialog.showMessageBox(win, {
-          type: "question", message: zh ? `允许 ${runtime} 新建这个文件？` : `Allow ${runtime} to create this file?`,
+          type: "question",
+          message: zh ? `允许 ${runtime} 新建这个文件？` : `Allow ${runtime} to create this file?`,
           detail: file.file_path + "\n\n" + file.content,
           buttons: zh ? ["取消", "允许新建一次"] : ["Cancel", "Create once"],
-          defaultId: 0, cancelId: 0, noLink: true,
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
         });
         if (decision?.response !== 1) return failure("USER_CANCELED");
-        if (!await displayed()) return failure();
+        if (!(await displayed())) return failure();
       }
       pending = { key, current, expiresAt: Math.min(item.expiresAt, Date.now() + 45_000) };
-      const receipt = validateConnectorResult(resolve, await backend.connectorRequest(resolve, request), request);
+      const receipt = validateConnectorResult(
+        resolve,
+        await backend.connectorRequest(resolve, request),
+        request,
+      );
       return receipt.approved === request.approved && pending === null ? { ok: true } : failure();
     } catch (error) {
       return failure(connectorPublicError(error).code);
-    } finally { pending = null; busy = false; }
+    } finally {
+      pending = null;
+      busy = false;
+    }
   });
   return {
     checkApproval({ key, consume }) {
-      if (!pending || pending.key !== key || pending.expiresAt <= Date.now() || !pending.current()) return false;
+      if (!pending || pending.key !== key || pending.expiresAt <= Date.now() || !pending.current())
+        return false;
       if (consume) pending = null;
       return true;
     },
-    dispose() { disposed = true; pending = null; ipcMain.removeHandler(channel); },
+    dispose() {
+      disposed = true;
+      pending = null;
+      ipcMain.removeHandler(channel);
+    },
   };
 }
 

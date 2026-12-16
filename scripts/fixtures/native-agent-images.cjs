@@ -2,7 +2,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { ShoggothBackend } = require("../../app/core/shoggoth-backend");
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=",
+  "base64",
+);
 
 function nativeAgentImages(root, runtime = "codex") {
   const agentId = `${runtime}-images`;
@@ -15,19 +18,34 @@ function nativeAgentImages(root, runtime = "codex") {
   fs.writeFileSync(imagePath, PNG);
   fs.writeFileSync(relativePath, PNG);
   const text = `这里是图片。\n\n![中文图片](<${imagePath}>)\n\n![文件 URL](file://${encodeURI(imagePath)})\n\n![相对路径](./relative.png)\n\nMEDIA:${imagePath}`;
-  const history = [{ id: "request", role: "user", content: [{ type: "text", text: "请发送图片" }] },
-    { id: "images", role: "assistant", content: [{ type: "text", text }] }];
-  const backend = new ShoggothBackend({ id: "shoggoth", name: runtime,
-    paths: { tokenPath: path.join(root, "unused-token") }, readToken: () => "unused", requestService: async () => ({}) });
+  const history = [
+    { id: "request", role: "user", content: [{ type: "text", text: "请发送图片" }] },
+    { id: "images", role: "assistant", content: [{ type: "text", text }] },
+  ];
+  const backend = new ShoggothBackend({
+    id: "shoggoth",
+    name: runtime,
+    paths: { tokenPath: path.join(root, "unused-token") },
+    readToken: () => "unused",
+    requestService: async () => ({}),
+  });
   const profile = { id: "image-profile", agentId, runtime, runtimeAccountId: "image-account" };
   backend._profilesByAgent.set(agentId, profile);
-  for (const id of [sessionId, otherId]) backend._sessionsByKey.set(id, {
-    id, sessionKey: id, profileId: profile.id, workspace: root, status: "ready",
-  });
+  for (const id of [sessionId, otherId])
+    backend._sessionsByKey.set(id, {
+      id,
+      sessionKey: id,
+      profileId: profile.id,
+      workspace: root,
+      status: "ready",
+    });
   backend.runtimeCliAuth.set(profile.runtimeAccountId, { runtime, processHome: root });
-  backend._getHistoryItems = async readKey => {
+  backend._getHistoryItems = async (readKey) => {
     backend._sessionTarget(readKey);
-    return (readKey === key ? history : []).map(message => ({ fragment: null, payload: { message } }));
+    return (readKey === key ? history : []).map((message) => ({
+      fragment: null,
+      payload: { message },
+    }));
   };
   return { backend, history, key, otherKey, agentId, imagePath, relativePath, text, PNG };
 }

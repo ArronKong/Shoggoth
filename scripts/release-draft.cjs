@@ -28,14 +28,19 @@ function assertDraft(release, tag, sha) {
   assert.equal(release.draft, true, "Refusing to modify a published release");
   assert.equal(release.tag_name, tag, "Draft tag mismatch");
   assert.equal(release.target_commitish, sha, "Draft source mismatch");
-  assert.ok(release.body?.includes(`<!-- shoggoth-draft-pipeline:${sha} -->`),
-    "Existing draft belongs to another release operation");
+  assert.ok(
+    release.body?.includes(`<!-- shoggoth-draft-pipeline:${sha} -->`),
+    "Existing draft belongs to another release operation",
+  );
 }
 
 function assertAssetInventory(assets, names, complete = false) {
-  const actual = assets.map(asset => asset.name);
+  const actual = assets.map((asset) => asset.name);
   assert.equal(new Set(actual).size, actual.length, "Duplicate remote assets");
-  assert.ok(actual.every(name => names.includes(name)), "Unexpected remote asset");
+  assert.ok(
+    actual.every((name) => names.includes(name)),
+    "Unexpected remote asset",
+  );
   if (complete) assert.deepEqual(actual.sort(), [...names].sort(), "Incomplete draft assets");
 }
 
@@ -49,7 +54,11 @@ async function recordBuild(dist, version, arch, sha, runId, appReceipt, dmgRecei
     assets[name] = { size: fs.statSync(file).size, sha256: await fileDigest(file) };
   }
   const receipt = {
-    version, arch, sha, runId, assets,
+    version,
+    arch,
+    sha,
+    runId,
+    assets,
     appNotarization: assertAcceptedReceipt(fs.readFileSync(appReceipt, "utf8")),
     dmgNotarization: assertAcceptedReceipt(fs.readFileSync(dmgReceipt, "utf8")),
   };
@@ -62,8 +71,11 @@ async function assemble(input, output, version, sha, runId) {
   for (const arch of ["arm64", "x64"]) {
     const directory = path.join(input, `signed-${arch}`);
     const receipt = JSON.parse(fs.readFileSync(path.join(directory, "build-receipt.json")));
-    assert.deepEqual([receipt.version, receipt.arch, receipt.sha, receipt.runId], [version, arch, sha, runId],
-      "Build receipt does not belong to this source/run/architecture");
+    assert.deepEqual(
+      [receipt.version, receipt.arch, receipt.sha, receipt.runId],
+      [version, arch, sha, runId],
+      "Build receipt does not belong to this source/run/architecture",
+    );
     assertAcceptedReceipt(JSON.stringify(receipt.appNotarization));
     assertAcceptedReceipt(JSON.stringify(receipt.dmgNotarization));
     const names = packageNames(version, arch);
@@ -81,12 +93,24 @@ async function assemble(input, output, version, sha, runId) {
     assert.equal(metadata.path, zip);
     assert.equal(metadata.sha512, sha512);
     documents.push(metadata);
-    for (const name of names) fs.copyFileSync(path.join(directory, name), path.join(output, name), fs.constants.COPYFILE_FICLONE);
+    for (const name of names)
+      fs.copyFileSync(
+        path.join(directory, name),
+        path.join(output, name),
+        fs.constants.COPYFILE_FICLONE,
+      );
   }
   // Keep the Intel fallback fields while merging both architecture entries.
-  const merged = { ...documents[1], files: documents.flatMap(document => document.files) };
-  fs.writeFileSync(path.join(output, "latest-mac.yml"), yaml.dump(merged, { lineWidth: -1, noRefs: true }));
-  const names = [...packageNames(version, "arm64"), ...packageNames(version, "x64"), "latest-mac.yml"];
+  const merged = { ...documents[1], files: documents.flatMap((document) => document.files) };
+  fs.writeFileSync(
+    path.join(output, "latest-mac.yml"),
+    yaml.dump(merged, { lineWidth: -1, noRefs: true }),
+  );
+  const names = [
+    ...packageNames(version, "arm64"),
+    ...packageNames(version, "x64"),
+    "latest-mac.yml",
+  ];
   const sums = [];
   for (const name of names) sums.push(`${await fileDigest(path.join(output, name))}  ${name}`);
   fs.writeFileSync(path.join(output, "SHA256SUMS.txt"), sums.join("\n") + "\n");
@@ -95,12 +119,18 @@ async function assemble(input, output, version, sha, runId) {
 
 async function downloadSignedBuilds(client, directory, version, runId) {
   assert.match(runId, /^[1-9]\d*$/u, "Invalid build run ID");
-  const inventory = await (await client.request(`/actions/runs/${runId}/artifacts?per_page=100`)).json();
-  assert.equal(inventory.total_count, inventory.artifacts.length, "Incomplete build artifact inventory");
+  const inventory = await (
+    await client.request(`/actions/runs/${runId}/artifacts?per_page=100`)
+  ).json();
+  assert.equal(
+    inventory.total_count,
+    inventory.artifacts.length,
+    "Incomplete build artifact inventory",
+  );
   fs.mkdirSync(directory, { recursive: true });
   for (const arch of ["arm64", "x64"]) {
     const label = `signed-${arch}`;
-    const matches = inventory.artifacts.filter(item => item.name === label);
+    const matches = inventory.artifacts.filter((item) => item.name === label);
     assert.equal(matches.length, 1, `Expected exactly one ${label} artifact`);
     const artifact = matches[0];
     assert.equal(artifact.expired, false, `${label} artifact expired`);
@@ -112,8 +142,14 @@ async function downloadSignedBuilds(client, directory, version, runId) {
       const archive = path.join(temporary, "build.zip");
       const files = path.join(temporary, "files");
       await client.downloadBuildArtifact(artifact, archive);
-      const expected = [...packageNames(version, arch), "latest-mac.yml", "build-receipt.json"].sort();
-      const entries = execFileSync("unzip", ["-Z", "-1", archive], { encoding: "utf8" }).trimEnd().split("\n");
+      const expected = [
+        ...packageNames(version, arch),
+        "latest-mac.yml",
+        "build-receipt.json",
+      ].sort();
+      const entries = execFileSync("unzip", ["-Z", "-1", archive], { encoding: "utf8" })
+        .trimEnd()
+        .split("\n");
       assert.deepEqual(entries.sort(), expected, `${label} archive inventory mismatch`);
       execFileSync("unzip", ["-qq", archive, ...expected, "-d", files]);
       for (const name of expected) {
@@ -132,9 +168,13 @@ function githubClient(repository, token, runtime = {}) {
   const api = releaseApi(repository, token, runtime);
   const singleRead = releaseApi(repository, token, { ...runtime, singleAttempt: true });
   const pause = runtime.sleep || sleep;
-  const request = (route, options = {}) => api.request(route, {
-    ...(route.startsWith("/releases/assets/") ? { signal: AbortSignal.timeout(15 * 60_000) } : {}), ...options,
-  });
+  const request = (route, options = {}) =>
+    api.request(route, {
+      ...(route.startsWith("/releases/assets/")
+        ? { signal: AbortSignal.timeout(15 * 60_000) }
+        : {}),
+      ...options,
+    });
   async function releases() {
     const result = [];
     for (let page = 1; ; page++) {
@@ -148,7 +188,12 @@ function githubClient(repository, token, runtime = {}) {
     assert.equal(commit.sha, sha, "Version tag moved away from the frozen source");
   }
   async function downloadVerified(route, asset, destination, buildArtifact = false) {
-    assert.ok(Number.isSafeInteger(asset.id) && asset.id > 0 && Number.isSafeInteger(asset.size) && asset.size > 0);
+    assert.ok(
+      Number.isSafeInteger(asset.id) &&
+        asset.id > 0 &&
+        Number.isSafeInteger(asset.size) &&
+        asset.size > 0,
+    );
     if (destination) assert.ok(!fs.existsSync(destination), "Download destination must be empty");
     for (let attempt = 1; attempt <= 3; attempt++) {
       let temporary;
@@ -176,23 +221,37 @@ function githubClient(repository, token, runtime = {}) {
           }
         };
         const partial = temporary && path.join(temporary, "download");
-        const sink = partial ? fs.createWriteStream(partial, { flags: "wx", mode: 0o600 })
-          : new Writable({ write(_chunk, _encoding, done) { done(); } });
+        const sink = partial
+          ? fs.createWriteStream(partial, { flags: "wx", mode: 0o600 })
+          : new Writable({
+              write(_chunk, _encoding, done) {
+                done();
+              },
+            });
         await pipeline(response.body, measure, sink, { signal: abort.signal });
         if (buildArtifact && size < asset.size) {
-          throw Object.assign(new Error(`Incomplete build artifact: ${asset.name}`), { retryable: true });
+          throw Object.assign(new Error(`Incomplete build artifact: ${asset.name}`), {
+            retryable: true,
+          });
         }
         assert.equal(size, asset.size, `Remote download size mismatch: ${asset.name}`);
         const digest = hash.digest("hex");
-        if (asset.digest) assert.equal(asset.digest, `sha256:${digest}`, `Remote download hash mismatch: ${asset.name}`);
+        if (asset.digest)
+          assert.equal(
+            asset.digest,
+            `sha256:${digest}`,
+            `Remote download hash mismatch: ${asset.name}`,
+          );
         if (partial) fs.linkSync(partial, destination);
         return digest;
       } catch (error) {
         const code = error.cause?.code ?? error.code;
         const truncated = buildArtifact && code === "UND_ERR_RES_CONTENT_LENGTH_MISMATCH";
-        if (attempt === 3 || !(truncated || error.retryable || isTransientReadError(error))) throw error;
+        if (attempt === 3 || !(truncated || error.retryable || isTransientReadError(error)))
+          throw error;
         backoffMs = Math.max(attempt * 1500, error.retryAfterMs ?? 0);
-        if (buildArtifact) console.warn(`Retrying ${asset.name} archive download (${attempt + 1}/3)`);
+        if (buildArtifact)
+          console.warn(`Retrying ${asset.name} archive download (${attempt + 1}/3)`);
       } finally {
         clearTimeout(deadline);
         if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
@@ -200,18 +259,29 @@ function githubClient(repository, token, runtime = {}) {
       await pause(backoffMs);
     }
   }
-  const downloadDigest = (asset, destination) => downloadVerified(`/releases/assets/${asset.id}`, asset, destination);
-  const downloadBuildArtifact = (artifact, destination) => downloadVerified(`/actions/artifacts/${artifact.id}/zip`,
-    { ...artifact, size: artifact.size_in_bytes }, destination, true);
+  const downloadDigest = (asset, destination) =>
+    downloadVerified(`/releases/assets/${asset.id}`, asset, destination);
+  const downloadBuildArtifact = (artifact, destination) =>
+    downloadVerified(
+      `/actions/artifacts/${artifact.id}/zip`,
+      { ...artifact, size: artifact.size_in_bytes },
+      destination,
+      true,
+    );
   async function upload(release, name, file) {
     const url = new URL(release.upload_url.split("{")[0]);
     assert.equal(url.origin, "https://uploads.github.com");
     assert.equal(url.pathname, `/repos/${repository}/releases/${release.id}/assets`);
     url.searchParams.set("name", name);
     await releaseRequest(url, {
-      method: "POST", duplex: "half", body: fs.createReadStream(file),
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream",
-        "Content-Length": String(fs.statSync(file).size) },
+      method: "POST",
+      duplex: "half",
+      body: fs.createReadStream(file),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(fs.statSync(file).size),
+      },
       signal: AbortSignal.timeout(15 * 60_000),
     });
   }
@@ -220,15 +290,30 @@ function githubClient(repository, token, runtime = {}) {
 
 async function uploadDraft(client, directory, version, tag, sha, pause = sleep) {
   await client.assertTag(tag, sha);
-  const names = [...packageNames(version, "arm64"), ...packageNames(version, "x64"), "latest-mac.yml", "SHA256SUMS.txt"];
-  let release = (await client.releases()).find(item => item.tag_name === tag);
+  const names = [
+    ...packageNames(version, "arm64"),
+    ...packageNames(version, "x64"),
+    "latest-mac.yml",
+    "SHA256SUMS.txt",
+  ];
+  let release = (await client.releases()).find((item) => item.tag_name === tag);
   if (!release) {
-    try { release = await (await client.request("/releases", {
-      method: "POST", body: JSON.stringify({ tag_name: tag, target_commitish: sha,
-        name: `Shoggoth ${version} — draft validation`, draft: true, make_latest: "false",
-        body: `Automated signed macOS draft. Native verification results are recorded in the Actions run.\n\n<!-- shoggoth-draft-pipeline:${sha} -->` }),
-    })).json(); } catch (error) {
-      release = (await client.releases()).find(item => item.tag_name === tag);
+    try {
+      release = await (
+        await client.request("/releases", {
+          method: "POST",
+          body: JSON.stringify({
+            tag_name: tag,
+            target_commitish: sha,
+            name: `Shoggoth ${version} — draft validation`,
+            draft: true,
+            make_latest: "false",
+            body: `Automated signed macOS draft. Native verification results are recorded in the Actions run.\n\n<!-- shoggoth-draft-pipeline:${sha} -->`,
+          }),
+        })
+      ).json();
+    } catch (error) {
+      release = (await client.releases()).find((item) => item.tag_name === tag);
       if (!release) throw error; // A missing result never authorizes a second create.
     }
   }
@@ -240,15 +325,21 @@ async function uploadDraft(client, directory, version, tag, sha, pause = sleep) 
       release = await (await client.request(`/releases/${release.id}`)).json();
       assertDraft(release, tag, sha);
       assertAssetInventory(release.assets, names);
-      const asset = release.assets.find(item => item.name === name);
+      const asset = release.assets.find((item) => item.name === name);
       const file = path.join(directory, name);
       if (asset) {
         assert.equal(asset.size, fs.statSync(file).size, `Existing asset differs: ${name}`);
-        assert.equal(await client.downloadDigest(asset), await fileDigest(file), `Existing asset differs: ${name}`);
+        assert.equal(
+          await client.downloadDigest(asset),
+          await fileDigest(file),
+          `Existing asset differs: ${name}`,
+        );
         break;
       } else {
-        try { await client.upload(release, name, file); break; }
-        catch (error) {
+        try {
+          await client.upload(release, name, file);
+          break;
+        } catch (error) {
           if (!error.retryable || attempt === 3) throw error;
           // Re-read the inventory before retrying: the previous upload may exist.
           await pause(Math.max(attempt * 1500, error.retryAfterMs ?? 0));
@@ -263,7 +354,12 @@ async function verifyDraft(client, directory, version, tag, sha, id) {
   await client.assertTag(tag, sha);
   const release = await (await client.request(`/releases/${id}`)).json();
   assertDraft(release, tag, sha);
-  const names = [...packageNames(version, "arm64"), ...packageNames(version, "x64"), "latest-mac.yml", "SHA256SUMS.txt"];
+  const names = [
+    ...packageNames(version, "arm64"),
+    ...packageNames(version, "x64"),
+    "latest-mac.yml",
+    "SHA256SUMS.txt",
+  ];
   assertAssetInventory(release.assets, names, true);
   const assets = [];
   for (const asset of release.assets) {
@@ -275,23 +371,51 @@ async function verifyDraft(client, directory, version, tag, sha, id) {
   }
   const after = await (await client.request(`/releases/${id}`)).json();
   assertDraft(after, tag, sha);
-  assert.deepEqual(after.assets.map(a => [a.id, a.name, a.size, a.digest]),
-    release.assets.map(a => [a.id, a.name, a.size, a.digest]), "Draft assets changed during verification");
-  return { releaseId: Number(id), tag, sha, draft: true, assets,
-    remoteAssets: release.assets.map(a => ({ id: a.id, name: a.name, size: a.size, digest: a.digest ?? null })) };
+  assert.deepEqual(
+    after.assets.map((a) => [a.id, a.name, a.size, a.digest]),
+    release.assets.map((a) => [a.id, a.name, a.size, a.digest]),
+    "Draft assets changed during verification",
+  );
+  return {
+    releaseId: Number(id),
+    tag,
+    sha,
+    draft: true,
+    assets,
+    remoteAssets: release.assets.map((a) => ({
+      id: a.id,
+      name: a.name,
+      size: a.size,
+      digest: a.digest ?? null,
+    })),
+  };
 }
 
 async function confirmDraft(client, receipt, version, tag, sha, id) {
-  assert.deepEqual([receipt.releaseId, receipt.tag, receipt.sha, receipt.draft], [Number(id), tag, sha, true]);
+  assert.deepEqual(
+    [receipt.releaseId, receipt.tag, receipt.sha, receipt.draft],
+    [Number(id), tag, sha, true],
+  );
   await client.assertTag(tag, sha);
   const release = await (await client.request(`/releases/${id}`)).json();
   assertDraft(release, tag, sha);
-  assertAssetInventory(release.assets,
-    [...packageNames(version, "arm64"), ...packageNames(version, "x64"), "latest-mac.yml", "SHA256SUMS.txt"], true);
+  assertAssetInventory(
+    release.assets,
+    [
+      ...packageNames(version, "arm64"),
+      ...packageNames(version, "x64"),
+      "latest-mac.yml",
+      "SHA256SUMS.txt",
+    ],
+    true,
+  );
   // Release asset IDs identify immutable uploaded bytes. Native verification has
   // already downloaded them; require the same IDs and digests after it finishes.
-  assert.deepEqual(release.assets.map(a => ({ id: a.id, name: a.name, size: a.size, digest: a.digest ?? null })),
-    receipt.remoteAssets, "Draft assets changed after byte verification");
+  assert.deepEqual(
+    release.assets.map((a) => ({ id: a.id, name: a.name, size: a.size, digest: a.digest ?? null })),
+    receipt.remoteAssets,
+    "Draft assets changed after byte verification",
+  );
   return receipt;
 }
 
@@ -303,18 +427,34 @@ async function main() {
   const tag = process.env.RELEASE_TAG;
   assert.equal(tag, `v${version}`);
   if (command === "record-build") {
-    return recordBuild("dist", version, process.env.BUILD_ARCH, sha, process.env.GITHUB_RUN_ID, ...args);
+    return recordBuild(
+      "dist",
+      version,
+      process.env.BUILD_ARCH,
+      sha,
+      process.env.GITHUB_RUN_ID,
+      ...args,
+    );
   }
-  if (command === "assemble") return assemble("artifacts", "dist", version, sha, process.env.GITHUB_RUN_ID);
+  if (command === "assemble")
+    return assemble("artifacts", "dist", version, sha, process.env.GITHUB_RUN_ID);
   const client = githubClient(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN);
   if (command === "download-builds") {
     return downloadSignedBuilds(client, "artifacts", version, process.env.GITHUB_RUN_ID);
   }
   if (command === "validate") {
-    assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`, "Dispatch from the protected version tag");
-    assert.equal(sha, process.env.GITHUB_SHA, "Dispatch the workflow at the exact tagged source commit");
+    assert.equal(
+      process.env.GITHUB_REF,
+      `refs/tags/${tag}`,
+      "Dispatch from the protected version tag",
+    );
+    assert.equal(
+      sha,
+      process.env.GITHUB_SHA,
+      "Dispatch the workflow at the exact tagged source commit",
+    );
     await client.assertTag(tag, sha);
-    const release = (await client.releases()).find(item => item.tag_name === tag);
+    const release = (await client.releases()).find((item) => item.tag_name === tag);
     if (release) assertDraft(release, tag, sha);
     return;
   }
@@ -333,12 +473,23 @@ async function main() {
       ? { runId: Number(ciRunId), runAttempt: Number(ciRunAttempt) }
       : "passed";
     if (ciRunId) {
-      for (const id of [sourceCi.runId, sourceCi.runAttempt]) assert.ok(Number.isSafeInteger(id) && id > 0);
+      for (const id of [sourceCi.runId, sourceCi.runAttempt])
+        assert.ok(Number.isSafeInteger(id) && id > 0);
     }
-    fs.writeFileSync("accepted-draft.json", JSON.stringify({ ...receipt,
-      runId: process.env.GITHUB_RUN_ID, runAttempt: process.env.GITHUB_RUN_ATTEMPT,
-      sourceCi, nativeArchitectures: ["arm64", "x64"],
-    }, null, 2) + "\n");
+    fs.writeFileSync(
+      "accepted-draft.json",
+      JSON.stringify(
+        {
+          ...receipt,
+          runId: process.env.GITHUB_RUN_ID,
+          runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+          sourceCi,
+          nativeArchitectures: ["arm64", "x64"],
+        },
+        null,
+        2,
+      ) + "\n",
+    );
     return;
   }
   assert.equal(command, "verify", "Unknown draft command");
@@ -347,6 +498,21 @@ async function main() {
   fs.writeFileSync(args[0], JSON.stringify(receipt, null, 2) + "\n");
 }
 
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { packageNames, fileDigest, assertDraft, assertAssetInventory, recordBuild, assemble, githubClient,
-  downloadSignedBuilds, uploadDraft, verifyDraft, confirmDraft };
+if (require.main === module)
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+module.exports = {
+  packageNames,
+  fileDigest,
+  assertDraft,
+  assertAssetInventory,
+  recordBuild,
+  assemble,
+  githubClient,
+  downloadSignedBuilds,
+  uploadDraft,
+  verifyDraft,
+  confirmDraft,
+};

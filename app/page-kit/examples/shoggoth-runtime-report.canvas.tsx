@@ -55,7 +55,8 @@ export default function App() {
       ]}
     >
       <Callout lead="Codex 延迟最低且工具稳定性最优，DeepSeek 适合定时批处理降本" tone="info">
-        近两周开启上下文去重与 Codex 预热后，首字延迟中位数由 2.4 秒降至 1.6 秒；对于不需要高难代码推理的 Cron 巡检与早报任务，切到 DeepSeek 可将日均成本压低约 78%。
+        近两周开启上下文去重与 Codex 预热后，首字延迟中位数由 2.4 秒降至 1.6
+        秒；对于不需要高难代码推理的 Cron 巡检与早报任务，切到 DeepSeek 可将日均成本压低约 78%。
       </Callout>
 
       <Section heading="核心概览">
@@ -72,7 +73,11 @@ export default function App() {
 
       <Section
         heading="趋势对比"
-        caption={view === "latency" ? "单位：秒（首字响应中位数，越低越好）。" : "单位：美元/天（按公开费率估算）。"}
+        caption={
+          view === "latency"
+            ? "单位：秒（首字响应中位数，越低越好）。"
+            : "单位：美元/天（按公开费率估算）。"
+        }
         actions={
           <Segmented
             options={[
@@ -115,13 +120,7 @@ export default function App() {
 
       <Section
         heading="Runtime 综合清单"
-        actions={
-          <Toggle
-            label="仅看云端模型"
-            value={onlyCloud}
-            onChange={setOnlyCloud}
-          />
-        }
+        actions={<Toggle label="仅看云端模型" value={onlyCloud} onChange={setOnlyCloud} />}
       >
         <Table
           columns={["Runtime", "首字延迟", "日均成本", "工具通过率", "定位建议"]}
@@ -132,7 +131,10 @@ export default function App() {
       </Section>
 
       <Grid columns={2}>
-        <Section heading="性价比与能力象限" caption="横轴为单次成本低到高，纵轴为复杂工具链成功率。">
+        <Section
+          heading="性价比与能力象限"
+          caption="横轴为单次成本低到高，纵轴为复杂工具链成功率。"
+        >
           <Matrix2x2
             axes={{ x: ["成本低", "成本高"], y: ["基础任务", "高难推理"] }}
             quadrants={["高性价比", "旗舰主力", "离线兜底", "需优化"]}
@@ -144,7 +146,10 @@ export default function App() {
             ]}
           />
         </Section>
-        <Section heading="页面组件发布链路" caption="编译与类型检查运行在独立 Worker，不阻塞 Service 主线程。">
+        <Section
+          heading="页面组件发布链路"
+          caption="编译与类型检查运行在独立 Worker，不阻塞 Service 主线程。"
+        >
           <Diagram
             direction="vertical"
             nodes={[
@@ -186,9 +191,18 @@ export default function App() {
 3. Call page_write when layout clarifies charts, wide tables, view filters, or source cross-checks.`}</CodeBlock>
         <Properties
           items={[
-            { label: "统计口径", value: "2026-11-15 至 2026-11-27，所有采样均来自隔离基准测试集。" },
-            { label: "沙箱策略", value: "connect-src 'none'，禁用外部请求与表单提交，组件只改本地视图。" },
-            { label: "离线分享", value: "支持一键导出单文件自包含 HTML，双击即可离线交互与切换深浅主题。" },
+            {
+              label: "统计口径",
+              value: "2026-11-15 至 2026-11-27，所有采样均来自隔离基准测试集。",
+            },
+            {
+              label: "沙箱策略",
+              value: "connect-src 'none'，禁用外部请求与表单提交，组件只改本地视图。",
+            },
+            {
+              label: "离线分享",
+              value: "支持一键导出单文件自包含 HTML，双击即可离线交互与切换深浅主题。",
+            },
           ]}
         />
       </Section>

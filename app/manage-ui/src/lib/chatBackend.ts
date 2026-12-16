@@ -52,8 +52,10 @@ export function supportsBackendAttachments(
   capabilities: ChatCapabilitySummary | undefined,
 ): boolean {
   if (!capabilities) return backend === "openclaw";
-  return !!capabilities.attachments
-    && Object.values(capabilities.attachments).some((value) => value !== undefined);
+  return (
+    !!capabilities.attachments &&
+    Object.values(capabilities.attachments).some((value) => value !== undefined)
+  );
 }
 
 /** OpenClaw 保留客户端内置命令；其它后端只有明确声明服务端 slash 能力才开放。 */
@@ -69,8 +71,11 @@ const LIVE_CHAT_STATES = new Set(["delta", "interim", "thinking", "plan", "statu
 
 /** 非终态事件可由重连后的 Service stream replay 首次到达，用它恢复本地运行态。 */
 export function isLiveChatState(state: unknown, statusKind?: unknown): boolean {
-  return typeof state === "string" && LIVE_CHAT_STATES.has(state)
-    && !(state === "status" && statusKind === "idle");
+  return (
+    typeof state === "string" &&
+    LIVE_CHAT_STATES.has(state) &&
+    !(state === "status" && statusKind === "idle")
+  );
 }
 
 /**
@@ -115,7 +120,7 @@ export function upsertPromptEntry<T extends { id: string; requestId?: string }>(
   }
   const index = entries.findIndex((entry) => entry.requestId === incoming.requestId);
   if (index < 0) return [...entries, incoming];
-  return entries.map((entry, itemIndex) => (
-    itemIndex === index ? { ...incoming, id: entry.id } : entry
-  ));
+  return entries.map((entry, itemIndex) =>
+    itemIndex === index ? { ...incoming, id: entry.id } : entry,
+  );
 }

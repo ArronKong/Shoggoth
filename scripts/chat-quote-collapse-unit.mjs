@@ -27,9 +27,13 @@ const esbuild = path.join(uiRoot, "node_modules/.bin/esbuild");
 
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-quote-"));
 const outfile = path.join(outDir, "chat-runtime.cjs");
-execFileSync(esbuild, [helperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`], {
-  stdio: "pipe",
-});
+execFileSync(
+  esbuild,
+  [helperPath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outfile}`],
+  {
+    stdio: "pipe",
+  },
+);
 const { parseQuoteFromText } = createRequire(import.meta.url)(outfile);
 
 let failed = 0;
@@ -67,7 +71,9 @@ const QUOTED = [
 ].join("\n");
 const BODY = "这种分离有没有可能以后做成自动化的，先不写代码，分析方案";
 // 发送路径的前缀构造（ChatPage.tsx sendMessage）。
-const asSent = `${QUOTED.split("\n").map((l) => `> ${l}`).join("\n")}\n\n${BODY}`;
+const asSent = `${QUOTED.split("\n")
+  .map((l) => `> ${l}`)
+  .join("\n")}\n\n${BODY}`;
 const afterStrip = stripTrailingWs(asSent);
 
 check("前提：剥尾随空白确实改写了这条消息（否则本测试无意义）", () => {

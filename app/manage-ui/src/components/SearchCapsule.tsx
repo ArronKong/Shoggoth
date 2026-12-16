@@ -39,13 +39,23 @@ export default function SearchCapsule({
   const [expanded, setExpanded] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const label = ariaLabel || placeholder;
-  const boxClassName = [styles.box, collapsible && styles.collapsible, className].filter(Boolean).join(" ");
-  if (collapsible && !expanded && !value) return (
-    <button ref={trigger} type="button" className={`${boxClassName} ${styles.collapsed}`}
-      aria-label={label} title={label} aria-expanded={false} onClick={() => setExpanded(true)}>
-      <IconSearch />
-    </button>
-  );
+  const boxClassName = [styles.box, collapsible && styles.collapsible, className]
+    .filter(Boolean)
+    .join(" ");
+  if (collapsible && !expanded && !value)
+    return (
+      <button
+        ref={trigger}
+        type="button"
+        className={`${boxClassName} ${styles.collapsed}`}
+        aria-label={label}
+        title={label}
+        aria-expanded={false}
+        onClick={() => setExpanded(true)}
+      >
+        <IconSearch />
+      </button>
+    );
   return (
     <label className={boxClassName} title={label}>
       <IconSearch />
@@ -56,16 +66,31 @@ export default function SearchCapsule({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel || placeholder}
+        // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
         autoFocus={collapsible}
-        onBlur={collapsible ? (event) => {
-          if (!value && !event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) setExpanded(false);
-        } : undefined}
-        onKeyDown={collapsible ? (event) => {
-          if (event.key !== 'Escape') return;
-          event.preventDefault(); event.stopPropagation();
-          onChange(''); setExpanded(false);
-          requestAnimationFrame(() => trigger.current?.focus());
-        } : undefined}
+        onBlur={
+          collapsible
+            ? (event) => {
+                if (
+                  !value &&
+                  !event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)
+                )
+                  setExpanded(false);
+              }
+            : undefined
+        }
+        onKeyDown={
+          collapsible
+            ? (event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                onChange("");
+                setExpanded(false);
+                requestAnimationFrame(() => trigger.current?.focus());
+              }
+            : undefined
+        }
       />
     </label>
   );

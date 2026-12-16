@@ -16,21 +16,43 @@ test("approved backgrounds have complementary 1x/2x resolutions", () => {
 test("both architectures open a single installer with no direct drag-to-replace path", () => {
   const installer = path.join(os.tmpdir(), "DMG fixture with spaces", "Install Shoggoth.app");
   const resources = path.join(root, "build/dmg");
-  const settings = ["arm64", "x64"].map(arch => dmgBuildSettings({ resources, installer, arch, version: "0.8.10" }));
+  const settings = ["arm64", "x64"].map((arch) =>
+    dmgBuildSettings({ resources, installer, arch, version: "0.8.10" }),
+  );
   assert.notEqual(settings[0].title, settings[1].title);
-  assert.notEqual(settings[0].title, dmgBuildSettings({ resources, installer, arch: "arm64", version: "0.8.9" }).title);
+  assert.notEqual(
+    settings[0].title,
+    dmgBuildSettings({ resources, installer, arch: "arm64", version: "0.8.9" }).title,
+  );
   for (const config of settings) {
     assert.equal(config.window.size.width, layout.width);
-    assert.equal(config.window.size.height - layout.titleBarHeight, layout.height,
-      "Finder title bar must not crop the artwork");
-    assert.deepEqual(config.contents.filter(item => item.type !== "position"), [
-      { x: 320, y: 82, type: "file", path: path.join(resources, "Double-click to install.localized"),
-        name: "Double-click to install.localized" },
-      { x: 320, y: 264, type: "file", path: installer, name: "Install Shoggoth.app" },
-    ]);
-    assert.ok(config.contents.find(item => item.path === ".background.tiff").x > layout.width + layout.iconSize / 2);
+    assert.equal(
+      config.window.size.height - layout.titleBarHeight,
+      layout.height,
+      "Finder title bar must not crop the artwork",
+    );
+    assert.deepEqual(
+      config.contents.filter((item) => item.type !== "position"),
+      [
+        {
+          x: 320,
+          y: 82,
+          type: "file",
+          path: path.join(resources, "Double-click to install.localized"),
+          name: "Double-click to install.localized",
+        },
+        { x: 320, y: 264, type: "file", path: installer, name: "Install Shoggoth.app" },
+      ],
+    );
+    assert.ok(
+      config.contents.find((item) => item.path === ".background.tiff").x >
+        layout.width + layout.iconSize / 2,
+    );
   }
-  assert.throws(() => dmgBuildSettings({ resources, arch: "universal" }), /Unsupported DMG architecture/u);
+  assert.throws(
+    () => dmgBuildSettings({ resources, arch: "universal" }),
+    /Unsupported DMG architecture/u,
+  );
   assert.throws(() => dmgBuildSettings({ resources, arch: "arm64", installer: "Shoggoth.app" }));
 });
 

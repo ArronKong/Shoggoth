@@ -11,16 +11,33 @@ const { openDatabase, transaction } = require("./inspiration-database");
 const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const { validateDirectoryStat, statIfExists, fsyncPrivateParent } = require("./private-file");
 
-const legacy = new Set(["public_json", "public_html", "product_offer", "feed", "directory", "log_file",
-  "heartbeat_file", "connector_event", "composio_trigger"]);
+const legacy = new Set([
+  "public_json",
+  "public_html",
+  "product_offer",
+  "feed",
+  "directory",
+  "log_file",
+  "heartbeat_file",
+  "connector_event",
+  "composio_trigger",
+]);
 function child(parent, file) {
   return file !== parent && file.startsWith(parent + path.sep);
 }
 
 async function exportCompatibleWatches({ source, destination, trustedRoot }) {
-  if (![source, destination, trustedRoot].every(p => typeof p === "string" && path.isAbsolute(p) && path.resolve(p) === p)
-    || !child(trustedRoot, source) || !child(trustedRoot, destination) || child(source, destination)
-    || child(destination, source) || statIfExists(fs, destination)) fail("WATCH_INVALID");
+  if (
+    ![source, destination, trustedRoot].every(
+      (p) => typeof p === "string" && path.isAbsolute(p) && path.resolve(p) === p,
+    ) ||
+    !child(trustedRoot, source) ||
+    !child(trustedRoot, destination) ||
+    child(source, destination) ||
+    child(destination, source) ||
+    statIfExists(fs, destination)
+  )
+    fail("WATCH_INVALID");
   for (const dir of [trustedRoot, source, path.dirname(destination)]) {
     if (fs.realpathSync(dir) !== dir) fail("WATCH_SOURCE_DENIED");
     validateDirectoryStat(fs.lstatSync(dir), dir);
@@ -31,10 +48,15 @@ async function exportCompatibleWatches({ source, destination, trustedRoot }) {
     const file = path.join(source, WATCH_DB);
     // A stale live journal must be reconciled by the owning Service before
     // export. An immutable reader would otherwise silently skip WAL pages.
-    if (["-wal", "-journal"].some(suffix => statIfExists(fs, file + suffix)?.size)) fail("WATCH_CONFLICT");
+    if (["-wal", "-journal"].some((suffix) => statIfExists(fs, file + suffix)?.size))
+      fail("WATCH_CONFLICT");
     db = openDatabase(file, { readOnly: true, immutable: true });
-    if (db.prepare("PRAGMA user_version").get().user_version !== 6 || db.prepare("PRAGMA quick_check").get().quick_check !== "ok"
-      || db.prepare("PRAGMA foreign_key_check").get()) fail("WATCH_UNAVAILABLE");
+    if (
+      db.prepare("PRAGMA user_version").get().user_version !== 6 ||
+      db.prepare("PRAGMA quick_check").get().quick_check !== "ok" ||
+      db.prepare("PRAGMA foreign_key_check").get()
+    )
+      fail("WATCH_UNAVAILABLE");
     const rows = db.prepare("SELECT id,data FROM watches ORDER BY id LIMIT 129").all();
     if (rows.length > 128) fail("WATCH_CAPACITY");
     const followUps = db.prepare("SELECT count(*) AS n FROM follow_ups").get().n;
@@ -54,20 +76,31 @@ async function exportCompatibleWatches({ source, destination, trustedRoot }) {
           kept++;
         }
       });
-    } finally { store.close(); }
+    } finally {
+      store.close();
+    }
     const check = new ConditionWatchStore({ paths, upgradeFollowUps: false }).open();
     try {
-      if (check.hasFollowUps || check.db.prepare("PRAGMA user_version").get().user_version !== 5
-        || check.db.prepare("SELECT count(*) AS n FROM watches WHERE state='paused' AND next_at IS NULL").get().n !== kept)
+      if (
+        check.hasFollowUps ||
+        check.db.prepare("PRAGMA user_version").get().user_version !== 5 ||
+        check.db
+          .prepare("SELECT count(*) AS n FROM watches WHERE state='paused' AND next_at IS NULL")
+          .get().n !== kept
+      )
         fail("WATCH_UNAVAILABLE");
-    } finally { check.close(); }
+    } finally {
+      check.close();
+    }
     if (statIfExists(fs, destination)) fail("WATCH_CONFLICT");
     fs.renameSync(temporary, destination);
     temporary = null;
     fsyncPrivateParent(path.dirname(destination));
     return { kept, excluded: rows.length - kept, followUps };
   } finally {
-    try { db?.close(); } finally {
+    try {
+      db?.close();
+    } finally {
       lease.release();
       if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
     }

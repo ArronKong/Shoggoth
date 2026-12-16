@@ -19,12 +19,14 @@ async function fetchAgentCards(backend: string, agentId: string): Promise<AgentC
   const owner = detail?.profile || detail?.id || agentId;
   const boards = await getBoards(backend).catch(() => []);
   if (usesExplicitBoardIdentity(boards)) {
-    const rows = await Promise.all(nativeBoardsForProfile(boards, detail?.profile).map(async (board) => {
-      const value = await getTaskBoard(backend, { board: board.id, readOnly: true });
-      return (value.columns || []).flatMap((column) =>
-        (column.tasks || []).map((task) => ({ task, columnName: column.name || column.id })),
-      );
-    }));
+    const rows = await Promise.all(
+      nativeBoardsForProfile(boards, detail?.profile).map(async (board) => {
+        const value = await getTaskBoard(backend, { board: board.id, readOnly: true });
+        return (value.columns || []).flatMap((column) =>
+          (column.tasks || []).map((task) => ({ task, columnName: column.name || column.id })),
+        );
+      }),
+    );
     return rows.flat();
   }
   const board = await getTaskBoard(backend, { readOnly: true });
@@ -35,14 +37,23 @@ async function fetchAgentCards(backend: string, agentId: string): Promise<AgentC
   );
 }
 
-export default function ImmersiveKanbanPanel({ backendId, agentId }: { backendId: string; agentId: string }) {
+export default function ImmersiveKanbanPanel({
+  backendId,
+  agentId,
+}: {
+  backendId: string;
+  agentId: string;
+}) {
   const { t } = useTranslation();
-  const { data: cards, loading } = usePageCache(
-    `immersive:kanban:${backendId}:${agentId}`,
-    () => fetchAgentCards(backendId, agentId),
+  const { data: cards, loading } = usePageCache(`immersive:kanban:${backendId}:${agentId}`, () =>
+    fetchAgentCards(backendId, agentId),
   );
   if (!cards?.length) {
-    return <div className={styles.empty}>{loading ? t("common.loading") : t("chat.panelKanbanEmpty")}</div>;
+    return (
+      <div className={styles.empty}>
+        {loading ? t("common.loading") : t("chat.panelKanbanEmpty")}
+      </div>
+    );
   }
   // 按列分组（保持看板列顺序：cards 本身按列 flatMap 生成，顺序即列顺序）
   const byCol: { name: string; tasks: UnifiedTask[] }[] = [];

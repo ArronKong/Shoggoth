@@ -14,20 +14,26 @@ export const EMPTY_SESSION_BOARD_METHODS: SessionBoardMethodMap = {
   "board.widget.grant": false,
 };
 
-export function sessionBoardScopeKey(backendId: string, agentId: string, sessionKey: string): string {
+export function sessionBoardScopeKey(
+  backendId: string,
+  agentId: string,
+  sessionKey: string,
+): string {
   return `${backendId}\0${agentId}\0${sessionKey}`;
 }
 
 export function canReadSessionBoard(result: SessionBoardResult | null | undefined): boolean {
-  return result?.supported === true
-    && result.methods?.["board.get"] === true
-    && result.snapshot !== null;
+  return (
+    result?.supported === true && result.methods?.["board.get"] === true && result.snapshot !== null
+  );
 }
 
 export function canPinCanvasToBoard(result: SessionBoardResult | null | undefined): boolean {
-  return canReadSessionBoard(result)
-    && result?.methods?.["board.widget.put"] === true
-    && result.capabilities?.["board-widget-put-canvas-doc"] === true;
+  return (
+    canReadSessionBoard(result) &&
+    result?.methods?.["board.widget.put"] === true &&
+    result.capabilities?.["board-widget-put-canvas-doc"] === true
+  );
 }
 
 export function shouldApplySessionBoardResult(
@@ -49,9 +55,11 @@ export function shouldAdoptSessionBoardRevision(
   }
   const currentRevision = current?.snapshot?.revision;
   const incomingRevision = incoming.snapshot?.revision;
-  return currentRevision === undefined
-    || incomingRevision === undefined
-    || incomingRevision >= currentRevision;
+  return (
+    currentRevision === undefined ||
+    incomingRevision === undefined ||
+    incomingRevision >= currentRevision
+  );
 }
 
 export function shouldRefreshSessionBoardEvent(
@@ -60,27 +68,31 @@ export function shouldRefreshSessionBoardEvent(
   payloadSessionKey: unknown,
   activeSessionKey: string | null,
 ): boolean {
-  return advertisedEvents.includes("board.changed")
-    && eventName === "board.changed"
-    && typeof payloadSessionKey === "string"
-    && activeSessionKey !== null
-    && payloadSessionKey === activeSessionKey;
+  return (
+    advertisedEvents.includes("board.changed") &&
+    eventName === "board.changed" &&
+    typeof payloadSessionKey === "string" &&
+    activeSessionKey !== null &&
+    payloadSessionKey === activeSessionKey
+  );
 }
 
 /** M7b.2 hosts only static HTML; every other content/grant state stays metadata-only. */
 export function sessionBoardContentPresentation(
   widget: SessionBoardWidget,
 ): "host" | "placeholder" {
-  return widget.content.kind === "html"
-    && (widget.grantState === "none" || widget.grantState === "granted")
-    && typeof widget.instanceId === "string"
-    && widget.instanceId.length > 0
+  return widget.content.kind === "html" &&
+    (widget.grantState === "none" || widget.grantState === "granted") &&
+    typeof widget.instanceId === "string" &&
+    widget.instanceId.length > 0
     ? "host"
     : "placeholder";
 }
 
 export function orderedSessionBoardTabs(tabs: readonly SessionBoardTab[]): SessionBoardTab[] {
-  return [...tabs].sort((left, right) => left.position - right.position || left.tabId.localeCompare(right.tabId));
+  return [...tabs].sort(
+    (left, right) => left.position - right.position || left.tabId.localeCompare(right.tabId),
+  );
 }
 
 export function orderedSessionBoardWidgets(
@@ -96,32 +108,41 @@ export function canRejectSessionBoardGrant(
   result: SessionBoardResult,
   widget: SessionBoardWidget,
 ): boolean {
-  return result.methods["board.widget.grant"] === true
-    && widget.grantState === "pending"
-    && typeof widget.instanceId === "string"
-    && widget.instanceId.length > 0;
+  return (
+    result.methods["board.widget.grant"] === true &&
+    widget.grantState === "pending" &&
+    typeof widget.instanceId === "string" &&
+    widget.instanceId.length > 0
+  );
 }
 
 export function canApproveSessionBoardGrant(
   result: SessionBoardResult,
   widget: SessionBoardWidget,
 ): boolean {
-  return canRejectSessionBoardGrant(result, widget)
-    && widget.accessSummary !== undefined
-    && Array.isArray(widget.accessSummary.networkOrigins)
-    && widget.accessSummary.networkOrigins.every((origin) => typeof origin === "string" && origin.length > 0)
-    && Array.isArray(widget.accessSummary.tools)
-    && widget.accessSummary.tools.every((tool) => typeof tool === "string" && tool.length > 0);
+  return (
+    canRejectSessionBoardGrant(result, widget) &&
+    widget.accessSummary !== undefined &&
+    Array.isArray(widget.accessSummary.networkOrigins) &&
+    widget.accessSummary.networkOrigins.every(
+      (origin) => typeof origin === "string" && origin.length > 0,
+    ) &&
+    Array.isArray(widget.accessSummary.tools) &&
+    widget.accessSummary.tools.every((tool) => typeof tool === "string" && tool.length > 0)
+  );
 }
 
 export function sameSessionBoardWidgetIdentity(
   left: SessionBoardWidget | null | undefined,
   right: SessionBoardWidget | null | undefined,
 ): boolean {
-  return !!left && !!right
-    && left.name === right.name
-    && left.revision === right.revision
-    && left.instanceId === right.instanceId;
+  return (
+    !!left &&
+    !!right &&
+    left.name === right.name &&
+    left.revision === right.revision &&
+    left.instanceId === right.instanceId
+  );
 }
 
 export function safeSessionBoardSpan(value: number): number {

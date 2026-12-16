@@ -14,8 +14,13 @@ type TFn = (key: string, opts?: Record<string, unknown>) => string;
 
 // Older transcripts and some live events only carry the product's display
 // string. Match the complete message against the shared public catalog.
-const publicErrorKeys = new Map(Object.entries(publicErrors).flatMap(([group, messages]) =>
-  Object.entries(messages).map(([code, message]) => [message, `chatErrors:${group}.${code}`] as const)));
+const publicErrorKeys = new Map(
+  Object.entries(publicErrors).flatMap(([group, messages]) =>
+    Object.entries(messages).map(
+      ([code, message]) => [message, `chatErrors:${group}.${code}`] as const,
+    ),
+  ),
+);
 const cronPartial = `\n${publicErrors.hermesCron.PARTIAL}`;
 publicErrorKeys.set(
   "读取 Agent 登录状态失败，本次任务尚未发送；请检查 CLI 与 App 的版本兼容性和账号状态后重试",
@@ -35,13 +40,20 @@ publicErrorKeys.set(
 );
 
 const CODE_GROUP_ORDER = [
-  "runtime", "productContext", "chatSecrets", "chatRequests",
-  "chatOperational", "renderer", "chatUi", "learning",
+  "runtime",
+  "productContext",
+  "chatSecrets",
+  "chatRequests",
+  "chatOperational",
+  "renderer",
+  "chatUi",
+  "learning",
 ] as const;
 const publicErrorCodeKeys = new Map<string, string>();
 for (const group of CODE_GROUP_ORDER) {
   for (const code of Object.keys(publicErrors[group])) {
-    if (!publicErrorCodeKeys.has(code)) publicErrorCodeKeys.set(code, `chatErrors:${group}.${code}`);
+    if (!publicErrorCodeKeys.has(code))
+      publicErrorCodeKeys.set(code, `chatErrors:${group}.${code}`);
   }
 }
 const BARE_ERROR_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u;
@@ -62,7 +74,12 @@ function productErrorMessage(raw: string, t: TFn): string | null {
   if (fallback) {
     const known = translateKnownErrorCode(fallback[2], t);
     if (known !== null) return known;
-    return t(fallback[1] === "任务未完成" ? "chat.gwErrors.taskFailedCode" : "chat.gwErrors.requestFailedCode", { code: fallback[2] });
+    return t(
+      fallback[1] === "任务未完成"
+        ? "chat.gwErrors.taskFailedCode"
+        : "chat.gwErrors.requestFailedCode",
+      { code: fallback[2] },
+    );
   }
   if (BARE_ERROR_CODE.test(raw)) {
     return translateKnownErrorCode(raw, t);
@@ -106,43 +123,98 @@ const FAILURE_SUMMARIES: Record<string, string> = {
 function detailedFailure(raw: string, t: TFn): string | null {
   // This exact envelope is emitted by the App bridge. Never translate a
   // provider sentence merely because it contains a familiar error keyword.
-  const match = /^(错误：)?([^\n]+)\n(上游原因|启动详情)：([\s\S]+)\n错误码：([A-Z][A-Z0-9_]{0,127})$/u.exec(raw);
+  const match =
+    /^(错误：)?([^\n]+)\n(上游原因|启动详情)：([\s\S]+)\n错误码：([A-Z][A-Z0-9_]{0,127})$/u.exec(
+      raw,
+    );
   if (!match) return null;
   const [, prefix, summary, detailLabel, originalDetail, code] = match;
   const detail = originalDetail
-    .replace(/^Insufficient Balance(?=(?: \(request_id: [^()\r\n]+\))?(?:\r?\n|$))/u,
-      () => t("chat.gwErrors.insufficientBalance"))
+    .replace(/^Insufficient Balance(?=(?: \(request_id: [^()\r\n]+\))?(?:\r?\n|$))/u, () =>
+      t("chat.gwErrors.insufficientBalance"),
+    )
     .replace(/\[(已隐藏|地址已隐藏|邮箱已隐藏|路径已隐藏)\]/gu, (_match, label: string) =>
-      t(`chat.gwErrors.${({ 已隐藏: "redacted", 地址已隐藏: "redactedUrl", 邮箱已隐藏: "redactedEmail", 路径已隐藏: "redactedPath" } as Record<string, string>)[label]}`));
-  const freeUsageLimit = code === "RUNTIME_QUOTA_EXHAUSTED" && /^Free usage limit reached\b/iu.test(originalDetail);
+      t(
+        `chat.gwErrors.${({ 已隐藏: "redacted", 地址已隐藏: "redactedUrl", 邮箱已隐藏: "redactedEmail", 路径已隐藏: "redactedPath" } as Record<string, string>)[label]}`,
+      ),
+    );
+  const freeUsageLimit =
+    code === "RUNTIME_QUOTA_EXHAUSTED" && /^Free usage limit reached\b/iu.test(originalDetail);
   const summaryKey = freeUsageLimit ? "runtimeFreeUsageLimit" : FAILURE_SUMMARIES[code];
-  const title = summaryKey ? t(`chat.gwErrors.${summaryKey}`)
-    : productErrorMessage(summary, t) ?? t("chat.gwErrors.runtimeFailureSummary", { summary });
-  const detailKey = detailLabel === "启动详情" ? "chat.gwErrors.startupDetail" : "chat.gwErrors.providerReason";
+  const title = summaryKey
+    ? t(`chat.gwErrors.${summaryKey}`)
+    : (productErrorMessage(summary, t) ?? t("chat.gwErrors.runtimeFailureSummary", { summary }));
+  const detailKey =
+    detailLabel === "启动详情" ? "chat.gwErrors.startupDetail" : "chat.gwErrors.providerReason";
   const message = `${title}\n${t(detailKey, { detail })}\n${t("chat.gwErrors.errorCode", { code })}`;
   return prefix ? t("chat.errorPrefix", { msg: message }) : message;
 }
 
 const PATTERNS: Array<[RegExp, string]> = [
   [/^(?:错误：)?ANTIGRAVITY_CONTEXT_CHECKPOINT_FAILED$/u, "checkpointFailed"],
-  [/^(?:错误：)?(?:ANTIGRAVITY_REGION_UNSUPPORTED|Google 模型接口不支持当前请求所在地区，本次任务未完成；请检查服务的地区支持范围和当前网络出口)$/, "regionUnsupported"],
-  [/^(?:错误：)?(?:ANTIGRAVITY_TURN_FAILED|Antigravity 本次任务执行失败，上游未提供可展示的具体原因；未自动重放，请查看原生会话后决定是否重试|Antigravity 本次任务执行失败，未自动重放；请重试，若持续失败请在「模型」中检查登录状态)$/, "runtimeFailureNoDetails"],
-  [/^(?:错误：)?(?:ANTIGRAVITY_NETWORK_UNAVAILABLE|Antigravity 无法连接 Google 服务，本次任务未完成；请检查代理与网络后重试)$/, "providerNetworkUnavailable"],
-  [/^(?:错误：)?(?:ANTIGRAVITY_MCP_UNAVAILABLE|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请重启 App|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请在「设置 → 后台服务」重启后台（或从菜单栏「退出后端」后重开）)$/, "runtimeToolsUnavailable"],
-  [/^(?:错误：)?(?:AUTH_REQUIRED|RUNTIME_AUTH_REQUIRED|当前 Agent 登录验证失败，请前往「模型」检查账号状态或重新登录后重试)$/, "runtimeAuthRequired"],
-  [/^(?:错误：)?(?:RUNTIME_QUOTA_EXHAUSTED|当前账号额度已用尽，本次请求已停止，不会继续排队。请等待额度恢复、补充额度或更换账号后重试)$/, "runtimeQuotaExceeded"],
-  [/^(?:错误：)?(?:RUNTIME_RATE_LIMITED|模型服务限流，本次回复未完成。请稍后重试，或更换模型)$/, "runtimeRateLimited"],
-  [/^(?:错误：)?(?:RUNTIME_SPENDING_LIMIT_REACHED|当前账号已达到消费上限，本次请求已停止，不会继续排队。请检查服务商的消费上限设置，恢复后重试)$/, "runtimeSpendingLimit"],
-  [/^(?:错误：)?(?:RUNTIME_ACCOUNT_BLOCKED|模型服务商返回账号受限（account blocked），请前往服务商检查账号状态；解除限制或更换可用账号后重试)$/, "runtimeAccountBlocked"],
-  [/^(?:错误：)?(?:RUNTIME_UPSTREAM_UNAVAILABLE|上游模型服务不可用，请稍后重试，或选择其他可用模型)$/, "runtimeUpstreamUnavailable"],
-  [/^(?:错误：)?(?:RUNTIME_MODEL_UNAVAILABLE|当前账号或登录方式不支持所选模型，请选择其他可用模型)$/, "runtimeModelUnavailable"],
-  [/^(?:错误：)?(?:RUNTIME_MODEL_SETTINGS_INVALID|所选模型不支持当前推理档位或服务档位，请调整会话模型设置后重试)$/, "runtimeSettingsInvalid"],
+  [
+    /^(?:错误：)?(?:ANTIGRAVITY_REGION_UNSUPPORTED|Google 模型接口不支持当前请求所在地区，本次任务未完成；请检查服务的地区支持范围和当前网络出口)$/,
+    "regionUnsupported",
+  ],
+  [
+    /^(?:错误：)?(?:ANTIGRAVITY_TURN_FAILED|Antigravity 本次任务执行失败，上游未提供可展示的具体原因；未自动重放，请查看原生会话后决定是否重试|Antigravity 本次任务执行失败，未自动重放；请重试，若持续失败请在「模型」中检查登录状态)$/,
+    "runtimeFailureNoDetails",
+  ],
+  [
+    /^(?:错误：)?(?:ANTIGRAVITY_NETWORK_UNAVAILABLE|Antigravity 无法连接 Google 服务，本次任务未完成；请检查代理与网络后重试)$/,
+    "providerNetworkUnavailable",
+  ],
+  [
+    /^(?:错误：)?(?:ANTIGRAVITY_MCP_UNAVAILABLE|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请重启 App|Antigravity 未能加载 Shoggoth 工具，本次任务未完成；请重试，若持续失败请在「设置 → 后台服务」重启后台（或从菜单栏「退出后端」后重开）)$/,
+    "runtimeToolsUnavailable",
+  ],
+  [
+    /^(?:错误：)?(?:AUTH_REQUIRED|RUNTIME_AUTH_REQUIRED|当前 Agent 登录验证失败，请前往「模型」检查账号状态或重新登录后重试)$/,
+    "runtimeAuthRequired",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_QUOTA_EXHAUSTED|当前账号额度已用尽，本次请求已停止，不会继续排队。请等待额度恢复、补充额度或更换账号后重试)$/,
+    "runtimeQuotaExceeded",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_RATE_LIMITED|模型服务限流，本次回复未完成。请稍后重试，或更换模型)$/,
+    "runtimeRateLimited",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_SPENDING_LIMIT_REACHED|当前账号已达到消费上限，本次请求已停止，不会继续排队。请检查服务商的消费上限设置，恢复后重试)$/,
+    "runtimeSpendingLimit",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_ACCOUNT_BLOCKED|模型服务商返回账号受限（account blocked），请前往服务商检查账号状态；解除限制或更换可用账号后重试)$/,
+    "runtimeAccountBlocked",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_UPSTREAM_UNAVAILABLE|上游模型服务不可用，请稍后重试，或选择其他可用模型)$/,
+    "runtimeUpstreamUnavailable",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_MODEL_UNAVAILABLE|当前账号或登录方式不支持所选模型，请选择其他可用模型)$/,
+    "runtimeModelUnavailable",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_MODEL_SETTINGS_INVALID|所选模型不支持当前推理档位或服务档位，请调整会话模型设置后重试)$/,
+    "runtimeSettingsInvalid",
+  ],
   [/^(?:错误：)?EXECUTION_CONTRACT_STALE$/, "runtimeSettingsChanged"],
   // Shoggoth durable transcript 会保留稳定错误码；历史重载时仍需显示可操作说明。
   [/^CODEX_PROMPT_TIMEOUT$/, "inputTimeout"],
-  [/^(?:错误：)?(?:RUNTIME_MAX_TOKENS|Agent 已达到本轮输出长度限制，本轮未完成；请缩小任务范围后继续)$/, "runtimeMaxTokens"],
-  [/^(?:错误：)?(?:RUNTIME_MAX_TURN_REQUESTS|Agent 已达到本轮请求次数限制，本轮已停止；请缩小任务范围后继续)$/, "runtimeMaxTurnRequests"],
-  [/^(?:错误：)?(?:RUNTIME_REFUSED|Agent 拒绝了本轮请求，原生会话不会保留这一轮；请调整请求后再发送)$/, "runtimeRefused"],
+  [
+    /^(?:错误：)?(?:RUNTIME_MAX_TOKENS|Agent 已达到本轮输出长度限制，本轮未完成；请缩小任务范围后继续)$/,
+    "runtimeMaxTokens",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_MAX_TURN_REQUESTS|Agent 已达到本轮请求次数限制，本轮已停止；请缩小任务范围后继续)$/,
+    "runtimeMaxTurnRequests",
+  ],
+  [
+    /^(?:错误：)?(?:RUNTIME_REFUSED|Agent 拒绝了本轮请求，原生会话不会保留这一轮；请调整请求后再发送)$/,
+    "runtimeRefused",
+  ],
 
   // 认证类
   [/^OAuth session expired[.!]?$/i, "oauthExpired"],
@@ -159,8 +231,14 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/^\W*overloaded\W*$/i, "overloaded"], // Anthropic 透传的单词全串；锚定防误伤含 overloaded 的具体文案
   [/^(?:The )?request was aborted[.!]?$/i, "aborted"],
   // 常见浏览器/网络/传输层固定短错（精确锚定，不压扁上游具体诊断）
-  [/^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up)[.!]?$/i, "networkFailed"],
-  [/^(?:WebSocket is not open|Not connected|Connection closed|socket closed)[.!]?$/i, "socketClosed"],
+  [
+    /^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up)[.!]?$/i,
+    "networkFailed",
+  ],
+  [
+    /^(?:WebSocket is not open|Not connected|Connection closed|socket closed)[.!]?$/i,
+    "socketClosed",
+  ],
   [/^(?:Request timed out|ETIMEDOUT)[.!]?$/i, "requestTimeout"],
   [/^HTTP 401$/i, "httpUnauthorized"],
   [/^HTTP 402$/i, "httpPaymentRequired"],
@@ -180,7 +258,10 @@ export function translateGatewayError(raw: string, t: TFn): string {
   if (detailed !== null) return detailed;
   // OpenClaw uses the same bounded copy for live failures and saved history.
   // Match that complete envelope, never a generic HTTP 400 or provider detail.
-  const unavailable = /^(错误：)?(?:⚠️\s*)?LLM request failed \(model unavailable(?:, HTTP ([1-5]\d{2}))?\)\. Choose another model or check the model id and provider availability\.$/u.exec(raw.trim());
+  const unavailable =
+    /^(错误：)?(?:⚠️\s*)?LLM request failed \(model unavailable(?:, HTTP ([1-5]\d{2}))?\)\. Choose another model or check the model id and provider availability\.$/u.exec(
+      raw.trim(),
+    );
   if (unavailable) {
     const message = unavailable[2]
       ? t("chat.gwErrors.providerModelUnavailableHttp", { status: unavailable[2] })

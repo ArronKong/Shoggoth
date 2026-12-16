@@ -18,7 +18,15 @@ const MAX_NATIVE_KANBAN_STORE_BYTES = 64 * 1024 * 1024;
 const IDEMPOTENCY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_OPERATION_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const CARD_STATUSES = new Set([
-  "triage", "backlog", "queued", "running", "review", "waiting", "done", "failed", "canceled",
+  "triage",
+  "backlog",
+  "queued",
+  "running",
+  "review",
+  "waiting",
+  "done",
+  "failed",
+  "canceled",
 ]);
 const DEFAULT_CAPACITIES = Object.freeze({
   boards: 128,
@@ -46,38 +54,100 @@ const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const BOARD_FIELDS = Object.freeze([
-  "id", "profileId", "slug", "name", "description", "createdAt", "updatedAt",
+  "id",
+  "profileId",
+  "slug",
+  "name",
+  "description",
+  "createdAt",
+  "updatedAt",
 ]);
 const CARD_FIELDS = Object.freeze([
-  "id", "boardId", "profileId", "title", "body", "status", "position",
-  "archivedAt", "completionRequest", "completion", "createdAt", "updatedAt",
+  "id",
+  "boardId",
+  "profileId",
+  "title",
+  "body",
+  "status",
+  "position",
+  "archivedAt",
+  "completionRequest",
+  "completion",
+  "createdAt",
+  "updatedAt",
 ]);
 const COMMENT_FIELDS = Object.freeze([
-  "id", "cardId", "authorType", "authorId", "body", "createdAt",
+  "id",
+  "cardId",
+  "authorType",
+  "authorId",
+  "body",
+  "createdAt",
 ]);
 const ATTACHMENT_FIELDS = Object.freeze([
-  "id", "cardId", "name", "mimeType", "sizeBytes", "sha256", "storageKey", "createdAt",
+  "id",
+  "cardId",
+  "name",
+  "mimeType",
+  "sizeBytes",
+  "sha256",
+  "storageKey",
+  "createdAt",
 ]);
 const ARTIFACT_FIELDS = Object.freeze([
-  "id", "cardId", "runId", "name", "kind", "mimeType", "sizeBytes", "sha256",
-  "storageKey", "createdAt",
+  "id",
+  "cardId",
+  "runId",
+  "name",
+  "kind",
+  "mimeType",
+  "sizeBytes",
+  "sha256",
+  "storageKey",
+  "createdAt",
 ]);
-const CARD_RUN_LINK_FIELDS = Object.freeze([
-  "id", "cardId", "runId", "retryOf", "createdAt",
-]);
+const CARD_RUN_LINK_FIELDS = Object.freeze(["id", "cardId", "runId", "retryOf", "createdAt"]);
 const PROPOSED_WORK_RUN_FIELDS = Object.freeze([
-  "id", "source", "sourceId", "idempotencyKey", "profileId", "workspace", "retryOf",
+  "id",
+  "source",
+  "sourceId",
+  "idempotencyKey",
+  "profileId",
+  "workspace",
+  "retryOf",
 ]);
 const AUDIT_FIELDS = Object.freeze([
-  "id", "cardId", "kind", "actorId", "runId", "note", "createdAt",
+  "id",
+  "cardId",
+  "kind",
+  "actorId",
+  "runId",
+  "note",
+  "createdAt",
 ]);
 const OPERATION_CORE_FIELDS = Object.freeze([
-  "operationId", "kind", "fingerprint", "createdAt", "resultType", "resultId", "result",
+  "operationId",
+  "kind",
+  "fingerprint",
+  "createdAt",
+  "resultType",
+  "resultId",
+  "result",
 ]);
 const OPERATION_FIELDS = Object.freeze([...OPERATION_CORE_FIELDS, "integrity"]);
 const CONTAINER_FIELDS = Object.freeze([
-  "version", "revision", "clockHighWaterMs", "idempotencyFloorMs", "boards", "cards", "comments",
-  "attachments", "artifacts", "cardRunLinks", "auditEvents", "operations",
+  "version",
+  "revision",
+  "clockHighWaterMs",
+  "idempotencyFloorMs",
+  "boards",
+  "cards",
+  "comments",
+  "attachments",
+  "artifacts",
+  "cardRunLinks",
+  "auditEvents",
+  "operations",
 ]);
 const RESULT_MAPS = Object.freeze({
   board: "boards",
@@ -116,21 +186,33 @@ function own(value, key) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => own(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => own(value, field))
+  );
 }
 
 function validOpaqueId(value, maxLength = 128) {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && OPAQUE_ID_PATTERN.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    OPAQUE_ID_PATTERN.test(value)
+  );
 }
 
 function validText(value, maxBytes, nullable = false, allowEmpty = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && (allowEmpty || value.length > 0) && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    (allowEmpty || value.length > 0) &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validTimestamp(value) {
@@ -150,9 +232,10 @@ function validStorageKey(value) {
 function canonicalJson(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(value).sort().map((key) => (
-    `${JSON.stringify(key)}:${canonicalJson(value[key])}`
-  )).join(",")}}`;
+  return `{${Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+    .join(",")}}`;
 }
 
 function fingerprintOperation(kind, input) {
@@ -173,8 +256,11 @@ function normalizationError(corrupt, entity) {
 
 function normalizeCompletionRequest(value, corrupt = false) {
   if (value === null) return null;
-  if (!exactObject(value, ["runId", "requestedAt"])
-    || !validOpaqueId(value.runId) || !validTimestamp(value.requestedAt)) {
+  if (
+    !exactObject(value, ["runId", "requestedAt"]) ||
+    !validOpaqueId(value.runId) ||
+    !validTimestamp(value.requestedAt)
+  ) {
     throw normalizationError(corrupt, "card");
   }
   return { runId: value.runId, requestedAt: value.requestedAt };
@@ -182,92 +268,154 @@ function normalizeCompletionRequest(value, corrupt = false) {
 
 function normalizeCompletion(value, corrupt = false) {
   if (value === null) return null;
-  const common = value && ["manual", "run"].includes(value.mode)
-    && validOpaqueId(value.actorId) && validTimestamp(value.at);
+  const common =
+    value &&
+    ["manual", "run"].includes(value.mode) &&
+    validOpaqueId(value.actorId) &&
+    validTimestamp(value.at);
   if (!common) throw normalizationError(corrupt, "card");
   if (value.mode === "run") {
-    if (!exactObject(value, ["mode", "runId", "actorId", "at"])
-      || !validOpaqueId(value.runId)) throw normalizationError(corrupt, "card");
+    if (!exactObject(value, ["mode", "runId", "actorId", "at"]) || !validOpaqueId(value.runId))
+      throw normalizationError(corrupt, "card");
     return { mode: value.mode, runId: value.runId, actorId: value.actorId, at: value.at };
   }
-  if (!exactObject(value, ["mode", "runId", "actorId", "at", "note"])
-    || value.runId !== null || !validText(value.note, 4096, true, true)) {
+  if (
+    !exactObject(value, ["mode", "runId", "actorId", "at", "note"]) ||
+    value.runId !== null ||
+    !validText(value.note, 4096, true, true)
+  ) {
     throw normalizationError(corrupt, "card");
   }
   return {
-    mode: value.mode, runId: null, actorId: value.actorId, at: value.at, note: value.note,
+    mode: value.mode,
+    runId: null,
+    actorId: value.actorId,
+    at: value.at,
+    note: value.note,
   };
 }
 
 function normalizeBoard(value, corrupt = false) {
-  if (!exactObject(value, BOARD_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !validOpaqueId(value.profileId) || !SLUG_PATTERN.test(value.slug)
-    || !validText(value.name, 512) || !validText(value.description, 16 * 1024, true, true)
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt) throw normalizationError(corrupt, "board");
+  if (
+    !exactObject(value, BOARD_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !validOpaqueId(value.profileId) ||
+    !SLUG_PATTERN.test(value.slug) ||
+    !validText(value.name, 512) ||
+    !validText(value.description, 16 * 1024, true, true) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    throw normalizationError(corrupt, "board");
   return Object.fromEntries(BOARD_FIELDS.map((field) => [field, value[field]]));
 }
 
 function normalizeCard(value, corrupt = false) {
-  if (!exactObject(value, CARD_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !UUID_PATTERN.test(value.boardId) || !validOpaqueId(value.profileId)
-    || !validText(value.title, 2048) || !validText(value.body, 1024 * 1024, true, true)
-    || !CARD_STATUSES.has(value.status) || !validPosition(value.position)
-    || !(value.archivedAt === null || validTimestamp(value.archivedAt))
-    || !validTimestamp(value.createdAt) || !validTimestamp(value.updatedAt)
-    || value.updatedAt < value.createdAt) throw normalizationError(corrupt, "card");
+  if (
+    !exactObject(value, CARD_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !UUID_PATTERN.test(value.boardId) ||
+    !validOpaqueId(value.profileId) ||
+    !validText(value.title, 2048) ||
+    !validText(value.body, 1024 * 1024, true, true) ||
+    !CARD_STATUSES.has(value.status) ||
+    !validPosition(value.position) ||
+    !(value.archivedAt === null || validTimestamp(value.archivedAt)) ||
+    !validTimestamp(value.createdAt) ||
+    !validTimestamp(value.updatedAt) ||
+    value.updatedAt < value.createdAt
+  )
+    throw normalizationError(corrupt, "card");
   const completionRequest = normalizeCompletionRequest(value.completionRequest, corrupt);
   const completion = normalizeCompletion(value.completion, corrupt);
-  if ((value.status === "done") !== (completion !== null)) throw normalizationError(corrupt, "card");
-  return { ...Object.fromEntries(CARD_FIELDS.map((field) => [field, value[field]])), completionRequest, completion };
+  if ((value.status === "done") !== (completion !== null))
+    throw normalizationError(corrupt, "card");
+  return {
+    ...Object.fromEntries(CARD_FIELDS.map((field) => [field, value[field]])),
+    completionRequest,
+    completion,
+  };
 }
 
 function normalizeComment(value, corrupt = false) {
-  if (!exactObject(value, COMMENT_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !UUID_PATTERN.test(value.cardId) || !["human", "agent", "product"].includes(value.authorType)
-    || !validOpaqueId(value.authorId) || !validText(value.body, 64 * 1024)
-    || !validTimestamp(value.createdAt)) throw normalizationError(corrupt, "comment");
+  if (
+    !exactObject(value, COMMENT_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !UUID_PATTERN.test(value.cardId) ||
+    !["human", "agent", "product"].includes(value.authorType) ||
+    !validOpaqueId(value.authorId) ||
+    !validText(value.body, 64 * 1024) ||
+    !validTimestamp(value.createdAt)
+  )
+    throw normalizationError(corrupt, "comment");
   return Object.fromEntries(COMMENT_FIELDS.map((field) => [field, value[field]]));
 }
 
 function normalizeAttachment(value, corrupt = false) {
-  if (!exactObject(value, ATTACHMENT_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !UUID_PATTERN.test(value.cardId) || !validText(value.name, 1024)
-    || !validText(value.mimeType, 256, true) || !Number.isSafeInteger(value.sizeBytes)
-    || value.sizeBytes < 0 || !SHA256_PATTERN.test(value.sha256)
-    || !validStorageKey(value.storageKey) || !validTimestamp(value.createdAt)) {
+  if (
+    !exactObject(value, ATTACHMENT_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !UUID_PATTERN.test(value.cardId) ||
+    !validText(value.name, 1024) ||
+    !validText(value.mimeType, 256, true) ||
+    !Number.isSafeInteger(value.sizeBytes) ||
+    value.sizeBytes < 0 ||
+    !SHA256_PATTERN.test(value.sha256) ||
+    !validStorageKey(value.storageKey) ||
+    !validTimestamp(value.createdAt)
+  ) {
     throw normalizationError(corrupt, "attachment");
   }
   return Object.fromEntries(ATTACHMENT_FIELDS.map((field) => [field, value[field]]));
 }
 
 function normalizeArtifact(value, corrupt = false) {
-  if (!exactObject(value, ARTIFACT_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !UUID_PATTERN.test(value.cardId) || !validOpaqueId(value.runId)
-    || !validText(value.name, 1024) || !validOpaqueId(value.kind, 64)
-    || !validText(value.mimeType, 256, true) || !Number.isSafeInteger(value.sizeBytes)
-    || value.sizeBytes < 0 || !SHA256_PATTERN.test(value.sha256)
-    || !validStorageKey(value.storageKey) || !validTimestamp(value.createdAt)) {
+  if (
+    !exactObject(value, ARTIFACT_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !UUID_PATTERN.test(value.cardId) ||
+    !validOpaqueId(value.runId) ||
+    !validText(value.name, 1024) ||
+    !validOpaqueId(value.kind, 64) ||
+    !validText(value.mimeType, 256, true) ||
+    !Number.isSafeInteger(value.sizeBytes) ||
+    value.sizeBytes < 0 ||
+    !SHA256_PATTERN.test(value.sha256) ||
+    !validStorageKey(value.storageKey) ||
+    !validTimestamp(value.createdAt)
+  ) {
     throw normalizationError(corrupt, "artifact");
   }
   return Object.fromEntries(ARTIFACT_FIELDS.map((field) => [field, value[field]]));
 }
 
 function normalizeCardRunLink(value, corrupt = false) {
-  if (!exactObject(value, CARD_RUN_LINK_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !UUID_PATTERN.test(value.cardId) || !validOpaqueId(value.runId)
-    || !(value.retryOf === null || validOpaqueId(value.retryOf))
-    || value.retryOf === value.runId || !validTimestamp(value.createdAt)) {
+  if (
+    !exactObject(value, CARD_RUN_LINK_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !UUID_PATTERN.test(value.cardId) ||
+    !validOpaqueId(value.runId) ||
+    !(value.retryOf === null || validOpaqueId(value.retryOf)) ||
+    value.retryOf === value.runId ||
+    !validTimestamp(value.createdAt)
+  ) {
     throw normalizationError(corrupt, "card_run_link");
   }
   return Object.fromEntries(CARD_RUN_LINK_FIELDS.map((field) => [field, value[field]]));
 }
 
 function normalizeAudit(value, corrupt = false) {
-  if (!exactObject(value, AUDIT_FIELDS) || !UUID_PATTERN.test(value.id)
-    || !UUID_PATTERN.test(value.cardId) || value.kind !== "manual_completion"
-    || !validOpaqueId(value.actorId) || value.runId !== null
-    || !validText(value.note, 4096, true, true) || !validTimestamp(value.createdAt)) {
+  if (
+    !exactObject(value, AUDIT_FIELDS) ||
+    !UUID_PATTERN.test(value.id) ||
+    !UUID_PATTERN.test(value.cardId) ||
+    value.kind !== "manual_completion" ||
+    !validOpaqueId(value.actorId) ||
+    value.runId !== null ||
+    !validText(value.note, 4096, true, true) ||
+    !validTimestamp(value.createdAt)
+  ) {
     throw normalizationError(corrupt, "audit");
   }
   return Object.fromEntries(AUDIT_FIELDS.map((field) => [field, value[field]]));
@@ -275,11 +423,16 @@ function normalizeAudit(value, corrupt = false) {
 
 function normalizeOperationShape(value, corrupt = false) {
   const fields = OPERATION_FIELDS;
-  if (!exactObject(value, fields) || !validOpaqueId(value.operationId)
-    || !validOpaqueId(value.kind, 64) || !SHA256_PATTERN.test(value.fingerprint)
-    || !validTimestamp(value.createdAt) || !own(RESULT_MAPS, value.resultType)
-    || !UUID_PATTERN.test(value.resultId)
-    || !SHA256_PATTERN.test(value.integrity)) {
+  if (
+    !exactObject(value, fields) ||
+    !validOpaqueId(value.operationId) ||
+    !validOpaqueId(value.kind, 64) ||
+    !SHA256_PATTERN.test(value.fingerprint) ||
+    !validTimestamp(value.createdAt) ||
+    !own(RESULT_MAPS, value.resultType) ||
+    !UUID_PATTERN.test(value.resultId) ||
+    !SHA256_PATTERN.test(value.integrity)
+  ) {
     throw normalizationError(corrupt, "operation");
   }
   let result;
@@ -308,9 +461,13 @@ function normalizeOperation(value, corrupt = false) {
 }
 
 function normalizeMap(value, limit, normalize, label) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).length > limit) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Object.keys(value).length > limit
+  ) {
     throw kanbanError("KANBAN_STORE_CORRUPT", `${label} 容器损坏`);
   }
   const entries = Object.entries(value).map(([id, raw]) => {
@@ -324,31 +481,60 @@ function normalizeMap(value, limit, normalize, label) {
 }
 
 function validateContainerShape(
-  value, version, operationNormalizer = normalizeOperation, cardNormalizer = normalizeCard,
+  value,
+  version,
+  operationNormalizer = normalizeOperation,
+  cardNormalizer = normalizeCard,
 ) {
-  if (!exactObject(value, CONTAINER_FIELDS) || value.version !== version
-    || !Number.isSafeInteger(value.revision) || value.revision < 0
-    || !validTimestamp(value.clockHighWaterMs)
-    || value.clockHighWaterMs > Number.MAX_SAFE_INTEGER - MAX_OPERATION_FUTURE_SKEW_MS
-    || !validTimestamp(value.idempotencyFloorMs)
-    || value.idempotencyFloorMs > value.clockHighWaterMs) {
+  if (
+    !exactObject(value, CONTAINER_FIELDS) ||
+    value.version !== version ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 0 ||
+    !validTimestamp(value.clockHighWaterMs) ||
+    value.clockHighWaterMs > Number.MAX_SAFE_INTEGER - MAX_OPERATION_FUTURE_SKEW_MS ||
+    !validTimestamp(value.idempotencyFloorMs) ||
+    value.idempotencyFloorMs > value.clockHighWaterMs
+  ) {
     throw kanbanError("KANBAN_STORE_CORRUPT", "Native Kanban 容器损坏");
   }
   const boards = normalizeMap(value.boards, DEFAULT_CAPACITIES.boards, normalizeBoard, "Board");
   const cards = normalizeMap(value.cards, DEFAULT_CAPACITIES.cards, cardNormalizer, "Card");
-  const comments = normalizeMap(value.comments, DEFAULT_CAPACITIES.comments, normalizeComment, "Comment");
-  const attachments = normalizeMap(
-    value.attachments, DEFAULT_CAPACITIES.attachments, normalizeAttachment, "Attachment",
+  const comments = normalizeMap(
+    value.comments,
+    DEFAULT_CAPACITIES.comments,
+    normalizeComment,
+    "Comment",
   );
-  const artifacts = normalizeMap(value.artifacts, DEFAULT_CAPACITIES.artifacts, normalizeArtifact, "Artifact");
+  const attachments = normalizeMap(
+    value.attachments,
+    DEFAULT_CAPACITIES.attachments,
+    normalizeAttachment,
+    "Attachment",
+  );
+  const artifacts = normalizeMap(
+    value.artifacts,
+    DEFAULT_CAPACITIES.artifacts,
+    normalizeArtifact,
+    "Artifact",
+  );
   const cardRunLinks = normalizeMap(
-    value.cardRunLinks, DEFAULT_CAPACITIES.cardRunLinks, normalizeCardRunLink, "CardRunLink",
+    value.cardRunLinks,
+    DEFAULT_CAPACITIES.cardRunLinks,
+    normalizeCardRunLink,
+    "CardRunLink",
   );
   const auditEvents = normalizeMap(
-    value.auditEvents, DEFAULT_CAPACITIES.auditEvents, normalizeAudit, "AuditEvent",
+    value.auditEvents,
+    DEFAULT_CAPACITIES.auditEvents,
+    normalizeAudit,
+    "AuditEvent",
   );
   const operations = normalizeMap(
-    value.operations, DEFAULT_CAPACITIES.operations, operationNormalizer, "Operation",
+    value.operations,
+    DEFAULT_CAPACITIES.operations,
+    operationNormalizer,
+    "Operation",
   );
 
   const slugs = new Set();
@@ -380,7 +566,9 @@ function validateContainerShape(
     }
   }
   for (const [items, label] of [
-    [comments, "Comment"], [attachments, "Attachment"], [auditEvents, "AuditEvent"],
+    [comments, "Comment"],
+    [attachments, "Attachment"],
+    [auditEvents, "AuditEvent"],
   ]) {
     if (Object.values(items).some((item) => !cards[item.cardId])) {
       throw kanbanError("KANBAN_STORE_CORRUPT", `${label} 的 Card 引用无效`);
@@ -389,9 +577,13 @@ function validateContainerShape(
   const manualAuditByCard = new Map();
   for (const audit of Object.values(auditEvents)) {
     const completion = cards[audit.cardId]?.completion;
-    if (manualAuditByCard.has(audit.cardId) || completion?.mode !== "manual"
-      || completion.actorId !== audit.actorId || completion.note !== audit.note
-      || completion.at !== audit.createdAt) {
+    if (
+      manualAuditByCard.has(audit.cardId) ||
+      completion?.mode !== "manual" ||
+      completion.actorId !== audit.actorId ||
+      completion.note !== audit.note ||
+      completion.at !== audit.createdAt
+    ) {
       throw kanbanError("KANBAN_STORE_CORRUPT", "人工完成审计与 Card completion 不匹配");
     }
     manualAuditByCard.set(audit.cardId, audit);
@@ -416,21 +608,32 @@ function validateContainerShape(
   for (const operation of Object.values(operations)) {
     const map = RESULT_MAPS[operation.resultType];
     const live = {
-      boards, cards, comments, attachments, artifacts, cardRunLinks,
+      boards,
+      cards,
+      comments,
+      attachments,
+      artifacts,
+      cardRunLinks,
     }[map][operation.resultId];
     if (OPERATION_RESULT_TYPES[operation.kind] !== operation.resultType || !live) {
       throw kanbanError("KANBAN_STORE_CORRUPT", "Operation result 引用无效");
     }
     if (operation.resultType === "board") {
-      if (["id", "profileId", "slug", "createdAt"].some(
-        (field) => operation.result[field] !== live[field],
-      ) || operation.result.updatedAt > live.updatedAt) {
+      if (
+        ["id", "profileId", "slug", "createdAt"].some(
+          (field) => operation.result[field] !== live[field],
+        ) ||
+        operation.result.updatedAt > live.updatedAt
+      ) {
         throw kanbanError("KANBAN_STORE_CORRUPT", "Operation Board replay 语义损坏");
       }
     } else if (operation.resultType === "card") {
-      if (["id", "boardId", "profileId", "createdAt"].some(
-        (field) => operation.result[field] !== live[field],
-      ) || operation.result.updatedAt > live.updatedAt) {
+      if (
+        ["id", "boardId", "profileId", "createdAt"].some(
+          (field) => operation.result[field] !== live[field],
+        ) ||
+        operation.result.updatedAt > live.updatedAt
+      ) {
         throw kanbanError("KANBAN_STORE_CORRUPT", "Operation Card replay 语义损坏");
       }
       const board = boards[operation.result.boardId];
@@ -473,7 +676,9 @@ function assertNoSensitive(value, matcher, location = "payload", seen = new Set(
   if (typeof value === "string") {
     if (matcher) {
       let sensitive;
-      try { sensitive = matcher(value); } catch {
+      try {
+        sensitive = matcher(value);
+      } catch {
         throw kanbanError("KANBAN_SENSITIVE_CHECK_FAILED", "敏感值判定器执行失败");
       }
       if (sensitive === true) throw kanbanError("KANBAN_SENSITIVE_VALUE", "拒绝持久化敏感值");
@@ -486,12 +691,24 @@ function assertNoSensitive(value, matcher, location = "payload", seen = new Set(
   }
   seen.add(value);
   if (Array.isArray(value)) {
-    value.forEach((item, index) => assertNoSensitive(item, matcher, `${location}[${index}]`, seen));
+    value.forEach((item, index) => {
+      assertNoSensitive(item, matcher, `${location}[${index}]`, seen);
+    });
   } else {
     for (const [key, item] of Object.entries(value)) {
       const normalized = key.toLowerCase().replace(/[^a-z0-9]/gu, "");
-      if (["token", "apikey", "authorization", "secret", "password", "credential", "privatekey", "cookie"]
-        .some((term) => normalized.includes(term))) {
+      if (
+        [
+          "token",
+          "apikey",
+          "authorization",
+          "secret",
+          "password",
+          "credential",
+          "privatekey",
+          "cookie",
+        ].some((term) => normalized.includes(term))
+      ) {
         throw kanbanError("KANBAN_SENSITIVE_FIELD", "拒绝持久化敏感字段");
       }
       assertNoSensitive(item, matcher, `${location}.${key}`, seen);
@@ -502,9 +719,13 @@ function assertNoSensitive(value, matcher, location = "payload", seen = new Set(
 
 function normalizeCapacities(input) {
   if (input === undefined) return { ...DEFAULT_CAPACITIES };
-  if (!input || typeof input !== "object" || Array.isArray(input)
-    || Object.getPrototypeOf(input) !== Object.prototype
-    || Object.keys(input).some((key) => !own(DEFAULT_CAPACITIES, key))) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.getPrototypeOf(input) !== Object.prototype ||
+    Object.keys(input).some((key) => !own(DEFAULT_CAPACITIES, key))
+  ) {
     throw kanbanError("KANBAN_CAPACITY_INVALID", "Kanban 容量配置无效");
   }
   const result = { ...DEFAULT_CAPACITIES };
@@ -523,7 +744,10 @@ class NativeKanbanStore {
       throw kanbanError("KANBAN_PATHS_REQUIRED", "NativeKanbanStore 需要 Service paths");
     }
     if (typeof options.profileExists !== "function" || typeof options.getRun !== "function") {
-      throw kanbanError("KANBAN_REFERENCE_RESOLVERS_REQUIRED", "NativeKanbanStore 需要 Profile/Run resolver");
+      throw kanbanError(
+        "KANBAN_REFERENCE_RESOLVERS_REQUIRED",
+        "NativeKanbanStore 需要 Profile/Run resolver",
+      );
     }
     if (options.isSensitiveValue !== undefined && typeof options.isSensitiveValue !== "function") {
       throw kanbanError("KANBAN_OPTIONS_INVALID", "isSensitiveValue 必须是函数");
@@ -573,10 +797,14 @@ class NativeKanbanStore {
       }
       const stat = statIfExists(this.fs, this.filePath);
       const openTime = this.#currentTime();
-      const parsed = stat ? this.#parse(readPrivateFile(this.filePath, {
-        fs: this.fs,
-        maxBytes: MAX_NATIVE_KANBAN_STORE_BYTES,
-      })) : this.#emptyContainer();
+      const parsed = stat
+        ? this.#parse(
+            readPrivateFile(this.filePath, {
+              fs: this.fs,
+              maxBytes: MAX_NATIVE_KANBAN_STORE_BYTES,
+            }),
+          )
+        : this.#emptyContainer();
       this.container = parsed;
       assertNoSensitive(this.container, this.isSensitiveValue);
       this.#assertExternalReferences(this.container);
@@ -592,9 +820,15 @@ class NativeKanbanStore {
       } catch (releaseError) {
         this.writerLease = lease;
         this.cleanupPending = true;
-        const cleanupError = kanbanError("LEASE_RELEASE_FAILED", "NativeKanbanStore writer lease 清理失败");
+        const cleanupError = kanbanError(
+          "LEASE_RELEASE_FAILED",
+          "NativeKanbanStore writer lease 清理失败",
+        );
         cleanupError.cause = releaseError;
-        throw new AggregateError([openError, cleanupError], "NativeKanbanStore open 与 lease 清理均失败");
+        throw new AggregateError(
+          [openError, cleanupError],
+          "NativeKanbanStore open 与 lease 清理均失败",
+        );
       }
       this.writerLease = null;
       this.cleanupPending = false;
@@ -605,7 +839,9 @@ class NativeKanbanStore {
   close() {
     const lease = this.writerLease;
     if (lease) {
-      try { lease.release(); } catch (error) {
+      try {
+        lease.release();
+      } catch (error) {
         this.cleanupPending = true;
         throw error;
       }
@@ -671,8 +907,9 @@ class NativeKanbanStore {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "Run 已链接到其他 Card");
       }
       if (input.retryOf !== null) {
-        const prior = Object.values(reservation.cardRunLinks)
-          .find((link) => link.runId === input.retryOf);
+        const prior = Object.values(reservation.cardRunLinks).find(
+          (link) => link.runId === input.retryOf,
+        );
         if (!prior || prior.cardId !== card.id) {
           throw kanbanError("KANBAN_REFERENCE_INVALID", "retryOf 未链接到同一 Card");
         }
@@ -773,10 +1010,19 @@ class NativeKanbanStore {
 
   createBoard(input) {
     this.#assertMutationBase(input, [
-      "operationId", "profileId", "slug", "name", "description", "createdAt",
+      "operationId",
+      "profileId",
+      "slug",
+      "name",
+      "description",
+      "createdAt",
     ]);
-    if (!validOpaqueId(input.profileId) || !SLUG_PATTERN.test(input.slug)
-      || !validText(input.name, 512) || !validText(input.description, 16 * 1024, true, true)) {
+    if (
+      !validOpaqueId(input.profileId) ||
+      !SLUG_PATTERN.test(input.slug) ||
+      !validText(input.name, 512) ||
+      !validText(input.description, 16 * 1024, true, true)
+    ) {
       throw kanbanError("KANBAN_BOARD_INVALID", "createBoard 输入无效");
     }
     return this.#mutate("create_board", input, (candidate) => {
@@ -803,10 +1049,13 @@ class NativeKanbanStore {
 
   updateBoard(input) {
     this.#assertMutationBase(input, ["operationId", "boardId", "patch", "createdAt"]);
-    if (!UUID_PATTERN.test(input.boardId)
-      || !this.#validPatch(input.patch, ["name", "description"])
-      || (own(input.patch, "name") && !validText(input.patch.name, 512))
-      || (own(input.patch, "description") && !validText(input.patch.description, 16 * 1024, true, true))) {
+    if (
+      !UUID_PATTERN.test(input.boardId) ||
+      !this.#validPatch(input.patch, ["name", "description"]) ||
+      (own(input.patch, "name") && !validText(input.patch.name, 512)) ||
+      (own(input.patch, "description") &&
+        !validText(input.patch.description, 16 * 1024, true, true))
+    ) {
       throw kanbanError("KANBAN_BOARD_INVALID", "updateBoard 输入无效");
     }
     return this.#mutate("update_board", input, (candidate) => {
@@ -829,7 +1078,9 @@ class NativeKanbanStore {
 
   getOperation(operationId) {
     this.#assertOpen();
-    return Object.hasOwn(this.container.operations, operationId) ? clone(this.container.operations[operationId]) : null;
+    return Object.hasOwn(this.container.operations, operationId)
+      ? clone(this.container.operations[operationId])
+      : null;
   }
 
   listBoards() {
@@ -840,30 +1091,64 @@ class NativeKanbanStore {
   purgeProfile(profileId) {
     this.#assertOpen();
     if (!validOpaqueId(profileId)) throw kanbanError("KANBAN_BOARD_INVALID", "Profile 无效");
-    const boardIds = new Set(Object.values(this.container.boards)
-      .filter((board) => board.profileId === profileId).map((board) => board.id));
-    const cardIds = new Set(Object.values(this.container.cards)
-      .filter((card) => card.profileId === profileId || boardIds.has(card.boardId)).map((card) => card.id));
-    const belongs = (record) => record && (record.profileId === profileId
-      || boardIds.has(record.id) || boardIds.has(record.boardId)
-      || cardIds.has(record.id) || cardIds.has(record.cardId));
+    const boardIds = new Set(
+      Object.values(this.container.boards)
+        .filter((board) => board.profileId === profileId)
+        .map((board) => board.id),
+    );
+    const cardIds = new Set(
+      Object.values(this.container.cards)
+        .filter((card) => card.profileId === profileId || boardIds.has(card.boardId))
+        .map((card) => card.id),
+    );
+    const belongs = (record) =>
+      record &&
+      (record.profileId === profileId ||
+        boardIds.has(record.id) ||
+        boardIds.has(record.boardId) ||
+        cardIds.has(record.id) ||
+        cardIds.has(record.cardId));
     const candidate = { ...this.container, revision: this.container.revision + 1 };
-    for (const field of ["boards", "cards", "comments", "attachments", "artifacts", "cardRunLinks", "auditEvents"]) {
-      candidate[field] = Object.fromEntries(Object.entries(this.container[field])
-        .filter(([, record]) => !belongs(record)));
+    for (const field of [
+      "boards",
+      "cards",
+      "comments",
+      "attachments",
+      "artifacts",
+      "cardRunLinks",
+      "auditEvents",
+    ]) {
+      candidate[field] = Object.fromEntries(
+        Object.entries(this.container[field]).filter(([, record]) => !belongs(record)),
+      );
     }
-    candidate.operations = Object.fromEntries(Object.entries(this.container.operations)
-      .filter(([, operation]) => !belongs(operation.result)));
+    candidate.operations = Object.fromEntries(
+      Object.entries(this.container.operations).filter(
+        ([, operation]) => !belongs(operation.result),
+      ),
+    );
     this.container = this.#write(candidate);
   }
 
   createCard(input) {
     this.#assertMutationBase(input, [
-      "operationId", "boardId", "profileId", "title", "body", "status", "position", "createdAt",
+      "operationId",
+      "boardId",
+      "profileId",
+      "title",
+      "body",
+      "status",
+      "position",
+      "createdAt",
     ]);
-    if (!UUID_PATTERN.test(input.boardId) || !validOpaqueId(input.profileId)
-      || !validText(input.title, 2048) || !validText(input.body, 1024 * 1024, true, true)
-      || !["triage", "backlog"].includes(input.status) || !validPosition(input.position)) {
+    if (
+      !UUID_PATTERN.test(input.boardId) ||
+      !validOpaqueId(input.profileId) ||
+      !validText(input.title, 2048) ||
+      !validText(input.body, 1024 * 1024, true, true) ||
+      !["triage", "backlog"].includes(input.status) ||
+      !validPosition(input.position)
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "createCard 输入无效");
     }
     return this.#mutate("create_card", input, (candidate) => {
@@ -893,11 +1178,13 @@ class NativeKanbanStore {
 
   updateCard(input) {
     this.#assertMutationBase(input, ["operationId", "cardId", "patch", "createdAt"]);
-    if (!UUID_PATTERN.test(input.cardId)
-      || !this.#validPatch(input.patch, ["title", "body", "position"])
-      || (own(input.patch, "title") && !validText(input.patch.title, 2048))
-      || (own(input.patch, "body") && !validText(input.patch.body, 1024 * 1024, true, true))
-      || (own(input.patch, "position") && !validPosition(input.patch.position))) {
+    if (
+      !UUID_PATTERN.test(input.cardId) ||
+      !this.#validPatch(input.patch, ["title", "body", "position"]) ||
+      (own(input.patch, "title") && !validText(input.patch.title, 2048)) ||
+      (own(input.patch, "body") && !validText(input.patch.body, 1024 * 1024, true, true)) ||
+      (own(input.patch, "position") && !validPosition(input.patch.position))
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "updateCard 输入无效");
     }
     return this.#mutate("update_card", input, (candidate) => {
@@ -920,20 +1207,33 @@ class NativeKanbanStore {
 
   listCards(query = {}) {
     this.#assertOpen();
-    if (!exactObject(query, own(query, "boardId") ? ["boardId"] : [])
-      || (query.boardId !== undefined && !UUID_PATTERN.test(query.boardId))) {
+    if (
+      !exactObject(query, own(query, "boardId") ? ["boardId"] : []) ||
+      (query.boardId !== undefined && !UUID_PATTERN.test(query.boardId))
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "Card 查询无效");
     }
-    return this.#sorted(this.container.cards)
-      .filter((card) => query.boardId === undefined || card.boardId === query.boardId);
+    return this.#sorted(this.container.cards).filter(
+      (card) => query.boardId === undefined || card.boardId === query.boardId,
+    );
   }
 
   setCardStatus(input) {
     this.#assertMutationBase(input, [
-      "operationId", "cardId", "status", "actor", "actorId", "createdAt",
+      "operationId",
+      "cardId",
+      "status",
+      "actor",
+      "actorId",
+      "createdAt",
     ]);
-    if (!UUID_PATTERN.test(input.cardId) || !CARD_STATUSES.has(input.status) || input.status === "done"
-      || !["human", "product"].includes(input.actor) || !validOpaqueId(input.actorId)) {
+    if (
+      !UUID_PATTERN.test(input.cardId) ||
+      !CARD_STATUSES.has(input.status) ||
+      input.status === "done" ||
+      !["human", "product"].includes(input.actor) ||
+      !validOpaqueId(input.actorId)
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "setCardStatus 输入无效");
     }
     return this.#mutate("set_card_status", input, (candidate) => {
@@ -942,14 +1242,18 @@ class NativeKanbanStore {
       if (card.archivedAt !== null) {
         throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "归档 Card 必须先取消归档");
       }
-      if (card.status !== input.status && !LEGAL_STATUS_TRANSITIONS[card.status].has(input.status)) {
+      if (
+        card.status !== input.status &&
+        !LEGAL_STATUS_TRANSITIONS[card.status].has(input.status)
+      ) {
         throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "Card 状态迁移非法");
       }
       candidate.cards[card.id] = normalizeCard({
         ...card,
         status: input.status,
         completionRequest: ["running", "review", "waiting"].includes(input.status)
-          ? card.completionRequest : null,
+          ? card.completionRequest
+          : null,
         updatedAt: Math.max(card.updatedAt, input.createdAt),
       });
       return { resultType: "card", resultId: card.id };
@@ -958,10 +1262,19 @@ class NativeKanbanStore {
 
   setCardArchived(input) {
     this.#assertMutationBase(input, [
-      "operationId", "cardId", "archived", "actor", "actorId", "createdAt",
+      "operationId",
+      "cardId",
+      "archived",
+      "actor",
+      "actorId",
+      "createdAt",
     ]);
-    if (!UUID_PATTERN.test(input.cardId) || typeof input.archived !== "boolean"
-      || !["human", "product"].includes(input.actor) || !validOpaqueId(input.actorId)) {
+    if (
+      !UUID_PATTERN.test(input.cardId) ||
+      typeof input.archived !== "boolean" ||
+      !["human", "product"].includes(input.actor) ||
+      !validOpaqueId(input.actorId)
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "setCardArchived 输入无效");
     }
     return this.#mutate("set_card_archived", input, (candidate) => {
@@ -991,13 +1304,17 @@ class NativeKanbanStore {
       if (card.archivedAt !== null) {
         throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "归档 Card 不能请求完成");
       }
-      if (!["running", "waiting"].includes(card.status)
-        || !this.#hasLinkedRun(candidate, card.id, input.runId)
-        || this.#latestLinkedRunId(candidate, card.id) !== input.runId) {
+      if (
+        !["running", "waiting"].includes(card.status) ||
+        !this.#hasLinkedRun(candidate, card.id, input.runId) ||
+        this.#latestLinkedRunId(candidate, card.id) !== input.runId
+      ) {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "完成请求未引用当前 Card 的活动 Run");
       }
       const run = this.#resolveRun(input.runId);
-      if (!["queued", "starting", "running", "waiting_approval", "waiting_input"].includes(run.status)) {
+      if (
+        !["queued", "starting", "running", "waiting_approval", "waiting_input"].includes(run.status)
+      ) {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "完成请求未引用活动 WorkRun");
       }
       candidate.cards[card.id] = normalizeCard({
@@ -1011,11 +1328,12 @@ class NativeKanbanStore {
 
   // done 的两个可信入口按调用方能力分开，避免把可伪造的 actor 字段当授权依据。
   completeCardByProduct(input) {
-    this.#assertMutationBase(input, [
-      "operationId", "cardId", "actorId", "runId", "createdAt",
-    ]);
-    if (!UUID_PATTERN.test(input.cardId) || !validOpaqueId(input.actorId)
-      || !validOpaqueId(input.runId)) {
+    this.#assertMutationBase(input, ["operationId", "cardId", "actorId", "runId", "createdAt"]);
+    if (
+      !UUID_PATTERN.test(input.cardId) ||
+      !validOpaqueId(input.actorId) ||
+      !validOpaqueId(input.runId)
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "completeCardByProduct 输入无效");
     }
     return this.#mutate("complete_card_by_product", input, (candidate) => {
@@ -1027,10 +1345,15 @@ class NativeKanbanStore {
       if (!["running", "waiting"].includes(card.status)) {
         throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "Card 当前状态不能由 Run 完成");
       }
-      if (card.completionRequest?.runId !== input.runId
-        || !this.#hasLinkedRun(candidate, card.id, input.runId)
-        || this.#latestLinkedRunId(candidate, card.id) !== input.runId) {
-        throw kanbanError("KANBAN_REFERENCE_INVALID", "Product 完成未引用 Agent completion request");
+      if (
+        card.completionRequest?.runId !== input.runId ||
+        !this.#hasLinkedRun(candidate, card.id, input.runId) ||
+        this.#latestLinkedRunId(candidate, card.id) !== input.runId
+      ) {
+        throw kanbanError(
+          "KANBAN_REFERENCE_INVALID",
+          "Product 完成未引用 Agent completion request",
+        );
       }
       const run = this.#resolveRun(input.runId);
       if (run.status !== "completed") {
@@ -1040,7 +1363,10 @@ class NativeKanbanStore {
         ...card,
         status: "done",
         completion: {
-          mode: "run", runId: input.runId, actorId: input.actorId, at: input.createdAt,
+          mode: "run",
+          runId: input.runId,
+          actorId: input.actorId,
+          at: input.createdAt,
         },
         updatedAt: Math.max(card.updatedAt, input.createdAt),
       });
@@ -1049,11 +1375,12 @@ class NativeKanbanStore {
   }
 
   completeCardManually(input) {
-    this.#assertMutationBase(input, [
-      "operationId", "cardId", "actorId", "note", "createdAt",
-    ]);
-    if (!UUID_PATTERN.test(input.cardId) || !validOpaqueId(input.actorId)
-      || !validText(input.note, 4096, true, true)) {
+    this.#assertMutationBase(input, ["operationId", "cardId", "actorId", "note", "createdAt"]);
+    if (
+      !UUID_PATTERN.test(input.cardId) ||
+      !validOpaqueId(input.actorId) ||
+      !validText(input.note, 4096, true, true)
+    ) {
       throw kanbanError("KANBAN_CARD_INVALID", "completeCardManually 输入无效");
     }
     return this.#mutate("complete_card_manually", input, (candidate) => {
@@ -1062,7 +1389,8 @@ class NativeKanbanStore {
       if (card.archivedAt !== null) {
         throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "归档 Card 不能完成");
       }
-      if (card.status === "done") throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "Card 已完成");
+      if (card.status === "done")
+        throw kanbanError("KANBAN_STATUS_TRANSITION_INVALID", "Card 已完成");
       this.#assertCapacity(candidate, "auditEvents");
       const audit = normalizeAudit({
         id: this.#newId(candidate.auditEvents),
@@ -1078,7 +1406,11 @@ class NativeKanbanStore {
         ...card,
         status: "done",
         completion: {
-          mode: "manual", runId: null, actorId: input.actorId, at: input.createdAt, note: input.note,
+          mode: "manual",
+          runId: null,
+          actorId: input.actorId,
+          at: input.createdAt,
+          note: input.note,
         },
         updatedAt: Math.max(card.updatedAt, input.createdAt),
       });
@@ -1088,17 +1420,25 @@ class NativeKanbanStore {
 
   addComment(input) {
     this.#assertMutationBase(input, [
-      "operationId", "cardId", "authorType", "authorId", "body", "createdAt",
+      "operationId",
+      "cardId",
+      "authorType",
+      "authorId",
+      "body",
+      "createdAt",
     ]);
-    try { normalizeComment(this.#entityCandidate(input, COMMENT_FIELDS)); } catch {
+    try {
+      normalizeComment(this.#entityCandidate(input, COMMENT_FIELDS));
+    } catch {
       throw kanbanError("KANBAN_COMMENT_INVALID", "addComment 输入无效");
     }
     return this.#mutate("add_comment", input, (candidate) => {
-      if (!candidate.cards[input.cardId]) throw kanbanError("KANBAN_REFERENCE_INVALID", "Comment.cardId 不存在");
+      if (!candidate.cards[input.cardId])
+        throw kanbanError("KANBAN_REFERENCE_INVALID", "Comment.cardId 不存在");
       this.#assertCapacity(candidate, "comments");
-      const comment = normalizeComment(this.#entityCandidate(
-        input, COMMENT_FIELDS, this.#newId(candidate.comments),
-      ));
+      const comment = normalizeComment(
+        this.#entityCandidate(input, COMMENT_FIELDS, this.#newId(candidate.comments)),
+      );
       candidate.comments[comment.id] = comment;
       return { resultType: "comment", resultId: comment.id };
     });
@@ -1112,47 +1452,76 @@ class NativeKanbanStore {
     return clone(this.container.comments[commentId] || null);
   }
 
-  listComments(cardId) { return this.#listForCard("comments", cardId); }
+  listComments(cardId) {
+    return this.#listForCard("comments", cardId);
+  }
 
   addAttachment(input) {
     this.#assertMutationBase(input, [
-      "operationId", "cardId", "name", "mimeType", "sizeBytes", "sha256", "storageKey", "createdAt",
+      "operationId",
+      "cardId",
+      "name",
+      "mimeType",
+      "sizeBytes",
+      "sha256",
+      "storageKey",
+      "createdAt",
     ]);
-    this.#validateEntityInput(input, ATTACHMENT_FIELDS, normalizeAttachment, "KANBAN_ATTACHMENT_INVALID");
+    this.#validateEntityInput(
+      input,
+      ATTACHMENT_FIELDS,
+      normalizeAttachment,
+      "KANBAN_ATTACHMENT_INVALID",
+    );
     return this.#mutate("add_attachment", input, (candidate) => {
-      if (!candidate.cards[input.cardId]) throw kanbanError("KANBAN_REFERENCE_INVALID", "Attachment.cardId 不存在");
+      if (!candidate.cards[input.cardId])
+        throw kanbanError("KANBAN_REFERENCE_INVALID", "Attachment.cardId 不存在");
       this.#assertCapacity(candidate, "attachments");
-      const attachment = normalizeAttachment(this.#entityCandidate(
-        input, ATTACHMENT_FIELDS, this.#newId(candidate.attachments),
-      ));
+      const attachment = normalizeAttachment(
+        this.#entityCandidate(input, ATTACHMENT_FIELDS, this.#newId(candidate.attachments)),
+      );
       candidate.attachments[attachment.id] = attachment;
       return { resultType: "attachment", resultId: attachment.id };
     });
   }
 
-  listAttachments(cardId) { return this.#listForCard("attachments", cardId); }
+  listAttachments(cardId) {
+    return this.#listForCard("attachments", cardId);
+  }
 
   addArtifact(input) {
     this.#assertMutationBase(input, [
-      "operationId", "cardId", "runId", "name", "kind", "mimeType", "sizeBytes", "sha256",
-      "storageKey", "createdAt",
+      "operationId",
+      "cardId",
+      "runId",
+      "name",
+      "kind",
+      "mimeType",
+      "sizeBytes",
+      "sha256",
+      "storageKey",
+      "createdAt",
     ]);
     this.#validateEntityInput(input, ARTIFACT_FIELDS, normalizeArtifact, "KANBAN_ARTIFACT_INVALID");
     return this.#mutate("add_artifact", input, (candidate) => {
-      if (!candidate.cards[input.cardId]
-        || !this.#hasLinkedRun(candidate, input.cardId, input.runId)) {
+      if (
+        !candidate.cards[input.cardId] ||
+        !this.#hasLinkedRun(candidate, input.cardId, input.runId)
+      ) {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "Artifact 的 Card/Run 引用无效");
       }
       this.#assertCapacity(candidate, "artifacts");
-      const artifact = normalizeArtifact(this.#entityCandidate(
-        input, ARTIFACT_FIELDS, this.#newId(candidate.artifacts),
-      ));
+      const artifact = normalizeArtifact(
+        this.#entityCandidate(input, ARTIFACT_FIELDS, this.#newId(candidate.artifacts)),
+      );
       candidate.artifacts[artifact.id] = artifact;
       return { resultType: "artifact", resultId: artifact.id };
     });
   }
 
-  listArtifacts(cardId) { return this.#listForCard("artifacts", cardId); }
+  listArtifacts(cardId) {
+    return this.#listForCard("artifacts", cardId);
+  }
 
   linkCardRun(input, prepared = undefined) {
     this.#assertCardRunLinkInput(input);
@@ -1164,13 +1533,18 @@ class NativeKanbanStore {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "Run 已链接到其他 Card");
       }
       const run = this.#resolveRun(input.runId);
-      if (run.source !== "kanban" || run.sourceId !== card.id || run.profileId !== card.profileId
-        || (run.retryOf ?? null) !== input.retryOf) {
+      if (
+        run.source !== "kanban" ||
+        run.sourceId !== card.id ||
+        run.profileId !== card.profileId ||
+        (run.retryOf ?? null) !== input.retryOf
+      ) {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "WorkRun 与 CardRunLink 不匹配");
       }
       if (input.retryOf !== null) {
-        const prior = Object.values(candidate.cardRunLinks)
-          .find((link) => link.runId === input.retryOf);
+        const prior = Object.values(candidate.cardRunLinks).find(
+          (link) => link.runId === input.retryOf,
+        );
         if (!prior || prior.cardId !== card.id) {
           throw kanbanError("KANBAN_REFERENCE_INVALID", "retryOf 未链接到同一 Card");
         }
@@ -1190,25 +1564,35 @@ class NativeKanbanStore {
 
   #assertCardRunLinkInput(input) {
     this.#assertMutationBase(input, ["operationId", "cardId", "runId", "retryOf", "createdAt"]);
-    if (!UUID_PATTERN.test(input.cardId) || !validOpaqueId(input.runId)
-      || !(input.retryOf === null || validOpaqueId(input.retryOf)) || input.retryOf === input.runId) {
+    if (
+      !UUID_PATTERN.test(input.cardId) ||
+      !validOpaqueId(input.runId) ||
+      !(input.retryOf === null || validOpaqueId(input.retryOf)) ||
+      input.retryOf === input.runId
+    ) {
       throw kanbanError("KANBAN_CARD_RUN_LINK_INVALID", "linkCardRun 输入无效");
     }
   }
 
   #normalizeProposedRun(value, input) {
     assertNoSensitive(value, this.isSensitiveValue);
-    if (!exactObject(value, PROPOSED_WORK_RUN_FIELDS)
-      || !validOpaqueId(value.id) || value.source !== "kanban"
-      || !UUID_PATTERN.test(value.sourceId) || !validText(value.idempotencyKey, 1024)
-      || !validOpaqueId(value.profileId)
-      || !(value.workspace === null || validText(value.workspace, 4096))
-      || !(value.retryOf === null || validOpaqueId(value.retryOf))
-      || value.id !== input.runId) {
+    if (
+      !exactObject(value, PROPOSED_WORK_RUN_FIELDS) ||
+      !validOpaqueId(value.id) ||
+      value.source !== "kanban" ||
+      !UUID_PATTERN.test(value.sourceId) ||
+      !validText(value.idempotencyKey, 1024) ||
+      !validOpaqueId(value.profileId) ||
+      !(value.workspace === null || validText(value.workspace, 4096)) ||
+      !(value.retryOf === null || validOpaqueId(value.retryOf)) ||
+      value.id !== input.runId
+    ) {
       throw kanbanError("KANBAN_CARD_RUN_PREFLIGHT_INVALID", "CardRunLink proposed WorkRun 无效");
     }
     let existing;
-    try { existing = this.getRun(value.id); } catch {
+    try {
+      existing = this.getRun(value.id);
+    } catch {
       throw kanbanError("KANBAN_REFERENCE_CHECK_FAILED", "Run 引用校验失败");
     }
     if (existing !== null && existing !== undefined) {
@@ -1218,8 +1602,11 @@ class NativeKanbanStore {
   }
 
   #assertProposedRunBinding(run, card, input) {
-    if (run.sourceId !== card.id || run.profileId !== card.profileId
-      || run.retryOf !== input.retryOf) {
+    if (
+      run.sourceId !== card.id ||
+      run.profileId !== card.profileId ||
+      run.retryOf !== input.retryOf
+    ) {
       throw kanbanError("KANBAN_REFERENCE_INVALID", "proposed WorkRun 与 CardRunLink 不匹配");
     }
   }
@@ -1227,8 +1614,11 @@ class NativeKanbanStore {
   #commitPreparedCardRunLink(input, token) {
     const prepared = this.preparedCardRunLink;
     this.preparedCardRunLink = null;
-    if (!prepared || prepared.token !== token
-      || prepared.fingerprint !== fingerprintOperation("link_card_run", input)) {
+    if (
+      !prepared ||
+      prepared.token !== token ||
+      prepared.fingerprint !== fingerprintOperation("link_card_run", input)
+    ) {
       throw kanbanError("KANBAN_PREPARED_STALE", "CardRunLink prepared candidate 已失效");
     }
     const fence = {
@@ -1239,9 +1629,11 @@ class NativeKanbanStore {
     this.#assertMutationFence(fence, "KANBAN_PREPARED_STALE");
     const actualRun = this.#resolveRun(input.runId);
     this.#assertMutationFence(fence, "KANBAN_PREPARED_STALE");
-    if (PROPOSED_WORK_RUN_FIELDS.some(
-      (field) => !own(actualRun, field) || actualRun[field] !== prepared.proposedRun[field],
-    )) {
+    if (
+      PROPOSED_WORK_RUN_FIELDS.some(
+        (field) => !own(actualRun, field) || actualRun[field] !== prepared.proposedRun[field],
+      )
+    ) {
       throw kanbanError("KANBAN_REFERENCE_INVALID", "入队 WorkRun 与 CardRunLink preflight 不匹配");
     }
     this.#assertMutationFence(fence, "KANBAN_PREPARED_STALE");
@@ -1252,21 +1644,30 @@ class NativeKanbanStore {
     return this.#operationResult(this.container.operations[input.operationId]);
   }
 
-  listCardRunLinks(cardId) { return this.#listForCard("cardRunLinks", cardId); }
+  listCardRunLinks(cardId) {
+    return this.#listForCard("cardRunLinks", cardId);
+  }
 
   getCardRunLinkByRunId(runId) {
     this.#assertOpen();
     if (!validOpaqueId(runId)) throw kanbanError("KANBAN_CARD_RUN_LINK_INVALID", "runId 无效");
-    return clone(Object.values(this.container.cardRunLinks).find((link) => link.runId === runId) || null);
+    return clone(
+      Object.values(this.container.cardRunLinks).find((link) => link.runId === runId) || null,
+    );
   }
 
-  listAuditEvents(cardId) { return this.#listForCard("auditEvents", cardId); }
+  listAuditEvents(cardId) {
+    return this.#listForCard("auditEvents", cardId);
+  }
 
   #assertMutationBase(input, fields) {
     this.#assertOpen();
     assertNoSensitive(input, this.isSensitiveValue);
-    if (!exactObject(input, fields) || !validOpaqueId(input.operationId)
-      || !validTimestamp(input.createdAt)) {
+    if (
+      !exactObject(input, fields) ||
+      !validOpaqueId(input.operationId) ||
+      !validTimestamp(input.createdAt)
+    ) {
       throw kanbanError("KANBAN_OPERATION_INVALID", "Kanban operation 输入无效");
     }
   }
@@ -1283,7 +1684,8 @@ class NativeKanbanStore {
       }
       const fingerprint = fingerprintOperation(kind, input);
       const existing = own(this.container.operations, input.operationId)
-        ? this.container.operations[input.operationId] : null;
+        ? this.container.operations[input.operationId]
+        : null;
       if (existing) {
         if (existing.kind !== kind || existing.fingerprint !== fingerprint) {
           throw kanbanError("KANBAN_OPERATION_ID_CONFLICT", "operationId 已用于不同操作");
@@ -1335,19 +1737,29 @@ class NativeKanbanStore {
   }
 
   #sorted(value) {
-    return Object.values(value).map(clone)
+    return Object.values(value)
+      .map(clone)
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
   }
 
   #validPatch(value, allowed) {
-    return value && typeof value === "object" && !Array.isArray(value)
-      && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length > 0
-      && Object.keys(value).every((key) => allowed.includes(key));
+    return (
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.getPrototypeOf(value) === Object.prototype &&
+      Object.keys(value).length > 0 &&
+      Object.keys(value).every((key) => allowed.includes(key))
+    );
   }
 
   #validateEntityInput(input, fields, normalize, code) {
     const candidate = this.#entityCandidate(input, fields);
-    try { normalize(candidate); } catch { throw kanbanError(code, "实体输入无效"); }
+    try {
+      normalize(candidate);
+    } catch {
+      throw kanbanError(code, "实体输入无效");
+    }
   }
 
   #entityCandidate(input, fields, id = crypto.randomUUID()) {
@@ -1361,14 +1773,18 @@ class NativeKanbanStore {
   }
 
   #profileExists(profileId) {
-    try { return this.profileExists(profileId) === true; } catch {
+    try {
+      return this.profileExists(profileId) === true;
+    } catch {
       throw kanbanError("KANBAN_REFERENCE_CHECK_FAILED", "Profile 引用校验失败");
     }
   }
 
   #resolveRun(runId) {
     let run;
-    try { run = this.getRun(runId); } catch {
+    try {
+      run = this.getRun(runId);
+    } catch {
       throw kanbanError("KANBAN_REFERENCE_CHECK_FAILED", "Run 引用校验失败");
     }
     if (!run || typeof run !== "object" || run.id !== runId) {
@@ -1378,17 +1794,21 @@ class NativeKanbanStore {
   }
 
   #hasLinkedRun(candidate, cardId, runId) {
-    return Object.values(candidate.cardRunLinks)
-      .some((link) => link.cardId === cardId && link.runId === runId);
+    return Object.values(candidate.cardRunLinks).some(
+      (link) => link.cardId === cardId && link.runId === runId,
+    );
   }
 
   #latestLinkedRunId(candidate, cardId) {
     let latest = null;
     for (const link of Object.values(candidate.cardRunLinks)) {
       if (link.cardId !== cardId) continue;
-      if (latest === null || link.createdAt > latest.createdAt
+      if (
+        latest === null ||
+        link.createdAt > latest.createdAt ||
         // 同毫秒创建的 retry 以持久化插入顺序为准；随机 UUID 不能代表先后关系。
-        || link.createdAt === latest.createdAt) {
+        link.createdAt === latest.createdAt
+      ) {
         latest = link;
       }
     }
@@ -1405,8 +1825,12 @@ class NativeKanbanStore {
     for (const link of Object.values(candidate.cardRunLinks)) {
       const card = candidate.cards[link.cardId];
       const run = proposedRun?.id === link.runId ? proposedRun : this.#resolveRun(link.runId);
-      if (run.source !== "kanban" || run.sourceId !== card.id || run.profileId !== card.profileId
-        || (run.retryOf ?? null) !== link.retryOf) {
+      if (
+        run.source !== "kanban" ||
+        run.sourceId !== card.id ||
+        run.profileId !== card.profileId ||
+        (run.retryOf ?? null) !== link.retryOf
+      ) {
         throw kanbanError("KANBAN_REFERENCE_INVALID", "持久化 CardRunLink 引用失配");
       }
     }
@@ -1443,11 +1867,16 @@ class NativeKanbanStore {
       this.container.idempotencyFloorMs,
       Math.max(0, clockHighWaterMs - IDEMPOTENCY_WINDOW_MS),
     );
-    const operations = Object.fromEntries(Object.entries(this.container.operations)
-      .filter(([, operation]) => operation.createdAt >= floor));
-    if (clockHighWaterMs === this.container.clockHighWaterMs
-      && floor === this.container.idempotencyFloorMs
-      && Object.keys(operations).length === Object.keys(this.container.operations).length) {
+    const operations = Object.fromEntries(
+      Object.entries(this.container.operations).filter(
+        ([, operation]) => operation.createdAt >= floor,
+      ),
+    );
+    if (
+      clockHighWaterMs === this.container.clockHighWaterMs &&
+      floor === this.container.idempotencyFloorMs &&
+      Object.keys(operations).length === Object.keys(this.container.operations).length
+    ) {
       return this.container;
     }
     return {
@@ -1499,9 +1928,12 @@ class NativeKanbanStore {
     if (this.commitUncertain) {
       throw kanbanError("KANBAN_COMMIT_UNCERTAIN", "Native Kanban 提交状态不确定，必须重新打开");
     }
-    if (!fence || this.container !== fence.container
-      || this.container.revision !== fence.revision
-      || this.mutationGeneration !== fence.generation) {
+    if (
+      !fence ||
+      this.container !== fence.container ||
+      this.container.revision !== fence.revision ||
+      this.mutationGeneration !== fence.generation
+    ) {
       throw kanbanError(code, "Native Kanban mutation candidate 已失效");
     }
   }
@@ -1528,7 +1960,8 @@ class NativeKanbanStore {
         this.mutationGeneration += 1;
         this.container = this.#emptyContainer();
         const uncertain = kanbanError(
-          "KANBAN_COMMIT_UNCERTAIN", "Native Kanban 提交状态不确定，必须重新打开",
+          "KANBAN_COMMIT_UNCERTAIN",
+          "Native Kanban 提交状态不确定，必须重新打开",
         );
         uncertain.committedUncertain = true;
         throw uncertain;

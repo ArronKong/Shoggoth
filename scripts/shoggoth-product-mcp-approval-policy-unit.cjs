@@ -2,9 +2,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { ProductMcpApprovalPolicy } = require(
-  "../app/agent-service/product-mcp-approval-policy",
-);
+const { ProductMcpApprovalPolicy } = require("../app/agent-service/product-mcp-approval-policy");
 
 let registryRevision = "tools-1";
 let permissionRevision = 7;
@@ -18,7 +16,9 @@ const toolRegistry = {
   get(name) {
     return name === "computer_type" ? { tool: name, enabled: true } : null;
   },
-  get revision() { return registryRevision; },
+  get revision() {
+    return registryRevision;
+  },
 };
 const permissionEngine = {
   profileProjection(profileId) {
@@ -61,21 +61,42 @@ function request(overrides = {}) {
 
 assert.deepEqual(policy.evaluate(request()), { action: "accept", content: {} });
 
-assert.equal(policy.evaluate(request({
-  params: { ...request().params, serverName: "third-party" },
-})), null);
-assert.equal(policy.evaluate(request({
-  params: { ...request().params, message: 'Allow Shoggoth to run tool "computer_type"?' },
-})), null, "a branded or generic consent must never inherit Product automatic approval");
-assert.equal(policy.evaluate(request({
-  params: {
-    ...request().params,
-    message: 'Allow the shoggoth MCP server to run tool "unknown_tool"?',
-  },
-})), null);
-assert.equal(policy.evaluate(request({
-  params: { ...request().params, requestedSchema: { type: "object", properties: { yes: {} } } },
-})), null);
+assert.equal(
+  policy.evaluate(
+    request({
+      params: { ...request().params, serverName: "third-party" },
+    }),
+  ),
+  null,
+);
+assert.equal(
+  policy.evaluate(
+    request({
+      params: { ...request().params, message: 'Allow Shoggoth to run tool "computer_type"?' },
+    }),
+  ),
+  null,
+  "a branded or generic consent must never inherit Product automatic approval",
+);
+assert.equal(
+  policy.evaluate(
+    request({
+      params: {
+        ...request().params,
+        message: 'Allow the shoggoth MCP server to run tool "unknown_tool"?',
+      },
+    }),
+  ),
+  null,
+);
+assert.equal(
+  policy.evaluate(
+    request({
+      params: { ...request().params, requestedSchema: { type: "object", properties: { yes: {} } } },
+    }),
+  ),
+  null,
+);
 
 registryRevision = "tools-2";
 assert.equal(policy.evaluate(request()), null);

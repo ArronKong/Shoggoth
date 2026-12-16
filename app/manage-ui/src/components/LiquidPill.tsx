@@ -37,6 +37,7 @@ export default function LiquidPill({
   const ref = React.useRef<HTMLSpanElement>(null);
   const prevLeft = React.useRef<number | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     const el = ref.current;
     const box = el?.parentElement;
@@ -64,18 +65,20 @@ export default function LiquidPill({
       // 会把同一帧里刚起步的滑动当场掐死。
       // 没有选中项时会隐藏；重新选回相同位置仍需要恢复可见性。
       if (
-        el.style.opacity === "1"
-        && el.style.left === `${left}px` && el.style.right === `${right}px`
-        && el.style.top === `${top}px` && el.style.height === `${height}px`
-      ) return;
+        el.style.opacity === "1" &&
+        el.style.left === `${left}px` &&
+        el.style.right === `${right}px` &&
+        el.style.top === `${top}px` &&
+        el.style.height === `${height}px`
+      )
+        return;
 
       el.style.opacity = "1";
       const from = prevLeft.current;
       prevLeft.current = left;
       // 首帧（from === null）必须标 none，否则胶囊会从容器左边缘飞进来
-      el.dataset.flow = !animate || from === null || from === left
-        ? "none"
-        : left > from ? "right" : "left";
+      el.dataset.flow =
+        !animate || from === null || from === left ? "none" : left > from ? "right" : "left";
       el.style.left = `${left}px`;
       el.style.right = `${right}px`;
       el.style.top = `${top}px`;

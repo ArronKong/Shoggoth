@@ -15,30 +15,47 @@ function processError(code, message) {
 function makeDeferred() {
   let resolve;
   let reject;
-  const promise = new Promise((onResolve, onReject) => { resolve = onResolve; reject = onReject; });
+  const promise = new Promise((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
   promise.catch(() => {});
   return { promise, resolve, reject };
 }
 
 function safeString(value, maxBytes, empty = false) {
-  return typeof value === "string" && (empty || value.length > 0) && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    (empty || value.length > 0) &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function createPiRpcRequestId(randomUUID) {
   let id;
-  try { id = `shoggoth-${randomUUID()}`; } catch {
+  try {
+    id = `shoggoth-${randomUUID()}`;
+  } catch {
     throw processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id failed");
   }
-  if (!safeString(id, 256)) throw processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id is invalid");
+  if (!safeString(id, 256))
+    throw processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id is invalid");
   return id;
 }
 
 class PiRpcProcess {
   constructor(options = {}) {
     const child = options.child;
-    if (!child || !child.stdin || !child.stdout || !child.stderr
-      || typeof child.on !== "function" || typeof child.kill !== "function") {
+    if (
+      !child ||
+      !child.stdin ||
+      !child.stdout ||
+      !child.stderr ||
+      typeof child.on !== "function" ||
+      typeof child.kill !== "function"
+    ) {
       retireFailedSpawn(child);
       throw processError("PI_PROCESS_INVALID", "Pi RPC process pipes are invalid");
     }
@@ -49,8 +66,8 @@ class PiRpcProcess {
     });
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
-    this.onExtensionRequest = typeof options.onExtensionRequest === "function"
-      ? options.onExtensionRequest : null;
+    this.onExtensionRequest =
+      typeof options.onExtensionRequest === "function" ? options.onExtensionRequest : null;
     this.onFatal = typeof options.onFatal === "function" ? options.onFatal : () => {};
     this.classifyClose = options.classifyClose;
     this.randomUUID = options.randomUUID || crypto.randomUUID;
@@ -63,7 +80,9 @@ class PiRpcProcess {
     this.resolveClosed = close.resolve;
     child.stdout.on("data", (chunk) => this._onData(chunk));
     child.stderr.on("data", (chunk) => this._onStderr(chunk));
-    child.on("error", () => this._fatal(processError("PI_PROCESS_FAILED", "Pi RPC process failed")));
+    child.on("error", () =>
+      this._fatal(processError("PI_PROCESS_FAILED", "Pi RPC process failed")),
+    );
     child.on("close", (code, signal) => this._onClose(code, signal));
   }
 
@@ -72,19 +91,28 @@ class PiRpcProcess {
       return Promise.reject(processError("PI_RPC_CLOSED", "Pi RPC process is closed"));
     }
     let id;
-    try { id = options.requestId ?? createPiRpcRequestId(this.randomUUID); } catch (error) { return Promise.reject(error); }
+    try {
+      id = options.requestId ?? createPiRpcRequestId(this.randomUUID);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     if (!safeString(id, 256) || this.pending.has(id)) {
-      return Promise.reject(processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id is invalid"));
+      return Promise.reject(
+        processError("PI_RPC_REQUEST_ID_INVALID", "Pi RPC request id is invalid"),
+      );
     }
     const timeoutMs = executionTimeoutMs(options.timeoutMs, this.requestTimeoutMs);
     if (!isExecutionTimeoutMs(timeoutMs, 100)) {
       return Promise.reject(processError("PI_RPC_TIMEOUT_INVALID", "Pi RPC timeout is invalid"));
     }
     return new Promise((resolve, reject) => {
-      const timer = timeoutMs === null ? null : setTimeout(() => {
-        this.pending.delete(id);
-        reject(processError("PI_RPC_REQUEST_TIMEOUT", `Pi RPC ${type} timed out`));
-      }, timeoutMs);
+      const timer =
+        timeoutMs === null
+          ? null
+          : setTimeout(() => {
+              this.pending.delete(id);
+              reject(processError("PI_RPC_REQUEST_TIMEOUT", `Pi RPC ${type} timed out`));
+            }, timeoutMs);
       timer?.unref?.();
       this.pending.set(id, { type, resolve, reject, timer });
       try {
@@ -100,11 +128,15 @@ class PiRpcProcess {
   endInput() {
     if (this.inputEnded) return;
     this.inputEnded = true;
-    try { this.child.stdin.end(); } catch {}
+    try {
+      this.child.stdin.end();
+    } catch {}
   }
 
   kill(signal = "SIGTERM") {
-    try { killStartedChild(this.child, signal); } catch {}
+    try {
+      killStartedChild(this.child, signal);
+    } catch {}
   }
 
   _onData(chunk) {
@@ -122,7 +154,9 @@ class PiRpcProcess {
     this.stderr = `${this.stderr}${text}`;
     const bytes = Buffer.byteLength(this.stderr, "utf8");
     if (bytes > 256 * 1024) {
-      this.stderr = Buffer.from(this.stderr, "utf8").subarray(bytes - 256 * 1024).toString("utf8");
+      this.stderr = Buffer.from(this.stderr, "utf8")
+        .subarray(bytes - 256 * 1024)
+        .toString("utf8");
     }
   }
 
@@ -135,15 +169,21 @@ class PiRpcProcess {
       this.pending.delete(message.id);
       clearTimeout(pending.timer);
       if (message.success) pending.resolve(message.data);
-      else pending.reject(processError(
-        message.error === `Unknown command: ${pending.type}` ? "PI_RPC_COMMAND_UNSUPPORTED"
-          // Pi 1.5.0: "Nothing to compact (session too small)".
-          : pending.type === "compact" && /^Nothing to compact\b/u.test(String(message.error || ""))
-            ? "PI_COMPACT_NOTHING_TO_COMPACT"
-          : /auth|credential|api key|login|unauthorized/iu.test(String(message.error || ""))
-          ? "AUTH_REQUIRED" : "PI_RPC_REQUEST_FAILED",
-        `Pi RPC ${pending.type} failed`,
-      ));
+      else
+        pending.reject(
+          processError(
+            message.error === `Unknown command: ${pending.type}`
+              ? "PI_RPC_COMMAND_UNSUPPORTED"
+              : // Pi 1.5.0: "Nothing to compact (session too small)".
+                pending.type === "compact" &&
+                  /^Nothing to compact\b/u.test(String(message.error || ""))
+                ? "PI_COMPACT_NOTHING_TO_COMPACT"
+                : /auth|credential|api key|login|unauthorized/iu.test(String(message.error || ""))
+                  ? "AUTH_REQUIRED"
+                  : "PI_RPC_REQUEST_FAILED",
+            `Pi RPC ${pending.type} failed`,
+          ),
+        );
       return;
     }
     if (message.type === "extension_ui_request") {
@@ -156,24 +196,41 @@ class PiRpcProcess {
   _handleExtensionRequest(message) {
     if (!INTERACTIVE_METHODS.has(message.method)) return;
     if (!this.onExtensionRequest || !safeString(message.id, 256)) {
-      this._writeExtensionResponse({ type: "extension_ui_response", id: message.id, cancelled: true });
-      return;
-    }
-    Promise.resolve().then(() => this.onExtensionRequest(message)).then(
-      (response) => this._writeExtensionResponse(response),
-      () => this._writeExtensionResponse({
+      this._writeExtensionResponse({
         type: "extension_ui_response",
         id: message.id,
         cancelled: true,
-      }),
-    ).catch((error) => this._fatal(error));
+      });
+      return;
+    }
+    Promise.resolve()
+      .then(() => this.onExtensionRequest(message))
+      .then(
+        (response) => this._writeExtensionResponse(response),
+        () =>
+          this._writeExtensionResponse({
+            type: "extension_ui_response",
+            id: message.id,
+            cancelled: true,
+          }),
+      )
+      .catch((error) => this._fatal(error));
   }
 
   _writeExtensionResponse(response) {
-    if (this.closed || !response || response.type !== "extension_ui_response"
-      || !safeString(response.id, 256)) return;
-    try { this.child.stdin.write(encodePiRpcCommand(response)); } catch {
-      this._fatal(processError("PI_RPC_WRITE_FAILED", "Pi extension response could not be written"));
+    if (
+      this.closed ||
+      !response ||
+      response.type !== "extension_ui_response" ||
+      !safeString(response.id, 256)
+    )
+      return;
+    try {
+      this.child.stdin.write(encodePiRpcCommand(response));
+    } catch {
+      this._fatal(
+        processError("PI_RPC_WRITE_FAILED", "Pi extension response could not be written"),
+      );
     }
   }
 
@@ -188,7 +245,11 @@ class PiRpcProcess {
     if (this.closed) return;
     this.closed = true;
     let failure = null;
-    try { this.decoder.finish(); } catch (error) { failure = error; }
+    try {
+      this.decoder.finish();
+    } catch (error) {
+      failure = error;
+    }
     failure ??= this.classifyClose?.(code, signal, this.stderr) ?? null;
     if (!failure && this.pending.size > 0) {
       failure = processError("PI_PROCESS_CLOSED", "Pi RPC process closed with pending requests");

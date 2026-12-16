@@ -69,11 +69,24 @@ function publicKeyRawBase64UrlFromPem(publicKeyPem) {
 }
 
 function signDevicePayload(privateKeyPem, payload) {
-  const sig = crypto.sign(null, Buffer.from(payload, "utf8"), crypto.createPrivateKey(privateKeyPem));
+  const sig = crypto.sign(
+    null,
+    Buffer.from(payload, "utf8"),
+    crypto.createPrivateKey(privateKeyPem),
+  );
   return base64UrlEncode(sig);
 }
 
-function buildDeviceAuthPayloadV2({ deviceId, clientId, clientMode, role, scopes, signedAtMs, token, nonce }) {
+function buildDeviceAuthPayloadV2({
+  deviceId,
+  clientId,
+  clientMode,
+  role,
+  scopes,
+  signedAtMs,
+  token,
+  nonce,
+}) {
   return [
     "v2",
     deviceId,
@@ -103,13 +116,18 @@ function generateIdentity() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
   const publicKeyPem = publicKey.export({ type: "spki", format: "pem" });
   const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" });
-  const deviceId = crypto.createHash("sha256").update(derivePublicKeyRaw(publicKeyPem)).digest("hex");
+  const deviceId = crypto
+    .createHash("sha256")
+    .update(derivePublicKeyRaw(publicKeyPem))
+    .digest("hex");
   return { deviceId, publicKeyPem, privateKeyPem };
 }
 
 // deviceToken 按网关 URL 键控;规整掉尾斜杠差异,避免同一网关存两份。
 function normalizeGatewayUrl(url) {
-  return String(url || "").trim().replace(/\/+$/, "");
+  return String(url || "")
+    .trim()
+    .replace(/\/+$/, "");
 }
 
 /**
@@ -123,46 +141,82 @@ function createCredentialsStore(credentialsDir, { strictPrivateFiles = false } =
   function assertPrivateDirectory(create = false) {
     if (!strictPrivateFiles) return;
     if (!path.isAbsolute(credentialsDir) || path.resolve(credentialsDir) !== credentialsDir) {
-      throw Object.assign(new Error("Managed credentials path is unsafe"), { code: "MANAGED_HOST_PRIVATE_PATH_UNSAFE" });
+      throw Object.assign(new Error("Managed credentials path is unsafe"), {
+        code: "MANAGED_HOST_PRIVATE_PATH_UNSAFE",
+      });
     }
     let current = path.parse(credentialsDir).root;
     for (const part of credentialsDir.slice(current.length).split(path.sep).filter(Boolean)) {
       current = path.join(current, part);
       let stat;
-      try { stat = fs.lstatSync(current); } catch (error) {
+      try {
+        stat = fs.lstatSync(current);
+      } catch (error) {
         if (error.code !== "ENOENT" || !create) throw error;
-        fs.mkdirSync(current, { mode: 0o700 }); stat = fs.lstatSync(current);
+        fs.mkdirSync(current, { mode: 0o700 });
+        stat = fs.lstatSync(current);
       }
-      if (!stat.isDirectory() || stat.isSymbolicLink()
-        || (current === credentialsDir && ((stat.mode & 0o077) !== 0
-          || (process.getuid && stat.uid !== process.getuid())))) {
-        throw Object.assign(new Error("Managed credentials path is unsafe"), { code: "MANAGED_HOST_PRIVATE_PATH_UNSAFE" });
+      if (
+        !stat.isDirectory() ||
+        stat.isSymbolicLink() ||
+        (current === credentialsDir &&
+          ((stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())))
+      ) {
+        throw Object.assign(new Error("Managed credentials path is unsafe"), {
+          code: "MANAGED_HOST_PRIVATE_PATH_UNSAFE",
+        });
       }
     }
   }
   function assertPrivateFile(stat) {
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 1024 * 1024
-      || (stat.mode & 0o077) !== 0 || (process.getuid && stat.uid !== process.getuid())) {
-      throw Object.assign(new Error("Managed credentials file is unsafe"), { code: "MANAGED_HOST_PRIVATE_FILE_UNSAFE" });
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.nlink !== 1 ||
+      stat.size > 1024 * 1024 ||
+      (stat.mode & 0o077) !== 0 ||
+      (process.getuid && stat.uid !== process.getuid())
+    ) {
+      throw Object.assign(new Error("Managed credentials file is unsafe"), {
+        code: "MANAGED_HOST_PRIVATE_FILE_UNSAFE",
+      });
     }
   }
   function readFile() {
     if (strictPrivateFiles) {
       assertPrivateDirectory(true);
       let before;
-      try { before = fs.lstatSync(file); } catch (error) { if (error.code === "ENOENT") return {}; throw error; }
+      try {
+        before = fs.lstatSync(file);
+      } catch (error) {
+        if (error.code === "ENOENT") return {};
+        throw error;
+      }
       assertPrivateFile(before);
       const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
       try {
-        const start = fs.fstatSync(fd); assertPrivateFile(start);
-        if (start.dev !== before.dev || start.ino !== before.ino) throw Object.assign(new Error("Managed identity changed"), { code: "MANAGED_HOST_FILE_CHANGED" });
-        const raw = fs.readFileSync(fd, "utf8"), after = fs.fstatSync(fd);
-        if (after.size !== start.size || after.ctimeMs !== start.ctimeMs || after.mtimeMs !== start.mtimeMs) {
-          throw Object.assign(new Error("Managed identity changed"), { code: "MANAGED_HOST_FILE_CHANGED" });
+        const start = fs.fstatSync(fd);
+        assertPrivateFile(start);
+        if (start.dev !== before.dev || start.ino !== before.ino)
+          throw Object.assign(new Error("Managed identity changed"), {
+            code: "MANAGED_HOST_FILE_CHANGED",
+          });
+        const raw = fs.readFileSync(fd, "utf8"),
+          after = fs.fstatSync(fd);
+        if (
+          after.size !== start.size ||
+          after.ctimeMs !== start.ctimeMs ||
+          after.mtimeMs !== start.mtimeMs
+        ) {
+          throw Object.assign(new Error("Managed identity changed"), {
+            code: "MANAGED_HOST_FILE_CHANGED",
+          });
         }
         const parsed = JSON.parse(raw);
         return parsed && typeof parsed === "object" ? parsed : {};
-      } finally { fs.closeSync(fd); }
+      } finally {
+        fs.closeSync(fd);
+      }
     }
     try {
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -178,13 +232,34 @@ function createCredentialsStore(credentialsDir, { strictPrivateFiles = false } =
       // Existing keys must be safe before atomic replacement as well.
       if (fs.existsSync(file)) readFile();
       const temporary = path.join(credentialsDir, `.device-credentials-${crypto.randomUUID()}`);
-      const fd = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0), 0o600);
-      try { fs.writeFileSync(fd, JSON.stringify(data, null, 2)); fs.fsyncSync(fd); }
-      finally { fs.closeSync(fd); }
-      try { fs.renameSync(temporary, file); }
-      catch (error) { try { fs.unlinkSync(temporary); } catch {} throw error; }
+      const fd = fs.openSync(
+        temporary,
+        fs.constants.O_WRONLY |
+          fs.constants.O_CREAT |
+          fs.constants.O_EXCL |
+          (fs.constants.O_NOFOLLOW || 0),
+        0o600,
+      );
+      try {
+        fs.writeFileSync(fd, JSON.stringify(data, null, 2));
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      try {
+        fs.renameSync(temporary, file);
+      } catch (error) {
+        try {
+          fs.unlinkSync(temporary);
+        } catch {}
+        throw error;
+      }
       const dir = fs.openSync(credentialsDir, fs.constants.O_RDONLY);
-      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+      try {
+        fs.fsyncSync(dir);
+      } finally {
+        fs.closeSync(dir);
+      }
       return;
     }
     fs.mkdirSync(credentialsDir, { recursive: true, mode: 0o700 });
@@ -193,21 +268,33 @@ function createCredentialsStore(credentialsDir, { strictPrivateFiles = false } =
       fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), { mode: 0o600 });
       fs.renameSync(tmpFile, file);
     } catch (err) {
-      try { fs.unlinkSync(tmpFile); } catch { /* nothing to clean */ }
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        /* nothing to clean */
+      }
       throw err;
     }
   }
 
   // 校验存储身份可用(deviceId 与公钥匹配、密钥对成对),否则重新生成。
   function validIdentity(id) {
-    if (!id || typeof id.publicKeyPem !== "string" || typeof id.privateKeyPem !== "string") return null;
+    if (!id || typeof id.publicKeyPem !== "string" || typeof id.privateKeyPem !== "string")
+      return null;
     try {
-      const derived = crypto.createHash("sha256").update(derivePublicKeyRaw(id.publicKeyPem)).digest("hex");
+      const derived = crypto
+        .createHash("sha256")
+        .update(derivePublicKeyRaw(id.publicKeyPem))
+        .digest("hex");
       if (derived !== id.deviceId) return null;
       const probe = Buffer.from("shoggoth-device-identity-self-check", "utf8");
       const sig = crypto.sign(null, probe, crypto.createPrivateKey(id.privateKeyPem));
       if (!crypto.verify(null, probe, crypto.createPublicKey(id.publicKeyPem), sig)) return null;
-      return { deviceId: id.deviceId, publicKeyPem: id.publicKeyPem, privateKeyPem: id.privateKeyPem };
+      return {
+        deviceId: id.deviceId,
+        publicKeyPem: id.publicKeyPem,
+        privateKeyPem: id.privateKeyPem,
+      };
     } catch {
       return null;
     }
@@ -221,7 +308,8 @@ function createCredentialsStore(credentialsDir, { strictPrivateFiles = false } =
     writeFile({
       version: 1,
       identity: { ...identity, createdAtMs: Date.now() },
-      deviceTokens: data.deviceTokens && typeof data.deviceTokens === "object" ? data.deviceTokens : {},
+      deviceTokens:
+        data.deviceTokens && typeof data.deviceTokens === "object" ? data.deviceTokens : {},
     });
     return identity;
   }
@@ -239,7 +327,10 @@ function createCredentialsStore(credentialsDir, { strictPrivateFiles = false } =
     const data = readFile();
     if (!data.version) data.version = 1;
     if (!data.deviceTokens || typeof data.deviceTokens !== "object") data.deviceTokens = {};
-    data.deviceTokens[normalizeGatewayUrl(gatewayUrl)] = { token, issuedAtMs: Number(issuedAtMs) || Date.now() };
+    data.deviceTokens[normalizeGatewayUrl(gatewayUrl)] = {
+      token,
+      issuedAtMs: Number(issuedAtMs) || Date.now(),
+    };
     writeFile(data);
   }
 
@@ -318,7 +409,12 @@ function buildConnectParams(auth, nonce) {
   return {
     minProtocol: MIN_CLIENT_PROTOCOL_VERSION,
     maxProtocol: PROTOCOL_VERSION,
-    client: { id: CLIENT_ID, version: CLIENT_VERSION, platform: process.platform, mode: CLIENT_MODE },
+    client: {
+      id: CLIENT_ID,
+      version: CLIENT_VERSION,
+      platform: process.platform,
+      mode: CLIENT_MODE,
+    },
     caps: CONNECT_CAPS,
     role: CLIENT_ROLE,
     scopes,
@@ -371,16 +467,20 @@ function gatewayTokenRevealProgram(bin) {
   // module: execute the stable CLI surface after marking this isolated child as
   // the explicit interactive operator requested by `--show`.
   const entryUrl = pathToFileURL(entry).href;
-  const fallback = "()=>{Object.defineProperty(process.stdin,'isTTY',{value:true});"
-    + "Object.defineProperty(process.stdout,'isTTY',{value:true});"
-    + `process.argv=[process.execPath,${JSON.stringify(entry)},'--no-color','gateway','auth-token','--show'];`
-    + `return import(${JSON.stringify(entryUrl)});}`;
-  const reportFailure = ".catch((error)=>{process.stderr.write(String(error?.message||error)+'\\n');process.exitCode=1;});";
+  const fallback =
+    "()=>{Object.defineProperty(process.stdin,'isTTY',{value:true});" +
+    "Object.defineProperty(process.stdout,'isTTY',{value:true});" +
+    `process.argv=[process.execPath,${JSON.stringify(entry)},'--no-color','gateway','auth-token','--show'];` +
+    `return import(${JSON.stringify(entryUrl)});}`;
+  const reportFailure =
+    ".catch((error)=>{process.stderr.write(String(error?.message||error)+'\\n');process.exitCode=1;});";
   if (!authModuleUrl) return `(${fallback})()${reportFailure}`;
-  return `import(${JSON.stringify(authModuleUrl)})`
-    + ".then((mod)=>{if(typeof mod.gatewayAuthTokenCommand!=='function')throw new Error('unsupported OpenClaw token resolver');"
-    + "return mod.gatewayAuthTokenCommand(undefined,{interactive:true});})"
-    + `.catch(${fallback})${reportFailure}`;
+  return (
+    `import(${JSON.stringify(authModuleUrl)})` +
+    ".then((mod)=>{if(typeof mod.gatewayAuthTokenCommand!=='function')throw new Error('unsupported OpenClaw token resolver');" +
+    "return mod.gatewayAuthTokenCommand(undefined,{interactive:true});})" +
+    `.catch(${fallback})${reportFailure}`
+  );
 }
 
 function tokenRevealInvocation(configPath, openclawBin) {
@@ -409,7 +509,10 @@ function tokenRevealInvocation(configPath, openclawBin) {
   };
 }
 
-function revealLocalGatewayToken(configPath, { openclawBin, spawnSyncImpl = spawnSync, platform } = {}) {
+function revealLocalGatewayToken(
+  configPath,
+  { openclawBin, spawnSyncImpl = spawnSync, platform } = {},
+) {
   if ((platform ?? process.platform) !== "darwin") return undefined;
   const invocation = tokenRevealInvocation(configPath, openclawBin);
   if (!invocation) return undefined;
@@ -423,6 +526,7 @@ function parseRevealedToken(stdout) {
   // The value stays in process memory only.
   // eslint-disable-next-line no-control-regex
   const lines = String(stdout || "")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
     .replace(/\x1b\[[0-9;]*m/g, "")
     .replace(/\r/g, "")
     .split("\n")
@@ -431,7 +535,10 @@ function parseRevealedToken(stdout) {
   return lines.length === 1 ? lines[0] : undefined;
 }
 
-function revealLocalGatewayTokenAsync(configPath, { openclawBin, spawnImpl = spawn, platform } = {}) {
+function revealLocalGatewayTokenAsync(
+  configPath,
+  { openclawBin, spawnImpl = spawn, platform } = {},
+) {
   if ((platform ?? process.platform) !== "darwin") return Promise.resolve(undefined);
   const invocation = tokenRevealInvocation(configPath, openclawBin);
   if (!invocation) return Promise.resolve(undefined);
@@ -455,26 +562,43 @@ function revealLocalGatewayTokenAsync(configPath, { openclawBin, spawnImpl = spa
       try {
         if (process.platform !== "win32" && child?.pid) process.kill(-child.pid, "SIGKILL");
         else child?.kill("SIGKILL");
-      } catch { try { child?.kill("SIGKILL"); } catch { /* already exited */ } }
+      } catch {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          /* already exited */
+        }
+      }
     };
     try {
       const { timeout, maxBuffer, encoding, ...options } = invocation.options;
       child = spawnImpl(invocation.command, invocation.args, {
-        ...options, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32",
+        ...options,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
       });
       timer = setTimeout(killOwned, timeout);
       child.stdout?.on("data", (chunk) => {
         outputBytes += Buffer.byteLength(chunk);
-        if (outputBytes > maxBuffer) { killOwned(); return; }
+        if (outputBytes > maxBuffer) {
+          killOwned();
+          return;
+        }
         stdout += chunk.toString("utf8");
       });
       child.stderr?.on("data", (chunk) => {
         outputBytes += Buffer.byteLength(chunk);
         if (outputBytes > maxBuffer) killOwned();
       });
-      child.once("error", () => { invalid = true; finish(null); });
+      child.once("error", () => {
+        invalid = true;
+        finish(null);
+      });
       child.once("close", finish);
-    } catch { invalid = true; finish(null); }
+    } catch {
+      invalid = true;
+      finish(null);
+    }
   });
 }
 
@@ -493,8 +617,12 @@ function readLocalGatewayToken(configPath, options = {}) {
     }
     const stat = fs.statSync(configPath);
     const cacheKey = `${configPath}\0${stat.mtimeMs}\0${stat.size}`;
-    const now = () => typeof options.now === "function" ? options.now()
-      : typeof options.now === "number" ? options.now : Date.now();
+    const now = () =>
+      typeof options.now === "function"
+        ? options.now()
+        : typeof options.now === "number"
+          ? options.now
+          : Date.now();
     if (localTokenCache?.key === cacheKey && now() - localTokenCache.at < localTokenCache.ttl) {
       return localTokenCache.value;
     }
@@ -518,20 +646,42 @@ async function readLocalGatewayTokenAsync(configPath, options = {}) {
     const cfg = JSON.parse(fs.readFileSync(configPath, "utf8"));
     const token = cfg?.gateway?.auth?.token;
     if (typeof token === "string" && token.trim()) return token.trim();
-    if (!token || typeof token !== "object" || typeof token.source !== "string" || typeof token.id !== "string") return undefined;
+    if (
+      !token ||
+      typeof token !== "object" ||
+      typeof token.source !== "string" ||
+      typeof token.id !== "string"
+    )
+      return undefined;
     const stat = fs.statSync(configPath);
     const key = `${configPath}\0${stat.mtimeMs}\0${stat.size}`;
-    const now = () => typeof options.now === "function" ? options.now()
-      : typeof options.now === "number" ? options.now : Date.now();
-    if (localTokenCache?.key === key && now() - localTokenCache.at < localTokenCache.ttl) return localTokenCache.value;
+    const now = () =>
+      typeof options.now === "function"
+        ? options.now()
+        : typeof options.now === "number"
+          ? options.now
+          : Date.now();
+    if (localTokenCache?.key === key && now() - localTokenCache.at < localTokenCache.ttl)
+      return localTokenCache.value;
     if (localTokenReveals.has(key)) return await localTokenReveals.get(key);
     const pending = revealLocalGatewayTokenAsync(configPath, options).then((value) => {
-      localTokenCache = { key, at: now(), ttl: value ? LOCAL_TOKEN_CACHE_OK_MS : LOCAL_TOKEN_CACHE_MISS_MS, value };
+      localTokenCache = {
+        key,
+        at: now(),
+        ttl: value ? LOCAL_TOKEN_CACHE_OK_MS : LOCAL_TOKEN_CACHE_MISS_MS,
+        value,
+      };
       return value;
     });
     localTokenReveals.set(key, pending);
-    try { return await pending; } finally { localTokenReveals.delete(key); }
-  } catch { return undefined; }
+    try {
+      return await pending;
+    } finally {
+      localTokenReveals.delete(key);
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -558,26 +708,37 @@ function createAuthResolver({
   function resolveConnectAuth(gatewayUrl) {
     const url = (gatewayUrl || "").trim() || configuredGatewayUrl();
     const cfg = getConfig ? getConfig() : {};
-    const configToken = typeof cfg?.token === "string" && cfg.token.trim() ? cfg.token.trim() : undefined;
+    const configToken =
+      typeof cfg?.token === "string" && cfg.token.trim() ? cfg.token.trim() : undefined;
     // loopback 时本机 gateway.auth.token(真共享密钥,按请求授满 scopes)排在 CLI 的
     // operator token 之前:后者会被 `gateway status` 等探测型连接悄悄轮换收窄成
     // read-only(R125 实测),拿它连本机网关会丢写权限。
-    const sharedToken = configToken ?? (isLoopbackGatewayUrl(url) ? readLocalGatewayToken(localGatewayConfigPath) : undefined);
+    const sharedToken =
+      configToken ??
+      (isLoopbackGatewayUrl(url) ? readLocalGatewayToken(localGatewayConfigPath) : undefined);
     return authWithSharedToken(url, sharedToken);
   }
 
   async function resolveConnectAuthAsync(gatewayUrl) {
     const url = (gatewayUrl || "").trim() || configuredGatewayUrl();
     const cfg = getConfig ? getConfig() : {};
-    const configToken = typeof cfg?.token === "string" && cfg.token.trim() ? cfg.token.trim() : undefined;
-    const sharedToken = configToken ?? (isLoopbackGatewayUrl(url) ? await readLocalGatewayTokenAsync(localGatewayConfigPath) : undefined);
+    const configToken =
+      typeof cfg?.token === "string" && cfg.token.trim() ? cfg.token.trim() : undefined;
+    const sharedToken =
+      configToken ??
+      (isLoopbackGatewayUrl(url)
+        ? await readLocalGatewayTokenAsync(localGatewayConfigPath)
+        : undefined);
     return authWithSharedToken(url, sharedToken);
   }
 
   function authWithSharedToken(url, sharedToken) {
     // A managed shared-token connection owns its fresh App identity only.
     // Do not inspect a CLI identity or silently swallow private-file failures.
-    if (strictPrivateFiles && !sharedToken) throw Object.assign(new Error("Managed Gateway token missing"), { code: "MANAGED_HOST_ENDPOINT_UNVERIFIED" });
+    if (strictPrivateFiles && !sharedToken)
+      throw Object.assign(new Error("Managed Gateway token missing"), {
+        code: "MANAGED_HOST_ENDPOINT_UNVERIFIED",
+      });
     const operator = strictPrivateFiles ? null : loadOperatorAuth(operatorIdentityDir);
     // 有真共享密钥时用 app 自己的身份,不复用 CLI 身份(R126):CLI 设备在网关里
     // 带着旧审批基线(常被探测收窄),满额请求会触发"scope 升级审批"卡人工;
@@ -606,7 +767,11 @@ function createAuthResolver({
       deviceToken: token ? undefined : stored ? stored.token : undefined,
       // 走真共享密钥时按满额请求(shared auth 授"所请求的" scopes);只有走 operator
       // token 认证时才用它自带的 scopes——那份同样会被探测型连接收窄,不可放大。
-      scopes: sharedToken ? DEFAULT_OPERATOR_SCOPES : operator?.scopes?.length ? operator.scopes : DEFAULT_OPERATOR_SCOPES,
+      scopes: sharedToken
+        ? DEFAULT_OPERATOR_SCOPES
+        : operator?.scopes?.length
+          ? operator.scopes
+          : DEFAULT_OPERATOR_SCOPES,
     };
   }
 
@@ -621,7 +786,13 @@ function createAuthResolver({
     store.clearDeviceToken(url);
   }
 
-  return { getGatewayUrl: configuredGatewayUrl, resolveConnectAuth, resolveConnectAuthAsync, storeDeviceToken, clearDeviceToken };
+  return {
+    getGatewayUrl: configuredGatewayUrl,
+    resolveConnectAuth,
+    resolveConnectAuthAsync,
+    storeDeviceToken,
+    clearDeviceToken,
+  };
 }
 
 // 网关 unauthorized 文案/网络错误 → 结构化原因(UI 梯子与设置页共用)。
@@ -629,8 +800,15 @@ function createAuthResolver({
 function classifyAuthError(err) {
   const msg = String(err?.message || err || "");
   const code = err?.code;
-  if (code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "EHOSTUNREACH" || code === "ETIMEDOUT") return "unreachable";
-  if (/closed before handshake|connection closed|ECONNREFUSED|socket hang up/i.test(msg)) return "unreachable";
+  if (
+    code === "ECONNREFUSED" ||
+    code === "ENOTFOUND" ||
+    code === "EHOSTUNREACH" ||
+    code === "ETIMEDOUT"
+  )
+    return "unreachable";
+  if (/closed before handshake|connection closed|ECONNREFUSED|socket hang up/i.test(msg))
+    return "unreachable";
   if (/connect timeout|timed? ?out/i.test(msg)) return "timeout";
   if (/device token (mismatch|rejected|scope)/i.test(msg)) return "device_token_stale";
   if (/token mismatch/i.test(msg)) return "token_mismatch";

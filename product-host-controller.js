@@ -5,11 +5,18 @@ const { validateProfileServiceResult } = require("./agent-service/profile-servic
 const { serviceError } = require("./agent-service/security");
 
 const PROVIDER_KINDS = new Set([
-  "openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses",
+  "openai-api-key",
+  "openrouter",
+  "ollama",
+  "lmstudio",
+  "custom-responses",
   "amazon-bedrock",
 ]);
 const VALIDATION_STATUSES = new Set([
-  "unverified", "protocol_valid", "agent_compatible", "invalid",
+  "unverified",
+  "protocol_valid",
+  "agent_compatible",
+  "invalid",
 ]);
 const BACKGROUND_ACTIONS = new Set(["install", "start", "stop", "repair"]);
 const BACKGROUND_UNAVAILABLE_REASONS = new Set([
@@ -26,18 +33,28 @@ function hostError(code, message) {
 }
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return false;
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return (
+      descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    );
   });
 }
 
 function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function data(value, key) {
@@ -47,8 +64,13 @@ function data(value, key) {
 
 function safeString(value, maxBytes, nullable = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function providerAuthState(provider) {
@@ -60,7 +82,9 @@ function providerAuthState(provider) {
 function baseUrlHost(value) {
   if (value === null) return null;
   let parsed;
-  try { parsed = new URL(value); } catch {
+  try {
+    parsed = new URL(value);
+  } catch {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider URL is invalid");
   }
   if (!new Set(["http:", "https:"]).has(parsed.protocol) || !parsed.hostname) {
@@ -71,18 +95,30 @@ function baseUrlHost(value) {
 
 function projectSafeProvider(value) {
   const fields = [
-    "id", "kind", "name", "baseUrl", "model", "credentialRef", "headers",
-    "awsRegion", "awsProfile", "validationStatus",
+    "id",
+    "kind",
+    "name",
+    "baseUrl",
+    "model",
+    "credentialRef",
+    "headers",
+    "awsRegion",
+    "awsProfile",
+    "validationStatus",
   ];
   if (!exactObject(value, fields)) {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider response is invalid");
   }
   const provider = Object.fromEntries(fields.map((field) => [field, data(value, field)]));
-  if (!safeString(provider.id, 128) || !PROVIDER_KINDS.has(provider.kind)
-    || !safeString(provider.name, 512) || !safeString(provider.baseUrl, 4096, true)
-    || !safeString(provider.model, 1024, true)
-    || !safeString(provider.credentialRef, 128, true)
-    || !VALIDATION_STATUSES.has(provider.validationStatus)) {
+  if (
+    !safeString(provider.id, 128) ||
+    !PROVIDER_KINDS.has(provider.kind) ||
+    !safeString(provider.name, 512) ||
+    !safeString(provider.baseUrl, 4096, true) ||
+    !safeString(provider.model, 1024, true) ||
+    !safeString(provider.credentialRef, 128, true) ||
+    !VALIDATION_STATUSES.has(provider.validationStatus)
+  ) {
     throw hostError("HOST_PROVIDER_RESPONSE_INVALID", "Provider response is invalid");
   }
   const host = baseUrlHost(provider.baseUrl);
@@ -98,10 +134,13 @@ function projectSafeProvider(value) {
 }
 
 function projectServiceStatus(value) {
-  if (!ownDataObject(value) || data(value, "healthy") !== true
-    || !Number.isSafeInteger(data(value, "protocolVersion"))
-    || !safeString(data(value, "serviceVersion"), 128)
-    || !Number.isSafeInteger(data(value, "startedAt"))) {
+  if (
+    !ownDataObject(value) ||
+    data(value, "healthy") !== true ||
+    !Number.isSafeInteger(data(value, "protocolVersion")) ||
+    !safeString(data(value, "serviceVersion"), 128) ||
+    !Number.isSafeInteger(data(value, "startedAt"))
+  ) {
     throw hostError("HOST_SERVICE_STATUS_INVALID", "Service status response is invalid");
   }
   const domain = data(value, "domainAvailability");
@@ -109,7 +148,8 @@ function projectServiceStatus(value) {
     const entry = data(domain, name);
     if (typeof entry === "boolean") return entry;
     return ownDataObject(entry) && typeof data(entry, "available") === "boolean"
-      ? data(entry, "available") : null;
+      ? data(entry, "available")
+      : null;
   };
   const kanbanAvailable = ownDataObject(domain) ? domainAvailable("kanban") : null;
   const cronAvailable = ownDataObject(domain) ? domainAvailable("cron") : null;
@@ -153,7 +193,9 @@ function projectBackgroundStatus(value) {
   }
   if (data(value, "supported") === false) {
     const reason = data(value, "reason");
-    return unavailableBackgroundStatus(typeof reason === "string" ? reason : "unsupported-platform");
+    return unavailableBackgroundStatus(
+      typeof reason === "string" ? reason : "unsupported-platform",
+    );
   }
   for (const field of ["installed", "enabled", "loaded", "needsRepair"]) {
     if (typeof data(value, field) !== "boolean") {
@@ -179,9 +221,13 @@ function profileSummary(profile, ready) {
 }
 
 function validateMutationIdentity(input, fields) {
-  if (!exactObject(input, fields) || !safeString(data(input, "operationId"), 128)
-    || !OPAQUE_ID_PATTERN.test(data(input, "operationId"))
-    || !Number.isSafeInteger(data(input, "createdAt")) || data(input, "createdAt") < 0) {
+  if (
+    !exactObject(input, fields) ||
+    !safeString(data(input, "operationId"), 128) ||
+    !OPAQUE_ID_PATTERN.test(data(input, "operationId")) ||
+    !Number.isSafeInteger(data(input, "createdAt")) ||
+    data(input, "createdAt") < 0
+  ) {
     throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider onboarding parameters are invalid");
   }
 }
@@ -192,13 +238,24 @@ function normalizeProviderConfiguration(input) {
     throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider onboarding parameters are invalid");
   }
   const provider = Object.fromEntries(fields.map((field) => [field, data(input, field)]));
-  if (!safeString(provider.id, 128) || !OPAQUE_ID_PATTERN.test(provider.id)
-    || !PROVIDER_KINDS.has(provider.kind) || !safeString(provider.name, 512)
-    || !safeString(provider.model, 1024) || !safeString(provider.baseUrl, 4096, true)
-    || !safeString(provider.awsRegion, 128, true) || !safeString(provider.awsProfile, 128, true)) {
+  if (
+    !safeString(provider.id, 128) ||
+    !OPAQUE_ID_PATTERN.test(provider.id) ||
+    !PROVIDER_KINDS.has(provider.kind) ||
+    !safeString(provider.name, 512) ||
+    !safeString(provider.model, 1024) ||
+    !safeString(provider.baseUrl, 4096, true) ||
+    !safeString(provider.awsRegion, 128, true) ||
+    !safeString(provider.awsProfile, 128, true)
+  ) {
     throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider onboarding parameters are invalid");
   }
-  const common = { id: provider.id, kind: provider.kind, name: provider.name, model: provider.model };
+  const common = {
+    id: provider.id,
+    kind: provider.kind,
+    name: provider.name,
+    model: provider.model,
+  };
   if (provider.kind === "custom-responses") {
     if (provider.baseUrl === null || provider.awsRegion !== null || provider.awsProfile !== null) {
       throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Custom Responses configuration is invalid");
@@ -221,15 +278,27 @@ function safeAuthUrl(value) {
   if (!safeString(value, 4096)) return false;
   try {
     const parsed = new URL(value);
-    return (parsed.protocol === "https:" || parsed.protocol === "http:")
-      && !parsed.username && !parsed.password && Boolean(parsed.hostname);
-  } catch { return false; }
+    return (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      !parsed.username &&
+      !parsed.password &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function createProductHostController(options = {}) {
-  if (typeof options.serviceRequest !== "function" || !options.launchAgent
-    || typeof options.launchAgent.status !== "function") {
-    throw hostError("HOST_CONTROLLER_DEPENDENCY_REQUIRED", "Product host dependencies are required");
+  if (
+    typeof options.serviceRequest !== "function" ||
+    !options.launchAgent ||
+    typeof options.launchAgent.status !== "function"
+  ) {
+    throw hostError(
+      "HOST_CONTROLLER_DEPENDENCY_REQUIRED",
+      "Product host dependencies are required",
+    );
   }
   const serviceRequest = options.serviceRequest;
   const launchAgent = options.launchAgent;
@@ -242,7 +311,9 @@ function createProductHostController(options = {}) {
     for (let pageIndex = 0; pageIndex < 256; pageIndex += 1) {
       const raw = await serviceRequest("profile.list", { cursor, limit: 100, enabledOnly: false });
       let page;
-      try { page = validateChatServiceResult("profile.list", raw); } catch {
+      try {
+        page = validateChatServiceResult("profile.list", raw);
+      } catch {
         throw hostError("HOST_PROFILE_RESPONSE_INVALID", "Profile list response is invalid");
       }
       for (const profile of page.profiles) {
@@ -264,7 +335,9 @@ function createProductHostController(options = {}) {
 
   async function defaultProfileAndAuth() {
     const profiles = await readProfiles();
-    const defaults = profiles.filter((profile) => profile.isDefault === true && profile.enabled === true);
+    const defaults = profiles.filter(
+      (profile) => profile.isDefault === true && profile.enabled === true,
+    );
     if (defaults.length !== 1) {
       throw hostError("HOST_PROFILE_RESPONSE_INVALID", "Default Shoggoth profile is ambiguous");
     }
@@ -283,7 +356,9 @@ function createProductHostController(options = {}) {
 
   async function defaultProfile() {
     const profiles = await readProfiles();
-    const defaults = profiles.filter((profile) => profile.isDefault === true && profile.enabled === true);
+    const defaults = profiles.filter(
+      (profile) => profile.isDefault === true && profile.enabled === true,
+    );
     if (defaults.length !== 1) {
       throw hostError("HOST_PROFILE_RESPONSE_INVALID", "Default Shoggoth profile is ambiguous");
     }
@@ -297,13 +372,15 @@ function createProductHostController(options = {}) {
         launchAgent.status(),
       ]);
       return {
-        service: serviceResult.status === "fulfilled"
-          ? projectServiceStatus(serviceResult.value)
-          : unavailableServiceStatus(),
+        service:
+          serviceResult.status === "fulfilled"
+            ? projectServiceStatus(serviceResult.value)
+            : unavailableServiceStatus(),
         // 后台安装状态和 Service 健康状态是两个独立信号，任一失败都不能遮蔽另一侧。
-        background: backgroundResult.status === "fulfilled"
-          ? projectBackgroundStatus(backgroundResult.value)
-          : unavailableBackgroundStatus(),
+        background:
+          backgroundResult.status === "fulfilled"
+            ? projectBackgroundStatus(backgroundResult.value)
+            : unavailableBackgroundStatus(),
       };
     },
 
@@ -326,17 +403,22 @@ function createProductHostController(options = {}) {
         displayName: "ChatGPT",
         authState: authority.accountType === "chatgpt" ? "authenticated" : "missing",
         ...(authority.profile.providerRef === null && authority.profile.defaultModel
-          ? { defaultModel: authority.profile.defaultModel } : {}),
+          ? { defaultModel: authority.profile.defaultModel }
+          : {}),
       };
       return {
         profile: {
           name: authority.profile.name,
           configuredProviderId: authority.profile.providerRef,
           defaultModel: authority.profile.defaultModel,
-          ready: authority.profile.providerRef === null
-            ? authority.accountType === "chatgpt" && authority.profile.defaultModel !== null
-            : providers.some((provider) => provider.id === authority.profile.providerRef
-              && ["protocol_valid", "agent_compatible"].includes(provider.validationStatus)),
+          ready:
+            authority.profile.providerRef === null
+              ? authority.accountType === "chatgpt" && authority.profile.defaultModel !== null
+              : providers.some(
+                  (provider) =>
+                    provider.id === authority.profile.providerRef &&
+                    ["protocol_valid", "agent_compatible"].includes(provider.validationStatus),
+                ),
         },
         providers: [chatgpt, ...providers],
       };
@@ -354,10 +436,13 @@ function createProductHostController(options = {}) {
       validateMutationIdentity(input, ["operationId", "createdAt", "secret", "provider"]);
       const providerInput = normalizeProviderConfiguration(data(input, "provider"));
       const secret = data(input, "secret");
-      const requiresSecret = new Set(["openai-api-key", "openrouter", "custom-responses"])
-        .has(providerInput.kind);
-      if ((requiresSecret && !safeString(secret, 64 * 1024))
-        || (!requiresSecret && secret !== null)) {
+      const requiresSecret = new Set(["openai-api-key", "openrouter", "custom-responses"]).has(
+        providerInput.kind,
+      );
+      if (
+        (requiresSecret && !safeString(secret, 64 * 1024)) ||
+        (!requiresSecret && secret !== null)
+      ) {
         throw hostError("HOST_PROVIDER_PARAMS_INVALID", "Provider credential input is invalid");
       }
       const profile = await defaultProfile();
@@ -436,9 +521,12 @@ function createProductHostController(options = {}) {
         runtimeProfileId: profile.runtimeProfileId,
         mode: "browser",
       });
-      if (!ownDataObject(result) || data(result, "mode") !== "browser"
-        || !["waiting", "succeeded", "failed"].includes(data(result, "status"))
-        || !safeAuthUrl(data(result, "authUrl"))) {
+      if (
+        !ownDataObject(result) ||
+        data(result, "mode") !== "browser" ||
+        !["waiting", "succeeded", "failed"].includes(data(result, "status")) ||
+        !safeAuthUrl(data(result, "authUrl"))
+      ) {
         throw hostError("HOST_AUTH_RESPONSE_INVALID", "ChatGPT login response is invalid");
       }
       return {

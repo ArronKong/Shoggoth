@@ -93,10 +93,17 @@ export function useGlassRenderer(opts: {
         const clipEl = el.closest("[data-glass-clip]") as HTMLElement | null;
         if (clipEl && clipEl !== el) {
           const c = clipEl.getBoundingClientRect();
-          if (b.bottom <= c.top || b.top >= c.bottom || b.right <= c.left || b.left >= c.right) return; // 完全滚出容器
+          if (b.bottom <= c.top || b.top >= c.bottom || b.right <= c.left || b.left >= c.right)
+            return; // 完全滚出容器
           clip = { x: c.left, y: c.top, w: c.width, h: c.height };
         }
-        panels.push({ cx: b.left + b.width / 2, cy: b.top + b.height / 2, w: b.width, h: b.height, clip });
+        panels.push({
+          cx: b.left + b.width / 2,
+          cy: b.top + b.height / 2,
+          w: b.width,
+          h: b.height,
+          clip,
+        });
       });
       r.render(panels, DEFAULT_CONFIG, dpr);
     };

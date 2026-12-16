@@ -1,31 +1,70 @@
 import { jsonFetch } from "./client";
 import { MCP_CHANGE_EVENT } from "./mcpConnectors";
 
-export type OfficialConnectorId = "doordash" | "shop" | "quark-drive" | "rollinggo-hotel" | "fliggy" | "meituan-paotui" | "weread" | "alipay" | "baidu-maps" | "agently-mail" | "obsidian";
+export type OfficialConnectorId =
+  | "doordash"
+  | "shop"
+  | "quark-drive"
+  | "rollinggo-hotel"
+  | "fliggy"
+  | "meituan-paotui"
+  | "weread"
+  | "alipay"
+  | "baidu-maps"
+  | "agently-mail"
+  | "obsidian";
 export interface OfficialConnectorStatus {
-  id: OfficialConnectorId; revision: number;
+  id: OfficialConnectorId;
+  revision: number;
   state: "notInstalled" | "installing" | "installed" | "removing" | "failed";
   stage: "download" | "verify" | "installSkills" | "registerMcp" | null;
-  version: string; installedVersion: string | null; skillCount: number;
-  serverId: string | null; canRemove: boolean; errorCode: string | null;
+  version: string;
+  installedVersion: string | null;
+  skillCount: number;
+  serverId: string | null;
+  canRemove: boolean;
+  errorCode: string | null;
 }
 export interface OfficialAccountStatus {
-  id: OfficialConnectorId; state: "signedOut" | "authorizing" | "ready" | "unknown";
-  verificationUrl: string | null; qrCode: string | null; userCode: string | null;
-  userName: string | null; errorCode: string | null;
+  id: OfficialConnectorId;
+  state: "signedOut" | "authorizing" | "ready" | "unknown";
+  verificationUrl: string | null;
+  qrCode: string | null;
+  userCode: string | null;
+  userName: string | null;
+  errorCode: string | null;
 }
 export const OFFICIAL_CONNECTORS_CHANGE_EVENT = "shoggoth:official-connectors-changed";
-export const getOfficialConnectors = () => jsonFetch<{ items: OfficialConnectorStatus[] }>("/__api/connectors/official/status");
-const post = <T,>(action: string, input: object) => jsonFetch<T>(`/__api/connectors/official/${action}`, {
-  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
-});
-export const changeOfficialConnector = (id: OfficialConnectorId, action: "install" | "remove", expectedRevision: number) =>
-  post<OfficialConnectorStatus>(action, { id, expectedRevision }).then(result => {
-    window.dispatchEvent(new Event(OFFICIAL_CONNECTORS_CHANGE_EVENT));
-    window.dispatchEvent(new Event(MCP_CHANGE_EVENT)); return result;
+export const getOfficialConnectors = () =>
+  jsonFetch<{ items: OfficialConnectorStatus[] }>("/__api/connectors/official/status");
+const post = <T>(action: string, input: object) =>
+  jsonFetch<T>(`/__api/connectors/official/${action}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
   });
-export const officialAccount = (id: OfficialConnectorId, expectedRevision: number, action: "status" | "start" | "bind" | "logout", code?: string) =>
-  post<OfficialAccountStatus>("account", { id, expectedRevision, action, ...(code ? { code } : {}) });
+export const changeOfficialConnector = (
+  id: OfficialConnectorId,
+  action: "install" | "remove",
+  expectedRevision: number,
+) =>
+  post<OfficialConnectorStatus>(action, { id, expectedRevision }).then((result) => {
+    window.dispatchEvent(new Event(OFFICIAL_CONNECTORS_CHANGE_EVENT));
+    window.dispatchEvent(new Event(MCP_CHANGE_EVENT));
+    return result;
+  });
+export const officialAccount = (
+  id: OfficialConnectorId,
+  expectedRevision: number,
+  action: "status" | "start" | "bind" | "logout",
+  code?: string,
+) =>
+  post<OfficialAccountStatus>("account", {
+    id,
+    expectedRevision,
+    action,
+    ...(code ? { code } : {}),
+  });
 export function officialConnectorErrorKey(error: unknown) {
   const code = (error as { code?: string })?.code || "";
   const suffix = code.replace(/^OFFICIAL_(?:SKILL_)?(?:CONNECTOR_)?/, "");

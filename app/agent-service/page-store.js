@@ -31,12 +31,42 @@ function makeSampleAssetDataUri(bg, circleColor, label, sublabel) {
 }
 
 const SAMPLE_GALLERY_ASSETS = Object.freeze({
-  "asset:sample-a.png": makeSampleAssetDataUri("#d6c6b2", "#8c6d4f", "示例照片甲", "asset:sample-a.png"),
-  "asset:sample-b.png": makeSampleAssetDataUri("#a7d3cd", "#2d7d76", "示例照片乙", "asset:sample-b.png"),
-  "asset:sample-c.png": makeSampleAssetDataUri("#c5bed1", "#655880", "示例照片丙", "asset:sample-c.png"),
-  "asset:sample-d.png": makeSampleAssetDataUri("#f0dfb4", "#c48b28", "示例照片丁", "asset:sample-d.png"),
-  "asset:sample-e.png": makeSampleAssetDataUri("#bcc8d4", "#476682", "示例照片戊", "asset:sample-e.png"),
-  "asset:sample-f.png": makeSampleAssetDataUri("#cfc9bf", "#72685b", "示例照片己", "asset:sample-f.png"),
+  "asset:sample-a.png": makeSampleAssetDataUri(
+    "#d6c6b2",
+    "#8c6d4f",
+    "示例照片甲",
+    "asset:sample-a.png",
+  ),
+  "asset:sample-b.png": makeSampleAssetDataUri(
+    "#a7d3cd",
+    "#2d7d76",
+    "示例照片乙",
+    "asset:sample-b.png",
+  ),
+  "asset:sample-c.png": makeSampleAssetDataUri(
+    "#c5bed1",
+    "#655880",
+    "示例照片丙",
+    "asset:sample-c.png",
+  ),
+  "asset:sample-d.png": makeSampleAssetDataUri(
+    "#f0dfb4",
+    "#c48b28",
+    "示例照片丁",
+    "asset:sample-d.png",
+  ),
+  "asset:sample-e.png": makeSampleAssetDataUri(
+    "#bcc8d4",
+    "#476682",
+    "示例照片戊",
+    "asset:sample-e.png",
+  ),
+  "asset:sample-f.png": makeSampleAssetDataUri(
+    "#cfc9bf",
+    "#72685b",
+    "示例照片己",
+    "asset:sample-f.png",
+  ),
 });
 
 const BUILTIN_SPECS = [
@@ -44,18 +74,24 @@ const BUILTIN_SPECS = [
     id: "us-stocks-15d",
     file: "us-stocks-15d.canvas.tsx",
     badge: "行情分析 · 资料包原稿",
-    agentPrompt: "帮我整理一下美股近 15 个交易日的三大指数行情、成交量和 VIX 变化，要带图表、逐日涨跌切换和口径来源，我后面还要对照看。",
-    assistantIntro: "这份分析需要多指数对比折线、VIX 与成交量双栏图，以及可切换收盘价/涨跌幅的逐日明细表，方便你留存复盘，我已用页面组件生成：",
-    assistantOutro: "你可以点击上方卡片在宽屏阅读器里查看交互图表与逐日切换，也可以一键导出为离线 HTML 分享给同事。",
+    agentPrompt:
+      "帮我整理一下美股近 15 个交易日的三大指数行情、成交量和 VIX 变化，要带图表、逐日涨跌切换和口径来源，我后面还要对照看。",
+    assistantIntro:
+      "这份分析需要多指数对比折线、VIX 与成交量双栏图，以及可切换收盘价/涨跌幅的逐日明细表，方便你留存复盘，我已用页面组件生成：",
+    assistantOutro:
+      "你可以点击上方卡片在宽屏阅读器里查看交互图表与逐日切换，也可以一键导出为离线 HTML 分享给同事。",
     assets: {},
   },
   {
     id: "shoggoth-runtime-report",
     file: "shoggoth-runtime-report.canvas.tsx",
     badge: "Shoggoth 原生场景",
-    agentPrompt: "对比一下最近两周 Shoggoth 里 Codex、Grok Build、DeepSeek 和 Pi 的延迟、成本和工具成功率，给我一份能反复看和切换维度的周报。",
-    assistantIntro: "已汇总近 14 天的本地运行数据并做成独立周报页面，支持在「首字延迟 / 每日成本」间切换图表，并附带象限图和页面发布链路图：",
-    assistantOutro: "如需加入 OpenClaw 或 Hermes 外部后端的数据对比，直接告诉我，我会在当前页面基础上发布 v2 修订版。",
+    agentPrompt:
+      "对比一下最近两周 Shoggoth 里 Codex、Grok Build、DeepSeek 和 Pi 的延迟、成本和工具成功率，给我一份能反复看和切换维度的周报。",
+    assistantIntro:
+      "已汇总近 14 天的本地运行数据并做成独立周报页面，支持在「首字延迟 / 每日成本」间切换图表，并附带象限图和页面发布链路图：",
+    assistantOutro:
+      "如需加入 OpenClaw 或 Hermes 外部后端的数据对比，直接告诉我，我会在当前页面基础上发布 v2 修订版。",
     assets: {},
   },
   {
@@ -63,7 +99,8 @@ const BUILTIN_SPECS = [
     file: "component-gallery.canvas.tsx",
     badge: "全量组件图鉴 · 73 个组件",
     agentPrompt: "把 Page SDK 的所有组件放到一个页面给我看。",
-    assistantIntro: "我把 Page SDK 的 73 个组件放进了同一份图鉴。展开卡片后，可以从目录跳到各类示例并试用交互。",
+    assistantIntro:
+      "我把 Page SDK 的 73 个组件放进了同一份图鉴。展开卡片后，可以从目录跳到各类示例并试用交互。",
     assistantOutro: "图片、音频和视频都使用随图鉴提供的本地素材。",
     assets: SAMPLE_GALLERY_ASSETS,
     assetFiles: { "sample-tone.mp3": "audio/mpeg", "sample-motion.mp4": "video/mp4" },
@@ -159,7 +196,10 @@ class ShoggothPageStore {
 
   #writeRevision(page) {
     if (this.storageDir) {
-      atomicWriteFile(path.join(this.#pageDir(page.id), "revisions", page.revision + ".json"), JSON.stringify(page));
+      atomicWriteFile(
+        path.join(this.#pageDir(page.id), "revisions", page.revision + ".json"),
+        JSON.stringify(page),
+      );
     } else {
       const history = this.memoryRevisions.get(page.id) || new Map();
       history.set(page.revision, page);
@@ -171,13 +211,20 @@ class ShoggothPageStore {
     if (!this.storageDir) return this.memoryRevisions.get(id)?.get(revision) ?? null;
     let page;
     try {
-      page = JSON.parse(fs.readFileSync(path.join(this.#pageDir(id), "revisions", revision + ".json"), "utf8"));
+      page = JSON.parse(
+        fs.readFileSync(path.join(this.#pageDir(id), "revisions", revision + ".json"), "utf8"),
+      );
     } catch (error) {
       if (error.code === "ENOENT") return null;
       throw pageError("PAGE_STORAGE_UNAVAILABLE");
     }
-    if (page?.id !== id || page.revision !== revision || typeof page.source !== "string"
-      || sha256(page.source) !== page.sourceHash || typeof page.compiledJs !== "string") {
+    if (
+      page?.id !== id ||
+      page.revision !== revision ||
+      typeof page.source !== "string" ||
+      sha256(page.source) !== page.sourceHash ||
+      typeof page.compiledJs !== "string"
+    ) {
       throw pageError("PAGE_STORAGE_UNAVAILABLE");
     }
     return page;
@@ -200,7 +247,9 @@ class ShoggothPageStore {
         try {
           const page = this.#readRevision(meta.id, meta.revision);
           if (page) this.pages.set(meta.id, page);
-        } catch { /* Damage to one page must not prevent loading other pages. */ }
+        } catch {
+          /* Damage to one page must not prevent loading other pages. */
+        }
         continue;
       }
       const dir = this.#pageDir(meta.id);
@@ -340,7 +389,9 @@ class ShoggothPageStore {
     let uploads;
     if (this.storageDir) {
       try {
-        uploads = JSON.parse(fs.readFileSync(path.join(this.#pageDir(page.id), "asset-uploads.json"), "utf8"));
+        uploads = JSON.parse(
+          fs.readFileSync(path.join(this.#pageDir(page.id), "asset-uploads.json"), "utf8"),
+        );
       } catch (error) {
         if (error.code !== "ENOENT") throw pageError("PAGE_STORAGE_UNAVAILABLE");
       }
@@ -359,8 +410,15 @@ class ShoggothPageStore {
     const existing = this.pages.get(pageId);
     if (!existing) throw pageError("PAGE_NOT_FOUND");
     const ref = assetName.startsWith("asset:") ? assetName : `asset:${assetName}`;
-    const uploads = { revision: existing.revision, assets: { ...this.#pageAssetUploads(existing), [ref]: dataUri } };
-    if (this.storageDir) atomicWriteFile(path.join(this.#pageDir(pageId), "asset-uploads.json"), JSON.stringify(uploads));
+    const uploads = {
+      revision: existing.revision,
+      assets: { ...this.#pageAssetUploads(existing), [ref]: dataUri },
+    };
+    if (this.storageDir)
+      atomicWriteFile(
+        path.join(this.#pageDir(pageId), "asset-uploads.json"),
+        JSON.stringify(uploads),
+      );
     else this.memoryAssetUploads.set(pageId, uploads);
     return ref;
   }
@@ -385,9 +443,14 @@ class ShoggothPageStore {
   async getPage(id, revision) {
     await this.ensureSeeded();
     const current = this.pages.get(id);
-    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) throw pageError("PAGE_REQUEST_INVALID");
+    if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
+      throw pageError("PAGE_REQUEST_INVALID");
     if (!current || revision === undefined || current.revision === revision) return current || null;
-    if (revision < (current.firstAvailableRevision ?? current.revision) || revision > current.revision) return null;
+    if (
+      revision < (current.firstAvailableRevision ?? current.revision) ||
+      revision > current.revision
+    )
+      return null;
     return this.#readRevision(current.id, revision);
   }
 
@@ -408,15 +471,14 @@ class ShoggothPageStore {
     sourceEventId = null,
   }) {
     await this.ensureSeeded();
-    if (dataSources !== undefined && !validDataSources(dataSources)) throw pageError("PAGE_REQUEST_INVALID");
+    if (dataSources !== undefined && !validDataSources(dataSources))
+      throw pageError("PAGE_REQUEST_INVALID");
     const compiled = await this.compiler.compile(source);
     if (!compiled.ok) {
       return { ok: false, diagnostics: compiled.diagnostics, durationMs: compiled.durationMs };
     }
     const now = Date.now();
-    const pageId = id && PAGE_ID_PATTERN.test(id)
-      ? id
-      : `page-${crypto.randomUUID().slice(0, 8)}`;
+    const pageId = id && PAGE_ID_PATTERN.test(id) ? id : `page-${crypto.randomUUID().slice(0, 8)}`;
     const existing = this.pages.get(pageId);
     if (!existing) {
       const customCount = Array.from(this.pages.values()).filter((p) => !p.builtin).length;
@@ -493,9 +555,18 @@ class ShoggothPageStore {
     return { ok: true, deleted: true, id };
   }
 
-  async renderHtml({ id, revision, source, theme = "light", widthOverride = null, standalone = false, assets = {} }) {
+  async renderHtml({
+    id,
+    revision,
+    source,
+    theme = "light",
+    widthOverride = null,
+    standalone = false,
+    assets = {},
+  }) {
     await this.ensureSeeded();
-    if (revision !== undefined && (!id || source !== undefined || Object.keys(assets).length)) throw pageError("PAGE_REQUEST_INVALID");
+    if (revision !== undefined && (!id || source !== undefined || Object.keys(assets).length))
+      throw pageError("PAGE_REQUEST_INVALID");
     if (typeof source === "string" && source.trim()) {
       const compiled = await this.compiler.compile(source);
       if (!compiled.ok) {
@@ -520,10 +591,15 @@ class ShoggothPageStore {
 
     const page = await this.getPage(id, revision);
     if (!page || !page.compiledJs) {
-      const error = revision !== undefined && this.pages.has(id) ? pageError("PAGE_REVISION_UNAVAILABLE") : pageError("PAGE_NOT_FOUND");
+      const error =
+        revision !== undefined && this.pages.has(id)
+          ? pageError("PAGE_REVISION_UNAVAILABLE")
+          : pageError("PAGE_NOT_FOUND");
       return {
         ok: false,
-        diagnostics: [{ stage: "store", line: 1, column: 1, code: error.code, message: error.message }],
+        diagnostics: [
+          { stage: "store", line: 1, column: 1, code: error.code, message: error.message },
+        ],
       };
     }
     const html = buildSandboxPageHtml({
@@ -537,8 +613,17 @@ class ShoggothPageStore {
     return {
       ok: true,
       html,
-      metadata: { title: page.title, summary: page.summary, width: page.width, lang: page.lang, revision: page.revision,
-        dataSources: (page.dataSources ?? []).map(({ id, refreshSeconds = 60 }) => ({ id, refreshSeconds })) },
+      metadata: {
+        title: page.title,
+        summary: page.summary,
+        width: page.width,
+        lang: page.lang,
+        revision: page.revision,
+        dataSources: (page.dataSources ?? []).map(({ id, refreshSeconds = 60 }) => ({
+          id,
+          refreshSeconds,
+        })),
+      },
       durationMs: page.compileDurationMs,
     };
   }

@@ -40,15 +40,21 @@ async function listen(handler) {
     res.setHeader("content-type", "application/json");
     if (limit > 100) {
       res.statusCode = 422;
-      res.end(JSON.stringify({ detail: [{ loc: ["query", "limit"], msg: "Input should be less than or equal to 100" }] }));
+      res.end(
+        JSON.stringify({
+          detail: [{ loc: ["query", "limit"], msg: "Input should be less than or equal to 100" }],
+        }),
+      );
       return;
     }
-    res.end(JSON.stringify({
-      sessions: servedRows.slice(offset, offset + limit),
-      total: servedRows.length,
-      limit,
-      offset,
-    }));
+    res.end(
+      JSON.stringify({
+        sessions: servedRows.slice(offset, offset + limit),
+        total: servedRows.length,
+        limit,
+        offset,
+      }),
+    );
   });
 
   try {
@@ -58,17 +64,46 @@ async function listen(handler) {
       "hermes-default",
       200,
     );
-    assert.equal(firstTwoPages.length, 200, "Hermes 0.20.4 的 100 条上限不能让 session 列表降级为空");
-    assert.ok(firstTwoPages.every(row => row.model === "gpt-6-luna" && row.modelProvider === "openai-codex"),
-      "REST 会话刷新必须保留模型和 provider 的配对，不能继承 Profile 默认供应商");
-    assert.deepEqual(calls, [{ limit: 100, offset: 0 }, { limit: 100, offset: 100 }]);
-    assert.equal(new Set(firstTwoPages.map((row) => row.key)).size, 200, "分页不得产生重复 session");
-    assert.deepEqual(firstTwoPages.map((row) => row.source), rows.slice(0, 200).map((row) => row.source),
-      "会话分类需要保留 Hermes 的原始来源");
-    assert.equal(firstTwoPages[0].hasActiveRun, true,
-      "Hermes Cron starts outside chat.send; its open session must suppress partial-result publication");
-    assert.equal(firstTwoPages[3].hasActiveRun, false, "an ended Cron can be checked for its completed result");
-    assert.equal(firstTwoPages[1].hasActiveRun, undefined, "an open interactive session is not an active Cron run");
+    assert.equal(
+      firstTwoPages.length,
+      200,
+      "Hermes 0.20.4 的 100 条上限不能让 session 列表降级为空",
+    );
+    assert.ok(
+      firstTwoPages.every(
+        (row) => row.model === "gpt-6-luna" && row.modelProvider === "openai-codex",
+      ),
+      "REST 会话刷新必须保留模型和 provider 的配对，不能继承 Profile 默认供应商",
+    );
+    assert.deepEqual(calls, [
+      { limit: 100, offset: 0 },
+      { limit: 100, offset: 100 },
+    ]);
+    assert.equal(
+      new Set(firstTwoPages.map((row) => row.key)).size,
+      200,
+      "分页不得产生重复 session",
+    );
+    assert.deepEqual(
+      firstTwoPages.map((row) => row.source),
+      rows.slice(0, 200).map((row) => row.source),
+      "会话分类需要保留 Hermes 的原始来源",
+    );
+    assert.equal(
+      firstTwoPages[0].hasActiveRun,
+      true,
+      "Hermes Cron starts outside chat.send; its open session must suppress partial-result publication",
+    );
+    assert.equal(
+      firstTwoPages[3].hasActiveRun,
+      false,
+      "an ended Cron can be checked for its completed result",
+    );
+    assert.equal(
+      firstTwoPages[1].hasActiveRun,
+      undefined,
+      "an open interactive session is not an active Cron run",
+    );
     assert.deepEqual(
       [...new Set(firstTwoPages.map((row) => `${row.backendId}:${row.agentId}`))],
       ["hermes:hermes-default"],

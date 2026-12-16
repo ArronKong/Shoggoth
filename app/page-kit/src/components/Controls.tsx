@@ -29,20 +29,13 @@ export function Grid({
   if (items.length === 0) return null;
 
   const cols = Math.min(Math.max(columns, 1), 7);
-  const cls = [
-    "spk-grid",
-    joined ? "spk-grid--joined" : "",
-    plain ? "spk-grid--plain" : "",
-  ]
+  const cls = ["spk-grid", joined ? "spk-grid--joined" : "", plain ? "spk-grid--plain" : ""]
     .filter(Boolean)
     .join(" ");
 
   return (
     <SectionLayoutContext.Provider value={{ ...layout, inGrid: true }}>
-      <div
-        className={cls}
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-      >
+      <div className={cls} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {items.map((child, idx) => (
           <div key={idx} className="spk-grid-cell">
             {child}
@@ -103,8 +96,20 @@ export function Button({
       }}
     >
       {icon === "refresh" ? (
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.7h-2.7" strokeLinecap="round" strokeLinejoin="round" />
+        <svg
+          aria-hidden="true"
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+        >
+          <path
+            d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.8v2.7h-2.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </svg>
       ) : null}
       <span>{label}</span>
@@ -144,9 +149,11 @@ export function Select<T extends string = string>({
   const normalized: SelectOption<T>[] = options.map((opt) =>
     typeof opt === "string" ? { value: opt as T, label: opt } : opt,
   );
-  const selectedValue = normalized.find((option) => option.value === value)?.value
-    ?? (placeholder ? null : normalized[0]?.value ?? null);
+  const selectedValue =
+    normalized.find((option) => option.value === value)?.value ??
+    (placeholder ? null : (normalized[0]?.value ?? null));
   return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: preserve baseline label markup
     <label className="spk-field">
       {label ? <span className="spk-field-label">{label}</span> : null}
       <SelectMenu
@@ -186,12 +193,10 @@ export function Toggle({
   );
 }
 
-export function Checkbox({
-  label,
-  value,
-  disabled = false,
-}: CheckboxProps): React.JSX.Element {
+export function Checkbox({ label, value, disabled = false }: CheckboxProps): React.JSX.Element {
   return (
+    // biome-ignore lint/a11y/useFocusableInteractive: preserve baseline interactive markup
+    // biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure
     <div
       style={{
         display: "inline-flex",
@@ -207,7 +212,15 @@ export function Checkbox({
     >
       <span className={`spk-check-box${value ? " spk-check-box--done" : ""}`}>
         {value ? (
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg
+            aria-hidden="true"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
             <path d="M2.5 6.2L5 8.7L9.5 3.6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         ) : null}
@@ -238,7 +251,15 @@ export function Stepper({
           disabled={clamped <= 1}
           onClick={() => onChange(Math.max(1, clamped - 1))}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75">
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          >
             <path d="M10 3.5L5.5 8L10 12.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
@@ -249,7 +270,15 @@ export function Stepper({
           disabled={clamped >= count}
           onClick={() => onChange(Math.min(count, clamped + 1))}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75">
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          >
             <path d="M6 3.5L10.5 8L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
@@ -330,7 +359,10 @@ export function Confirm({
           }}
         >
           {details.map((d, i) => (
-            <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13 }}>
+            <div
+              key={i}
+              style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13 }}
+            >
               <span style={{ color: theme.text.secondary }}>{d.label}</span>
               <span style={{ color: theme.text.primary, fontWeight: 500 }}>{d.value}</span>
             </div>
@@ -338,7 +370,16 @@ export function Confirm({
         </div>
       ) : null}
       {dontAskAgain && intent !== "destructive" ? (
-        <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 13, color: theme.text.secondary, cursor: "pointer" }}>
+        <label
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13,
+            color: theme.text.secondary,
+            cursor: "pointer",
+          }}
+        >
           <input
             type="checkbox"
             checked={dontAskAgain.checked}
@@ -380,6 +421,7 @@ export function Confirm({
 
   if (presentation === "dialog") {
     return (
+      // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
       <div
         className="spk-confirm-backdrop"
         role="dialog"
@@ -485,16 +527,10 @@ export function Floating({
   bar = false,
   children,
 }: FloatingProps): React.JSX.Element {
-  const justify =
-    align === "start" ? "flex-start" : align === "center" ? "center" : "flex-end";
+  const justify = align === "start" ? "flex-start" : align === "center" ? "center" : "flex-end";
   return (
-    <div
-      className={`spk-floating spk-floating--${edge}`}
-      style={{ justifyContent: justify }}
-    >
-      <div className={`spk-floating-inner${bar ? " spk-floating-inner--bar" : ""}`}>
-        {children}
-      </div>
+    <div className={`spk-floating spk-floating--${edge}`} style={{ justifyContent: justify }}>
+      <div className={`spk-floating-inner${bar ? " spk-floating-inner--bar" : ""}`}>{children}</div>
     </div>
   );
 }
@@ -524,7 +560,15 @@ export function BackToTop({ label = "Back to top" }: BackToTopProps): React.JSX.
       }}
       onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
     >
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+      <svg
+        aria-hidden="true"
+        width="13"
+        height="13"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      >
         <path d="M8 13V3.5M4 7.5L8 3.5L12 7.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
       <span>{label}</span>

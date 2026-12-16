@@ -20,7 +20,7 @@ function terminalText(payload) {
   const content = payload?.message?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.map((part) => typeof part?.text === "string" ? part.text : "").join("");
+  return content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("");
 }
 
 function brokerUrl(origin) {
@@ -34,14 +34,22 @@ function brokerUrl(origin) {
 
 function runFederatedAgentViaBroker(options = {}) {
   if (options.signal?.aborted) return Promise.reject(runnerError("AGENT_OPERATION_FAILED"));
-  if (typeof options.origin !== "string" || !options.origin
-    || typeof options.agentId !== "string" || !options.agentId
-    || typeof options.prompt !== "string" || !options.prompt
-    || !validFederationTaskTimeout(options.timeoutMs ?? 0)) {
+  if (
+    typeof options.origin !== "string" ||
+    !options.origin ||
+    typeof options.agentId !== "string" ||
+    !options.agentId ||
+    typeof options.prompt !== "string" ||
+    !options.prompt ||
+    !validFederationTaskTimeout(options.timeoutMs ?? 0)
+  ) {
     return Promise.reject(runnerError("AGENT_OPERATION_FAILED"));
   }
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(brokerUrl(options.origin), { origin: options.origin, handshakeTimeout: 120_000 });
+    const ws = new WebSocket(brokerUrl(options.origin), {
+      origin: options.origin,
+      handshakeTimeout: 120_000,
+    });
     const pending = new Map();
     let seq = 0;
     let sessionKey = null;
@@ -53,50 +61,95 @@ function runFederatedAgentViaBroker(options = {}) {
       options.signal?.removeEventListener("abort", onAbort);
       for (const entry of pending.values()) entry.reject(runnerError("AGENT_OPERATION_FAILED"));
       pending.clear();
-      try { ws.close(); } catch {}
-      if (error) reject(error); else resolve(value);
+      try {
+        ws.close();
+      } catch {}
+      if (error) reject(error);
+      else resolve(value);
     };
     const cancelRemote = () => {
       if (sessionKey && ws.readyState === WebSocket.OPEN) {
-        try { ws.send(JSON.stringify({ type: "req", id: `federation-abort-${++seq}`, method: "chat.abort", params: { sessionKey } })); } catch {}
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "req",
+              id: `federation-abort-${++seq}`,
+              method: "chat.abort",
+              params: { sessionKey },
+            }),
+          );
+        } catch {}
       }
     };
-    const onAbort = () => { cancelRemote(); finish(runnerError("AGENT_OPERATION_FAILED")); };
-    const timer = options.timeoutMs > 0 ? setTimeout(() => { cancelRemote(); finish(runnerError("AGENT_RUN_TIMEOUT")); }, options.timeoutMs) : null;
+    const onAbort = () => {
+      cancelRemote();
+      finish(runnerError("AGENT_OPERATION_FAILED"));
+    };
+    const timer =
+      options.timeoutMs > 0
+        ? setTimeout(() => {
+            cancelRemote();
+            finish(runnerError("AGENT_RUN_TIMEOUT"));
+          }, options.timeoutMs)
+        : null;
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    if (options.signal?.aborted) { onAbort(); return; }
-    const send = (method, params) => new Promise((resolveRpc, rejectRpc) => {
-      if (settled) { rejectRpc(runnerError("AGENT_OPERATION_FAILED")); return; }
-      const id = `federation-${++seq}`;
-      const rpcTimer = setTimeout(() => {
-        pending.delete(id); rejectRpc(runnerError("APP_HOST_UNAVAILABLE"));
-      }, 120_000);
-      pending.set(id, { resolve: value => { clearTimeout(rpcTimer); resolveRpc(value); },
-        reject: error => { clearTimeout(rpcTimer); rejectRpc(error); } });
-      try { ws.send(JSON.stringify({ type: "req", id, method, params })); } catch {
-        clearTimeout(rpcTimer); pending.delete(id);
-        rejectRpc(runnerError("AGENT_OPERATION_FAILED"));
-      }
-    });
+    if (options.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    const send = (method, params) =>
+      new Promise((resolveRpc, rejectRpc) => {
+        if (settled) {
+          rejectRpc(runnerError("AGENT_OPERATION_FAILED"));
+          return;
+        }
+        const id = `federation-${++seq}`;
+        const rpcTimer = setTimeout(() => {
+          pending.delete(id);
+          rejectRpc(runnerError("APP_HOST_UNAVAILABLE"));
+        }, 120_000);
+        pending.set(id, {
+          resolve: (value) => {
+            clearTimeout(rpcTimer);
+            resolveRpc(value);
+          },
+          reject: (error) => {
+            clearTimeout(rpcTimer);
+            rejectRpc(error);
+          },
+        });
+        try {
+          ws.send(JSON.stringify({ type: "req", id, method, params }));
+        } catch {
+          clearTimeout(rpcTimer);
+          pending.delete(id);
+          rejectRpc(runnerError("AGENT_OPERATION_FAILED"));
+        }
+      });
     ws.on("open", async () => {
       try {
         const created = await send("sessions.create", { agentId: options.agentId });
         if (settled) return;
         sessionKey = created?.payload?.key;
-        if (typeof sessionKey !== "string" || !sessionKey) throw runnerError("AGENT_OPERATION_FAILED");
+        if (typeof sessionKey !== "string" || !sessionKey)
+          throw runnerError("AGENT_OPERATION_FAILED");
         await send("chat.send", {
           sessionKey,
           message: options.prompt,
           idempotencyKey: crypto.randomUUID(),
-          systemInputProvenance: createFederationInputProvenance(
-            FEDERATION_AGENT_RUN_SOURCE_TOOL,
-          ),
+          systemInputProvenance: createFederationInputProvenance(FEDERATION_AGENT_RUN_SOURCE_TOOL),
         });
-      } catch (error) { finish(error?.code ? error : runnerError("AGENT_OPERATION_FAILED")); }
+      } catch (error) {
+        finish(error?.code ? error : runnerError("AGENT_OPERATION_FAILED"));
+      }
     });
     ws.on("message", (raw) => {
       let frame;
-      try { frame = JSON.parse(raw.toString("utf8")); } catch { return; }
+      try {
+        frame = JSON.parse(raw.toString("utf8"));
+      } catch {
+        return;
+      }
       if (frame?.type === "res" && frame.id != null) {
         const entry = pending.get(String(frame.id));
         if (!entry) return;
@@ -105,8 +158,12 @@ function runFederatedAgentViaBroker(options = {}) {
         else entry.resolve(frame);
         return;
       }
-      if (frame?.type !== "event" || frame.event !== "chat"
-        || frame.payload?.sessionKey !== sessionKey) return;
+      if (
+        frame?.type !== "event" ||
+        frame.event !== "chat" ||
+        frame.payload?.sessionKey !== sessionKey
+      )
+        return;
       if (frame.payload.state === "final") {
         finish(null, { sessionKey, text: terminalText(frame.payload) });
       } else if (frame.payload.state === "error") {
@@ -132,16 +189,21 @@ function boundedOutput(value, maxBytes = 32 * 1024) {
   const bytes = Buffer.from(value, "utf8");
   if (bytes.length <= maxBytes) return value;
   for (let end = maxBytes; end >= Math.max(0, maxBytes - 3); end -= 1) {
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end)); } catch {}
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
+    } catch {}
   }
   return "";
 }
 
 class FederatedAgentTaskRunner {
   constructor(options = {}) {
-    if (typeof options.origin !== "string" || !options.origin
-      || (options.randomUUID !== undefined && typeof options.randomUUID !== "function")
-      || (options.WebSocket !== undefined && typeof options.WebSocket !== "function")) {
+    if (
+      typeof options.origin !== "string" ||
+      !options.origin ||
+      (options.randomUUID !== undefined && typeof options.randomUUID !== "function") ||
+      (options.WebSocket !== undefined && typeof options.WebSocket !== "function")
+    ) {
       throw new TypeError("FederatedAgentTaskRunner 配置无效");
     }
     this.origin = options.origin;
@@ -155,7 +217,9 @@ class FederatedAgentTaskRunner {
     if (this.closed || !this.#validRun(input)) throw runnerError("AGENT_OPERATION_FAILED");
     this.#reserveCapacity();
     let taskId;
-    try { taskId = `federation-${this.randomUUID()}`; } catch {
+    try {
+      taskId = `federation-${this.randomUUID()}`;
+    } catch {
       throw runnerError("AGENT_OPERATION_FAILED");
     }
     const task = {
@@ -188,7 +252,10 @@ class FederatedAgentTaskRunner {
     });
     this.#arm(task);
     try {
-      task.socket = new this.WebSocket(brokerUrl(this.origin), { origin: this.origin, handshakeTimeout: 120_000 });
+      task.socket = new this.WebSocket(brokerUrl(this.origin), {
+        origin: this.origin,
+        handshakeTimeout: 120_000,
+      });
       this.#bind(task);
     } catch {
       this.#fail(task, "APP_HOST_UNAVAILABLE");
@@ -198,8 +265,12 @@ class FederatedAgentTaskRunner {
 
   async message(input) {
     const task = this.#task(input);
-    if (typeof input.prompt !== "string" || !input.prompt
-      || !validFederationTaskTimeout(input.timeoutMs ?? 0)) throw runnerError("AGENT_OPERATION_FAILED");
+    if (
+      typeof input.prompt !== "string" ||
+      !input.prompt ||
+      !validFederationTaskTimeout(input.timeoutMs ?? 0)
+    )
+      throw runnerError("AGENT_OPERATION_FAILED");
     if (!Number.isSafeInteger(input.expectedTurn) || input.expectedTurn !== task.turn) {
       throw runnerError("FEDERATION_TASK_STATE_CONFLICT");
     }
@@ -234,9 +305,14 @@ class FederatedAgentTaskRunner {
     if (!task.socket || task.socket.readyState !== this.WebSocket.OPEN || !task.sessionKey) {
       throw runnerError("APP_HOST_UNAVAILABLE");
     }
-    await this.#rpc(task, "chat.abort", {
-      sessionKey: task.sessionKey,
-    }, CONTROL_RPC_TIMEOUT_MS);
+    await this.#rpc(
+      task,
+      "chat.abort",
+      {
+        sessionKey: task.sessionKey,
+      },
+      CONTROL_RPC_TIMEOUT_MS,
+    );
     this.#finish(task, "canceled", null, null);
     return this.#public(task);
   }
@@ -257,17 +333,24 @@ class FederatedAgentTaskRunner {
         pending.reject(runnerError("APP_HOST_UNAVAILABLE"));
       }
       task.pending.clear();
-      try { task.socket?.close(); } catch {}
+      try {
+        task.socket?.close();
+      } catch {}
     }
     this.tasks.clear();
   }
 
   #validRun(input) {
-    return input && typeof input === "object"
-      && ["openclaw", "hermes"].includes(input.backendId)
-      && typeof input.agentId === "string" && input.agentId.length > 0
-      && typeof input.prompt === "string" && input.prompt.length > 0
-      && validFederationTaskTimeout(input.timeoutMs ?? 0);
+    return (
+      input &&
+      typeof input === "object" &&
+      ["openclaw", "hermes"].includes(input.backendId) &&
+      typeof input.agentId === "string" &&
+      input.agentId.length > 0 &&
+      typeof input.prompt === "string" &&
+      input.prompt.length > 0 &&
+      validFederationTaskTimeout(input.timeoutMs ?? 0)
+    );
   }
 
   #task(input) {
@@ -283,10 +366,14 @@ class FederatedAgentTaskRunner {
 
   #reserveCapacity() {
     if (this.tasks.size < MAX_TASKS) return;
-    const evictable = [...this.tasks.values()].find((task) => TASK_TERMINAL_STATUSES.has(task.status));
+    const evictable = [...this.tasks.values()].find((task) =>
+      TASK_TERMINAL_STATUSES.has(task.status),
+    );
     if (!evictable) throw runnerError("APP_HOST_UNAVAILABLE");
     this.tasks.delete(evictable.taskId);
-    try { evictable.socket?.close(); } catch {}
+    try {
+      evictable.socket?.close();
+    } catch {}
   }
 
   #bind(task) {
@@ -306,8 +393,9 @@ class FederatedAgentTaskRunner {
       }
     });
     task.socket.on("message", (raw) => this.#onMessage(task, raw));
-    task.socket.on("error", () => this.#fail(task,
-      task.startSettled ? "AGENT_OPERATION_FAILED" : "APP_HOST_UNAVAILABLE"));
+    task.socket.on("error", () =>
+      this.#fail(task, task.startSettled ? "AGENT_OPERATION_FAILED" : "APP_HOST_UNAVAILABLE"),
+    );
     task.socket.on("close", () => {
       if (!TASK_TERMINAL_STATUSES.has(task.status)) this.#fail(task, "APP_HOST_UNAVAILABLE");
     });
@@ -315,7 +403,11 @@ class FederatedAgentTaskRunner {
 
   #onMessage(task, raw) {
     let frame;
-    try { frame = JSON.parse(raw.toString("utf8")); } catch { return; }
+    try {
+      frame = JSON.parse(raw.toString("utf8"));
+    } catch {
+      return;
+    }
     if (frame?.type === "res" && frame.id != null) {
       const pending = task.pending.get(String(frame.id));
       if (!pending) return;
@@ -324,8 +416,12 @@ class FederatedAgentTaskRunner {
       else pending.resolve(frame);
       return;
     }
-    if (frame?.type !== "event" || frame.event !== "chat"
-      || frame.payload?.sessionKey !== task.sessionKey) return;
+    if (
+      frame?.type !== "event" ||
+      frame.event !== "chat" ||
+      frame.payload?.sessionKey !== task.sessionKey
+    )
+      return;
     if (TASK_TERMINAL_STATUSES.has(task.status)) return;
     if (!["final", "error", "aborted", "prompt"].includes(frame.payload.state)) return;
     // OpenClaw may publish the native run before acknowledging chat.send. Hold
@@ -336,8 +432,12 @@ class FederatedAgentTaskRunner {
       return;
     }
     const runId = frame.payload.runId;
-    if (typeof runId === "string" ? !task.runIds.has(runId)
-      : task.turn !== 1 || task.nativeRunId !== null) return;
+    if (
+      typeof runId === "string"
+        ? !task.runIds.has(runId)
+        : task.turn !== 1 || task.nativeRunId !== null
+    )
+      return;
     if (frame.payload.state === "final") {
       this.#finish(task, "completed", boundedOutput(terminalText(frame.payload)), null);
     } else if (frame.payload.state === "error") {
@@ -399,7 +499,9 @@ class FederatedAgentTaskRunner {
           record.reject(runnerError("APP_HOST_UNAVAILABLE"));
         }, timeoutMs);
       }
-      try { task.socket.send(JSON.stringify({ type: "req", id, method, params })); } catch {
+      try {
+        task.socket.send(JSON.stringify({ type: "req", id, method, params }));
+      } catch {
         task.pending.delete(id);
         record.reject(runnerError("AGENT_OPERATION_FAILED"));
       }
@@ -408,14 +510,22 @@ class FederatedAgentTaskRunner {
 
   #arm(task) {
     clearTimeout(task.timer);
-    if (task.timeoutMs === 0) { task.timer = null; return; }
+    if (task.timeoutMs === 0) {
+      task.timer = null;
+      return;
+    }
     task.timer = setTimeout(() => {
       this.#fail(task, "AGENT_RUN_TIMEOUT");
       if (task.sessionKey && task.socket?.readyState === this.WebSocket.OPEN) {
-        void this.#rpc(task, "chat.abort", {
-          sessionKey: task.sessionKey,
-          ...(task.nativeRunId ? { runId: task.nativeRunId } : {}),
-        }, CONTROL_RPC_TIMEOUT_MS).catch(() => {});
+        void this.#rpc(
+          task,
+          "chat.abort",
+          {
+            sessionKey: task.sessionKey,
+            ...(task.nativeRunId ? { runId: task.nativeRunId } : {}),
+          },
+          CONTROL_RPC_TIMEOUT_MS,
+        ).catch(() => {});
       }
     }, task.timeoutMs);
   }
@@ -446,7 +556,9 @@ class FederatedAgentTaskRunner {
     task.result = null;
     task.errorCode = code;
     if (!task.sessionKey) {
-      try { task.socket?.close(); } catch {}
+      try {
+        task.socket?.close();
+      } catch {}
     }
     if (!task.startSettled) {
       task.startSettled = true;

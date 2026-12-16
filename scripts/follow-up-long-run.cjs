@@ -7,17 +7,34 @@ const { deliveryFixture } = require("./fixtures/follow-up-mail-service.cjs");
 const day = 86_400_000;
 const offline = "WATCH_SOURCE_UNAVAILABLE";
 const samples = [
-  { name: "lost push, reply one minute before deadline", offset: -60_000, reason: "replied", kinds: ["reply"] },
-  { name: "reply exactly at deadline, duplicate push", offset: 0, reason: "replied", kinds: ["reply"], pushed: true },
+  {
+    name: "lost push, reply one minute before deadline",
+    offset: -60_000,
+    reason: "replied",
+    kinds: ["reply"],
+  },
+  {
+    name: "reply exactly at deadline, duplicate push",
+    offset: 0,
+    reason: "replied",
+    kinds: ["reply"],
+    pushed: true,
+  },
   { name: "reply one millisecond after deadline", offset: 1, reason: "late", kinds: ["reply"] },
-  { name: "silent reply during outage", offset: -60_000, reason: "replied", kinds: [], quiet: true },
+  {
+    name: "silent reply during outage",
+    offset: -60_000,
+    reason: "replied",
+    kinds: [],
+    quiet: true,
+  },
   { name: "no reply after a complete recovery check", kinds: ["draft"] },
 ];
 
 function receipts(h) {
   return {
-    chat: h.notices().map(event => event.id),
-    desktop: h.desktop.map(notice => notice.noticeId),
+    chat: h.notices().map((event) => event.id),
+    desktop: h.desktop.map((notice) => notice.noticeId),
   };
 }
 
@@ -48,11 +65,14 @@ async function replay(h) {
 }
 
 for (const sample of samples) {
-  test("F13 virtual 10-day run: " + sample.name, { timeout: 20_000 }, async t => {
+  test("F13 virtual 10-day run: " + sample.name, { timeout: 20_000 }, async (t) => {
     const h = await deliveryFixture(t, true);
     const start = h.rule.deadlineAt - 180_000;
     const deadline = start + 3 * day;
-    Object.assign(h.rule, { deadlineAt: deadline, onReply: sample.quiet ? "close_quietly" : "notify" });
+    Object.assign(h.rule, {
+      deadlineAt: deadline,
+      onReply: sample.quiet ? "close_quietly" : "notify",
+    });
     const id = await h.create();
     let clock = start;
     let modelCalls = 0;
@@ -62,10 +82,18 @@ for (const sample of samples) {
       return generateReview(...args);
     };
     const trace = [];
-    const snapshot = stage => {
+    const snapshot = (stage) => {
       const row = h.f.get(id);
-      trace.push({ stage, at: clock, state: row.state, reason: row.reason, reads: h.seen.length,
-        modelCalls, sendRequests: h.calls.length, ...receipts(h) });
+      trace.push({
+        stage,
+        at: clock,
+        state: row.state,
+        reason: row.reason,
+        reads: h.seen.length,
+        modelCalls,
+        sendRequests: h.calls.length,
+        ...receipts(h),
+      });
     };
     // Advance the real Service's injected clock, keeping its on-disk SQLite store.
     function move(to) {
@@ -144,11 +172,21 @@ for (const sample of samples) {
     assert.deepEqual(final.draft, recovered.draft);
     assert.deepEqual(record(h, id, expectedCount, latestKind), published);
     assert.deepEqual(h.observed, sample.reason ? [] : ["aa"]);
-    assert.equal(h.notices().filter(event => event.content.text.includes("尚未收到")).length, sample.reason ? 0 : 1);
+    assert.equal(
+      h.notices().filter((event) => event.content.text.includes("尚未收到")).length,
+      sample.reason ? 0 : 1,
+    );
     assert.equal(modelCalls, expectedCount + (sample.reason ? 0 : 1));
     assert.equal(h.noticesAuthored.length, expectedCount);
     snapshot("after final replay");
-    t.diagnostic(JSON.stringify({ virtualDays: 10, deadline, receivedAt: recovered.fact?.receivedAt ?? null,
-      initialPush: Boolean(sample.pushed), trace }));
+    t.diagnostic(
+      JSON.stringify({
+        virtualDays: 10,
+        deadline,
+        receivedAt: recovered.fact?.receivedAt ?? null,
+        initialPush: Boolean(sample.pushed),
+        trace,
+      }),
+    );
   });
 }

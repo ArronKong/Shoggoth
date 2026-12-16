@@ -60,9 +60,10 @@ test("OpenClaw 2 contract rejects pre-2026.8.1 and malformed hello responses", (
   assert.equal(assertSupportedOpenClawHello(hello("2026.8.1-2")).server.version, "2026.8.1-2");
   assert.throws(
     () => assertSupportedOpenClawHello(hello("2026.8.0")),
-    (err) => err?.code === "OPENCLAW_VERSION_UNSUPPORTED"
-      && err.currentVersion === "2026.8.0"
-      && err.minimumVersion === MIN_OPENCLAW_VERSION,
+    (err) =>
+      err?.code === "OPENCLAW_VERSION_UNSUPPORTED" &&
+      err.currentVersion === "2026.8.0" &&
+      err.minimumVersion === MIN_OPENCLAW_VERSION,
   );
   assert.throws(
     () => assertSupportedOpenClawHello({ type: "hello-ok", protocol: 4 }),
@@ -89,7 +90,10 @@ test("sanitized hello exposes negotiation only and powers exact feature checks",
     },
   });
   const serialized = JSON.stringify(safe);
-  assert.doesNotMatch(serialized, /secret-device-token|secret-boot-id|secret-connection-id|secret\/state/);
+  assert.doesNotMatch(
+    serialized,
+    /secret-device-token|secret-boot-id|secret-connection-id|secret\/state/,
+  );
   assert.equal(hasGatewayMethod(safe, "question.resolve"), true);
   assert.equal(hasGatewayMethod(safe, "question.waitAnswer"), false);
   assert.equal(hasGatewayEvent(safe, "question.requested"), true);
@@ -145,18 +149,22 @@ async function createBrokerHarness(helloPayload) {
   const upstreamHttp = createServer();
   const upstreamWss = new WebSocketServer({ server: upstreamHttp });
   upstreamWss.on("connection", (socket) => {
-    socket.send(JSON.stringify({
-      type: "event",
-      event: "connect.challenge",
-      payload: { nonce: "nonce-81" },
-    }));
+    socket.send(
+      JSON.stringify({
+        type: "event",
+        event: "connect.challenge",
+        payload: { nonce: "nonce-81" },
+      }),
+    );
     socket.on("message", (data) => {
       const frame = JSON.parse(data.toString());
       upstreamFrames.push(frame);
       if (frame.method === "connect") {
         socket.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: helloPayload }));
       } else if (frame.method === "sessions.list") {
-        socket.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { sessions: [] } }));
+        socket.send(
+          JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { sessions: [] } }),
+        );
       }
     });
   });
@@ -208,7 +216,9 @@ async function createBrokerHarness(helloPayload) {
 test("chat broker emits an app-owned sanitized gateway.ready before releasing queued RPCs", async () => {
   const harness = await createBrokerHarness(hello());
   try {
-    harness.client.send(JSON.stringify({ type: "req", id: "queued-list", method: "sessions.list", params: {} }));
+    harness.client.send(
+      JSON.stringify({ type: "req", id: "queued-list", method: "sessions.list", params: {} }),
+    );
     const ready = await waitForFrame(
       harness.clientFrames,
       (frame) => frame.type === "event" && frame.event === "gateway.ready",
@@ -221,7 +231,11 @@ test("chat broker emits an app-owned sanitized gateway.ready before releasing qu
     );
     assert.equal(ready.payload.server.version, "2026.8.1");
     assert.equal(ready.payload.auth.scopes.includes("operator.questions"), true);
-    assert.equal(harness.clientFrames.indexOf(ready) < harness.clientFrames.findIndex((f) => f.id === "queued-list"), true);
+    assert.equal(
+      harness.clientFrames.indexOf(ready) <
+        harness.clientFrames.findIndex((f) => f.id === "queued-list"),
+      true,
+    );
     assert.doesNotMatch(
       JSON.stringify(harness.clientFrames),
       /secret-device-token|secret-shared-token|secret-connection-id|secret\/openclaw\.json/,
@@ -241,7 +255,10 @@ test("chat broker rejects an authenticated pre-2026.8.1 gateway", async () => {
     const result = await harness.clientClosed;
     assert.equal(result.code, 1011);
     assert.equal(result.reason.toString(), "unsupported OpenClaw version");
-    assert.equal(harness.clientFrames.some((frame) => frame.event === "gateway.ready"), false);
+    assert.equal(
+      harness.clientFrames.some((frame) => frame.event === "gateway.ready"),
+      false,
+    );
     assert.deepEqual(harness.storedTokens, []);
   } finally {
     await harness.close();

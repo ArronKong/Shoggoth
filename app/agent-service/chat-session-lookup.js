@@ -8,12 +8,16 @@ function findProfileSession(store, profileId, sessionId) {
     const session = store.findSessionById(sessionId);
     return session?.profileId === profileId ? session : null;
   }
-  return store.listSessions().find(session => session.id === sessionId && session.profileId === profileId) ?? null;
+  return (
+    store
+      .listSessions()
+      .find((session) => session.id === sessionId && session.profileId === profileId) ?? null
+  );
 }
 
 function listProfileSessions(store, profileId) {
   if (typeof store.listProfileSessions === "function") return store.listProfileSessions(profileId);
-  return store.listSessions().filter(session => session.profileId === profileId);
+  return store.listSessions().filter((session) => session.profileId === profileId);
 }
 
 module.exports = { findProfileSession, listProfileSessions };

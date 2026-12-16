@@ -55,7 +55,9 @@ export function useTranslation() {
 }
 `;
 
-fs.writeFileSync(entryPath, `
+fs.writeFileSync(
+  entryPath,
+  `
 import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -160,7 +162,8 @@ assert.equal(
 );
 
 console.log("modal lifecycle regression: PASS");
-`);
+`,
+);
 
 try {
   await esbuild.build({
@@ -171,26 +174,41 @@ try {
     format: "cjs",
     jsx: "automatic",
     logLevel: "silent",
-    plugins: [{
-      name: "modal-test-boundaries",
-      setup(build) {
-        build.onResolve({ filter: /^@base-ui\/react\/dialog$/ }, () => ({ path: "dialog-mock", namespace: "modal-test" }));
-        build.onResolve({ filter: /^react-i18next$/ }, () => ({ path: "i18n-mock", namespace: "modal-test" }));
-        build.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve("react") }));
-        build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: require.resolve("react/jsx-runtime") }));
-        build.onResolve({ filter: /^react-dom\/server$/ }, () => ({ path: require.resolve("react-dom/server") }));
-        build.onResolve({ filter: /^react-test-renderer$/ }, () => ({ path: require.resolve("react-test-renderer") }));
-        build.onLoad({ filter: /.*/, namespace: "modal-test" }, (args) => ({
-          contents: args.path === "dialog-mock" ? dialogMock : i18nMock,
-          loader: "tsx",
-          resolveDir: manageUi,
-        }));
-        build.onLoad({ filter: /\.module\.css$/ }, () => ({
-          contents: "export default { overlay: 'overlay', panel: 'panel', head: 'head', titles: 'titles', title: 'title', subtitle: 'subtitle', close: 'close', body: 'body', foot: 'foot' };",
-          loader: "js",
-        }));
+    plugins: [
+      {
+        name: "modal-test-boundaries",
+        setup(build) {
+          build.onResolve({ filter: /^@base-ui\/react\/dialog$/ }, () => ({
+            path: "dialog-mock",
+            namespace: "modal-test",
+          }));
+          build.onResolve({ filter: /^react-i18next$/ }, () => ({
+            path: "i18n-mock",
+            namespace: "modal-test",
+          }));
+          build.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve("react") }));
+          build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({
+            path: require.resolve("react/jsx-runtime"),
+          }));
+          build.onResolve({ filter: /^react-dom\/server$/ }, () => ({
+            path: require.resolve("react-dom/server"),
+          }));
+          build.onResolve({ filter: /^react-test-renderer$/ }, () => ({
+            path: require.resolve("react-test-renderer"),
+          }));
+          build.onLoad({ filter: /.*/, namespace: "modal-test" }, (args) => ({
+            contents: args.path === "dialog-mock" ? dialogMock : i18nMock,
+            loader: "tsx",
+            resolveDir: manageUi,
+          }));
+          build.onLoad({ filter: /\.module\.css$/ }, () => ({
+            contents:
+              "export default { overlay: 'overlay', panel: 'panel', head: 'head', titles: 'titles', title: 'title', subtitle: 'subtitle', close: 'close', body: 'body', foot: 'foot' };",
+            loader: "js",
+          }));
+        },
       },
-    }],
+    ],
   });
   require(outputPath);
 } finally {

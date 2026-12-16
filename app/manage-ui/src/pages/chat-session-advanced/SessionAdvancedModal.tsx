@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Modal, { DetailRow, ModalSection } from "../../components/Modal";
-import {
-  describeSession,
-  listEnvironments,
-  listSessionBranches,
-} from "../../api/client";
+import { describeSession, listEnvironments, listSessionBranches } from "../../api/client";
 import type {
   AdvancedSessionMethodMap,
   EnvironmentInventory,
@@ -57,10 +53,13 @@ export default function SessionAdvancedModal({
   const [description, setDescription] = useState<LoadState<SessionAdvancedDescription>>(
     initialDescription ? { status: "ready", value: initialDescription } : { status: "idle" },
   );
-  const [environments, setEnvironments] = useState<LoadState<EnvironmentInventory>>({ status: "idle" });
+  const [environments, setEnvironments] = useState<LoadState<EnvironmentInventory>>({
+    status: "idle",
+  });
   const [branches, setBranches] = useState<LoadState<SessionBranchesResult>>({ status: "idle" });
   const requestEpochRef = useRef(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!open || !backendId || !agentId || !sessionKey) return;
     const epoch = ++requestEpochRef.current;
@@ -71,11 +70,18 @@ export default function SessionAdvancedModal({
       let nextDescription = initialDescription;
       let nextMethods = initialDescription?.methods ?? EMPTY_ADVANCED_SESSION_METHODS;
       if (!initialDescription || nextMethods["sessions.describe"]) {
-        setDescription(initialDescription
-          ? { status: "ready", value: initialDescription }
-          : { status: "loading" });
+        setDescription(
+          initialDescription
+            ? { status: "ready", value: initialDescription }
+            : { status: "loading" },
+        );
         try {
-          nextDescription = await describeSession(backendId, agentId, sessionKey, controller.signal);
+          nextDescription = await describeSession(
+            backendId,
+            agentId,
+            sessionKey,
+            controller.signal,
+          );
           if (!isCurrent()) return;
           nextMethods = nextDescription.methods;
           setMethods(nextMethods);
@@ -125,17 +131,24 @@ export default function SessionAdvancedModal({
 
   const session = description.status === "ready" ? description.value.session : null;
   const placement = session?.placement;
-  const environmentItems = environments.status === "ready"
-    ? [...environments.value.environments]
-      .sort((left, right) => Number(right.id === placement?.environmentId) - Number(left.id === placement?.environmentId))
-      .slice(0, 50)
-    : [];
-  const hasError = description.status === "error"
-    || environments.status === "error"
-    || branches.status === "error";
-  const loading = description.status === "loading"
-    || environments.status === "loading"
-    || branches.status === "loading";
+  const environmentItems =
+    environments.status === "ready"
+      ? [...environments.value.environments]
+          .sort(
+            (left, right) =>
+              Number(right.id === placement?.environmentId) -
+              Number(left.id === placement?.environmentId),
+          )
+          .slice(0, 50)
+      : [];
+  const hasError =
+    description.status === "error" ||
+    environments.status === "error" ||
+    branches.status === "error";
+  const loading =
+    description.status === "loading" ||
+    environments.status === "loading" ||
+    branches.status === "loading";
 
   return (
     <Modal
@@ -145,7 +158,12 @@ export default function SessionAdvancedModal({
       onClose={onClose}
       width={760}
       footer={
-        <button type="button" className="btn-secondary" onClick={() => setReload((value) => value + 1)} disabled={loading}>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => setReload((value) => value + 1)}
+          disabled={loading}
+        >
           {t("chat.advanced.refresh")}
         </button>
       }
@@ -164,16 +182,26 @@ export default function SessionAdvancedModal({
         <ModalSection title={t("chat.advanced.sessionSection")}>
           {session ? (
             <>
-              <DetailRow label={t("chat.advanced.name")}>{session.displayName || session.derivedTitle || session.label || "—"}</DetailRow>
+              <DetailRow label={t("chat.advanced.name")}>
+                {session.displayName || session.derivedTitle || session.label || "—"}
+              </DetailRow>
               <DetailRow label={t("chat.advanced.state")}>{session.status || "—"}</DetailRow>
               <DetailRow label={t("chat.advanced.kind")}>{session.kind || "—"}</DetailRow>
-              <DetailRow label={t("chat.advanced.model")}>{[session.modelProvider, session.model].filter(Boolean).join(" · ") || "—"}</DetailRow>
+              <DetailRow label={t("chat.advanced.model")}>
+                {[session.modelProvider, session.model].filter(Boolean).join(" · ") || "—"}
+              </DetailRow>
               <DetailRow label={t("chat.advanced.archived")}>
                 {yesNo(session.archived, t("chat.advanced.yes"), t("chat.advanced.no"))}
               </DetailRow>
-              <DetailRow label={t("chat.advanced.createdAt")}>{dateTime(session.createdAt, i18n.language)}</DetailRow>
-              <DetailRow label={t("chat.advanced.updatedAt")}>{dateTime(session.updatedAt, i18n.language)}</DetailRow>
-              {session.parentSessionKey ? <DetailRow label={t("chat.advanced.parent")}>{session.parentSessionKey}</DetailRow> : null}
+              <DetailRow label={t("chat.advanced.createdAt")}>
+                {dateTime(session.createdAt, i18n.language)}
+              </DetailRow>
+              <DetailRow label={t("chat.advanced.updatedAt")}>
+                {dateTime(session.updatedAt, i18n.language)}
+              </DetailRow>
+              {session.parentSessionKey ? (
+                <DetailRow label={t("chat.advanced.parent")}>{session.parentSessionKey}</DetailRow>
+              ) : null}
               {session.forkSource ? (
                 <DetailRow label={t("chat.advanced.forkSource")}>
                   {session.forkSource.sessionKey} · {session.forkSource.entryId}
@@ -192,14 +220,24 @@ export default function SessionAdvancedModal({
       {placement ? (
         <ModalSection title={t("chat.advanced.placementSection")}>
           <DetailRow label={t("chat.advanced.state")}>{placement.state || "—"}</DetailRow>
-          <DetailRow label={t("chat.advanced.environment")}>{placement.environmentId || "—"}</DetailRow>
+          <DetailRow label={t("chat.advanced.environment")}>
+            {placement.environmentId || "—"}
+          </DetailRow>
           <DetailRow label={t("chat.advanced.provider")}>{placement.providerId || "—"}</DetailRow>
           <DetailRow label={t("chat.advanced.profile")}>{placement.profileId || "—"}</DetailRow>
-          {placement.generation !== undefined ? <DetailRow label={t("chat.advanced.generation")}>{placement.generation}</DetailRow> : null}
-          {placement.stateChangedAtMs !== undefined ? (
-            <DetailRow label={t("chat.advanced.stateChangedAt")}>{dateTime(placement.stateChangedAtMs, i18n.language)}</DetailRow>
+          {placement.generation !== undefined ? (
+            <DetailRow label={t("chat.advanced.generation")}>{placement.generation}</DetailRow>
           ) : null}
-          {placement.terminalReason ? <DetailRow label={t("chat.advanced.terminalReason")}>{placement.terminalReason}</DetailRow> : null}
+          {placement.stateChangedAtMs !== undefined ? (
+            <DetailRow label={t("chat.advanced.stateChangedAt")}>
+              {dateTime(placement.stateChangedAtMs, i18n.language)}
+            </DetailRow>
+          ) : null}
+          {placement.terminalReason ? (
+            <DetailRow label={t("chat.advanced.terminalReason")}>
+              {placement.terminalReason}
+            </DetailRow>
+          ) : null}
         </ModalSection>
       ) : null}
 
@@ -210,15 +248,21 @@ export default function SessionAdvancedModal({
               {environmentItems.map((environment) => {
                 const isPlaced = environment.id === placement?.environmentId;
                 return (
-                  <div className={isPlaced ? `${styles.card} ${styles.placed}` : styles.card} key={environment.id}>
+                  <div
+                    className={isPlaced ? `${styles.card} ${styles.placed}` : styles.card}
+                    key={environment.id}
+                  >
                     <div className={styles.cardHead}>
                       <strong>{environment.label || environment.id}</strong>
                       <span className={styles.badge}>
-                        {isPlaced ? `${t("chat.advanced.currentPlacement")} · ` : ""}{environment.status}
+                        {isPlaced ? `${t("chat.advanced.currentPlacement")} · ` : ""}
+                        {environment.status}
                       </span>
                     </div>
                     <div className={styles.cardMeta}>
-                      {[environment.type, environment.platform, environment.trust].filter(Boolean).join(" · ")}
+                      {[environment.type, environment.platform, environment.trust]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </div>
                     {environment.workerSlots ? (
                       <div className={styles.cardMeta}>
@@ -237,7 +281,9 @@ export default function SessionAdvancedModal({
                       </div>
                     ) : null}
                     {environment.issues?.map((issue) => (
-                      <div className={styles.issue} key={`${issue.code}:${issue.action}`}>{issue.code} · {issue.action}</div>
+                      <div className={styles.issue} key={`${issue.code}:${issue.action}`}>
+                        {issue.code} · {issue.action}
+                      </div>
                     ))}
                   </div>
                 );
@@ -264,10 +310,15 @@ export default function SessionAdvancedModal({
           {branches.status === "ready" && branches.value.branches.length ? (
             <div className={styles.branches}>
               {branches.value.branches.map((branch) => (
-                <div className={branch.active ? `${styles.branch} ${styles.active}` : styles.branch} key={branch.leafEntryId}>
+                <div
+                  className={branch.active ? `${styles.branch} ${styles.active}` : styles.branch}
+                  key={branch.leafEntryId}
+                >
                   <div className={styles.cardHead}>
                     <strong>{branch.headline || t("chat.advanced.untitledBranch")}</strong>
-                    {branch.active ? <span className={styles.badge}>{t("chat.advanced.activeBranch")}</span> : null}
+                    {branch.active ? (
+                      <span className={styles.badge}>{t("chat.advanced.activeBranch")}</span>
+                    ) : null}
                   </div>
                   <div className={styles.cardMeta}>
                     {t("chat.advanced.messageCount", { count: branch.messageCount })}

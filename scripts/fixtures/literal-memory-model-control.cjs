@@ -8,14 +8,22 @@ const { createHash } = require("node:crypto");
 // selection token; real Runtime discovery and cache routing have separate
 // Service and native-control tests.
 function installLiteralMemoryModelControl(owner) {
-  owner.prepareModelContext = async input => {
-    input.signal?.throwIfAborted(); input.assertCurrent?.();
+  owner.prepareModelContext = async (input) => {
+    input.signal?.throwIfAborted();
+    input.assertCurrent?.();
     const context = owner.resolveModelContext(input);
     const model = input.model || context.currentModel || context.defaultModel;
     if (!model) return context;
-    return Object.freeze({ ...context, requestedModel: model, selectedModel: model,
-      currentModel: input.sessionKey ? model : null, defaultModel: model,
-      fingerprint: createHash("sha256").update(JSON.stringify([context.fingerprint, model])).digest("hex") });
+    return Object.freeze({
+      ...context,
+      requestedModel: model,
+      selectedModel: model,
+      currentModel: input.sessionKey ? model : null,
+      defaultModel: model,
+      fingerprint: createHash("sha256")
+        .update(JSON.stringify([context.fingerprint, model]))
+        .digest("hex"),
+    });
   };
 }
 

@@ -7,7 +7,9 @@ const { serviceError } = require("./security");
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_STREAM_BYTES = 1024 * 1024;
 function stripBrackets(hostname) {
-  return typeof hostname === "string" && hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : String(hostname || "");
+  return typeof hostname === "string" && hostname.startsWith("[") && hostname.endsWith("]")
+    ? hostname.slice(1, -1)
+    : String(hostname || "");
 }
 function normalizeHost(hostname) {
   return stripBrackets(hostname).toLowerCase().replace(/\.+$/u, "");
@@ -15,7 +17,9 @@ function normalizeHost(hostname) {
 function parseIpv4(ip) {
   if (net.isIP(ip) !== 4) return null;
   const parts = ip.split(".").map(Number);
-  return parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ? parts : null;
+  return parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
+    ? parts
+    : null;
 }
 function isPublicIpv4Bytes(bytes) {
   const [a, b, c] = bytes;
@@ -52,8 +56,12 @@ function parseIpv6(ip) {
   const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
   const missing = 8 - (left.length + right.length);
   if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
-  const groups = [...left, ...Array(missing).fill("0"), ...right].map(part => Number.parseInt(part, 16));
-  return groups.length === 8 && groups.every(n => Number.isInteger(n) && n >= 0 && n <= 0xffff) ? groups : null;
+  const groups = [...left, ...Array(missing).fill("0"), ...right].map((part) =>
+    Number.parseInt(part, 16),
+  );
+  return groups.length === 8 && groups.every((n) => Number.isInteger(n) && n >= 0 && n <= 0xffff)
+    ? groups
+    : null;
 }
 function isPublicIpAddress(ip) {
   const raw = stripBrackets(ip);
@@ -67,7 +75,14 @@ function isPublicIpAddress(ip) {
     const g = parseIpv6(raw);
     if (!g) return false;
     if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return false; // 64:ff9b:1::/48 local-use NAT64
-    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    if (
+      g[0] === 0x0064 &&
+      g[1] === 0xff9b &&
+      g[2] === 0 &&
+      g[3] === 0 &&
+      g[4] === 0 &&
+      g[5] === 0
+    ) {
       return isPublicIpv4Bytes([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff]);
     }
     // Outside the well-known NAT64 prefix, only global unicast is eligible.
@@ -88,15 +103,29 @@ function isLoopbackHostname(hostname) {
   const v4 = parseIpv4(host);
   if (v4) return v4[0] === 127;
   const v6 = parseIpv6(host);
-  if (v6) return v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1;
+  if (v6)
+    return (
+      v6[0] === 0 &&
+      v6[1] === 0 &&
+      v6[2] === 0 &&
+      v6[3] === 0 &&
+      v6[4] === 0 &&
+      v6[5] === 0 &&
+      v6[6] === 0 &&
+      v6[7] === 1
+    );
   return false;
 }
 // A manually configured enterprise MCP server may host OAuth at its own
 // HTTPS origin. Discovery cannot delegate that exception to a different origin.
 function isEnterpriseAddress(address) {
   const v4 = parseIpv4(address);
-  if (v4) return v4[0] === 10 || (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31)
-    || (v4[0] === 192 && v4[1] === 168);
+  if (v4)
+    return (
+      v4[0] === 10 ||
+      (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) ||
+      (v4[0] === 192 && v4[1] === 168)
+    );
   const v6 = parseIpv6(address);
   return Boolean(v6 && (v6[0] & 0xfe00) === 0xfc00);
 }
@@ -104,7 +133,11 @@ function assertSafeOAuthUrl(rawUrl, serverUrl = null, customServer = false) {
   const url = endpointOf(rawUrl);
   const server = serverUrl ? endpointOf(serverUrl) : null;
   if (server && isLoopbackHostname(server.hostname)) {
-    if (url.protocol !== server.protocol || url.hostname !== server.hostname || url.port !== server.port) {
+    if (
+      url.protocol !== server.protocol ||
+      url.hostname !== server.hostname ||
+      url.port !== server.port
+    ) {
       throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 地址必须与本机回环服务同源");
     }
     return { url, loopback: true };
@@ -122,21 +155,35 @@ function assertSafeOAuthUrl(rawUrl, serverUrl = null, customServer = false) {
   }
   return { url, loopback: false, allowPrivate };
 }
-async function resolveOAuthEndpoint(rawUrl, { serverUrl = null, customServer = false, lookup = dns.promises.lookup } = {}) {
+async function resolveOAuthEndpoint(
+  rawUrl,
+  { serverUrl = null, customServer = false, lookup = dns.promises.lookup } = {},
+) {
   const { url, loopback, allowPrivate } = assertSafeOAuthUrl(rawUrl, serverUrl, customServer);
   if (loopback) return { url, loopback: true, addresses: [] };
   const host = normalizeHost(url.hostname);
   const literalFamily = net.isIP(host);
-  if (literalFamily) return { url, loopback: false, addresses: [{ address: host, family: literalFamily }] };
+  if (literalFamily)
+    return { url, loopback: false, addresses: [{ address: host, family: literalFamily }] };
   let resolved;
-  try { resolved = await lookup(host, { all: true, verbatim: true }); }
-  catch { throw serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败"); }
+  try {
+    resolved = await lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败");
+  }
   const list = (Array.isArray(resolved) ? resolved : [resolved])
-    .filter(entry => entry && typeof entry.address === "string")
-    .map(entry => ({ address: stripBrackets(entry.address), family: entry.family || net.isIP(stripBrackets(entry.address)) }));
-  const allPublic = list.every(entry => isPublicIpAddress(entry.address));
-  const allPrivate = allowPrivate && list.every(entry => isEnterpriseAddress(entry.address));
-  if (!list.length || list.some(entry => net.isIP(entry.address) !== entry.family) || !(allPublic || allPrivate)) {
+    .filter((entry) => entry && typeof entry.address === "string")
+    .map((entry) => ({
+      address: stripBrackets(entry.address),
+      family: entry.family || net.isIP(stripBrackets(entry.address)),
+    }));
+  const allPublic = list.every((entry) => isPublicIpAddress(entry.address));
+  const allPrivate = allowPrivate && list.every((entry) => isEnterpriseAddress(entry.address));
+  if (
+    !list.length ||
+    list.some((entry) => net.isIP(entry.address) !== entry.family) ||
+    !(allPublic || allPrivate)
+  ) {
     throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 域名解析到非公网地址");
   }
   return { url, loopback: false, addresses: list };
@@ -148,15 +195,22 @@ function createPinnedDispatcher(hostname, addresses, { Agent = UndiciAgent } = {
     connect: {
       lookup(requestedHost, options, callback) {
         const cb = typeof options === "function" ? options : callback;
-        const opts = typeof options === "function" ? {} : (options || {});
+        const opts = typeof options === "function" ? {} : options || {};
         if (normalizeHost(requestedHost) !== expected || !pinned.length) {
           cb(serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 连接目标主机不匹配"));
           return;
         }
-        const matches = opts.family ? pinned.filter(entry => entry.family === opts.family) : pinned;
-        if (!matches.length) return cb(serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败"));
+        const matches = opts.family
+          ? pinned.filter((entry) => entry.family === opts.family)
+          : pinned;
+        if (!matches.length)
+          return cb(serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败"));
         const selected = matches;
-        if (opts.all) cb(null, selected.map(entry => ({ address: entry.address, family: entry.family })));
+        if (opts.all)
+          cb(
+            null,
+            selected.map((entry) => ({ address: entry.address, family: entry.family })),
+          );
         else cb(null, selected[0].address, selected[0].family);
       },
     },
@@ -165,12 +219,21 @@ function createPinnedDispatcher(hostname, addresses, { Agent = UndiciAgent } = {
 function validOAuthToken(value) {
   // Tokens are opaque: Workers OAuth Provider, for example, uses user:grant:secret.
   // Preserve visible ASCII verbatim while rejecting whitespace, controls and oversized headers.
-  return typeof value === "string" && value.length > 0 && value.length <= 16384 && /^[\x21-\x7e]+$/u.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 16384 &&
+    /^[\x21-\x7e]+$/u.test(value)
+  );
 }
 function validatedQuerySecrets(value = {}) {
-  if (!value || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).some(key => key !== "key")
-    || Object.values(value).some(entry => !validOAuthToken(entry))) throw serviceError("MCP_SECRET_INVALID", "MCP Query 凭据无效");
+  if (
+    !value ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Object.keys(value).some((key) => key !== "key") ||
+    Object.values(value).some((entry) => !validOAuthToken(entry))
+  )
+    throw serviceError("MCP_SECRET_INVALID", "MCP Query 凭据无效");
   return { ...value };
 }
 function validatedQueryCredentials(transport, value = {}) {
@@ -178,35 +241,73 @@ function validatedQueryCredentials(transport, value = {}) {
   if (!Object.keys(query).length) return query;
   // This provider documents only query authentication. Keep the credential out
   // of the stored endpoint and bind injection to its reviewed HTTPS paths.
-  if (transport?.kind !== "remote" || transport.protocol !== "streamable-http"
-    || !["https://mcp.didichuxing.com/mcp-servers", "https://mcp.didichuxing.com/mcp-servers-sandbox"].includes(transport.url)) {
+  if (
+    transport?.kind !== "remote" ||
+    transport.protocol !== "streamable-http" ||
+    ![
+      "https://mcp.didichuxing.com/mcp-servers",
+      "https://mcp.didichuxing.com/mcp-servers-sandbox",
+    ].includes(transport.url)
+  ) {
     throw serviceError("MCP_SERVER_URL_INVALID", "MCP Query 凭据与服务地址不匹配");
   }
   return query;
 }
 function querySecretVariants(query = {}) {
-  return [...new Set(Object.values(query || {}).filter(value => typeof value === "string" && value.length).flatMap(value => {
-    const encoded = [encodeURIComponent(value), new URLSearchParams({ key: value }).toString().slice(4)];
-    return [value, ...encoded, ...encoded.map(text => text.replace(/%[A-F0-9]{2}/gu, part => part.toLowerCase()))];
-  }))];
+  return [
+    ...new Set(
+      Object.values(query || {})
+        .filter((value) => typeof value === "string" && value.length)
+        .flatMap((value) => {
+          const encoded = [
+            encodeURIComponent(value),
+            new URLSearchParams({ key: value }).toString().slice(4),
+          ];
+          return [
+            value,
+            ...encoded,
+            ...encoded.map((text) => text.replace(/%[A-F0-9]{2}/gu, (part) => part.toLowerCase())),
+          ];
+        }),
+    ),
+  ];
 }
 function endpointOf(value) {
   let url;
-  try { url = new URL(value); } catch { throw serviceError("MCP_SERVER_URL_INVALID", "MCP URL 无效"); }
-  if ((url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-    || url.username || url.password || url.hash) throw serviceError("MCP_SERVER_URL_INVALID", "MCP 连接需要 HTTPS 或本机回环地址");
+  try {
+    url = new URL(value);
+  } catch {
+    throw serviceError("MCP_SERVER_URL_INVALID", "MCP URL 无效");
+  }
+  if (
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    throw serviceError("MCP_SERVER_URL_INVALID", "MCP 连接需要 HTTPS 或本机回环地址");
   return url;
 }
 function boundedJson(value, maxBytes = MAX_RESPONSE_BYTES) {
   let json;
-  try { json = JSON.stringify(value); } catch {}
-  if (typeof json !== "string") throw serviceError("MCP_SERVER_RESPONSE_INVALID", "MCP 响应不是有效 JSON");
-  if (Buffer.byteLength(json) > maxBytes) throw serviceError("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP 响应超过容量上限");
+  try {
+    json = JSON.stringify(value);
+  } catch {}
+  if (typeof json !== "string")
+    throw serviceError("MCP_SERVER_RESPONSE_INVALID", "MCP 响应不是有效 JSON");
+  if (Buffer.byteLength(json) > maxBytes)
+    throw serviceError("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP 响应超过容量上限");
   return JSON.parse(json);
 }
 function boundedHttpResponse(response) {
-  if (!response || !Number.isInteger(response.status) || !response.headers) throw serviceError("MCP_SERVER_RESPONSE_INVALID", "MCP HTTP 响应无效");
-  const limit = (response.headers.get("content-type") || "").toLowerCase().startsWith("text/event-stream") ? MAX_STREAM_BYTES : MAX_RESPONSE_BYTES;
+  if (!response || !Number.isInteger(response.status) || !response.headers)
+    throw serviceError("MCP_SERVER_RESPONSE_INVALID", "MCP HTTP 响应无效");
+  const limit = (response.headers.get("content-type") || "")
+    .toLowerCase()
+    .startsWith("text/event-stream")
+    ? MAX_STREAM_BYTES
+    : MAX_RESPONSE_BYTES;
   const length = response.headers.get("content-length");
   if (length && /^\d+$/u.test(length) && Number(length) > limit) {
     void response.body?.cancel().catch(() => {});
@@ -214,23 +315,53 @@ function boundedHttpResponse(response) {
   }
   if (!response.body) return response;
   let bytes = 0;
-  return new Response(response.body.pipeThrough(new TransformStream({ transform(chunk, controller) {
-    bytes += chunk.byteLength;
-    if (bytes > limit) throw serviceError("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP HTTP 响应超过容量上限");
-    controller.enqueue(chunk);
-  } })), { status: response.status, statusText: response.statusText, headers: response.headers });
+  return new Response(
+    response.body.pipeThrough(
+      new TransformStream({
+        transform(chunk, controller) {
+          bytes += chunk.byteLength;
+          if (bytes > limit)
+            throw serviceError("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP HTTP 响应超过容量上限");
+          controller.enqueue(chunk);
+        },
+      }),
+    ),
+    { status: response.status, statusText: response.statusText, headers: response.headers },
+  );
 }
 function validatedHeaders(value = {}) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 64) throw serviceError("MCP_SECRET_INVALID", "MCP Header 无效");
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length > 64)
+    throw serviceError("MCP_SECRET_INVALID", "MCP Header 无效");
   for (const [name, entry] of Object.entries(value)) {
-    try { http.validateHeaderName(name); http.validateHeaderValue(name, entry); } catch { throw serviceError("MCP_SECRET_INVALID", "MCP Header 无效"); }
-    if (typeof entry !== "string" || entry.length > 16384 || ["host", "content-length", "connection", "transfer-encoding"].includes(name.toLowerCase())) throw serviceError("MCP_SECRET_INVALID", "MCP Header 无效");
+    try {
+      http.validateHeaderName(name);
+      http.validateHeaderValue(name, entry);
+    } catch {
+      throw serviceError("MCP_SECRET_INVALID", "MCP Header 无效");
+    }
+    if (
+      typeof entry !== "string" ||
+      entry.length > 16384 ||
+      ["host", "content-length", "connection", "transfer-encoding"].includes(name.toLowerCase())
+    )
+      throw serviceError("MCP_SECRET_INVALID", "MCP Header 无效");
   }
   return value;
 }
 module.exports = {
-  endpointOf, boundedJson, boundedHttpResponse, validatedHeaders, validOAuthToken,
-  validatedQuerySecrets, validatedQueryCredentials, querySecretVariants,
-  isLoopbackHostname, isPublicIpAddress, assertSafeOAuthUrl, resolveOAuthEndpoint, createPinnedDispatcher,
-  MAX_RESPONSE_BYTES, MAX_STREAM_BYTES,
+  endpointOf,
+  boundedJson,
+  boundedHttpResponse,
+  validatedHeaders,
+  validOAuthToken,
+  validatedQuerySecrets,
+  validatedQueryCredentials,
+  querySecretVariants,
+  isLoopbackHostname,
+  isPublicIpAddress,
+  assertSafeOAuthUrl,
+  resolveOAuthEndpoint,
+  createPinnedDispatcher,
+  MAX_RESPONSE_BYTES,
+  MAX_STREAM_BYTES,
 };

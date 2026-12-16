@@ -12,11 +12,12 @@ const ts = requireUi("typescript");
 const pagePath = path.join(root, "app/manage-ui/src/pages/SettingsPage.tsx");
 const source = fs.readFileSync(pagePath, "utf8");
 const ast = ts.createSourceFile(pagePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const pureNames = new Set([
-  "standingGrantView",
-]);
+const pureNames = new Set(["standingGrantView"]);
 const pureSource = ast.statements
-  .filter((statement) => ts.isFunctionDeclaration(statement) && statement.name && pureNames.has(statement.name.text))
+  .filter(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) && statement.name && pureNames.has(statement.name.text),
+  )
   .map((statement) => statement.getText(ast))
   .join("\n");
 assert.equal((pureSource.match(/function /g) || []).length, pureNames.size);
@@ -53,15 +54,24 @@ const grantView = helpers.standingGrantView({
   lastUsedAtMs: null,
   useCount: 2,
 });
-assert.equal(JSON.stringify(grantView).includes("top-secret"), false,
-  "standing-grant UI projection must omit command and cwd");
+assert.equal(
+  JSON.stringify(grantView).includes("top-secret"),
+  false,
+  "standing-grant UI projection must omit command and cwd",
+);
 
 // Settings shows Hermes/OpenClaw versions and update notices only; updating is not offered here.
-assert.doesNotMatch(source, /runSelfUpdate|getSelfUpdates|startUpdate/,
-  "Settings must not start backend self-updates");
+assert.doesNotMatch(
+  source,
+  /runSelfUpdate|getSelfUpdates|startUpdate/,
+  "Settings must not start backend self-updates",
+);
 assert.match(source, /listStandingGrants\(backend\.id\)/);
 assert.match(source, /revokeStandingGrant\(backend\.id, grant\.grantId\)/);
-assert.doesNotMatch(source, /standingGrantView\(grant\)[\s\S]{0,1200}view\.(command|cwd)/,
-  "grant rendering must not reveal sensitive command/cwd fields");
+assert.doesNotMatch(
+  source,
+  /standingGrantView\(grant\)[\s\S]{0,1200}view\.(command|cwd)/,
+  "grant rendering must not reveal sensitive command/cwd fields",
+);
 
 console.log("openclaw settings 8.1 UI: PASS");

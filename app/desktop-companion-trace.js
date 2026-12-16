@@ -10,18 +10,36 @@ function createCompanionTrace(root) {
     let fd;
     try {
       if (!/^[a-f\d-]{36}$/u.test(turnId)) return;
-      const tag = v => typeof v === "string" && /^[a-z_]{1,40}$/u.test(v) ? v : undefined;
-      const row = { at: new Date().toISOString(), turnId,
+      const tag = (v) => (typeof v === "string" && /^[a-z_]{1,40}$/u.test(v) ? v : undefined);
+      const row = {
+        at: new Date().toISOString(),
+        turnId,
         operationId: /^[a-f\d-]{36}$/u.test(operationId) ? operationId : undefined,
-        stage: tag(stage), steps: steps?.map(tag), completed: Number.isInteger(completed) ? completed : undefined,
-        status: tag(status), verification: tag(verification), elapsedMs: Math.round(elapsedMs || 0) };
-      fd = fs.openSync(file, fs.constants.O_APPEND | fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
+        stage: tag(stage),
+        steps: steps?.map(tag),
+        completed: Number.isInteger(completed) ? completed : undefined,
+        status: tag(status),
+        verification: tag(verification),
+        elapsedMs: Math.round(elapsedMs || 0),
+      };
+      fd = fs.openSync(
+        file,
+        fs.constants.O_APPEND |
+          fs.constants.O_WRONLY |
+          fs.constants.O_CREAT |
+          fs.constants.O_NOFOLLOW,
+        0o600,
+      );
       const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) return;
+      if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077)
+        return;
       if (stat.size >= 512 * 1024) fs.ftruncateSync(fd, 0);
       fs.writeSync(fd, JSON.stringify(row) + "\n");
-    } catch { /* Diagnostics must never change execution or trigger a retry. */ }
-    finally { if (fd !== undefined) fs.closeSync(fd); }
+    } catch {
+      /* Diagnostics must never change execution or trigger a retry. */
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
   };
 }
 module.exports = { createCompanionTrace };

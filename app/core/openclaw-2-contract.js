@@ -111,8 +111,7 @@ function hasGatewayScope(hello, scope) {
 
 function hasGatewayCapability(hello, capability) {
   return (
-    typeof capability === "string" &&
-    stringList(hello?.features?.capabilities).includes(capability)
+    typeof capability === "string" && stringList(hello?.features?.capabilities).includes(capability)
   );
 }
 

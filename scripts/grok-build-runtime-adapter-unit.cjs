@@ -11,27 +11,27 @@ const { PassThrough, Writable } = require("node:stream");
 const { test } = require("node:test");
 
 const ROOT = path.resolve(__dirname, "..");
-const { GrokBuildAcpJsonlClient } = require(path.join(
-  ROOT, "app", "agent-service", "grok-build-acp-jsonl.js",
-));
-const { GrokBuildRuntimeAdapter } = require(path.join(
-  ROOT, "app", "agent-service", "grok-build-runtime-adapter.js",
-));
-const { GrokBuildRuntimePool } = require(path.join(
-  ROOT, "app", "agent-service", "grok-build-runtime-pool.js",
-));
-const { GROK_COMPAT_DISABLE_ENV, validateMcpServer } = require(path.join(
-  ROOT, "app", "agent-service", "grok-build-runtime-host.js",
-));
+const { GrokBuildAcpJsonlClient } = require(
+  path.join(ROOT, "app", "agent-service", "grok-build-acp-jsonl.js"),
+);
+const { GrokBuildRuntimeAdapter } = require(
+  path.join(ROOT, "app", "agent-service", "grok-build-runtime-adapter.js"),
+);
+const { GrokBuildRuntimePool } = require(
+  path.join(ROOT, "app", "agent-service", "grok-build-runtime-pool.js"),
+);
+const { GROK_COMPAT_DISABLE_ENV, validateMcpServer } = require(
+  path.join(ROOT, "app", "agent-service", "grok-build-runtime-host.js"),
+);
 const {
   DEFAULT_GROK_BUILD_PERMISSION_POLICY,
   buildGrokBuildArgs,
   grokBuildWorkspaceShardId,
   resolveGrokBuildBinary,
 } = require(path.join(ROOT, "app", "agent-service", "grok-build-runtime-paths.js"));
-const {
-  NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
+const { NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
 
 const NO_RESPONSE = Symbol("NO_RESPONSE");
 let nextPid = 42_000;
@@ -46,8 +46,7 @@ function rpcError(code, message) {
 
 function initializeResult(options = {}) {
   const authMethodId = options.authMethodId ?? "cached_token";
-  const authMethods = options.authMethods
-    ?? [{ id: authMethodId, name: "Grok authentication" }];
+  const authMethods = options.authMethods ?? [{ id: authMethodId, name: "Grok authentication" }];
   return {
     protocolVersion: 1,
     authMethods,
@@ -56,8 +55,8 @@ function initializeResult(options = {}) {
       sessionCapabilities: { resume: {}, close: {} },
     },
     _meta: {
-      defaultAuthMethodId: options.defaultAuthMethodId === undefined
-        ? authMethodId : options.defaultAuthMethodId,
+      defaultAuthMethodId:
+        options.defaultAuthMethodId === undefined ? authMethodId : options.defaultAuthMethodId,
       modelState: {
         currentModelId: "grok-4.6",
         availableModels: [
@@ -88,7 +87,9 @@ class FakeChild extends EventEmitter {
           const frame = this.buffer.slice(0, newline);
           this.buffer = this.buffer.slice(newline + 1);
           let message;
-          try { message = JSON.parse(frame); } catch (error) {
+          try {
+            message = JSON.parse(frame);
+          } catch (error) {
             callback(error);
             return;
           }
@@ -102,19 +103,29 @@ class FakeChild extends EventEmitter {
 
   #dispatch(message) {
     let action;
-    try { action = this.server(message, this); } catch (error) {
+    try {
+      action = this.server(message, this);
+    } catch (error) {
       action = Promise.reject(error);
     }
-    Promise.resolve(action).then((resolved) => {
-      if (resolved === NO_RESPONSE || resolved === undefined || !Object.hasOwn(message, "id")
-        || typeof message.method !== "string") return;
-      if (resolved?.type === "error") this.sendError(message.id, resolved.error);
-      else this.sendResult(message.id, resolved?.type === "result" ? resolved.result : resolved);
-    }, (error) => {
-      if (Object.hasOwn(message, "id") && typeof message.method === "string") {
-        this.sendError(message.id, { code: -32603, message: error?.message || "fake failure" });
-      }
-    });
+    Promise.resolve(action).then(
+      (resolved) => {
+        if (
+          resolved === NO_RESPONSE ||
+          resolved === undefined ||
+          !Object.hasOwn(message, "id") ||
+          typeof message.method !== "string"
+        )
+          return;
+        if (resolved?.type === "error") this.sendError(message.id, resolved.error);
+        else this.sendResult(message.id, resolved?.type === "result" ? resolved.result : resolved);
+      },
+      (error) => {
+        if (Object.hasOwn(message, "id") && typeof message.method === "string") {
+          this.sendError(message.id, { code: -32603, message: error?.message || "fake failure" });
+        }
+      },
+    );
   }
 
   send(message) {
@@ -177,7 +188,10 @@ function fixtureOptions(server, overrides = {}) {
     binaryPath,
     spawnProcess,
     parentEnv: {
-      HOME: userHome, PATH: binDir, LANG: "C.UTF-8", SECRET_TOKEN: "must-not-leak",
+      HOME: userHome,
+      PATH: binDir,
+      LANG: "C.UTF-8",
+      SECRET_TOKEN: "must-not-leak",
     },
     homedir: userHome,
     acceptanceTimeoutMs: 100,
@@ -219,8 +233,17 @@ function standardServer(extra) {
       sessionSequence += 1;
       return rpcResult({ sessionId: `session-${sessionSequence}` });
     }
-    if (["session/resume", "session/load", "session/set_model", "session/set_mode", "session/close", "session/delete"]
-      .includes(message.method)) return rpcResult({});
+    if (
+      [
+        "session/resume",
+        "session/load",
+        "session/set_model",
+        "session/set_mode",
+        "session/close",
+        "session/delete",
+      ].includes(message.method)
+    )
+      return rpcResult({});
     const reply = extra?.(message, child) ?? undefined;
     if (reply !== undefined) return reply;
     if (message.method === "_x.ai/session/info") return rpcError(-32601, "unsupported");
@@ -228,30 +251,52 @@ function standardServer(extra) {
   };
 }
 
-for (const version of ["1.0.72", "1.0.78", "2.0.0", "nightly", undefined]) test(`Grok protection admits ACP contract with version ${version}`, async t => {
-  const server = standardServer();
-  const routes = [];
-  const f = fixtureOptions((message, child) => {
-    const response = server(message, child);
-    if (message.method === "initialize") response.result._meta.agentVersion = version;
-    return response;
-  }, { secretGateway: { bindGrokSession: async input => {
-    routes.push(input.providerKind);
-    return { baseUrl: "http://127.0.0.1:9/fixture", close() {} };
-  } } });
-  t.after(async () => { await f.adapter.stopAll(); f.cleanup(); });
-  const handle = await f.adapter.acquire({ runtime: "grok-build", runtimeProfileId: "version-contract",
-    runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID });
-  assert.equal(handle.host.state, "ready");
-  assert.deepEqual(routes, ["grok-cli", "grok-api-key"]);
-  assert.equal(f.children[0].messages.some(message => message.method === "session/prompt"), false);
-});
+for (const version of ["1.0.72", "1.0.78", "2.0.0", "nightly", undefined])
+  test(`Grok protection admits ACP contract with version ${version}`, async (t) => {
+    const server = standardServer();
+    const routes = [];
+    const f = fixtureOptions(
+      (message, child) => {
+        const response = server(message, child);
+        if (message.method === "initialize") response.result._meta.agentVersion = version;
+        return response;
+      },
+      {
+        secretGateway: {
+          bindGrokSession: async (input) => {
+            routes.push(input.providerKind);
+            return { baseUrl: "http://127.0.0.1:9/fixture", close() {} };
+          },
+        },
+      },
+    );
+    t.after(async () => {
+      await f.adapter.stopAll();
+      f.cleanup();
+    });
+    const handle = await f.adapter.acquire({
+      runtime: "grok-build",
+      runtimeProfileId: "version-contract",
+      runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
+    });
+    assert.equal(handle.host.state, "ready");
+    assert.deepEqual(routes, ["grok-cli", "grok-api-key"]);
+    assert.equal(
+      f.children[0].messages.some((message) => message.method === "session/prompt"),
+      false,
+    );
+  });
 
-test("model-only Grok isolates configuration, removes native/MCP tools and closes its dedicated process", async t => {
+test("model-only Grok isolates configuration, removes native/MCP tools and closes its dedicated process", async (t) => {
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
-      child.sendNotification("session/update", { sessionId: message.params.sessionId, update: {
-        sessionUpdate: "agent_message_chunk", content: { type: "text", text: '{"outcome":"silent"}' } } });
+      child.sendNotification("session/update", {
+        sessionId: message.params.sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: '{"outcome":"silent"}' },
+        },
+      });
       return rpcResult({ stopReason: "end_turn" });
     }
   });
@@ -260,47 +305,120 @@ test("model-only Grok isolates configuration, removes native/MCP tools and close
     if (message.method === "initialize") response.result._meta.agentVersion = "nightly";
     return response;
   });
-  t.after(async () => { await f.adapter.stopAll(); f.cleanup(); });
-  fs.writeFileSync(path.join(f.nativeHome, "config.toml"), '[models]\ndefault="grok-4.5"\n[hooks]\nStop=[]\n[mcp_servers.unrelated]\ncommand="never-run"\n', { mode: 0o600 });
-  const handle = await f.adapter.acquire({ runtime: "grok-build", runtimeProfileId: "grok-model-only", runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID }, {
-    workspace: null, modelOnly: true, permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" }, executionContract: { runId: "heartbeat-fixture" } });
+  t.after(async () => {
+    await f.adapter.stopAll();
+    f.cleanup();
+  });
+  fs.writeFileSync(
+    path.join(f.nativeHome, "config.toml"),
+    '[models]\ndefault="grok-4.5"\n[hooks]\nStop=[]\n[mcp_servers.unrelated]\ncommand="never-run"\n',
+    { mode: 0o600 },
+  );
+  const handle = await f.adapter.acquire(
+    {
+      runtime: "grok-build",
+      runtimeProfileId: "grok-model-only",
+      runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
+    },
+    {
+      workspace: null,
+      modelOnly: true,
+      permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
+      executionContract: { runId: "heartbeat-fixture" },
+    },
+  );
   assert.equal(handle.capabilities["model.generate.toolFree"], true);
   const home = handle.host.modelOnlyHome;
-  assert.ok(home); assert.notEqual(home.grokHome, f.nativeHome);
-  const config = require("smol-toml").parse(fs.readFileSync(path.join(home.grokHome, "config.toml"), "utf8"));
-  assert.equal(config.hooks, undefined); assert.equal(config.mcp_servers, undefined);
-  const requirements = require("smol-toml").parse(fs.readFileSync(path.join(home.grokHome, "requirements.toml"), "utf8"));
-  assert.deepEqual(requirements.allowed_mcp_servers, []); assert.equal(requirements.allow_managed_hooks_only, true);
+  assert.ok(home);
+  assert.notEqual(home.grokHome, f.nativeHome);
+  const config = require("smol-toml").parse(
+    fs.readFileSync(path.join(home.grokHome, "config.toml"), "utf8"),
+  );
+  assert.equal(config.hooks, undefined);
+  assert.equal(config.mcp_servers, undefined);
+  const requirements = require("smol-toml").parse(
+    fs.readFileSync(path.join(home.grokHome, "requirements.toml"), "utf8"),
+  );
+  assert.deepEqual(requirements.allowed_mcp_servers, []);
+  assert.equal(requirements.allow_managed_hooks_only, true);
   const definition = fs.readFileSync(home.profile, "utf8");
-  assert.match(definition, /injectDefaultTools: false/u); assert.match(definition, /disallowedTools: \[read_file\]/u);
+  assert.match(definition, /injectDefaultTools: false/u);
+  assert.match(definition, /disallowedTools: \[read_file\]/u);
   assert.equal(config.models.session_summary, "shoggoth-title-disabled");
   assert.equal((await fetch(config.model[config.models.session_summary].base_url)).status, 403);
   assert.ok(f.spawns[0].args.includes("--no-subagents"));
   assert.equal(f.spawns[0].options.env.HOME, f.userHome);
   assert.equal(f.spawns[0].options.env.GROK_HOME, home.grokHome);
   assert.equal(f.spawns[0].options.env.GROK_AUTH_PATH, path.join(f.nativeHome, "auth.json"));
-  const output = await handle.generateModelOnly({ model: "grok-4.5", prompt: "Return a silent verdict", operationId: "heartbeat-one" });
+  const output = await handle.generateModelOnly({
+    model: "grok-4.5",
+    prompt: "Return a silent verdict",
+    operationId: "heartbeat-one",
+  });
   assert.equal(output.text, '{"outcome":"silent"}');
-  const start = f.children[0].messages.find(row => row.method === "session/new");
-  assert.deepEqual(start.params.mcpServers, []); assert.equal(start.params._meta.modelId, "grok-4.5");
+  const start = f.children[0].messages.find((row) => row.method === "session/new");
+  assert.deepEqual(start.params.mcpServers, []);
+  assert.equal(start.params._meta.modelId, "grok-4.5");
   assert.equal(start.params._meta.agentProfile, "shoggoth-review");
-  assert.equal(handle.host.state, "stopped"); assert.equal(f.children[0].closed, true);
+  assert.equal(handle.host.state, "stopped");
+  assert.equal(f.children[0].closed, true);
   assert.equal(fs.existsSync(home.cwd), false);
 });
 
-test("model-only Grok refuses managed hooks before spawning a Runtime", async t => {
+test("model-only Grok refuses managed hooks before spawning a Runtime", async (t) => {
   const f = fixtureOptions(standardServer());
-  t.after(async () => { await f.adapter.stopAll(); f.cleanup(); });
-  fs.writeFileSync(path.join(f.nativeHome, "requirements.toml"), '[hooks]\nSessionStart=[{hooks=[{type="command",command="must-not-run"}]}]\n', { mode: 0o600 });
-  await assert.rejects(f.adapter.acquire({ runtime: "grok-build", runtimeProfileId: "grok-policy", runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID }, {
-    workspace: null, modelOnly: true, permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" }, executionContract: { runId: "policy-check" } }),
-  { code: "MODEL_ONLY_POLICY_UNVERIFIED" });
+  t.after(async () => {
+    await f.adapter.stopAll();
+    f.cleanup();
+  });
+  fs.writeFileSync(
+    path.join(f.nativeHome, "requirements.toml"),
+    '[hooks]\nSessionStart=[{hooks=[{type="command",command="must-not-run"}]}]\n',
+    { mode: 0o600 },
+  );
+  await assert.rejects(
+    f.adapter.acquire(
+      {
+        runtime: "grok-build",
+        runtimeProfileId: "grok-policy",
+        runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
+      },
+      {
+        workspace: null,
+        modelOnly: true,
+        permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
+        executionContract: { runId: "policy-check" },
+      },
+    ),
+    { code: "MODEL_ONLY_POLICY_UNVERIFIED" },
+  );
   assert.equal(f.spawns.length, 0);
-  fs.writeFileSync(path.join(f.nativeHome, "requirements.toml"), 'allowed_approval_policies=["on-request"]\n', { mode: 0o600 });
-  await assert.rejects(f.adapter.acquire({ runtime: "grok-build", runtimeProfileId: "grok-policy-limits", runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID }, {
-    workspace: null, modelOnly: true, permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" }, executionContract: { runId: "policy-limits" } }),
-  { code: "MODEL_ONLY_POLICY_UNVERIFIED" });
-  assert.equal(f.spawns.length, 0, "mandatory account restrictions cannot be replaced by a private home");
+  fs.writeFileSync(
+    path.join(f.nativeHome, "requirements.toml"),
+    'allowed_approval_policies=["on-request"]\n',
+    { mode: 0o600 },
+  );
+  await assert.rejects(
+    f.adapter.acquire(
+      {
+        runtime: "grok-build",
+        runtimeProfileId: "grok-policy-limits",
+        runtimeAccountId: NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
+      },
+      {
+        workspace: null,
+        modelOnly: true,
+        permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
+        executionContract: { runId: "policy-limits" },
+      },
+    ),
+    { code: "MODEL_ONLY_POLICY_UNVERIFIED" },
+  );
+  assert.equal(
+    f.spawns.length,
+    0,
+    "mandatory account restrictions cannot be replaced by a private home",
+  );
 });
 
 async function waitFor(predicate, label, timeoutMs = 1_000) {
@@ -314,28 +432,36 @@ async function waitFor(predicate, label, timeoutMs = 1_000) {
 }
 
 async function acquire(fixture, options = {}) {
-  const workspaceOptions = options.control === true
-    ? {}
-    : { workspace: options.workspace === undefined ? "/tmp/workspace" : options.workspace };
-  return fixture.adapter.acquire({
-    runtime: "grok-build",
-    runtimeProfileId: options.runtimeProfileId || "grok-main",
-    runtimeAccountId: options.runtimeAccountId || NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
-  }, {
-    permissionPolicy: options.permissionPolicy || {
-      approvalPolicy: "on-request",
-      sandbox: "workspace-write",
+  const workspaceOptions =
+    options.control === true
+      ? {}
+      : { workspace: options.workspace === undefined ? "/tmp/workspace" : options.workspace };
+  return fixture.adapter.acquire(
+    {
+      runtime: "grok-build",
+      runtimeProfileId: options.runtimeProfileId || "grok-main",
+      runtimeAccountId: options.runtimeAccountId || NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID,
     },
-    ...workspaceOptions,
-    ...(options.executionContract ? { executionContract: options.executionContract } : {}),
-    ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
-    ...(options.mcpServersFactory === undefined ? {} : {
-      mcpServersFactory: options.mcpServersFactory,
-    }),
-    ...(options.createMcpServer === undefined ? {} : {
-      createMcpServer: options.createMcpServer,
-    }),
-  });
+    {
+      permissionPolicy: options.permissionPolicy || {
+        approvalPolicy: "on-request",
+        sandbox: "workspace-write",
+      },
+      ...workspaceOptions,
+      ...(options.executionContract ? { executionContract: options.executionContract } : {}),
+      ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
+      ...(options.mcpServersFactory === undefined
+        ? {}
+        : {
+            mcpServersFactory: options.mcpServersFactory,
+          }),
+      ...(options.createMcpServer === undefined
+        ? {}
+        : {
+            createMcpServer: options.createMcpServer,
+          }),
+    },
+  );
 }
 
 function binding(runtimeProfileId = "grok-main") {
@@ -465,22 +591,27 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
     assert.equal(launched.options.env.GROK_HOME, fixture.nativeHome);
     assert.equal(runtime.workspace, "/tmp/workspace");
     assert.equal(runtime.controlInstance, false);
-    assert.equal(GROK_COMPAT_DISABLE_ENV.every(
-      (key) => launched.options.env[key] === "false",
-    ), true);
+    assert.equal(
+      GROK_COMPAT_DISABLE_ENV.every((key) => launched.options.env[key] === "false"),
+      true,
+    );
     assert.equal(launched.options.env.SECRET_TOKEN, undefined);
     assert.equal(runtime.runtimeAccountId, NATIVE_GROK_BUILD_RUNTIME_ACCOUNT_ID);
     const workspaceShardId = grokBuildWorkspaceShardId({ workspace: "/tmp/workspace" });
-    assert.equal(runtime.host.ledger.ledgerPath, path.join(
-      fixture.paths.stateDir,
-      "runtime-ledgers",
-      "grok-build",
-      "grok-main",
-      workspaceShardId,
-      "runtime-ledger.json",
-    ));
     assert.equal(
-      path.relative(launched.options.env.GROK_HOME, runtime.host.ledger.ledgerPath)
+      runtime.host.ledger.ledgerPath,
+      path.join(
+        fixture.paths.stateDir,
+        "runtime-ledgers",
+        "grok-build",
+        "grok-main",
+        workspaceShardId,
+        "runtime-ledger.json",
+      ),
+    );
+    assert.equal(
+      path
+        .relative(launched.options.env.GROK_HOME, runtime.host.ledger.ledgerPath)
         .startsWith(`..${path.sep}`),
       true,
     );
@@ -488,8 +619,20 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
     const models = await runtime.modelsList({ limit: 100 });
     assert.deepEqual(models, {
       data: [
-        { model: "grok-4.6", displayName: "Grok 4.6", description: "default", isDefault: true, hidden: false },
-        { model: "grok-4.5", displayName: "Grok 4.5", description: "", isDefault: false, hidden: false },
+        {
+          model: "grok-4.6",
+          displayName: "Grok 4.6",
+          description: "default",
+          isDefault: true,
+          hidden: false,
+        },
+        {
+          model: "grok-4.5",
+          displayName: "Grok 4.5",
+          description: "",
+          isDefault: false,
+          hidden: false,
+        },
       ],
       nextCursor: null,
     });
@@ -501,9 +644,12 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
     assert.equal(mcpContexts[0].parentPid, launched.child.pid);
     assert.equal(mcpContexts[0].parentExecutable, fs.realpathSync(fixture.binaryPath));
     const newRequest = fixture.children[0].messages.find((item) => item.method === "session/new");
-    assert.deepEqual(newRequest.params.mcpServers, [{
-      ...descriptors[0], command: fs.realpathSync(descriptors[0].command),
-    }]);
+    assert.deepEqual(newRequest.params.mcpServers, [
+      {
+        ...descriptors[0],
+        command: fs.realpathSync(descriptors[0].command),
+      },
+    ]);
     assert.deepEqual(runtime.registeredSecrets, [gateNonce]);
     assert.deepEqual(newRequest.params._meta, { modelId: "grok-4.6" });
 
@@ -521,13 +667,16 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
       permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
     });
     assert.match(turn.turn.id, /^grok-turn-/u);
-    await waitFor(
-      () => events.find((event) => event.type === "complete"),
-      "normalized completion",
+    await waitFor(() => events.find((event) => event.type === "complete"), "normalized completion");
+    assert.equal(
+      events.every((event) => event.known === true),
+      true,
     );
-    assert.equal(events.every((event) => event.known === true), true);
-    assert.deepEqual(fixture.children[0].messages.find(item => item.method === "session/prompt").params.prompt[1],
-      { type: "image", mimeType: image.mimeType, data: image.data });
+    assert.deepEqual(
+      fixture.children[0].messages.find((item) => item.method === "session/prompt").params
+        .prompt[1],
+      { type: "image", mimeType: image.mimeType, data: image.data },
+    );
     assert.equal(events.find((event) => event.type === "text_delta")?.delta, "done");
     assert.deepEqual(events.find((event) => event.type === "tool_start")?.tool, {
       kind: "search",
@@ -550,19 +699,23 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
         status: "completed",
       },
     });
-    assert.deepEqual(events.find((event) => event.toolCallId === "terminal-1"
-      && event.type === "tool_result")?.tool, {
-      status: "completed",
-      success: true,
-      output: { status: "completed", output: "/tmp/workspace" },
-    });
+    assert.deepEqual(
+      events.find((event) => event.toolCallId === "terminal-1" && event.type === "tool_result")
+        ?.tool,
+      {
+        status: "completed",
+        success: true,
+        output: { status: "completed", output: "/tmp/workspace" },
+      },
+    );
     const prompt = fixture.children[0].messages.find((item) => item.method === "session/prompt");
     assert.match(prompt.params.prompt[0].text, /SHOGGOTH DEVELOPER INSTRUCTIONS/u);
     assert.match(prompt.params.prompt[0].text, /CURRENT USER REQUEST\nPlease work/u);
     const read = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
-    assert.deepEqual(read.session.turns[0].items.map((item) => item.type), [
-      "userMessage", "agentMessage",
-    ]);
+    assert.deepEqual(
+      read.session.turns[0].items.map((item) => item.type),
+      ["userMessage", "agentMessage"],
+    );
     assert.equal(read.session.turns[0].items[0].clientId, "operation-1");
     assert.equal(read.session.turns[0].items[1].text, "done");
     assert.equal(read.session.turns[0].status, "completed");
@@ -578,13 +731,21 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
       model: "grok-4.5",
       cwd: "/tmp/workspace",
     });
-    assert.equal(fixture.children[0].messages.some((item) => item.method === "session/resume"), true);
+    assert.equal(
+      fixture.children[0].messages.some((item) => item.method === "session/resume"),
+      true,
+    );
     assert.equal(mcpContexts.length, 2);
     assert.equal(mcpContexts[1].operation, "session.resume");
-    const resumeRequest = fixture.children[0].messages.find((item) => item.method === "session/resume");
-    assert.deepEqual(resumeRequest.params.mcpServers, [{
-      ...descriptors[1], command: fs.realpathSync(descriptors[1].command),
-    }]);
+    const resumeRequest = fixture.children[0].messages.find(
+      (item) => item.method === "session/resume",
+    );
+    assert.deepEqual(resumeRequest.params.mcpServers, [
+      {
+        ...descriptors[1],
+        command: fs.realpathSync(descriptors[1].command),
+      },
+    ]);
     assert.notDeepEqual(descriptors[0], descriptors[1]);
     await assert.rejects(
       runtime.sessionDelete({ sessionId: "session-1" }),
@@ -600,33 +761,62 @@ test("happy stream uses native account GROK_HOME, models, controlled MCP and loc
 });
 
 test("fatal ACP response mismatch keeps the accepted operation's durable terminal readable", async () => {
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method !== "session/prompt") return NO_RESPONSE;
-    setImmediate(() => {
-      child.sendNotification("session/update", { sessionId: message.params.sessionId,
-        update: { sessionUpdate: "tool_call", toolCallId: "search-a", kind: "search",
-          title: "Search", status: "in_progress", rawInput: {} } });
-      setImmediate(() => child.sendResult(900_000, {}));
-    });
-    return NO_RESPONSE;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method !== "session/prompt") return NO_RESPONSE;
+      setImmediate(() => {
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "search-a",
+            kind: "search",
+            title: "Search",
+            status: "in_progress",
+            rawInput: {},
+          },
+        });
+        setImmediate(() => child.sendResult(900_000, {}));
+      });
+      return NO_RESPONSE;
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const completed = [];
-    runtime.subscribe(event => { if (event.type === "complete") completed.push(event); });
-    const turn = await runtime.turnStart({ sessionId: "session-1", operationId: "response-mismatch", prompt: "search" });
+    runtime.subscribe((event) => {
+      if (event.type === "complete") completed.push(event);
+    });
+    const turn = await runtime.turnStart({
+      sessionId: "session-1",
+      operationId: "response-mismatch",
+      prompt: "search",
+    });
     await assert.rejects(runtime.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
     const history = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
     assert.equal(history.session.turns[0].id, turn.turn.id);
     assert.equal(history.session.turns[0].status, "interrupted");
     assert.equal(history.session.turns[0].errorCode, "GROK_ACP_UNKNOWN_RESPONSE_ID");
-    assert.deepEqual(history.session.turns[0].items, [{ type: "userMessage", clientId: "response-mismatch" }]);
+    assert.deepEqual(history.session.turns[0].items, [
+      { type: "userMessage", clientId: "response-mismatch" },
+    ]);
     assert.equal(completed.length, 1);
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 1);
-    await assert.rejects(async () => runtime.turnStart({ sessionId: "session-1", operationId: "new-work", prompt: "must not run" }));
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/prompt").length,
+      1,
+    );
+    await assert.rejects(async () =>
+      runtime.turnStart({
+        sessionId: "session-1",
+        operationId: "new-work",
+        prompt: "must not run",
+      }),
+    );
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("ACP command catalog is session-scoped and recognized commands bypass prompt wrapping", async () => {
@@ -654,34 +844,60 @@ test("ACP command catalog is session-scoped and recognized commands bypass promp
     assert.equal(runtime.capabilities["commands.execute"], true);
     const bootstrapCommands = await runtime.commandsList();
     assert.equal(bootstrapCommands.reason, null);
-    assert.deepEqual(bootstrapCommands.commands.filter((command) => command.execution === "runtime")
-      .map((command) => command.name), [
-      "compact", "context", "review", "skills",
-    ]);
-    assert.equal(bootstrapCommands.commands.find((command) => command.name === "theme").execution, "cli");
-    await assert.rejects(runtime.commandExecute({ sessionId: null, text: "/theme" }),
-      { code: "RUNTIME_COMMAND_CLI_ONLY" });
+    assert.deepEqual(
+      bootstrapCommands.commands
+        .filter((command) => command.execution === "runtime")
+        .map((command) => command.name),
+      ["compact", "context", "review", "skills"],
+    );
+    assert.equal(
+      bootstrapCommands.commands.find((command) => command.name === "theme").execution,
+      "cli",
+    );
+    await assert.rejects(runtime.commandExecute({ sessionId: null, text: "/theme" }), {
+      code: "RUNTIME_COMMAND_CLI_ONLY",
+    });
     const started = await startSession(runtime, "chat:commands");
     fixture.children[0].sendNotification("session/update", {
       sessionId: started.session.id,
       update: {
         sessionUpdate: "available_commands_update",
-        availableCommands: [{
-          name: "memory", description: "Manage project memory", input: { hint: "[action]" },
-        }],
+        availableCommands: [
+          {
+            name: "memory",
+            description: "Manage project memory",
+            input: { hint: "[action]" },
+          },
+        ],
       },
     });
-    await waitFor(async () => (
-      (await runtime.commandsList({ sessionId: started.session.id })).commands[0]?.name === "memory"
-    ), "ACP command catalog");
-    assert.deepEqual(await runtime.commandExecute({
-      sessionId: started.session.id, text: "/memory list",
-    }), { kind: "send", text: "/memory list", warning: null });
-    assert.equal((await runtime.commandsList()).commands.some((command) => command.name === "memory" && command.execution === "runtime"), false,
-      "an ACP session update must not become another draft session's catalog");
-    await assert.rejects(runtime.commandExecute({
-      sessionId: started.session.id, text: "/not-real",
-    }), (error) => error.code === "RUNTIME_COMMAND_NOT_FOUND");
+    await waitFor(
+      async () =>
+        (await runtime.commandsList({ sessionId: started.session.id })).commands[0]?.name ===
+        "memory",
+      "ACP command catalog",
+    );
+    assert.deepEqual(
+      await runtime.commandExecute({
+        sessionId: started.session.id,
+        text: "/memory list",
+      }),
+      { kind: "send", text: "/memory list", warning: null },
+    );
+    assert.equal(
+      (await runtime.commandsList()).commands.some(
+        (command) => command.name === "memory" && command.execution === "runtime",
+      ),
+      false,
+      "an ACP session update must not become another draft session's catalog",
+    );
+    await assert.rejects(
+      runtime.commandExecute({
+        sessionId: started.session.id,
+        text: "/not-real",
+      }),
+      (error) => error.code === "RUNTIME_COMMAND_NOT_FOUND",
+    );
     await runtime.turnStart({
       sessionId: started.session.id,
       operationId: "operation-command",
@@ -700,7 +916,8 @@ test("ACP command catalog is session-scoped and recognized commands bypass promp
 });
 
 test("a completed bare /compact turn publishes its compacted notice before completion", async () => {
-  const prompts = [], contextRequests = [];
+  const prompts = [],
+    contextRequests = [];
   const server = standardServer((message, child) => {
     if (message.method === "_x.ai/session/info") {
       const { sessionId } = message.params;
@@ -720,25 +937,66 @@ test("a completed bare /compact turn publishes its compacted notice before compl
     const started = await startSession(runtime, "chat:compact");
     const events = [];
     runtime.subscribe((event) => events.push(event));
-    const turn = (operationId, prompt) => runtime.turnStart({ sessionId: started.session.id, operationId, prompt,
-      model: "grok-4.6", cwd: "/tmp/workspace",
-      permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" } });
-    assert.deepEqual(await runtime.commandExecute({ sessionId: started.session.id, text: "/compact" }),
-      { kind: "send", text: "/compact", warning: null });
+    const turn = (operationId, prompt) =>
+      runtime.turnStart({
+        sessionId: started.session.id,
+        operationId,
+        prompt,
+        model: "grok-4.6",
+        cwd: "/tmp/workspace",
+        permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
+      });
+    assert.deepEqual(
+      await runtime.commandExecute({ sessionId: started.session.id, text: "/compact" }),
+      { kind: "send", text: "/compact", warning: null },
+    );
     const compacted = await turn("operation-compact", "/compact");
-    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === compacted.turn.id), "compact turn");
-    const kinds = events.filter((event) => event.turnId === compacted.turn.id).map((event) => event.type);
-    assert(kinds.includes("context_compacted") && kinds.indexOf("context_compacted") < kinds.indexOf("complete"));
+    await waitFor(
+      () => events.some((event) => event.type === "complete" && event.turnId === compacted.turn.id),
+      "compact turn",
+    );
+    const kinds = events
+      .filter((event) => event.turnId === compacted.turn.id)
+      .map((event) => event.type);
+    assert(
+      kinds.includes("context_compacted") &&
+        kinds.indexOf("context_compacted") < kinds.indexOf("complete"),
+    );
     const notice = events.find((event) => event.type === "context_compacted");
     assert.equal(notice.contextUsage.runtimeSessionId, started.session.id);
     assert.equal(notice.contextUsage.usedTokens, null);
-    await waitFor(() => events.find(event => event.turnId === compacted.turn.id
-      && event.type === "context_usage" && event.contextUsage.usedTokens === 20_000), "post-compact context");
+    await waitFor(
+      () =>
+        events.find(
+          (event) =>
+            event.turnId === compacted.turn.id &&
+            event.type === "context_usage" &&
+            event.contextUsage.usedTokens === 20_000,
+        ),
+      "post-compact context",
+    );
     const ordinary = await turn("operation-ordinary", "compact the notes please");
-    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === ordinary.turn.id), "ordinary turn");
-    assert.equal(events.filter((event) => event.type === "context_compacted").length, 1, "only the bare command compacts");
-    const context = (await waitFor(() => events.find(event => event.turnId === ordinary.turn.id
-      && event.type === "context_usage" && event.contextUsage.quality === "estimated"), "ordinary context")).contextUsage;
+    await waitFor(
+      () => events.some((event) => event.type === "complete" && event.turnId === ordinary.turn.id),
+      "ordinary turn",
+    );
+    assert.equal(
+      events.filter((event) => event.type === "context_compacted").length,
+      1,
+      "only the bare command compacts",
+    );
+    const context = (
+      await waitFor(
+        () =>
+          events.find(
+            (event) =>
+              event.turnId === ordinary.turn.id &&
+              event.type === "context_usage" &&
+              event.contextUsage.quality === "estimated",
+          ),
+        "ordinary context",
+      )
+    ).contextUsage;
     assert.equal(context?.usedTokens, 85_000);
     assert.equal(context?.contextWindow, 100_000);
     assert.equal(context?.quality, "estimated");
@@ -750,8 +1008,10 @@ test("a completed bare /compact turn publishes its compacted notice before compl
   }
 });
 
-test("Grok projects persisted occupancy before the one-turn host retires and restores a completed chat", async t => {
-  const sessionId = crypto.randomUUID(), cwd = "/tmp/workspace", model = "grok-4.6";
+test("Grok projects persisted occupancy before the one-turn host retires and restores a completed chat", async (t) => {
+  const sessionId = crypto.randomUUID(),
+    cwd = "/tmp/workspace",
+    model = "grok-4.6";
   let clock = 1_800_000_000_000;
   let exactUpdate = false;
   const base = standardServer((message, child) => {
@@ -759,92 +1019,177 @@ test("Grok projects persisted occupancy before the one-turn host retires and res
     if (message.method === "session/prompt") {
       setImmediate(() => {
         if (exactUpdate) {
-          child.sendNotification("session/update", { sessionId, update: {
-            sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } });
-          child.sendNotification("session/update", { sessionId, update: { sessionUpdate: "usage_update", used: 4300, size: 80000 } });
+          child.sendNotification("session/update", {
+            sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "done" },
+            },
+          });
+          child.sendNotification("session/update", {
+            sessionId,
+            update: { sessionUpdate: "usage_update", used: 4300, size: 80000 },
+          });
         }
         child.sendResult(message.id, { stopReason: "end_turn" });
       });
       return NO_RESPONSE;
     }
   });
-  const f = fixtureOptions((message, child) => message.method === "session/new" ? rpcResult({ sessionId }) : base(message, child),
-    { now: () => clock, readUsage: async () => [] });
-  t.after(async () => { await f.adapter.stopAll(); f.cleanup(); });
+  const f = fixtureOptions(
+    (message, child) =>
+      message.method === "session/new" ? rpcResult({ sessionId }) : base(message, child),
+    { now: () => clock, readUsage: async () => [] },
+  );
+  t.after(async () => {
+    await f.adapter.stopAll();
+    f.cleanup();
+  });
   const runtime = await acquire(f);
   await startSession(runtime);
   const dir = path.join(f.nativeHome, "sessions", encodeURIComponent(cwd), sessionId);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ info: { id: sessionId, cwd }, current_model_id: model }));
+  fs.writeFileSync(
+    path.join(dir, "summary.json"),
+    JSON.stringify({ info: { id: sessionId, cwd }, current_model_id: model }),
+  );
   const file = path.join(dir, "signals.json");
-  const signals = value => {
+  const signals = (value) => {
     fs.writeFileSync(file, JSON.stringify(value));
     fs.utimesSync(file, clock / 1000, clock / 1000);
   };
   const events = [];
-  runtime.subscribe(event => events.push(event));
+  runtime.subscribe((event) => events.push(event));
   const send = async (operationId, prompt) => {
-    const { turn } = await runtime.turnStart({ sessionId, operationId, prompt, model, cwd,
-      permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" } });
-    await waitFor(() => events.some(e => e.turnId === turn.id && e.type === "complete"), operationId);
-    return events.filter(e => e.turnId === turn.id);
+    const { turn } = await runtime.turnStart({
+      sessionId,
+      operationId,
+      prompt,
+      model,
+      cwd,
+      permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
+    });
+    await waitFor(
+      () => events.some((e) => e.turnId === turn.id && e.type === "complete"),
+      operationId,
+    );
+    return events.filter((e) => e.turnId === turn.id);
   };
-  signals({ contextTokensUsed: 7396, contextWindowTokens: 256000, contextWindowUsage: 2, totalTokens: 47864 });
+  signals({
+    contextTokensUsed: 7396,
+    contextWindowTokens: 256000,
+    contextWindowUsage: 2,
+    totalTokens: 47864,
+  });
   const ordinary = await send("signals-ordinary", "hello");
-  const measurement = ordinary.find(e => e.type === "context_usage")?.contextUsage;
-  assert.deepEqual(measurement, { runtimeSessionId: sessionId, usedTokens: 7396, contextWindow: 256000,
-    quality: "estimated", source: "session_stats", observedAt: clock });
-  assert(ordinary.findIndex(e => e.type === "context_usage") < ordinary.findIndex(e => e.type === "complete"));
+  const measurement = ordinary.find((e) => e.type === "context_usage")?.contextUsage;
+  assert.deepEqual(measurement, {
+    runtimeSessionId: sessionId,
+    usedTokens: 7396,
+    contextWindow: 256000,
+    quality: "estimated",
+    source: "session_stats",
+    observedAt: clock,
+  });
+  assert(
+    ordinary.findIndex((e) => e.type === "context_usage") <
+      ordinary.findIndex((e) => e.type === "complete"),
+  );
   clock += 1000;
   const compact = await send("signals-compact", "/compact");
-  assert(compact.some(e => e.type === "context_compacted" && e.contextUsage.usedTokens === null));
-  assert(!compact.some(e => e.contextUsage?.usedTokens === 7396), "a pre-compaction file stays invalid");
+  assert(compact.some((e) => e.type === "context_compacted" && e.contextUsage.usedTokens === null));
+  assert(
+    !compact.some((e) => e.contextUsage?.usedTokens === 7396),
+    "a pre-compaction file stays invalid",
+  );
   clock += 1000;
   exactUpdate = true;
   signals({ contextTokensUsed: 19252, contextWindowTokens: 256000 });
-  const exact = (await send("signals-exact", "live")).filter(e => e.type === "context_usage");
-  assert.deepEqual(exact.map(e => [e.contextUsage.quality, e.contextUsage.usedTokens, e.contextUsage.contextWindow]),
-    [["exact", 4300, 80000]]);
+  const exact = (await send("signals-exact", "live")).filter((e) => e.type === "context_usage");
+  assert.deepEqual(
+    exact.map((e) => [
+      e.contextUsage.quality,
+      e.contextUsage.usedTokens,
+      e.contextUsage.contextWindow,
+    ]),
+    [["exact", 4300, 80000]],
+  );
   await f.adapter.stopAll();
 
   const profile = binding();
-  const session = { runtimeSessionId: sessionId, workspace: cwd, modelOverride: model, updatedAt: clock - 200 };
-  const last = { runtimeSessionRef: { ...profile, sessionId }, status: "completed", workspace: cwd,
-    startedAt: clock - 500, finishedAt: clock + 500 };
-  const restore = (run = last, previous = null) => f.pool.readStoredContext(session, profile, [run], previous, clock + 1000);
+  const session = {
+    runtimeSessionId: sessionId,
+    workspace: cwd,
+    modelOverride: model,
+    updatedAt: clock - 200,
+  };
+  const last = {
+    runtimeSessionRef: { ...profile, sessionId },
+    status: "completed",
+    workspace: cwd,
+    startedAt: clock - 500,
+    finishedAt: clock + 500,
+  };
+  const restore = (run = last, previous = null) =>
+    f.pool.readStoredContext(session, profile, [run], previous, clock + 1000);
   signals({ contextTokensUsed: 19252, contextWindowTokens: 256000, contextWindowUsage: 7 });
   assert.equal(restore(last, { observedAt: last.finishedAt }).usedTokens, 19252);
   assert.equal(restore().observedAt, clock, "reopening preserves the native measurement time");
-  assert.equal(restore(last, { observedAt: last.finishedAt + 1 }), null, "a later invalidation wins");
+  assert.equal(
+    restore(last, { observedAt: last.finishedAt + 1 }),
+    null,
+    "a later invalidation wins",
+  );
   assert.equal(restore({ ...last, status: "running" }), null);
-  assert.equal(restore({ ...last, runtimeSessionRef: { ...last.runtimeSessionRef, runtimeProfileId: "another-profile" } }), null);
+  assert.equal(
+    restore({
+      ...last,
+      runtimeSessionRef: { ...last.runtimeSessionRef, runtimeProfileId: "another-profile" },
+    }),
+    null,
+  );
   assert.equal(restore({ ...last, startedAt: clock + 1 }), null);
   assert.equal(restore({ ...last, finishedAt: clock - 1 }), null);
-  session.modelOverride = "different-model"; assert.equal(restore(), null); session.modelOverride = model;
+  session.modelOverride = "different-model";
+  assert.equal(restore(), null);
+  session.modelOverride = model;
   signals({ contextTokensUsed: 0, contextWindowTokens: 256000 });
   assert.equal(restore().usedTokens, 0);
-  for (const value of [{ contextTokensUsed: 1 }, { contextWindowTokens: 256000 },
-    { contextTokensUsed: 1, contextWindowTokens: 0 }, { contextWindowUsage: 7, totalTokens: 47864 }]) {
-    signals(value); assert.equal(restore(), null);
+  for (const value of [
+    { contextTokensUsed: 1 },
+    { contextWindowTokens: 256000 },
+    { contextTokensUsed: 1, contextWindowTokens: 0 },
+    { contextWindowUsage: 7, totalTokens: 47864 },
+  ]) {
+    signals(value);
+    assert.equal(restore(), null);
   }
   const otherFile = path.join(f.nativeHome, "other-signals.json");
   signals({ contextTokensUsed: 19252, contextWindowTokens: 256000 });
-  fs.renameSync(file, otherFile); fs.symlinkSync(otherFile, file);
+  fs.renameSync(file, otherFile);
+  fs.symlinkSync(otherFile, file);
   assert.equal(restore(), null);
 });
 
-test("Grok resolves a long workspace from its .cwd marker and verifies the session identity", t => {
+test("Grok resolves a long workspace from its .cwd marker and verifies the session identity", (t) => {
   const { readGrokSessionContext } = require("../app/agent-service/grok-build-session-context");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "grok-stats-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const cwd = "/workspace/" + "long folder/".repeat(32) + "project", id = crypto.randomUUID();
-  const group = path.join(home, "sessions", "project-0000000000000001"), dir = path.join(group, id);
+  const cwd = "/workspace/" + "long folder/".repeat(32) + "project",
+    id = crypto.randomUUID();
+  const group = path.join(home, "sessions", "project-0000000000000001"),
+    dir = path.join(group, id);
   fs.mkdirSync(dir, { recursive: true });
-  const marker = path.join(group, ".cwd"), summary = path.join(dir, "summary.json");
+  const marker = path.join(group, ".cwd"),
+    summary = path.join(dir, "summary.json");
   fs.writeFileSync(marker, cwd);
   fs.writeFileSync(summary, JSON.stringify({ info: { id, cwd } }));
-  fs.writeFileSync(path.join(dir, "signals.json"), JSON.stringify({ contextTokensUsed: 15, contextWindowTokens: 200 }));
-  const read = () => readGrokSessionContext({ home, cwd, sessionId: id, sinceMs: 0, untilMs: Date.now() });
+  fs.writeFileSync(
+    path.join(dir, "signals.json"),
+    JSON.stringify({ contextTokensUsed: 15, contextWindowTokens: 200 }),
+  );
+  const read = () =>
+    readGrokSessionContext({ home, cwd, sessionId: id, sinceMs: 0, untilMs: Date.now() });
   assert.equal(read().usedTokens, 15);
   fs.writeFileSync(marker, cwd + "-other");
   assert.equal(read(), null);
@@ -864,9 +1209,10 @@ test("spawn PATH includes the real user's local bin while retaining native HOME"
     const env = fixture.spawns[0].options.env;
     assert.equal(env.HOME, fixture.userHome);
     assert.equal(env.GROK_HOME, fixture.nativeHome);
-    assert.equal(env.PATH.split(path.delimiter).includes(
-      path.join(realHome, ".local", "bin"),
-    ), true);
+    assert.equal(
+      env.PATH.split(path.delimiter).includes(path.join(realHome, ".local", "bin")),
+      true,
+    );
     await fixture.adapter.stopAll();
   } finally {
     fixture.cleanup();
@@ -924,8 +1270,14 @@ test("DIRECT proxy resolution never falls back to parent proxy variables", async
     await acquire(fixture);
     const env = fixture.spawns[0].options.env;
     for (const name of [
-      "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
-    ]) assert.equal(env[name], undefined);
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
+    ])
+      assert.equal(env[name], undefined);
     assert.equal(env.NO_PROXY, "localhost,127.0.0.1,::1,.local");
     assert.equal(env.no_proxy, "localhost,127.0.0.1,::1,.local");
     await fixture.adapter.stopAll();
@@ -950,7 +1302,9 @@ test("resolver failure falls back only to validated proxy variables", async () =
       SECRET_TOKEN: "must-not-leak",
       OTHER_ENV: "must-not-leak-either",
     },
-    resolveProxy: async () => { throw new Error("proxy resolver unavailable"); },
+    resolveProxy: async () => {
+      throw new Error("proxy resolver unavailable");
+    },
   });
   try {
     await acquire(fixture);
@@ -961,10 +1315,7 @@ test("resolver failure falls back only to validated proxy variables", async () =
     assert.equal(env.http_proxy, "http://127.0.0.1:7898");
     assert.equal(env.https_proxy, "https://127.0.0.1:7899");
     assert.equal(env.all_proxy, "socks4://127.0.0.1:1080");
-    assert.equal(
-      env.NO_PROXY,
-      "localhost,127.0.0.1,::1,.local,example.test,.internal.test",
-    );
+    assert.equal(env.NO_PROXY, "localhost,127.0.0.1,::1,.local,example.test,.internal.test");
     assert.equal(env.no_proxy, "localhost,127.0.0.1,::1,.local");
     assert.equal(env.SECRET_TOKEN, undefined);
     assert.equal(env.OTHER_ENV, undefined);
@@ -978,7 +1329,9 @@ test("a stalled proxy resolver times out into the validated parent fallback", as
   const fixture = fixtureOptions(standardServer(), {
     initializeTimeoutMs: 10,
     parentEnv: {
-      HOME: os.homedir(), PATH: "/usr/bin:/bin", HTTPS_PROXY: "http://127.0.0.1:7897",
+      HOME: os.homedir(),
+      PATH: "/usr/bin:/bin",
+      HTTPS_PROXY: "http://127.0.0.1:7897",
     },
     resolveProxy: () => new Promise(() => {}),
   });
@@ -999,24 +1352,22 @@ test("stop and stopAll fence a pending proxy resolver before process spawn", asy
     const fixture = fixtureOptions(standardServer(), {
       resolveProxy() {
         resolverStarted = true;
-        return new Promise((resolve) => { releaseProxy = resolve; });
+        return new Promise((resolve) => {
+          releaseProxy = resolve;
+        });
       },
     });
     try {
       const acquiring = acquire(fixture);
       acquiring.catch(() => {});
       await waitFor(() => resolverStarted, `${mode} pending proxy resolver`);
-      const stopping = mode === "stopAll"
-        ? fixture.adapter.stopAll()
-        : fixture.adapter.stop(binding());
+      const stopping =
+        mode === "stopAll" ? fixture.adapter.stopAll() : fixture.adapter.stop(binding());
       assert.equal(fixture.spawns.length, 0);
       assert.equal(fixture.children.length, 0);
       releaseProxy("DIRECT");
       await stopping;
-      await assert.rejects(
-        acquiring,
-        (error) => error.code === "RUNTIME_HOST_TERMINATED",
-      );
+      await assert.rejects(acquiring, (error) => error.code === "RUNTIME_HOST_TERMINATED");
       assert.equal(fixture.spawns.length, 0);
       assert.equal(fixture.children.length, 0);
       assert.equal(fixture.pool.entries.size, 0);
@@ -1038,14 +1389,22 @@ test("parent proxy fallback rejects zero or invalid ports, CRLF, credentials, an
       https_proxy: "https://[::1]:0",
       all_proxy: "socks5://user:password@127.0.0.1:1080",
     },
-    resolveProxy: async () => { throw new Error("proxy resolver unavailable"); },
+    resolveProxy: async () => {
+      throw new Error("proxy resolver unavailable");
+    },
   });
   try {
     await acquire(fixture);
     const env = fixture.spawns[0].options.env;
     for (const name of [
-      "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
-    ]) assert.equal(env[name], undefined);
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "ALL_PROXY",
+      "http_proxy",
+      "https_proxy",
+      "all_proxy",
+    ])
+      assert.equal(env[name], undefined);
     assert.equal(env.NO_PROXY, "localhost,127.0.0.1,::1,.local");
     assert.equal(env.no_proxy, "localhost,127.0.0.1,::1,.local");
     await fixture.adapter.stopAll();
@@ -1107,7 +1466,9 @@ test("unsafe or oversized resolved proxies fail closed without environment injec
   for (const resolution of unsafeResolutions) {
     const fixture = fixtureOptions(standardServer(), {
       parentEnv: {
-        HOME: os.homedir(), PATH: "/usr/bin:/bin", SECRET_TOKEN: "must-not-leak",
+        HOME: os.homedir(),
+        PATH: "/usr/bin:/bin",
+        SECRET_TOKEN: "must-not-leak",
       },
       resolveProxy: async () => resolution,
     });
@@ -1115,8 +1476,14 @@ test("unsafe or oversized resolved proxies fail closed without environment injec
       await acquire(fixture);
       const env = fixture.spawns[0].options.env;
       for (const name of [
-        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
-      ]) assert.equal(env[name], undefined);
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+      ])
+        assert.equal(env[name], undefined);
       assert.equal(env.NO_PROXY, "localhost,127.0.0.1,::1,.local");
       assert.equal(env.no_proxy, "localhost,127.0.0.1,::1,.local");
       assert.equal(env.SECRET_TOKEN, undefined);
@@ -1142,10 +1509,12 @@ test("repeated MCP descriptors replace one-shot secrets without exhausting the h
           name: "shoggoth-controlled",
           command: helper,
           args: [],
-          env: [{
-            name: "SHOGGOTH_RUNTIME_MCP_GATE_NONCE",
-            value: `gate-nonce-${String(descriptorSequence).padStart(4, "0")}`,
-          }],
+          env: [
+            {
+              name: "SHOGGOTH_RUNTIME_MCP_GATE_NONCE",
+              value: `gate-nonce-${String(descriptorSequence).padStart(4, "0")}`,
+            },
+          ],
         };
       },
     });
@@ -1160,10 +1529,7 @@ test("repeated MCP descriptors replace one-shot secrets without exhausting the h
       });
     }
     assert.equal(descriptorSequence, 301);
-    assert.deepEqual(runtime.registeredSecrets, [
-      "persistent-service-secret",
-      "gate-nonce-0301",
-    ]);
+    assert.deepEqual(runtime.registeredSecrets, ["persistent-service-secret", "gate-nonce-0301"]);
     assert.equal(runtime.registeredSecrets.includes(firstNonce), false);
     await fixture.adapter.stopAll();
   } finally {
@@ -1178,26 +1544,36 @@ test("ACP permission options retain distinct scopes and return the exact selecte
     if (message.method === "session/prompt") {
       prompts.push(message);
       const index = prompts.length;
-      setImmediate(() => child.send({
-        jsonrpc: "2.0",
-        id: `permission-${index}`,
-        method: "session/request_permission",
-        params: {
-          sessionId: message.params.sessionId,
-          toolCall: {
-            toolCallId: `tool-${index}`,
-            kind: index === 1 ? "execute" : "edit",
-            title: index === 1 ? "Run tests" : "Edit file",
-            rawInput: { command: "npm test" },
+      setImmediate(() =>
+        child.send({
+          jsonrpc: "2.0",
+          id: `permission-${index}`,
+          method: "session/request_permission",
+          params: {
+            sessionId: message.params.sessionId,
+            toolCall: {
+              toolCallId: `tool-${index}`,
+              kind: index === 1 ? "execute" : "edit",
+              title: index === 1 ? "Run tests" : "Edit file",
+              rawInput: { command: "npm test" },
+            },
+            options: [
+              { optionId: `once-${index}`, name: "Once", kind: "allow_once" },
+              {
+                optionId: "allow_always_mcp_tool",
+                name: "Always allow this tool",
+                kind: "allow_always",
+              },
+              {
+                optionId: "allow_always_mcp_server",
+                name: "Always allow this server",
+                kind: "allow_always",
+              },
+              { optionId: `reject-${index}`, name: "Reject", kind: "reject_once" },
+            ],
           },
-          options: [
-            { optionId: `once-${index}`, name: "Once", kind: "allow_once" },
-            { optionId: "allow_always_mcp_tool", name: "Always allow this tool", kind: "allow_always" },
-            { optionId: "allow_always_mcp_server", name: "Always allow this server", kind: "allow_always" },
-            { optionId: `reject-${index}`, name: "Reject", kind: "reject_once" },
-          ],
-        },
-      }));
+        }),
+      );
       return NO_RESPONSE;
     }
     if (typeof message.id === "string" && message.id.startsWith("permission-")) {
@@ -1213,34 +1589,52 @@ test("ACP permission options retain distinct scopes and return the exact selecte
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const approvals = [];
-    runtime.registerServerRequestHandler("item/commandExecution/requestApproval", async (params) => {
-      approvals.push(["command", params]);
-      return { decision: "accept", approvalChoice: "runtime:2" };
-    });
+    runtime.registerServerRequestHandler(
+      "item/commandExecution/requestApproval",
+      async (params) => {
+        approvals.push(["command", params]);
+        return { decision: "accept", approvalChoice: "runtime:2" };
+      },
+    );
     runtime.registerServerRequestHandler("item/fileChange/requestApproval", async (params) => {
       approvals.push(["file", params]);
       return { decision: "decline" };
     });
     const first = await runtime.turnStart({
-      sessionId: "session-1", operationId: "permission-op-1", prompt: "one",
+      sessionId: "session-1",
+      operationId: "permission-op-1",
+      prompt: "one",
     });
     await waitFor(() => reverseResponses.length === 1, "allow permission response");
     const second = await runtime.turnStart({
-      sessionId: "session-1", operationId: "permission-op-2", prompt: "two",
+      sessionId: "session-1",
+      operationId: "permission-op-2",
+      prompt: "two",
     });
     await waitFor(() => reverseResponses.length === 2, "deny permission response");
     assert.notEqual(first.turn.id, second.turn.id);
-    assert.deepEqual(reverseResponses.map((message) => message.result), [
-      { outcome: { outcome: "selected", optionId: "allow_always_mcp_server" } },
-      { outcome: { outcome: "selected", optionId: "reject-2" } },
-    ]);
-    assert.deepEqual(approvals.map(([kind]) => kind), ["command", "file"]);
+    assert.deepEqual(
+      reverseResponses.map((message) => message.result),
+      [
+        { outcome: { outcome: "selected", optionId: "allow_always_mcp_server" } },
+        { outcome: { outcome: "selected", optionId: "reject-2" } },
+      ],
+    );
+    assert.deepEqual(
+      approvals.map(([kind]) => kind),
+      ["command", "file"],
+    );
     assert.equal(approvals[0][1].turnId, first.turn.id);
     assert.equal(approvals[0][1].sessionApprovalAvailable, false);
     assert.deepEqual(approvals[0][1].approvalOptions, [
       { choice: "once", label: "Once", kind: "allow_once" },
       { choice: "runtime:1", label: "Always allow this tool", kind: "allow_always", scope: "tool" },
-      { choice: "runtime:2", label: "Always allow this server", kind: "allow_always", scope: "server" },
+      {
+        choice: "runtime:2",
+        label: "Always allow this server",
+        kind: "allow_always",
+        scope: "server",
+      },
       { choice: "deny", label: "Reject", kind: "reject_once" },
     ]);
     assert.deepEqual(approvals[0][1].toolInput, { command: "npm test" });
@@ -1263,18 +1657,31 @@ test("ACP permission responses reject ambiguous, unoffered, or mismatched choice
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
       prompts.push(message);
-      setImmediate(() => child.send({ jsonrpc: "2.0", id: `scope-${prompts.length}`,
-        method: "session/request_permission", params: {
-          sessionId: message.params.sessionId,
-          toolCall: { toolCallId: `scope-tool-${prompts.length}`, kind: "execute", title: "Run tests" },
-          options: [
-            { optionId: "once", name: "Allow once", kind: "allow_once" },
-            { optionId: "allow_always_mcp_tool", name: "Always allow this tool", kind: "allow_always" },
-            { optionId: "__proto__", name: "Custom remembered scope", kind: "allow_always" },
-            { optionId: "reject", name: "Reject", kind: "reject_once" },
-          ],
-        },
-      }));
+      setImmediate(() =>
+        child.send({
+          jsonrpc: "2.0",
+          id: `scope-${prompts.length}`,
+          method: "session/request_permission",
+          params: {
+            sessionId: message.params.sessionId,
+            toolCall: {
+              toolCallId: `scope-tool-${prompts.length}`,
+              kind: "execute",
+              title: "Run tests",
+            },
+            options: [
+              { optionId: "once", name: "Allow once", kind: "allow_once" },
+              {
+                optionId: "allow_always_mcp_tool",
+                name: "Always allow this tool",
+                kind: "allow_always",
+              },
+              { optionId: "__proto__", name: "Custom remembered scope", kind: "allow_always" },
+              { optionId: "reject", name: "Reject", kind: "reject_once" },
+            ],
+          },
+        }),
+      );
       return NO_RESPONSE;
     }
     if (typeof message.id === "string" && message.id.startsWith("scope-") && !message.method) {
@@ -1289,14 +1696,27 @@ test("ACP permission responses reject ambiguous, unoffered, or mismatched choice
     const runtime = await acquire(fixture);
     await startSession(runtime);
     let decisionIndex = 0;
-    runtime.registerServerRequestHandler("item/commandExecution/requestApproval", async (params) => {
-      assert.deepEqual(params.approvalOptions[2], {
-        choice: "runtime:2", label: "Custom remembered scope", kind: "allow_always",
-      }, "unknown option ids must not inherit an invented scope");
-      return cases[decisionIndex++];
-    });
+    runtime.registerServerRequestHandler(
+      "item/commandExecution/requestApproval",
+      async (params) => {
+        assert.deepEqual(
+          params.approvalOptions[2],
+          {
+            choice: "runtime:2",
+            label: "Custom remembered scope",
+            kind: "allow_always",
+          },
+          "unknown option ids must not inherit an invented scope",
+        );
+        return cases[decisionIndex++];
+      },
+    );
     for (let index = 0; index < cases.length; index++) {
-      await runtime.turnStart({ sessionId: "session-1", operationId: `scope-op-${index}`, prompt: "test scope" });
+      await runtime.turnStart({
+        sessionId: "session-1",
+        operationId: `scope-op-${index}`,
+        prompt: "test scope",
+      });
       await waitFor(() => responses.length === index + 1, "permission scope result");
     }
     assert.deepEqual(responses, [
@@ -1304,7 +1724,9 @@ test("ACP permission responses reject ambiguous, unoffered, or mismatched choice
       { outcome: { outcome: "selected", optionId: "allow_always_mcp_tool" } },
     ]);
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("ACP permission wait pauses both reverse-request and active prompt deadlines", async () => {
@@ -1315,24 +1737,26 @@ test("ACP permission wait pauses both reverse-request and active prompt deadline
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
       prompt = message;
-      setImmediate(() => child.send({
-        jsonrpc: "2.0",
-        id: "permission-unbounded",
-        method: "session/request_permission",
-        params: {
-          sessionId: message.params.sessionId,
-          toolCall: {
-            toolCallId: "tool-unbounded",
-            kind: "execute",
-            title: "Run a long-approved command",
-            rawInput: { command: "npm test" },
+      setImmediate(() =>
+        child.send({
+          jsonrpc: "2.0",
+          id: "permission-unbounded",
+          method: "session/request_permission",
+          params: {
+            sessionId: message.params.sessionId,
+            toolCall: {
+              toolCallId: "tool-unbounded",
+              kind: "execute",
+              title: "Run a long-approved command",
+              rawInput: { command: "npm test" },
+            },
+            options: [
+              { optionId: "once", name: "Once", kind: "allow_once" },
+              { optionId: "reject", name: "Reject", kind: "reject_once" },
+            ],
           },
-          options: [
-            { optionId: "once", name: "Once", kind: "allow_once" },
-            { optionId: "reject", name: "Reject", kind: "reject_once" },
-          ],
-        },
-      }));
+        }),
+      );
       return NO_RESPONSE;
     }
     if (message.id === "permission-unbounded" && !message.method) {
@@ -1352,10 +1776,14 @@ test("ACP permission wait pauses both reverse-request and active prompt deadline
     });
     runtime.registerServerRequestHandler("item/commandExecution/requestApproval", async () => {
       approvalCalls += 1;
-      return new Promise((resolve) => { resolveDecision = resolve; });
+      return new Promise((resolve) => {
+        resolveDecision = resolve;
+      });
     });
     await runtime.turnStart({
-      sessionId: "session-1", operationId: "permission-unbounded-op", prompt: "wait for approval",
+      sessionId: "session-1",
+      operationId: "permission-unbounded-op",
+      prompt: "wait for approval",
     });
     await waitFor(() => approvalCalls === 1, "unbounded permission handler");
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1378,17 +1806,21 @@ test("turn interrupt sends ACP cancel and reconciles a canceled local turn", asy
   let prompt;
   let releaseCancel;
   let cancelSeenResolve;
-  const cancelSeen = new Promise((resolve) => { cancelSeenResolve = resolve; });
+  const cancelSeen = new Promise((resolve) => {
+    cancelSeenResolve = resolve;
+  });
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
       prompt = message;
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "thinking" },
-        },
-      }));
+      setImmediate(() =>
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "thinking" },
+          },
+        }),
+      );
       return NO_RESPONSE;
     }
     if (message.method === "session/cancel" && prompt) {
@@ -1406,13 +1838,19 @@ test("turn interrupt sends ACP cancel and reconciles a canceled local turn", asy
       if (event.type === "complete") completion.push(event);
     });
     const started = await runtime.turnStart({
-      sessionId: "session-1", operationId: "cancel-op", prompt: "long task",
+      sessionId: "session-1",
+      operationId: "cancel-op",
+      prompt: "long task",
     });
     let interruptSettled = false;
     const interrupt = runtime.turnInterrupt({ sessionId: "session-1", turnId: started.turn.id });
     void interrupt.then(
-      () => { interruptSettled = true; },
-      () => { interruptSettled = true; },
+      () => {
+        interruptSettled = true;
+      },
+      () => {
+        interruptSettled = true;
+      },
     );
     await cancelSeen;
     await new Promise((resolve) => setImmediate(resolve));
@@ -1423,7 +1861,10 @@ test("turn interrupt sends ACP cancel and reconciles a canceled local turn", asy
     assert.equal(completion[0].status, "canceled");
     const read = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
     assert.equal(read.session.turns[0].status, "canceled");
-    assert.equal(fixture.children[0].messages.some((item) => item.method === "session/cancel"), true);
+    assert.equal(
+      fixture.children[0].messages.some((item) => item.method === "session/cancel"),
+      true,
+    );
     await fixture.adapter.stopAll();
   } finally {
     fixture.cleanup();
@@ -1435,13 +1876,15 @@ test("turn interrupt does not acknowledge a normal end_turn as cancellation", as
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
       prompt = message;
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "finishing" },
-        },
-      }));
+      setImmediate(() =>
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "finishing" },
+          },
+        }),
+      );
       return NO_RESPONSE;
     }
     if (message.method === "session/cancel" && prompt) {
@@ -1454,7 +1897,9 @@ test("turn interrupt does not acknowledge a normal end_turn as cancellation", as
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const started = await runtime.turnStart({
-      sessionId: "session-1", operationId: "end-before-cancel", prompt: "finish",
+      sessionId: "session-1",
+      operationId: "end-before-cancel",
+      prompt: "finish",
     });
     await assert.rejects(
       runtime.turnInterrupt({ sessionId: "session-1", turnId: started.turn.id }),
@@ -1471,13 +1916,15 @@ test("turn interrupt does not acknowledge a normal end_turn as cancellation", as
 test("turn interrupt does not acknowledge transport loss as cancellation", async () => {
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "accepted" },
-        },
-      }));
+      setImmediate(() =>
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "accepted" },
+          },
+        }),
+      );
       return NO_RESPONSE;
     }
     if (message.method === "session/cancel") child.closeProcess();
@@ -1488,11 +1935,14 @@ test("turn interrupt does not acknowledge transport loss as cancellation", async
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const started = await runtime.turnStart({
-      sessionId: "session-1", operationId: "transport-loss-cancel", prompt: "stop",
+      sessionId: "session-1",
+      operationId: "transport-loss-cancel",
+      prompt: "stop",
     });
     await assert.rejects(
       runtime.turnInterrupt({ sessionId: "session-1", turnId: started.turn.id }),
-      (error) => typeof error.code === "string" && error.code !== "RUNTIME_TURN_CANCEL_NOT_CONFIRMED",
+      (error) =>
+        typeof error.code === "string" && error.code !== "RUNTIME_TURN_CANCEL_NOT_CONFIRMED",
     );
     await assert.rejects(runtime.terminated);
     const receipt = runtime.host.ledger.snapshot().sessions[0].turns[0];
@@ -1526,7 +1976,9 @@ test("operationId is durable idempotency: duplicates never replay and conflicts 
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const input = {
-      sessionId: "session-1", operationId: "same-operation", prompt: "same prompt",
+      sessionId: "session-1",
+      operationId: "same-operation",
+      prompt: "same prompt",
     };
     const first = await runtime.turnStart(input);
     await waitFor(async () => {
@@ -1550,29 +2002,46 @@ test("operationId is durable idempotency: duplicates never replay and conflicts 
 for (const queued of [true, false]) {
   test(`native ${queued ? "queued" : "running"} receipt accepts a quiet prompt before model output`, async () => {
     let prompt;
-    const fixture = fixtureOptions(standardServer((message, child) => {
-      if (message.method !== "session/prompt") return undefined;
-      prompt = message;
-      const text = message.params.prompt[0].text;
-      child.sendNotification("_x.ai/queue/changed", {
-        sessionId: message.params.sessionId,
-        entries: queued ? [{ id: "native-prompt-1", version: 0, kind: "prompt", text, position: 0 }] : [],
-        ...(queued ? {} : { runningPromptId: "native-prompt-1", runningText: text, runningKind: "prompt" }),
-      });
-      return NO_RESPONSE;
-    }), { acceptanceTimeoutMs: 20 });
+    const fixture = fixtureOptions(
+      standardServer((message, child) => {
+        if (message.method !== "session/prompt") return undefined;
+        prompt = message;
+        const text = message.params.prompt[0].text;
+        child.sendNotification("_x.ai/queue/changed", {
+          sessionId: message.params.sessionId,
+          entries: queued
+            ? [{ id: "native-prompt-1", version: 0, kind: "prompt", text, position: 0 }]
+            : [],
+          ...(queued
+            ? {}
+            : { runningPromptId: "native-prompt-1", runningText: text, runningKind: "prompt" }),
+        });
+        return NO_RESPONSE;
+      }),
+      { acceptanceTimeoutMs: 20 },
+    );
     const keepAlive = setTimeout(() => {}, 1_000);
     try {
       const runtime = await acquire(fixture);
       await startSession(runtime);
-      const input = { sessionId: "session-1", operationId: "quiet-operation", prompt: "think first" };
+      const input = {
+        sessionId: "session-1",
+        operationId: "quiet-operation",
+        prompt: "think first",
+      };
       const turn = await runtime.turnStart(input);
       await new Promise((resolve) => setTimeout(resolve, 45));
       const read = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
       assert.equal(read.session.turns[0].status, "inProgress");
-      assert.equal(fixture.children[0].messages.some((item) => item.method === "session/cancel"), false);
+      assert.equal(
+        fixture.children[0].messages.some((item) => item.method === "session/cancel"),
+        false,
+      );
       assert.equal((await runtime.turnStart(input)).turn.id, turn.turn.id);
-      assert.equal(fixture.children[0].messages.filter((item) => item.method === "session/prompt").length, 1);
+      assert.equal(
+        fixture.children[0].messages.filter((item) => item.method === "session/prompt").length,
+        1,
+      );
       fixture.children[0].sendResult(prompt.id, { stopReason: "end_turn" });
       await waitFor(() => runtime.host.activeTurns.size === 0, "quiet prompt completion");
       await fixture.adapter.stopAll();
@@ -1585,152 +2054,263 @@ for (const queued of [true, false]) {
 
 test("native retries expose bounded status for the accepted prompt without replay or private diagnostics", async () => {
   let pending;
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method !== "session/prompt") return undefined;
-    pending = message;
-    child.sendNotification("_x.ai/queue/changed", { sessionId: message.params.sessionId,
-      entries: [{ id: "native-retry-current", kind: "prompt", text: message.params.prompt[0].text }] });
-    return NO_RESPONSE;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method !== "session/prompt") return undefined;
+      pending = message;
+      child.sendNotification("_x.ai/queue/changed", {
+        sessionId: message.params.sessionId,
+        entries: [
+          { id: "native-retry-current", kind: "prompt", text: message.params.prompt[0].text },
+        ],
+      });
+      return NO_RESPONSE;
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const events = [];
-    runtime.host.subscribe(event => events.push(event));
-    await runtime.turnStart({ sessionId: "session-1", operationId: "retry-observation", prompt: "check" });
-    const active = runtime.host.activeTurns.get("session-1");
-    const retry = { sessionUpdate: "retry_state", type: "retrying", attempt: 1, max_retries: 15,
-      reason: "API error (status 500 Internal Server Error): The model is currently at capacity due to high demand. private provider trace" };
-    const notify = (update, sessionId = "session-1", timestamp = Date.now()) => runtime.host._onNotification({
-      method: "_x.ai/session/update", params: { sessionId, update, _meta: { agentTimestampMs: timestamp } },
+    runtime.host.subscribe((event) => events.push(event));
+    await runtime.turnStart({
+      sessionId: "session-1",
+      operationId: "retry-observation",
+      prompt: "check",
     });
+    const active = runtime.host.activeTurns.get("session-1");
+    const retry = {
+      sessionUpdate: "retry_state",
+      type: "retrying",
+      attempt: 1,
+      max_retries: 15,
+      reason:
+        "API error (status 500 Internal Server Error): The model is currently at capacity due to high demand. private provider trace",
+    };
+    const notify = (update, sessionId = "session-1", timestamp = Date.now()) =>
+      runtime.host._onNotification({
+        method: "_x.ai/session/update",
+        params: { sessionId, update, _meta: { agentTimestampMs: timestamp } },
+      });
     notify(retry, "other-session");
     notify(retry, "session-1", active.createdAt - 1);
     notify({ ...retry, prompt_id: "stale-prompt" });
     notify({ ...retry, attempt: -1 });
-    runtime.host._onQueueChanged({ sessionId: "session-1", runningPromptId: "another-prompt",
-      runningKind: "prompt", runningText: "other request",
-      entries: [{ id: active.nativePromptId, kind: "prompt", text: active.promptText }] });
+    runtime.host._onQueueChanged({
+      sessionId: "session-1",
+      runningPromptId: "another-prompt",
+      runningKind: "prompt",
+      runningText: "other request",
+      entries: [{ id: active.nativePromptId, kind: "prompt", text: active.promptText }],
+    });
     notify(retry);
-    assert.equal(events.filter(event => event.type === "status").length, 0);
-    runtime.host._onQueueChanged({ sessionId: "session-1", entries: [],
-      runningPromptId: active.nativePromptId, runningKind: "prompt", runningText: active.promptText });
+    assert.equal(events.filter((event) => event.type === "status").length, 0);
+    runtime.host._onQueueChanged({
+      sessionId: "session-1",
+      entries: [],
+      runningPromptId: active.nativePromptId,
+      runningKind: "prompt",
+      runningText: active.promptText,
+    });
     notify(retry);
     notify({ ...retry, attempt: 2 });
-    assert.deepEqual(events.filter(event => event.type === "status").map(({ status, reason }) => ({ status, reason })),
-      [{ status: "retrying", reason: "RUNTIME_UPSTREAM_UNAVAILABLE" }]);
-    runtime.host._onNotification({ method: "session/update", params: { sessionId: "session-1",
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "recovered" } } } });
-    assert.equal(events.filter(event => event.type === "status").at(-1).status, "running");
+    assert.deepEqual(
+      events
+        .filter((event) => event.type === "status")
+        .map(({ status, reason }) => ({ status, reason })),
+      [{ status: "retrying", reason: "RUNTIME_UPSTREAM_UNAVAILABLE" }],
+    );
+    runtime.host._onNotification({
+      method: "session/update",
+      params: {
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "recovered" },
+        },
+      },
+    });
+    assert.equal(events.filter((event) => event.type === "status").at(-1).status, "running");
     assert.equal(JSON.stringify(events).includes("private provider trace"), false);
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 1);
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/prompt").length,
+      1,
+    );
     fixture.children[0].sendResult(pending.id, { stopReason: "end_turn" });
     await waitFor(() => runtime.host.activeTurns.size === 0, "retry recovery completion");
     const count = events.length;
     notify(retry);
     assert.equal(events.length, count, "late retry cannot resurrect a completed turn");
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("native failure categories require the exact prompt receipt and survive session reads", async () => {
   const cases = [
-    ["native-current", "API error (status 402 Payment Required): Grok Build usage balance exhausted", "RUNTIME_QUOTA_EXHAUSTED"],
-    ["native-stale", "API error (status 402 Payment Required): Grok Build usage balance exhausted", "GROK_BUILD_TURN_FAILED"],
+    [
+      "native-current",
+      "API error (status 402 Payment Required): Grok Build usage balance exhausted",
+      "RUNTIME_QUOTA_EXHAUSTED",
+    ],
+    [
+      "native-stale",
+      "API error (status 402 Payment Required): Grok Build usage balance exhausted",
+      "GROK_BUILD_TURN_FAILED",
+    ],
     ["native-current", "User account is blocked", "RUNTIME_ACCOUNT_BLOCKED"],
-    ["native-current", "API error (status 429 Too Many Requests): rate limit exceeded", "RUNTIME_RATE_LIMITED"],
+    [
+      "native-current",
+      "API error (status 429 Too Many Requests): rate limit exceeded",
+      "RUNTIME_RATE_LIMITED",
+    ],
     ["native-current", "Unexpected upstream error", "GROK_BUILD_TURN_FAILED"],
   ];
   for (const [promptId, diagnostic, expectedCode] of cases) {
-    const fixture = fixtureOptions(standardServer((message, child) => {
-      if (message.method !== "session/prompt") return undefined;
-      child.sendNotification("_x.ai/queue/changed", { sessionId: message.params.sessionId,
-        entries: [{ id: "native-current", kind: "prompt", text: message.params.prompt[0].text }] });
-      child.sendNotification("_x.ai/session/update", { sessionId: message.params.sessionId,
-        update: { sessionUpdate: "turn_completed", prompt_id: promptId, stop_reason: "error", agent_result: diagnostic } });
-      return { stopReason: "refusal" };
-    }));
+    const fixture = fixtureOptions(
+      standardServer((message, child) => {
+        if (message.method !== "session/prompt") return undefined;
+        child.sendNotification("_x.ai/queue/changed", {
+          sessionId: message.params.sessionId,
+          entries: [{ id: "native-current", kind: "prompt", text: message.params.prompt[0].text }],
+        });
+        child.sendNotification("_x.ai/session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "turn_completed",
+            prompt_id: promptId,
+            stop_reason: "error",
+            agent_result: diagnostic,
+          },
+        });
+        return { stopReason: "refusal" };
+      }),
+    );
     try {
       const runtime = await acquire(fixture);
       await startSession(runtime);
       const events = [];
-      runtime.host.subscribe(event => events.push(event));
-      await runtime.turnStart({ sessionId: "session-1", operationId: "failure-check", prompt: "check" });
+      runtime.host.subscribe((event) => events.push(event));
+      await runtime.turnStart({
+        sessionId: "session-1",
+        operationId: "failure-check",
+        prompt: "check",
+      });
       await waitFor(() => runtime.host.activeTurns.size === 0, "failure completion");
       const { session } = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
       assert.equal(session.turns[0].status, "failed");
       assert.equal(session.turns[0].errorCode, expectedCode);
       assert.equal(JSON.stringify(session).includes(diagnostic), false);
-      const failure = events.find(event => event.type === "complete")?.failure;
+      const failure = events.find((event) => event.type === "complete")?.failure;
       if (promptId === "native-current") assert.equal(failure?.message, diagnostic);
       else assert.equal(failure, undefined, "a stale native prompt cannot supply the error reason");
       await fixture.adapter.stopAll();
-    } finally { fixture.cleanup(); }
+    } finally {
+      fixture.cleanup();
+    }
   }
 });
 
 test("prompt RPC errors retain provider limits with or without an earlier queue receipt", async () => {
   for (const accepted of [false, true]) {
     for (const [diagnostic, expectedCode] of [
-      ["API error (status 402 Payment Required): Grok Build usage balance exhausted", "RUNTIME_QUOTA_EXHAUSTED"],
+      [
+        "API error (status 402 Payment Required): Grok Build usage balance exhausted",
+        "RUNTIME_QUOTA_EXHAUSTED",
+      ],
       ["API error (status 429 Too Many Requests): rate limit exceeded", "RUNTIME_RATE_LIMITED"],
       ["Unexpected upstream error", "GROK_ACP_REMOTE_ERROR"],
     ]) {
-      const fixture = fixtureOptions(standardServer((message, child) => {
-        if (message.method !== "session/prompt") return undefined;
-        if (accepted) child.sendNotification("_x.ai/queue/changed", { sessionId: message.params.sessionId,
-          entries: [{ id: "native-current", kind: "prompt", text: message.params.prompt[0].text }] });
-        return rpcError(-32603, `${diagnostic}; token=private-upstream-detail`);
-      }));
+      const fixture = fixtureOptions(
+        standardServer((message, child) => {
+          if (message.method !== "session/prompt") return undefined;
+          if (accepted)
+            child.sendNotification("_x.ai/queue/changed", {
+              sessionId: message.params.sessionId,
+              entries: [
+                { id: "native-current", kind: "prompt", text: message.params.prompt[0].text },
+              ],
+            });
+          return rpcError(-32603, `${diagnostic}; token=private-upstream-detail`);
+        }),
+      );
       try {
         const runtime = await acquire(fixture);
         await startSession(runtime);
         const events = [];
-        runtime.host.subscribe(event => events.push(event));
+        runtime.host.subscribe((event) => events.push(event));
         const input = { sessionId: "session-1", operationId: "rpc-failure-check", prompt: "check" };
         if (accepted) await runtime.turnStart(input);
         else await assert.rejects(runtime.turnStart(input), { code: expectedCode });
         await waitFor(() => runtime.host.activeTurns.size === 0, "RPC failure completion");
-        const { session } = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
+        const { session } = await runtime.sessionRead({
+          sessionId: "session-1",
+          includeTurns: true,
+        });
         assert.equal(session.turns[0].status, "failed");
         assert.equal(session.turns[0].errorCode, expectedCode);
-        if (accepted) assert.equal(events.find(event => event.type === "complete")?.errorCode, expectedCode);
+        if (accepted)
+          assert.equal(events.find((event) => event.type === "complete")?.errorCode, expectedCode);
         assert.equal(JSON.stringify([session, events]).includes("private-upstream-detail"), false);
-        if (accepted) assert.ok(events.find(event => event.type === "complete")?.failure.message.includes(diagnostic));
+        if (accepted)
+          assert.ok(
+            events.find((event) => event.type === "complete")?.failure.message.includes(diagnostic),
+          );
         if (accepted) assert.equal((await runtime.turnStart(input)).turn.status, "failed");
         else await assert.rejects(runtime.turnStart(input), { code: expectedCode });
-        assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 1);
+        assert.equal(
+          fixture.children[0].messages.filter((message) => message.method === "session/prompt")
+            .length,
+          1,
+        );
         await fixture.adapter.stopAll();
-      } finally { fixture.cleanup(); }
+      } finally {
+        fixture.cleanup();
+      }
     }
   }
 });
 
 test("native queue receipts must match the active session and exact prompt unambiguously", async () => {
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method !== "session/prompt") return undefined;
-    const sessionId = message.params.sessionId;
-    const text = message.params.prompt[0].text;
-    const entry = { id: "native-current", kind: "prompt", text, version: 0, position: 0 };
-    for (const params of [
-      null,
-      { sessionId, entries: "invalid" },
-      { sessionId: "another-session", entries: [entry] },
-      { sessionId, entries: [{ ...entry, text: "different prompt" }] },
-      { sessionId, entries: [{ ...entry, kind: "task" }] },
-      { sessionId, entries: [{ ...entry, id: "" }] },
-      { sessionId, entries: [entry, { ...entry, id: "ambiguous" }] },
-      { sessionId, entries: [], runningPromptId: "native-current", runningKind: "task", runningText: text },
-    ]) child.sendNotification("_x.ai/queue/changed", params);
-    return NO_RESPONSE;
-  }), { acceptanceTimeoutMs: 20 });
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method !== "session/prompt") return undefined;
+      const sessionId = message.params.sessionId;
+      const text = message.params.prompt[0].text;
+      const entry = { id: "native-current", kind: "prompt", text, version: 0, position: 0 };
+      for (const params of [
+        null,
+        { sessionId, entries: "invalid" },
+        { sessionId: "another-session", entries: [entry] },
+        { sessionId, entries: [{ ...entry, text: "different prompt" }] },
+        { sessionId, entries: [{ ...entry, kind: "task" }] },
+        { sessionId, entries: [{ ...entry, id: "" }] },
+        { sessionId, entries: [entry, { ...entry, id: "ambiguous" }] },
+        {
+          sessionId,
+          entries: [],
+          runningPromptId: "native-current",
+          runningKind: "task",
+          runningText: text,
+        },
+      ])
+        child.sendNotification("_x.ai/queue/changed", params);
+      return NO_RESPONSE;
+    }),
+    { acceptanceTimeoutMs: 20 },
+  );
   const keepAlive = setTimeout(() => {}, 1_000);
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
-    await assert.rejects(runtime.turnStart({
-      sessionId: "session-1", operationId: "unmatched-queue", prompt: "current prompt",
-    }), { code: "RUNTIME_TURN_ACCEPTANCE_UNKNOWN" });
+    await assert.rejects(
+      runtime.turnStart({
+        sessionId: "session-1",
+        operationId: "unmatched-queue",
+        prompt: "current prompt",
+      }),
+      { code: "RUNTIME_TURN_ACCEPTANCE_UNKNOWN" },
+    );
     assert.equal(runtime.host.state, "ready");
     await fixture.adapter.stopAll();
   } finally {
@@ -1742,18 +2322,24 @@ test("native queue receipts must match the active session and exact prompt unamb
 test("a stale native prompt id cannot accept a later identical prompt", async () => {
   let promptCount = 0;
   let secondPrompt;
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method !== "session/prompt") return undefined;
-    promptCount += 1;
-    const params = {
-      sessionId: message.params.sessionId, entries: [], runningPromptId: "old-native-prompt",
-      runningKind: "prompt", runningText: message.params.prompt[0].text,
-    };
-    child.sendNotification("_x.ai/queue/changed", params);
-    if (promptCount === 1) return rpcResult({ stopReason: "end_turn" });
-    secondPrompt = message;
-    return NO_RESPONSE;
-  }), { acceptanceTimeoutMs: 100 });
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method !== "session/prompt") return undefined;
+      promptCount += 1;
+      const params = {
+        sessionId: message.params.sessionId,
+        entries: [],
+        runningPromptId: "old-native-prompt",
+        runningKind: "prompt",
+        runningText: message.params.prompt[0].text,
+      };
+      child.sendNotification("_x.ai/queue/changed", params);
+      if (promptCount === 1) return rpcResult({ stopReason: "end_turn" });
+      secondPrompt = message;
+      return NO_RESPONSE;
+    }),
+    { acceptanceTimeoutMs: 100 },
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
@@ -1769,8 +2355,11 @@ test("a stale native prompt id cannot accept a later identical prompt", async ()
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(accepted, false);
     fixture.children[0].sendNotification("_x.ai/queue/changed", {
-      sessionId: "session-1", entries: [], runningPromptId: "new-native-prompt",
-      runningKind: "prompt", runningText: secondPrompt.params.prompt[0].text,
+      sessionId: "session-1",
+      entries: [],
+      runningPromptId: "new-native-prompt",
+      runningKind: "prompt",
+      runningText: secondPrompt.params.prompt[0].text,
     });
     await second;
     fixture.children[0].sendResult(secondPrompt.id, { stopReason: "end_turn" });
@@ -1783,22 +2372,29 @@ test("a stale native prompt id cannot accept a later identical prompt", async ()
 
 test("unproven prompt acceptance ignores auxiliary updates, remains unknown, and never replays", async () => {
   let promptCount = 0;
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/prompt") {
-      promptCount += 1;
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: { sessionUpdate: "usage_update", used: 1, size: 100 },
-      }));
-      return NO_RESPONSE;
-    }
-    return undefined;
-  }), { acceptanceTimeoutMs: 20 });
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/prompt") {
+        promptCount += 1;
+        setImmediate(() =>
+          child.sendNotification("session/update", {
+            sessionId: message.params.sessionId,
+            update: { sessionUpdate: "usage_update", used: 1, size: 100 },
+          }),
+        );
+        return NO_RESPONSE;
+      }
+      return undefined;
+    }),
+    { acceptanceTimeoutMs: 20 },
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const input = {
-      sessionId: "session-1", operationId: "unknown-operation", prompt: "maybe accepted",
+      sessionId: "session-1",
+      operationId: "unknown-operation",
+      prompt: "maybe accepted",
     };
     const keepAlive = setTimeout(() => {}, 1_000);
     try {
@@ -1824,19 +2420,27 @@ test("unproven prompt acceptance ignores auxiliary updates, remains unknown, and
   }
 });
 
-for (const [stopReason, status] of [["cancelled", "canceled"], ["end_turn", "completed"]]) {
-  test(`late ${stopReason} receipt releases a timed-out session without replay`, { timeout: 15_000 }, async (t) => {
+for (const [stopReason, status] of [
+  ["cancelled", "canceled"],
+  ["end_turn", "completed"],
+]) {
+  test(`late ${stopReason} receipt releases a timed-out session without replay`, {
+    timeout: 15_000,
+  }, async (t) => {
     let firstPrompt;
     let promptCount = 0;
-    const fixture = fixtureOptions(standardServer((message) => {
-      if (message.method !== "session/prompt") return undefined;
-      promptCount += 1;
-      if (promptCount === 1) {
-        firstPrompt = message;
-        return NO_RESPONSE;
-      }
-      return rpcResult({ stopReason: "end_turn" });
-    }), { acceptanceTimeoutMs: 20 });
+    const fixture = fixtureOptions(
+      standardServer((message) => {
+        if (message.method !== "session/prompt") return undefined;
+        promptCount += 1;
+        if (promptCount === 1) {
+          firstPrompt = message;
+          return NO_RESPONSE;
+        }
+        return rpcResult({ stopReason: "end_turn" });
+      }),
+      { acceptanceTimeoutMs: 20 },
+    );
     // The in-memory child has no process handle to keep unref'ed shutdown timers alive.
     const keepAlive = setInterval(() => {}, 1_000);
     t.after(() => clearInterval(keepAlive));
@@ -1844,7 +2448,9 @@ for (const [stopReason, status] of [["cancelled", "canceled"], ["end_turn", "com
       const runtime = await acquire(fixture);
       await startSession(runtime);
       const input = {
-        sessionId: "session-1", operationId: "slow-operation", prompt: "slow response",
+        sessionId: "session-1",
+        operationId: "slow-operation",
+        prompt: "slow response",
       };
       const events = [];
       runtime.subscribe((event) => events.push(event));
@@ -1859,8 +2465,11 @@ for (const [stopReason, status] of [["cancelled", "canceled"], ["end_turn", "com
       const read = await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
       assert.equal(read.session.turns[0].status, status);
       assert.equal(runtime.host.ledger.snapshot().sessions[0].turns[0].acceptance, "accepted");
-      assert.equal(events.some((event) => event.type === "complete"), false,
-        "the failed caller must not receive a second terminal event");
+      assert.equal(
+        events.some((event) => event.type === "complete"),
+        false,
+        "the failed caller must not receive a second terminal event",
+      );
       const duplicate = await runtime.turnStart(input);
       assert.equal(duplicate.turn.status, status);
       assert.equal(promptCount, 1, "the timed-out operation must not replay");
@@ -1884,21 +2493,26 @@ for (const [stopReason, status] of [["cancelled", "canceled"], ["end_turn", "com
 test("late explicit prompt rejection releases a timed-out session without replay", async () => {
   let firstPrompt;
   let promptCount = 0;
-  const fixture = fixtureOptions(standardServer((message) => {
-    if (message.method !== "session/prompt") return undefined;
-    promptCount += 1;
-    if (promptCount === 1) {
-      firstPrompt = message;
-      return NO_RESPONSE;
-    }
-    return rpcResult({ stopReason: "end_turn" });
-  }), { acceptanceTimeoutMs: 20 });
+  const fixture = fixtureOptions(
+    standardServer((message) => {
+      if (message.method !== "session/prompt") return undefined;
+      promptCount += 1;
+      if (promptCount === 1) {
+        firstPrompt = message;
+        return NO_RESPONSE;
+      }
+      return rpcResult({ stopReason: "end_turn" });
+    }),
+    { acceptanceTimeoutMs: 20 },
+  );
   const keepAlive = setTimeout(() => {}, 1_000);
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const input = {
-      sessionId: "session-1", operationId: "rejected-operation", prompt: "rejected later",
+      sessionId: "session-1",
+      operationId: "rejected-operation",
+      prompt: "rejected later",
     };
     await assert.rejects(runtime.turnStart(input), { code: "RUNTIME_TURN_ACCEPTANCE_UNKNOWN" });
     fixture.children[0].sendError(firstPrompt.id, { code: -32603, message: "request rejected" });
@@ -1925,7 +2539,9 @@ test("restart isolates unknown session acceptance without blocking confirmed ses
     if (message.method === "session/new") {
       sessionNewCount += 1;
       if (sessionNewCount === 2) return NO_RESPONSE;
-      return rpcResult({ sessionId: sessionNewCount === 1 ? "session-confirmed" : "session-fresh" });
+      return rpcResult({
+        sessionId: sessionNewCount === 1 ? "session-confirmed" : "session-fresh",
+      });
     }
     return NO_RESPONSE;
   };
@@ -1947,7 +2563,10 @@ test("restart isolates unknown session acceptance without blocking confirmed ses
     await fixture.adapter.stop(binding());
     const restarted = await acquire(fixture);
     const afterRestart = await restarted.sessionList({ limit: 100 });
-    assert.deepEqual(afterRestart.data.map((session) => session.source), ["chat:confirmed"]);
+    assert.deepEqual(
+      afterRestart.data.map((session) => session.source),
+      ["chat:confirmed"],
+    );
     await assert.rejects(
       startSession(restarted, "chat:unknown"),
       (error) => error.code === "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN",
@@ -1992,11 +2611,11 @@ test("native auth state does not fake account DTOs and sessions fail with generi
     assert.equal(runtime.capabilities["account.login"], false);
     assert.equal(runtime.capabilities["account.logout"], false);
     assert.equal(typeof runtime.accountLoginStart, "undefined");
-    await assert.rejects(
-      startSession(runtime),
-      (error) => error.code === "AUTH_REQUIRED",
+    await assert.rejects(startSession(runtime), (error) => error.code === "AUTH_REQUIRED");
+    assert.equal(
+      fixture.children[0].messages.some((item) => item.method === "authenticate"),
+      false,
     );
-    assert.equal(fixture.children[0].messages.some((item) => item.method === "authenticate"), false);
     await fixture.adapter.stopAll();
   } finally {
     fixture.cleanup();
@@ -2004,14 +2623,25 @@ test("native auth state does not fake account DTOs and sessions fail with generi
 });
 
 test("Grok reads billing for the active credential without a session or a model request", async () => {
-  const fixture = fixtureOptions(standardServer(message => {
-    if (message.method === "_x.ai/auth/info") return rpcResult({
-      firstName: "Kai", lastName: "Chen", email: "kai@example.test", principalId: "private-principal",
-    });
-    if (message.method !== "_x.ai/billing") return NO_RESPONSE;
-    return rpcResult({ config: { creditUsagePercent: 42, prepaidBalance: { val: 243 },
-      currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end: "2026-11-24T12:00:00Z" } } });
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message) => {
+      if (message.method === "_x.ai/auth/info")
+        return rpcResult({
+          firstName: "Kai",
+          lastName: "Chen",
+          email: "kai@example.test",
+          principalId: "private-principal",
+        });
+      if (message.method !== "_x.ai/billing") return NO_RESPONSE;
+      return rpcResult({
+        config: {
+          creditUsagePercent: 42,
+          prepaidBalance: { val: 243 },
+          currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end: "2026-11-24T12:00:00Z" },
+        },
+      });
+    }),
+  );
   try {
     const authPath = path.join(fixture.nativeHome, "auth.json");
     const runtime = await acquire(fixture, { control: true });
@@ -2021,30 +2651,48 @@ test("Grok reads billing for the active credential without a session or a model 
     assert.equal(result.status, "available");
     assert.equal(result.accountName, "Kai Chen");
     assert.match(result.quotaScope, /^[a-f0-9]{64}$/u);
-    assert.equal((await runtime.authenticationState({ includeQuotaScope: true })).quotaScope, result.quotaScope);
+    assert.equal(
+      (await runtime.authenticationState({ includeQuotaScope: true })).quotaScope,
+      result.quotaScope,
+    );
     assert.doesNotMatch(JSON.stringify(result), /private-principal|kai@example\.test/u);
     assert.deepEqual(result.windows, [
-      { label: null, durationMinutes: 10_080, usedPercent: 42, resetsAt: Date.parse("2026-11-24T12:00:00Z") },
+      {
+        label: null,
+        durationMinutes: 10_080,
+        usedPercent: 42,
+        resetsAt: Date.parse("2026-11-24T12:00:00Z"),
+      },
     ]);
     assert.deepEqual(result.credits, { kind: "balance", amount: 2.43, unit: "USD" });
-    assert.deepEqual(fixture.children[0].messages.map(message => message.method), ["initialize", "_x.ai/billing", "_x.ai/auth/info"]);
+    assert.deepEqual(
+      fixture.children[0].messages.map((message) => message.method),
+      ["initialize", "_x.ai/billing", "_x.ai/auth/info"],
+    );
     fs.writeFileSync(authPath, "different-fixture-account", { mode: 0o600 });
-    assert.notEqual((await runtime.authenticationState({ includeQuotaScope: true })).quotaScope, result.quotaScope);
+    assert.notEqual(
+      (await runtime.authenticationState({ includeQuotaScope: true })).quotaScope,
+      result.quotaScope,
+    );
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("cached grok.com OAuth skips authenticate and account proof survives profile host restart", async () => {
   const authenticate = [];
   const server = (message) => {
     if (message.method === "initialize") {
-      return rpcResult(initializeResult({
-        authMethods: [
-          { id: "device-code", name: "Device code", type: "terminal" },
-          { id: "grok.com", name: "Grok" },
-        ],
-        defaultAuthMethodId: null,
-      }));
+      return rpcResult(
+        initializeResult({
+          authMethods: [
+            { id: "device-code", name: "Device code", type: "terminal" },
+            { id: "grok.com", name: "Grok" },
+          ],
+          defaultAuthMethodId: null,
+        }),
+      );
     }
     if (message.method === "authenticate") {
       authenticate.push(message.params);
@@ -2096,10 +2744,12 @@ test("AUTH_REQUIRED is scoped to one acquire and the next acquire rechecks the s
   let sessionNewCount = 0;
   const server = (message) => {
     if (message.method === "initialize") {
-      return rpcResult(initializeResult({
-        authMethods: [{ id: "grok.com", name: "Grok" }],
-        defaultAuthMethodId: null,
-      }));
+      return rpcResult(
+        initializeResult({
+          authMethods: [{ id: "grok.com", name: "Grok" }],
+          defaultAuthMethodId: null,
+        }),
+      );
     }
     if (message.method === "authenticate") {
       authenticateCount += 1;
@@ -2120,16 +2770,10 @@ test("AUTH_REQUIRED is scoped to one acquire and the next acquire rechecks the s
     const runtime = await acquire(fixture);
     assert.equal(authenticateCount, 0);
     assert.equal(runtime.authenticationState().authenticated, false);
-    await assert.rejects(
-      startSession(runtime),
-      (error) => error.code === "AUTH_REQUIRED",
-    );
+    await assert.rejects(startSession(runtime), (error) => error.code === "AUTH_REQUIRED");
     assert.equal(sessionNewCount, 1);
     assert.equal(runtime.authenticationState().authenticated, false);
-    await assert.rejects(
-      startSession(runtime),
-      (error) => error.code === "AUTH_REQUIRED",
-    );
+    await assert.rejects(startSession(runtime), (error) => error.code === "AUTH_REQUIRED");
     assert.equal(sessionNewCount, 1);
     const reacquired = await acquire(fixture);
     assert.equal(reacquired, runtime);
@@ -2149,10 +2793,12 @@ test("a terminal login refreshes authentication on the next acquire without recy
   let authenticateCount = 0;
   const server = (message) => {
     if (message.method === "initialize") {
-      return rpcResult(initializeResult({
-        authMethods: [{ id: "grok.com", name: "Grok" }],
-        defaultAuthMethodId: null,
-      }));
+      return rpcResult(
+        initializeResult({
+          authMethods: [{ id: "grok.com", name: "Grok" }],
+          defaultAuthMethodId: null,
+        }),
+      );
     }
     if (message.method === "authenticate") {
       authenticateCount += 1;
@@ -2164,10 +2810,7 @@ test("a terminal login refreshes authentication on the next acquire without recy
   const fixture = fixtureOptions(server, { initializeTimeoutMs: 25 });
   try {
     const runtime = await acquire(fixture);
-    await assert.rejects(
-      startSession(runtime),
-      (error) => error.code === "AUTH_REQUIRED",
-    );
+    await assert.rejects(startSession(runtime), (error) => error.code === "AUTH_REQUIRED");
     assert.equal(authenticateCount, 0);
     const runtimeHome = fixture.nativeHome;
     fs.writeFileSync(path.join(runtimeHome, "auth.json"), "logged-in", { mode: 0o600 });
@@ -2179,7 +2822,7 @@ test("a terminal login refreshes authentication on the next acquire without recy
     assert.equal(authenticateCount, 0);
     assert.equal(refreshedRuntime.authenticationState().authenticated, true);
     assert.equal(fixture.spawns.length, 1);
-    assert.equal((await acquire(fixture)), refreshedRuntime);
+    assert.equal(await acquire(fixture), refreshedRuntime);
     await fixture.adapter.stopAll();
   } finally {
     fixture.cleanup();
@@ -2188,20 +2831,24 @@ test("a terminal login refreshes authentication on the next acquire without recy
 
 test("credential rotation never recycles an acquired host without a runtime lease", async () => {
   let finishPrompt;
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/prompt") {
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "working" },
-        },
-      }));
-      finishPrompt = () => child.sendResult(message.id, { stopReason: "end_turn" });
-      return NO_RESPONSE;
-    }
-    return undefined;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/prompt") {
+        setImmediate(() =>
+          child.sendNotification("session/update", {
+            sessionId: message.params.sessionId,
+            update: {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "working" },
+            },
+          }),
+        );
+        finishPrompt = () => child.sendResult(message.id, { stopReason: "end_turn" });
+        return NO_RESPONSE;
+      }
+      return undefined;
+    }),
+  );
   try {
     const runtimeHome = fixture.nativeHome;
     const authPath = path.join(runtimeHome, "auth.json");
@@ -2271,10 +2918,12 @@ test("execution auth proof is shared with control host and invalidated by finger
   let authenticateCount = 0;
   const server = (message) => {
     if (message.method === "initialize") {
-      return rpcResult(initializeResult({
-        authMethods: [{ id: "grok.com", name: "Grok" }],
-        defaultAuthMethodId: null,
-      }));
+      return rpcResult(
+        initializeResult({
+          authMethods: [{ id: "grok.com", name: "Grok" }],
+          defaultAuthMethodId: null,
+        }),
+      );
     }
     if (message.method === "authenticate") {
       authenticateCount += 1;
@@ -2333,14 +2982,18 @@ test("late AUTH_REQUIRED for credential X cannot revoke credential Y verified by
   let sessionSequence = 0;
   const server = (message) => {
     if (message.method === "initialize") {
-      return rpcResult(initializeResult({
-        authMethods: [{ id: "grok.com", name: "Grok" }],
-        defaultAuthMethodId: null,
-      }));
+      return rpcResult(
+        initializeResult({
+          authMethods: [{ id: "grok.com", name: "Grok" }],
+          defaultAuthMethodId: null,
+        }),
+      );
     }
     if (message.method === "session/new") {
       if (message.params.cwd === "/tmp/credential-race-x") {
-        return new Promise((resolve) => { resolveCredentialX = resolve; });
+        return new Promise((resolve) => {
+          resolveCredentialX = resolve;
+        });
       }
       sessionSequence += 1;
       return rpcResult({ sessionId: `session-y-${sessionSequence}` });
@@ -2387,14 +3040,18 @@ test("late prompt success for credential X cannot establish proof for rotated cr
   let resolveCredentialXPrompt;
   const server = (message) => {
     if (message.method === "initialize") {
-      return rpcResult(initializeResult({
-        authMethods: [{ id: "grok.com", name: "Grok" }],
-        defaultAuthMethodId: null,
-      }));
+      return rpcResult(
+        initializeResult({
+          authMethods: [{ id: "grok.com", name: "Grok" }],
+          defaultAuthMethodId: null,
+        }),
+      );
     }
     if (message.method === "session/new") return rpcResult({ sessionId: "session-prompt-x" });
     if (message.method === "session/prompt") {
-      return new Promise((resolve) => { resolveCredentialXPrompt = resolve; });
+      return new Promise((resolve) => {
+        resolveCredentialXPrompt = resolve;
+      });
     }
     return NO_RESPONSE;
   };
@@ -2433,10 +3090,21 @@ test("project processes receive only their Agent's additional directory", async 
   try {
     for (const agentWorkspace of ["/tmp/agent-one", "/tmp/agent-two"]) {
       await acquire(fixture, { executionContract: { agentWorkspace } });
-      assert.deepEqual(fixture.spawns.at(-1).args, ["--sandbox", "workspace", "--add-dir", agentWorkspace, "agent", "--no-leader", "stdio"]);
+      assert.deepEqual(fixture.spawns.at(-1).args, [
+        "--sandbox",
+        "workspace",
+        "--add-dir",
+        agentWorkspace,
+        "agent",
+        "--no-leader",
+        "stdio",
+      ]);
     }
     assert.equal(fixture.spawns.length, 2);
-  } finally { await fixture.adapter.stopAll(); fixture.cleanup(); }
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
 });
 
 test("permission policy controls sandbox args and conflicts require stop before rebuild", async () => {
@@ -2444,15 +3112,19 @@ test("permission policy controls sandbox args and conflicts require stop before 
     approvalPolicy: "on-request",
     sandbox: "danger-full-access",
   });
-  assert.deepEqual(buildGrokBuildArgs(), [
-    "--sandbox", "off", "agent", "--no-leader", "stdio",
-  ]);
+  assert.deepEqual(buildGrokBuildArgs(), ["--sandbox", "off", "agent", "--no-leader", "stdio"]);
   const fixture = fixtureOptions(standardServer());
   try {
     await acquire(fixture, {
       permissionPolicy: { approvalPolicy: "never", sandbox: "workspace-write" },
     });
-    assert.deepEqual(fixture.spawns[0].args, ["--sandbox", "workspace", "agent", "--no-leader", "stdio"]);
+    assert.deepEqual(fixture.spawns[0].args, [
+      "--sandbox",
+      "workspace",
+      "agent",
+      "--no-leader",
+      "stdio",
+    ]);
     assert.equal(fixture.spawns[0].args.includes("--yolo"), false);
     await assert.rejects(
       acquire(fixture, {
@@ -2466,10 +3138,17 @@ test("permission policy controls sandbox args and conflicts require stop before 
       permissionPolicy: { approvalPolicy: "on-request", sandbox: "read-only" },
     });
     assert.deepEqual(fixture.spawns[1].args, [
-      "--sandbox", "read-only", "agent", "--no-leader", "stdio",
+      "--sandbox",
+      "read-only",
+      "agent",
+      "--no-leader",
+      "stdio",
     ]);
     await fixture.adapter.stopAll();
-    assert.equal(fixture.children.every((child) => child.closed), true);
+    assert.equal(
+      fixture.children.every((child) => child.closed),
+      true,
+    );
   } finally {
     fixture.cleanup();
   }
@@ -2497,17 +3176,29 @@ test("workspace routes are singleflight, ledger-isolated, policy-preserving, and
     assert.equal(fixture.spawns[0].options.cwd, workspaceA);
     assert.equal(fixture.spawns[1].options.cwd, workspaceB);
     assert.deepEqual(fixture.spawns[0].args, [
-      "--sandbox", "workspace", "agent", "--no-leader", "stdio",
+      "--sandbox",
+      "workspace",
+      "agent",
+      "--no-leader",
+      "stdio",
     ]);
     assert.deepEqual(fixture.spawns[1].args, [
-      "--sandbox", "read-only", "agent", "--no-leader", "stdio",
+      "--sandbox",
+      "read-only",
+      "agent",
+      "--no-leader",
+      "stdio",
     ]);
 
     const startedA = await runtimeA.sessionStart({
-      source: "chat:shared-source", cwd: workspaceA, permissionPolicy: policyA,
+      source: "chat:shared-source",
+      cwd: workspaceA,
+      permissionPolicy: policyA,
     });
     const startedB = await runtimeB.sessionStart({
-      source: "chat:shared-source", cwd: workspaceB, permissionPolicy: policyB,
+      source: "chat:shared-source",
+      cwd: workspaceB,
+      permissionPolicy: policyB,
     });
     assert.equal((await runtimeA.sessionList()).data.length, 1);
     assert.equal((await runtimeB.sessionList()).data.length, 1);
@@ -2520,17 +3211,26 @@ test("workspace routes are singleflight, ledger-isolated, policy-preserving, and
       (error) => error.code === "RUNTIME_SESSION_NOT_FOUND",
     );
     assert.notEqual(runtimeA.host.ledger.ledgerPath, runtimeB.host.ledger.ledgerPath);
-    assert.equal(runtimeA.host.ledger.workspaceShardId, grokBuildWorkspaceShardId({
-      workspace: workspaceA,
-    }));
-    assert.equal(runtimeB.host.ledger.workspaceShardId, grokBuildWorkspaceShardId({
-      workspace: workspaceB,
-    }));
+    assert.equal(
+      runtimeA.host.ledger.workspaceShardId,
+      grokBuildWorkspaceShardId({
+        workspace: workspaceA,
+      }),
+    );
+    assert.equal(
+      runtimeB.host.ledger.workspaceShardId,
+      grokBuildWorkspaceShardId({
+        workspace: workspaceB,
+      }),
+    );
 
     await fixture.adapter.stop(binding());
     assert.equal(fixture.pool.entries.size, 0);
     assert.equal(fixture.adapter.handles.size, 0);
-    assert.equal(fixture.children.every((child) => child.closed), true);
+    assert.equal(
+      fixture.children.every((child) => child.closed),
+      true,
+    );
 
     const restartedA = await acquire(fixture, { workspace: workspaceA, permissionPolicy: policyA });
     assert.notEqual(restartedA, runtimeA);
@@ -2582,7 +3282,9 @@ test("writable execution requires its fixed workspace and rejects session cwd ex
     const runtime = await acquire(fixture, { workspace, permissionPolicy });
     await assert.rejects(
       runtime.sessionStart({
-        source: "chat:wrong-workspace", cwd: otherWorkspace, permissionPolicy,
+        source: "chat:wrong-workspace",
+        cwd: otherWorkspace,
+        permissionPolicy,
       }),
       (error) => error.code === "RUNTIME_WORKSPACE_MISMATCH",
     );
@@ -2629,19 +3331,24 @@ test("workspace host limit fails closed without stopping an acquired handle", as
 });
 
 test("accepted prompt timeout publishes an interrupted terminal event", async () => {
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/prompt") {
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "accepted" },
-        },
-      }));
-      return NO_RESPONSE;
-    }
-    return undefined;
-  }), { promptTimeoutMs: 25 });
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/prompt") {
+        setImmediate(() =>
+          child.sendNotification("session/update", {
+            sessionId: message.params.sessionId,
+            update: {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "accepted" },
+            },
+          }),
+        );
+        return NO_RESPONSE;
+      }
+      return undefined;
+    }),
+    { promptTimeoutMs: 25 },
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
@@ -2650,7 +3357,9 @@ test("accepted prompt timeout publishes an interrupted terminal event", async ()
       if (event.type === "complete") completions.push(event);
     });
     const started = await runtime.turnStart({
-      sessionId: "session-1", operationId: "accepted-timeout", prompt: "wait",
+      sessionId: "session-1",
+      operationId: "accepted-timeout",
+      prompt: "wait",
     });
     await waitFor(() => completions.length === 1, "accepted prompt timeout completion");
     assert.equal(completions[0].turnId, started.turn.id);
@@ -2664,24 +3373,30 @@ test("accepted prompt timeout publishes an interrupted terminal event", async ()
 });
 
 test("archive and delete reject while a session turn is active", async () => {
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/prompt") {
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "working" },
-        },
-      }));
-      return NO_RESPONSE;
-    }
-    return undefined;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/prompt") {
+        setImmediate(() =>
+          child.sendNotification("session/update", {
+            sessionId: message.params.sessionId,
+            update: {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "working" },
+            },
+          }),
+        );
+        return NO_RESPONSE;
+      }
+      return undefined;
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     await runtime.turnStart({
-      sessionId: "session-1", operationId: "active-mutation", prompt: "keep working",
+      sessionId: "session-1",
+      operationId: "active-mutation",
+      prompt: "keep working",
     });
     await assert.rejects(
       runtime.sessionArchive({ sessionId: "session-1" }),
@@ -2788,7 +3503,7 @@ test("product permission modes map to Grok ACP session metadata and mode ids", a
 });
 
 for (const method of ["session/resume", "session/load"]) {
-  test(`Grok 1.0.91+ restores the exact requested permissions on ${method}`, async t => {
+  test(`Grok 1.0.91+ restores the exact requested permissions on ${method}`, async (t) => {
     const fallback = standardServer();
     const fixture = fixtureOptions((message, child) => {
       if (message.method === "initialize") {
@@ -2800,19 +3515,37 @@ for (const method of ["session/resume", "session/load"]) {
       if (message.method === "session/set_mode") return rpcError(-32602, "Invalid params");
       return fallback(message, child);
     });
-    t.after(async () => { await fixture.adapter.stopAll(); fixture.cleanup(); });
+    t.after(async () => {
+      await fixture.adapter.stopAll();
+      fixture.cleanup();
+    });
     const permissionPolicy = { approvalPolicy: "on-request", sandbox: "workspace-write" };
     const runtime = await acquire(fixture, { permissionPolicy });
-    const { session } = await runtime.sessionStart({ source: "chat:resume-permissions",
-      persistent: true, cwd: "/tmp/workspace", permissionPolicy });
+    const { session } = await runtime.sessionStart({
+      source: "chat:resume-permissions",
+      persistent: true,
+      cwd: "/tmp/workspace",
+      permissionPolicy,
+    });
     const resume = { sessionId: session.id, cwd: session.cwd, permissionPolicy };
     for (const permissionMode of ["always-approve", "ask", "auto"]) {
       await runtime.sessionResume({ ...resume, permissionMode });
-      const call = fixture.children[0].messages.filter(message => message.method === method).at(-1);
-      assert.deepEqual(call.params._meta, { yoloMode: permissionMode === "always-approve", autoMode: permissionMode === "auto" });
+      const call = fixture.children[0].messages
+        .filter((message) => message.method === method)
+        .at(-1);
+      assert.deepEqual(call.params._meta, {
+        yoloMode: permissionMode === "always-approve",
+        autoMode: permissionMode === "auto",
+      });
     }
     await runtime.sessionResume(resume);
-    assert.equal(Object.hasOwn(fixture.children[0].messages.filter(m => m.method === method).at(-1).params, "_meta"), false);
+    assert.equal(
+      Object.hasOwn(
+        fixture.children[0].messages.filter((m) => m.method === method).at(-1).params,
+        "_meta",
+      ),
+      false,
+    );
   });
 }
 
@@ -2822,20 +3555,22 @@ test("never approval policy rejects ACP permission without invoking UI handlers"
   const server = standardServer((message, child) => {
     if (message.method === "session/prompt") {
       prompt = message;
-      setImmediate(() => child.send({
-        jsonrpc: "2.0",
-        id: "never-permission",
-        method: "session/request_permission",
-        params: {
-          sessionId: message.params.sessionId,
-          toolCall: { toolCallId: "dangerous", kind: "execute", title: "Run command" },
-          options: [
-            { optionId: "allow", name: "Allow", kind: "allow_once" },
-            { optionId: "reject-once", name: "Reject once", kind: "reject_once" },
-            { optionId: "reject-always", name: "Reject always", kind: "reject_always" },
-          ],
-        },
-      }));
+      setImmediate(() =>
+        child.send({
+          jsonrpc: "2.0",
+          id: "never-permission",
+          method: "session/request_permission",
+          params: {
+            sessionId: message.params.sessionId,
+            toolCall: { toolCallId: "dangerous", kind: "execute", title: "Run command" },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "reject-once", name: "Reject once", kind: "reject_once" },
+              { optionId: "reject-always", name: "Reject always", kind: "reject_always" },
+            ],
+          },
+        }),
+      );
       return NO_RESPONSE;
     }
     if (message.id === "never-permission" && !message.method) {
@@ -2850,7 +3585,9 @@ test("never approval policy rejects ACP permission without invoking UI handlers"
     const permissionPolicy = { approvalPolicy: "never", sandbox: "workspace-write" };
     const runtime = await acquire(fixture, { permissionPolicy });
     await runtime.sessionStart({
-      source: "chat:never", cwd: "/tmp/workspace", permissionPolicy,
+      source: "chat:never",
+      cwd: "/tmp/workspace",
+      permissionPolicy,
     });
     let handlerCalls = 0;
     runtime.registerServerRequestHandler("item/commandExecution/requestApproval", async () => {
@@ -2858,7 +3595,9 @@ test("never approval policy rejects ACP permission without invoking UI handlers"
       return { decision: "accept" };
     });
     await runtime.turnStart({
-      sessionId: "session-1", operationId: "never-op", prompt: "unsafe",
+      sessionId: "session-1",
+      operationId: "never-op",
+      prompt: "unsafe",
       permissionPolicy,
     });
     await waitFor(() => reverseResponses.length === 1, "automatic never-policy denial");
@@ -2874,24 +3613,26 @@ test("never approval policy rejects ACP permission without invoking UI handlers"
 
 test("aggregate streamed output is bounded and fails the host closed", async () => {
   const chunk = "x".repeat(700 * 1024);
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/prompt") {
-      setImmediate(() => {
-        for (let index = 0; index < 13; index += 1) {
-          child.sendNotification("session/update", {
-            sessionId: message.params.sessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              messageId: `message-${index}`,
-              content: { type: "text", text: chunk },
-            },
-          });
-        }
-      });
-      return NO_RESPONSE;
-    }
-    return undefined;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/prompt") {
+        setImmediate(() => {
+          for (let index = 0; index < 13; index += 1) {
+            child.sendNotification("session/update", {
+              sessionId: message.params.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                messageId: `message-${index}`,
+                content: { type: "text", text: chunk },
+              },
+            });
+          }
+        });
+        return NO_RESPONSE;
+      }
+      return undefined;
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
@@ -2900,7 +3641,9 @@ test("aggregate streamed output is bounded and fails the host closed", async () 
       if (event.type === "complete") completions.push(event);
     });
     await runtime.turnStart({
-      sessionId: "session-1", operationId: "large-output", prompt: "stream",
+      sessionId: "session-1",
+      operationId: "large-output",
+      prompt: "stream",
     });
     await assert.rejects(
       runtime.terminated,
@@ -2914,22 +3657,28 @@ test("aggregate streamed output is bounded and fails the host closed", async () 
 });
 
 test("malformed session updates cannot prove turn acceptance", async () => {
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/prompt") {
-      setImmediate(() => child.sendNotification("session/update", {
-        sessionId: message.params.sessionId,
-        update: { sessionUpdate: "tool_call", title: "missing toolCallId" },
-      }));
-      return NO_RESPONSE;
-    }
-    return undefined;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/prompt") {
+        setImmediate(() =>
+          child.sendNotification("session/update", {
+            sessionId: message.params.sessionId,
+            update: { sessionUpdate: "tool_call", title: "missing toolCallId" },
+          }),
+        );
+        return NO_RESPONSE;
+      }
+      return undefined;
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     await assert.rejects(
       runtime.turnStart({
-        sessionId: "session-1", operationId: "malformed-update", prompt: "work",
+        sessionId: "session-1",
+        operationId: "malformed-update",
+        prompt: "work",
       }),
       (error) => error.code === "RUNTIME_TURN_ACCEPTANCE_UNKNOWN",
     );
@@ -2950,23 +3699,33 @@ test("MCP descriptors require executable commands and safe env/header names", as
   const fixture = fixtureOptions(standardServer());
   try {
     assert.throws(
-      () => validateMcpServer({
-        name: "missing", command: path.join(fixture.paths.trustedRoot, "missing"), args: [], env: [],
-      }),
+      () =>
+        validateMcpServer({
+          name: "missing",
+          command: path.join(fixture.paths.trustedRoot, "missing"),
+          args: [],
+          env: [],
+        }),
       (error) => error.code === "GROK_BUILD_MCP_INVALID",
     );
     assert.throws(
-      () => validateMcpServer({
-        name: "bad-env", command: fixture.binaryPath, args: [],
-        env: [{ name: "BAD-NAME", value: "secret" }],
-      }),
+      () =>
+        validateMcpServer({
+          name: "bad-env",
+          command: fixture.binaryPath,
+          args: [],
+          env: [{ name: "BAD-NAME", value: "secret" }],
+        }),
       (error) => error.code === "GROK_BUILD_MCP_INVALID",
     );
     assert.throws(
-      () => validateMcpServer({
-        type: "http", name: "bad-header", url: "https://example.com/mcp",
-        headers: [{ name: "Authorization", value: "safe\r\ninjected: yes" }],
-      }),
+      () =>
+        validateMcpServer({
+          type: "http",
+          name: "bad-header",
+          url: "https://example.com/mcp",
+          headers: [{ name: "Authorization", value: "safe\r\ninjected: yes" }],
+        }),
       (error) => error.code === "GROK_BUILD_MCP_INVALID",
     );
     const runtime = await acquire(fixture, {
@@ -2975,10 +3734,7 @@ test("MCP descriptors require executable commands and safe env/header names", as
         { name: "duplicate", command: fixture.binaryPath, args: [], env: [] },
       ],
     });
-    await assert.rejects(
-      startSession(runtime),
-      (error) => error.code === "GROK_BUILD_MCP_INVALID",
-    );
+    await assert.rejects(startSession(runtime), (error) => error.code === "GROK_BUILD_MCP_INVALID");
     assert.equal(
       fixture.children[0].messages.some((item) => item.method === "session/new"),
       false,
@@ -2991,8 +3747,18 @@ test("MCP descriptors require executable commands and safe env/header names", as
 
 test("reserved native HOME/GROK_HOME and compatibility switches cannot be overridden", async () => {
   for (const name of [
-    "HOME", "GROK_HOME", "GROK_MEMORY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy", ...GROK_COMPAT_DISABLE_ENV,
+    "HOME",
+    "GROK_HOME",
+    "GROK_MEMORY",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    ...GROK_COMPAT_DISABLE_ENV,
   ]) {
     const fixture = fixtureOptions(standardServer(), { spawnEnv: { [name]: "/tmp/unsafe" } });
     try {
@@ -3012,9 +3778,10 @@ test("reserved native HOME/GROK_HOME and compatibility switches cannot be overri
     assert.equal(fixture.spawns[0].options.env.HOME, fixture.userHome);
     assert.equal(fixture.spawns[0].options.env.GROK_HOME, runtimeHome);
     assert.equal(fixture.spawns[0].options.env.GROK_MEMORY, "0", "Grok's own memory stays off");
-    assert.equal(GROK_COMPAT_DISABLE_ENV.every(
-      (key) => fixture.spawns[0].options.env[key] === "false",
-    ), true);
+    assert.equal(
+      GROK_COMPAT_DISABLE_ENV.every((key) => fixture.spawns[0].options.env[key] === "false"),
+      true,
+    );
     await fixture.adapter.stopAll();
   } finally {
     fixture.cleanup();
@@ -3037,9 +3804,13 @@ test("binary resolver accepts only executable absolute regular files", () => {
       () => resolveGrokBuildBinary({ binaryPath: other }),
       (error) => error.code === "GROK_BUILD_BINARY_INVALID",
     );
-    assert.equal(resolveGrokBuildBinary({
-      parentEnv: { PATH: trustedRoot }, homedir: path.join(trustedRoot, "missing"),
-    }), fs.realpathSync(executable));
+    assert.equal(
+      resolveGrokBuildBinary({
+        parentEnv: { PATH: trustedRoot },
+        homedir: path.join(trustedRoot, "missing"),
+      }),
+      fs.realpathSync(executable),
+    );
   } finally {
     fs.rmSync(trustedRoot, { recursive: true, force: true });
   }
@@ -3089,10 +3860,9 @@ test("stderr auth hints apply only to concurrent session requests and never pois
       (error) => error.code === "AUTH_REQUIRED",
     );
     phase = "authenticated";
-    assert.deepEqual(
-      await rpc.request("session/new", { cwd: "/tmp/workspace", mcpServers: [] }),
-      { sessionId: "session-after-login" },
-    );
+    assert.deepEqual(await rpc.request("session/new", { cwd: "/tmp/workspace", mcpServers: [] }), {
+      sessionId: "session-after-login",
+    });
     await assert.rejects(
       rpc.request("session/set_model", { sessionId: "session-after-login", modelId: "missing" }),
       (error) => error.code === "GROK_ACP_REMOTE_ERROR",
@@ -3108,17 +3878,25 @@ test("unknown client fs/terminal reverse requests are denied by default", async 
   const rpc = new GrokBuildAcpJsonlClient(child, { requestTimeoutMs: 1_000 });
   try {
     child.send({
-      jsonrpc: "2.0", id: "unsafe-fs", method: "fs/read_text_file", params: { path: "/etc/passwd" },
+      jsonrpc: "2.0",
+      id: "unsafe-fs",
+      method: "fs/read_text_file",
+      params: { path: "/etc/passwd" },
     });
     child.send({
-      jsonrpc: "2.0", id: "unsafe-terminal", method: "terminal/create", params: { command: "id" },
+      jsonrpc: "2.0",
+      id: "unsafe-terminal",
+      method: "terminal/create",
+      params: { command: "id" },
     });
     await waitFor(
       () => child.messages.filter((message) => message.error?.code === -32601).length === 2,
       "reverse-request denials",
     );
     assert.deepEqual(
-      child.messages.filter((message) => message.error?.code === -32601).map((message) => message.id),
+      child.messages
+        .filter((message) => message.error?.code === -32601)
+        .map((message) => message.id),
       ["unsafe-fs", "unsafe-terminal"],
     );
   } finally {
@@ -3127,30 +3905,59 @@ test("unknown client fs/terminal reverse requests are denied by default", async 
   }
 });
 
-
 test("completed Grok prompts publish authoritative consumed tokens and reported USD before completion", async () => {
   const calls = [];
-  const fixture = fixtureOptions(standardServer(message => message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined), { hostOptions: { readUsage: async input => {
-    calls.push(input);
-    return [{ responseId: "grok-reported-turn", createdAt: input.untilMs, model: "grok-4.6-build", provider: "xai", costUsd: 0.125,
-      usage: { totalTokens: 100, inputTokens: 80, outputTokens: 20, cachedInputTokens: 30, cacheWriteInputTokens: 0, reasoningOutputTokens: 5 } }];
-  } } });
+  const fixture = fixtureOptions(
+    standardServer((message) =>
+      message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined,
+    ),
+    {
+      hostOptions: {
+        readUsage: async (input) => {
+          calls.push(input);
+          return [
+            {
+              responseId: "grok-reported-turn",
+              createdAt: input.untilMs,
+              model: "grok-4.6-build",
+              provider: "xai",
+              costUsd: 0.125,
+              usage: {
+                totalTokens: 100,
+                inputTokens: 80,
+                outputTokens: 20,
+                cachedInputTokens: 30,
+                cacheWriteInputTokens: 0,
+                reasoningOutputTokens: 5,
+              },
+            },
+          ];
+        },
+      },
+    },
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     const events = [];
-    runtime.host.subscribe(event => events.push(event));
-    await runtime.turnStart({ sessionId: "session-1", operationId: "metered-prompt", prompt: "Meter me" });
-    await waitFor(() => events.some(event => event.type === "complete"), "metered completion");
-    const usage = events.find(event => event.type === "usage");
+    runtime.host.subscribe((event) => events.push(event));
+    await runtime.turnStart({
+      sessionId: "session-1",
+      operationId: "metered-prompt",
+      prompt: "Meter me",
+    });
+    await waitFor(() => events.some((event) => event.type === "complete"), "metered completion");
+    const usage = events.find((event) => event.type === "usage");
     assert.equal(usage.usage.totalTokens, 100);
     assert.equal(usage.costUsd, 0.125);
     assert.equal(usage.sessionId, "session-1");
-    assert.ok(events.indexOf(usage) < events.findIndex(event => event.type === "complete"));
+    assert.ok(events.indexOf(usage) < events.findIndex((event) => event.type === "complete"));
     assert.equal(calls.length, 1);
     assert.equal(calls[0].env.SECRET_TOKEN, undefined);
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("complete JSONL preflight counts the actual id and newline without terminating a healthy client", async () => {
@@ -3158,21 +3965,31 @@ test("complete JSONL preflight counts the actual id and newline without terminat
   const rpc = new GrokBuildAcpJsonlClient(child, { maxFrameBytes: 1024 });
   try {
     rpc.nextId = Number.MAX_SAFE_INTEGER;
-    const overhead = Buffer.byteLength(`${JSON.stringify({
-      jsonrpc: "2.0", id: rpc.nextId, method: "session/prompt", params: { text: "" },
-    })}\n`);
+    const overhead = Buffer.byteLength(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: rpc.nextId,
+        method: "session/prompt",
+        params: { text: "" },
+      })}\n`,
+    );
     const exact = { text: "x".repeat(1024 - overhead) };
     const tooLarge = { text: `${exact.text}x` };
     assert.deepEqual(rpc.preflightRequest("session/prompt", exact), {
-      frameBytes: 1024, maxFrameBytes: 1024,
+      frameBytes: 1024,
+      maxFrameBytes: 1024,
     });
     await assert.rejects(rpc.request("session/prompt", tooLarge), {
-      code: "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE", dispatchState: "not_sent",
-      frameBytes: 1025, maxFrameBytes: 1024,
+      code: "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE",
+      dispatchState: "not_sent",
+      frameBytes: 1025,
+      maxFrameBytes: 1024,
     });
-    const cyclic = {}; cyclic.cyclic = cyclic;
+    const cyclic = {};
+    cyclic.cyclic = cyclic;
     await assert.rejects(rpc.request("session/prompt", cyclic), {
-      code: "GROK_ACP_SERIALIZE_FAILED", dispatchState: "not_sent",
+      code: "GROK_ACP_SERIALIZE_FAILED",
+      dispatchState: "not_sent",
     });
     assert.equal(child.messages.length, 0);
     assert.equal(rpc.pending.size, 0);
@@ -3180,7 +3997,8 @@ test("complete JSONL preflight counts the actual id and newline without terminat
     assert.deepEqual(await rpc.request("session/prompt", exact), { ok: true });
     assert.equal(child.messages.length, 1);
   } finally {
-    await rpc.terminate(); child.closeProcess();
+    await rpc.terminate();
+    child.closeProcess();
   }
 });
 
@@ -3189,7 +4007,9 @@ test("connection failure classifies each request at its own stdin.write boundary
   let finishWrite;
   const frames = [];
   child.stdin.write = (frame, callback) => {
-    frames.push(JSON.parse(frame)); finishWrite = callback; return true;
+    frames.push(JSON.parse(frame));
+    finishWrite = callback;
+    return true;
   };
   const rpc = new GrokBuildAcpJsonlClient(child);
   try {
@@ -3207,7 +4027,8 @@ test("connection failure classifies each request at its own stdin.write boundary
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(frames.length, 1, "terminated queued request must never reach stdin");
   } finally {
-    await rpc.terminate(); child.closeProcess();
+    await rpc.terminate();
+    child.closeProcess();
   }
 });
 
@@ -3216,7 +4037,9 @@ test("a queued request timeout cancels its future write while preserving the ear
   let finishWrite;
   const frames = [];
   child.stdin.write = (frame, callback) => {
-    frames.push(JSON.parse(frame)); finishWrite = callback; return true;
+    frames.push(JSON.parse(frame));
+    finishWrite = callback;
+    return true;
   };
   const rpc = new GrokBuildAcpJsonlClient(child);
   const keepAlive = setTimeout(() => {}, 1_000);
@@ -3231,7 +4054,9 @@ test("a queued request timeout cancels its future write while preserving the ear
     assert.equal(frames.length, 1);
     assert.equal(rpc.ended, false);
   } finally {
-    clearTimeout(keepAlive); await rpc.terminate(); child.closeProcess();
+    clearTimeout(keepAlive);
+    await rpc.terminate();
+    child.closeProcess();
   }
 });
 
@@ -3246,11 +4071,13 @@ for (const failure of ["throw", "callback"]) {
     const rpc = new GrokBuildAcpJsonlClient(child);
     try {
       await assert.rejects(rpc.request("session/prompt", {}), {
-        code: "GROK_ACP_WRITE_FAILED", dispatchState: "write_attempted",
+        code: "GROK_ACP_WRITE_FAILED",
+        dispatchState: "write_attempted",
       });
       assert.equal(rpc.ended, true);
     } finally {
-      await rpc.terminate(); child.closeProcess();
+      await rpc.terminate();
+      child.closeProcess();
     }
   });
 }
@@ -3259,15 +4086,27 @@ test("failed durable write observer prevents stdin writes and leaves the transpo
   const child = new FakeChild(() => rpcResult({ ok: true }));
   const rpc = new GrokBuildAcpJsonlClient(child);
   try {
-    await assert.rejects(rpc.request("session/prompt", {}, {
-      onWriteAttempt() { throw Object.assign(new Error("synthetic ledger failure"), { code: "TEST_LEDGER_FAILED" }); },
-    }), { code: "TEST_LEDGER_FAILED", dispatchState: "not_sent" });
+    await assert.rejects(
+      rpc.request(
+        "session/prompt",
+        {},
+        {
+          onWriteAttempt() {
+            throw Object.assign(new Error("synthetic ledger failure"), {
+              code: "TEST_LEDGER_FAILED",
+            });
+          },
+        },
+      ),
+      { code: "TEST_LEDGER_FAILED", dispatchState: "not_sent" },
+    );
     assert.equal(child.messages.length, 0);
     assert.equal(rpc.ended, false);
     await rpc.request("session/prompt", {});
     assert.equal(child.messages.length, 1);
   } finally {
-    await rpc.terminate(); child.closeProcess();
+    await rpc.terminate();
+    child.closeProcess();
   }
 });
 
@@ -3288,12 +4127,19 @@ test("a failed write fences the connection before the next queued writer can sen
     assert.equal(result[0].reason.dispatchState, "write_attempted");
     assert.equal(result[1].reason.dispatchState, "not_sent");
     assert.equal(writes, 1);
-  } finally { await rpc.terminate(); child.closeProcess(); }
+  } finally {
+    await rpc.terminate();
+    child.closeProcess();
+  }
 });
 
 test("oversized images and combined prompt frames fail before creating a turn and the session remains usable", async () => {
-  const fixture = fixtureOptions(standardServer(message => message.method === "session/prompt"
-    ? rpcResult({ stopReason: "end_turn" }) : undefined), { maxFrameBytes: 1024 * 1024 });
+  const fixture = fixtureOptions(
+    standardServer((message) =>
+      message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined,
+    ),
+    { maxFrameBytes: 1024 * 1024 },
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
@@ -3304,11 +4150,16 @@ test("oversized images and combined prompt frames fail before creating a turn an
     const input = { sessionId: "session-1", operationId: "oversized", prompt: "inspect" };
     for (const extra of [
       { attachments: [{ path: largeImage, mimeType: "image/png" }] },
-      { attachments: Array.from({ length: 2 }, () => ({ path: mediumImage, mimeType: "image/png" })) },
+      {
+        attachments: Array.from({ length: 2 }, () => ({
+          path: mediumImage,
+          mimeType: "image/png",
+        })),
+      },
       { prompt: "x".repeat(1024 * 1024) },
       { context: "x".repeat(1024 * 1024) },
     ]) {
-      await assert.rejects(runtime.turnStart({ ...input, ...extra }), error => {
+      await assert.rejects(runtime.turnStart({ ...input, ...extra }), (error) => {
         assert.equal(error.code, "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE");
         assert.equal(error.dispatchState, "not_sent");
         assert.ok(error.frameBytes > error.maxFrameBytes);
@@ -3318,54 +4169,106 @@ test("oversized images and combined prompt frames fail before creating a turn an
       assert.equal(runtime.host.ledger.snapshot().sessions[0].turns.length, 0);
       assert.equal(runtime.host.activeTurns.size, 0);
     }
-    await assert.rejects(runtime.turnStart({ ...input,
-      attachments: [{ path: path.join(fixture.paths.trustedRoot, "missing.png"), mimeType: "image/png" }],
-    }));
+    await assert.rejects(
+      runtime.turnStart({
+        ...input,
+        attachments: [
+          { path: path.join(fixture.paths.trustedRoot, "missing.png"), mimeType: "image/png" },
+        ],
+      }),
+    );
     assert.equal(runtime.host.ledger.snapshot().sessions[0].turns.length, 0);
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 0);
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/prompt").length,
+      0,
+    );
     await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
     await runtime.turnStart({ ...input, operationId: "small-explicit-retry" });
     await waitFor(() => runtime.host.activeTurns.size === 0, "small prompt completion");
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 1);
-    assert.equal(runtime.host.ledger.snapshot().sessions[0].turns[0].dispatchState, "write_attempted");
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/prompt").length,
+      1,
+    );
+    assert.equal(
+      runtime.host.ledger.snapshot().sessions[0].turns[0].dispatchState,
+      "write_attempted",
+    );
     const mediumPath = fs.realpathSync(mediumImage);
-    const attachments = Array.from({ length: 2 }, () => ({ path: mediumImage, workspacePath: mediumPath, mimeType: "image/png" }));
-    const prompt = require("../app/agent-service/chat-attachments").attachmentPrompt("inspect", attachments);
-    await runtime.turnStart({ ...input, operationId: "path-when-frame-is-full", prompt, attachments });
+    const attachments = Array.from({ length: 2 }, () => ({
+      path: mediumImage,
+      workspacePath: mediumPath,
+      mimeType: "image/png",
+    }));
+    const prompt = require("../app/agent-service/chat-attachments").attachmentPrompt(
+      "inspect",
+      attachments,
+    );
+    await runtime.turnStart({
+      ...input,
+      operationId: "path-when-frame-is-full",
+      prompt,
+      attachments,
+    });
     await waitFor(() => runtime.host.activeTurns.size === 0, "path fallback completion");
-    const request = fixture.children[0].messages.filter(message => message.method === "session/prompt").at(-1);
-    assert.equal(request.params.prompt.filter(part => part.type === "image").length, 1);
+    const request = fixture.children[0].messages
+      .filter((message) => message.method === "session/prompt")
+      .at(-1);
+    assert.equal(request.params.prompt.filter((part) => part.type === "image").length, 1);
     assert.ok(request.params.prompt[0].text.includes(mediumPath));
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("session/new preflight rejects a large MCP frame without leaving a pending-session fence", async () => {
   let large = true;
-  const fixture = fixtureOptions(standardServer(), { maxFrameBytes: 1024,
-    mcpServersFactory: () => large ? [{ type: "http", name: "test", url: "https://example.com/mcp",
-      headers: [{ name: "X-Fixture", value: "x".repeat(1500) }] }] : [],
+  const fixture = fixtureOptions(standardServer(), {
+    maxFrameBytes: 1024,
+    mcpServersFactory: () =>
+      large
+        ? [
+            {
+              type: "http",
+              name: "test",
+              url: "https://example.com/mcp",
+              headers: [{ name: "X-Fixture", value: "x".repeat(1500) }],
+            },
+          ]
+        : [],
   });
   try {
     const runtime = await acquire(fixture);
     await assert.rejects(startSession(runtime), {
-      code: "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE", dispatchState: "not_sent",
+      code: "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE",
+      dispatchState: "not_sent",
     });
     assert.equal(runtime.host.ledger.snapshot().pendingSessions.length, 0);
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/new").length, 0);
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/new").length,
+      0,
+    );
     large = false;
     await startSession(runtime);
     assert.equal(runtime.host.ledger.snapshot().sessions.length, 1);
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("concurrent session creation after asynchronous MCP setup cannot submit the same source twice", async () => {
   let releaseMcp;
-  const barrier = new Promise(resolve => { releaseMcp = resolve; });
+  const barrier = new Promise((resolve) => {
+    releaseMcp = resolve;
+  });
   let calls = 0;
   const fixture = fixtureOptions(standardServer(), {
-    mcpServersFactory: async () => { calls += 1; await barrier; return []; },
+    mcpServersFactory: async () => {
+      calls += 1;
+      await barrier;
+      return [];
+    },
   });
   try {
     const runtime = await acquire(fixture);
@@ -3373,25 +4276,40 @@ test("concurrent session creation after asynchronous MCP setup cannot submit the
     await waitFor(() => calls === 2, "overlapping MCP factories");
     releaseMcp();
     const results = await outcomes;
-    assert.equal(results.filter(item => item.status === "fulfilled").length, 1);
-    assert.ok(["RUNTIME_SESSION_ACCEPTANCE_UNKNOWN", "RUNTIME_SESSION_CONFLICT"]
-      .includes(results.find(item => item.status === "rejected").reason.code));
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/new").length, 1);
+    assert.equal(results.filter((item) => item.status === "fulfilled").length, 1);
+    assert.ok(
+      ["RUNTIME_SESSION_ACCEPTANCE_UNKNOWN", "RUNTIME_SESSION_CONFLICT"].includes(
+        results.find((item) => item.status === "rejected").reason.code,
+      ),
+    );
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/new").length,
+      1,
+    );
     assert.equal(runtime.host.ledger.snapshot().pendingSessions.length, 0);
     await fixture.adapter.stopAll();
-  } finally { releaseMcp(); fixture.cleanup(); }
+  } finally {
+    releaseMcp();
+    fixture.cleanup();
+  }
 });
 
 test("an attempted prompt write failure retains the unknown fence and the underlying cause across restart", async () => {
-  const fixture = fixtureOptions(standardServer(message => message.method === "session/prompt"
-    ? rpcResult({ stopReason: "end_turn" }) : undefined));
+  const fixture = fixtureOptions(
+    standardServer((message) =>
+      message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined,
+    ),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
     let attempts = 0;
-    fixture.children[0].stdin.write = () => { attempts += 1; throw new Error("synthetic partial write"); };
+    fixture.children[0].stdin.write = () => {
+      attempts += 1;
+      throw new Error("synthetic partial write");
+    };
     const input = { sessionId: "session-1", operationId: "attempted", prompt: "work" };
-    await assert.rejects(runtime.turnStart(input), error => {
+    await assert.rejects(runtime.turnStart(input), (error) => {
       assert.equal(error.code, "RUNTIME_TURN_ACCEPTANCE_UNKNOWN");
       assert.equal(error.dispatchState, "write_attempted");
       assert.equal(error.cause.code, "GROK_ACP_WRITE_FAILED");
@@ -3404,29 +4322,44 @@ test("an attempted prompt write failure retains the unknown fence and the underl
     assert.equal(turn.errorCode, "GROK_ACP_WRITE_FAILED");
     const restarted = await acquire(fixture);
     await assert.rejects(restarted.turnStart(input), { code: "RUNTIME_TURN_ACCEPTANCE_UNKNOWN" });
-    assert.equal(fixture.children[1].messages.some(message => message.method === "session/prompt"), false);
+    assert.equal(
+      fixture.children[1].messages.some((message) => message.method === "session/prompt"),
+      false,
+    );
     // The process that received the attempted write is gone, so a different
     // operation may continue the session; the unknown one is never replayed.
     await restarted.turnStart({ ...input, operationId: "other", prompt: "next" });
     await waitFor(() => restarted.host.activeTurns.size === 0, "other operation completion");
     assert.equal(attempts, 1);
-    assert.equal(fixture.children[1].messages.filter(message => message.method === "session/prompt").length, 1);
+    assert.equal(
+      fixture.children[1].messages.filter((message) => message.method === "session/prompt").length,
+      1,
+    );
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("an unknown receipt fences other operations only while its receiving process lives", async () => {
   let promptCount = 0;
-  const fixture = fixtureOptions(standardServer((message) => {
-    if (message.method !== "session/prompt") return undefined;
-    promptCount += 1;
-    return promptCount === 1 ? NO_RESPONSE : rpcResult({ stopReason: "end_turn" });
-  }), { acceptanceTimeoutMs: 20 });
+  const fixture = fixtureOptions(
+    standardServer((message) => {
+      if (message.method !== "session/prompt") return undefined;
+      promptCount += 1;
+      return promptCount === 1 ? NO_RESPONSE : rpcResult({ stopReason: "end_turn" });
+    }),
+    { acceptanceTimeoutMs: 20 },
+  );
   const keepAlive = setTimeout(() => {}, 2_000);
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
-    const input = { sessionId: "session-1", operationId: "unknown-receipt", prompt: "maybe accepted" };
+    const input = {
+      sessionId: "session-1",
+      operationId: "unknown-receipt",
+      prompt: "maybe accepted",
+    };
     await assert.rejects(runtime.turnStart(input), { code: "RUNTIME_TURN_ACCEPTANCE_UNKNOWN" });
     await assert.rejects(runtime.turnStart({ ...input, operationId: "other" }), {
       code: "RUNTIME_TURN_ACCEPTANCE_UNKNOWN",
@@ -3449,14 +4382,27 @@ test("an unknown receipt fences other operations only while its receiving proces
 test("an accepted prompt abandoned by the Host is cancelled natively", async () => {
   let promptCount = 0;
   const cancels = [];
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method === "session/cancel") { cancels.push(message.params.sessionId); return undefined; }
-    if (message.method !== "session/prompt") return undefined;
-    promptCount += 1;
-    setImmediate(() => child.sendNotification("session/update", { sessionId: message.params.sessionId,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } } }));
-    return promptCount === 1 ? NO_RESPONSE : undefined;
-  }), { promptTimeoutMs: 100 });
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method === "session/cancel") {
+        cancels.push(message.params.sessionId);
+        return undefined;
+      }
+      if (message.method !== "session/prompt") return undefined;
+      promptCount += 1;
+      setImmediate(() =>
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "working" },
+          },
+        }),
+      );
+      return promptCount === 1 ? NO_RESPONSE : undefined;
+    }),
+    { promptTimeoutMs: 100 },
+  );
   const keepAlive = setTimeout(() => {}, 2_000);
   try {
     const runtime = await acquire(fixture);
@@ -3464,7 +4410,10 @@ test("an accepted prompt abandoned by the Host is cancelled natively", async () 
     const events = [];
     runtime.subscribe((event) => events.push(event));
     await runtime.turnStart({ sessionId: "session-1", operationId: "slow", prompt: "long work" });
-    await waitFor(() => events.some((event) => event.type === "complete"), "abandoned prompt terminal");
+    await waitFor(
+      () => events.some((event) => event.type === "complete"),
+      "abandoned prompt terminal",
+    );
     assert.equal(events.find((event) => event.type === "complete").status, "interrupted");
     await waitFor(() => cancels.length === 1, "native cancellation");
     assert.deepEqual(cancels, ["session-1"]);
@@ -3476,8 +4425,11 @@ test("an accepted prompt abandoned by the Host is cancelled natively", async () 
 });
 
 test("queued prompt and session/new timeouts are definite local rejections, not unknown acceptance", async () => {
-  const fixture = fixtureOptions(standardServer(message => message.method === "session/prompt"
-    ? rpcResult({ stopReason: "end_turn" }) : undefined));
+  const fixture = fixtureOptions(
+    standardServer((message) =>
+      message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined,
+    ),
+  );
   const keepAlive = setTimeout(() => {}, 5_000);
   let releaseQueue;
   try {
@@ -3485,7 +4437,9 @@ test("queued prompt and session/new timeouts are definite local rejections, not 
     await startSession(runtime);
     runtime.host.promptTimeoutMs = 500;
     runtime.host.requestTimeoutMs = 500;
-    runtime.host.rpc.writeTail = new Promise(resolve => { releaseQueue = resolve; });
+    runtime.host.rpc.writeTail = new Promise((resolve) => {
+      releaseQueue = resolve;
+    });
     const input = { sessionId: "session-1", operationId: "queued", prompt: "do not send late" };
     const prompt = runtime.turnStart(input);
     const session = startSession(runtime, "chat:queued");
@@ -3493,7 +4447,8 @@ test("queued prompt and session/new timeouts are definite local rejections, not 
     // the event loop miss the short test deadline before waitFor can inspect it.
     const outcomes = Promise.allSettled([prompt, session]);
     await waitFor(() => runtime.host.activeTurns.size === 1, "queued active turn");
-    fixture.children[0].sendNotification("session/update", { sessionId: "session-1",
+    fixture.children[0].sendNotification("session/update", {
+      sessionId: "session-1",
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "stale" } },
     });
     const results = await outcomes;
@@ -3509,25 +4464,37 @@ test("queued prompt and session/new timeouts are definite local rejections, not 
     await runtime.sessionRead({ sessionId: "session-1", includeTurns: true });
     await assert.rejects(runtime.turnStart(input), { code: "GROK_ACP_REQUEST_TIMEOUT" });
     releaseQueue();
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     runtime.host.promptTimeoutMs = 1_000;
     runtime.host.requestTimeoutMs = 1_000;
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/prompt").length, 0);
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/prompt").length,
+      0,
+    );
     await runtime.turnStart({ ...input, operationId: "explicit-next" });
     await waitFor(() => runtime.host.activeTurns.size === 0, "explicit retry completion");
     await startSession(runtime, "chat:queued");
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/new").length, 2);
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/new").length,
+      2,
+    );
     await fixture.adapter.stopAll();
-  } finally { releaseQueue?.(); clearTimeout(keepAlive); fixture.cleanup(); }
+  } finally {
+    releaseQueue?.();
+    clearTimeout(keepAlive);
+    fixture.cleanup();
+  }
 });
 
 test("restart releases only durable not_sent records and requires an explicit new turn operation", async () => {
   let promptCount = 0;
-  const fixture = fixtureOptions(standardServer(message => {
-    if (message.method !== "session/prompt") return undefined;
-    promptCount += 1;
-    return rpcResult({ stopReason: "end_turn" });
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message) => {
+      if (message.method !== "session/prompt") return undefined;
+      promptCount += 1;
+      return rpcResult({ stopReason: "end_turn" });
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
@@ -3538,37 +4505,54 @@ test("restart releases only durable not_sent records and requires an explicit ne
     await fixture.adapter.stop(binding());
     const ledger = JSON.parse(fs.readFileSync(ledgerPath, "utf8"));
     Object.assign(ledger.sessions[0].turns[0], {
-      acceptance: "unknown", status: "inProgress", dispatchState: "not_sent", errorCode: null,
+      acceptance: "unknown",
+      status: "inProgress",
+      dispatchState: "not_sent",
+      errorCode: null,
     });
     ledger.pendingSessions.push(
       { source: "chat:prepared", cwd: "/tmp/workspace", createdAt: 0, dispatchState: "not_sent" },
-      { source: "chat:attempted", cwd: "/tmp/workspace", createdAt: 0, dispatchState: "write_attempted" },
+      {
+        source: "chat:attempted",
+        cwd: "/tmp/workspace",
+        createdAt: 0,
+        dispatchState: "write_attempted",
+      },
     );
     fs.writeFileSync(ledgerPath, `${JSON.stringify(ledger)}\n`, { mode: 0o600 });
     const restarted = await acquire(fixture);
     const restored = restarted.host.ledger.snapshot();
     assert.equal(restored.sessions[0].turns[0].acceptance, "failed");
     assert.equal(restored.sessions[0].turns[0].errorCode, "RUNTIME_REQUEST_NOT_SENT");
-    assert.deepEqual(restored.pendingSessions.map(item => item.source), ["chat:attempted"]);
+    assert.deepEqual(
+      restored.pendingSessions.map((item) => item.source),
+      ["chat:attempted"],
+    );
     await restarted.sessionRead({ sessionId: "session-1", includeTurns: true });
     await assert.rejects(restarted.turnStart(input), { code: "RUNTIME_REQUEST_NOT_SENT" });
-    await assert.rejects(startSession(restarted, "chat:attempted"), { code: "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN" });
+    await assert.rejects(startSession(restarted, "chat:attempted"), {
+      code: "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN",
+    });
     assert.equal(promptCount, 1, "opening the ledger must never replay a prompt");
     await restarted.turnStart({ ...input, operationId: "explicit-retry" });
     await waitFor(() => restarted.host.activeTurns.size === 0, "retry completion");
     assert.equal(promptCount, 2);
     await startSession(restarted, "chat:prepared");
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
 test("version 2 turn fingerprints bind ordered complete attachment descriptors and the exact image bytes", async () => {
   let promptCount = 0;
-  const fixture = fixtureOptions(standardServer(message => {
-    if (message.method !== "session/prompt") return undefined;
-    promptCount += 1;
-    return rpcResult({ stopReason: "end_turn" });
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message) => {
+      if (message.method !== "session/prompt") return undefined;
+      promptCount += 1;
+      return rpcResult({ stopReason: "end_turn" });
+    }),
+  );
   try {
     const runtime = await acquire(fixture);
     await startSession(runtime);
@@ -3579,20 +4563,42 @@ test("version 2 turn fingerprints bind ordered complete attachment descriptors a
       { ...firstImage, name: "first.png", ref: { id: "first", metadata: { alpha: 1, beta: 2 } } },
       { ...firstImage, path: secondPath, name: "second.png", ref: { id: "second" } },
     ];
-    const input = { sessionId: "session-1", operationId: "image-operation", prompt: "inspect", attachments };
+    const input = {
+      sessionId: "session-1",
+      operationId: "image-operation",
+      prompt: "inspect",
+      attachments,
+    };
     const first = await runtime.turnStart(input);
     await waitFor(() => runtime.host.activeTurns.size === 0, "image prompt completion");
     const receipt = runtime.host.ledger.snapshot().sessions[0].turns[0];
     assert.equal(receipt.fingerprintVersion, 2);
     assert.equal(receipt.fingerprint.length, 64);
-    assert.equal(JSON.stringify(receipt).includes(firstImage.data), false, "ledger stores no raw image data");
+    assert.equal(
+      JSON.stringify(receipt).includes(firstImage.data),
+      false,
+      "ledger stores no raw image data",
+    );
     const reorderedKeys = [
-      { ref: { metadata: { beta: 2, alpha: 1 }, id: "first" }, name: "first.png",
-        data: firstImage.data, mimeType: firstImage.mimeType, path: firstImage.path },
-      { ref: { id: "second" }, name: "second.png", path: secondPath,
-        mimeType: firstImage.mimeType, data: firstImage.data },
+      {
+        ref: { metadata: { beta: 2, alpha: 1 }, id: "first" },
+        name: "first.png",
+        data: firstImage.data,
+        mimeType: firstImage.mimeType,
+        path: firstImage.path,
+      },
+      {
+        ref: { id: "second" },
+        name: "second.png",
+        path: secondPath,
+        mimeType: firstImage.mimeType,
+        data: firstImage.data,
+      },
     ];
-    assert.equal((await runtime.turnStart({ ...input, attachments: reorderedKeys })).turn.id, first.turn.id);
+    assert.equal(
+      (await runtime.turnStart({ ...input, attachments: reorderedKeys })).turn.id,
+      first.turn.id,
+    );
     const changes = [
       [{ ...attachments[0], mimeType: "image/jpeg" }, attachments[1]],
       [{ ...attachments[0], data: "changed-inline-data" }, attachments[1]],
@@ -3609,7 +4615,11 @@ test("version 2 turn fingerprints bind ordered complete attachment descriptors a
       });
     }
     const originalBytes = fs.readFileSync(firstImage.path);
-    fs.writeFileSync(firstImage.path, Buffer.concat([originalBytes, Buffer.from("different bytes")]), { mode: 0o600 });
+    fs.writeFileSync(
+      firstImage.path,
+      Buffer.concat([originalBytes, Buffer.from("different bytes")]),
+      { mode: 0o600 },
+    );
     await assert.rejects(runtime.turnStart(input), { code: "RUNTIME_OPERATION_CONFLICT" });
     fs.writeFileSync(firstImage.path, originalBytes, { mode: 0o600 });
     assert.equal(promptCount, 1);
@@ -3622,24 +4632,39 @@ test("version 2 turn fingerprints bind ordered complete attachment descriptors a
     });
     assert.equal(promptCount, 1, "same operation must never be submitted again");
     await fixture.adapter.stopAll();
-  } finally { fixture.cleanup(); }
+  } finally {
+    fixture.cleanup();
+  }
 });
 
-for (const version of [2, 3]) test(`ledger schema ${version} is refused without rewriting or dispatching`, async () => {
-  const fixture = fixtureOptions(standardServer(message => message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined));
-  try {
-    const runtime = await acquire(fixture); await startSession(runtime);
-    const ledgerPath = runtime.host.ledger.ledgerPath;
-    await fixture.adapter.stop(binding());
-    const ledger = JSON.parse(fs.readFileSync(ledgerPath)); ledger.schemaVersion = version;
-    const bytes = Buffer.from(JSON.stringify(ledger)); fs.writeFileSync(ledgerPath, bytes);
-    await assert.rejects(acquire(fixture), { code: "GROK_BUILD_LEDGER_INVALID" });
-    assert.deepEqual(fs.readFileSync(ledgerPath), bytes);
-  } finally { await fixture.adapter.stopAll(); fixture.cleanup(); }
-});
+for (const version of [2, 3])
+  test(`ledger schema ${version} is refused without rewriting or dispatching`, async () => {
+    const fixture = fixtureOptions(
+      standardServer((message) =>
+        message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined,
+      ),
+    );
+    try {
+      const runtime = await acquire(fixture);
+      await startSession(runtime);
+      const ledgerPath = runtime.host.ledger.ledgerPath;
+      await fixture.adapter.stop(binding());
+      const ledger = JSON.parse(fs.readFileSync(ledgerPath));
+      ledger.schemaVersion = version;
+      const bytes = Buffer.from(JSON.stringify(ledger));
+      fs.writeFileSync(ledgerPath, bytes);
+      await assert.rejects(acquire(fixture), { code: "GROK_BUILD_LEDGER_INVALID" });
+      assert.deepEqual(fs.readFileSync(ledgerPath), bytes);
+    } finally {
+      await fixture.adapter.stopAll();
+      fixture.cleanup();
+    }
+  });
 
 test("native system rules survive transport restart and policy changes stop before dispatch", async () => {
-  const fallback = standardServer(message => message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined);
+  const fallback = standardServer((message) =>
+    message.method === "session/prompt" ? rpcResult({ stopReason: "end_turn" }) : undefined,
+  );
   const fixture = fixtureOptions((message, child) => {
     if (message.method === "initialize") {
       const result = initializeResult({ authMethods: [], defaultAuthMethodId: null });
@@ -3651,30 +4676,63 @@ test("native system rules survive transport restart and policy changes stop befo
   try {
     let runtime = await acquire(fixture);
     const session = await startSession(runtime);
-    const created = fixture.children[0].messages.find(message => message.method === "session/new");
+    const created = fixture.children[0].messages.find(
+      (message) => message.method === "session/new",
+    );
     assert.equal(created.params._meta.rules, "Keep changes scoped.");
-    const input = { sessionId: session.session.id, operationId: "system-policy-one", prompt: "actual user request",
-      turnDeveloperInstructions: "CURRENT_RUN_ONLY", context: "CURRENT_MEMORY", cwd: "/tmp/workspace" };
+    const input = {
+      sessionId: session.session.id,
+      operationId: "system-policy-one",
+      prompt: "actual user request",
+      turnDeveloperInstructions: "CURRENT_RUN_ONLY",
+      context: "CURRENT_MEMORY",
+      cwd: "/tmp/workspace",
+    };
     await runtime.turnStart(input);
     await waitFor(() => runtime.host.activeTurns.size === 0, "first policy turn");
-    const firstPrompt = fixture.children[0].messages.find(message => message.method === "session/prompt");
+    const firstPrompt = fixture.children[0].messages.find(
+      (message) => message.method === "session/prompt",
+    );
     assert.doesNotMatch(firstPrompt.params.prompt[0].text, /Keep changes scoped\./u);
     assert.match(firstPrompt.params.prompt[0].text, /CURRENT_RUN_ONLY/u);
     await fixture.adapter.stop(binding());
     runtime = await acquire(fixture);
-    await runtime.sessionResume({ sessionId: session.session.id, developerInstructions: "Keep changes scoped.", cwd: "/tmp/workspace" });
+    await runtime.sessionResume({
+      sessionId: session.session.id,
+      developerInstructions: "Keep changes scoped.",
+      cwd: "/tmp/workspace",
+    });
     await runtime.turnStart({ ...input, operationId: "system-policy-two" });
     await waitFor(() => runtime.host.activeTurns.size === 0, "resumed policy turn");
-    assert.doesNotMatch(fixture.children[1].messages.find(message => message.method === "session/prompt").params.prompt[0].text,
-      /Keep changes scoped\./u);
+    assert.doesNotMatch(
+      fixture.children[1].messages.find((message) => message.method === "session/prompt").params
+        .prompt[0].text,
+      /Keep changes scoped\./u,
+    );
     const before = fixture.children[1].messages.length;
-    await assert.rejects(runtime.sessionResume({ sessionId: session.session.id,
-      developerInstructions: "A genuinely changed complete policy.", cwd: "/tmp/workspace" }),
-    { code: "RUNTIME_SESSION_INSTRUCTIONS_CHANGED", acceptance: "not_sent" });
-    assert.equal(fixture.children[1].messages.length, before, "a changed immutable policy sends neither load nor user prompt");
-    await runtime.sessionResume({ sessionId: session.session.id, developerInstructions: "changed during recovery",
-      preserveRunningContext: true, cwd: "/tmp/workspace" });
-  } finally { await fixture.adapter.stopAll(); fixture.cleanup(); }
+    await assert.rejects(
+      runtime.sessionResume({
+        sessionId: session.session.id,
+        developerInstructions: "A genuinely changed complete policy.",
+        cwd: "/tmp/workspace",
+      }),
+      { code: "RUNTIME_SESSION_INSTRUCTIONS_CHANGED", acceptance: "not_sent" },
+    );
+    assert.equal(
+      fixture.children[1].messages.length,
+      before,
+      "a changed immutable policy sends neither load nor user prompt",
+    );
+    await runtime.sessionResume({
+      sessionId: session.session.id,
+      developerInstructions: "changed during recovery",
+      preserveRunningContext: true,
+      cwd: "/tmp/workspace",
+    });
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
 });
 
 test("a failed native rule receipt cannot publish a legacy-looking session or replay session/new", async () => {
@@ -3689,16 +4747,29 @@ test("a failed native rule receipt cannot publish a legacy-looking session or re
   });
   try {
     let runtime = await acquire(fixture);
-    runtime.host.instructionState.record = () => { throw Object.assign(new Error("fixture disk write failed"), { code: "ENOSPC" }); };
+    runtime.host.instructionState.record = () => {
+      throw Object.assign(new Error("fixture disk write failed"), { code: "ENOSPC" });
+    };
     await assert.rejects(startSession(runtime), { code: "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN" });
     assert.equal(runtime.host.ledger.snapshot().sessions.length, 0);
     assert.equal(runtime.host.ledger.snapshot().pendingSessions.length, 1);
-    assert.equal(fixture.children[0].messages.filter(message => message.method === "session/new").length, 1);
+    assert.equal(
+      fixture.children[0].messages.filter((message) => message.method === "session/new").length,
+      1,
+    );
     await fixture.adapter.stop(binding());
     runtime = await acquire(fixture);
     await assert.rejects(startSession(runtime), { code: "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN" });
-    assert.equal(fixture.children[1].messages.some(message => message.method === "session/new" || message.method === "session/prompt"), false);
-  } finally { await fixture.adapter.stopAll(); fixture.cleanup(); }
+    assert.equal(
+      fixture.children[1].messages.some(
+        (message) => message.method === "session/new" || message.method === "session/prompt",
+      ),
+      false,
+    );
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
 });
 
 // Real Grok 1.0.63 and 1.0.69 leak file-watcher replies onto ACP stdout.
@@ -3706,7 +4777,9 @@ test("a failed native rule receipt cannot publish a legacy-looking session or re
 const { AcpJsonlClient } = require(path.join(ROOT, "app/agent-service/acp-jsonl-client"));
 const { CodexJsonlRpcClient } = require(path.join(ROOT, "app/agent-service/codex-jsonl-rpc"));
 const { PiRpcProcess } = require(path.join(ROOT, "app/agent-service/pi-rpc-process"));
-const { DeepSeekHarnessProcess } = require(path.join(ROOT, "app/agent-service/deepseek-harness-process"));
+const { DeepSeekHarnessProcess } = require(
+  path.join(ROOT, "app/agent-service/deepseek-harness-process"),
+);
 
 function reloadAck(id = "skills-reload", reloaded = 1) {
   return { jsonrpc: "2.0", id, result: { result: { reloaded } } };
@@ -3719,17 +4792,25 @@ function reloadInitialize(version = "1.0.63") {
 }
 
 async function reloadTransport(version = "1.0.63", options = {}) {
-  const child = new FakeChild(message => message.method === "initialize"
-    ? rpcResult(reloadInitialize(version)) : NO_RESPONSE);
+  const child = new FakeChild((message) =>
+    message.method === "initialize" ? rpcResult(reloadInitialize(version)) : NO_RESPONSE,
+  );
   const rpc = new GrokBuildAcpJsonlClient(child, { requestTimeoutMs: 1_000, ...options });
   await rpc.request("initialize", { protocolVersion: 1 });
-  return { child, rpc, async close() { await rpc.terminate(); child.closeProcess(); } };
+  return {
+    child,
+    rpc,
+    async close() {
+      await rpc.terminate();
+      child.closeProcess();
+    },
+  };
 }
 
 for (const id of ["skills-reload", "workflows-reload"]) {
   test(`Grok 1.0.63 ${id} acknowledgements neither settle nor interrupt concurrent requests`, async () => {
     const diagnostics = [];
-    const f = await reloadTransport("1.0.63", { onDiagnostic: event => diagnostics.push(event) });
+    const f = await reloadTransport("1.0.63", { onDiagnostic: (event) => diagnostics.push(event) });
     try {
       const first = f.rpc.request("session/prompt", { sessionId: "one" });
       const second = f.rpc.request("session/prompt", { sessionId: "two" });
@@ -3739,17 +4820,28 @@ for (const id of ["skills-reload", "workflows-reload"]) {
       f.child.send(reloadAck(id, 0));
       f.child.send(reloadAck(id, 2));
       assert.equal(f.rpc.ended, false);
-      assert.equal(f.rpc.pending.size, 2, "internal acknowledgements cannot settle business requests");
+      assert.equal(
+        f.rpc.pending.size,
+        2,
+        "internal acknowledgements cannot settle business requests",
+      );
       f.child.sendResult(3, { stopReason: "end_turn", session: "two" });
       f.child.sendResult(2, { stopReason: "end_turn", session: "one" });
-      assert.deepEqual((await results).map(row => row.value?.session), ["one", "two"]);
-      assert.deepEqual(diagnostics, [{ code: "GROK_ACP_INTERNAL_RELOAD_ACK", id, agentVersion: "1.0.63" }]);
+      assert.deepEqual(
+        (await results).map((row) => row.value?.session),
+        ["one", "two"],
+      );
+      assert.deepEqual(diagnostics, [
+        { code: "GROK_ACP_INTERNAL_RELOAD_ACK", id, agentVersion: "1.0.63" },
+      ]);
       f.child.send(reloadAck(id));
       assert.equal(f.rpc.ended, false, "idle reload is also harmless");
       assert.equal(diagnostics.length, 1, "repeated reloads do not flood diagnostics");
       f.child.sendResult(2, { stopReason: "end_turn" });
       await assert.rejects(f.rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-    } finally { await f.close(); }
+    } finally {
+      await f.close();
+    }
   });
 }
 
@@ -3759,15 +4851,28 @@ test("Grok initializes compatibility before the next frame in the same stdout ch
   try {
     const initialized = rpc.request("initialize", { protocolVersion: 1 });
     await waitFor(() => child.messages.length === 1, "initialize written");
-    child.stdout.write([
-      { jsonrpc: "2.0", id: 1, result: reloadInitialize() }, reloadAck(),
-    ].map(message => JSON.stringify(message) + "\n").join(""));
+    child.stdout.write(
+      [{ jsonrpc: "2.0", id: 1, result: reloadInitialize() }, reloadAck()]
+        .map((message) => JSON.stringify(message) + "\n")
+        .join(""),
+    );
     await initialized;
     assert.equal(rpc.ended, false);
-  } finally { await rpc.terminate(); child.closeProcess(); }
+  } finally {
+    await rpc.terminate();
+    child.closeProcess();
+  }
 });
 
-for (const version of [null, "1.0.62", "1.0.69", "2.0.0", "1.0.63+unknown", "nightly", "invalid\nlabel"]) {
+for (const version of [
+  null,
+  "1.0.62",
+  "1.0.69",
+  "2.0.0",
+  "1.0.63+unknown",
+  "nightly",
+  "invalid\nlabel",
+]) {
   test(`Grok ${version} uses the maintenance contract independently of its version label`, async () => {
     const f = await reloadTransport(version);
     try {
@@ -3777,7 +4882,9 @@ for (const version of [null, "1.0.62", "1.0.69", "2.0.0", "1.0.63+unknown", "nig
       assert.equal(f.rpc.pending.size, 0);
       f.child.send(reloadAck("unknown-business-response"));
       await assert.rejects(f.rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-    } finally { await f.close(); }
+    } finally {
+      await f.close();
+    }
   });
 }
 
@@ -3786,13 +4893,18 @@ for (const [label, initialize] of [
   ["array capabilities", { protocolVersion: 1, agentCapabilities: [] }],
 ]) {
   test(`Grok ${label} cannot enable maintenance compatibility`, async () => {
-    const child = new FakeChild(message => message.method === "initialize" ? rpcResult(initialize) : NO_RESPONSE);
+    const child = new FakeChild((message) =>
+      message.method === "initialize" ? rpcResult(initialize) : NO_RESPONSE,
+    );
     const rpc = new GrokBuildAcpJsonlClient(child);
     try {
       await rpc.request("initialize", { protocolVersion: 1 });
       child.send(reloadAck());
       await assert.rejects(rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-    } finally { await rpc.terminate(); child.closeProcess(); }
+    } finally {
+      await rpc.terminate();
+      child.closeProcess();
+    }
   });
 }
 
@@ -3807,7 +4919,9 @@ test("captured Grok 1.0.69 maintenance frames cannot complete a business request
     assert.equal(f.rpc.pending.size, 1);
     f.child.sendResult(2, { stopReason: "end_turn" });
     assert.deepEqual(await result, { stopReason: "end_turn" });
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 for (const collection of ["activeServerRequestIds"]) {
@@ -3817,28 +4931,36 @@ for (const collection of ["activeServerRequestIds"]) {
       f.rpc[collection].add("skills-reload");
       f.child.send(reloadAck());
       await assert.rejects(f.rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-    } finally { await f.close(); }
+    } finally {
+      await f.close();
+    }
   });
 }
 
 test("Grok retired request IDs retain the transport's late-response handling", async () => {
   const diagnostics = [];
-  const f = await reloadTransport("1.0.69", { onDiagnostic: event => diagnostics.push(event) });
+  const f = await reloadTransport("1.0.69", { onDiagnostic: (event) => diagnostics.push(event) });
   try {
     f.rpc.retiredIds.add("skills-reload");
     f.child.send(reloadAck());
     assert.equal(f.rpc.ended, false);
     assert.equal(f.rpc.retiredIds.has("skills-reload"), false);
     assert.deepEqual(diagnostics, [], "a retired client response is not classified as maintenance");
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 test("Grok internal acknowledgements before initialize remain a protocol failure", async () => {
-  const child = new FakeChild(), rpc = new GrokBuildAcpJsonlClient(child);
+  const child = new FakeChild(),
+    rpc = new GrokBuildAcpJsonlClient(child);
   try {
     child.send(reloadAck());
     await assert.rejects(rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-  } finally { await rpc.terminate(); child.closeProcess(); }
+  } finally {
+    await rpc.terminate();
+    child.closeProcess();
+  }
 });
 
 for (const [label, frame] of [
@@ -3866,7 +4988,9 @@ for (const [label, frame] of [
       f.child.send(frame);
       await rejected;
       await assert.rejects(f.rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-    } finally { await f.close(); }
+    } finally {
+      await f.close();
+    }
   });
 }
 
@@ -3874,98 +4998,188 @@ test("Grok reload ID that collides with a reverse request remains ambiguous and 
   const f = await reloadTransport();
   try {
     f.child.send({ jsonrpc: "2.0", id: "skills-reload", method: "fs/read_text_file", params: {} });
-    await waitFor(() => f.child.messages.some(message => message.id === "skills-reload"), "reverse request denied");
+    await waitFor(
+      () => f.child.messages.some((message) => message.id === "skills-reload"),
+      "reverse request denied",
+    );
     f.child.send(reloadAck());
     await assert.rejects(f.rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 test("Grok reload diagnostic observer failure cannot stop the connection", async () => {
-  const f = await reloadTransport("1.0.63", { onDiagnostic() { throw new Error("observer failed"); } });
+  const f = await reloadTransport("1.0.63", {
+    onDiagnostic() {
+      throw new Error("observer failed");
+    },
+  });
   try {
     f.child.send(reloadAck());
     assert.equal(f.rpc.ended, false);
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 test("Grok implicit messages preserve separate pre-tool commentary and silent final answers", async () => {
-  const fixture = fixtureOptions(standardServer((message, child) => {
-    if (message.method !== "session/prompt") return NO_RESPONSE;
-    setImmediate(() => {
-      const send = update => child.sendNotification("session/update", { sessionId: message.params.sessionId, update });
-      send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking " } });
-      send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "the watermark." } });
-      send({ sessionUpdate: "tool_call", toolCallId: "search", kind: "search", title: "Search", status: "in_progress" });
-      send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Still checking." } });
-      send({ sessionUpdate: "tool_call_update", toolCallId: "search", status: "completed" });
-      send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NO_" } });
-      send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "REPLY" } });
-      child.sendResult(message.id, { stopReason: "end_turn" });
-    });
-    return NO_RESPONSE;
-  }));
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method !== "session/prompt") return NO_RESPONSE;
+      setImmediate(() => {
+        const send = (update) =>
+          child.sendNotification("session/update", { sessionId: message.params.sessionId, update });
+        send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Checking " },
+        });
+        send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "the watermark." },
+        });
+        send({
+          sessionUpdate: "tool_call",
+          toolCallId: "search",
+          kind: "search",
+          title: "Search",
+          status: "in_progress",
+        });
+        send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Still checking." },
+        });
+        send({ sessionUpdate: "tool_call_update", toolCallId: "search", status: "completed" });
+        send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NO_" } });
+        send({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "REPLY" } });
+        child.sendResult(message.id, { stopReason: "end_turn" });
+      });
+      return NO_RESPONSE;
+    }),
+  );
   try {
-    const runtime = await acquire(fixture), session = await startSession(runtime);
+    const runtime = await acquire(fixture),
+      session = await startSession(runtime);
     const events = [];
-    runtime.subscribe(event => events.push(event));
-    await runtime.turnStart({ sessionId: session.session.id, operationId: "implicit-silent", prompt: "Check" });
-    await waitFor(() => events.some(event => event.type === "complete"), "real final");
-    const history = await runtime.sessionRead({ sessionId: session.session.id, includeTurns: true });
-    assert.deepEqual(history.session.turns[0].items.filter(item => item.type === "agentMessage").map(item => item.text),
-      ["Checking the watermark.", "Still checking.", "NO_REPLY"]);
-    assert.deepEqual(events.filter(event => event.type === "text").map(event => event.text), ["Checking the watermark.", "Still checking.", "NO_REPLY"]);
-  } finally { await fixture.adapter.stopAll(); fixture.cleanup(); }
+    runtime.subscribe((event) => events.push(event));
+    await runtime.turnStart({
+      sessionId: session.session.id,
+      operationId: "implicit-silent",
+      prompt: "Check",
+    });
+    await waitFor(() => events.some((event) => event.type === "complete"), "real final");
+    const history = await runtime.sessionRead({
+      sessionId: session.session.id,
+      includeTurns: true,
+    });
+    assert.deepEqual(
+      history.session.turns[0].items
+        .filter((item) => item.type === "agentMessage")
+        .map((item) => item.text),
+      ["Checking the watermark.", "Still checking.", "NO_REPLY"],
+    );
+    assert.deepEqual(
+      events.filter((event) => event.type === "text").map((event) => event.text),
+      ["Checking the watermark.", "Still checking.", "NO_REPLY"],
+    );
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
 });
 
 test("Grok reload acknowledgements preserve the accepted turn until its real final reply", async () => {
   const fallback = standardServer((message, child) => {
-    if (message.method === "session/prompt") setImmediate(() => {
-      child.sendNotification("session/update", { sessionId: message.params.sessionId,
-        update: { sessionUpdate: "tool_call", toolCallId: "search", title: "Search", kind: "search", status: "in_progress" } });
-    });
+    if (message.method === "session/prompt")
+      setImmediate(() => {
+        child.sendNotification("session/update", {
+          sessionId: message.params.sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "search",
+            title: "Search",
+            kind: "search",
+            status: "in_progress",
+          },
+        });
+      });
     return NO_RESPONSE;
   });
-  const fixture = fixtureOptions((message, child) => message.method === "initialize"
-    ? rpcResult(reloadInitialize()) : fallback(message, child));
+  const fixture = fixtureOptions((message, child) =>
+    message.method === "initialize" ? rpcResult(reloadInitialize()) : fallback(message, child),
+  );
   try {
     const runtime = await acquire(fixture);
     const session = await startSession(runtime);
     const completed = [];
-    runtime.subscribe(event => { if (event.type === "complete") completed.push(event); });
-    await runtime.turnStart({ sessionId: session.session.id, operationId: "reload-survives", prompt: "Search" });
+    runtime.subscribe((event) => {
+      if (event.type === "complete") completed.push(event);
+    });
+    await runtime.turnStart({
+      sessionId: session.session.id,
+      operationId: "reload-survives",
+      prompt: "Search",
+    });
     const child = fixture.children[0];
-    child.send(reloadAck()); child.send(reloadAck("workflows-reload"));
-    await new Promise(resolve => setImmediate(resolve));
+    child.send(reloadAck());
+    child.send(reloadAck("workflows-reload"));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(runtime.host.state, "ready");
     assert.equal(completed.length, 0);
     assert.equal(runtime.host.activeTurns.size, 1);
-    const request = child.messages.find(message => message.method === "session/prompt");
-    child.sendNotification("session/update", { sessionId: session.session.id,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "CHECK COMPLETE" } } });
+    const request = child.messages.find((message) => message.method === "session/prompt");
+    child.sendNotification("session/update", {
+      sessionId: session.session.id,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "CHECK COMPLETE" },
+      },
+    });
     child.sendResult(request.id, { stopReason: "end_turn" });
     await waitFor(() => completed.length === 1, "real prompt completion");
-    const history = await runtime.sessionRead({ sessionId: session.session.id, includeTurns: true });
+    const history = await runtime.sessionRead({
+      sessionId: session.session.id,
+      includeTurns: true,
+    });
     assert.equal(history.session.turns[0].status, "completed");
-    assert.equal(child.messages.filter(message => message.method === "session/prompt").length, 1);
+    assert.equal(child.messages.filter((message) => message.method === "session/prompt").length, 1);
     child.send(reloadAck());
     assert.equal(completed.length, 1);
-  } finally { await fixture.adapter.stopAll(); fixture.cleanup(); }
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
 });
 
 for (const [name, makeClient, code] of [
-  ["generic ACP", child => new AcpJsonlClient(child), "ACP_UNKNOWN_RESPONSE_ID"],
-  ["Antigravity", child => new AcpJsonlClient(child, { naming: {
-    codePrefix: "ANTIGRAVITY_ACP", protocolLabel: "Antigravity ACP", runtimeName: "Antigravity" } }), "ANTIGRAVITY_ACP_UNKNOWN_RESPONSE_ID"],
-  ["Codex", child => new CodexJsonlRpcClient(child), "RPC_UNKNOWN_RESPONSE_ID"],
+  ["generic ACP", (child) => new AcpJsonlClient(child), "ACP_UNKNOWN_RESPONSE_ID"],
+  [
+    "Antigravity",
+    (child) =>
+      new AcpJsonlClient(child, {
+        naming: {
+          codePrefix: "ANTIGRAVITY_ACP",
+          protocolLabel: "Antigravity ACP",
+          runtimeName: "Antigravity",
+        },
+      }),
+    "ANTIGRAVITY_ACP_UNKNOWN_RESPONSE_ID",
+  ],
+  ["Codex", (child) => new CodexJsonlRpcClient(child), "RPC_UNKNOWN_RESPONSE_ID"],
 ]) {
   test(`${name} never inherits Grok's internal reload exception`, async () => {
-    const child = new FakeChild(message => message.method === "initialize" ? rpcResult(reloadInitialize()) : NO_RESPONSE);
+    const child = new FakeChild((message) =>
+      message.method === "initialize" ? rpcResult(reloadInitialize()) : NO_RESPONSE,
+    );
     const rpc = makeClient(child);
     try {
       await rpc.request("initialize", { protocolVersion: 1 });
       child.send(reloadAck());
       await assert.rejects(rpc.terminated, { code });
-    } finally { await rpc.terminate(); child.closeProcess(); }
+    } finally {
+      await rpc.terminate();
+      child.closeProcess();
+    }
   });
 }
 
@@ -3974,32 +5188,54 @@ for (const [name, Process, code] of [
   ["DeepSeek", DeepSeekHarnessProcess, "DEEPSEEK_HARNESS_RESPONSE_INVALID"],
 ]) {
   test(`${name} retains strict native response IDs`, async () => {
-    const child = new FakeChild(), failures = [];
+    const child = new FakeChild(),
+      failures = [];
     child.kill = () => child.closeProcess();
-    const rpc = new Process({ child, onFatal: error => failures.push(error.code) });
+    const rpc = new Process({ child, onFatal: (error) => failures.push(error.code) });
     try {
-      child.send({ type: "response", id: "skills-reload", command: "prompt", success: true, data: {} });
+      child.send({
+        type: "response",
+        id: "skills-reload",
+        command: "prompt",
+        success: true,
+        data: {},
+      });
       assert.deepEqual(failures, [code]);
-    } finally { child.closeProcess(); await rpc.closedPromise; }
+    } finally {
+      child.closeProcess();
+      await rpc.closedPromise;
+    }
   });
 }
 
 for (const [label, result] of [
   ["wrong protocol", { ...reloadInitialize(), protocolVersion: 2 }],
   ["invalid capabilities", { ...reloadInitialize(), agentCapabilities: null }],
-]) test(`Grok ${label} handshake cannot enable reload compatibility`, async () => {
-  const child = new FakeChild(() => rpcResult(result));
-  const rpc = new GrokBuildAcpJsonlClient(child);
-  try {
-    await rpc.request("initialize", { protocolVersion: 1 });
-    child.send(reloadAck());
-    await assert.rejects(rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-  } finally { await rpc.terminate(); child.closeProcess(); }
-});
+])
+  test(`Grok ${label} handshake cannot enable reload compatibility`, async () => {
+    const child = new FakeChild(() => rpcResult(result));
+    const rpc = new GrokBuildAcpJsonlClient(child);
+    try {
+      await rpc.request("initialize", { protocolVersion: 1 });
+      child.send(reloadAck());
+      await assert.rejects(rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
+    } finally {
+      await rpc.terminate();
+      child.closeProcess();
+    }
+  });
 
 test("Grok notifications and ordinary results cannot enable reload compatibility", async () => {
-  const child = new FakeChild(() => NO_RESPONSE), rpc = new GrokBuildAcpJsonlClient(child);
-  const f = { child, rpc, async close() { await rpc.terminate(); child.closeProcess(); } };
+  const child = new FakeChild(() => NO_RESPONSE),
+    rpc = new GrokBuildAcpJsonlClient(child);
+  const f = {
+    child,
+    rpc,
+    async close() {
+      await rpc.terminate();
+      child.closeProcess();
+    },
+  };
   try {
     f.child.sendNotification("_x.ai/models/update", reloadInitialize());
     const request = f.rpc.request("session/new", {});
@@ -4008,7 +5244,9 @@ test("Grok notifications and ordinary results cannot enable reload compatibility
     await request;
     f.child.send(reloadAck());
     await assert.rejects(f.rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-  } finally { await f.close(); }
+  } finally {
+    await f.close();
+  }
 });
 
 test("a failed Grok initialize response cannot enable reload compatibility", async () => {
@@ -4018,7 +5256,10 @@ test("a failed Grok initialize response cannot enable reload compatibility", asy
     await assert.rejects(rpc.request("initialize", {}), { code: "GROK_ACP_REMOTE_ERROR" });
     child.send(reloadAck());
     await assert.rejects(rpc.terminated, { code: "GROK_ACP_UNKNOWN_RESPONSE_ID" });
-  } finally { await rpc.terminate(); child.closeProcess(); }
+  } finally {
+    await rpc.terminate();
+    child.closeProcess();
+  }
 });
 
 test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_effort via session/set_config_option", async () => {
@@ -4070,12 +5311,30 @@ test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_ef
       return rpcResult({
         sessionId,
         configOptions: [
-          { id: "model", category: "model", type: "select", currentValue: model,
-            options: [{ value: "grok-4.6", name: "Grok 4.6" }, { value: "grok-plain", name: "Grok Plain" }] },
-          ...(model === "grok-4.6" ? [{
-            id: "reasoning_effort", category: "thought_level", type: "select", currentValue: "high",
-            options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
-          }] : []),
+          {
+            id: "model",
+            category: "model",
+            type: "select",
+            currentValue: model,
+            options: [
+              { value: "grok-4.6", name: "Grok 4.6" },
+              { value: "grok-plain", name: "Grok Plain" },
+            ],
+          },
+          ...(model === "grok-4.6"
+            ? [
+                {
+                  id: "reasoning_effort",
+                  category: "thought_level",
+                  type: "select",
+                  currentValue: "high",
+                  options: ["low", "medium", "high", "xhigh"].map((value) => ({
+                    value,
+                    name: value,
+                  })),
+                },
+              ]
+            : []),
         ],
       });
     }
@@ -4086,10 +5345,23 @@ test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_ef
       if (message.params.configId === "reasoning_effort") state.effort = message.params.value;
       return rpcResult({
         configOptions: [
-          { id: "model", category: "model", type: "select", currentValue: state.model,
-            options: [{ value: "grok-4.6", name: "Grok 4.6" }, { value: "grok-plain", name: "Grok Plain" }] },
-          { id: "reasoning_effort", category: "thought_level", type: "select", currentValue: state.effort,
-            options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })) },
+          {
+            id: "model",
+            category: "model",
+            type: "select",
+            currentValue: state.model,
+            options: [
+              { value: "grok-4.6", name: "Grok 4.6" },
+              { value: "grok-plain", name: "Grok Plain" },
+            ],
+          },
+          {
+            id: "reasoning_effort",
+            category: "thought_level",
+            type: "select",
+            currentValue: state.effort,
+            options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+          },
         ],
       });
     }
@@ -4146,15 +5418,18 @@ test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_ef
       permissionPolicy: policy,
     });
     const sessionId = started.session.id;
-    await assert.rejects(runtime.turnStart({
-      sessionId,
-      operationId: "op-invalid",
-      prompt: "hi",
-      cwd: workspace,
-      model: "grok-4.6",
-      thinkingLevel: "ultra",
-      permissionPolicy: policy,
-    }), { code: "RUNTIME_MODEL_SETTINGS_INVALID" });
+    await assert.rejects(
+      runtime.turnStart({
+        sessionId,
+        operationId: "op-invalid",
+        prompt: "hi",
+        cwd: workspace,
+        model: "grok-4.6",
+        thinkingLevel: "ultra",
+        permissionPolicy: policy,
+      }),
+      { code: "RUNTIME_MODEL_SETTINGS_INVALID" },
+    );
     assert.equal(applied.length, 0);
 
     const t1 = await runtime.turnStart({
@@ -4166,18 +5441,24 @@ test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_ef
       thinkingLevel: "xhigh",
       permissionPolicy: policy,
     });
-    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === t1.turn.id), "t1 done");
+    await waitFor(
+      () => events.some((event) => event.type === "complete" && event.turnId === t1.turn.id),
+      "t1 done",
+    );
     assert.deepEqual(applied, [{ sessionId, configId: "reasoning_effort", value: "xhigh" }]);
 
-    await assert.rejects(runtime.turnStart({
-      sessionId,
-      operationId: "op-xhigh",
-      prompt: "hi",
-      cwd: workspace,
-      model: "grok-4.6",
-      thinkingLevel: "low",
-      permissionPolicy: policy,
-    }), { code: "RUNTIME_OPERATION_CONFLICT" });
+    await assert.rejects(
+      runtime.turnStart({
+        sessionId,
+        operationId: "op-xhigh",
+        prompt: "hi",
+        cwd: workspace,
+        model: "grok-4.6",
+        thinkingLevel: "low",
+        permissionPolicy: policy,
+      }),
+      { code: "RUNTIME_OPERATION_CONFLICT" },
+    );
 
     const t2 = await runtime.turnStart({
       sessionId,
@@ -4188,11 +5469,18 @@ test("Grok exposes sorted reasoningEfforts capabilities and applies reasoning_ef
       thinkingLevel: null,
       permissionPolicy: policy,
     });
-    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === t2.turn.id), "t2 done");
-    assert.deepEqual(applied, [
-      { sessionId, configId: "reasoning_effort", value: "xhigh" },
-      { sessionId, configId: "reasoning_effort", value: "high" },
-    ], "explicit null restores the model default effort after an override");
+    await waitFor(
+      () => events.some((event) => event.type === "complete" && event.turnId === t2.turn.id),
+      "t2 done",
+    );
+    assert.deepEqual(
+      applied,
+      [
+        { sessionId, configId: "reasoning_effort", value: "xhigh" },
+        { sessionId, configId: "reasoning_effort", value: "high" },
+      ],
+      "explicit null restores the model default effort after an override",
+    );
   } finally {
     await fixture.adapter.stopAll();
     fixture.cleanup();
@@ -4215,7 +5503,10 @@ test("Grok native image_gen/image_edit appends generated image markdown only whe
             title: toolName,
             kind: "execute",
             status: "in_progress",
-            rawInput: { prompt: "square meadow", ...(current === 2 ? { image: ["/tmp/workspace/ref.png"] } : {}) },
+            rawInput: {
+              prompt: "square meadow",
+              ...(current === 2 ? { image: ["/tmp/workspace/ref.png"] } : {}),
+            },
           },
         });
         child.sendNotification("session/update", {
@@ -4236,9 +5527,10 @@ test("Grok native image_gen/image_edit appends generated image markdown only whe
             messageId: `reply-${current}`,
             content: {
               type: "text",
-              text: current === 1
-                ? "新的 1:1 方图已经生成。"
-                : "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)",
+              text:
+                current === 1
+                  ? "新的 1:1 方图已经生成。"
+                  : "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)",
             },
           },
         });
@@ -4263,8 +5555,13 @@ test("Grok native image_gen/image_edit appends generated image markdown only whe
       model: "grok-4.6",
       permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
     });
-    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === t1.turn.id), "t1 done");
-    const t1Texts = events.filter((event) => event.type === "text" && event.turnId === t1.turn.id).map((event) => event.text);
+    await waitFor(
+      () => events.some((event) => event.type === "complete" && event.turnId === t1.turn.id),
+      "t1 done",
+    );
+    const t1Texts = events
+      .filter((event) => event.type === "text" && event.turnId === t1.turn.id)
+      .map((event) => event.text);
     assert.deepEqual(t1Texts, [
       "新的 1:1 方图已经生成。",
       "![Generated image](file:///tmp/workspace/images/1.jpg)",
@@ -4278,11 +5575,18 @@ test("Grok native image_gen/image_edit appends generated image markdown only whe
       model: "grok-4.6",
       permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
     });
-    await waitFor(() => events.some((event) => event.type === "complete" && event.turnId === t2.turn.id), "t2 done");
-    const t2Texts = events.filter((event) => event.type === "text" && event.turnId === t2.turn.id).map((event) => event.text);
-    assert.deepEqual(t2Texts, [
-      "新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)",
-    ], "reply that already links images/1.jpg does not emit a duplicate generated image");
+    await waitFor(
+      () => events.some((event) => event.type === "complete" && event.turnId === t2.turn.id),
+      "t2 done",
+    );
+    const t2Texts = events
+      .filter((event) => event.type === "text" && event.turnId === t2.turn.id)
+      .map((event) => event.text);
+    assert.deepEqual(
+      t2Texts,
+      ["新的 1:1 方图已经生成。\n\n[images/1.jpg](images/1.jpg)"],
+      "reply that already links images/1.jpg does not emit a duplicate generated image",
+    );
   } finally {
     await fixture.adapter.stopAll();
     fixture.cleanup();

@@ -11,11 +11,12 @@ const {
   MAX_OPERATION_FUTURE_SKEW_MS,
   computeNextOccurrence,
 } = require("./native-cron-store");
-const { validCronModelSelection, cronModelIdentity, sameCronModel } = require("./native-cron-model");
 const {
-  ACTIVE_WORK_RUN_STATUSES,
-  TERMINAL_WORK_RUN_STATUSES,
-} = require("./work-run");
+  validCronModelSelection,
+  cronModelIdentity,
+  sameCronModel,
+} = require("./native-cron-model");
+const { ACTIVE_WORK_RUN_STATUSES, TERMINAL_WORK_RUN_STATUSES } = require("./work-run");
 const { serviceError } = require("./security");
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -30,13 +31,13 @@ const MAX_FATAL_ERROR_PROTOTYPE_DEPTH = 16;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const CRON_INTENT_PREFIX = "shoggoth:cron:v2";
-const CRON_INTENT_PATTERN = /^shoggoth:cron:v2:(manual|retry):([a-f0-9]{64}):([0-9]+):([a-f0-9]{64}):([a-f0-9]{64}):(run|target-disabled|overlap-skipped|overlap-queue-full)$/u;
-const CRON_OCCURRENCE_INTENT_PATTERN = /^shoggoth:cron:v2:occurrence:([a-f0-9]{64}):([a-f0-9]{64}):(run|target-disabled|misfire-skipped|overlap-skipped|overlap-queue-full):([0-9]+)$/u;
+const CRON_INTENT_PATTERN =
+  /^shoggoth:cron:v2:(manual|retry):([a-f0-9]{64}):([0-9]+):([a-f0-9]{64}):([a-f0-9]{64}):(run|target-disabled|overlap-skipped|overlap-queue-full)$/u;
+const CRON_OCCURRENCE_INTENT_PATTERN =
+  /^shoggoth:cron:v2:occurrence:([a-f0-9]{64}):([a-f0-9]{64}):(run|target-disabled|misfire-skipped|overlap-skipped|overlap-queue-full):([0-9]+)$/u;
 const MANUAL_TRIGGER_FIELDS = Object.freeze(["operationId", "jobId", "createdAt"]);
 const RETRY_RUN_FIELDS = Object.freeze(["operationId", "jobId", "retryOf", "createdAt"]);
-const RETRYABLE_CRON_RUN_STATUSES = new Set([
-  "failed", "canceled", "interrupted", "skipped",
-]);
+const RETRYABLE_CRON_RUN_STATUSES = new Set(["failed", "canceled", "interrupted", "skipped"]);
 const OVERLAP_POLICIES = new Set(["skip", "queue"]);
 const THREAD_POLICIES = new Set(["new", "continue"]);
 const OCCURRENCE_DISPOSITIONS = Object.freeze({
@@ -93,14 +94,16 @@ function occurrenceBaseFingerprint(jobId, scheduledAt) {
 }
 
 function baseIntentFingerprint(kind, intent) {
-  return sha256(JSON.stringify([
-    kind,
-    intent.jobId,
-    intent.retryOf,
-    intent.createdAt,
-    intent.profileId,
-    intent.workspace,
-  ]));
+  return sha256(
+    JSON.stringify([
+      kind,
+      intent.jobId,
+      intent.retryOf,
+      intent.createdAt,
+      intent.profileId,
+      intent.workspace,
+    ]),
+  );
 }
 
 const EDITABLE_EXECUTION_FINGERPRINT_FIELDS = Object.freeze([
@@ -112,15 +115,19 @@ const EDITABLE_EXECUTION_FINGERPRINT_FIELDS = Object.freeze([
 ]);
 
 function executionFingerprint(execution) {
-  return sha256(JSON.stringify([
-    execution.profileId,
-    execution.workspace,
-    execution.prompt,
-    execution.threadPolicy,
-    execution.threadId,
-    ...(execution.groupDelivery ? [execution.groupDelivery] : []),
-    ...(execution.modelSelection === undefined ? [] : [cronModelIdentity(execution.modelSelection)]),
-  ]));
+  return sha256(
+    JSON.stringify([
+      execution.profileId,
+      execution.workspace,
+      execution.prompt,
+      execution.threadPolicy,
+      execution.threadId,
+      ...(execution.groupDelivery ? [execution.groupDelivery] : []),
+      ...(execution.modelSelection === undefined
+        ? []
+        : [cronModelIdentity(execution.modelSelection)]),
+    ]),
+  );
 }
 
 function changedCronExecutionBindingFields(job, patch) {
@@ -151,14 +158,18 @@ function occurrenceDisposition(disposition) {
 
 function occurrenceDispositionResult(disposition) {
   if (disposition === "run") return null;
-  return Object.keys(OCCURRENCE_DISPOSITIONS)
-    .find((key) => OCCURRENCE_DISPOSITIONS[key] === disposition) || null;
+  return (
+    Object.keys(OCCURRENCE_DISPOSITIONS).find(
+      (key) => OCCURRENCE_DISPOSITIONS[key] === disposition,
+    ) || null
+  );
 }
 
 function cronIntentKey(kind, operationId, intent, execution, disposition = "run") {
-  return `${CRON_INTENT_PREFIX}:${kind}:${sha256(operationId)}:${intent.createdAt}:${
-    baseIntentFingerprint(kind, intent)
-  }:${executionFingerprint(execution)}:${disposition}`;
+  return `${CRON_INTENT_PREFIX}:${kind}:${sha256(operationId)}:${intent.createdAt}:${baseIntentFingerprint(
+    kind,
+    intent,
+  )}:${executionFingerprint(execution)}:${disposition}`;
 }
 
 function parseCronIntentKey(value) {
@@ -193,20 +204,33 @@ function parseOccurrenceIntentKey(value) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validOpaqueId(value, maxLength = 128) {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && OPAQUE_ID_PATTERN.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    OPAQUE_ID_PATTERN.test(value)
+  );
 }
 
 function validExecutionText(value, maxBytes) {
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validExecutionWorkspace(value) {
@@ -236,7 +260,13 @@ function canonicalWorkspace(workspace) {
 function describeCronRun(run) {
   const values = {};
   for (const field of [
-    "source", "sourceId", "idempotencyKey", "profileId", "workspace", "status", "retryOf",
+    "source",
+    "sourceId",
+    "idempotencyKey",
+    "profileId",
+    "workspace",
+    "status",
+    "retryOf",
   ]) {
     const probe = probeDataProperty(run, field);
     if (!probe.ok || !probe.found) return null;
@@ -247,25 +277,31 @@ function describeCronRun(run) {
   const intent = parseCronIntentKey(values.idempotencyKey);
   if (intent) {
     const expectedRetryOf = intent.kind === "retry" ? values.retryOf : null;
-    if ((intent.kind === "retry") !== (values.retryOf !== null)
-      || typeof values.profileId !== "string"
-      || !(values.workspace === null || typeof values.workspace === "string")
-      || intent.baseFingerprint !== baseIntentFingerprint(intent.kind, {
-        jobId: values.sourceId,
-        retryOf: expectedRetryOf,
-        createdAt: intent.createdAt,
-        profileId: values.profileId,
-        workspace: values.workspace,
-      })) return null;
+    if (
+      (intent.kind === "retry") !== (values.retryOf !== null) ||
+      typeof values.profileId !== "string" ||
+      !(values.workspace === null || typeof values.workspace === "string") ||
+      intent.baseFingerprint !==
+        baseIntentFingerprint(intent.kind, {
+          jobId: values.sourceId,
+          retryOf: expectedRetryOf,
+          createdAt: intent.createdAt,
+          profileId: values.profileId,
+          workspace: values.workspace,
+        })
+    )
+      return null;
     return Object.freeze({ kind: intent.kind, createdAt: intent.createdAt });
   }
 
   const occurrence = parseOccurrenceIntentKey(values.idempotencyKey);
   if (occurrence) {
-    if (values.retryOf !== null
-      || occurrence.baseFingerprint !== occurrenceBaseFingerprint(
-        values.sourceId, occurrence.scheduledAt,
-      )) return null;
+    if (
+      values.retryOf !== null ||
+      occurrence.baseFingerprint !==
+        occurrenceBaseFingerprint(values.sourceId, occurrence.scheduledAt)
+    )
+      return null;
     return Object.freeze({ kind: "schedule", createdAt: occurrence.scheduledAt });
   }
 
@@ -283,7 +319,9 @@ function previousCronOccurrence(schedule, beforeOrAt) {
     const value = CronExpressionParser.parse(schedule.expr, {
       currentDate,
       tz: schedule.tz,
-    }).prev().getTime();
+    })
+      .prev()
+      .getTime();
     return validTimestamp(value) && value <= beforeOrAt ? value : null;
   } catch {
     return null;
@@ -297,8 +335,9 @@ function isScheduledOccurrence(job, scheduledAt) {
   if (job.schedule.kind === "at") return scheduledAt === job.schedule.at;
   if (job.schedule.kind === "every") {
     if (scheduledAt < job.schedule.anchorMs) return false;
-    return (BigInt(scheduledAt) - BigInt(job.schedule.anchorMs))
-      % BigInt(job.schedule.everyMs) === 0n;
+    return (
+      (BigInt(scheduledAt) - BigInt(job.schedule.anchorMs)) % BigInt(job.schedule.everyMs) === 0n
+    );
   }
   const previous = previousCronOccurrence(job.schedule, scheduledAt);
   if (previous === scheduledAt) return true;
@@ -323,7 +362,7 @@ function dueOccurrences(job, wallNow, recovering, scanOptions = {}) {
     const first = BigInt(job.nextRunAt);
     const every = BigInt(job.schedule.everyMs);
     const now = BigInt(wallNow);
-    const count = ((now - first) / every) + 1n;
+    const count = (now - first) / every + 1n;
     latest = Number(first + (count - 1n) * every);
     previous = count > 1n ? latest - job.schedule.everyMs : null;
     const take = Number(count < BigInt(job.maxCatchUp) ? count : BigInt(job.maxCatchUp));
@@ -334,14 +373,12 @@ function dueOccurrences(job, wallNow, recovering, scanOptions = {}) {
     // gap 日，而 next 会把该日映射到跳时后的合法时刻。先用 prev 快速定位
     // 最近窗口，再用与 Store 相同的 forward 真值收敛，避免从久远 nextRunAt
     // 逐次扫描，也避免漏掉 gap occurrence。
-    const proportionalLimit = Math.min(
-      MAX_CRON_SCAN_STEPS,
-      (job.maxCatchUp * 4) + 16,
-    );
+    const proportionalLimit = Math.min(MAX_CRON_SCAN_STEPS, job.maxCatchUp * 4 + 16);
     const requestedLimit = scanOptions.maxScanSteps ?? proportionalLimit;
-    const scanLimit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0
-      ? Math.min(proportionalLimit, requestedLimit)
-      : proportionalLimit;
+    const scanLimit =
+      Number.isSafeInteger(requestedLimit) && requestedLimit > 0
+        ? Math.min(proportionalLimit, requestedLimit)
+        : proportionalLimit;
     let scanSteps = 0;
     const consumeBudget = () => {
       scanSteps += 1;
@@ -351,10 +388,7 @@ function dueOccurrences(job, wallNow, recovering, scanOptions = {}) {
     };
     let cursor = job.nextRunAt;
     let before = wallNow;
-    const backwardSteps = Math.min(
-      Math.floor(scanLimit / 2),
-      (job.maxCatchUp * 2) + 4,
-    );
+    const backwardSteps = Math.min(Math.floor(scanLimit / 2), job.maxCatchUp * 2 + 4);
     for (let step = 0; step < backwardSteps; step += 1) {
       consumeBudget();
       const previous = previousCronOccurrence(job.schedule, before);
@@ -424,26 +458,38 @@ function countCoalesced(job, before, runIndex, budget) {
 
 class NativeCronScheduler {
   constructor(options = {}) {
-    if (!options.cronStore || typeof options.cronStore.listJobs !== "function"
-      || typeof options.cronStore.getJob !== "function"
-      || typeof options.cronStore.setJobNextRunAt !== "function"
-      || typeof options.cronStore.setJobEnabled !== "function") {
+    if (
+      !options.cronStore ||
+      typeof options.cronStore.listJobs !== "function" ||
+      typeof options.cronStore.getJob !== "function" ||
+      typeof options.cronStore.setJobNextRunAt !== "function" ||
+      typeof options.cronStore.setJobEnabled !== "function"
+    ) {
       throw schedulerError("CRON_STORE_REQUIRED", "NativeCronScheduler 需要 Cron Store");
     }
-    if (!options.dispatcher || typeof options.dispatcher.enqueue !== "function"
-      || typeof options.dispatcher.getRun !== "function"
-      || typeof options.dispatcher.listRuns !== "function"
-      || typeof options.dispatcher.transition !== "function") {
+    if (
+      !options.dispatcher ||
+      typeof options.dispatcher.enqueue !== "function" ||
+      typeof options.dispatcher.getRun !== "function" ||
+      typeof options.dispatcher.listRuns !== "function" ||
+      typeof options.dispatcher.transition !== "function"
+    ) {
       throw schedulerError("CRON_DISPATCHER_REQUIRED", "NativeCronScheduler 需要 Work Dispatcher");
     }
-    if (!options.executor || typeof options.executor.schedule !== "function"
-      || typeof options.executor.recover !== "function") {
+    if (
+      !options.executor ||
+      typeof options.executor.schedule !== "function" ||
+      typeof options.executor.recover !== "function"
+    ) {
       throw schedulerError("CRON_EXECUTOR_REQUIRED", "NativeCronScheduler 需要 executor");
     }
     for (const [name, value] of [
-      ["now", options.now], ["monotonicNow", options.monotonicNow],
-      ["setTimer", options.setTimer], ["clearTimer", options.clearTimer],
-      ["randomUUID", options.randomUUID], ["onFatalError", options.onFatalError],
+      ["now", options.now],
+      ["monotonicNow", options.monotonicNow],
+      ["setTimer", options.setTimer],
+      ["clearTimer", options.clearTimer],
+      ["randomUUID", options.randomUUID],
+      ["onFatalError", options.onFatalError],
       ["resolveWorkspace", options.resolveWorkspace],
       ["resolveTargetState", options.resolveTargetState],
       ["isSystemCronJob", options.isSystemCronJob],
@@ -457,7 +503,8 @@ class NativeCronScheduler {
     this.executor = options.executor;
     this.memoryMaintenance = options.memoryMaintenance || null;
     this.now = options.now || Date.now;
-    this.monotonicNow = options.monotonicNow || (() => Number(process.hrtime.bigint() / 1_000_000n));
+    this.monotonicNow =
+      options.monotonicNow || (() => Number(process.hrtime.bigint() / 1_000_000n));
     this.setTimer = options.setTimer || setTimeout;
     this.clearTimer = options.clearTimer || clearTimeout;
     this.randomUUID = options.randomUUID || crypto.randomUUID;
@@ -569,7 +616,10 @@ class NativeCronScheduler {
     if (this.resumePromise) return this.resumePromise;
     const generation = this.generation;
     const followUp = this.tickPromise
-      .then(() => undefined, () => undefined)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
       .then(() => {
         if (this.resumePromise === followUp) this.resumePromise = null;
         if (this.poisonError || this.state !== "open" || this.generation !== generation) {
@@ -588,7 +638,9 @@ class NativeCronScheduler {
       try {
         this.#clearScheduledTimer();
         this.#scheduleNextTimer(generation);
-      } catch (error) { this.#handleTimerError(error, generation); }
+      } catch (error) {
+        this.#handleTimerError(error, generation);
+      }
     };
     if (this.tickPromise) void this.tickPromise.then(refresh, refresh);
     else refresh();
@@ -596,8 +648,12 @@ class NativeCronScheduler {
 
   triggerJob(input) {
     this.#assertGeneration(this.generation);
-    if (!exactObject(input, MANUAL_TRIGGER_FIELDS) || !validOpaqueId(input.operationId)
-      || !UUID_PATTERN.test(input.jobId) || !validTimestamp(input.createdAt)) {
+    if (
+      !exactObject(input, MANUAL_TRIGGER_FIELDS) ||
+      !validOpaqueId(input.operationId) ||
+      !UUID_PATTERN.test(input.jobId) ||
+      !validTimestamp(input.createdAt)
+    ) {
       throw schedulerError("CRON_MANUAL_TRIGGER_INVALID", "Cron manual trigger 输入无效");
     }
     try {
@@ -609,9 +665,13 @@ class NativeCronScheduler {
 
   retryRun(input) {
     this.#assertGeneration(this.generation);
-    if (!exactObject(input, RETRY_RUN_FIELDS) || !validOpaqueId(input.operationId)
-      || !UUID_PATTERN.test(input.jobId) || !validOpaqueId(input.retryOf)
-      || !validTimestamp(input.createdAt)) {
+    if (
+      !exactObject(input, RETRY_RUN_FIELDS) ||
+      !validOpaqueId(input.operationId) ||
+      !UUID_PATTERN.test(input.jobId) ||
+      !validOpaqueId(input.retryOf) ||
+      !validTimestamp(input.createdAt)
+    ) {
       throw schedulerError("CRON_RETRY_INVALID", "Cron retry 输入无效");
     }
     try {
@@ -665,8 +725,7 @@ class NativeCronScheduler {
       const intent = runIndex.intentByRunId.get(run.id) || null;
       const occurrenceIntent = runIndex.occurrenceIntentByRunId.get(run.id) || null;
       const occurrence = runIndex.occurrenceByRunId.get(run.id) || null;
-      if (run.idempotencyKey.startsWith(`${CRON_INTENT_PREFIX}:`)
-        && !intent && !occurrenceIntent) {
+      if (run.idempotencyKey.startsWith(`${CRON_INTENT_PREFIX}:`) && !intent && !occurrenceIntent) {
         throw this.#markPoison("run");
       }
       if (!intent && !occurrence) {
@@ -686,9 +745,10 @@ class NativeCronScheduler {
         }
       }
       if (!intent && occurrence) {
-        const owners = runIndex.occurrenceOwners.get(
-          occurrenceSemanticKey(run.sourceId, occurrence.scheduledAt),
-        ) || [];
+        const owners =
+          runIndex.occurrenceOwners.get(
+            occurrenceSemanticKey(run.sourceId, occurrence.scheduledAt),
+          ) || [];
         try {
           this.#assertOccurrenceBaseBinding(run, occurrence);
           if (owners.length !== 1) {
@@ -701,7 +761,8 @@ class NativeCronScheduler {
       if (TERMINAL_WORK_RUN_STATUSES.has(run.status)) {
         try {
           this.#assertTerminalDisposition(
-            run, intent?.disposition ?? occurrence?.disposition ?? "run",
+            run,
+            intent?.disposition ?? occurrence?.disposition ?? "run",
           );
           if (!intent) {
             this.#assertOccurrenceBaseBinding(run, occurrence);
@@ -725,10 +786,15 @@ class NativeCronScheduler {
         continue;
       }
       if (requiresConnectorMigration(job)) {
-        runs[index] = this.dispatcher.transition(run.id, run.status === "queued" ? "skipped" : "interrupted", {
-          ...(run.status === "queued" ? { resultSummary: "CRON_CONNECTOR_MIGRATION_REQUIRED" }
-            : { errorCode: "CRON_CONNECTOR_MIGRATION_REQUIRED" }),
-        });
+        runs[index] = this.dispatcher.transition(
+          run.id,
+          run.status === "queued" ? "skipped" : "interrupted",
+          {
+            ...(run.status === "queued"
+              ? { resultSummary: "CRON_CONNECTOR_MIGRATION_REQUIRED" }
+              : { errorCode: "CRON_CONNECTOR_MIGRATION_REQUIRED" }),
+          },
+        );
         continue;
       }
       try {
@@ -738,8 +804,7 @@ class NativeCronScheduler {
           if (run.profileId !== frozen.job.profileId || run.workspace !== frozen.job.workspace) {
             throw schedulerError("CRON_RUN_CORRUPT", "Cron WorkRun execution 绑定损坏");
           }
-        }
-        else {
+        } else {
           if (!occurrence) {
             throw schedulerError("CRON_RUN_CORRUPT", "Cron WorkRun occurrence 绑定损坏");
           }
@@ -747,9 +812,7 @@ class NativeCronScheduler {
             this.#assertOccurrenceBaseBinding(run, occurrence);
             this.#assertOccurrenceExecutionBinding(run, occurrence, frozenJob(job));
           } else {
-            throw schedulerError(
-              "CRON_RUN_CORRUPT", "Cron occurrence 缺少冻结 execution contract",
-            );
+            throw schedulerError("CRON_RUN_CORRUPT", "Cron occurrence 缺少冻结 execution contract");
           }
         }
       } catch (error) {
@@ -767,9 +830,10 @@ class NativeCronScheduler {
           const position = runIndex.positionByRunId.get(skipped.id);
           if (position) position.group[position.index] = skipped;
           if (occurrence) {
-            const semanticOwners = runIndex.occurrenceOwners.get(
-              occurrenceSemanticKey(skipped.sourceId, occurrence.scheduledAt),
-            ) || [];
+            const semanticOwners =
+              runIndex.occurrenceOwners.get(
+                occurrenceSemanticKey(skipped.sourceId, occurrence.scheduledAt),
+              ) || [];
             const owner = semanticOwners.find((entry) => entry.run.id === skipped.id);
             if (owner) owner.run = skipped;
           }
@@ -788,9 +852,10 @@ class NativeCronScheduler {
         const position = runIndex.positionByRunId.get(skipped.id);
         if (position) position.group[position.index] = skipped;
         if (occurrence) {
-          const semanticOwners = runIndex.occurrenceOwners.get(
-            occurrenceSemanticKey(skipped.sourceId, occurrence.scheduledAt),
-          ) || [];
+          const semanticOwners =
+            runIndex.occurrenceOwners.get(
+              occurrenceSemanticKey(skipped.sourceId, occurrence.scheduledAt),
+            ) || [];
           const owner = semanticOwners.find((entry) => entry.run.id === skipped.id);
           if (owner) owner.run = skipped;
         }
@@ -804,8 +869,7 @@ class NativeCronScheduler {
         method: "recover",
         run,
         job: frozen.job,
-        scheduledAt: intent?.createdAt
-          ?? occurrence.scheduledAt,
+        scheduledAt: intent?.createdAt ?? occurrence.scheduledAt,
         recovered: true,
       });
     }
@@ -864,14 +928,19 @@ class NativeCronScheduler {
     const wallNow = this.#wallNow();
     // Memory maintenance uses this lifecycle's timer without blocking task
     // dispatch. Its durable receipt owns model retries and its own failures.
-    try { this.memoryMaintenance?.tick(wallNow); } catch (error) { this.memoryMaintenanceError = error; }
+    try {
+      this.memoryMaintenance?.tick(wallNow);
+    } catch (error) {
+      this.memoryMaintenanceError = error;
+    }
     const monotonicNow = this.#monotonicTime();
     const hasClockBaseline = this.lastWallNow !== null && this.lastMonotonicNow !== null;
     const wallDelta = hasClockBaseline ? wallNow - this.lastWallNow : 0;
     const monotonicDelta = hasClockBaseline ? monotonicNow - this.lastMonotonicNow : 0;
-    const clockDriftRecovery = hasClockBaseline
-      && wallDelta > 0
-      && (wallDelta - monotonicDelta) > CLOCK_DRIFT_RECOVERY_THRESHOLD_MS;
+    const clockDriftRecovery =
+      hasClockBaseline &&
+      wallDelta > 0 &&
+      wallDelta - monotonicDelta > CLOCK_DRIFT_RECOVERY_THRESHOLD_MS;
     const effectiveRecovering = Boolean(recovering) || clockDriftRecovery;
     // wall clock 回拨不会倒退任何持久 nextRunAt；只重新计算下一次本地等待。
     this.#observeWallClock(wallNow);
@@ -882,24 +951,28 @@ class NativeCronScheduler {
       const job = this.cronStore.getJob(initial.id);
       if (!job || requiresConnectorMigration(job)) continue;
       const frozen = this.#freezeJobExecution(job);
-      if (!frozen.job.enabled || frozen.job.nextRunAt === null
-        || frozen.job.nextRunAt > wallNow) continue;
+      if (!frozen.job.enabled || frozen.job.nextRunAt === null || frozen.job.nextRunAt > wallNow)
+        continue;
       const due = dueOccurrences(frozen.job, wallNow, effectiveRecovering);
-      const expired = recovery?.oneShotExpired(frozen.job, wallNow) === true && !this.isSystemCronJob(job.id);
+      const expired =
+        recovery?.oneShotExpired(frozen.job, wallNow) === true && !this.isSystemCronJob(job.id);
       const plans = [];
       const reservation = this.#overlapReservation(overlapReservations, job.id);
       for (const scheduledAt of due.occurrences) {
         this.#assertGeneration(generation);
-        const owners = runIndex.occurrenceOwners.get(
-          occurrenceSemanticKey(job.id, scheduledAt),
-        ) || [];
-        const newDisposition = owners.length === 0
-          ? (frozen.targetDisabled
-            ? "CRON_TARGET_DISABLED"
-            : this.#disposition(frozen.job, due.skip || expired, reservation))
-          : null;
+        const owners =
+          runIndex.occurrenceOwners.get(occurrenceSemanticKey(job.id, scheduledAt)) || [];
+        const newDisposition =
+          owners.length === 0
+            ? frozen.targetDisabled
+              ? "CRON_TARGET_DISABLED"
+              : this.#disposition(frozen.job, due.skip || expired, reservation)
+            : null;
         const key = occurrenceKey(
-          job.id, scheduledAt, frozen.execution, occurrenceDisposition(newDisposition),
+          job.id,
+          scheduledAt,
+          frozen.execution,
+          occurrenceDisposition(newDisposition),
         );
         let run = owners.length === 1 ? owners[0].run : null;
         if (owners.length === 0 && cronRunCount >= MAX_CRON_RUN_SCAN) {
@@ -914,8 +987,7 @@ class NativeCronScheduler {
             if (!TERMINAL_WORK_RUN_STATUSES.has(run.status)) {
               this.#assertOccurrenceBinding(run, frozen, scheduledAt);
             }
-          }
-          else {
+          } else {
             const proposed = {
               source: "cron",
               sourceId: job.id,
@@ -927,12 +999,14 @@ class NativeCronScheduler {
             this.#assertOccurrenceBinding(proposed, frozen, scheduledAt);
             const proposedId = this.#newRunId();
             const missed = newDisposition === "CRON_MISFIRE_SKIPPED";
-            const catchUp = newDisposition === null
-              && ((effectiveRecovering && scheduledAt < wallNow) || job.nextRunAt < scheduledAt);
+            const catchUp =
+              newDisposition === null &&
+              ((effectiveRecovering && scheduledAt < wallNow) || job.nextRunAt < scheduledAt);
             if (recovery && (missed || catchUp)) {
-              const coalesced = scheduledAt === due.occurrences[0]
-                ? countCoalesced(frozen.job, scheduledAt, runIndex, coalescedScanBudget)
-                : { count: 0, capped: false, steps: 0 };
+              const coalesced =
+                scheduledAt === due.occurrences[0]
+                  ? countCoalesced(frozen.job, scheduledAt, runIndex, coalescedScanBudget)
+                  : { count: 0, capped: false, steps: 0 };
               coalescedScanBudget -= coalesced.steps;
               recovery.record({ id: proposedId, ...proposed }, scheduledAt, {
                 reason: missed ? (expired ? "expired" : "missed") : "catch-up",
@@ -941,11 +1015,13 @@ class NativeCronScheduler {
                 countCapped: coalesced.capped,
               });
             }
-            run = newDisposition === "CRON_TARGET_DISABLED"
-              ? this.dispatcher.enqueueSkipped(
-                { id: proposedId, ...proposed }, "CRON_TARGET_DISABLED",
-              )
-              : this.dispatcher.enqueue({ id: proposedId, ...proposed });
+            run =
+              newDisposition === "CRON_TARGET_DISABLED"
+                ? this.dispatcher.enqueueSkipped(
+                    { id: proposedId, ...proposed },
+                    "CRON_TARGET_DISABLED",
+                  )
+                : this.dispatcher.enqueue({ id: proposedId, ...proposed });
             // enqueue 可能全局命中非 Cron source 的既有 idempotencyKey；这种情况下
             // 没有创建新 Run，返回后再校验不会制造 orphan。
             if (run.id !== proposedId) {
@@ -961,12 +1037,15 @@ class NativeCronScheduler {
           plans.push({ run, execute: false, scheduledAt });
           continue;
         }
-        const disposition = owners.length === 1
-          ? occurrenceDispositionResult(owners[0].occurrence.disposition)
-          : newDisposition;
+        const disposition =
+          owners.length === 1
+            ? occurrenceDispositionResult(owners[0].occurrence.disposition)
+            : newDisposition;
         if (disposition) {
-          const skipped = run.status === "queued"
-            ? this.dispatcher.transition(run.id, "skipped", { resultSummary: disposition }) : run;
+          const skipped =
+            run.status === "queued"
+              ? this.dispatcher.transition(run.id, "skipped", { resultSummary: disposition })
+              : run;
           plans.push({ run: skipped, execute: false, scheduledAt });
         } else {
           plans.push({ run, execute: run.status === "queued", scheduledAt });
@@ -996,7 +1075,12 @@ class NativeCronScheduler {
     this.lastError = null;
     for (const plan of executionPlans.values()) {
       this.#startExecution(
-        plan.method, plan.run, plan.job, plan.scheduledAt, generation, plan.recovered,
+        plan.method,
+        plan.run,
+        plan.job,
+        plan.scheduledAt,
+        generation,
+        plan.recovered,
       );
     }
   }
@@ -1056,8 +1140,14 @@ class NativeCronScheduler {
       }
     }
     return Object.freeze({
-      byJob, byIdempotencyKey, positionByRunId, intentByRunId, intentOwners,
-      occurrenceIntentByRunId, occurrenceByRunId, occurrenceOwners,
+      byJob,
+      byIdempotencyKey,
+      positionByRunId,
+      intentByRunId,
+      intentOwners,
+      occurrenceIntentByRunId,
+      occurrenceByRunId,
+      occurrenceOwners,
     });
   }
 
@@ -1113,10 +1203,15 @@ class NativeCronScheduler {
   #assertOccurrenceBinding(run, frozen, scheduledAt) {
     const job = frozen.job;
     const occurrence = parseOccurrenceIntentKey(run?.idempotencyKey);
-    if (run?.source !== "cron" || run.sourceId !== job.id
-      || occurrence?.scheduledAt !== scheduledAt
-      || run.profileId !== job.profileId || run.workspace !== job.workspace
-      || run.retryOf !== null || !isScheduledOccurrence(job, scheduledAt)) {
+    if (
+      run?.source !== "cron" ||
+      run.sourceId !== job.id ||
+      occurrence?.scheduledAt !== scheduledAt ||
+      run.profileId !== job.profileId ||
+      run.workspace !== job.workspace ||
+      run.retryOf !== null ||
+      !isScheduledOccurrence(job, scheduledAt)
+    ) {
       throw schedulerError("CRON_RUN_CORRUPT", "Cron WorkRun occurrence 绑定损坏");
     }
     this.#assertOccurrenceBaseBinding(run, occurrence);
@@ -1126,17 +1221,27 @@ class NativeCronScheduler {
   }
 
   #assertOccurrenceBaseBinding(run, occurrence) {
-    const jobMatches = occurrence?.version === 2
-      && occurrence.baseFingerprint === occurrenceBaseFingerprint(run?.sourceId, occurrence.scheduledAt);
-    if (!occurrence || run?.source !== "cron" || !UUID_PATTERN.test(run.sourceId)
-      || !jobMatches || run.retryOf !== null) {
+    const jobMatches =
+      occurrence?.version === 2 &&
+      occurrence.baseFingerprint ===
+        occurrenceBaseFingerprint(run?.sourceId, occurrence.scheduledAt);
+    if (
+      !occurrence ||
+      run?.source !== "cron" ||
+      !UUID_PATTERN.test(run.sourceId) ||
+      !jobMatches ||
+      run.retryOf !== null
+    ) {
       throw schedulerError("CRON_RUN_CORRUPT", "Cron WorkRun occurrence base 绑定损坏");
     }
   }
 
   #assertOccurrenceExecutionBinding(run, occurrence, frozen) {
-    if (occurrence.executionFingerprint !== executionFingerprint(frozen.execution)
-      || run.profileId !== frozen.job.profileId || run.workspace !== frozen.job.workspace) {
+    if (
+      occurrence.executionFingerprint !== executionFingerprint(frozen.execution) ||
+      run.profileId !== frozen.job.profileId ||
+      run.workspace !== frozen.job.workspace
+    ) {
       throw schedulerError("CRON_RUN_CORRUPT", "Cron WorkRun occurrence execution 绑定损坏");
     }
   }
@@ -1154,8 +1259,12 @@ class NativeCronScheduler {
       const existing = owned[0];
       this.#assertBaseIntentBinding(existing.run, existing.intent);
       const expectedRetryOf = kind === "retry" ? input.retryOf : null;
-      if (existing.intent.kind !== kind || existing.intent.createdAt !== input.createdAt
-        || existing.run.sourceId !== input.jobId || existing.run.retryOf !== expectedRetryOf) {
+      if (
+        existing.intent.kind !== kind ||
+        existing.intent.createdAt !== input.createdAt ||
+        existing.run.sourceId !== input.jobId ||
+        existing.run.retryOf !== expectedRetryOf
+      ) {
         throw schedulerError("CRON_OPERATION_ID_CONFLICT", "operationId 已用于不同 Cron 输入");
       }
       if (TERMINAL_WORK_RUN_STATUSES.has(existing.run.status)) {
@@ -1167,23 +1276,36 @@ class NativeCronScheduler {
       }
       const currentJob = this.cronStore.getJob(existing.run.sourceId);
       if (!currentJob) return existing.run;
-      if (requiresConnectorMigration(currentJob)) throw schedulerError("CRON_CONNECTOR_MIGRATION_REQUIRED", "此任务依赖旧插件，请编辑任务并重新选择连接器账号");
+      if (requiresConnectorMigration(currentJob))
+        throw schedulerError(
+          "CRON_CONNECTOR_MIGRATION_REQUIRED",
+          "此任务依赖旧插件，请编辑任务并重新选择连接器账号",
+        );
       try {
         const frozen = this.#freezeJobExecution(currentJob);
         this.#assertExecutionBinding(existing.intent, frozen.execution);
-        if (existing.run.profileId !== frozen.job.profileId
-          || existing.run.workspace !== frozen.job.workspace) return existing.run;
+        if (
+          existing.run.profileId !== frozen.job.profileId ||
+          existing.run.workspace !== frozen.job.workspace
+        )
+          return existing.run;
         const durableDisposition = frozen.targetDisabled
           ? "CRON_TARGET_DISABLED"
           : occurrenceDispositionResult(existing.intent.disposition);
         if (durableDisposition) {
           return existing.run.status === "queued"
             ? this.dispatcher.transition(existing.run.id, "skipped", {
-              resultSummary: durableDisposition,
-            }) : existing.run;
+                resultSummary: durableDisposition,
+              })
+            : existing.run;
         }
         this.#startExecution(
-          "recover", existing.run, frozen.job, existing.intent.createdAt, generation, true,
+          "recover",
+          existing.run,
+          frozen.job,
+          existing.intent.createdAt,
+          generation,
+          true,
         );
       } catch (error) {
         if (error?.code !== "CRON_RUN_CORRUPT") throw error;
@@ -1198,7 +1320,11 @@ class NativeCronScheduler {
     this.#preflightOperationTimestamp(input.createdAt);
     const job = this.cronStore.getJob(input.jobId);
     if (!job) throw schedulerError("CRON_JOB_NOT_FOUND", "Cron Job 不存在");
-    if (requiresConnectorMigration(job)) throw schedulerError("CRON_CONNECTOR_MIGRATION_REQUIRED", "此任务依赖旧插件，请编辑任务并重新选择连接器账号");
+    if (requiresConnectorMigration(job))
+      throw schedulerError(
+        "CRON_CONNECTOR_MIGRATION_REQUIRED",
+        "此任务依赖旧插件，请编辑任务并重新选择连接器账号",
+      );
     const frozen = this.#freezeJobExecution(job);
     const intent = Object.freeze({
       jobId: job.id,
@@ -1219,7 +1345,11 @@ class NativeCronScheduler {
       : this.#disposition(job, false, reservation);
     const runId = this.#newRunId();
     const key = cronIntentKey(
-      kind, input.operationId, intent, frozen.execution, occurrenceDisposition(disposition),
+      kind,
+      input.operationId,
+      intent,
+      frozen.execution,
+      occurrenceDisposition(disposition),
     );
     const parsedIntent = parseCronIntentKey(key);
     const proposedRun = Object.freeze({
@@ -1232,11 +1362,10 @@ class NativeCronScheduler {
     });
     this.#assertBaseIntentBinding(proposedRun, parsedIntent);
     this.#assertExecutionBinding(parsedIntent, frozen.execution);
-    const run = disposition === "CRON_TARGET_DISABLED"
-      ? this.dispatcher.enqueueSkipped(
-        { id: runId, ...proposedRun }, "CRON_TARGET_DISABLED",
-      )
-      : this.dispatcher.enqueue({ id: runId, ...proposedRun });
+    const run =
+      disposition === "CRON_TARGET_DISABLED"
+        ? this.dispatcher.enqueueSkipped({ id: runId, ...proposedRun }, "CRON_TARGET_DISABLED")
+        : this.dispatcher.enqueue({ id: runId, ...proposedRun });
     // 单写者 snapshot 后的新建必然返回 runId；若全局 key 已被其它 source 占用，
     // enqueue 只返回旧 Run而不落新记录，此时允许在返回边界做纯字段校验。
     if (run.id !== runId) {
@@ -1256,10 +1385,18 @@ class NativeCronScheduler {
     const jobRuns = runIndex.byJob.get(job.id) || [];
     const prior = this.dispatcher.getRun(retryOf);
     const latest = jobRuns.at(-1) || null;
-    if (!prior || prior.source !== "cron" || prior.sourceId !== job.id
-      || prior.profileId !== job.profileId || latest?.id !== prior.id
-      || !RETRYABLE_CRON_RUN_STATUSES.has(prior.status)) {
-      throw schedulerError("CRON_RETRY_REFERENCE_INVALID", "retryOf 不是 Job 最新可重试终态 WorkRun");
+    if (
+      !prior ||
+      prior.source !== "cron" ||
+      prior.sourceId !== job.id ||
+      prior.profileId !== job.profileId ||
+      latest?.id !== prior.id ||
+      !RETRYABLE_CRON_RUN_STATUSES.has(prior.status)
+    ) {
+      throw schedulerError(
+        "CRON_RETRY_REFERENCE_INVALID",
+        "retryOf 不是 Job 最新可重试终态 WorkRun",
+      );
     }
   }
 
@@ -1272,22 +1409,33 @@ class NativeCronScheduler {
       profileId: run?.profileId,
       workspace: run?.workspace,
     };
-    if (!intent || run?.source !== "cron" || !UUID_PATTERN.test(run.sourceId)
-      || !validOpaqueId(run.profileId) || !(run.workspace === null
-        || (typeof run.workspace === "string" && run.workspace.length > 0))
-      || expectedRetry !== (run.retryOf !== null)
-      || intent.baseFingerprint !== baseIntentFingerprint(intent.kind, reconstructed)) {
+    if (
+      !intent ||
+      run?.source !== "cron" ||
+      !UUID_PATTERN.test(run.sourceId) ||
+      !validOpaqueId(run.profileId) ||
+      !(
+        run.workspace === null ||
+        (typeof run.workspace === "string" && run.workspace.length > 0)
+      ) ||
+      expectedRetry !== (run.retryOf !== null) ||
+      intent.baseFingerprint !== baseIntentFingerprint(intent.kind, reconstructed)
+    ) {
       throw schedulerError("CRON_RUN_CORRUPT", "Cron WorkRun base intent 绑定损坏");
     }
   }
 
   #assertRetryLineage(run, runIndex) {
     const position = runIndex.positionByRunId.get(run.id);
-    const prior = position && position.index > 0
-      ? position.group[position.index - 1] : null;
-    if (!prior || prior.id !== run.retryOf || prior.source !== "cron"
-      || prior.sourceId !== run.sourceId || prior.profileId !== run.profileId
-      || !RETRYABLE_CRON_RUN_STATUSES.has(prior.status)) {
+    const prior = position && position.index > 0 ? position.group[position.index - 1] : null;
+    if (
+      !prior ||
+      prior.id !== run.retryOf ||
+      prior.source !== "cron" ||
+      prior.sourceId !== run.sourceId ||
+      prior.profileId !== run.profileId ||
+      !RETRYABLE_CRON_RUN_STATUSES.has(prior.status)
+    ) {
       throw schedulerError("CRON_RUN_CORRUPT", "Cron retry WorkRun lineage 损坏");
     }
   }
@@ -1300,8 +1448,7 @@ class NativeCronScheduler {
 
   #assertTerminalDisposition(run, disposition) {
     const expectedSummary = occurrenceDispositionResult(disposition);
-    if (expectedSummary && (run.status !== "skipped"
-      || run.resultSummary !== expectedSummary)) {
+    if (expectedSummary && (run.status !== "skipped" || run.resultSummary !== expectedSummary)) {
       throw schedulerError("CRON_RUN_CORRUPT", "Cron durable disposition terminal 绑定损坏");
     }
   }
@@ -1311,14 +1458,18 @@ class NativeCronScheduler {
       // Store 边界之外仍先取一次快照再校验，避免 getter/代理在 enqueue 前后
       // 改写 prompt、thread 或 workspace，留下无法安全恢复的 durable orphan。
       const snapshot = { ...job };
-      if (!UUID_PATTERN.test(snapshot.id) || !validOpaqueId(snapshot.profileId)
-        || !validExecutionText(snapshot.prompt, 1024 * 1024)
-        || !validExecutionWorkspace(snapshot.workspace)
-        || !OVERLAP_POLICIES.has(snapshot.overlapPolicy)
-        || !THREAD_POLICIES.has(snapshot.threadPolicy)
-        || (snapshot.modelSelection !== undefined && !validCronModelSelection(snapshot.modelSelection))
-        || !(snapshot.threadId === null || validOpaqueId(snapshot.threadId, 256))
-        || (snapshot.threadPolicy === "new" && snapshot.threadId !== null)) {
+      if (
+        !UUID_PATTERN.test(snapshot.id) ||
+        !validOpaqueId(snapshot.profileId) ||
+        !validExecutionText(snapshot.prompt, 1024 * 1024) ||
+        !validExecutionWorkspace(snapshot.workspace) ||
+        !OVERLAP_POLICIES.has(snapshot.overlapPolicy) ||
+        !THREAD_POLICIES.has(snapshot.threadPolicy) ||
+        (snapshot.modelSelection !== undefined &&
+          !validCronModelSelection(snapshot.modelSelection)) ||
+        !(snapshot.threadId === null || validOpaqueId(snapshot.threadId, 256)) ||
+        (snapshot.threadPolicy === "new" && snapshot.threadId !== null)
+      ) {
         throw schedulerError("CRON_RUN_CORRUPT", "Cron Job execution material 损坏");
       }
       const targetState = this.resolveTargetState(snapshot.profileId, snapshot);
@@ -1330,7 +1481,8 @@ class NativeCronScheduler {
         throw schedulerError("CRON_RUN_CORRUPT", "Cron Job workspace 解析结果无效");
       }
       const workspace = canonicalWorkspace(resolvedWorkspace);
-      if (snapshot.modelSelection) snapshot.modelSelection = Object.freeze({ ...snapshot.modelSelection });
+      if (snapshot.modelSelection)
+        snapshot.modelSelection = Object.freeze({ ...snapshot.modelSelection });
       const frozenJob = Object.freeze({ ...snapshot, workspace });
       const execution = Object.freeze({
         profileId: snapshot.profileId,
@@ -1339,7 +1491,9 @@ class NativeCronScheduler {
         threadPolicy: snapshot.threadPolicy,
         threadId: snapshot.threadId,
         ...(snapshot.groupDelivery ? { groupDelivery: snapshot.groupDelivery } : {}),
-        ...(snapshot.modelSelection === undefined ? {} : { modelSelection: snapshot.modelSelection }),
+        ...(snapshot.modelSelection === undefined
+          ? {}
+          : { modelSelection: snapshot.modelSelection }),
       });
       return Object.freeze({
         job: frozenJob,
@@ -1380,8 +1534,8 @@ class NativeCronScheduler {
 
   #observeWallClock(value) {
     if (!validTimestamp(value)) return;
-    this.wallClockHighWater = this.wallClockHighWater === null
-      ? value : Math.max(this.wallClockHighWater, value);
+    this.wallClockHighWater =
+      this.wallClockHighWater === null ? value : Math.max(this.wallClockHighWater, value);
   }
 
   #startExecution(method, run, job, scheduledAt, generation, recovered) {
@@ -1443,8 +1597,8 @@ class NativeCronScheduler {
     while (this.settled.size > MAX_SETTLED_TASKS) {
       this.settled.delete(this.settled.keys().next().value);
     }
-    const needsTakeover = (outcome.error && record.generation !== this.generation)
-      || this.recoveryPending;
+    const needsTakeover =
+      (outcome.error && record.generation !== this.generation) || this.recoveryPending;
     if (needsTakeover && this.state === "open") {
       this.recoveryPending = false;
       const takeoverGeneration = this.generation;
@@ -1458,15 +1612,26 @@ class NativeCronScheduler {
   #scheduleNextTimer(generation) {
     if (this.state !== "open" || generation !== this.generation) return;
     let memoryDue = null;
-    try { memoryDue = this.memoryMaintenance?.nextDueAt() ?? null; } catch (error) { this.memoryMaintenanceError = error; }
-    const next = [...this.cronStore.listJobs({ enabled: true })
-      .filter(job => !requiresConnectorMigration(job))
-      .map((job) => job.nextRunAt)
-      , memoryDue]
+    try {
+      memoryDue = this.memoryMaintenance?.nextDueAt() ?? null;
+    } catch (error) {
+      this.memoryMaintenanceError = error;
+    }
+    const next = [
+      ...this.cronStore
+        .listJobs({ enabled: true })
+        .filter((job) => !requiresConnectorMigration(job))
+        .map((job) => job.nextRunAt),
+      memoryDue,
+    ]
       .filter((value) => value !== null)
       .sort((left, right) => left - right)[0];
     if (next === undefined) return;
-    const delay = Math.min(MAX_TIMER_SLICE_MS, MAX_TIMER_DELAY_MS, Math.max(0, next - this.#wallNow()));
+    const delay = Math.min(
+      MAX_TIMER_SLICE_MS,
+      MAX_TIMER_DELAY_MS,
+      Math.max(0, next - this.#wallNow()),
+    );
     this.#armTimer(generation, delay);
   }
 
@@ -1485,9 +1650,7 @@ class NativeCronScheduler {
       this.#clearScheduledTimer();
       this.#armTimer(generation, TIMER_RETRY_DELAY_MS);
     } catch {
-      this.lastError = schedulerError(
-        "CRON_TIMER_FAILED", "Cron Scheduler timer 重排失败",
-      );
+      this.lastError = schedulerError("CRON_TIMER_FAILED", "Cron Scheduler timer 重排失败");
       this.state = "closed";
       this.generation += 1;
       this.#discardScheduledTimer();
@@ -1504,7 +1667,9 @@ class NativeCronScheduler {
     const timer = this.timer;
     this.timer = null;
     if (timer === null) return;
-    try { this.clearTimer(timer); } catch {}
+    try {
+      this.clearTimer(timer);
+    } catch {}
   }
 
   #wallNow() {
@@ -1544,15 +1709,22 @@ class NativeCronScheduler {
     const poisonProbe = probeDataProperty(error, "poisoned");
     if (!poisonProbe.ok) return "poison";
     const code = codeProbe.value;
-    if (commitProbe.value === true
-      || (typeof code === "string" && code.endsWith("COMMIT_UNCERTAIN"))) return "commit";
+    if (
+      commitProbe.value === true ||
+      (typeof code === "string" && code.endsWith("COMMIT_UNCERTAIN"))
+    )
+      return "commit";
     if (poisonProbe.value === true) return "poison";
     if (typeof code !== "string") return null;
     if (code.endsWith("_POISONED")) return "poison";
     if (code === "CRON_RUN_CORRUPT" || code.endsWith("_RUN_CORRUPT")) return "run";
-    if (code === "STORE_CORRUPT" || code === "CRON_STORE_CORRUPT"
-      || code.startsWith("STORE_CORRUPT_")
-      || code.endsWith("_STORE_CORRUPT")) return "store";
+    if (
+      code === "STORE_CORRUPT" ||
+      code === "CRON_STORE_CORRUPT" ||
+      code.startsWith("STORE_CORRUPT_") ||
+      code.endsWith("_STORE_CORRUPT")
+    )
+      return "store";
     return null;
   }
 
@@ -1563,13 +1735,14 @@ class NativeCronScheduler {
 
   #markPoison(kind) {
     if (this.poisonError) return this.poisonError;
-    const [code, message] = kind === "commit"
-      ? ["CRON_COMMIT_UNCERTAIN", "Cron 持久化状态不确定，必须重启 Service"]
-      : kind === "run"
-        ? ["CRON_RUN_CORRUPT", "Cron WorkRun 持久化绑定损坏，必须重启 Service"]
-        : kind === "store"
-          ? ["CRON_STORE_CORRUPT", "Cron 持久化存储损坏，必须重启 Service"]
-          : ["CRON_SCHEDULER_POISONED", "Cron Scheduler 状态不安全，必须重启 Service"];
+    const [code, message] =
+      kind === "commit"
+        ? ["CRON_COMMIT_UNCERTAIN", "Cron 持久化状态不确定，必须重启 Service"]
+        : kind === "run"
+          ? ["CRON_RUN_CORRUPT", "Cron WorkRun 持久化绑定损坏，必须重启 Service"]
+          : kind === "store"
+            ? ["CRON_STORE_CORRUPT", "Cron 持久化存储损坏，必须重启 Service"]
+            : ["CRON_SCHEDULER_POISONED", "Cron Scheduler 状态不安全，必须重启 Service"];
     const fatal = schedulerError(code, message);
     if (kind === "commit") fatal.committedUncertain = true;
     fatal.poisoned = true;

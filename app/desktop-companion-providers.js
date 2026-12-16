@@ -4,16 +4,65 @@ const { checkedVoiceText } = require("./desktop-companion-context");
 
 // This allowlist is owned by the desktop process. Settings can choose a model
 // and a DashScope workspace, never an arbitrary socket URL or credential scope.
-const openAI = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
-const models = [
-  { model: "gpt-realtime-2.1", name: "GPT-Realtime 2.1", provider: "openai", voices: openAI, rate: 24000 },
-  { model: "gemini-4-live", name: "Gemini 4 Live", provider: "google", voices: ["Kore", "Puck", "Aoede", "Zephyr", "Charon", "Leda", "Fenrir", "Orus"], rate: 16000 },
-  { model: "qwen3.8-omni-flash-realtime", name: "Qwen3.8-Omni-Flash-Realtime",
-    provider: "qwen", voices: ["Tina", "longanlingxin", "Cindy", "Raymond", "Zane", "Ryan", "Mia", "Cici", "Serena", "Evan", "Maia", "Momo"], rate: 16000 },
-  { model: "gpt-live-1.1", name: "GPT-Live 1.1", provider: "openai", voices: [...openAI, "meridian", "bossa", "cinder", "delta"], rate: 24000 },
+const openAI = [
+  "marin",
+  "cedar",
+  "alloy",
+  "ash",
+  "ballad",
+  "coral",
+  "echo",
+  "sage",
+  "shimmer",
+  "verse",
 ];
-const findModel = model => models.find(entry => entry.model === model);
-const fail = code => { throw Object.assign(new Error("Voice configuration unavailable"), { code }); };
+const models = [
+  {
+    model: "gpt-realtime-2.1",
+    name: "GPT-Realtime 2.1",
+    provider: "openai",
+    voices: openAI,
+    rate: 24000,
+  },
+  {
+    model: "gemini-4-live",
+    name: "Gemini 4 Live",
+    provider: "google",
+    voices: ["Kore", "Puck", "Aoede", "Zephyr", "Charon", "Leda", "Fenrir", "Orus"],
+    rate: 16000,
+  },
+  {
+    model: "qwen3.8-omni-flash-realtime",
+    name: "Qwen3.8-Omni-Flash-Realtime",
+    provider: "qwen",
+    voices: [
+      "Tina",
+      "longanlingxin",
+      "Cindy",
+      "Raymond",
+      "Zane",
+      "Ryan",
+      "Mia",
+      "Cici",
+      "Serena",
+      "Evan",
+      "Maia",
+      "Momo",
+    ],
+    rate: 16000,
+  },
+  {
+    model: "gpt-live-1.1",
+    name: "GPT-Live 1.1",
+    provider: "openai",
+    voices: [...openAI, "meridian", "bossa", "cinder", "delta"],
+    rate: 24000,
+  },
+];
+const findModel = (model) => models.find((entry) => entry.model === model);
+const fail = (code) => {
+  throw Object.assign(new Error("Voice configuration unavailable"), { code });
+};
 
 const choices = {
   pace: ["normal", "slowest", "slow", "fast", "fastest"],
@@ -37,13 +86,20 @@ function expression(value, apiKey) {
 
 function destination(model, workspaceId) {
   switch (findModel(model)?.provider) {
-    case "google": return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-    case "openai": return "wss://api.openai.com/v1";
+    case "google":
+      return "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+    case "openai":
+      return "wss://api.openai.com/v1";
     case "qwen": {
-      if (typeof workspaceId !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(workspaceId)) fail("VOICE_WORKSPACE");
+      if (
+        typeof workspaceId !== "string" ||
+        !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(workspaceId)
+      )
+        fail("VOICE_WORKSPACE");
       return "wss://" + workspaceId + ".cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime";
     }
-    default: fail("VOICE_MODEL");
+    default:
+      fail("VOICE_MODEL");
   }
 }
 
@@ -56,8 +112,10 @@ function connection({ model, workspaceId, apiKey }) {
     return { url: base + "?key=" + encodeURIComponent(apiKey), headers: {} };
   }
   const route = provider === "qwen" ? "" : "/realtime";
-  return { url: base + (model === "gpt-live-1.1" ? "/live/sessions" : route + "?model=" + model),
-    headers: { Authorization: "Bearer " + apiKey } };
+  return {
+    url: base + (model === "gpt-live-1.1" ? "/live/sessions" : route + "?model=" + model),
+    headers: { Authorization: "Bearer " + apiKey },
+  };
 }
 
 // Before provider selection, realtime held one encrypted OpenAI record.
@@ -65,11 +123,12 @@ function connection({ model, workspaceId, apiKey }) {
 function credentials(record) {
   if (record?.providers) return record.providers;
   return record?.sealed && findModel(record.model)?.provider === "openai"
-    ? { openai: { sealed: record.sealed, voice: record.voice, model: record.model } } : {};
+    ? { openai: { sealed: record.sealed, voice: record.voice, model: record.model } }
+    : {};
 }
 
 function createRealtimeProfiles({ read, write, safeStorage }) {
-  const validKey = value => typeof value === "string" && /^[\x21-\x7e]{1,4096}$/.test(value);
+  const validKey = (value) => typeof value === "string" && /^[\x21-\x7e]{1,4096}$/.test(value);
   function publicModel(info, entry) {
     if (!entry?.sealed) return null;
     // Earlier versions shared one OpenAI voice. Keep it for both models until
@@ -79,14 +138,20 @@ function createRealtimeProfiles({ read, write, safeStorage }) {
     if (!info.voices.includes(voice)) return null;
     try {
       destination(info.model, entry.workspaceId);
-      return { model: info.model, voice, ...expression(preset?.expression),
+      return {
+        model: info.model,
+        voice,
+        ...expression(preset?.expression),
         ...(info.provider === "qwen" ? { workspaceId: entry.workspaceId } : {}),
-        ...(typeof entry.agentContext === "boolean" ? { agentContext: entry.agentContext } : {}) };
-    } catch { return null; }
+        ...(typeof entry.agentContext === "boolean" ? { agentContext: entry.agentContext } : {}),
+      };
+    } catch {
+      return null;
+    }
   }
   function catalog() {
     const records = credentials(read());
-    return models.map(info => ({ ...info, saved: publicModel(info, records[info.provider]) }));
+    return models.map((info) => ({ ...info, saved: publicModel(info, records[info.provider]) }));
   }
   function realtime(record = read()) {
     const info = findModel(record?.model);
@@ -99,10 +164,13 @@ function createRealtimeProfiles({ read, write, safeStorage }) {
       const secret = JSON.parse(result);
       if (secret.destination !== target || !validKey(secret.apiKey)) fail("VOICE_KEY");
       return secret.apiKey;
-    } catch { fail("VOICE_KEY"); }
+    } catch {
+      fail("VOICE_KEY");
+    }
   }
   async function loadRealtime() {
-    const record = read(), active = realtime(record);
+    const record = read(),
+      active = realtime(record);
     if (!active?.enabled) fail("VOICE_KEY");
     const entry = credentials(record)[findModel(active.model).provider];
     const apiKey = await unseal(entry, destination(active.model, active.workspaceId));
@@ -112,11 +180,16 @@ function createRealtimeProfiles({ read, write, safeStorage }) {
     const info = findModel(draft?.model);
     if (!info || !info.voices.includes(draft.voice)) fail("VOICE_MODEL");
     const previous = credentials(read())[info.provider];
-    const workspaceId = info.provider === "qwen" ? String(draft.workspaceId ?? previous?.workspaceId ?? "").trim().toLowerCase() : undefined;
+    const workspaceId =
+      info.provider === "qwen"
+        ? String(draft.workspaceId ?? previous?.workspaceId ?? "")
+            .trim()
+            .toLowerCase()
+        : undefined;
     const target = destination(info.model, workspaceId);
     const typed = typeof draft.apiKey === "string" ? draft.apiKey.trim() : "";
     if (typed && !validKey(typed)) fail("VOICE_KEY");
-    const apiKey = typed || await unseal(previous, target);
+    const apiKey = typed || (await unseal(previous, target));
     const preset = { voice: draft.voice, ...expression(draft.expression, apiKey) };
     return { info, previous, target, apiKey, typed, workspaceId, preset };
   }
@@ -125,25 +198,41 @@ function createRealtimeProfiles({ read, write, safeStorage }) {
     return { model: info.model, workspaceId, apiKey, ...preset };
   }
   async function saveRealtime(draft, check = () => {}) {
-    const { info, previous, target, apiKey, typed, workspaceId, preset } = await resolveDraft(draft);
+    const { info, previous, target, apiKey, typed, workspaceId, preset } =
+      await resolveDraft(draft);
     let sealed = previous?.sealed;
     if (typed) {
       try {
-        const bytes = await safeStorage.encryptStringAsync(JSON.stringify({ destination: target, apiKey }));
+        const bytes = await safeStorage.encryptStringAsync(
+          JSON.stringify({ destination: target, apiKey }),
+        );
         sealed = bytes.toString("base64");
-      } catch { fail("VOICE_STORAGE"); }
+      } catch {
+        fail("VOICE_STORAGE");
+      }
     }
     check();
     const presets = { ...previous?.presets };
     if (!previous?.presets && previous?.voice) {
-      for (const m of models) if (m.provider === info.provider && m.voices.includes(previous.voice))
-        presets[m.model] = { voice: previous.voice };
+      for (const m of models)
+        if (m.provider === info.provider && m.voices.includes(previous.voice))
+          presets[m.model] = { voice: previous.voice };
     }
     presets[info.model] = preset;
-    const entry = { model: info.model, voice: draft.voice, presets, sealed, ...(workspaceId ? { workspaceId } : {}) };
+    const entry = {
+      model: info.model,
+      voice: draft.voice,
+      presets,
+      sealed,
+      ...(workspaceId ? { workspaceId } : {}),
+    };
     const shared = draft.agentContext ?? previous?.agentContext;
     if (typeof shared === "boolean") entry.agentContext = shared;
-    write({ model: info.model, enabled: true, providers: { ...credentials(read()), [info.provider]: entry } });
+    write({
+      model: info.model,
+      enabled: true,
+      providers: { ...credentials(read()), [info.provider]: entry },
+    });
   }
   function enableRealtime(enabled) {
     const record = read();
@@ -151,15 +240,24 @@ function createRealtimeProfiles({ read, write, safeStorage }) {
     write({ ...record, enabled });
   }
   function removeRealtime(model) {
-    const record = read(), info = findModel(model ?? record?.model);
+    const record = read(),
+      info = findModel(model ?? record?.model);
     if (!info) fail("VOICE_MODEL");
     const providers = { ...credentials(record) };
     delete providers[info.provider];
     if (findModel(record.model)?.provider !== info.provider) return write({ ...record, providers });
-    const next = models.find(m => publicModel(m, providers[m.provider]));
+    const next = models.find((m) => publicModel(m, providers[m.provider]));
     write(next ? { model: providers[next.provider].model, enabled: false, providers } : null);
   }
-  return { realtime, realtimeModels: catalog, loadRealtime, previewProfile, saveRealtime, enableRealtime, removeRealtime };
+  return {
+    realtime,
+    realtimeModels: catalog,
+    loadRealtime,
+    previewProfile,
+    saveRealtime,
+    enableRealtime,
+    removeRealtime,
+  };
 }
 
 module.exports = { createRealtimeProfiles, findModel, connection };

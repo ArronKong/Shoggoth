@@ -28,7 +28,11 @@ export function useBackendUpdates(open: boolean) {
 
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; ++versionsRead.current; ++statusRead.current; };
+    return () => {
+      active.current = false;
+      ++versionsRead.current;
+      ++statusRead.current;
+    };
   }, []);
 
   // Closing can be reversed before the dialog's exit animation unmounts it.
@@ -43,30 +47,44 @@ export function useBackendUpdates(open: boolean) {
       if (!active.current || ticket !== versionsRead.current) return;
       lastVersions = next;
       setVersions(next);
-    } catch { /* Keep the last version snapshot during a connection loss. */ }
+    } catch {
+      /* Keep the last version snapshot during a connection loss. */
+    }
   }, []);
 
-  const readStatuses = useCallback(async (signal?: AbortSignal) => {
-    const ticket = ++statusRead.current;
-    try {
-      const next = await getSelfUpdates(signal);
-      if (!active.current || ticket !== statusRead.current) return;
-      const finished = next.filter(row => !row.status?.running && previous.current.some(old => old.id === row.id && old.status?.running));
-      previous.current = next;
-      if (finished.length) {
-        setFailed(ids => applyResults(ids, finished));
-        await readVersions(signal);
+  const readStatuses = useCallback(
+    async (signal?: AbortSignal) => {
+      const ticket = ++statusRead.current;
+      try {
+        const next = await getSelfUpdates(signal);
+        if (!active.current || ticket !== statusRead.current) return;
+        const finished = next.filter(
+          (row) =>
+            !row.status?.running &&
+            previous.current.some((old) => old.id === row.id && old.status?.running),
+        );
+        previous.current = next;
+        if (finished.length) {
+          setFailed((ids) => applyResults(ids, finished));
+          await readVersions(signal);
+        }
+        if (active.current && ticket === statusRead.current) setUpdates(next);
+      } catch {
+        /* An active update keeps polling across a transient error. */
       }
-      if (active.current && ticket === statusRead.current) setUpdates(next);
-    } catch { /* An active update keeps polling across a transient error. */ }
-  }, [readVersions]);
+    },
+    [readVersions],
+  );
 
-  const refresh = useCallback((signal?: AbortSignal) => {
-    void readVersions(signal);
-    void readStatuses(signal);
-  }, [readVersions, readStatuses]);
+  const refresh = useCallback(
+    (signal?: AbortSignal) => {
+      void readVersions(signal);
+      void readStatuses(signal);
+    },
+    [readVersions, readStatuses],
+  );
 
-  const running = updates.some(row => row.status?.running);
+  const running = updates.some((row) => row.status?.running);
   useEffect(() => {
     if (!running) return;
     let stopped = false;
@@ -76,27 +94,37 @@ export function useBackendUpdates(open: boolean) {
       if (!stopped) timer = setTimeout(poll, 1200);
     };
     timer = setTimeout(poll, 1200);
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [running, readStatuses]);
 
   const start = async (id: string, action: "update" | "repair") => {
-    if (starting.current.has(id) || previous.current.some(row => row.id === id && row.status?.running)) return;
+    if (
+      starting.current.has(id) ||
+      previous.current.some((row) => row.id === id && row.status?.running)
+    )
+      return;
     starting.current.add(id);
     setPending([...starting.current]);
-    setFailed(ids => ids.filter(key => key !== id));
+    setFailed((ids) => ids.filter((key) => key !== id));
     try {
       const result = await runSelfUpdate(id, { action });
       if (!active.current) return;
       if (!result?.supported || !result.status) throw new Error("Update unavailable");
       ++statusRead.current;
-      previous.current = [...previous.current.filter(row => row.id !== id), result];
+      previous.current = [...previous.current.filter((row) => row.id !== id), result];
       setUpdates(previous.current);
       if (!result.status.running) {
-        setFailed(ids => applyResults(ids, [result]));
+        setFailed((ids) => applyResults(ids, [result]));
         await readVersions();
       }
     } catch {
-      if (active.current) { setFailed(ids => [...ids, id]); void readStatuses(); }
+      if (active.current) {
+        setFailed((ids) => [...ids, id]);
+        void readStatuses();
+      }
     } finally {
       starting.current.delete(id);
       if (active.current) setPending([...starting.current]);

@@ -1,21 +1,25 @@
 #!/usr/bin/env node
 // Full React ChatPage and ServiceSettings; isolated Electron profile, synthetic API/WS only.
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { viteArtworkFixturePlugin } from './fixtures/vite-artwork-esbuild.cjs';
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { viteArtworkFixturePlugin } from "./fixtures/vite-artwork-esbuild.cjs";
 
-const root = path.resolve(process.env.SHOGGOTH_TEST_SOURCE_ROOT || path.join(import.meta.dirname, '..'));
-const uiRequire = createRequire(path.join(root, 'app/manage-ui/package.json'));
-const { build } = uiRequire('esbuild');
-const { MIN_WINDOW_BOUNDS } = uiRequire(path.join(root, 'app/core/config-store'));
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'shoggoth-recovery-notice-ui-'));
-const outputIndex = process.argv.indexOf('--output');
-const output = outputIndex < 0 ? fs.mkdtempSync(path.join(os.tmpdir(), 'shoggoth-recovery-notice-proof-'))
-  : path.resolve(process.argv[outputIndex + 1]);
+const root = path.resolve(
+  process.env.SHOGGOTH_TEST_SOURCE_ROOT || path.join(import.meta.dirname, ".."),
+);
+const uiRequire = createRequire(path.join(root, "app/manage-ui/package.json"));
+const { build } = uiRequire("esbuild");
+const { MIN_WINDOW_BOUNDS } = uiRequire(path.join(root, "app/core/config-store"));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-recovery-notice-ui-"));
+const outputIndex = process.argv.indexOf("--output");
+const output =
+  outputIndex < 0
+    ? fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-recovery-notice-proof-"))
+    : path.resolve(process.argv[outputIndex + 1]);
 const fixture = String.raw`
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -455,14 +459,33 @@ state.runDraftReturnFixture = async () => {
 `;
 try {
   fs.mkdirSync(output, { recursive: true });
-  await build({ stdin: { contents: fixture, loader: 'tsx', resolveDir: root }, bundle: true, format: 'esm', jsx: 'automatic',
-    plugins: [viteArtworkFixturePlugin(root)], nodePaths: [path.join(root, 'app/manage-ui/node_modules')], define: { 'process.env.NODE_ENV': '"production"' },
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.svg': 'dataurl', '.webp': 'dataurl', '.png': 'dataurl' },
-    outfile: path.join(temp, 'fixture.js'), logLevel: 'silent' });
-  fs.writeFileSync(path.join(temp, 'index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column;height:100vh}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
-  const main = path.join(temp, 'main.cjs');
-  fs.writeFileSync(main, `const {app,BrowserWindow}=require('electron'),fs=require('node:fs');
-app.setPath('userData',${JSON.stringify(path.join(temp, 'profile'))});
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    plugins: [viteArtworkFixturePlugin(root)],
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: {
+      ".woff2": "dataurl",
+      ".woff": "dataurl",
+      ".svg": "dataurl",
+      ".webp": "dataurl",
+      ".png": "dataurl",
+    },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column;height:100vh}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
+  const main = path.join(temp, "main.cjs");
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow}=require('electron'),fs=require('node:fs');
+app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});
 app.disableHardwareAcceleration();
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1280,height:900,webPreferences:{backgroundThrottling:false}});let passed=false;const rows=[];
 // Both modes cover the real desktop minimum; ordinary chat also covers a mobile-sized preview.
@@ -478,7 +501,7 @@ cases.push(...['uncertain','not_admitted','late-accepted'].map(resendOutcome=>({
 cases.push({surface:'chat',lang:'zh-CN',width:'1280',draftRecovery:'live',attachment:'1'},{surface:'chat',lang:'en',width:'1280',draftRecovery:'live',immersive:'1',attachment:'1'});
 const storageCases=[{surface:'chat',lang:'zh-CN',width:'1280',storageError:'1'},
   {surface:'chat',lang:'en',width:'720',height:'560',immersive:'1',theme:'dark',storageError:'1'}];
-if (${process.argv.includes('--storage-error-only')}) cases.splice(0, cases.length);
+if (${process.argv.includes("--storage-error-only")}) cases.splice(0, cases.length);
 cases.unshift(...storageCases);
 const captureStorageFrame = async (name, rect) => {
   await w.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',true);
@@ -486,7 +509,7 @@ const captureStorageFrame = async (name, rect) => {
 };
 try{for(const query of cases){
 w.setSize(Number(query.width),Number(query.height||900));
-await w.loadFile(${JSON.stringify(path.join(temp, 'index.html'))},{query,hash:'/chat'});
+await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query,hash:'/chat'});
 const name=query.surface+'-'+query.lang+'-'+query.width+'x'+(query.height||900)+(query.immersive?'-immersive':'')+'-'+(query.theme||'light')+(query.manualConnection?'-status':'')+(query.draftRecovery?'-draft-'+query.draftRecovery:'')+(query.resendOutcome?'-'+query.resendOutcome:'')+(query.attachment?'-attachment':'');
 if(query.storageError){
 await w.webContents.executeJavaScript('window.showChatStorageErrorFixture()',true);
@@ -505,16 +528,29 @@ if(query.surface==='chat'&&!query.manualConnection&&!query.draftRecovery){await 
 fs.writeFileSync(${JSON.stringify(output)}+'/'+name+'-connecting.png',(await w.webContents.capturePage()).toPNG());}
 const row=await w.webContents.executeJavaScript(query.draftRecovery?'window.runDraftReturnFixture()':query.manualConnection?'window.runChatStatusNoticeFixture()':'window.runRecoveryNoticeFixture()',true);rows.push(row);console.log(JSON.stringify(row));
 if(query.surface==='chat')fs.writeFileSync(${JSON.stringify(output)}+'/'+name+'-recovery.png',(await w.webContents.capturePage()).toPNG());
-}fs.writeFileSync(${JSON.stringify(path.join(output, 'results.json'))},JSON.stringify({outcome:'PASS',scope:'full-real-ChatPage-and-ServiceSettings-isolated-Electron',languages:['zh-CN','en'],desktopWidths:[1280,${MIN_WINDOW_BOUNDS.width}],minimumWindow:${JSON.stringify(MIN_WINDOW_BOUNDS)},ordinaryPreviewWidth:390,themes:['light','dark'],rows,liveProvider:false,realService:false,userData:false},null,2)+'\\n');passed=true;
+}fs.writeFileSync(${JSON.stringify(path.join(output, "results.json"))},JSON.stringify({outcome:'PASS',scope:'full-real-ChatPage-and-ServiceSettings-isolated-Electron',languages:['zh-CN','en'],desktopWidths:[1280,${MIN_WINDOW_BOUNDS.width}],minimumWindow:${JSON.stringify(MIN_WINDOW_BOUNDS)},ordinaryPreviewWidth:390,themes:['light','dark'],rows,liveProvider:false,realService:false,userData:false},null,2)+'\\n');passed=true;
 }catch(error){console.error(error.stack||error);console.error(await w.webContents.executeJavaScript('JSON.stringify({text:document.body.innerText.slice(0,2400),fixtureError:window.fixtureError})'));
-fs.writeFileSync(${JSON.stringify(path.join(output, 'failure.png'))},(await w.webContents.capturePage()).toPNG());
-}finally{w.destroy();app.exit(passed?0:1);}}).catch(error=>{console.error(error);app.exit(1)});`);
-  const child = spawn(uiRequire('electron'), [main], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout.on('data', chunk => process.stdout.write(chunk)); child.stderr.on('data', chunk => process.stderr.write(chunk));
-  const deadline = setTimeout(() => child.kill('SIGKILL'), 60_000);
+fs.writeFileSync(${JSON.stringify(path.join(output, "failure.png"))},(await w.webContents.capturePage()).toPNG());
+}finally{w.destroy();app.exit(passed?0:1);}}).catch(error=>{console.error(error);app.exit(1)});`,
+  );
+  const child = spawn(uiRequire("electron"), [main], {
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  const deadline = setTimeout(() => child.kill("SIGKILL"), 60_000);
   let status;
-  try { status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); }); }
-  finally { clearTimeout(deadline); }
-  assert.equal(status, 0, 'full ChatPage recovery notice DOM fixture failed');
-  console.log(JSON.stringify({ outcome: 'PASS', output, temporaryBundleRemoved: true }));
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  try {
+    status = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+  } finally {
+    clearTimeout(deadline);
+  }
+  assert.equal(status, 0, "full ChatPage recovery notice DOM fixture failed");
+  console.log(JSON.stringify({ outcome: "PASS", output, temporaryBundleRemoved: true }));
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

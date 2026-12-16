@@ -13,15 +13,27 @@ import {
   type EndpointController,
   type EndpointMutationOutcome,
 } from "./endpoint-controller";
-import { getModelOperationRecoverySnapshot, modelOperationRecoveryBlocks, subscribeModelOperationRecovery } from "./model-operation-recovery";
+import {
+  getModelOperationRecoverySnapshot,
+  modelOperationRecoveryBlocks,
+  subscribeModelOperationRecovery,
+} from "./model-operation-recovery";
 import styles from "./CustomEndpointsPanel.module.css";
 import { endpointMutationNotice } from "./endpoint-mutation-state";
 import { useSlowPending } from "./useSlowPending";
 
 function IconSearch() {
   return (
-    <svg width={16} height={16} viewBox="1 1 14 14" fill="none" stroke="currentColor"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={16}
+      height={16}
+      viewBox="1 1 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M7 12C9.76142 12 12 9.76142 12 7C12 4.23858 9.76142 2 7 2C4.23858 2 2 4.23858 2 7C2 9.76142 4.23858 12 7 12Z" />
       <path d="M10.667 11.1133L14.0537 14.5" />
     </svg>
@@ -29,15 +41,25 @@ function IconSearch() {
 }
 
 const slugify = (raw: string) =>
-  raw.trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase();
+  raw
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .toLowerCase();
 
 const API_LABELS: Record<string, string> = {
-  chat_completions: "OpenAI Chat Completions", "openai-completions": "OpenAI Chat Completions",
-  codex_responses: "OpenAI Responses API", "openai-responses": "OpenAI Responses API",
-  anthropic_messages: "Anthropic Messages", "anthropic-messages": "Anthropic Messages",
-  "openai-chatgpt-responses": "ChatGPT Responses", "google-generative-ai": "Google Gemini API",
-  "google-vertex": "Google Vertex AI", "github-copilot": "GitHub Copilot",
-  "bedrock-converse-stream": "Amazon Bedrock Converse", ollama: "Ollama",
+  chat_completions: "OpenAI Chat Completions",
+  "openai-completions": "OpenAI Chat Completions",
+  codex_responses: "OpenAI Responses API",
+  "openai-responses": "OpenAI Responses API",
+  anthropic_messages: "Anthropic Messages",
+  "anthropic-messages": "Anthropic Messages",
+  "openai-chatgpt-responses": "ChatGPT Responses",
+  "google-generative-ai": "Google Gemini API",
+  "google-vertex": "Google Vertex AI",
+  "github-copilot": "GitHub Copilot",
+  "bedrock-converse-stream": "Amazon Bedrock Converse",
+  ollama: "Ollama",
   "azure-openai-responses": "Azure OpenAI Responses",
 };
 
@@ -78,8 +100,9 @@ export default function EndpointModal({
   const editing = Boolean(endpoint);
   const form = snapshot.form;
   const formalOperations = form?.singleModelMutations === true || form?.configurationDraft === true;
-  const modelRecovery = useSyncExternalStore(subscribeModelOperationRecovery,
-    () => getModelOperationRecoverySnapshot(controller.backend));
+  const modelRecovery = useSyncExternalStore(subscribeModelOperationRecovery, () =>
+    getModelOperationRecoverySnapshot(controller.backend),
+  );
   const nameIsProviderId = form?.nameIsProviderId === true;
   const providerIdReadOnly = editing && form?.providerIdEditable !== true;
   const nameReadOnly = editing && form?.nameEditable === false;
@@ -102,9 +125,7 @@ export default function EndpointModal({
   const keyBeforeEdit = useRef("");
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [revealing, setRevealing] = useState(false);
-  const [api, setApi] = useState(
-    endpoint?.api ?? form?.defaultApi ?? apiOptions[0] ?? "",
-  );
+  const [api, setApi] = useState(endpoint?.api ?? form?.defaultApi ?? apiOptions[0] ?? "");
   const [apiChanged, setApiChanged] = useState(false);
   const [chosen, setSelected] = useState<string[]>(() => [...new Set(endpoint?.models ?? [])]);
   const [fetched, setFetched] = useState<string[]>([]);
@@ -117,10 +138,12 @@ export default function EndpointModal({
   const [mutationOutcome, setMutationOutcome] = useState<EndpointMutationOutcome | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const primaryUsage = (mutationOutcome?.recovery?.baseline ?? endpoint)?.primaryModelUsage ?? [];
-  const selected = allowPrimaryRemoval ? chosen
+  const selected = allowPrimaryRemoval
+    ? chosen
     : [...new Set([...chosen, ...primaryUsage.map((usage) => usage.modelId)])];
   const primaryOwners = (usage: (typeof primaryUsage)[number]) => [
-    ...(usage.isDefault ? [t("models.settings.endpoints.primaryDefaultScope")] : []), ...usage.agentIds,
+    ...(usage.isDefault ? [t("models.settings.endpoints.primaryDefaultScope")] : []),
+    ...usage.agentIds,
   ];
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -128,7 +151,9 @@ export default function EndpointModal({
   const revealEpoch = useRef(0);
   const mutationEpoch = useRef(0);
   const saveSession = useMemo(
-    () => ({ current: createEndpointMutationSession(controller.backend, editing ? "edit" : "create") }),
+    () => ({
+      current: createEndpointMutationSession(controller.backend, editing ? "edit" : "create"),
+    }),
     [controller, editing],
   );
   const clearSession = useMemo(
@@ -151,10 +176,11 @@ export default function EndpointModal({
       input.baseHash = baseHash;
     }
     // An unchanged edit preserves the saved mode; Hermes uses an explicit empty mode for auto-detect.
-    if (apiChanged || api && !editing) input.api = api;
+    if (apiChanged || (api && !editing)) input.api = api;
     return input;
   };
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const epoch = ++fetchEpoch.current;
     setFetched([]);
@@ -178,8 +204,13 @@ export default function EndpointModal({
         if (result.code === "catalog_after_save") {
           setFetchNote({ translationKey: "models.settings.endpoints.fetchCatalogAfterSave" });
         } else if (!result.ok) {
-          const translationKey = result.code === "authentication_failed" ? "models.settings.endpoints.fetchAuthFailed" : "models.settings.endpoints.fetchFailed";
-          setFetchNote(result.code ? { translationKey } : result.message || { translationKey: "common.error" });
+          const translationKey =
+            result.code === "authentication_failed"
+              ? "models.settings.endpoints.fetchAuthFailed"
+              : "models.settings.endpoints.fetchFailed";
+          setFetchNote(
+            result.code ? { translationKey } : result.message || { translationKey: "common.error" },
+          );
         } else if (!result.models?.length) {
           setFetchNote({ translationKey: "models.settings.endpoints.fetchEmpty" });
         }
@@ -199,13 +230,16 @@ export default function EndpointModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller, open, baseUrl, apiKey, api, apiChanged, form?.configurationDraft]);
 
-  useEffect(() => () => {
-    fetchEpoch.current += 1;
-    revealEpoch.current += 1;
-    mutationEpoch.current += 1;
-    controller.release?.(saveSession.current);
-    controller.release?.(clearSession);
-  }, [clearSession, controller, saveSession]);
+  useEffect(
+    () => () => {
+      fetchEpoch.current += 1;
+      revealEpoch.current += 1;
+      mutationEpoch.current += 1;
+      controller.release?.(saveSession.current);
+      controller.release?.(clearSession);
+    },
+    [clearSession, controller, saveSession],
+  );
 
   const chips = useMemo(
     () => [...new Set([...fetched, ...selected, ...primaryUsage.map((usage) => usage.modelId)])],
@@ -222,13 +256,14 @@ export default function EndpointModal({
     setSelected((current) =>
       current.includes(model)
         ? current.filter((candidate) => candidate !== model)
-        : [...current, model]);
+        : [...current, model],
+    );
   };
 
   const addManual = () => {
     const model = manual.trim();
     if (!model) return;
-    setSelected((current) => current.includes(model) ? current : [...current, model]);
+    setSelected((current) => (current.includes(model) ? current : [...current, model]));
     setManual("");
   };
 
@@ -243,17 +278,20 @@ export default function EndpointModal({
     toast.error(t("models.settings.endpoints.operationIncomplete"));
   };
 
-  const finishOutcome = (
-    outcome: EndpointMutationOutcome,
-    successMessage: string,
-  ): boolean => {
+  const finishOutcome = (outcome: EndpointMutationOutcome, successMessage: string): boolean => {
     noteOutcome(outcome);
     if (outcome.status === "applied" && outcome.configSaved === true) {
       setMutationOutcome(null);
       setMutationError(null);
       setApiKey("");
-      controller.release?.(outcome.operationId === clearSession.rootOperationId ? clearSession : saveSession.current);
-      toast.success(outcome.operationId === clearSession.rootOperationId ? successMessage : t("models.settings.endpoints.nativeSaveOk"));
+      controller.release?.(
+        outcome.operationId === clearSession.rootOperationId ? clearSession : saveSession.current,
+      );
+      toast.success(
+        outcome.operationId === clearSession.rootOperationId
+          ? successMessage
+          : t("models.settings.endpoints.nativeSaveOk"),
+      );
       if (outcome.warnings?.length) toast.info(outcome.warnings.join("；"));
       else if (outcome.sync === "pending") toast.info(t("models.dirManagedRefreshFailed"));
       onSaved(outcome.snapshot);
@@ -268,31 +306,44 @@ export default function EndpointModal({
     if (outcome.snapshot.warnings?.length) toast.error(outcome.snapshot.warnings.join("; "));
     else toast.success(successMessage);
     setApiKey("");
-    controller.release?.(outcome.operationId === clearSession.rootOperationId
-      ? clearSession
-      : saveSession.current);
+    controller.release?.(
+      outcome.operationId === clearSession.rootOperationId ? clearSession : saveSession.current,
+    );
     onSaved(outcome.snapshot);
     return true;
   };
 
   const recoveryLocked = mutationOutcome?.recovery?.locked === true;
   const recoveryNeedsSecret = mutationOutcome?.recovery?.needsSecret === true;
-  const recoverySession = mutationOutcome?.operationId === clearSession.rootOperationId
-    ? clearSession
-    : saveSession.current;
-  const canRetry = recoveryLocked
-    && mutationOutcome?.recovery?.retryable !== false
-    && Boolean(controller.retry)
-    && (!recoveryNeedsSecret || Boolean(apiKey.trim()));
-  const pendingOriginal = formalOperations && !modelRecovery.advisory && (!modelRecovery.storageVerified || modelRecovery.required
-    && (modelRecovery.journal !== "ready"
-      || modelRecovery.operations.some((row) => row.providerKey === providerId || row.providerKey === endpoint?.id)));
+  const recoverySession =
+    mutationOutcome?.operationId === clearSession.rootOperationId
+      ? clearSession
+      : saveSession.current;
+  const canRetry =
+    recoveryLocked &&
+    mutationOutcome?.recovery?.retryable !== false &&
+    Boolean(controller.retry) &&
+    (!recoveryNeedsSecret || Boolean(apiKey.trim()));
+  const pendingOriginal =
+    formalOperations &&
+    !modelRecovery.advisory &&
+    (!modelRecovery.storageVerified ||
+      (modelRecovery.required &&
+        (modelRecovery.journal !== "ready" ||
+          modelRecovery.operations.some(
+            (row) => row.providerKey === providerId || row.providerKey === endpoint?.id,
+          ))));
   const canSave = Boolean(
-    !(formalOperations && recoveryLocked) && !pendingOriginal && !saving
-    && !clearing
-    && (recoveryLocked
-      ? canRetry
-      : endpointName && !providerIdInvalid && baseUrl.trim() && (selected.length > 0 || form?.allowEmptyModels === true)),
+    !(formalOperations && recoveryLocked) &&
+      !pendingOriginal &&
+      !saving &&
+      !clearing &&
+      (recoveryLocked
+        ? canRetry
+        : endpointName &&
+          !providerIdInvalid &&
+          baseUrl.trim() &&
+          (selected.length > 0 || form?.allowEmptyModels === true)),
   );
 
   const confirmBlockedModelRemoval = async (
@@ -302,21 +353,32 @@ export default function EndpointModal({
     const confirmed = new Set<string>();
     while (epoch === mutationEpoch.current) {
       const blocked = outcome.recovery?.blockedRemoval;
-      if (!blocked || !controller.confirmBlockedRemoval || confirmed.has(blocked.operationId)) break;
+      if (!blocked || !controller.confirmBlockedRemoval || confirmed.has(blocked.operationId))
+        break;
       const approved = await confirm({
         title: t("models.settings.endpoints.removeModelTitle"),
         message: (
           <div>
-            <p>{t("models.settings.endpoints.removeModelConfirm", { name: (blocked.modelIds ?? [blocked.modelId]).join("、") })}</p>
-            {outcomeReferences(outcome).some((reference) => reference.referenceKey?.endsWith(".model.primary")) && (
-              <p>{t("models.settings.endpoints.removePrimaryModelConfirm")}</p>
-            )}
+            <p>
+              {t("models.settings.endpoints.removeModelConfirm", {
+                name: (blocked.modelIds ?? [blocked.modelId]).join("、"),
+              })}
+            </p>
+            {outcomeReferences(outcome).some((reference) =>
+              reference.referenceKey?.endsWith(".model.primary"),
+            ) && <p>{t("models.settings.endpoints.removePrimaryModelConfirm")}</p>}
             {outcomeReferences(outcome).length > 0 && (
               <ul className={styles.referenceList}>
                 {outcomeReferences(outcome).map((reference, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
                   <li key={`${reference.store}:${reference.referenceKey ?? ""}:${index}`}>
                     <span className="mono">{reference.store}</span>
-                    {reference.referenceKey && <> · <span className="mono">{reference.referenceKey}</span></>}
+                    {reference.referenceKey && (
+                      <>
+                        {" "}
+                        · <span className="mono">{reference.referenceKey}</span>
+                      </>
+                    )}
                     {reference.scope && <> · {reference.scope}</>}
                     {reference.agent && <> · {reference.agent}</>}
                     {reference.profile && <> · {reference.profile}</>}
@@ -345,29 +407,52 @@ export default function EndpointModal({
     setMutationError(null);
     // A new editable submission is a new intent. Only recovery retries retain
     // the previous operation identity, even if earlier children already applied.
-    if (!recoveryLocked && (!mutationOutcome || mutationOutcome.recovery?.locked === false
-      || mutationOutcome.operationId === clearSession.rootOperationId)) {
+    if (
+      !recoveryLocked &&
+      (!mutationOutcome ||
+        mutationOutcome.recovery?.locked === false ||
+        mutationOutcome.operationId === clearSession.rootOperationId)
+    ) {
       controller.release?.(saveSession.current);
-      saveSession.current = createEndpointMutationSession(controller.backend, editing ? "edit" : "create");
+      saveSession.current = createEndpointMutationSession(
+        controller.backend,
+        editing ? "edit" : "create",
+      );
     }
     try {
-      const first = recoveryLocked && controller.retry
-        ? await controller.retry(
-            recoverySession,
-            recoveryNeedsSecret ? { apiKey: apiKey.trim() } : undefined,
-          )
-        : await measureTelemetry("model_save", controller.backend,
-          () => controller.save(inputForRequest(), saveSession.current, mutationOutcome?.recovery?.baseline ?? endpoint ?? undefined),
-          result => result.status === "applied" || result.configSaved === true ? "success"
-            : result.recovery?.locked ? null : "error");
+      const first =
+        recoveryLocked && controller.retry
+          ? await controller.retry(
+              recoverySession,
+              recoveryNeedsSecret ? { apiKey: apiKey.trim() } : undefined,
+            )
+          : await measureTelemetry(
+              "model_save",
+              controller.backend,
+              () =>
+                controller.save(
+                  inputForRequest(),
+                  saveSession.current,
+                  mutationOutcome?.recovery?.baseline ?? endpoint ?? undefined,
+                ),
+              (result) =>
+                result.status === "applied" || result.configSaved === true
+                  ? "success"
+                  : result.recovery?.locked
+                    ? null
+                    : "error",
+            );
       if (epoch !== mutationEpoch.current || activeController !== controller) return;
-      const { outcome, cancelled } = recoverySession.kind === "clear-key"
-        ? { outcome: first, cancelled: false }
-        : await confirmBlockedModelRemoval(first, epoch);
+      const { outcome, cancelled } =
+        recoverySession.kind === "clear-key"
+          ? { outcome: first, cancelled: false }
+          : await confirmBlockedModelRemoval(first, epoch);
       if (epoch !== mutationEpoch.current || activeController !== controller) return;
       if (cancelled) {
         noteOutcome(outcome);
-        const zeroWrite = outcome.steps.every((step) => step.status === "blocked" && step.stage === "preflight");
+        const zeroWrite = outcome.steps.every(
+          (step) => step.status === "blocked" && step.stage === "preflight",
+        );
         if (zeroWrite) controller.release?.(saveSession.current);
         setMutationOutcome(zeroWrite ? null : outcome);
         setMutationError(null);
@@ -375,9 +460,11 @@ export default function EndpointModal({
       }
       finishOutcome(
         outcome,
-        t(recoverySession.kind === "clear-key"
-          ? "models.settings.endpoints.clearKeyOk"
-          : "models.settings.endpoints.saveOk"),
+        t(
+          recoverySession.kind === "clear-key"
+            ? "models.settings.endpoints.clearKeyOk"
+            : "models.settings.endpoints.saveOk",
+        ),
       );
     } catch (error) {
       if (epoch !== mutationEpoch.current || activeController !== controller) return;
@@ -421,20 +508,31 @@ export default function EndpointModal({
     const guardEpoch = mutationEpoch.current;
     const approved = await confirm({
       title: t("models.settings.endpoints.clearKeyTitle", { name: endpoint.name }),
-      message: t(form?.configurationDraft ? "models.dirClearProviderKeyMessage"
-        : "models.settings.endpoints.clearKeyConfirm", { name: endpoint.name }),
+      message: t(
+        form?.configurationDraft
+          ? "models.dirClearProviderKeyMessage"
+          : "models.settings.endpoints.clearKeyConfirm",
+        { name: endpoint.name },
+      ),
       confirmLabel: t("models.settings.endpoints.clearKey"),
       danger: true,
     });
-    if (!approved || guardEpoch !== mutationEpoch.current || formalOperations
-      && modelOperationRecoveryBlocks(controller.backend, endpoint.id)) return;
+    if (
+      !approved ||
+      guardEpoch !== mutationEpoch.current ||
+      (formalOperations && modelOperationRecoveryBlocks(controller.backend, endpoint.id))
+    )
+      return;
     const epoch = ++mutationEpoch.current;
     const activeController = controller;
     setClearing(true);
     setMutationError(null);
     try {
-      const outcome = await controller.clearApiKey(endpoint, clearSession,
-        form?.configurationDraft ? { credentialScope: "provider", baseHash } : undefined);
+      const outcome = await controller.clearApiKey(
+        endpoint,
+        clearSession,
+        form?.configurationDraft ? { credentialScope: "provider", baseHash } : undefined,
+      );
       if (epoch !== mutationEpoch.current || activeController !== controller) return;
       finishOutcome(outcome, t("models.settings.endpoints.clearKeyOk"));
     } catch (error) {
@@ -448,24 +546,35 @@ export default function EndpointModal({
   };
 
   const references = mutationOutcome ? outcomeReferences(mutationOutcome) : [];
-  const apiLabel = (value: string) => value
-    ? Object.hasOwn(API_LABELS, value) ? API_LABELS[value] : value
-    : t("models.settings.endpoints.apiAuto");
+  const apiLabel = (value: string) =>
+    value
+      ? Object.hasOwn(API_LABELS, value)
+        ? API_LABELS[value]
+        : value
+      : t("models.settings.endpoints.apiAuto");
   const protocolChoices = apiOptions.includes(api) ? apiOptions : [api, ...apiOptions];
   const apiProtocolField = apiOptions.length > 0 && (
     <Field label={t("models.settings.endpoints.apiProtocol")}>
-      {apiOptions.length === 1 ? <p className={styles.fixedProtocol} role="note">
-        {t("models.settings.endpoints.apiFixed", { protocol: apiLabel(apiOptions[0]) })}
-      </p> : <Select
-        value={api}
-        disabled={recoveryLocked}
-        onChange={(value) => {
-          setApi(value);
-          setApiChanged(true);
-        }}
-      >
-        {protocolChoices.map((option) => <Option key={option} value={option}>{apiLabel(option)}</Option>)}
-      </Select>}
+      {apiOptions.length === 1 ? (
+        <p className={styles.fixedProtocol} role="note">
+          {t("models.settings.endpoints.apiFixed", { protocol: apiLabel(apiOptions[0]) })}
+        </p>
+      ) : (
+        <Select
+          value={api}
+          disabled={recoveryLocked}
+          onChange={(value) => {
+            setApi(value);
+            setApiChanged(true);
+          }}
+        >
+          {protocolChoices.map((option) => (
+            <Option key={option} value={option}>
+              {apiLabel(option)}
+            </Option>
+          ))}
+        </Select>
+      )}
     </Field>
   );
 
@@ -481,23 +590,37 @@ export default function EndpointModal({
   return (
     <Modal
       open={open}
-      title={editing ? t("models.settings.endpoints.formEdit") : t("models.settings.endpoints.formAdd")}
+      title={
+        editing ? t("models.settings.endpoints.formEdit") : t("models.settings.endpoints.formAdd")
+      }
       onClose={requestClose}
       onOpenChangeComplete={onOpenChangeComplete}
       width={720}
       dismissible={!saving && !clearing}
-      footer={<>
-        <button type="button" className="btn-secondary" disabled={saving || clearing} onClick={requestClose}>
-          {t("common.cancel")}
-        </button>
-        <button type="button" className="btn-primary" disabled={!canSave} onClick={() => void doSave()}>
-          {saving
-            ? t("common.saving")
-            : recoveryLocked
-              ? t("models.settings.endpoints.retryMutation")
-              : t("common.save")}
-        </button>
-      </>}
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={saving || clearing}
+            onClick={requestClose}
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={!canSave}
+            onClick={() => void doSave()}
+          >
+            {saving
+              ? t("common.saving")
+              : recoveryLocked
+                ? t("models.settings.endpoints.retryMutation")
+                : t("common.save")}
+          </button>
+        </>
+      }
     >
       <div className={styles.modalGrid}>
         {!nameIsProviderId && (
@@ -514,8 +637,10 @@ export default function EndpointModal({
             />
           </Field>
         )}
-        <Field label={t("models.settings.endpoints.providerId")}
-          error={providerIdInvalid ? t("models.settings.endpoints.idInvalid") : undefined}>
+        <Field
+          label={t("models.settings.endpoints.providerId")}
+          error={providerIdInvalid ? t("models.settings.endpoints.idInvalid") : undefined}
+        >
           <TextInput
             value={providerId}
             spellCheck={false}
@@ -530,8 +655,9 @@ export default function EndpointModal({
             }}
           />
         </Field>
-        {form?.configurationDraft && editing && providerId !== endpoint?.id &&
-          <p className="ui-hint">{t("models.settings.endpoints.nativeRenameHint")}</p>}
+        {form?.configurationDraft && editing && providerId !== endpoint?.id && (
+          <p className="ui-hint">{t("models.settings.endpoints.nativeRenameHint")}</p>
+        )}
         {nameIsProviderId && apiProtocolField}
         <Field label={t("models.settings.endpoints.url")}>
           <TextInput
@@ -543,24 +669,44 @@ export default function EndpointModal({
             onChange={(event) => setBaseUrl(event.target.value)}
           />
         </Field>
-        <Field label={t("models.settings.endpoints.apiKey")}
-          hint={controller.backend === "shoggoth" && endpoint?.hasApiKey
-            ? t("models.settings.endpoints.keepSavedApiKey") : undefined}>
+        <Field
+          label={t("models.settings.endpoints.apiKey")}
+          hint={
+            controller.backend === "shoggoth" && endpoint?.hasApiKey
+              ? t("models.settings.endpoints.keepSavedApiKey")
+              : undefined
+          }
+        >
           <ProviderSecretField
             secret={{
               value: null,
-              configured: Boolean(apiKey.trim() || endpoint?.hasApiKey || endpoint?.apiKeyStatusUnknown),
+              configured: Boolean(
+                apiKey.trim() || endpoint?.hasApiKey || endpoint?.apiKeyStatusUnknown,
+              ),
               preview: apiKey.trim()
-                ? (apiKey.trim().length >= 10 ? `${apiKey.trim().slice(0, 4)}...${apiKey.trim().slice(-4)}` : "••••••")
-                : endpoint?.apiKeyStatusUnknown && !endpoint.hasApiKey ? t("models.dirNativeKeyStatusUnknown")
+                ? apiKey.trim().length >= 10
+                  ? `${apiKey.trim().slice(0, 4)}...${apiKey.trim().slice(-4)}`
+                  : "••••••"
+                : endpoint?.apiKeyStatusUnknown && !endpoint.hasApiKey
+                  ? t("models.dirNativeKeyStatusUnknown")
                   : endpoint?.apiKeyPreview || t("models.settings.endpoints.apiKeySet"),
               placeholder: t("models.settings.endpoints.apiKeyOptional"),
               ariaLabel: t("models.settings.endpoints.apiKey"),
             }}
             editValue={keyEditing || recoveryNeedsSecret ? apiKey : null}
             revealedValue={revealedKey}
-            busy={saving || clearing || revealing || pendingOriginal || (recoveryLocked && !recoveryNeedsSecret)}
-            editDisabled={form?.canEditApiKey === false || pendingOriginal || recoveryLocked && !recoveryNeedsSecret}
+            busy={
+              saving ||
+              clearing ||
+              revealing ||
+              pendingOriginal ||
+              (recoveryLocked && !recoveryNeedsSecret)
+            }
+            editDisabled={
+              form?.canEditApiKey === false ||
+              pendingOriginal ||
+              (recoveryLocked && !recoveryNeedsSecret)
+            }
             canReveal={Boolean(apiKey.trim()) || canRevealKey}
             canClear={canClearKey || (!endpoint?.hasApiKey && Boolean(apiKey.trim()))}
             clearLabel={t("models.settings.endpoints.clearKey")}
@@ -593,42 +739,58 @@ export default function EndpointModal({
         {!nameIsProviderId && apiProtocolField}
       </div>
 
-      {(pendingOriginal || form?.singleModelMutations === true && recoveryLocked) && <div className={styles.recoveryBox} role="status" data-endpoint-original-operation-lock>
-        <p>{t("models.dirManagedPending")}</p>
-      </div>}
+      {(pendingOriginal || (form?.singleModelMutations === true && recoveryLocked)) && (
+        <div className={styles.recoveryBox} role="status" data-endpoint-original-operation-lock>
+          <p>{t("models.dirManagedPending")}</p>
+        </div>
+      )}
 
-      {slowSave && <p className={styles.recoveryNote} role="status">{t("models.savingSlow")}</p>}
+      {slowSave && (
+        <p className={styles.recoveryNote} role="status">
+          {t("models.savingSlow")}
+        </p>
+      )}
 
       {(mutationOutcome || mutationError) && (
         <div className={styles.recoveryBox} role="status">
           <strong>{t("models.settings.endpoints.recoveryTitle")}</strong>
           {mutationError ? (
             <p>{mutationError}</p>
-          ) : mutationOutcome && (
-            <>
-              <p>{t("models.settings.endpoints.mutationIncomplete", {
-                status: mutationOutcome.status,
-                code: mutationOutcome.code ?? mutationOutcome.recovery?.code ?? "—",
-                stage: mutationOutcome.stage ?? mutationOutcome.recovery?.stage ?? "—",
-              })}</p>
-              <p>{t(`models.settings.endpoints.${endpointMutationNotice(mutationOutcome)}`)}</p>
-              {mutationOutcome.code === "primary_model_in_use" && (
-                <p>{t("models.settings.endpoints.primaryModelInUse")}</p>
-              )}
-              {references.length > 0 && (
-                <ul className={styles.referenceList}>
-                  {references.map((reference, index) => (
-                    <li key={`${reference.store}:${reference.referenceKey ?? ""}:${index}`}>
-                      <span className="mono">{reference.store}</span>
-                      {reference.referenceKey && <> · <span className="mono">{reference.referenceKey}</span></>}
-                      {reference.scope && <> · {reference.scope}</>}
-                      {reference.agent && <> · {reference.agent}</>}
-                      {reference.profile && <> · {reference.profile}</>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
+          ) : (
+            mutationOutcome && (
+              <>
+                <p>
+                  {t("models.settings.endpoints.mutationIncomplete", {
+                    status: mutationOutcome.status,
+                    code: mutationOutcome.code ?? mutationOutcome.recovery?.code ?? "—",
+                    stage: mutationOutcome.stage ?? mutationOutcome.recovery?.stage ?? "—",
+                  })}
+                </p>
+                <p>{t(`models.settings.endpoints.${endpointMutationNotice(mutationOutcome)}`)}</p>
+                {mutationOutcome.code === "primary_model_in_use" && (
+                  <p>{t("models.settings.endpoints.primaryModelInUse")}</p>
+                )}
+                {references.length > 0 && (
+                  <ul className={styles.referenceList}>
+                    {references.map((reference, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                      <li key={`${reference.store}:${reference.referenceKey ?? ""}:${index}`}>
+                        <span className="mono">{reference.store}</span>
+                        {reference.referenceKey && (
+                          <>
+                            {" "}
+                            · <span className="mono">{reference.referenceKey}</span>
+                          </>
+                        )}
+                        {reference.scope && <> · {reference.scope}</>}
+                        {reference.agent && <> · {reference.agent}</>}
+                        {reference.profile && <> · {reference.profile}</>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )
           )}
         </div>
       )}
@@ -638,6 +800,7 @@ export default function EndpointModal({
           <span className={styles.modelsLabel}>{t("models.settings.endpoints.modelsLabel")}</span>
           {fetched.length > 20 && (
             <button
+              type="button"
               className={`${styles.searchBtn} ${searchOpen ? styles.searchBtnOn : ""}`}
               title={t("models.settings.endpoints.searchTitle")}
               aria-label={t("models.settings.endpoints.searchTitle")}
@@ -654,9 +817,13 @@ export default function EndpointModal({
           )}
         </div>
         <p className={styles.modelsHint}>
-          {t(form?.configurationDraft ? "models.settings.endpoints.nativeModelsHint" : firstModelIsDefault
-            ? "models.settings.endpoints.modelsHint"
-            : "models.settings.endpoints.modelsHintNoDefault")}
+          {t(
+            form?.configurationDraft
+              ? "models.settings.endpoints.nativeModelsHint"
+              : firstModelIsDefault
+                ? "models.settings.endpoints.modelsHint"
+                : "models.settings.endpoints.modelsHintNoDefault",
+          )}
         </p>
         {searchOpen && (
           <TextInput
@@ -675,9 +842,11 @@ export default function EndpointModal({
           />
         )}
         {fetching && <p className={styles.fetchNote}>{t("models.settings.endpoints.fetching")}</p>}
-        {!fetching && fetchNote && <p className={styles.fetchNote}>
-          {typeof fetchNote === "string" ? fetchNote : t(fetchNote.translationKey)}
-        </p>}
+        {!fetching && fetchNote && (
+          <p className={styles.fetchNote}>
+            {typeof fetchNote === "string" ? fetchNote : t(fetchNote.translationKey)}
+          </p>
+        )}
         {visibleChips.length > 0 && (
           <div className={styles.chips}>
             {visibleChips.map((model) => {
@@ -685,15 +854,26 @@ export default function EndpointModal({
               const usage = primaryUsage.find((item) => item.modelId === model);
               return (
                 <button
+                  type="button"
                   key={model}
                   className={`${styles.chip} ${selectedModel ? styles.chipOn : ""} ${usage ? styles.chipPrimary : ""}`}
                   aria-pressed={selectedModel}
                   disabled={recoveryLocked || (!allowPrimaryRemoval && Boolean(usage))}
-                  title={usage ? t("models.settings.endpoints.primaryModelFor", { agents: primaryOwners(usage).join("、") }) : undefined}
+                  title={
+                    usage
+                      ? t("models.settings.endpoints.primaryModelFor", {
+                          agents: primaryOwners(usage).join("、"),
+                        })
+                      : undefined
+                  }
                   onClick={() => toggle(model)}
                 >
                   {model}
-                  {usage && <span className={styles.chipDefault}>{t("models.settings.endpoints.primaryBadge")}</span>}
+                  {usage && (
+                    <span className={styles.chipDefault}>
+                      {t("models.settings.endpoints.primaryBadge")}
+                    </span>
+                  )}
                   {firstModelIsDefault && selectedModel && selected[0] === model && (
                     <span className={styles.chipDefault}>
                       {t("models.settings.endpoints.defaultBadge")}
@@ -719,7 +899,12 @@ export default function EndpointModal({
               if (event.key === "Enter") addManual();
             }}
           />
-          <button type="button" className="btn-secondary btn-md" disabled={recoveryLocked || !manual.trim()} onClick={addManual}>
+          <button
+            type="button"
+            className="btn-secondary btn-md"
+            disabled={recoveryLocked || !manual.trim()}
+            onClick={addManual}
+          >
             {t("models.settings.endpoints.manualAdd")}
           </button>
         </div>

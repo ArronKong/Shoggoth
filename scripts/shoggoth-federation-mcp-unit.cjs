@@ -14,9 +14,7 @@ const {
   DEFAULT_AGENT_PROFILE_ID,
   DEFAULT_RUNTIME_PROFILE_ID,
 } = require("../app/agent-service/product-store");
-const {
-  SERVICE_PROTOCOL_VERSION,
-} = require("../app/agent-service/service-protocol-version");
+const { SERVICE_PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
 const {
   SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
 } = require("../app/agent-service/runtime-account");
@@ -31,12 +29,12 @@ const {
   validateExternalFederationMcpRoleGate,
   validateMcpRoleGate,
 } = require("../app/bootstrap-role");
-const {
-  createFederationMcpRegistrar,
-} = require("../app/federation-mcp-registrar");
+const { createFederationMcpRegistrar } = require("../app/federation-mcp-registrar");
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function tempPaths() {
   const trustedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-federation-mcp-"));
@@ -61,7 +59,9 @@ function profileStore() {
         runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
       };
     },
-    disable() { enabled = false; },
+    disable() {
+      enabled = false;
+    },
   };
 }
 
@@ -71,7 +71,9 @@ test("外部 MCP credential 为 0600，OpenClaw/Hermes session 相互隔离且�
   assert.equal(fs.statSync(federationMcpAuthPath(paths)).mode & 0o077, 0);
   const store = profileStore();
   const manager = new FederationMcpSessionManager({
-    productStore: store, paths, defaultProfileId: DEFAULT_AGENT_PROFILE_ID,
+    productStore: store,
+    paths,
+    defaultProfileId: DEFAULT_AGENT_PROFILE_ID,
   });
   const open = manager.issue({
     runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
@@ -79,28 +81,41 @@ test("外部 MCP credential 为 0600，OpenClaw/Hermes session 相互隔离且�
     credentialToken: credential.token,
     client: "openclaw",
   });
-  assert.equal(manager.authorize({
-    runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
-    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    token: open.token,
-  }).federationClient, "openclaw");
-  assert.equal(manager.authorize({
-    runtimeProfileId: "wrong",
-    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    token: open.token,
-  }), null);
-  assert.throws(() => manager.issue({
-    runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
-    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    credentialToken: Buffer.alloc(32, 1).toString("base64url"),
-    client: "hermes",
-  }), (error) => error?.code === "MCP_AUTH_FAILED");
+  assert.equal(
+    manager.authorize({
+      runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
+      runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+      token: open.token,
+    }).federationClient,
+    "openclaw",
+  );
+  assert.equal(
+    manager.authorize({
+      runtimeProfileId: "wrong",
+      runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+      token: open.token,
+    }),
+    null,
+  );
+  assert.throws(
+    () =>
+      manager.issue({
+        runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
+        runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+        credentialToken: Buffer.alloc(32, 1).toString("base64url"),
+        client: "hermes",
+      }),
+    (error) => error?.code === "MCP_AUTH_FAILED",
+  );
   store.disable();
-  assert.equal(manager.authorize({
-    runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
-    runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-    token: open.token,
-  }), null);
+  assert.equal(
+    manager.authorize({
+      runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
+      runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+      token: open.token,
+    }),
+    null,
+  );
   manager.reset();
 });
 
@@ -118,10 +133,12 @@ test("外部 helper 通过独立 Service 握手认证，配置文件不直接携
     async requestService(_paths, request) {
       seen = structuredClone(request);
       return {
-        token: sessionToken, protocolVersion: SERVICE_PROTOCOL_VERSION,
+        token: sessionToken,
+        protocolVersion: SERVICE_PROTOCOL_VERSION,
         runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
         runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-        profileId: DEFAULT_AGENT_PROFILE_ID, expiresAt: Date.now() + 60_000,
+        profileId: DEFAULT_AGENT_PROFILE_ID,
+        expiresAt: Date.now() + 60_000,
       };
     },
   });
@@ -136,47 +153,132 @@ test("外部 MCP 排除原生设定、记忆和 Computer Use，保留外部 Agen
   // D22 保留读取入口，退役写工具不再出现在产品 MCP 目录中。
   assert.equal(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.length, 95);
   for (const group of ["group_member_role_read", "group_messages_read"]) {
-    assert.equal(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.some((definition) => definition.name === group), true, group);
+    assert.equal(
+      EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.some((definition) => definition.name === group),
+      true,
+      group,
+    );
   }
-  assert.equal(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.filter(tool => tool.name.startsWith("inspiration_")).length, 10);
-  assert.equal(EXTERNAL_FEDERATION_MCP_INSTRUCTIONS
-    .includes("You are the Shoggoth App's native Agent"), false);
-  assert.match(EXTERNAL_FEDERATION_MCP_INSTRUCTIONS, /own Agent name, persona, memory and current model remain owned by your external backend/u);
-  assert.doesNotMatch(EXTERNAL_FEDERATION_MCP_INSTRUCTIONS,
-    /memory_save|memory_search|agent_definition_update|agent_definition_read|unnamespaced Codex request_user_input/u);
-  assert.equal(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS
-    .some((definition) => definition.name.startsWith("computer_")), false);
-  assert.equal(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS
-    .some((definition) => definition.name.startsWith("browser_")), false);
+  assert.equal(
+    EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.filter((tool) => tool.name.startsWith("inspiration_"))
+      .length,
+    10,
+  );
+  assert.equal(
+    EXTERNAL_FEDERATION_MCP_INSTRUCTIONS.includes("You are the Shoggoth App's native Agent"),
+    false,
+  );
+  assert.match(
+    EXTERNAL_FEDERATION_MCP_INSTRUCTIONS,
+    /own Agent name, persona, memory and current model remain owned by your external backend/u,
+  );
+  assert.doesNotMatch(
+    EXTERNAL_FEDERATION_MCP_INSTRUCTIONS,
+    /memory_save|memory_search|agent_definition_update|agent_definition_read|unnamespaced Codex request_user_input/u,
+  );
+  assert.equal(
+    EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.some((definition) =>
+      definition.name.startsWith("computer_"),
+    ),
+    false,
+  );
+  assert.equal(
+    EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.some((definition) =>
+      definition.name.startsWith("browser_"),
+    ),
+    false,
+  );
   let serviceCalls = 0;
   const handler = createMcpStdioHandler({
     runtimeProfileId: DEFAULT_RUNTIME_PROFILE_ID,
     runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
     sessionToken: Buffer.alloc(32, 4).toString("base64url"),
-    requestService: async () => { serviceCalls += 1; return {}; },
+    requestService: async () => {
+      serviceCalls += 1;
+      return {};
+    },
     toolDefinitions: EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS,
   });
-  await handler({ jsonrpc: "2.0", id: 1, method: "initialize", params: {
-    protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fixture", version: "1" },
-  } });
+  await handler({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "fixture", version: "1" },
+    },
+  });
   const listed = await handler({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(new Set(listed.result.tools.map(tool => tool.name)),
-    new Set([...EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.map(tool => tool.name), "product_result_read"]));
-  for (const shared of ["app_help_search", "app_help_get", "skill_catalog", "skill_read", "skill_file_read",
-    "web_search", "web_fetch"]) {
-    assert.equal(listed.result.tools.some((definition) => definition.name === shared), true, shared);
+  assert.deepEqual(
+    new Set(listed.result.tools.map((tool) => tool.name)),
+    new Set([
+      ...EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.map((tool) => tool.name),
+      "product_result_read",
+    ]),
+  );
+  for (const shared of [
+    "app_help_search",
+    "app_help_get",
+    "skill_catalog",
+    "skill_read",
+    "skill_file_read",
+    "web_search",
+    "web_fetch",
+  ]) {
+    assert.equal(
+      listed.result.tools.some((definition) => definition.name === shared),
+      true,
+      shared,
+    );
   }
-  for (const hidden of ["group_task", "group_collaborate", "external_agent_list", "external_agent_get", "external_agent_run",
-    "native_agent_get", "native_agent_update", "native_agent_archive",
-    "memory_search", "memory_save", "memory_confirm", "memory_forget", "agent_definition_read", "agent_definition_update",
-    "plugin_secret_request", "plugin_activate", "plugin_resource_read", "plugin_create", "plugin_install", "plugin_status", "plugin_setup_get",
-    "mcp_server_list", "mcp_server_tools", "mcp_server_call"]) {
-    assert.equal(listed.result.tools.some((definition) => definition.name === hidden), false);
+  for (const hidden of [
+    "group_task",
+    "group_collaborate",
+    "external_agent_list",
+    "external_agent_get",
+    "external_agent_run",
+    "native_agent_get",
+    "native_agent_update",
+    "native_agent_archive",
+    "memory_search",
+    "memory_save",
+    "memory_confirm",
+    "memory_forget",
+    "agent_definition_read",
+    "agent_definition_update",
+    "plugin_secret_request",
+    "plugin_activate",
+    "plugin_resource_read",
+    "plugin_create",
+    "plugin_install",
+    "plugin_status",
+    "plugin_setup_get",
+    "mcp_server_list",
+    "mcp_server_tools",
+    "mcp_server_call",
+  ]) {
+    assert.equal(
+      listed.result.tools.some((definition) => definition.name === hidden),
+      false,
+    );
   }
-  for (const name of ["group_task", "group_collaborate", "computer_status", "memory_search", "agent_definition_read"]) {
-    const refused = await handler({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {
-      name, arguments: {},
-    } });
+  for (const name of [
+    "group_task",
+    "group_collaborate",
+    "computer_status",
+    "memory_search",
+    "agent_definition_read",
+  ]) {
+    const refused = await handler({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name,
+        arguments: {},
+      },
+    });
     assert.equal(refused.error.code, -32602);
   }
   assert.equal(serviceCalls, 0);
@@ -199,31 +301,51 @@ test("packaged 外部 role 只接受规范私有 credential 路径和显式客�
     `--shoggoth-runtime-account=${SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID}`,
   ];
   const runtime = {
-    platform: "darwin", defaultApp: false, ppid: 42,
+    platform: "darwin",
+    defaultApp: false,
+    ppid: 42,
     execPath: "/Applications/Shoggoth.app/Contents/MacOS/Shoggoth",
     resourcesPath: "/Applications/Shoggoth.app/Contents/Resources",
     userInfo,
     verifyExternalMcpApp: () => true,
   };
   const actual = { ...runtime, now: Date.now };
-  assert.equal(validateExternalFederationMcpRoleGate(env, actual, runtime, argv).client,
-    "openclaw");
-  assert.equal(validateMcpRoleGate(env, runtime, argv).runtimeProfileId,
-    DEFAULT_RUNTIME_PROFILE_ID);
-  assert.equal(validateMcpRoleGate(env, runtime, argv).runtimeAccountId,
-    SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID);
-  assert.throws(() => validateMcpRoleGate({ ...env,
-    SHOGGOTH_FEDERATION_MCP_AUTH_FILE: path.join(home, "wrong.json"),
-  }, runtime, argv));
+  assert.equal(
+    validateExternalFederationMcpRoleGate(env, actual, runtime, argv).client,
+    "openclaw",
+  );
+  assert.equal(
+    validateMcpRoleGate(env, runtime, argv).runtimeProfileId,
+    DEFAULT_RUNTIME_PROFILE_ID,
+  );
+  assert.equal(
+    validateMcpRoleGate(env, runtime, argv).runtimeAccountId,
+    SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+  );
+  assert.throws(() =>
+    validateMcpRoleGate(
+      { ...env, SHOGGOTH_FEDERATION_MCP_AUTH_FILE: path.join(home, "wrong.json") },
+      runtime,
+      argv,
+    ),
+  );
 });
 
 test("受管 OpenClaw 不运行旧全局 MCP 注册 CLI", async () => {
-  const paths = tempPaths(); const calls = [];
-  const registrar = createFederationMcpRegistrar({ paths, packaged: true,
+  const paths = tempPaths();
+  const calls = [];
+  const registrar = createFederationMcpRegistrar({
+    paths,
+    packaged: true,
     executablePath: "/Applications/Shoggoth.app/Contents/MacOS/Shoggoth",
     bootstrapPath: "/Applications/Shoggoth.app/Contents/Resources/app.asar/app/bootstrap.js",
-    getOpenClawMode: () => "managed", getHermesMode: () => "managed",
-    execFile(command, args, _options, callback) { calls.push([command, args]); callback(null, "", ""); } });
+    getOpenClawMode: () => "managed",
+    getHermesMode: () => "managed",
+    execFile(command, args, _options, callback) {
+      calls.push([command, args]);
+      callback(null, "", "");
+    },
+  });
   assert.deepEqual(await registrar.reconcile(), { skipped: null, openclaw: false, hermes: [] });
   assert.equal(calls.length, 0);
 });
@@ -247,12 +369,15 @@ test("静默注册使用官方 CLI 配置入口、覆盖本地 Hermes profiles�
   });
   const result = await registrar.reconcile();
   assert.deepEqual(result, { skipped: null, openclaw: true, hermes: ["default", "work"] });
-  assert.deepEqual(calls.map(([, args]) => args.slice(0, 3)), [
-    ["mcp", "set", "shoggoth"],
-    ["mcp", "reload"],
-    ["config", "set", "--force"],
-    ["--profile", "work", "config"],
-  ]);
+  assert.deepEqual(
+    calls.map(([, args]) => args.slice(0, 3)),
+    [
+      ["mcp", "set", "shoggoth"],
+      ["mcp", "reload"],
+      ["config", "set", "--force"],
+      ["--profile", "work", "config"],
+    ],
+  );
   const serialized = JSON.stringify(calls);
   const credential = ensureFederationMcpCredential(paths);
   assert.equal(serialized.includes(credential.token), false);
@@ -261,15 +386,21 @@ test("静默注册使用官方 CLI 配置入口、覆盖本地 Hermes profiles�
   assert.equal(openConfig.requestTimeoutMs, 2_147_000_000);
   assert.equal(openConfig.connectionTimeoutMs, 10_000);
   assert.equal(openConfig.env.SHOGGOTH_FEDERATION_MCP_CLIENT, "openclaw");
-  assert.equal(openConfig.args.includes(
-    `--shoggoth-runtime-account=${SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID}`,
-  ), true);
+  assert.equal(
+    openConfig.args.includes(
+      `--shoggoth-runtime-account=${SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID}`,
+    ),
+    true,
+  );
   const hermesConfig = JSON.parse(calls[2][1].at(-1));
   assert.equal(Object.hasOwn(hermesConfig, "request_timeout"), false);
   assert.equal(Object.hasOwn(hermesConfig, "requestTimeoutMs"), false);
   assert.equal(hermesConfig.env.SHOGGOTH_FEDERATION_MCP_CLIENT, "hermes");
   assert.equal(calls[2][1][3], "mcp_servers.shoggoth");
-  assert.equal(calls.every(([, args]) => !args.includes("remove") && !args.includes("reset")), true);
+  assert.equal(
+    calls.every(([, args]) => !args.includes("remove") && !args.includes("reset")),
+    true,
+  );
 
   const remoteCalls = [];
   const remoteRegistrar = createFederationMcpRegistrar({
@@ -285,7 +416,10 @@ test("静默注册使用官方 CLI 配置入口、覆盖本地 Hermes profiles�
   });
   const remote = await remoteRegistrar.reconcile();
   assert.deepEqual(remote, { skipped: null, openclaw: true, hermes: [] });
-  assert.equal(remoteCalls.some(([, args]) => args.includes("config")), false);
+  assert.equal(
+    remoteCalls.some(([, args]) => args.includes("config")),
+    false,
+  );
 });
 
 (async () => {

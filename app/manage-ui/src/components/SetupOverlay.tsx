@@ -9,7 +9,15 @@
 // 的老安装升级后不会看到它。
 
 import { measureTelemetry, telemetryOnboardingStep } from "../lib/productTelemetry";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ApiError,
@@ -59,7 +67,13 @@ type Phase = "splash" | "detecting" | "setup" | "login" | "custom" | "found";
 
 // 认证类失败 vs 网关不在线：只用于文案分叉，结构化 reason 优先，正则保底。
 const AUTH_ERR = /auth|token|denied|unauthorized|forbidden|pairing|401|403|身份|认证|配对/i;
-const AUTH_REASONS = new Set(["token_mismatch", "token_missing", "device_token_stale", "pairing_required", "origin_denied"]);
+const AUTH_REASONS = new Set([
+  "token_mismatch",
+  "token_missing",
+  "device_token_stale",
+  "pairing_required",
+  "origin_denied",
+]);
 const MISSING_CLI_ERR = /enoent|not.?found|无法找到|未找到|不存在/i;
 
 // 首启梯子(S2)：[启动网关] 只对 loopback 网关有意义(不能远程代启动)。
@@ -128,7 +142,10 @@ function fetchableUrl(raw: string): boolean {
 
 // 自定义模型配置：和模型页「自定义端点」同一条通道。填好 URL（和 API Key）后
 // 自动拉取模型列表，可多选也可手动添加；选中的都存进端点，第一个选中的设为 Shoggoth 的默认模型。
-function CustomEndpointForm({ profileId, onConfigured }: {
+function CustomEndpointForm({
+  profileId,
+  onConfigured,
+}: {
   profileId: string | null;
   onConfigured: () => Promise<boolean>;
 }) {
@@ -160,18 +177,33 @@ function CustomEndpointForm({ profileId, onConfigured }: {
     const timer = window.setTimeout(async () => {
       setFetching(true);
       try {
-        const result = await validateCustomEndpoint("shoggoth", profileId ?? undefined, {
-          name: "endpoint", baseUrl: url, model: "", api: "openai-responses",
-          ...(key ? { apiKey: key } : {}),
-        }, abort.signal);
+        const result = await validateCustomEndpoint(
+          "shoggoth",
+          profileId ?? undefined,
+          {
+            name: "endpoint",
+            baseUrl: url,
+            model: "",
+            api: "openai-responses",
+            ...(key ? { apiKey: key } : {}),
+          },
+          abort.signal,
+        );
         if (abort.signal.aborted) return;
         const found = result.models ?? [];
         setFetched(found);
-        if (found.length === 1) setSelected((current) => current.length > 0 ? current : found);
-        setFetchNote(!result.ok
-          ? t(result.code === "authentication_failed"
-            ? "models.settings.endpoints.fetchAuthFailed" : "models.settings.endpoints.fetchFailed")
-          : found.length === 0 ? t("models.settings.endpoints.fetchEmpty") : null);
+        if (found.length === 1) setSelected((current) => (current.length > 0 ? current : found));
+        setFetchNote(
+          !result.ok
+            ? t(
+                result.code === "authentication_failed"
+                  ? "models.settings.endpoints.fetchAuthFailed"
+                  : "models.settings.endpoints.fetchFailed",
+              )
+            : found.length === 0
+              ? t("models.settings.endpoints.fetchEmpty")
+              : null,
+        );
       } catch {
         if (!abort.signal.aborted) setFetchNote(t("models.settings.endpoints.fetchFailed"));
       } finally {
@@ -186,27 +218,36 @@ function CustomEndpointForm({ profileId, onConfigured }: {
 
   // 拉到的和已选的（含手动添加的）一起列出，点选切换；第一个选中的是默认模型。
   const chips = [...new Set([...fetched, ...selected])];
-  const toggle = (id: string) => setSelected((current) =>
-    current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
+  const toggle = (id: string) =>
+    setSelected((current) =>
+      current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id],
+    );
   const addManual = () => {
     if (!typed) return;
     revealRef.current = typed;
     setRevealTick((n) => n + 1);
-    setSelected((current) => current.includes(typed) ? current : [...current, typed]);
+    setSelected((current) => (current.includes(typed) ? current : [...current, typed]));
     setManual("");
   };
   // 模型多时标签区会滚动，手动添加的不滑动看不到：渲染后把它滚进可见范围。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const id = revealRef.current;
     const box = chipsRef.current;
     if (!id || !box) return;
     revealRef.current = null;
-    const chip = [...box.children].find((el) => (el as HTMLElement).dataset.model === id) as HTMLElement | undefined;
+    const chip = [...box.children].find((el) => (el as HTMLElement).dataset.model === id) as
+      | HTMLElement
+      | undefined;
     if (!chip) return;
     const top = chip.offsetTop;
     const bottom = top + chip.offsetHeight;
-    const target = top < box.scrollTop ? top
-      : bottom > box.scrollTop + box.clientHeight ? bottom - box.clientHeight : null;
+    const target =
+      top < box.scrollTop
+        ? top
+        : bottom > box.scrollTop + box.clientHeight
+          ? bottom - box.clientHeight
+          : null;
     if (target === null) return;
     const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     box.scrollTo({ top: target, behavior: smooth ? "smooth" : "auto" });
@@ -221,13 +262,20 @@ function CustomEndpointForm({ profileId, onConfigured }: {
     try {
       // 同一地址已有端点（比如上次保存后校验没通过）就沿用它并保留原有模型；
       // 否则按域名生成不重复的 Provider ID。
-      const { endpoints } = await listCustomEndpoints("shoggoth", profileId ?? undefined, { refreshAuth: false });
+      const { endpoints } = await listCustomEndpoints("shoggoth", profileId ?? undefined, {
+        refreshAuth: false,
+      });
       const bare = (value: string) => value.trim().replace(/\/+$/, "");
       const existing = endpoints.find((entry) => bare(entry.baseUrl) === bare(url));
       const host = new URL(url).hostname;
-      const base = host.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase() || "custom-endpoint";
+      const base =
+        host
+          .replace(/[^A-Za-z0-9_-]+/g, "-")
+          .replace(/^[-_]+|[-_]+$/g, "")
+          .toLowerCase() || "custom-endpoint";
       let id = existing?.id ?? base;
-      for (let n = 2; !existing && endpoints.some((entry) => entry.id === id); n += 1) id = `${base}-${n}`;
+      for (let n = 2; !existing && endpoints.some((entry) => entry.id === id); n += 1)
+        id = `${base}-${n}`;
       await measureTelemetry("model_save", "shoggoth", async () => {
         await saveCustomEndpoint("shoggoth", profileId ?? undefined, {
           id,
@@ -235,7 +283,10 @@ function CustomEndpointForm({ profileId, onConfigured }: {
           baseUrl: url,
           api: "openai-responses",
           model: selected[0],
-          models: [...selected, ...(existing?.models ?? []).filter((entry) => !selected.includes(entry))],
+          models: [
+            ...selected,
+            ...(existing?.models ?? []).filter((entry) => !selected.includes(entry)),
+          ],
           discoverModels: false,
           ...(key ? { apiKey: key } : {}),
         });
@@ -249,9 +300,11 @@ function CustomEndpointForm({ profileId, onConfigured }: {
       });
       if (await onConfigured()) telemetryOnboardingStep("connection_verified", telemetryEpoch);
     } catch (error) {
-      setMessage(error instanceof ApiError && error.code === "CUSTOM_ENDPOINT_REJECTED" && error.message
-        ? error.message
-        : t("shoggothProvider.failed"));
+      setMessage(
+        error instanceof ApiError && error.code === "CUSTOM_ENDPOINT_REJECTED" && error.message
+          ? error.message
+          : t("shoggothProvider.failed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -260,12 +313,23 @@ function CustomEndpointForm({ profileId, onConfigured }: {
   return (
     <div className={styles.form}>
       <Field label={t("setup.url")} hint={t("setup.urlHint")}>
-        <TextInput value={baseUrl} disabled={busy} placeholder="https://api.example.com/v1"
-          spellCheck={false} autoComplete="off" onChange={(event) => setBaseUrl(event.target.value)} />
+        <TextInput
+          value={baseUrl}
+          disabled={busy}
+          placeholder="https://api.example.com/v1"
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => setBaseUrl(event.target.value)}
+        />
       </Field>
       <Field label={t("setup.apiKey")} hint={t("setup.apiKeyHint")}>
-        <TextInput type="password" value={apiKey} disabled={busy} autoComplete="off"
-          onChange={(event) => setApiKey(event.target.value)} />
+        <TextInput
+          type="password"
+          value={apiKey}
+          disabled={busy}
+          autoComplete="off"
+          onChange={(event) => setApiKey(event.target.value)}
+        />
       </Field>
       {/* 模型：和模型页自定义端点弹窗一样，点选（多选）+ 手动添加。 */}
       <div className={styles.models}>
@@ -279,18 +343,31 @@ function CustomEndpointForm({ profileId, onConfigured }: {
         {chips.length > 0 && (
           <div className={styles.chips} ref={chipsRef}>
             {chips.map((id) => (
-              <button key={id} type="button" className={styles.chip} data-model={id} aria-pressed={selected.includes(id)}
-                disabled={busy} onClick={() => toggle(id)}>
+              <button
+                key={id}
+                type="button"
+                className={styles.chip}
+                data-model={id}
+                aria-pressed={selected.includes(id)}
+                disabled={busy}
+                onClick={() => toggle(id)}
+              >
                 {id}
                 {selected[0] === id && (
-                  <span className={styles.chipDefault}>{t("models.settings.endpoints.defaultBadge")}</span>
+                  <span className={styles.chipDefault}>
+                    {t("models.settings.endpoints.defaultBadge")}
+                  </span>
                 )}
               </button>
             ))}
           </div>
         )}
         <div className={styles.manualRow}>
-          <TextInput value={manual} disabled={busy} spellCheck={false} autoComplete="off"
+          <TextInput
+            value={manual}
+            disabled={busy}
+            spellCheck={false}
+            autoComplete="off"
             placeholder={t("models.settings.endpoints.manualPlaceholder")}
             onChange={(event) => setManual(event.target.value)}
             onKeyDown={(event) => {
@@ -298,17 +375,32 @@ function CustomEndpointForm({ profileId, onConfigured }: {
                 event.preventDefault();
                 addManual();
               }
-            }} />
-          <button type="button" className="btn-secondary btn-md" disabled={busy || !typed} onClick={addManual}>
+            }}
+          />
+          <button
+            type="button"
+            className="btn-secondary btn-md"
+            disabled={busy || !typed}
+            onClick={addManual}
+          >
             {t("models.settings.endpoints.manualAdd")}
           </button>
         </div>
       </div>
       <div className={styles.formActions}>
-        <button type="button" className={`btn-dark btn-md ${styles.submit}`} disabled={!canSubmit} onClick={() => void submit()}>
+        <button
+          type="button"
+          className={`btn-dark btn-md ${styles.submit}`}
+          disabled={!canSubmit}
+          onClick={() => void submit()}
+        >
           {busy ? t("common.saving") : t("shoggothProvider.configure")}
         </button>
-        {message && <span className="ui-hint" role="status">{message}</span>}
+        {message && (
+          <span className="ui-hint" role="status">
+            {message}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -382,7 +474,9 @@ export default function SetupOverlay() {
   // 窗口放不下 Figma 排版时整体等比缩小（最小窗口 720×560）。
   useEffect(() => {
     const fit = () =>
-      setScale(Math.min(1, (window.innerWidth - 48) / STAGE_W, (window.innerHeight - 48) / STAGE_H));
+      setScale(
+        Math.min(1, (window.innerWidth - 48) / STAGE_W, (window.innerHeight - 48) / STAGE_H),
+      );
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
@@ -435,7 +529,8 @@ export default function SetupOverlay() {
         if (alive) {
           for (const b of s) {
             if (b.connected) missing.current[b.id] = false;
-            else if (!b.info.starting && MISSING_CLI_ERR.test(b.info.error || "")) missing.current[b.id] = true;
+            else if (!b.info.starting && MISSING_CLI_ERR.test(b.info.error || ""))
+              missing.current[b.id] = true;
           }
           setStatuses(s);
           if (host !== undefined) setOcHost(host);
@@ -483,25 +578,28 @@ export default function SetupOverlay() {
     pendingConnection.current = pending;
     return pending;
   }, []);
-  const runStart = useCallback(async (mode: "start" | "install", userInitiated = false) => {
-    const pending = userInitiated ? beginConnection("openclaw") : null;
-    setStartState("starting");
-    setStartOutput("");
-    try {
-      const r = await startOpenclawGateway(mode);
-      if (r.ok) {
-        setStartState("idle");
-        return;
+  const runStart = useCallback(
+    async (mode: "start" | "install", userInitiated = false) => {
+      const pending = userInitiated ? beginConnection("openclaw") : null;
+      setStartState("starting");
+      setStartOutput("");
+      try {
+        const r = await startOpenclawGateway(mode);
+        if (r.ok) {
+          setStartState("idle");
+          return;
+        }
+        if (pending && pendingConnection.current === pending) pendingConnection.current = null;
+        setStartState("failed");
+        setStartOutput(r.output);
+      } catch (e) {
+        if (pending && pendingConnection.current === pending) pendingConnection.current = null;
+        setStartState("failed");
+        setStartOutput(e instanceof Error ? e.message : String(e));
       }
-      if (pending && pendingConnection.current === pending) pendingConnection.current = null;
-      setStartState("failed");
-      setStartOutput(r.output);
-    } catch (e) {
-      if (pending && pendingConnection.current === pending) pendingConnection.current = null;
-      setStartState("failed");
-      setStartOutput(e instanceof Error ? e.message : String(e));
-    }
-  }, [beginConnection]);
+    },
+    [beginConnection],
+  );
 
   // OpenClaw 新版会在 token 模式缺少持久 token 时用一次性的 runtime token
   // 启动：端口是通的，但任何外部客户端都会被拒绝。仅对明确的本机缺-token
@@ -511,11 +609,14 @@ export default function SetupOverlay() {
     const oc = statuses?.find((backend) => backend.id === "openclaw");
     if (!oc || oc.connected || oc.info.reason !== "token_missing") return;
     const configured = (oc.info.gatewayUrl || ocUrl).trim();
-    if (!isLoopback(configured)
-      || !ocHost?.binPath
-      || !ocHost.gatewayRunning
-      || !ocHost.localGatewayRunning
-      || ocHost.localTokenReadable) return;
+    if (
+      !isLoopback(configured) ||
+      !ocHost?.binPath ||
+      !ocHost.gatewayRunning ||
+      !ocHost.localGatewayRunning ||
+      ocHost.localTokenReadable
+    )
+      return;
     autoRepairAttempted.current = true;
     void runStart("start");
   }, [active, statuses, ocHost, ocUrl, startState, runStart]);
@@ -550,7 +651,8 @@ export default function SetupOverlay() {
 
   const serviceHealthy = shoggothStatus?.service.healthy === true;
   const nativeReady = serviceHealthy && shoggothProviders?.profile?.ready === true;
-  const openClawReady = statuses?.some(row => row.id === "openclaw" && row.connected === true) === true;
+  const openClawReady =
+    statuses?.some((row) => row.id === "openclaw" && row.connected === true) === true;
   useEffect(() => {
     const pending = pendingConnection.current;
     if (!pending || !(pending.target === "native" ? nativeReady : openClawReady)) return;
@@ -562,13 +664,15 @@ export default function SetupOverlay() {
   const installed = (b: BackendStatus) =>
     b.connected || (b.id === "openclaw" ? Boolean(ocHost?.binPath) : !missing.current[b.id]);
   const shownExternals = externals.filter(installed);
-  const settled = statuses !== null
-    && providersLoaded
-    && serviceHealthy
-    && startState !== "starting"
-    && !externals.some((b) => b.info.starting && !missing.current[b.id]);
+  const settled =
+    statuses !== null &&
+    providersLoaded &&
+    serviceHealthy &&
+    startState !== "starting" &&
+    !externals.some((b) => b.info.starting && !missing.current[b.id]);
   // 只有服务健康、模型没配、也没有任何本机助理时才是「没找到」页。
-  const outcome: Phase = serviceHealthy && !nativeReady && shownExternals.length === 0 ? "setup" : "found";
+  const outcome: Phase =
+    serviceHealthy && !nativeReady && shownExternals.length === 0 ? "setup" : "found";
 
   // 识别中 → 结果页：至少停 DETECT_MIN_MS；检测没收敛也最多等 DETECT_MAX_MS。
   useEffect(() => {
@@ -605,8 +709,13 @@ export default function SetupOverlay() {
   const videoOn = phase === "detecting" || phase === "login" || phase === "found";
   // 配置模型时：「没有找到可用 AI 助理」页用没找到插图；其余配置（从列表进来的配置页、
   // 自定义模型配置）用「配置中」视频。
-  const mediaKind = videoOn ? "video" : phase === "splash" ? "none"
-    : fromFound || phase === "custom" ? "configuring" : "notFound";
+  const mediaKind = videoOn
+    ? "video"
+    : phase === "splash"
+      ? "none"
+      : fromFound || phase === "custom"
+        ? "configuring"
+        : "notFound";
   useLoopVideo(videoRef, videoOn);
   useLoopVideo(configuringRef, mediaKind === "configuring");
 
@@ -614,7 +723,9 @@ export default function SetupOverlay() {
 
   if (phase === null) return null;
 
-  const statusText = (key: string) => <span className={styles.status}>{t(`setup.status.${key}`)}</span>;
+  const statusText = (key: string) => (
+    <span className={styles.status}>{t(`setup.status.${key}`)}</span>
+  );
   const loader = <FusionLoader size="sm" className={styles.loader} />;
   // 标题行：需要返回时，返回箭头和标题合成一个按钮，整行可点。
   const titleRow = (text: ReactNode, onBack?: () => void) => (
@@ -622,8 +733,17 @@ export default function SetupOverlay() {
       {onBack ? (
         <button type="button" className={styles.backTitle} onClick={onBack} title={t("setup.back")}>
           <span className={styles.backIcon}>
-            <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6}
-              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg
+              width={20}
+              height={20}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
               <path d="M15 18l-6-6 6-6" />
             </svg>
             <span className={styles.srOnly}>{t("setup.back")}</span>
@@ -636,20 +756,28 @@ export default function SetupOverlay() {
     </div>
   );
   const rowButton = (label: string, onClick: () => void, disabled = false) => (
-    <button type="button" className={`btn-secondary btn-sm ${styles.rowBtn}`} onClick={onClick} disabled={disabled}>
+    <button
+      type="button"
+      className={`btn-secondary btn-sm ${styles.rowBtn}`}
+      onClick={onClick}
+      disabled={disabled}
+    >
       {label}
     </button>
   );
 
   // Shoggoth 内置，永远显示。
-  const nativeAction = shoggothStatus?.background?.supported && shoggothStatus.background.needsRepair
-    ? "repair"
-    : shoggothStatus?.background?.supported && !shoggothStatus.background.loaded
-      ? shoggothStatus.background.installed ? "start" : "install"
-      : null;
+  const nativeAction =
+    shoggothStatus?.background?.supported && shoggothStatus.background.needsRepair
+      ? "repair"
+      : shoggothStatus?.background?.supported && !shoggothStatus.background.loaded
+        ? shoggothStatus.background.installed
+          ? "start"
+          : "install"
+        : null;
   const providerName = (() => {
     const id = shoggothProviders?.profile?.configuredProviderId;
-    return id ? shoggothProviders?.providers.find((p) => p.id === id)?.displayName ?? null : null;
+    return id ? (shoggothProviders?.providers.find((p) => p.id === id)?.displayName ?? null) : null;
   })();
   let nativeDesc: string;
   let nativeMark: ReactNode;
@@ -660,13 +788,15 @@ export default function SetupOverlay() {
     nativeDesc = t(nativeAction ? "setup.row.serviceDown" : "setup.row.serviceUnavailable");
     nativeMark = nativeAction
       ? rowButton(
-        shoggothBusy ? t("setup.shoggothRepairing") : t(`setup.shoggothAction.${nativeAction}`),
-        () => void runShoggothBackground(nativeAction),
-        shoggothBusy,
-      )
+          shoggothBusy ? t("setup.shoggothRepairing") : t(`setup.shoggothAction.${nativeAction}`),
+          () => void runShoggothBackground(nativeAction),
+          shoggothBusy,
+        )
       : statusText("unavailable");
   } else if (nativeReady) {
-    nativeDesc = providerName ? t("setup.row.shoggothProvider", { name: providerName }) : t("setup.row.shoggothCodex");
+    nativeDesc = providerName
+      ? t("setup.row.shoggothProvider", { name: providerName })
+      : t("setup.row.shoggothCodex");
     nativeMark = statusText("ready");
   } else {
     nativeDesc = t("setup.row.needsModel");
@@ -685,7 +815,10 @@ export default function SetupOverlay() {
     });
     if (b.connected) {
       return b.id === "openclaw"
-        ? { desc: t("setup.ocConnected", { url: b.info.gatewayUrl || "" }), mark: statusText("ready") }
+        ? {
+            desc: t("setup.ocConnected", { url: b.info.gatewayUrl || "" }),
+            mark: statusText("ready"),
+          }
         : { desc: t("setup.row.dashboardManaged"), mark: statusText("ready") };
     }
     if (b.id !== "openclaw") {
@@ -701,8 +834,11 @@ export default function SetupOverlay() {
     }
     // localGatewayRunning=true 说明网关其实在跑只是端口不对——自动采用在途,别劝启动。
     // loopback 判定用 status 带回的 info.gatewayUrl(服务端探测所用的权威 config 值)。
-    const stoppable = Boolean(ocHost?.binPath) && !ocHost?.gatewayRunning
-      && !ocHost?.localGatewayRunning && isLoopback(b.info.gatewayUrl || ocUrl);
+    const stoppable =
+      Boolean(ocHost?.binPath) &&
+      !ocHost?.gatewayRunning &&
+      !ocHost?.localGatewayRunning &&
+      isLoopback(b.info.gatewayUrl || ocUrl);
     if (stoppable) {
       return {
         desc: t("setup.ocNotRunning", { version: ocHost?.version ? ` ${ocHost.version}` : "" }),
@@ -716,7 +852,13 @@ export default function SetupOverlay() {
   };
 
   const rows = [
-    { id: "shoggoth", name: "Shoggoth", desc: nativeDesc, title: undefined as string | undefined, mark: nativeMark },
+    {
+      id: "shoggoth",
+      name: "Shoggoth",
+      desc: nativeDesc,
+      title: undefined as string | undefined,
+      mark: nativeMark,
+    },
     ...shownExternals.map((b) => ({ id: b.id, name: b.name, ...externalRow(b) })),
   ];
 
@@ -732,7 +874,11 @@ export default function SetupOverlay() {
       style={{ "--setup-scale": scale } as CSSProperties}
     >
       {/* 读到配置、确认要走首启之前只是白屏 Logo 遮罩，不带首启标题。 */}
-      {active && <h1 id="setup-title" className={styles.srOnly}>{t("setup.title")}</h1>}
+      {active && (
+        <h1 id="setup-title" className={styles.srOnly}>
+          {t("setup.title")}
+        </h1>
+      )}
       <div className={styles.stage}>
         <span className={styles.logo} role="img" aria-label="Shoggoth" />
 
@@ -750,7 +896,11 @@ export default function SetupOverlay() {
                 playsInline
                 preload="auto"
               />
-              <img className={`${styles.layer} ${styles.notFoundLayer}`} src="/onboarding/not-found.jpg" alt="" />
+              <img
+                className={`${styles.layer} ${styles.notFoundLayer}`}
+                src="/onboarding/not-found.jpg"
+                alt=""
+              />
               <video
                 ref={configuringRef}
                 className={`${styles.layer} ${styles.configuringLayer}`}
@@ -764,27 +914,48 @@ export default function SetupOverlay() {
           )}
         </div>
 
-        <p className={`${styles.block} ${styles.detectText}`} data-on={phase === "detecting"} role="status">
+        <p
+          className={`${styles.block} ${styles.detectText}`}
+          data-on={phase === "detecting"}
+          role="status"
+        >
           {t("setup.detectingLocal")}
           {/* 末尾的三个点依次起伏（文案本身不带省略号） */}
-          <span className={styles.dots} aria-hidden="true"><span>.</span><span>.</span><span>.</span></span>
+          <span className={styles.dots} aria-hidden="true">
+            <span>.</span>
+            <span>.</span>
+            <span>.</span>
+          </span>
         </p>
 
         <div className={`${styles.block} ${styles.column}`} data-on={phase === "setup"}>
           {titleRow(setupHeadline, fromFound ? () => setPhase("found") : undefined)}
           <div className={styles.buttons}>
-            <button type="button" className={`btn-dark btn-md ${styles.cta}`} onClick={() => void startLogin()}>
+            <button
+              type="button"
+              className={`btn-dark btn-md ${styles.cta}`}
+              onClick={() => void startLogin()}
+            >
               <span className={styles.gptIcon} aria-hidden="true" />
               {t("setup.chatgptLogin")}
             </button>
-            <button type="button" className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide}`} onClick={() => { telemetryOnboardingStep("configuration_started"); setPhase("custom"); }}>
+            <button
+              type="button"
+              className={`btn-dark btn-md ${styles.cta} ${styles.ctaWide}`}
+              onClick={() => {
+                telemetryOnboardingStep("configuration_started");
+                setPhase("custom");
+              }}
+            >
               {t("setup.customModel")}
             </button>
           </div>
         </div>
 
         <div className={`${styles.block} ${styles.column}`} data-on={phase === "login"}>
-          {titleRow(loginFailed ? t("setup.loginFailed") : t("setup.loginWaiting"), () => setPhase("setup"))}
+          {titleRow(loginFailed ? t("setup.loginFailed") : t("setup.loginWaiting"), () =>
+            setPhase("setup"),
+          )}
           <div className={styles.buttons}>
             <button
               type="button"
@@ -800,7 +971,10 @@ export default function SetupOverlay() {
           </div>
         </div>
 
-        <div className={`${styles.block} ${styles.column} ${styles.customColumn}`} data-on={phase === "custom"}>
+        <div
+          className={`${styles.block} ${styles.column} ${styles.customColumn}`}
+          data-on={phase === "custom"}
+        >
           {titleRow(t("setup.customModel"), () => setPhase("setup"))}
           {customMounted && (
             <CustomEndpointForm
@@ -823,7 +997,9 @@ export default function SetupOverlay() {
                 </span>
                 <span className={styles.meta}>
                   <span className={styles.name}>{row.name}</span>
-                  <span className={styles.desc} title={row.title}>{row.desc}</span>
+                  <span className={styles.desc} title={row.title}>
+                    {row.desc}
+                  </span>
                 </span>
                 <span className={styles.mark}>{row.mark}</span>
               </li>

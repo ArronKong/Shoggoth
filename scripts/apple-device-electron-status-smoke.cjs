@@ -33,9 +33,30 @@ try {
   fs.writeFileSync(main, source);
   const environment = { ...process.env };
   delete environment.ELECTRON_RUN_AS_NODE;
-  const output = execFileSync(require("electron"), [main], { cwd: scratch, env: environment, encoding: "utf8", timeout: 20000, maxBuffer: 128 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  const output = execFileSync(require("electron"), [main], {
+    cwd: scratch,
+    env: environment,
+    encoding: "utf8",
+    timeout: 20000,
+    maxBuffer: 128 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const result = JSON.parse(output.trim().split("\n").at(-1));
-  const authorizations = new Set(["notDetermined", "fullAccess", "writeOnly", "denied", "restricted", "unavailable"]);
-  if (!/^44\./u.test(result.electron) || !authorizations.has(result.status?.calendar) || !authorizations.has(result.status?.reminders)) throw new Error("Electron Apple device status response invalid");
+  const authorizations = new Set([
+    "notDetermined",
+    "fullAccess",
+    "writeOnly",
+    "denied",
+    "restricted",
+    "unavailable",
+  ]);
+  if (
+    !/^44\./u.test(result.electron) ||
+    !authorizations.has(result.status?.calendar) ||
+    !authorizations.has(result.status?.reminders)
+  )
+    throw new Error("Electron Apple device status response invalid");
   console.log(JSON.stringify(result));
-} finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(scratch, { recursive: true, force: true });
+}

@@ -42,8 +42,8 @@ function safeStats(runtimeAccountId, scope, stats, available = true) {
 }
 
 function pageById(items, cursor, limit) {
-  const start = cursor === null
-    ? 0 : items.findIndex((item) => item.id.localeCompare(cursor, "en") > 0);
+  const start =
+    cursor === null ? 0 : items.findIndex((item) => item.id.localeCompare(cursor, "en") > 0);
   const offset = start === -1 ? items.length : start;
   const page = items.slice(offset, offset + limit);
   const hasMore = offset + page.length < items.length;
@@ -70,20 +70,19 @@ function defaultStorageReader(options) {
   const homedir = options.homedir || os.homedir;
   return (account) => {
     if (account.kind === "shoggoth-managed") {
-      const root = path.join(
-        options.paths.runtimeAccountsDir,
-        account.runtime,
-        account.id,
-        "home",
-      );
+      const root = path.join(options.paths.runtimeAccountsDir, account.runtime, account.id, "home");
       if (!pathExists(fileSystem, root)) {
         return safeStats(account.id, "managed-account", null, false);
       }
-      return safeStats(account.id, "managed-account", inspectRuntimeStorage(root, {
-        ...options.scanLimits,
-        fs: fileSystem,
-        trustedRoot: path.resolve(options.paths.stateDir),
-      }));
+      return safeStats(
+        account.id,
+        "managed-account",
+        inspectRuntimeStorage(root, {
+          ...options.scanLimits,
+          fs: fileSystem,
+          trustedRoot: path.resolve(options.paths.stateDir),
+        }),
+      );
     }
 
     const nativeHome = resolveNativeHome(
@@ -93,18 +92,23 @@ function defaultStorageReader(options) {
       account.runtime,
     );
     // XDG_DATA_HOME is shared by many apps; only OpenCode's child belongs to this account.
-    const scanRoot = account.runtime === "opencode" ? path.join(nativeHome, "opencode") : nativeHome;
+    const scanRoot =
+      account.runtime === "opencode" ? path.join(nativeHome, "opencode") : nativeHome;
     if (!pathExists(fileSystem, scanRoot)) {
       return safeStats(account.id, "native-system", null, false);
     }
-    return safeStats(account.id, "native-system", inspectRuntimeStorage(scanRoot, {
-      // A live Home can be large. Return a lower bound within the RPC budget.
-      maxDurationMs: 1_000,
-      ...options.scanLimits,
-      ignoreIpcEntries: true,
-      fs: fileSystem,
-      trustedRoot: scanRoot,
-    }));
+    return safeStats(
+      account.id,
+      "native-system",
+      inspectRuntimeStorage(scanRoot, {
+        // A live Home can be large. Return a lower bound within the RPC budget.
+        maxDurationMs: 1_000,
+        ...options.scanLimits,
+        ignoreIpcEntries: true,
+        fs: fileSystem,
+        trustedRoot: scanRoot,
+      }),
+    );
   };
 }
 
@@ -156,15 +160,25 @@ class RuntimeAccountServiceController {
   }
 
   #accountsAndProfiles() {
-    const accounts = this.productStore.listRuntimeAccounts()
+    const accounts = this.productStore
+      .listRuntimeAccounts()
       .map(validateRuntimeAccount)
       .sort((left, right) => left.id.localeCompare(right.id, "en"));
     const accountIds = new Set(accounts.map((account) => account.id));
-    const profiles = require("./agent-runtime-profile-views").agentRuntimeProfileViews(this.productStore);
-    if (!Array.isArray(profiles) || profiles.length > 10_000
-      || profiles.some((profile) => !profile || typeof profile !== "object"
-        || typeof profile.runtimeAccountId !== "string"
-        || !accountIds.has(profile.runtimeAccountId))) {
+    const profiles = require("./agent-runtime-profile-views").agentRuntimeProfileViews(
+      this.productStore,
+    );
+    if (
+      !Array.isArray(profiles) ||
+      profiles.length > 10_000 ||
+      profiles.some(
+        (profile) =>
+          !profile ||
+          typeof profile !== "object" ||
+          typeof profile.runtimeAccountId !== "string" ||
+          !accountIds.has(profile.runtimeAccountId),
+      )
+    ) {
       throw controllerError("RUNTIME_ACCOUNT_RESPONSE_INVALID", "Agent profiles are invalid");
     }
     return { accounts, profiles };
@@ -179,8 +193,11 @@ class RuntimeAccountServiceController {
       installationKind: account.installationKind,
       homeKind: account.homeKind,
       isDefault: account.isDefault,
-      sharedAgentCount: new Set(profiles.filter(profile => profile.runtimeAccountId === account.id)
-        .map(profile => profile.id)).size,
+      sharedAgentCount: new Set(
+        profiles
+          .filter((profile) => profile.runtimeAccountId === account.id)
+          .map((profile) => profile.id),
+      ).size,
       admission: {
         generation: admission.generation,
         active: admission.active,
@@ -236,39 +253,65 @@ class RuntimeAccountServiceController {
       const page = pageById(summaries, params.cursor, params.limit);
       result = { accounts: page.page, nextCursor: page.nextCursor, hasMore: page.hasMore };
     } else if (method === "runtime.account.read") {
-      result = { account: this.#accountSummary(this.#account(params.runtimeAccountId, accounts), profiles) };
+      result = {
+        account: this.#accountSummary(this.#account(params.runtimeAccountId, accounts), profiles),
+      };
     } else if (method === "runtime.account.auth.read") {
       this.#authAccount(params.runtimeAccountId, accounts);
       result = await this.accountAuthManager.read({ runtimeAccountId: params.runtimeAccountId });
     } else if (method === "runtime.account.quota.read") {
       const account = this.#account(params.runtimeAccountId, accounts);
-      result = RUNTIME_ACCOUNT_QUOTA_RUNTIMES.has(account.runtime)
-        && typeof this.accountAuthManager.readQuota === "function"
-        ? await this.accountAuthManager.readQuota(params) : { status: "unsupported" };
+      result =
+        RUNTIME_ACCOUNT_QUOTA_RUNTIMES.has(account.runtime) &&
+        typeof this.accountAuthManager.readQuota === "function"
+          ? await this.accountAuthManager.readQuota(params)
+          : { status: "unsupported" };
     } else if (method === "runtime.account.login.start") {
       const manager = this.#loginManager(params.runtimeAccountId, accounts);
       // A runtime that signs into a chosen provider starts through provider.start.
       if (manager && (params.mode !== "browser" || typeof manager.start !== "function")) {
-        throw controllerError("RUNTIME_ACCOUNT_AUTH_UNSUPPORTED", "Only browser sign-in is supported");
+        throw controllerError(
+          "RUNTIME_ACCOUNT_AUTH_UNSUPPORTED",
+          "Only browser sign-in is supported",
+        );
       }
-      result = manager ? await manager.start({ runtimeAccountId: params.runtimeAccountId })
+      result = manager
+        ? await manager.start({ runtimeAccountId: params.runtimeAccountId })
         : await this.accountAuthManager.loginStart(params);
     } else if (method === "runtime.account.login.cancel") {
       const manager = this.#loginManager(params.runtimeAccountId, accounts);
-      result = manager ? await manager.cancel(params) : await this.accountAuthManager.loginCancel(params);
+      result = manager
+        ? await manager.cancel(params)
+        : await this.accountAuthManager.loginCancel(params);
     } else if (method === "runtime.account.login.read") {
       const manager = this.#loginManager(params.runtimeAccountId, accounts);
       if (manager) result = await manager.read({ runtimeAccountId: params.runtimeAccountId });
       else {
         // Codex's app-server does not open the browser; the app opens the start URL.
-        const { login } = await this.accountAuthManager.read({ runtimeAccountId: params.runtimeAccountId });
-        result = { login: login ? { ...login, authUrl: null, stage: null, browserOpened: false,
-          instructions: null, codeRequired: false } : null };
+        const { login } = await this.accountAuthManager.read({
+          runtimeAccountId: params.runtimeAccountId,
+        });
+        result = {
+          login: login
+            ? {
+                ...login,
+                authUrl: null,
+                stage: null,
+                browserOpened: false,
+                instructions: null,
+                codeRequired: false,
+              }
+            : null,
+        };
       }
-    } else if ([
-      "runtime.account.login.options", "runtime.account.login.provider.start",
-      "runtime.account.login.submit", "runtime.account.login.apikey",
-    ].includes(method)) {
+    } else if (
+      [
+        "runtime.account.login.options",
+        "runtime.account.login.provider.start",
+        "runtime.account.login.submit",
+        "runtime.account.login.apikey",
+      ].includes(method)
+    ) {
       // Sign-in into model providers the user picks (OpenCode).
       const operation = {
         "runtime.account.login.options": "options",

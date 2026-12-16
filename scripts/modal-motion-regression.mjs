@@ -42,10 +42,14 @@ assert.doesNotMatch(modal, /ref=\{handlePanelRef\}/);
 // Dashboard 必须把“弹窗是否可见”和“当前展示哪条 run”分开：关闭先播动画，
 // 只有 ending transition 完成后才清空正文，避免高度在退场首帧坍缩。
 assert.match(dashboard, /const \[runModalOpen, setRunModalOpen\] = useState\(false\);/);
-const closeRunModalBody = dashboard.match(/const closeRunModal = \(\) => \{([\s\S]*?)\n  \};/)?.[1] || "";
+const closeRunModalBody =
+  dashboard.match(/const closeRunModal = \(\) => \{([\s\S]*?)\n  \};/)?.[1] || "";
 assert.match(closeRunModalBody, /runDeliveryRequestRef\.current \+= 1;/);
 assert.match(closeRunModalBody, /setRunModalOpen\(false\);/);
-assert.doesNotMatch(closeRunModalBody, /setOpenRun\(null\)|setDelivery\(null\)|setDeliveryLoading\(false\)/);
+assert.doesNotMatch(
+  closeRunModalBody,
+  /setOpenRun\(null\)|setDelivery\(null\)|setDeliveryLoading\(false\)/,
+);
 assert.match(
   dashboard,
   /const handleRunModalOpenChangeComplete = \(open: boolean\) => \{[\s\S]*?if \(open\) \{[\s\S]*?return;[\s\S]*?setOpenRun\(null\);[\s\S]*?setDelivery\(null\);[\s\S]*?setDeliveryLoading\(false\);/,
@@ -54,7 +58,9 @@ assert.match(dashboard, /open=\{runModalOpen\}/);
 assert.match(dashboard, /onOpenChangeComplete=\{handleRunModalOpenChangeComplete\}/);
 
 // 全文请求在入场完成后启动。群报告读完前先显示加载状态。
-const openRunModalBody = dashboard.match(/const openRunModal = \(run: DashboardRunEntry\) => \{([\s\S]*?)\n  \};/)?.[1] || "";
+const openRunModalBody =
+  dashboard.match(/const openRunModal = \(run: DashboardRunEntry\) => \{([\s\S]*?)\n  \};/)?.[1] ||
+  "";
 assert.doesNotMatch(openRunModalBody, /getCronLatestDelivery/);
 assert.match(
   dashboard,
@@ -73,16 +79,28 @@ assert.match(
   /\.finally\(\(\) => \{\s*if \(runDeliveryRequestRef\.current === requestId\) setDeliveryLoading\(false\);/,
 );
 assert.match(dashboard, /const runHandoff = selectCronRunHandoffSource\(openRun, delivery\);/);
-assert.match(dashboard, /const visibleRunText = openRun\?\.deliveryTarget === "group" && deliveryLoading \? null : runHandoff\.report;/);
+assert.match(
+  dashboard,
+  /const visibleRunText = openRun\?\.deliveryTarget === "group" && deliveryLoading \? null : runHandoff\.report;/,
+);
 
 // 入场保持舒展，退场更快；两者都只过渡合成友好的 opacity/transform。
 assert.match(globalStyles, /--ui-motion-modal-enter:\s*220ms;/);
 assert.match(globalStyles, /--ui-motion-modal-exit:\s*160ms;/);
 assert.match(globalStyles, /--ui-motion-modal-ease:\s*cubic-bezier\(0\.22, 1, 0\.36, 1\);/);
 assert.doesNotMatch(modalCss, /--modal-(?:enter-duration|exit-duration|motion-ease):/);
-assert.match(modalCss, /\.overlay\[data-ending-style\][\s\S]*?transition-duration:\s*var\(--ui-motion-modal-exit\);/);
-assert.match(modalCss, /\.panel\[data-ending-style\][\s\S]*?transition-duration:\s*var\(--ui-motion-modal-exit\);/);
-assert.match(modalCss, /\.overlay\s*\{[\s\S]*?transition:\s*opacity var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\);/);
+assert.match(
+  modalCss,
+  /\.overlay\[data-ending-style\][\s\S]*?transition-duration:\s*var\(--ui-motion-modal-exit\);/,
+);
+assert.match(
+  modalCss,
+  /\.panel\[data-ending-style\][\s\S]*?transition-duration:\s*var\(--ui-motion-modal-exit\);/,
+);
+assert.match(
+  modalCss,
+  /\.overlay\s*\{[\s\S]*?transition:\s*opacity var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\);/,
+);
 assert.match(
   modalCss,
   /\.panel\s*\{[\s\S]*?transition:\s*opacity var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\),\s*transform var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\);/,
@@ -94,9 +112,10 @@ assert.doesNotMatch(
 
 // 面板首个可见帧必须保持最终宽高；scale 入场会把 800px 面板先画成 776px，
 // 被感知为“先出现小弹窗，再切成详情弹窗”。只允许 opacity + 位移。
-const modalPanelLifecycleRule = modalCss.match(
-  /\.panel\[data-starting-style\],\s*\.panel\[data-ending-style\]\s*\{([^}]*)\}/,
-)?.[1] || "";
+const modalPanelLifecycleRule =
+  modalCss.match(
+    /\.panel\[data-starting-style\],\s*\.panel\[data-ending-style\]\s*\{([^}]*)\}/,
+  )?.[1] || "";
 assert.match(modalPanelLifecycleRule, /transform:\s*translate\(-50%,\s*-48%\);/);
 assert.doesNotMatch(modalPanelLifecycleRule, /scale\(/);
 
@@ -107,29 +126,54 @@ assert.match(ui, /settledConfirmIds\.current\.has\(requestId\)/);
 assert.match(ui, /settledPromptIds\.current\.has\(requestId\)/);
 assert.match(ui, /if \(open \|\| confirmOpenRef\.current\) return;/);
 assert.match(ui, /if \(open \|\| promptOpenRef\.current\) return;/);
-assert.match(ui, /setConfirmState\(\(current\) => current\?\.requestId === requestId \? null : current\);/);
-assert.match(ui, /setPromptState\(\(current\) => current\?\.requestId === requestId \? null : current\);/);
-assert.match(ui, /onOpenChangeComplete=\{\(open\) => completeConfirmTransition\(confirmState\?\.requestId, open\)\}/);
-assert.match(ui, /onOpenChangeComplete=\{\(open\) => completePromptTransition\(promptState\?\.requestId, open\)\}/);
+assert.match(
+  ui,
+  /setConfirmState\(\(current\) => current\?\.requestId === requestId \? null : current\);/,
+);
+assert.match(
+  ui,
+  /setPromptState\(\(current\) => current\?\.requestId === requestId \? null : current\);/,
+);
+assert.match(
+  ui,
+  /onOpenChangeComplete=\{\(open\) => completeConfirmTransition\(confirmState\?\.requestId, open\)\}/,
+);
+assert.match(
+  ui,
+  /onOpenChangeComplete=\{\(open\) => completePromptTransition\(promptState\?\.requestId, open\)\}/,
+);
 assert.match(ui, /confirmOpen \? \{\} : \{ inert: "" \}/);
 assert.match(ui, /promptOpen \? \{\} : \{ inert: "" \}/);
-assert.match(uiCss, /\.modalOverlay\[data-starting-style\],[\s\S]*?\.modalOverlay\[data-ending-style\]/);
-assert.match(uiCss, /\.modalPanel\[data-starting-style\],[\s\S]*?\.modalPanel\[data-ending-style\]/);
+assert.match(
+  uiCss,
+  /\.modalOverlay\[data-starting-style\],[\s\S]*?\.modalOverlay\[data-ending-style\]/,
+);
+assert.match(
+  uiCss,
+  /\.modalPanel\[data-starting-style\],[\s\S]*?\.modalPanel\[data-ending-style\]/,
+);
 assert.match(uiCss, /var\(--ui-motion-modal-enter\)/);
 assert.match(uiCss, /var\(--ui-motion-modal-exit\)/);
 assert.match(uiCss, /\.modalPanel\[data-ending-style\][\s\S]*?pointer-events:\s*none;/);
 assert.doesNotMatch(uiCss, /@keyframes\s+fade/);
-const alertPanelLifecycleRule = uiCss.match(
-  /\.modalPanel\[data-starting-style\],\s*\.modalPanel\[data-ending-style\]\s*\{([^}]*)\}/,
-)?.[1] || "";
+const alertPanelLifecycleRule =
+  uiCss.match(
+    /\.modalPanel\[data-starting-style\],\s*\.modalPanel\[data-ending-style\]\s*\{([^}]*)\}/,
+  )?.[1] || "";
 assert.match(alertPanelLifecycleRule, /transform:\s*translate\(-50%,\s*-48%\);/);
 assert.doesNotMatch(alertPanelLifecycleRule, /scale\(/);
 
 // 条件包装弹窗必须保持挂载到退场完成，Workboard 不再旁路公共 Modal。
 assert.match(endpoints, /<EndpointModal[\s\S]*?open=\{modalOpen\}[\s\S]*?onOpenChangeComplete=/);
-assert.match(endpointModal, /onOpenChangeComplete[\s\S]*?<Modal[\s\S]*?open=\{open\}[\s\S]*?onOpenChangeComplete=\{onOpenChangeComplete\}/);
+assert.match(
+  endpointModal,
+  /onOpenChangeComplete[\s\S]*?<Modal[\s\S]*?open=\{open\}[\s\S]*?onOpenChangeComplete=\{onOpenChangeComplete\}/,
+);
 assert.match(models, /<ModelEditorDrawer[\s\S]*?open=\{editorOpen\}[\s\S]*?onOpenChangeComplete=/);
-assert.match(editor, /onOpenChangeComplete[\s\S]*?<Modal[\s\S]*?onOpenChangeComplete=\{onOpenChangeComplete\}/);
+assert.match(
+  editor,
+  /onOpenChangeComplete[\s\S]*?<Modal[\s\S]*?onOpenChangeComplete=\{onOpenChangeComplete\}/,
+);
 
 // 条件包装层必须把 payload 与 visible 分开：打开入口同时写入两者，普通关闭/保存
 // 只关闭 visible，payload 只能由完成回调（或后端强制切换）释放。
@@ -139,7 +183,10 @@ assert.match(
 );
 assert.match(endpoints, /<EndpointModal\s+key=\{modal\.generation\}/);
 assert.match(endpoints, /onClose=\{\(\) => setModalOpen\(false\)\}/);
-assert.match(endpoints, /onOpenChangeComplete=\{\(open\) => \{\s*if \(!open\) setModal\(null\);\s*\}\}/);
+assert.match(
+  endpoints,
+  /onOpenChangeComplete=\{\(open\) => \{\s*if \(!open\) setModal\(null\);\s*\}\}/,
+);
 const endpointSavedBody = endpoints.match(/onSaved=\{\(next\) => \{([\s\S]*?)\n\s*\}\}/)?.[1] || "";
 assert.match(endpointSavedBody, /setModalOpen\(false\);/);
 assert.doesNotMatch(endpointSavedBody, /setModal\(null\)/);
@@ -155,7 +202,10 @@ assert.match(
 );
 assert.match(models, /<ModelEditorDrawer\s+key=\{editor\.generation\}/);
 assert.match(models, /onRequestClose=\{\(\) => setEditorOpen\(false\)\}/);
-assert.match(models, /onOpenChangeComplete=\{\(open\) => \{\s*if \(!open\) setEditor\(null\);\s*\}\}/);
+assert.match(
+  models,
+  /onOpenChangeComplete=\{\(open\) => \{\s*if \(!open\) setEditor\(null\);\s*\}\}/,
+);
 assert.match(
   models,
   /const handleBackendChange[\s\S]*?setEditorOpen\(false\);\s*setEditor\(null\);/,

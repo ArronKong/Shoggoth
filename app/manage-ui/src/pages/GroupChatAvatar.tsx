@@ -6,7 +6,11 @@ import styles from "./GroupChatPanel.module.css";
 export function GroupChatAvatar({ view, className }: { view: GroupChatView; className?: string }) {
   const shown = view.members.filter((member) => member.state === "active").slice(0, 4);
   return (
-    <span className={`${styles.groupAvatar}${className ? ` ${className}` : ""}`} data-group-avatar-count={shown.length} aria-hidden="true">
+    <span
+      className={`${styles.groupAvatar}${className ? ` ${className}` : ""}`}
+      data-group-avatar-count={shown.length}
+      aria-hidden="true"
+    >
       {shown.map((member) => (
         <GroupMemberAvatar key={member.id} member={member} className={styles.groupAvatarItem} />
       ))}

@@ -12,7 +12,11 @@ import {
   type EndpointMutationOutcome,
   type EndpointSafeReference,
 } from "./endpoint-controller";
-import { getModelOperationRecoverySnapshot, modelOperationRecoveryBlocks, subscribeModelOperationRecovery } from "./model-operation-recovery";
+import {
+  getModelOperationRecoverySnapshot,
+  modelOperationRecoveryBlocks,
+  subscribeModelOperationRecovery,
+} from "./model-operation-recovery";
 import { useSlowPending } from "./useSlowPending";
 import { usePageCache } from "../../lib/usePageCache";
 import { SkeletonShape, SkeletonStatus } from "../../components/Skeleton";
@@ -25,7 +29,10 @@ let controllerSequence = 0;
 function snapshotKey(controller: EndpointController): string {
   if (controller.cacheKey) return controller.cacheKey;
   let key = controllerKeys.get(controller);
-  if (!key) { key = `models:endpoints:controller:${++controllerSequence}`; controllerKeys.set(controller, key); }
+  if (!key) {
+    key = `models:endpoints:controller:${++controllerSequence}`;
+    controllerKeys.set(controller, key);
+  }
   return key;
 }
 
@@ -66,15 +73,28 @@ export default function CustomEndpointsPanel({
   const { t } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
-  const recovery = useSyncExternalStore(subscribeModelOperationRecovery,
-    () => getModelOperationRecoverySnapshot(controller.backend));
-  const recoveryUnknown = recovery.required && (recovery.journal !== "ready" || !recovery.storageVerified);
-
-  const { data: snapshot, loading, error: listError, refresh, replace } = usePageCache(
-    snapshotKey(controller), () => controller.list(), { staleTime: 30_000, enabled: active, loadingOnEmptyRefresh: true },
+  const recovery = useSyncExternalStore(subscribeModelOperationRecovery, () =>
+    getModelOperationRecoverySnapshot(controller.backend),
   );
+  const recoveryUnknown =
+    recovery.required && (recovery.journal !== "ready" || !recovery.storageVerified);
+
+  const {
+    data: snapshot,
+    loading,
+    error: listError,
+    refresh,
+    replace,
+  } = usePageCache(snapshotKey(controller), () => controller.list(), {
+    staleTime: 30_000,
+    enabled: active,
+    loadingOnEmptyRefresh: true,
+  });
   const [mutationNote, setMutationNote] = useState<string | null>(null);
-  const [deleteBlocked, setDeleteBlocked] = useState<{ endpoint: CustomEndpoint; outcome: EndpointMutationOutcome } | null>(null);
+  const [deleteBlocked, setDeleteBlocked] = useState<{
+    endpoint: CustomEndpoint;
+    outcome: EndpointMutationOutcome;
+  } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const slowDelete = useSlowPending(deleting !== null);
   const [deleteRecovery, setDeleteRecovery] = useState<DeleteRecovery | null>(null);
@@ -119,11 +139,14 @@ export default function CustomEndpointsPanel({
     }
   }, [active, controller]);
 
-  useEffect(() => () => {
-    mutationEpoch.current += 1;
-    const pendingDelete = deleteRecoveryRef.current;
-    if (pendingDelete) controllerRef.current.release?.(pendingDelete.session);
-  }, []);
+  useEffect(
+    () => () => {
+      mutationEpoch.current += 1;
+      const pendingDelete = deleteRecoveryRef.current;
+      if (pendingDelete) controllerRef.current.release?.(pendingDelete.session);
+    },
+    [],
+  );
 
   const noteOutcome = (outcome: EndpointMutationOutcome) => {
     if (outcome.activation) onActivation?.(outcome.activation);
@@ -132,7 +155,9 @@ export default function CustomEndpointsPanel({
   const completeDelete = (endpoint: CustomEndpoint, outcome: EndpointMutationOutcome) => {
     if (outcome.status === "applied" && outcome.configSaved === true) {
       if (outcome.snapshot) replace(outcome.snapshot);
-      setMutationNote(null); setDeleteBlocked(null); setDeleteRecovery(null);
+      setMutationNote(null);
+      setDeleteBlocked(null);
+      setDeleteRecovery(null);
       toast.success(t("models.settings.endpoints.nativeDeleteOk", { name: endpoint.name }));
       if (outcome.warnings?.length) toast.info(outcome.warnings.join("；"));
       else if (outcome.sync === "pending") toast.info(t("models.dirManagedRefreshFailed"));
@@ -150,11 +175,18 @@ export default function CustomEndpointsPanel({
     return true;
   };
 
-  const retainDeleteOutcome = (endpoint: CustomEndpoint, session: DeleteRecovery["session"], outcome: EndpointMutationOutcome) => {
+  const retainDeleteOutcome = (
+    endpoint: CustomEndpoint,
+    session: DeleteRecovery["session"],
+    outcome: EndpointMutationOutcome,
+  ) => {
     if (outcome.snapshot) replace(outcome.snapshot);
     // A proven zero-write rejection has no operation to resume. Keep the reason
     // visible, release the plan and let the user edit this or another endpoint.
-    if (endpointMutationNotice(outcome) === "preflightBlocked" && outcome.recovery?.locked === false) {
+    if (
+      endpointMutationNotice(outcome) === "preflightBlocked" &&
+      outcome.recovery?.locked === false
+    ) {
       setDeleteRecovery(null);
       setDeleteBlocked({ endpoint, outcome });
       setMutationNote(null);
@@ -174,9 +206,15 @@ export default function CustomEndpointsPanel({
       <p>{t("models.settings.endpoints.deleteReferencesConfirm", { name: endpoint.name })}</p>
       <ul className={styles.referenceList}>
         {references.map((reference, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
           <li key={`${reference.store}:${reference.referenceKey ?? ""}:${index}`}>
             <span className="mono">{reference.store}</span>
-            {reference.referenceKey && <> · <span className="mono">{reference.referenceKey}</span></>}
+            {reference.referenceKey && (
+              <>
+                {" "}
+                · <span className="mono">{reference.referenceKey}</span>
+              </>
+            )}
             {reference.scope && <> · {reference.scope}</>}
             {reference.agent && <> · {reference.agent}</>}
             {reference.profile && <> · {reference.profile}</>}
@@ -198,35 +236,35 @@ export default function CustomEndpointsPanel({
         confirmLabel: t("common.delete"),
         danger: true,
       });
-      if (
-        !ok
-        || guardEpoch !== mutationEpoch.current
-        || controllerRef.current !== guardController
-      ) return;
+      if (!ok || guardEpoch !== mutationEpoch.current || controllerRef.current !== guardController)
+        return;
     }
 
     const epoch = ++mutationEpoch.current;
     const activeController = controller;
-    const session = previous?.session
-      ?? createEndpointMutationSession(controller.backend, "delete");
+    const session =
+      previous?.session ?? createEndpointMutationSession(controller.backend, "delete");
     let retainSession = false;
     setDeleting(endpoint.id);
     setMutationNote(null);
     setDeleteBlocked(null);
     try {
-      const first = previous?.outcome.recovery?.locked && controller.retry
-        ? await controller.retry(session)
-        : await controller.remove(endpoint, session, false);
+      const first =
+        previous?.outcome.recovery?.locked && controller.retry
+          ? await controller.retry(session)
+          : await controller.remove(endpoint, session, false);
       if (epoch !== mutationEpoch.current || controllerRef.current !== activeController) return;
       noteOutcome(first);
       if (completeDelete(endpoint, first)) return;
 
       if (mayForceReferenceDelete(first)) {
-        setMutationNote(t("models.settings.endpoints.mutationIncomplete", {
-          status: first.status,
-          code: first.code ?? first.recovery?.code ?? "references_exist",
-          stage: first.stage ?? first.recovery?.stage ?? "—",
-        }));
+        setMutationNote(
+          t("models.settings.endpoints.mutationIncomplete", {
+            status: first.status,
+            code: first.code ?? first.recovery?.code ?? "references_exist",
+            stage: first.stage ?? first.recovery?.stage ?? "—",
+          }),
+        );
         const references = safeReferences(first);
         const force = await confirm({
           title: t("models.settings.endpoints.deleteReferencesTitle"),
@@ -263,18 +301,27 @@ export default function CustomEndpointsPanel({
 
   const endpoints = snapshot?.endpoints ?? [];
   const blockedReferences = deleteBlocked ? safeReferences(deleteBlocked.outcome) : [];
-  const primaryOwners = [...new Set(blockedReferences.flatMap((reference) => {
-    if (reference.store !== "config") return [];
-    if (reference.referenceKey === "agents.defaults.model.primary") return [t("models.settings.endpoints.primaryDefaultScope")];
-    const agent = reference.referenceKey?.match(/^agents\.entries\.(.+)\.model\.primary$/)?.[1];
-    return agent ? [agent] : [];
-  }))];
+  const primaryOwners = [
+    ...new Set(
+      blockedReferences.flatMap((reference) => {
+        if (reference.store !== "config") return [];
+        if (reference.referenceKey === "agents.defaults.model.primary")
+          return [t("models.settings.endpoints.primaryDefaultScope")];
+        const agent = reference.referenceKey?.match(/^agents\.entries\.(.+)\.model\.primary$/)?.[1];
+        return agent ? [agent] : [];
+      }),
+    ),
+  ];
   const cronReferences = blockedReferences.filter((reference) => reference.store === "cron");
   const missingIn = (endpoint: CustomEndpoint) =>
     (snapshot?.profiles ?? []).filter((profile) => !(endpoint.profiles ?? []).includes(profile));
   const openModal = (endpoint: CustomEndpoint | null) => {
-    if (recoveryUnknown || endpoint && modelOperationRecoveryBlocks(controller.backend, endpoint.id)) {
-      toast.info(t("models.dirManagedPending")); return;
+    if (
+      recoveryUnknown ||
+      (endpoint && modelOperationRecoveryBlocks(controller.backend, endpoint.id))
+    ) {
+      toast.info(t("models.dirManagedPending"));
+      return;
     }
     const generation = ++modalGeneration.current;
     setModal({ endpoint, generation });
@@ -288,14 +335,25 @@ export default function CustomEndpointsPanel({
         {endpoints.length > 0 && <span className="ui-count">{endpoints.length}</span>}
         {snapshot?.supported && (
           <span className={styles.headActions}>
-            <button className="ui-cbtn ui-cbtn--gold" disabled={recoveryUnknown} onClick={() => openModal(null)}>
+            <button
+              type="button"
+              className="ui-cbtn ui-cbtn--gold"
+              disabled={recoveryUnknown}
+              onClick={() => openModal(null)}
+            >
               {t("models.settings.endpoints.addBtn")}
             </button>
           </span>
         )}
       </div>
-      <p className="ui-hint">{description ?? t(snapshot?.form?.configurationDraft
-        ? "models.settings.endpoints.nativeSubtitle" : "models.settings.endpoints.subtitle")}</p>
+      <p className="ui-hint">
+        {description ??
+          t(
+            snapshot?.form?.configurationDraft
+              ? "models.settings.endpoints.nativeSubtitle"
+              : "models.settings.endpoints.subtitle",
+          )}
+      </p>
       {active && loading && !snapshot && (
         <SkeletonStatus className={styles.subBlock}>
           <div className={styles.endpointRow}>
@@ -306,15 +364,49 @@ export default function CustomEndpointsPanel({
           </div>
         </SkeletonStatus>
       )}
-      {listError && <p className={styles.recoveryNote} role="status">{listError}</p>}
-      {mutationNote && <p className={styles.recoveryNote} role="status">{mutationNote}</p>}
-      {deleteBlocked && <div className={styles.recoveryNote} role="alert">
-        <p>{t("models.settings.endpoints.deleteBlocked", { name: deleteBlocked.endpoint.name })}</p>
-        {primaryOwners.length > 0 && <p>{t("models.settings.endpoints.deletePrimaryOwners", { names: primaryOwners.join("、") })}</p>}
-        {cronReferences.length > 0 && <p>{t("models.settings.endpoints.deleteCronReferences", { count: cronReferences.length })}</p>}
-        <button className="ui-cbtn ui-cbtn--sm" onClick={() => setDeleteBlocked(null)}>{t("common.close")}</button>
-      </div>}
-      {slowDelete && <p className={styles.recoveryNote} role="status">{t("models.savingSlow")}</p>}
+      {listError && (
+        <p className={styles.recoveryNote} role="status">
+          {listError}
+        </p>
+      )}
+      {mutationNote && (
+        <p className={styles.recoveryNote} role="status">
+          {mutationNote}
+        </p>
+      )}
+      {deleteBlocked && (
+        <div className={styles.recoveryNote} role="alert">
+          <p>
+            {t("models.settings.endpoints.deleteBlocked", { name: deleteBlocked.endpoint.name })}
+          </p>
+          {primaryOwners.length > 0 && (
+            <p>
+              {t("models.settings.endpoints.deletePrimaryOwners", {
+                names: primaryOwners.join("、"),
+              })}
+            </p>
+          )}
+          {cronReferences.length > 0 && (
+            <p>
+              {t("models.settings.endpoints.deleteCronReferences", {
+                count: cronReferences.length,
+              })}
+            </p>
+          )}
+          <button
+            type="button"
+            className="ui-cbtn ui-cbtn--sm"
+            onClick={() => setDeleteBlocked(null)}
+          >
+            {t("common.close")}
+          </button>
+        </div>
+      )}
+      {slowDelete && (
+        <p className={styles.recoveryNote} role="status">
+          {t("models.savingSlow")}
+        </p>
+      )}
       {snapshot && !snapshot.supported && (
         <p className="ui-hint">{t("models.settings.endpoints.unsupported")}</p>
       )}
@@ -328,19 +420,26 @@ export default function CustomEndpointsPanel({
               <button
                 type="button"
                 className={styles.endpointMain}
-                disabled={Boolean(deleteRecovery) || modelOperationRecoveryBlocks(controller.backend, endpoint.id)}
+                disabled={
+                  Boolean(deleteRecovery) ||
+                  modelOperationRecoveryBlocks(controller.backend, endpoint.id)
+                }
                 onClick={() => openModal(endpoint)}
               >
                 <span className={styles.endpointName}>
                   {endpoint.name}
                   {(endpoint.activeIn?.length ?? 0) > 0 && (
                     <span className="tag tag-active">
-                      {t("models.settings.endpoints.activeIn", { names: endpoint.activeIn!.join(" ") })}
+                      {t("models.settings.endpoints.activeIn", {
+                        names: endpoint.activeIn!.join(" "),
+                      })}
                     </span>
                   )}
                   {missingIn(endpoint).length > 0 && (
                     <span className="tag">
-                      {t("models.settings.endpoints.missingIn", { names: missingIn(endpoint).join(" ") })}
+                      {t("models.settings.endpoints.missingIn", {
+                        names: missingIn(endpoint).join(" "),
+                      })}
                     </span>
                   )}
                   {endpoint.source === "direct-config" && (
@@ -364,18 +463,30 @@ export default function CustomEndpointsPanel({
                 {endpoint.source !== "direct-config" && (
                   <button
                     type="button"
-                    className={deleteRecovery?.endpoint.id === endpoint.id ? "btn-secondary btn-sm" : styles.deleteButton}
-                    title={t(deleteRecovery?.endpoint.id === endpoint.id ? "models.settings.endpoints.retryMutation" : "common.delete")}
+                    className={
+                      deleteRecovery?.endpoint.id === endpoint.id
+                        ? "btn-secondary btn-sm"
+                        : styles.deleteButton
+                    }
+                    title={t(
+                      deleteRecovery?.endpoint.id === endpoint.id
+                        ? "models.settings.endpoints.retryMutation"
+                        : "common.delete",
+                    )}
                     aria-label={`${endpoint.name} — ${t(deleteRecovery?.endpoint.id === endpoint.id ? "models.settings.endpoints.retryMutation" : "common.delete")}`}
                     onClick={() => void doDelete(endpoint)}
                     disabled={Boolean(
-                      deleting === endpoint.id || !deleteRecovery && modelOperationRecoveryBlocks(controller.backend, endpoint.id)
-                      || (deleteRecovery && deleteRecovery.endpoint.id !== endpoint.id)
+                      deleting === endpoint.id ||
+                        (!deleteRecovery &&
+                          modelOperationRecoveryBlocks(controller.backend, endpoint.id)) ||
+                        (deleteRecovery && deleteRecovery.endpoint.id !== endpoint.id),
                     )}
                   >
-                    {deleteRecovery?.endpoint.id === endpoint.id
-                      ? t("models.settings.endpoints.retryMutation")
-                      : <IconTrash />}
+                    {deleteRecovery?.endpoint.id === endpoint.id ? (
+                      t("models.settings.endpoints.retryMutation")
+                    ) : (
+                      <IconTrash />
+                    )}
                   </button>
                 )}
               </span>

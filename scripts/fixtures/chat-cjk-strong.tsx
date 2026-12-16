@@ -43,13 +43,16 @@ const sample = [...progress, answer].join("\n\n");
 const state = window as any;
 const root = createRoot(document.getElementById("root")!);
 const native = new MarkdownIt({ html: true, breaks: true, linkify: true });
-const check = (value: unknown, label: string) => { if (!value) throw Error(label); };
+const check = (value: unknown, label: string) => {
+  if (!value) throw Error(label);
+};
 const parse = (text: string) => {
   const template = document.createElement("template");
   template.innerHTML = toSanitizedMarkdownHtml(text);
   return template.content;
 };
-const strongTexts = (element: ParentNode) => [...element.querySelectorAll("strong")].map(node => node.textContent);
+const strongTexts = (element: ParentNode) =>
+  [...element.querySelectorAll("strong")].map((node) => node.textContent);
 const frame = () => new Promise(requestAnimationFrame);
 const waitForWidth = async (width: number) => {
   const deadline = Date.now() + 5000;
@@ -60,19 +63,50 @@ const waitForWidth = async (width: number) => {
 };
 
 function renderSurfaces() {
-  flushSync(() => root.render(<main className="chat-shell fixture-main">
-    <section data-surface="normal"><ChatMarkdown className="chat-bubble chat-md" text={sample} /></section>
-    <section data-surface="group"><GroupChatMarkdown className="chat-bubble chat-md" text={sample} /></section>
-    <section data-surface="decorated-group"><GroupChatMarkdown className="chat-bubble chat-md" text={sample} lead={<span>育儿专家 · </span>} /></section>
-    <section data-surface="immersive"><div className={immersive.md} dangerouslySetInnerHTML={{ __html: toSanitizedMarkdownHtml(sample, true) }} /></section>
-    <section data-surface="streaming"><ChatMarkdown className="chat-bubble chat-md" text={sample} streamingCursor /></section>
-  </main>));
+  flushSync(() =>
+    root.render(
+      <main className="chat-shell fixture-main">
+        <section data-surface="normal">
+          <ChatMarkdown className="chat-bubble chat-md" text={sample} />
+        </section>
+        <section data-surface="group">
+          <GroupChatMarkdown className="chat-bubble chat-md" text={sample} />
+        </section>
+        <section data-surface="decorated-group">
+          <GroupChatMarkdown
+            className="chat-bubble chat-md"
+            text={sample}
+            lead={<span>育儿专家 · </span>}
+          />
+        </section>
+        <section data-surface="immersive">
+          <div
+            className={immersive.md}
+            dangerouslySetInnerHTML={{ __html: toSanitizedMarkdownHtml(sample, true) }}
+          />
+        </section>
+        <section data-surface="streaming">
+          <ChatMarkdown className="chat-bubble chat-md" text={sample} streamingCursor />
+        </section>
+      </main>,
+    ),
+  );
 }
 
 state.runFixture = async (width: number) => {
   await waitForWidth(width);
-  for (const line of ["聊天记录 002 · 完成。", "Résumé terminé.", "Hello, world!", "1.", "01.", "1. item"]) {
-    check(toSanitizedMarkdownHtml(line) === md.render(line), `single-line history preserves Markdown structure: ${line}`);
+  for (const line of [
+    "聊天记录 002 · 完成。",
+    "Résumé terminé.",
+    "Hello, world!",
+    "1.",
+    "01.",
+    "1. item",
+  ]) {
+    check(
+      toSanitizedMarkdownHtml(line) === md.render(line),
+      `single-line history preserves Markdown structure: ${line}`,
+    );
   }
   const cases: [string, string][] = [
     ["**动作更熟练。**这些是陪玩的方向。", "动作更熟练。"],
@@ -91,69 +125,148 @@ state.runFixture = async (width: number) => {
   ];
   for (const [text, expected] of cases) {
     const content = parse(text);
-    check(JSON.stringify(strongTexts(content)) === JSON.stringify([expected]), `CJK strong: ${text}`);
+    check(
+      JSON.stringify(strongTexts(content)) === JSON.stringify([expected]),
+      `CJK strong: ${text}`,
+    );
     check(!content.textContent!.includes("**"), `no visible delimiters: ${text}`);
   }
-  check(JSON.stringify(strongTexts(parse("**第一句。**接着**第二句！**最后"))) === JSON.stringify(["第一句。", "第二句！"]), "adjacent spans pair independently");
+  check(
+    JSON.stringify(strongTexts(parse("**第一句。**接着**第二句！**最后"))) ===
+      JSON.stringify(["第一句。", "第二句！"]),
+    "adjacent spans pair independently",
+  );
   for (const text of [
-    "**普通加粗**接着", "**English** text", "**English.** text", 'word**"quoted"**word',
-    "*斜体。*接着", "***粗斜体。***接着", "__下划线。__接着", "a_b_c", "2**3",
-    "**未完成。接着", "** 不能以空格开头**", "**不能以空格结尾 **", "****", "***nested *emphasis* text***",
-    String.raw`\*\*动作更熟练。\*\*这些`, "`**动作更熟练。**这些`",
-  ]) check(md.renderInline(text) === native.renderInline(text), `preserve native Markdown: ${text}`);
+    "**普通加粗**接着",
+    "**English** text",
+    "**English.** text",
+    'word**"quoted"**word',
+    "*斜体。*接着",
+    "***粗斜体。***接着",
+    "__下划线。__接着",
+    "a_b_c",
+    "2**3",
+    "**未完成。接着",
+    "** 不能以空格开头**",
+    "**不能以空格结尾 **",
+    "****",
+    "***nested *emphasis* text***",
+    String.raw`\*\*动作更熟练。\*\*这些`,
+    "`**动作更熟练。**这些`",
+  ])
+    check(md.renderInline(text) === native.renderInline(text), `preserve native Markdown: ${text}`);
   const code = parse("```md\n**动作更熟练。**这些\n```");
-  check(!code.querySelector("strong") && code.querySelector("code")?.textContent === "**动作更熟练。**这些\n", "fenced code remains literal");
+  check(
+    !code.querySelector("strong") &&
+      code.querySelector("code")?.textContent === "**动作更熟练。**这些\n",
+    "fenced code remains literal",
+  );
   const link = parse("[正文](https://example.test/**路径。**后续)");
-  check(decodeURI(link.querySelector("a")?.getAttribute("href") || "") === "https://example.test/**路径。**后续", "link destinations stay exact");
-  check(!parse("**前[中。**文](https://example.test/guide)后").querySelector("strong"), "delimiters cannot cross link boundaries");
-  check(!parse('[**链接。**后续](javascript:alert(1))').querySelector("a[href]"), "unsafe links remain blocked");
+  check(
+    decodeURI(link.querySelector("a")?.getAttribute("href") || "") ===
+      "https://example.test/**路径。**后续",
+    "link destinations stay exact",
+  );
+  check(
+    !parse("**前[中。**文](https://example.test/guide)后").querySelector("strong"),
+    "delimiters cannot cross link boundaries",
+  );
+  check(
+    !parse("[**链接。**后续](javascript:alert(1))").querySelector("a[href]"),
+    "unsafe links remain blocked",
+  );
 
   renderSurfaces();
   await document.fonts.ready;
   await frame();
   for (const section of document.querySelectorAll<HTMLElement>("section[data-surface]")) {
     const name = section.dataset.surface;
-    check(JSON.stringify(strongTexts(section)) === JSON.stringify(expectedStrong), `${name}: all six screenshot spans are bold`);
+    check(
+      JSON.stringify(strongTexts(section)) === JSON.stringify(expectedStrong),
+      `${name}: all six screenshot spans are bold`,
+    );
     check(!section.textContent!.includes("**"), `${name}: no raw bold markers`);
     check(section.querySelectorAll("ol > li").length === 3, `${name}: numbered list is intact`);
-    check(section.querySelectorAll("a[href^='https://']").length === 2, `${name}: both source links remain clickable`);
+    check(
+      section.querySelectorAll("a[href^='https://']").length === 2,
+      `${name}: both source links remain clickable`,
+    );
     const strong = section.querySelector("strong")!;
     const normalWeight = parseFloat(getComputedStyle(strong.parentElement!).fontWeight);
-    check(parseFloat(getComputedStyle(strong).fontWeight) > normalWeight, `${name}: computed font is visibly bold`);
-    check(section.querySelectorAll(".chat-cursor").length === (name === "streaming" ? 1 : 0), `${name}: streaming cursor is intact`);
+    check(
+      parseFloat(getComputedStyle(strong).fontWeight) > normalWeight,
+      `${name}: computed font is visibly bold`,
+    );
+    check(
+      section.querySelectorAll(".chat-cursor").length === (name === "streaming" ? 1 : 0),
+      `${name}: streaming cursor is intact`,
+    );
     check(section.scrollWidth <= section.clientWidth + 1, `${name}: message fits viewport`);
   }
   for (const theme of ["dark", "light"]) {
     document.documentElement.dataset.theme = theme;
-    for (const strong of document.querySelectorAll("strong")) check(parseFloat(getComputedStyle(strong).fontWeight) >= 600, `${theme}: bold styling is preserved`);
+    for (const strong of document.querySelectorAll("strong"))
+      check(
+        parseFloat(getComputedStyle(strong).fontWeight) >= 600,
+        `${theme}: bold styling is preserved`,
+      );
   }
   const streaming = "**动作更熟练。**这些是陪玩的方向。";
   for (let end = 1; end <= streaming.length; end++) {
-    flushSync(() => root.render(<ChatMarkdown className="chat-md" text={streaming.slice(0, end)} streamingCursor />));
+    flushSync(() =>
+      root.render(
+        <ChatMarkdown className="chat-md" text={streaming.slice(0, end)} streamingCursor />,
+      ),
+    );
     // A lone leading '*' is an empty list item, with no visible text to anchor.
     const hasText = !!document.querySelector(".chat-md")!.textContent?.trim();
-    check(document.querySelectorAll(".chat-cursor").length === (hasText ? 1 : 0), `incremental streaming cursor at ${end}`);
+    check(
+      document.querySelectorAll(".chat-cursor").length === (hasText ? 1 : 0),
+      `incremental streaming cursor at ${end}`,
+    );
   }
-  check(JSON.stringify(strongTexts(document)) === JSON.stringify(["动作更熟练。"]), "completed stream resolves CJK bold");
-  check(!document.querySelector(".chat-md")!.textContent!.includes("**"), "completed stream removes visible delimiters");
+  check(
+    JSON.stringify(strongTexts(document)) === JSON.stringify(["动作更熟练。"]),
+    "completed stream resolves CJK bold",
+  );
+  check(
+    !document.querySelector(".chat-md")!.textContent!.includes("**"),
+    "completed stream removes visible delimiters",
+  );
   const cached = toSanitizedMarkdownHtml(sample, true);
   check(cached === toSanitizedMarkdownHtml(sample, true), "cached HTML remains stable");
-  return { passed: true, width: innerWidth, surfaces: 5, screenshotStrongSpans: 6, cjkCases: cases.length + 1,
-    checks: "original screenshot text, CJK punctuation, nesting, astral Han, links, escaping, code, standard emphasis, streaming, cache, light/dark, wrapping" };
+  return {
+    passed: true,
+    width: innerWidth,
+    surfaces: 5,
+    screenshotStrongSpans: 6,
+    cjkCases: cases.length + 1,
+    checks:
+      "original screenshot text, CJK punctuation, nesting, astral Han, links, escaping, code, standard emphasis, streaming, cache, light/dark, wrapping",
+  };
 };
 
 state.showScreenshotSample = async (width: number) => {
   await waitForWidth(width);
   document.documentElement.dataset.theme = "light";
-  flushSync(() => root.render(<main className="chat-shell fixture-main" id="screenshot-content">
-    <h1>中文 Markdown 加粗兼容验证</h1>
-    <p className="fixture-caption">截图原文 · 六处加粗正常显示</p>
-    <div className="chat-group is-assistant"><div className="chat-group__stack">
-      {[...progress, answer].map((text, index) => <ChatMarkdown key={index} className="chat-bubble chat-md" text={text} />)}
-    </div></div>
-  </main>));
+  flushSync(() =>
+    root.render(
+      <main className="chat-shell fixture-main" id="screenshot-content">
+        <h1>中文 Markdown 加粗兼容验证</h1>
+        <p className="fixture-caption">截图原文 · 六处加粗正常显示</p>
+        <div className="chat-group is-assistant">
+          <div className="chat-group__stack">
+            {[...progress, answer].map((text, index) => (
+              <ChatMarkdown key={index} className="chat-bubble chat-md" text={text} />
+            ))}
+          </div>
+        </div>
+      </main>,
+    ),
+  );
   await document.fonts.ready;
-  await frame(); await frame();
+  await frame();
+  await frame();
   const bounds = document.getElementById("screenshot-content")!.getBoundingClientRect();
   return { x: 0, y: 0, width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) };
 };

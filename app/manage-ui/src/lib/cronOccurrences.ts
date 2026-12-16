@@ -111,9 +111,14 @@ function tzFmt(tz: string): Intl.DateTimeFormat | null {
   let f: Intl.DateTimeFormat | null;
   try {
     f = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz, hourCycle: "h23",
-      year: "numeric", month: "2-digit", day: "2-digit",
-      hour: "2-digit", minute: "2-digit", second: "2-digit",
+      timeZone: tz,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
       weekday: "short",
     });
   } catch {
@@ -125,20 +130,38 @@ function tzFmt(tz: string): Intl.DateTimeFormat | null {
 
 const TZ_DOW: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
-interface WallClock { y: number; mo: number; d: number; h: number; mi: number; dow: number }
+interface WallClock {
+  y: number;
+  mo: number;
+  d: number;
+  h: number;
+  mi: number;
+  dow: number;
+}
 
 // 某个绝对时刻在 tz 里的墙钟字段。
 function tzWallClock(t: number, fmt: Intl.DateTimeFormat): WallClock {
   const parts: Record<string, string> = {};
   for (const p of fmt.formatToParts(t)) parts[p.type] = p.value;
   return {
-    y: Number(parts.year), mo: Number(parts.month), d: Number(parts.day),
-    h: Number(parts.hour) % 24, mi: Number(parts.minute), dow: TZ_DOW[parts.weekday] ?? 0,
+    y: Number(parts.year),
+    mo: Number(parts.month),
+    d: Number(parts.day),
+    h: Number(parts.hour) % 24,
+    mi: Number(parts.minute),
+    dow: TZ_DOW[parts.weekday] ?? 0,
   };
 }
 
 // tz 墙钟 → 绝对时刻（两轮偏移校正；DST 跳掉的墙钟返回 null）。
-function zonedInstant(y: number, mo: number, d: number, h: number, mi: number, fmt: Intl.DateTimeFormat): number | null {
+function zonedInstant(
+  y: number,
+  mo: number,
+  d: number,
+  h: number,
+  mi: number,
+  fmt: Intl.DateTimeFormat,
+): number | null {
   let guess = Date.UTC(y, mo - 1, d, h, mi, 0, 0);
   for (let i = 0; i < 2; i += 1) {
     const wc = tzWallClock(guess, fmt);
@@ -226,7 +249,13 @@ function cronMatchesWallClockDay(c: CronFields, wc: WallClock): boolean {
 
 // 浏览器本地一天 [dayStart, dayEnd) 内、按 tz 墙钟展开的全部 cron 时刻（升序、
 // 去重）。窗口两端在 tz 里最多横跨 2 个日历日；month/dom/dow 都按 tz 判定。
-function cronTimesInWindowTz(c: CronFields, dayStart: number, dayEnd: number, fmt: Intl.DateTimeFormat, fromMs: number): number[] {
+function cronTimesInWindowTz(
+  c: CronFields,
+  dayStart: number,
+  dayEnd: number,
+  fmt: Intl.DateTimeFormat,
+  fromMs: number,
+): number[] {
   const hours = fieldList(c.hour, 0, 23);
   const mins = fieldList(c.minute, 0, 59);
   const times = new Set<number>();
@@ -247,13 +276,25 @@ function cronTimesInWindowTz(c: CronFields, dayStart: number, dayEnd: number, fm
   return [...times].sort((a, b) => a - b);
 }
 
-function cronDayTz(c: CronFields, dayStart: number, dayEnd: number, fmt: Intl.DateTimeFormat, fromMs: number): DayOccurrences {
+function cronDayTz(
+  c: CronFields,
+  dayStart: number,
+  dayEnd: number,
+  fmt: Intl.DateTimeFormat,
+  fromMs: number,
+): DayOccurrences {
   const all = cronTimesInWindowTz(c, dayStart, dayEnd, fmt, fromMs);
   if (!all.length) return EMPTY;
   return { times: all.slice(0, TIME_CAP), count: all.length, capped: all.length > TIME_CAP };
 }
 
-function cronHourlyTz(c: CronFields, dayStart: number, dayEnd: number, fmt: Intl.DateTimeFormat, fromMs: number): Map<number, HourOccurrence> {
+function cronHourlyTz(
+  c: CronFields,
+  dayStart: number,
+  dayEnd: number,
+  fmt: Intl.DateTimeFormat,
+  fromMs: number,
+): Map<number, HourOccurrence> {
   const out = new Map<number, HourOccurrence>();
   for (const t of cronTimesInWindowTz(c, dayStart, dayEnd, fmt, fromMs)) {
     const h = new Date(t).getHours(); // 显示桶用浏览器本地小时
@@ -268,7 +309,13 @@ function cronHourlyTz(c: CronFields, dayStart: number, dayEnd: number, fmt: Intl
   return out;
 }
 
-function everyDay(anchorMs: number, everyMs: number, dayStart: number, dayEnd: number, fromMs = -Infinity): DayOccurrences {
+function everyDay(
+  anchorMs: number,
+  everyMs: number,
+  dayStart: number,
+  dayEnd: number,
+  fromMs = -Infinity,
+): DayOccurrences {
   if (!(everyMs > 0) || !Number.isFinite(anchorMs)) return EMPTY;
   const lo = Math.max(dayStart, fromMs); // don't surface fires before the job existed
   // every 只从 anchor 向未来展开，不能用负 k 反推 anchor 之前不存在的执行。
@@ -281,11 +328,17 @@ function everyDay(anchorMs: number, everyMs: number, dayStart: number, dayEnd: n
   return { times, count, capped: count > times.length };
 }
 
-function atDay(at: string | null, dayStart: number, dayEnd: number, fromMs = -Infinity): DayOccurrences {
+function atDay(
+  at: string | null,
+  dayStart: number,
+  dayEnd: number,
+  fromMs = -Infinity,
+): DayOccurrences {
   if (at == null) return EMPTY;
   const ms = typeof at === "number" ? at : Date.parse(at);
   if (Number.isNaN(ms)) return EMPTY;
-  if (ms >= dayStart && ms < dayEnd && ms >= fromMs) return { times: [ms], count: 1, capped: false };
+  if (ms >= dayStart && ms < dayEnd && ms >= fromMs)
+    return { times: [ms], count: 1, capped: false };
   return EMPTY;
 }
 
@@ -321,7 +374,12 @@ function cronHourly(c: CronFields, day: Date, fromMs: number): Map<number, HourO
   return out;
 }
 
-function everyHourly(anchorMs: number, everyMs: number, day: Date, fromMs: number): Map<number, HourOccurrence> {
+function everyHourly(
+  anchorMs: number,
+  everyMs: number,
+  day: Date,
+  fromMs: number,
+): Map<number, HourOccurrence> {
   const out = new Map<number, HourOccurrence>();
   if (!(everyMs > 0) || !Number.isFinite(anchorMs)) return out;
   const y = day.getFullYear();
@@ -349,7 +407,10 @@ function everyHourly(anchorMs: number, everyMs: number, day: Date, fromMs: numbe
  * tooltip. With that sample a `*​/15` job only ever reached 00:00–01:45 and looked
  * like it stopped running for the rest of the day.
  */
-export function hourlyOccurrencesOnDay(job: UnifiedCronJob, day: Date): Map<number, HourOccurrence> {
+export function hourlyOccurrencesOnDay(
+  job: UnifiedCronJob,
+  day: Date,
+): Map<number, HourOccurrence> {
   const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, 0, 0, 0).getTime();
   const dayEnd = nextLocalMidnight(day);
   const createdAt = typeof job.createdAt === "number" ? job.createdAt : null;
@@ -360,18 +421,24 @@ export function hourlyOccurrencesOnDay(job: UnifiedCronJob, day: Date): Map<numb
   if (s?.kind === "rrule") {
     const times = codexScheduleTimes(s, Math.max(dayStart, fromMs), dayEnd);
     for (const time of times || []) {
-      const hour = new Date(time).getHours(), previous = out.get(hour);
+      const hour = new Date(time).getHours(),
+        previous = out.get(hour);
       out.set(hour, { first: previous?.first ?? time, count: (previous?.count || 0) + 1 });
     }
   } else if (s?.kind === "cron") {
     const c = parseCronExpr(s.expr);
     const fmt = c && s.tz ? tzFmt(s.tz) : null;
-    out = c ? (fmt ? cronHourlyTz(c, dayStart, dayEnd, fmt, fromMs) : cronHourly(c, day, fromMs)) : out;
+    out = c
+      ? fmt
+        ? cronHourlyTz(c, dayStart, dayEnd, fmt, fromMs)
+        : cronHourly(c, day, fromMs)
+      : out;
   } else if (s?.kind === "every") {
     out = everyHourly(everyAnchor(job, s.anchorMs), Number(s.everyMs), day, fromMs);
   } else if (s?.kind === "at") {
     const occ = atDay(s.at, dayStart, dayEnd, fromMs);
-    if (occ.count > 0) out.set(new Date(occ.times[0]).getHours(), { first: occ.times[0], count: 1 });
+    if (occ.count > 0)
+      out.set(new Date(occ.times[0]).getHours(), { first: occ.times[0], count: 1 });
   }
   // Same fallback as occurrencesOnDay: an unexpandable schedule still shows its
   // backend-computed nextRunAt so the job isn't invisible.
@@ -415,7 +482,12 @@ export function occurrencesOnDay(job: UnifiedCronJob, day: Date): DayOccurrences
   let occ: DayOccurrences = EMPTY;
   if (s?.kind === "rrule") {
     const times = codexScheduleTimes(s, Math.max(dayStart, fromMs), dayEnd);
-    if (times) occ = { times: times.slice(0, TIME_CAP), count: times.length, capped: times.length > TIME_CAP };
+    if (times)
+      occ = {
+        times: times.slice(0, TIME_CAP),
+        count: times.length,
+        capped: times.length > TIME_CAP,
+      };
   } else if (s?.kind === "cron") {
     const c = parseCronExpr(s.expr);
     const fmt = c && s.tz ? tzFmt(s.tz) : null;

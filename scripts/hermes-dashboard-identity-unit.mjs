@@ -40,7 +40,14 @@ function backend() {
   const spawns = [];
   be._spawnDashboard = async (profile, port) => {
     spawns.push({ profile, port });
-    return { profile, port, baseUrl: `http://127.0.0.1:${port}`, token: "fresh", proc: null, spawned: true };
+    return {
+      profile,
+      port,
+      baseUrl: `http://127.0.0.1:${port}`,
+      token: "fresh",
+      proc: null,
+      spawned: true,
+    };
   };
   return { be, spawns };
 }
@@ -48,7 +55,11 @@ function backend() {
 const results = [];
 const check = (name, cond) => results.push({ name, ok: !!cond });
 const freePort = async () => {
-  const s = await new Promise((r) => createServer().listen(0, "127.0.0.1", function () { r(this); }));
+  const s = await new Promise((r) =>
+    createServer().listen(0, "127.0.0.1", function () {
+      r(this);
+    }),
+  );
   const p = s.address().port;
   await new Promise((r) => s.close(r));
   return p;

@@ -5,11 +5,11 @@ const { contextBridge, ipcRenderer } = require("electron");
 // No desktop capture API or main-window credentials.
 contextBridge.exposeInMainWorld("companionPanel", {
   deferredWrite: Object.freeze({
-    resolve: identity => ipcRenderer.invoke("shoggoth:deferred-write:resolve", identity),
+    resolve: (identity) => ipcRenderer.invoke("shoggoth:deferred-write:resolve", identity),
   }),
   followUp: Object.freeze({
-    confirm: identity => ipcRenderer.invoke("shoggoth:follow-up:confirm", identity),
-    reconcile: identity => ipcRenderer.invoke("shoggoth:follow-up:reconcile", identity),
+    confirm: (identity) => ipcRenderer.invoke("shoggoth:follow-up:confirm", identity),
+    reconcile: (identity) => ipcRenderer.invoke("shoggoth:follow-up:reconcile", identity),
   }),
   request: (action, input) => ipcRenderer.invoke("shoggoth:companion:control", action, input),
   onChange(callback) {

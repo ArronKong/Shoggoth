@@ -6,12 +6,26 @@ const { serviceError } = require("./security");
 const DEFAULT_PORTS = { "http:": 80, "https:": 443 };
 function resolveProxyConfig(env) {
   try {
-    const proxy = normalizeProxyEnvironment(Object.fromEntries(PROXY_ENV_PAIRS.flat().filter(k => env[k] !== undefined).map(k => [k, env[k]])));
-    const httpProxy = proxy.HTTP_PROXY || proxy.ALL_PROXY || "", httpsProxy = proxy.HTTPS_PROXY || proxy.ALL_PROXY || "";
+    const proxy = normalizeProxyEnvironment(
+      Object.fromEntries(
+        PROXY_ENV_PAIRS.flat()
+          .filter((k) => env[k] !== undefined)
+          .map((k) => [k, env[k]]),
+      ),
+    );
+    const httpProxy = proxy.HTTP_PROXY || proxy.ALL_PROXY || "",
+      httpsProxy = proxy.HTTPS_PROXY || proxy.ALL_PROXY || "";
     if (!httpProxy && !httpsProxy) return null;
-    if ([httpProxy, httpsProxy].filter(Boolean).some(value => !["http:", "https:"].includes(new URL(value).protocol))) throw Error("Unsupported proxy transport");
+    if (
+      [httpProxy, httpsProxy]
+        .filter(Boolean)
+        .some((value) => !["http:", "https:"].includes(new URL(value).protocol))
+    )
+      throw Error("Unsupported proxy transport");
     return { httpProxy, httpsProxy, noProxy: proxy.NO_PROXY || "" };
-  } catch { throw serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP 网络代理配置不可用"); }
+  } catch {
+    throw serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP 网络代理配置不可用");
+  }
 }
 function shouldBypassProxy(url, noProxy) {
   if (!noProxy) return false;
@@ -28,7 +42,11 @@ function shouldBypassProxy(url, noProxy) {
   }
   return false;
 }
-function createMcpFetch({ env = process.env, fetch: fetchImpl = globalThis.fetch, Agent = EnvHttpProxyAgent } = {}) {
+function createMcpFetch({
+  env = process.env,
+  fetch: fetchImpl = globalThis.fetch,
+  Agent = EnvHttpProxyAgent,
+} = {}) {
   let dispatcher, lastConfig;
   const mcpFetch = async (input, init = {}) => {
     const url = new URL(input instanceof URL ? input.href : input.url || input);
@@ -37,7 +55,7 @@ function createMcpFetch({ env = process.env, fetch: fetchImpl = globalThis.fetch
     if (local || init.dispatcher) return fetchImpl(input, init);
     const config = resolveProxyConfig(env);
     if (!config) return fetchImpl(input, init);
-    if (!dispatcher || Object.keys(config).some(key => config[key] !== lastConfig[key])) {
+    if (!dispatcher || Object.keys(config).some((key) => config[key] !== lastConfig[key])) {
       const next = new Agent(config);
       void dispatcher?.close?.()?.catch?.(() => {});
       dispatcher = next;
@@ -51,10 +69,12 @@ function createMcpFetch({ env = process.env, fetch: fetchImpl = globalThis.fetch
     const config = resolveProxyConfig(env);
     if (!config) return false;
     if (shouldBypassProxy(url, config.noProxy)) return false;
-    return url.protocol === "https:" ? Boolean(config.httpsProxy || config.httpProxy) : Boolean(config.httpProxy);
+    return url.protocol === "https:"
+      ? Boolean(config.httpsProxy || config.httpProxy)
+      : Boolean(config.httpProxy);
   };
   return mcpFetch;
 }
 let shared;
-const getMcpFetch = () => shared ||= createMcpFetch();
+const getMcpFetch = () => (shared ||= createMcpFetch());
 module.exports = { createMcpFetch, getMcpFetch };

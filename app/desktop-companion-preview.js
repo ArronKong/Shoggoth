@@ -8,7 +8,7 @@ const { join } = require("node:path");
 const { findModel } = require("./desktop-companion-providers");
 const { createRealtimeTurn } = require("./desktop-companion-realtime");
 
-const failure = code => Object.assign(new Error("Voice preview unavailable"), { code });
+const failure = (code) => Object.assign(new Error("Voice preview unavailable"), { code });
 const prompts = new Map();
 
 // A real speech input triggers the same model as a normal turn, including
@@ -19,16 +19,37 @@ async function fixedPrompt(rate, signal) {
   const dir = await mkdtemp(join(tmpdir(), "sg-voice-"));
   try {
     const path = join(dir, "request.wav");
-    await promisify(execFile)("/usr/bin/say", ["-v", "Tingting", "--file-format=WAVE",
-      "--data-format=LEI16@" + rate, "-o", path, "请读出试听短句。"], { signal, timeout: 10000 });
+    await promisify(execFile)(
+      "/usr/bin/say",
+      [
+        "-v",
+        "Tingting",
+        "--file-format=WAVE",
+        "--data-format=LEI16@" + rate,
+        "-o",
+        path,
+        "请读出试听短句。",
+      ],
+      { signal, timeout: 10000 },
+    );
     const file = await readFile(path);
     // Core Audio pads the header with a FLLR chunk before the samples.
-    if (file.toString("ascii", 8, 16) === "WAVEfmt " && file.readUInt16LE(20) === 1 &&
-        file.readUInt16LE(22) === 1 && file.readUInt32LE(24) === rate && file.readUInt16LE(34) === 16) {
-      for (let i = 12; i + 8 <= file.length;) {
+    if (
+      file.toString("ascii", 8, 16) === "WAVEfmt " &&
+      file.readUInt16LE(20) === 1 &&
+      file.readUInt16LE(22) === 1 &&
+      file.readUInt32LE(24) === rate &&
+      file.readUInt16LE(34) === 16
+    ) {
+      for (let i = 12; i + 8 <= file.length; ) {
         const size = file.readUInt32LE(i + 4);
-        if (file.toString("ascii", i, i + 4) === "data" && size >= rate / 2 && size <= rate * 10 &&
-            size % 2 === 0 && i + 8 + size <= file.length) {
+        if (
+          file.toString("ascii", i, i + 4) === "data" &&
+          size >= rate / 2 &&
+          size <= rate * 10 &&
+          size % 2 === 0 &&
+          i + 8 + size <= file.length
+        ) {
           const pcm = file.subarray(i + 8, i + 8 + size);
           prompts.set(rate, pcm);
           return pcm;
@@ -39,7 +60,9 @@ async function fixedPrompt(rate, signal) {
     throw failure("VOICE_SAMPLE");
   } catch {
     throw failure(signal.aborted ? "VOICE_STOPPED" : "VOICE_SAMPLE");
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 function wav(pcm) {
@@ -66,8 +89,16 @@ async function previewRealtime({ profile, signal, socketFactory, prompt = fixedP
   const { promise, resolve, reject } = Promise.withResolvers();
   const abort = () => reject(failure("VOICE_STOPPED"));
   const turn = createRealtimeTurn({
-    profile, signal, socketFactory, preview: true, onPlayable() {}, onCaption() {},
-    onFinish(error) { if (error) reject(failure(error)); else resolve(); },
+    profile,
+    signal,
+    socketFactory,
+    preview: true,
+    onPlayable() {},
+    onCaption() {},
+    onFinish(error) {
+      if (error) reject(failure(error));
+      else resolve();
+    },
   });
   signal.addEventListener("abort", abort, { once: true });
   try {
@@ -83,7 +114,9 @@ async function previewRealtime({ profile, signal, socketFactory, prompt = fixedP
       if (!more) break;
     }
     return wav(Buffer.concat(chunks));
-  } finally { signal.removeEventListener("abort", abort); }
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 module.exports = { previewRealtime };

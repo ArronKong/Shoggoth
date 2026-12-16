@@ -32,7 +32,8 @@ const SET_ICON_JXA = `function run(argv) {
 // Packaged builds unpack these PNGs (electron-builder asarUnpack): NSWorkspace
 // cannot read a file inside app.asar.
 function appIconImagePath(iconId, baseDir = __dirname) {
-  return path.join(baseDir, "assets", "app-icons", `${iconId}.png`)
+  return path
+    .join(baseDir, "assets", "app-icons", `${iconId}.png`)
     .replace(/([\\/])app\.asar([\\/])/u, "$1app.asar.unpacked$2");
 }
 
@@ -41,19 +42,32 @@ function appBundlePath(exePath) {
   const macos = path.dirname(exePath);
   const contents = path.dirname(macos);
   const bundle = path.dirname(contents);
-  return path.basename(macos) === "MacOS" && path.basename(contents) === "Contents" && bundle.endsWith(".app")
-    ? bundle : null;
+  return path.basename(macos) === "MacOS" &&
+    path.basename(contents) === "Contents" &&
+    bundle.endsWith(".app")
+    ? bundle
+    : null;
 }
 
 function setBundleIconWithOsascript(bundle, imagePath) {
-  return new Promise(resolve => {
-    execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", SET_ICON_JXA, bundle, imagePath || ""],
-      { timeout: 15000 }, (error, stdout) => resolve(!error && String(stdout).trim() === "ok"));
+  return new Promise((resolve) => {
+    execFile(
+      "/usr/bin/osascript",
+      ["-l", "JavaScript", "-e", SET_ICON_JXA, bundle, imagePath || ""],
+      { timeout: 15000 },
+      (error, stdout) => resolve(!error && String(stdout).trim() === "ok"),
+    );
   });
 }
 
-function createAppIconController({ app, nativeImage, platform = process.platform,
-  setBundleIcon = setBundleIconWithOsascript, fsImpl = fs, logger = console }) {
+function createAppIconController({
+  app,
+  nativeImage,
+  platform = process.platform,
+  setBundleIcon = setBundleIconWithOsascript,
+  fsImpl = fs,
+  logger = console,
+}) {
   let dockIcon = null;
   let finderIcon = null; // null until the first apply at startup
   let finderQueue = Promise.resolve();
@@ -78,8 +92,10 @@ function createAppIconController({ app, nativeImage, platform = process.platform
       // At startup only restore a missing non-default icon (an update replaced the
       // bundle); never strip a custom icon the user set in Finder themselves.
       if (startup ? !custom || hasCustom : !custom && !hasCustom) return;
-      if (!await setBundleIcon(bundle, custom ? appIconImagePath(iconId) : "")) {
-        logger.warn("[app-icon] Finder icon update failed; the Dock icon still follows the setting");
+      if (!(await setBundleIcon(bundle, custom ? appIconImagePath(iconId) : ""))) {
+        logger.warn(
+          "[app-icon] Finder icon update failed; the Dock icon still follows the setting",
+        );
       }
     });
     return finderQueue;
@@ -94,4 +110,9 @@ function createAppIconController({ app, nativeImage, platform = process.platform
   return { apply };
 }
 
-module.exports = { createAppIconController, appIconImagePath, appBundlePath, setBundleIconWithOsascript };
+module.exports = {
+  createAppIconController,
+  appIconImagePath,
+  appBundlePath,
+  setBundleIconWithOsascript,
+};

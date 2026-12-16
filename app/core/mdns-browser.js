@@ -14,7 +14,10 @@ const CACHE_MS = 5000;
 let cache = null; // { at, value }
 
 function encodeName(name) {
-  const parts = name.split(".").filter(Boolean).map((p) => Buffer.concat([Buffer.from([p.length]), Buffer.from(p, "utf8")]));
+  const parts = name
+    .split(".")
+    .filter(Boolean)
+    .map((p) => Buffer.concat([Buffer.from([p.length]), Buffer.from(p, "utf8")]));
   return Buffer.concat([...parts, Buffer.from([0])]);
 }
 
@@ -33,7 +36,10 @@ function decodeName(buf, offset) {
   for (let hops = 0; hops < 32; hops++) {
     if (off >= buf.length) break;
     const len = buf[off];
-    if (len === 0) { if (!jumped) next = off + 1; break; }
+    if (len === 0) {
+      if (!jumped) next = off + 1;
+      break;
+    }
     if ((len & 0xc0) === 0xc0) {
       if (off + 1 >= buf.length) break;
       if (!jumped) next = off + 2;
@@ -56,7 +62,9 @@ function parsePacket(buf) {
     const qd = buf.readUInt16BE(4);
     const total = buf.readUInt16BE(6) + buf.readUInt16BE(8) + buf.readUInt16BE(10);
     let off = 12;
-    for (let i = 0; i < qd; i++) { off = decodeName(buf, off).next + 4; } // 跳过问题区
+    for (let i = 0; i < qd; i++) {
+      off = decodeName(buf, off).next + 4;
+    } // 跳过问题区
     for (let i = 0; i < total && off < buf.length; i++) {
       const { name, next } = decodeName(buf, off);
       if (next + 10 > buf.length) break;
@@ -67,18 +75,27 @@ function parsePacket(buf) {
       if (type === 12) {
         out.ptr.push(decodeName(buf, rdOff).name);
       } else if (type === 33 && rdlen >= 7) {
-        out.srv[name] = { target: decodeName(buf, rdOff + 6).name, port: buf.readUInt16BE(rdOff + 4) };
+        out.srv[name] = {
+          target: decodeName(buf, rdOff + 6).name,
+          port: buf.readUInt16BE(rdOff + 4),
+        };
       } else if (type === 1 && rdlen === 4) {
         out.a[name] = Array.from(buf.subarray(rdOff, rdOff + 4)).join(".");
       } else if (type === 16) {
         const txts = [];
         let t = rdOff;
-        while (t < rdOff + rdlen) { const l = buf[t]; txts.push(buf.subarray(t + 1, t + 1 + l).toString("utf8")); t += 1 + l; }
+        while (t < rdOff + rdlen) {
+          const l = buf[t];
+          txts.push(buf.subarray(t + 1, t + 1 + l).toString("utf8"));
+          t += 1 + l;
+        }
         out.txt[name] = txts;
       }
       off = rdOff + rdlen;
     }
-  } catch { /* 坏包忽略 */ }
+  } catch {
+    /* 坏包忽略 */
+  }
   return out;
 }
 
@@ -96,7 +113,11 @@ function scan({ timeoutMs = 2500 } = {}) {
     const finish = () => {
       if (settled) return;
       settled = true;
-      try { sock.close(); } catch { /* ignore */ }
+      try {
+        sock.close();
+      } catch {
+        /* ignore */
+      }
       const list = [];
       for (const inst of found.ptr) {
         if (!inst.toLowerCase().endsWith(SERVICE)) continue;
@@ -112,17 +133,35 @@ function scan({ timeoutMs = 2500 } = {}) {
     sock.on("error", finish);
     sock.on("message", (msg) => {
       const p = parsePacket(msg);
-      p.ptr.forEach((x) => found.ptr.add(x));
+      p.ptr.forEach((x) => {
+        found.ptr.add(x);
+      });
       Object.assign(found.srv, p.srv);
       Object.assign(found.a, p.a);
       Object.assign(found.txt, p.txt);
     });
     sock.bind(MDNS_PORT, () => {
-      try { sock.addMembership(MDNS_ADDR); } catch { /* 已有成员或无权限,收单播答复也行 */ }
+      try {
+        sock.addMembership(MDNS_ADDR);
+      } catch {
+        /* 已有成员或无权限,收单播答复也行 */
+      }
       const q = buildQuery();
       setTimeout(finish, timeoutMs); // 先武装收尾定时器:发送若同步抛出也不会让 Promise 悬着
-      try { sock.send(q, 0, q.length, MDNS_PORT, MDNS_ADDR); } catch { /* ignore */ }
-      setTimeout(() => { if (!settled) { try { sock.send(q, 0, q.length, MDNS_PORT, MDNS_ADDR); } catch { /* ignore */ } } }, 1000);
+      try {
+        sock.send(q, 0, q.length, MDNS_PORT, MDNS_ADDR);
+      } catch {
+        /* ignore */
+      }
+      setTimeout(() => {
+        if (!settled) {
+          try {
+            sock.send(q, 0, q.length, MDNS_PORT, MDNS_ADDR);
+          } catch {
+            /* ignore */
+          }
+        }
+      }, 1000);
     });
   });
 }

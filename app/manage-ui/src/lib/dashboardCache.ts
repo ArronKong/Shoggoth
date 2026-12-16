@@ -89,12 +89,16 @@ function isBackendStatus(value: unknown): boolean {
 
   if (value.info === undefined) return true;
   const info = value.info;
-  return isRecord(info) && ["agents", "cronJobs", "profiles"].every(key => hasOptionalFiniteNumber(info, key));
+  return (
+    isRecord(info) &&
+    ["agents", "cronJobs", "profiles"].every((key) => hasOptionalFiniteNumber(info, key))
+  );
 }
 
 /** 校验运行记录的必需键和 Dashboard/弹窗会消费的所有可选字段。 */
 function isRunEntry(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.backendId !== "string" || typeof value.jobId !== "string") return false;
+  if (!isRecord(value) || typeof value.backendId !== "string" || typeof value.jobId !== "string")
+    return false;
 
   const optionalStrings = [
     "jobName",
@@ -114,9 +118,13 @@ function isRunEntry(value: unknown): boolean {
   ];
   return (
     optionalStrings.every((key) => hasOptionalString(value, key)) &&
-    (value.groupChat === undefined || value.deliveryTarget === "group" && isRecord(value.groupChat)
-      && typeof value.groupChat.groupId === "string" && !!value.groupChat.groupId
-      && typeof value.groupChat.ownerScope === "string" && !!value.groupChat.ownerScope) &&
+    (value.groupChat === undefined ||
+      (value.deliveryTarget === "group" &&
+        isRecord(value.groupChat) &&
+        typeof value.groupChat.groupId === "string" &&
+        !!value.groupChat.groupId &&
+        typeof value.groupChat.ownerScope === "string" &&
+        !!value.groupChat.ownerScope)) &&
     hasOptionalFiniteNumber(value, "startedAt", true) &&
     hasOptionalFiniteNumber(value, "finishedAt", true) &&
     hasOptionalFiniteNumber(value, "durationMs") &&
@@ -130,15 +138,22 @@ function isUsagePoint(value: unknown): boolean {
     isRecord(value) &&
     typeof value.date === "string" &&
     isFiniteNumber(value.totalTokens) &&
-    isFiniteNumber(value.totalCost)
-    && ["missingCostEntries", "estimatedCostEntries"].every(key => hasOptionalFiniteNumber(value, key))
+    isFiniteNumber(value.totalCost) &&
+    ["missingCostEntries", "estimatedCostEntries"].every((key) =>
+      hasOptionalFiniteNumber(value, key),
+    )
   );
 }
 
 /** 校验单条 usage 记录。 */
 function isUsageEntry(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.backend !== "string" || !hasOptionalString(value, "error")) return false;
-  if (value.availability !== undefined && !["complete", "partial", "unavailable"].includes(String(value.availability))) return false;
+  if (!isRecord(value) || typeof value.backend !== "string" || !hasOptionalString(value, "error"))
+    return false;
+  if (
+    value.availability !== undefined &&
+    !["complete", "partial", "unavailable"].includes(String(value.availability))
+  )
+    return false;
   if (!hasOptionalBoolean(value, "yesterdayComplete")) return false;
   if (value.today !== undefined && !isUsagePoint(value.today)) return false;
   if (value.yesterday !== undefined && !isUsagePoint(value.yesterday)) return false;
@@ -157,14 +172,18 @@ function isRunningItem(value: unknown): boolean {
 /** 校验审批条目及弹窗会读取的可选字段。 */
 function isApprovalItem(value: unknown): boolean {
   if (!isRecord(value) || typeof value.id !== "string") return false;
-  if (!["commandPreview", "commandText", "agentId"].every((key) => hasOptionalString(value, key))) return false;
+  if (!["commandPreview", "commandText", "agentId"].every((key) => hasOptionalString(value, key)))
+    return false;
   if (
     value.allowedDecisions !== undefined &&
-    (!Array.isArray(value.allowedDecisions) || !value.allowedDecisions.every((item) => typeof item === "string"))
+    (!Array.isArray(value.allowedDecisions) ||
+      !value.allowedDecisions.every((item) => typeof item === "string"))
   ) {
     return false;
   }
-  return hasOptionalFiniteNumber(value, "createdAtMs") && hasOptionalFiniteNumber(value, "expiresAtMs");
+  return (
+    hasOptionalFiniteNumber(value, "createdAtMs") && hasOptionalFiniteNumber(value, "expiresAtMs")
+  );
 }
 
 /** 校验产出文件行展示、排序和 Finder 定位所需字段。 */
@@ -184,23 +203,33 @@ function isArtifactItem(value: unknown): boolean {
 }
 
 function isGroupArtifacts(value: unknown): boolean {
-  return isRecord(value) && typeof value.supported === "boolean" && hasOptionalString(value, "reason")
-    && hasOptionalBoolean(value, "partial") && hasOptionalBoolean(value, "truncated")
-    && Array.isArray(value.items) && value.items.every(item => {
+  return (
+    isRecord(value) &&
+    typeof value.supported === "boolean" &&
+    hasOptionalString(value, "reason") &&
+    hasOptionalBoolean(value, "partial") &&
+    hasOptionalBoolean(value, "truncated") &&
+    Array.isArray(value.items) &&
+    value.items.every((item) => {
       if (!isRecord(item) || !isRecord(item.attachment)) return false;
       const attachment = item.attachment;
-      return ["groupId", "groupName", "backendId", "agentId", "agentName"].every(key => typeof item[key] === "string")
-        && Number.isSafeInteger(item.messageSeq) && Number(item.messageSeq) > 0 && isFiniteNumber(item.createdAt)
-        && ["id", "name", "mimeType"].every(key => typeof attachment[key] === "string")
-        && isFiniteNumber(attachment.size) && attachment.size > 0;
-    });
+      return (
+        ["groupId", "groupName", "backendId", "agentId", "agentName"].every(
+          (key) => typeof item[key] === "string",
+        ) &&
+        Number.isSafeInteger(item.messageSeq) &&
+        Number(item.messageSeq) > 0 &&
+        isFiniteNumber(item.createdAt) &&
+        ["id", "name", "mimeType"].every((key) => typeof attachment[key] === "string") &&
+        isFiniteNumber(attachment.size) &&
+        attachment.size > 0
+      );
+    })
+  );
 }
 
 /** 校验能力 section 的公共字段，并委托对应条目验证器。 */
-function isBackendSectionArray(
-  value: unknown,
-  isItem: (item: unknown) => boolean,
-): boolean {
+function isBackendSectionArray(value: unknown, isItem: (item: unknown) => boolean): boolean {
   return (
     Array.isArray(value) &&
     value.every(
@@ -237,8 +266,12 @@ function isActivityItem(value: unknown): boolean {
     case "condition_watch":
       return value.severity === "success";
     case "inspiration":
-      return isRecord(value.inspiration) && typeof value.inspiration.ideaId === "string"
-        && typeof value.inspiration.runId === "string" && typeof value.inspiration.status === "string";
+      return (
+        isRecord(value.inspiration) &&
+        typeof value.inspiration.ideaId === "string" &&
+        typeof value.inspiration.runId === "string" &&
+        typeof value.inspiration.status === "string"
+      );
     case "cron":
       return isRunEntry(value.run);
     case "kanban":
@@ -293,21 +326,33 @@ function isRunStats(value: unknown): boolean {
   if (!isRecord(value) || !isRecord(value.total)) return false;
   const total = value.total;
 
-  return ["ok", "error", "skipped", "other", "total"].every((key) =>
-    isFiniteNumber(total[key]),
-  );
+  return ["ok", "error", "skipped", "other", "total"].every((key) => isFiniteNumber(total[key]));
 }
 
 function isTaskStats(value: unknown): boolean {
-  const counts = (row: unknown) => isRecord(row) && [row.ok, row.error].every(
-    count => typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
+  const counts = (row: unknown) =>
+    isRecord(row) &&
+    [row.ok, row.error].every(
+      (count) => typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
+    );
+  return (
+    isRecord(value) &&
+    counts(value.total) &&
+    isRecord(value.byKind) &&
+    ["cron", "kanban", "inspiration"].every((kind) =>
+      counts((value.byKind as Record<string, unknown>)[kind]),
+    ) &&
+    (value.byKind.condition_watch === undefined || counts(value.byKind.condition_watch)) &&
+    Array.isArray(value.byAgent) &&
+    value.byAgent.every(
+      (row) =>
+        isRecord(row) &&
+        typeof row.backendId === "string" &&
+        typeof row.agentId === "string" &&
+        counts(row),
+    ) &&
+    typeof value.complete === "boolean"
   );
-  return isRecord(value) && counts(value.total) && isRecord(value.byKind)
-    && ["cron", "kanban", "inspiration"].every(kind => counts((value.byKind as Record<string, unknown>)[kind]))
-    && (value.byKind.condition_watch === undefined || counts(value.byKind.condition_watch))
-    && Array.isArray(value.byAgent) && value.byAgent.every(row => isRecord(row)
-      && typeof row.backendId === "string" && typeof row.agentId === "string" && counts(row))
-    && typeof value.complete === "boolean";
 }
 
 /**
@@ -376,9 +421,15 @@ export function encodeDashboardCache(summary: DashboardSnapshot, now: number): s
       version: DASHBOARD_CACHE_VERSION,
       savedAt: now,
       // Watch messages can contain private mail details. Read them from the live feed.
-      data: summary.activityPage ? { ...summary, activityPage: { ...summary.activityPage,
-        items: summary.activityPage.items.filter(item => item.kind !== "condition_watch") },
-      } : summary,
+      data: summary.activityPage
+        ? {
+            ...summary,
+            activityPage: {
+              ...summary.activityPage,
+              items: summary.activityPage.items.filter((item) => item.kind !== "condition_watch"),
+            },
+          }
+        : summary,
     };
     const raw = JSON.stringify(envelope);
     return getUtf8ByteLength(raw) <= DASHBOARD_CACHE_MAX_BYTES ? raw : null;
@@ -388,7 +439,10 @@ export function encodeDashboardCache(summary: DashboardSnapshot, now: number): s
 }
 
 /** 在 try/catch 内解析默认依赖，确保 localStorage getter 抛错时也 fail-safe。 */
-function resolveDependencies(options: DashboardCacheOptions): { storage: DashboardCacheStorage; now: number } {
+function resolveDependencies(options: DashboardCacheOptions): {
+  storage: DashboardCacheStorage;
+  now: number;
+} {
   return {
     storage: options.storage ?? globalThis.localStorage,
     now: options.now ?? Date.now(),
@@ -462,13 +516,21 @@ export function resolveDashboardViewState<T extends DashboardSectionScope>(
   const inScope = (summary: T | null | undefined) => {
     if (!summary || (dayStart !== undefined && summary.sinceMs !== dayStart)) return undefined;
     if (!enabledBackendIds) return summary;
-    const active = summary.status.filter(backend => !backend.disabled).map(backend => backend.id);
-    return active.length === enabledBackendIds.length && active.every(id => enabledBackendIds.includes(id))
-      ? summary : undefined;
+    const active = summary.status
+      .filter((backend) => !backend.disabled)
+      .map((backend) => backend.id);
+    return active.length === enabledBackendIds.length &&
+      active.every((id) => enabledBackendIds.includes(id))
+      ? summary
+      : undefined;
   };
   const snapshot = inScope(liveData) ?? inScope(persistedData);
-  const data = !freshness || error || (snapshot && snapshot.generatedAt >= freshness.openedAt - DASHBOARD_REFRESH_INTERVAL_MS)
-    ? snapshot : undefined;
+  const data =
+    !freshness ||
+    error ||
+    (snapshot && snapshot.generatedAt >= freshness.openedAt - DASHBOARD_REFRESH_INTERVAL_MS)
+      ? snapshot
+      : undefined;
   const hasData = data !== undefined;
 
   return {

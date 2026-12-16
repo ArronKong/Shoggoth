@@ -29,7 +29,10 @@ function defaultProcessGroupExists(pid) {
 }
 
 function probeError(cleanupIncomplete = false) {
-  const error = runtimeError("CODEX_RUNTIME_VERSION_PROBE_FAILED", "Codex binary version probe failed");
+  const error = runtimeError(
+    "CODEX_RUNTIME_VERSION_PROBE_FAILED",
+    "Codex binary version probe failed",
+  );
   if (cleanupIncomplete) error.cleanupIncomplete = true;
   return error;
 }
@@ -82,7 +85,11 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
       } catch {}
     };
     const groupExists = () => {
-      try { return processGroupExists(pid, child); } catch { return null; }
+      try {
+        return processGroupExists(pid, child);
+      } catch {
+        return null;
+      }
     };
     const cleanupConfirmed = () => childClosed && groupExists() === false;
     const confirmAfterKill = () => {
@@ -130,7 +137,9 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
     }
     pid = child.pid;
     child.once("error", beginTermination);
-    child.once("close", () => { childClosed = true; });
+    child.once("close", () => {
+      childClosed = true;
+    });
     if (!Number.isSafeInteger(pid) || pid <= 1 || !child.stdout || !child.stderr) {
       beginTermination();
       return;
@@ -157,13 +166,16 @@ function probeCodexBinaryVersion(runtimePath, options = {}) {
       if (failureCode || code !== 0) return finish(probeError());
       const stdout = Buffer.concat(stdoutChunks).toString("utf8").trim();
       const version = /^codex-cli ([A-Za-z0-9][A-Za-z0-9._+-]{0,127})$/u.exec(stdout)?.[1];
-      const compatible = installationKind === "system"
-        // System releases are identified here, not certified by their label.
-        // Initialization and every operation retain generated schema checks.
-        ? typeof version === "string"
-        : version === CODEX_VERSION;
+      const compatible =
+        installationKind === "system"
+          ? // System releases are identified here, not certified by their label.
+            // Initialization and every operation retain generated schema checks.
+            typeof version === "string"
+          : version === CODEX_VERSION;
       if (!compatible) {
-        finish(runtimeError("CODEX_RUNTIME_VERSION_MISMATCH", "Codex binary version is incompatible"));
+        finish(
+          runtimeError("CODEX_RUNTIME_VERSION_MISMATCH", "Codex binary version is incompatible"),
+        );
         return;
       }
       finish(null, Object.freeze({ version }));

@@ -8,24 +8,42 @@ const { storageIssueCode } = require("../system-issue");
 // Ownership, cancellation, invalid input, storage failures and tool outcomes
 // are not processing failures and cannot authorize an original-content send.
 const codes = new Set(require("./chat-secret-fallback-codes.json"));
-const canUseOriginal = error => codes.has(error?.code) && storageIssueCode(error) === null;
-async function processOrOriginal(process, original, { signal, assertCurrent = () => {}, onFallback = () => {} } = {}) {
-  const current = () => { signal?.throwIfAborted(); assertCurrent(); };
+const canUseOriginal = (error) => codes.has(error?.code) && storageIssueCode(error) === null;
+async function processOrOriginal(
+  process,
+  original,
+  { signal, assertCurrent = () => {}, onFallback = () => {} } = {},
+) {
+  const current = () => {
+    signal?.throwIfAborted();
+    assertCurrent();
+  };
   current();
   let value;
-  try { value = await process(); }
-  catch (error) {
+  try {
+    value = await process();
+  } catch (error) {
     current();
     if (!canUseOriginal(error)) throw error;
-    value = original; onFallback();
+    value = original;
+    onFallback();
   }
-  current(); return value;
+  current();
+  return value;
 }
 function prepareForSend(secrets, input, options) {
-  return processOrOriginal(() => secrets.prepare(input, options), { text: input.text, references: [], version: 1 });
+  return processOrOriginal(() => secrets.prepare(input, options), {
+    text: input.text,
+    references: [],
+    version: 1,
+  });
 }
 function projectTextOrOriginal(secrets, scope, text) {
-  try { return secrets.projectText(scope, text); }
-  catch (error) { if (!canUseOriginal(error)) throw error; return text; }
+  try {
+    return secrets.projectText(scope, text);
+  } catch (error) {
+    if (!canUseOriginal(error)) throw error;
+    return text;
+  }
 }
 module.exports = { canUseOriginal, processOrOriginal, prepareForSend, projectTextOrOriginal };

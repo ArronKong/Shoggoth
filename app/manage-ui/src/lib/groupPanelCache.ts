@@ -27,11 +27,16 @@ export function createGroupPanelCache() {
       entries.delete(view.group.id);
       if (!view.ownerScope || view.group.status !== "active") return;
       // Keep the most recent messages; older retained pages remain reachable through pagination.
-      entries.set(view.group.id, { ...snapshot, messages: messages.slice(-200),
-        hasOlder: snapshot.hasOlder || messages.length > 200 });
+      entries.set(view.group.id, {
+        ...snapshot,
+        messages: messages.slice(-200),
+        hasOlder: snapshot.hasOlder || messages.length > 200,
+      });
       while (entries.size > 8) entries.delete(entries.keys().next().value!);
     },
-    delete(groupId: string) { entries.delete(groupId); },
+    delete(groupId: string) {
+      entries.delete(groupId);
+    },
   };
 }
 

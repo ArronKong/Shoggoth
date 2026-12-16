@@ -9,15 +9,15 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-const {
-  createAuthorityBackup,
-  restoreAuthorityBackup,
-  verifyAuthorityBackup,
-} = require(path.join(ROOT, "app", "agent-service", "authority-backup.js"));
+const { createAuthorityBackup, restoreAuthorityBackup, verifyAuthorityBackup } = require(
+  path.join(ROOT, "app", "agent-service", "authority-backup.js"),
+);
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-baseline-"));
@@ -68,10 +68,7 @@ function seedAuthority(paths) {
   writePrivate(path.join(managedHome, "config.toml"), "account-managed-config\n");
   writePrivate(path.join(managedHome, "sessions", "thread.jsonl"), "runtime-session\n");
   fs.chmodSync(path.join(paths.stateDir, "codex", "profile-a", "memories"), 0o500);
-  fs.chmodSync(
-    path.join(paths.stateDir, "codex", "profile-a", "memories", "memory-1.md"),
-    0o400,
-  );
+  fs.chmodSync(path.join(paths.stateDir, "codex", "profile-a", "memories", "memory-1.md"), 0o400);
 }
 
 test("离线备份只保留 Shoggoth authority 与 managed Codex 小文件白名单", () => {
@@ -84,18 +81,27 @@ test("离线备份只保留 Shoggoth authority 与 managed Codex 小文件白名
     path.join(runtimeTmp, "apply_patch"),
   );
   writePrivate(
-    path.join(paths.stateDir, "native-runtime-imports", "staging", "abandoned", "payload", "config.toml"),
+    path.join(
+      paths.stateDir,
+      "native-runtime-imports",
+      "staging",
+      "abandoned",
+      "payload",
+      "config.toml",
+    ),
     "staged-runtime-import\n",
   );
   const antigravityRoot = path.join(
-    paths.stateDir, "antigravity", "profile-a", ".gemini", "antigravity-cli",
+    paths.stateDir,
+    "antigravity",
+    "profile-a",
+    ".gemini",
+    "antigravity-cli",
   );
   writePrivate(path.join(antigravityRoot, "settings.json"), "{}\n");
   writePrivate(path.join(antigravityRoot, "log", "cli-1.log"), "runtime log\n");
   fs.symlinkSync("log/cli-1.log", path.join(antigravityRoot, "cli.log"));
-  const deepSeekProfile = path.join(
-    paths.stateDir, "deepseek-harness", "profile-a", "profiles",
-  );
+  const deepSeekProfile = path.join(paths.stateDir, "deepseek-harness", "profile-a", "profiles");
   writePrivate(path.join(deepSeekProfile, "package.json"), "{}\n");
   const projectedDependency = path.join(root, "external-dsh-dependency");
   fs.mkdirSync(projectedDependency, { mode: 0o700 });
@@ -131,34 +137,51 @@ test("离线备份只保留 Shoggoth authority 与 managed Codex 小文件白名
   assert.equal(files.includes("runtime-accounts/codex/managed-account-a/home/config.toml"), true);
   assert.equal(files.includes("codex/profile-a/sessions/thread-1.jsonl"), false);
   assert.equal(files.includes("codex/profile-a/memories/memory-1.md"), false);
-  assert.equal(files.some((entry) => entry.startsWith("antigravity/")), false);
-  assert.equal(files.some((entry) => entry.startsWith("deepseek-harness/")), false);
-  assert.equal(files.some((entry) => entry.startsWith("grok-build/")), false);
-  assert.equal(files.some((entry) => entry.startsWith("runtime-integration/")), false);
-  assert.equal(files.some((entry) => entry.includes("/sessions/")), false);
-  assert.equal(files.some((entry) => entry.startsWith("codex/profile-a/tmp/")), false);
   assert.equal(
-    files.some((entry) => entry.startsWith(
-      "antigravity/profile-a/.gemini/antigravity-cli/log/",
-    )),
+    files.some((entry) => entry.startsWith("antigravity/")),
     false,
   );
   assert.equal(
-    files.includes("antigravity/profile-a/.gemini/antigravity-cli/cli.log"),
+    files.some((entry) => entry.startsWith("deepseek-harness/")),
     false,
   );
   assert.equal(
-    files.some((entry) => entry.startsWith(
-      "deepseek-harness/profile-a/profiles/node_modules/",
-    )),
+    files.some((entry) => entry.startsWith("grok-build/")),
+    false,
+  );
+  assert.equal(
+    files.some((entry) => entry.startsWith("runtime-integration/")),
+    false,
+  );
+  assert.equal(
+    files.some((entry) => entry.includes("/sessions/")),
+    false,
+  );
+  assert.equal(
+    files.some((entry) => entry.startsWith("codex/profile-a/tmp/")),
+    false,
+  );
+  assert.equal(
+    files.some((entry) => entry.startsWith("antigravity/profile-a/.gemini/antigravity-cli/log/")),
+    false,
+  );
+  assert.equal(files.includes("antigravity/profile-a/.gemini/antigravity-cli/cli.log"), false);
+  assert.equal(
+    files.some((entry) => entry.startsWith("deepseek-harness/profile-a/profiles/node_modules/")),
     false,
   );
   assert.equal(
     files.some((entry) => entry.startsWith("grok-build/profile-a/Library/pnpm/store/")),
     false,
   );
-  assert.equal(files.some((entry) => entry.startsWith("native-runtime-imports/staging/")), false);
-  assert.equal(files.some((entry) => entry.startsWith("backups/")), false);
+  assert.equal(
+    files.some((entry) => entry.startsWith("native-runtime-imports/staging/")),
+    false,
+  );
+  assert.equal(
+    files.some((entry) => entry.startsWith("backups/")),
+    false,
+  );
   for (const entry of verified.manifest.entries) {
     assert.equal(Number.isInteger(entry.mode), true);
     if (entry.type === "file") assert.match(entry.sha256, /^[a-f0-9]{64}$/u);
@@ -179,27 +202,63 @@ test("备份可验证恢复到新的空目录，且不受源数据后续修改�
   });
   assert.equal(restored.destinationStateDir, destinationStateDir);
   assert.equal(sha256(path.join(destinationStateDir, "chat-sessions.json")), expected);
-  assert.equal(fs.readFileSync(path.join(
-    destinationStateDir, "runtime-accounts", "codex", "managed-account-a", "home", "auth.json",
-  ), "utf8"), "account-managed-auth\n");
-  assert.equal(fs.readFileSync(path.join(
-    destinationStateDir, "runtime-accounts", "codex", "managed-account-a", "home", "config.toml",
-  ), "utf8"), "account-managed-config\n");
+  assert.equal(
+    fs.readFileSync(
+      path.join(
+        destinationStateDir,
+        "runtime-accounts",
+        "codex",
+        "managed-account-a",
+        "home",
+        "auth.json",
+      ),
+      "utf8",
+    ),
+    "account-managed-auth\n",
+  );
+  assert.equal(
+    fs.readFileSync(
+      path.join(
+        destinationStateDir,
+        "runtime-accounts",
+        "codex",
+        "managed-account-a",
+        "home",
+        "config.toml",
+      ),
+      "utf8",
+    ),
+    "account-managed-config\n",
+  );
   assert.equal(fs.existsSync(path.join(destinationStateDir, "codex")), false);
-  assert.equal(fs.existsSync(path.join(destinationStateDir, "runtime-accounts", "codex",
-    "managed-account-a", "home", "sessions")), false);
-  assert.equal(fs.existsSync(path.join(
-    destinationStateDir, "codex", "profile-a", "sessions",
-  )), false);
-  assert.equal(fs.existsSync(path.join(
-    destinationStateDir, "codex", "profile-a", "memories",
-  )), false);
+  assert.equal(
+    fs.existsSync(
+      path.join(
+        destinationStateDir,
+        "runtime-accounts",
+        "codex",
+        "managed-account-a",
+        "home",
+        "sessions",
+      ),
+    ),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(destinationStateDir, "codex", "profile-a", "sessions")),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(destinationStateDir, "codex", "profile-a", "memories")),
+    false,
+  );
   assert.throws(
-    () => restoreAuthorityBackup({
-      paths,
-      backupId: "restore-fixture",
-      destinationStateDir,
-    }),
+    () =>
+      restoreAuthorityBackup({
+        paths,
+        backupId: "restore-fixture",
+        destinationStateDir,
+      }),
     (error) => error.code === "BACKUP_RESTORE_TARGET_EXISTS",
   );
 });

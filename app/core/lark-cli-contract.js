@@ -1,8 +1,12 @@
 "use strict";
 
 const LARK_CLI_METHODS = Object.freeze([
-  "connector.lark.status", "connector.lark.install", "connector.lark.remove",
-  "connector.lark.setup.status", "connector.lark.setup.start", "connector.lark.setup.cancel",
+  "connector.lark.status",
+  "connector.lark.install",
+  "connector.lark.remove",
+  "connector.lark.setup.status",
+  "connector.lark.setup.start",
+  "connector.lark.setup.cancel",
 ]);
 const LARK_CLI_PUBLIC_MESSAGES = Object.freeze({
   LARK_CLI_INVALID_ARGUMENT: "飞书连接器参数无效",
@@ -30,13 +34,22 @@ const LARK_CLI_PUBLIC_MESSAGES = Object.freeze({
   LARK_CLI_SCOPE_REQUIRED: "当前飞书账号缺少本次操作所需的权限，请在飞书授权后再核对结果",
   LARK_CLI_ACTION_FAILED: "暂时无法读取飞书表格",
 });
-const plain = value => value && Object.getPrototypeOf(value) === Object.prototype;
-const exact = (value, keys) => plain(value) && Object.keys(value).length === keys.length
-  && keys.every(key => Object.hasOwn(value, key));
-const revision = value => Number.isSafeInteger(value) && value >= 0;
-const text = (value, max = 4096) => typeof value === "string" && value.length <= max
-  && value.isWellFormed() && !/[\0\r\n]/u.test(value);
-function invalid() { throw Object.assign(new Error(LARK_CLI_PUBLIC_MESSAGES.LARK_CLI_INVALID_ARGUMENT), { code: "LARK_CLI_INVALID_ARGUMENT" }); }
+const plain = (value) => value && Object.getPrototypeOf(value) === Object.prototype;
+const exact = (value, keys) =>
+  plain(value) &&
+  Object.keys(value).length === keys.length &&
+  keys.every((key) => Object.hasOwn(value, key));
+const revision = (value) => Number.isSafeInteger(value) && value >= 0;
+const text = (value, max = 4096) =>
+  typeof value === "string" &&
+  value.length <= max &&
+  value.isWellFormed() &&
+  !/[\0\r\n]/u.test(value);
+function invalid() {
+  throw Object.assign(new Error(LARK_CLI_PUBLIC_MESSAGES.LARK_CLI_INVALID_ARGUMENT), {
+    code: "LARK_CLI_INVALID_ARGUMENT",
+  });
+}
 function validateLarkCliParams(method, input) {
   if (!LARK_CLI_METHODS.includes(method)) invalid();
   if (method === "connector.lark.setup.cancel") {
@@ -44,54 +57,131 @@ function validateLarkCliParams(method, input) {
   } else if (method === "connector.lark.setup.start") {
     const keys = ["expectedRevision", "mode", "brand"];
     if (input?.mode === "existing") keys.push("appId", "appSecret");
-    if (!exact(input, keys) || !revision(input.expectedRevision) || !["auto", "existing", "reauthorize"].includes(input.mode)
-      || !["feishu", "lark"].includes(input.brand)
-      || input.mode === "existing" && (typeof input.appId !== "string" || !/^cli_[A-Za-z0-9_-]{4,128}$/u.test(input.appId)
-        || !text(input.appSecret, 4096) || !input.appSecret.trim() || /[\u0000-\u0020\u007f]/u.test(input.appSecret))) invalid();
-  } else if (["connector.lark.status", "connector.lark.setup.status"].includes(method) ? !exact(input, [])
-    : !exact(input, ["expectedRevision"]) || !revision(input.expectedRevision)) invalid();
+    if (
+      !exact(input, keys) ||
+      !revision(input.expectedRevision) ||
+      !["auto", "existing", "reauthorize"].includes(input.mode) ||
+      !["feishu", "lark"].includes(input.brand) ||
+      (input.mode === "existing" &&
+        (typeof input.appId !== "string" ||
+          !/^cli_[A-Za-z0-9_-]{4,128}$/u.test(input.appId) ||
+          !text(input.appSecret, 4096) ||
+          !input.appSecret.trim() ||
+          // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+          /[\u0000-\u0020\u007f]/u.test(input.appSecret)))
+    )
+      invalid();
+  } else if (
+    ["connector.lark.status", "connector.lark.setup.status"].includes(method)
+      ? !exact(input, [])
+      : !exact(input, ["expectedRevision"]) || !revision(input.expectedRevision)
+  )
+    invalid();
   return input;
 }
-const uuid = value => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value);
+const uuid = (value) =>
+  typeof value === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value);
 function validLarkVerificationUrl(value) {
   if (!text(value, 8192)) return false;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && !url.port
-      && ["open.feishu.cn", "accounts.feishu.cn", "open.larksuite.com", "accounts.larksuite.com"].includes(url.hostname);
-  } catch { return false; }
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      [
+        "open.feishu.cn",
+        "accounts.feishu.cn",
+        "open.larksuite.com",
+        "accounts.larksuite.com",
+      ].includes(url.hostname)
+    );
+  } catch {
+    return false;
+  }
 }
 function validateLarkCliResult(_method, value) {
   if (_method.startsWith("connector.lark.setup.")) return validateLarkSetupResult(value);
-  if (!exact(value, ["id", "revision", "state", "stage", "version", "installedVersion", "skillCount", "cliPath", "canRemove", "errorCode"])
-    || value.id !== "lark-cli" || !revision(value.revision)
-    || !["notInstalled", "installing", "installed", "removing", "failed"].includes(value.state)
-    || ![null, "downloadCli", "downloadSkills", "verify", "installSkills"].includes(value.stage)
-    || !text(value.version, 64) || (value.installedVersion !== null && !text(value.installedVersion, 64))
-    || !Number.isSafeInteger(value.skillCount) || value.skillCount < 0 || value.skillCount > 64
-    || (value.cliPath !== null && (!text(value.cliPath) || !value.cliPath.startsWith("/")))
-    || typeof value.canRemove !== "boolean"
-    || (value.errorCode !== null && !Object.hasOwn(LARK_CLI_PUBLIC_MESSAGES, value.errorCode))) invalid();
+  if (
+    !exact(value, [
+      "id",
+      "revision",
+      "state",
+      "stage",
+      "version",
+      "installedVersion",
+      "skillCount",
+      "cliPath",
+      "canRemove",
+      "errorCode",
+    ]) ||
+    value.id !== "lark-cli" ||
+    !revision(value.revision) ||
+    !["notInstalled", "installing", "installed", "removing", "failed"].includes(value.state) ||
+    ![null, "downloadCli", "downloadSkills", "verify", "installSkills"].includes(value.stage) ||
+    !text(value.version, 64) ||
+    (value.installedVersion !== null && !text(value.installedVersion, 64)) ||
+    !Number.isSafeInteger(value.skillCount) ||
+    value.skillCount < 0 ||
+    value.skillCount > 64 ||
+    (value.cliPath !== null && (!text(value.cliPath) || !value.cliPath.startsWith("/"))) ||
+    typeof value.canRemove !== "boolean" ||
+    (value.errorCode !== null && !Object.hasOwn(LARK_CLI_PUBLIC_MESSAGES, value.errorCode))
+  )
+    invalid();
   return value;
 }
 function validateLarkSetupResult(value) {
-  if (!exact(value, ["state", "requestId", "configured", "appId", "brand", "userName", "verificationUrl", "userCode", "qrCode", "expiresAt", "warning", "errorCode"])
-    || !["idle", "starting", "configuring", "authorizing", "ready", "cancelled", "failed"].includes(value.state)
-    || (value.requestId !== null && !uuid(value.requestId)) || typeof value.configured !== "boolean"
-    || (value.appId !== null && (!text(value.appId, 256) || !value.appId))
-    || ![null, "feishu", "lark"].includes(value.brand)
-    || (value.userName !== null && !text(value.userName, 256))
-    || (value.verificationUrl !== null && !validLarkVerificationUrl(value.verificationUrl))
-    || (value.userCode !== null && (!text(value.userCode, 128) || /[\u0000-\u001f\u007f]/u.test(value.userCode)))
-    || (value.qrCode !== null && (typeof value.qrCode !== "string" || value.qrCode.length > 128 * 1024
-      || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/u.test(value.qrCode)))
-    || (value.expiresAt !== null && (!Number.isSafeInteger(value.expiresAt) || value.expiresAt <= 0))
-    || ![null, "missingScopes"].includes(value.warning)
-    || (value.errorCode !== null && !Object.hasOwn(LARK_CLI_PUBLIC_MESSAGES, value.errorCode))) invalid();
+  if (
+    !exact(value, [
+      "state",
+      "requestId",
+      "configured",
+      "appId",
+      "brand",
+      "userName",
+      "verificationUrl",
+      "userCode",
+      "qrCode",
+      "expiresAt",
+      "warning",
+      "errorCode",
+    ]) ||
+    !["idle", "starting", "configuring", "authorizing", "ready", "cancelled", "failed"].includes(
+      value.state,
+    ) ||
+    (value.requestId !== null && !uuid(value.requestId)) ||
+    typeof value.configured !== "boolean" ||
+    (value.appId !== null && (!text(value.appId, 256) || !value.appId)) ||
+    ![null, "feishu", "lark"].includes(value.brand) ||
+    (value.userName !== null && !text(value.userName, 256)) ||
+    (value.verificationUrl !== null && !validLarkVerificationUrl(value.verificationUrl)) ||
+    (value.userCode !== null &&
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+      (!text(value.userCode, 128) || /[\u0000-\u001f\u007f]/u.test(value.userCode))) ||
+    (value.qrCode !== null &&
+      (typeof value.qrCode !== "string" ||
+        value.qrCode.length > 128 * 1024 ||
+        !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/u.test(value.qrCode))) ||
+    (value.expiresAt !== null &&
+      (!Number.isSafeInteger(value.expiresAt) || value.expiresAt <= 0)) ||
+    ![null, "missingScopes"].includes(value.warning) ||
+    (value.errorCode !== null && !Object.hasOwn(LARK_CLI_PUBLIC_MESSAGES, value.errorCode))
+  )
+    invalid();
   return value;
 }
 function larkCliPublicError(error, fallback = "LARK_CLI_UNAVAILABLE") {
   const code = Object.hasOwn(LARK_CLI_PUBLIC_MESSAGES, error?.code || "") ? error.code : fallback;
   return { code, message: LARK_CLI_PUBLIC_MESSAGES[code] };
 }
-module.exports = { LARK_CLI_METHODS, LARK_CLI_PUBLIC_MESSAGES, validateLarkCliParams, validateLarkCliResult, larkCliPublicError, validLarkVerificationUrl };
+module.exports = {
+  LARK_CLI_METHODS,
+  LARK_CLI_PUBLIC_MESSAGES,
+  validateLarkCliParams,
+  validateLarkCliResult,
+  larkCliPublicError,
+  validLarkVerificationUrl,
+};

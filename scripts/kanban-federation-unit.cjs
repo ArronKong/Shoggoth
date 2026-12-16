@@ -22,24 +22,56 @@ const {
 const { createKanbanProjectStore } = require("../app/core/kanban-project-store");
 
 const appSource = fs.readFileSync(path.join(__dirname, "../app/manage-ui/src/App.tsx"), "utf8");
-const pageSource = fs.readFileSync(path.join(__dirname, "../app/manage-ui/src/pages/FederatedTasksPage.tsx"), "utf8");
-const legacyTasksSource = fs.readFileSync(path.join(__dirname, "../app/manage-ui/src/pages/TasksPage.tsx"), "utf8");
-const workboardSource = fs.readFileSync(path.join(__dirname, "../app/manage-ui/src/pages/workboard/WorkboardView.tsx"), "utf8");
+const pageSource = fs.readFileSync(
+  path.join(__dirname, "../app/manage-ui/src/pages/FederatedTasksPage.tsx"),
+  "utf8",
+);
+const legacyTasksSource = fs.readFileSync(
+  path.join(__dirname, "../app/manage-ui/src/pages/TasksPage.tsx"),
+  "utf8",
+);
+const workboardSource = fs.readFileSync(
+  path.join(__dirname, "../app/manage-ui/src/pages/workboard/WorkboardView.tsx"),
+  "utf8",
+);
 const apiSource = fs.readFileSync(path.join(__dirname, "../app/static-server.js"), "utf8");
 assert.match(appSource, /import\("\.\/pages\/FederatedTasksPage"\)/u);
 assert.doesNotMatch(pageSource, /BackendTabs/u, "unified Kanban must not render backend tabs");
-assert.match(pageSource, /\["triage", "ready", "in_progress", "review", "blocked", "done", "archived"\]/u);
-assert.match(pageSource, /<TasksPage[\s\S]*detailOnly=/u, "federated cards must reuse the full backend detail UI");
+assert.match(
+  pageSource,
+  /\["triage", "ready", "in_progress", "review", "blocked", "done", "archived"\]/u,
+);
+assert.match(
+  pageSource,
+  /<TasksPage[\s\S]*detailOnly=/u,
+  "federated cards must reuse the full backend detail UI",
+);
 assert.match(legacyTasksSource, /export interface TasksPageDetailTarget/u);
-assert.match(workboardSource, /onDetailClose/u, "workboard detail must notify the federated host when it closes");
+assert.match(
+  workboardSource,
+  /onDetailClose/u,
+  "workboard detail must notify the federated host when it closes",
+);
 assert.match(apiSource, /segs\[1\] === "federated"/u);
-assert.match(pageSource, /<Select value=\{projectKey\}/u,
-  "project selector must reflect the user's requested project while a board response is loading");
-assert.match(apiSource, /deleteFederatedKanbanProject/u,
-  "the unified Kanban API must expose backend project deletion");
+assert.match(
+  pageSource,
+  /<Select value=\{projectKey\}/u,
+  "project selector must reflect the user's requested project while a board response is loading",
+);
+assert.match(
+  apiSource,
+  /deleteFederatedKanbanProject/u,
+  "the unified Kanban API must expose backend project deletion",
+);
 
 assert.deepEqual(CANONICAL_KANBAN_STATUSES, [
-  "triage", "ready", "in_progress", "review", "blocked", "done", "archived",
+  "triage",
+  "ready",
+  "in_progress",
+  "review",
+  "blocked",
+  "done",
+  "archived",
 ]);
 assert.match(normalizeProjectKey("研究项目", ""), /^project-[a-f0-9]{12}$/u);
 assert.equal(normalizeProjectKey("研究项目", ""), normalizeProjectKey("研究项目", ""));
@@ -52,9 +84,13 @@ assert.equal(canonicalStatus("workboard", "review"), "review");
 assert.equal(canonicalStatus("workboard", "triage"), "triage");
 assert.equal(canonicalStatus("workboard", "blocked"), "blocked");
 assert.equal(canonicalStatus("workboard", "done"), "done");
-assert.equal(canonicalStatus("workboard", "running", {
-  wb: { archived: true, metadata: { archivedAt: 10 } },
-}), "archived", "OpenClaw archived metadata overrides its raw status");
+assert.equal(
+  canonicalStatus("workboard", "running", {
+    wb: { archived: true, metadata: { archivedAt: 10 } },
+  }),
+  "archived",
+  "OpenClaw archived metadata overrides its raw status",
+);
 
 for (const status of ["todo", "scheduled", "ready"]) {
   assert.equal(canonicalStatus("hermes", status), "ready", `Hermes ${status}`);
@@ -79,40 +115,60 @@ assert.equal(canonicalStatus("native", "done"), "done");
 assert.equal(canonicalStatus("native", "failed", { archivedAt: 10 }), "archived");
 
 assert.deepEqual(nativeTargetForCanonical("workboard", "triage", "todo"), {
-  action: "move", status: "triage",
+  action: "move",
+  status: "triage",
 });
 assert.deepEqual(nativeTargetForCanonical("hermes", "ready", "blocked"), {
-  action: "move", status: "ready",
+  action: "move",
+  status: "ready",
 });
 assert.deepEqual(nativeTargetForCanonical("native", "blocked", "queued"), {
-  action: "move", status: "waiting",
+  action: "move",
+  status: "waiting",
 });
 assert.deepEqual(nativeTargetForCanonical("native", "archived", "done"), {
-  action: "archive", archived: true,
+  action: "archive",
+  archived: true,
 });
 assert.deepEqual(nativeTargetForCanonical("native", "triage", "queued"), {
-  action: "move", status: "triage",
+  action: "move",
+  status: "triage",
 });
 assert.deepEqual(nativeTargetForCanonical("native", "triage", "backlog"), {
-  action: "move", status: "triage",
+  action: "move",
+  status: "triage",
 });
 assert.deepEqual(nativeTargetForCanonical("native", "ready", "triage"), {
-  action: "move", status: "backlog",
+  action: "move",
+  status: "backlog",
 });
-assert.equal(nativeTargetForCanonical("hermes", "review", "ready"), null,
-  "Hermes review is worker-produced");
+assert.equal(
+  nativeTargetForCanonical("hermes", "review", "ready"),
+  null,
+  "Hermes review is worker-produced",
+);
 assert.deepEqual(parseAgentIdentity("openclaw:main"), {
-  backendId: "openclaw", agentId: "main",
+  backendId: "openclaw",
+  agentId: "main",
 });
 assert.equal(parseAgentIdentity("missing-separator"), null);
 
-const projects = mergeProjectRows([
-  { backendId: "hermes", kind: "hermes", slug: "default", name: "Default", total: 2 },
-  { backendId: "codex", kind: "native", boardId: "board-c", slug: "default", name: "Default", agentId: "shoggoth-codex", total: 3 },
-  { backendId: "hermes", kind: "hermes", slug: "research", name: "研究", total: 4 },
-], [
-  { key: "empty-project", name: "空项目" },
-]);
+const projects = mergeProjectRows(
+  [
+    { backendId: "hermes", kind: "hermes", slug: "default", name: "Default", total: 2 },
+    {
+      backendId: "codex",
+      kind: "native",
+      boardId: "board-c",
+      slug: "default",
+      name: "Default",
+      agentId: "shoggoth-codex",
+      total: 3,
+    },
+    { backendId: "hermes", kind: "hermes", slug: "research", name: "研究", total: 4 },
+  ],
+  [{ key: "empty-project", name: "空项目" }],
+);
 assert.equal(projects[0].key, "default");
 assert.equal(projects[0].total, 5);
 assert.equal(projects[0].sources.length, 2, "same project merges backend sources");
@@ -140,15 +196,24 @@ assert.equal(normalized.agentKey, agentIdentity("openclaw", "main"));
 assert.equal(normalized.scheduledAt, 1_800_000_000_000);
 assert.deepEqual(normalized.labels, ["source-review"]);
 assert.deepEqual(normalized.badges, { comments: 2, proof: 1 });
-assert.equal(normalized.wb, openclawCard.wb, "the raw workboard card must survive the canonical projection for full detail rendering");
+assert.equal(
+  normalized.wb,
+  openclawCard.wb,
+  "the raw workboard card must survive the canonical projection for full detail rendering",
+);
 assert.equal(taskProjectKey(openclawCard), "research");
 assert.notEqual(taskIdentity("openclaw", "same-id"), taskIdentity("hermes", "same-id"));
 
 const columns = buildCanonicalColumns([
   normalized,
-  normalizeFederatedTask({ id: "same-id", title: "Done", column: "done" }, {
-    backendId: "hermes", kind: "hermes", projectKey: "research",
-  }),
+  normalizeFederatedTask(
+    { id: "same-id", title: "Done", column: "done" },
+    {
+      backendId: "hermes",
+      kind: "hermes",
+      projectKey: "research",
+    },
+  ),
 ]);
 assert.equal(columns.length, 7);
 assert.equal(columns.find((column) => column.id === "ready").tasks.length, 1);
@@ -158,16 +223,25 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-kanban-projects-
 try {
   const storePath = path.join(tempDir, "projects.json");
   const store = createKanbanProjectStore(storePath);
-  const project = store.upsertProject({ slug: "Agent Harness", name: "Agent Harness 研究报告" }, 100);
+  const project = store.upsertProject(
+    { slug: "Agent Harness", name: "Agent Harness 研究报告" },
+    100,
+  );
   assert.equal(project.key, "agent-harness");
   assert.equal(store.listProjects()[0].name, "Agent Harness 研究报告");
   store.bindTask("openclaw", "card/1", "agent-harness");
   assert.equal(store.projectForTask("openclaw", "card/1"), "agent-harness");
-  assert.equal(createKanbanProjectStore(storePath).projectForTask("openclaw", "card/1"), "agent-harness");
+  assert.equal(
+    createKanbanProjectStore(storePath).projectForTask("openclaw", "card/1"),
+    "agent-harness",
+  );
   assert.equal(store.deleteProject("agent-harness"), true);
   assert.equal(store.listProjects().length, 0);
-  assert.equal(store.projectForTask("openclaw", "card/1"), null,
-    "deleting a project must clear its task bindings");
+  assert.equal(
+    store.projectForTask("openclaw", "card/1"),
+    null,
+    "deleting a project must clear its task bindings",
+  );
   assert.throws(() => store.deleteProject("default"), /Default/u);
   store.removeTaskBinding("openclaw", "card/1");
   assert.equal(store.projectForTask("openclaw", "card/1"), null);

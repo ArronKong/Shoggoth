@@ -100,10 +100,7 @@ export default function ProviderLogo({ name }: { name: string }) {
   // 认不出的 provider 也占位：少一个图标不能让整列名字错位。
   if (!svg) return <span className={styles.logo} aria-hidden="true" />;
   return (
-    <span
-      className={styles.logo}
-      aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized HTML rendering
+    <span className={styles.logo} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />
   );
 }

@@ -13,39 +13,91 @@ try {
   const sourceText = "请记住我更喜欢简洁回答";
   const quote = "喜欢简洁回答";
   const entry = {
-    operationId: "save-1", profileId: "profile-1", memoryId: "memory-1", memoryRevision: 1,
-    contentHash: hash("用户喜欢简洁回答"), origin: "conversation", runId: "run-1",
-    sessionId: "session-1", eventId: "event-1", eventTextHash: hash(sourceText),
-    quoteHash: hash(quote), quoteStartUtf16: sourceText.indexOf(quote),
-    quoteEndUtf16: sourceText.indexOf(quote) + quote.length, observedAt: 1000,
+    operationId: "save-1",
+    profileId: "profile-1",
+    memoryId: "memory-1",
+    memoryRevision: 1,
+    contentHash: hash("用户喜欢简洁回答"),
+    origin: "conversation",
+    runId: "run-1",
+    sessionId: "session-1",
+    eventId: "event-1",
+    eventTextHash: hash(sourceText),
+    quoteHash: hash(quote),
+    quoteStartUtf16: sourceText.indexOf(quote),
+    quoteEndUtf16: sourceText.indexOf(quote) + quote.length,
+    observedAt: 1000,
   };
   const store = new MemoryProvenanceStore({ paths: fixture.paths });
   store.open();
   assert.deepEqual(store.append(entry), entry);
   assert.deepEqual(store.append({ ...entry, observedAt: 2000 }), entry, "同一操作重试幂等");
-  assert.throws(() => store.append({ ...entry, eventId: "event-2" }), { code: "MEMORY_PROVENANCE_CONFLICT" });
-  assert.deepEqual(store.findForItem("profile-1", { id: "memory-1", content: "用户喜欢简洁回答" }), entry);
-  assert.equal(store.findForItem("profile-1", { id: "memory-1", content: "用户喜欢详细回答" }), null);
+  assert.throws(() => store.append({ ...entry, eventId: "event-2" }), {
+    code: "MEMORY_PROVENANCE_CONFLICT",
+  });
+  assert.deepEqual(
+    store.findForItem("profile-1", { id: "memory-1", content: "用户喜欢简洁回答" }),
+    entry,
+  );
+  assert.equal(
+    store.findForItem("profile-1", { id: "memory-1", content: "用户喜欢详细回答" }),
+    null,
+  );
   const importEntry = {
-    operationId: "import-1", profileId: "profile-1", memoryId: "import-memory-1",
-    memoryRevision: 2, contentHash: hash("Imported fact"), origin: "import",
-    runId: null, sessionId: null, eventId: null, eventTextHash: null,
-    quoteHash: null, quoteStartUtf16: null, quoteEndUtf16: null,
-    importFile: { name: "MEMORY.md", fileHash: hash("original file bytes"),
-      sourceRef: `codex-memory:${"a".repeat(32)}` }, observedAt: 2000,
+    operationId: "import-1",
+    profileId: "profile-1",
+    memoryId: "import-memory-1",
+    memoryRevision: 2,
+    contentHash: hash("Imported fact"),
+    origin: "import",
+    runId: null,
+    sessionId: null,
+    eventId: null,
+    eventTextHash: null,
+    quoteHash: null,
+    quoteStartUtf16: null,
+    quoteEndUtf16: null,
+    importFile: {
+      name: "MEMORY.md",
+      fileHash: hash("original file bytes"),
+      sourceRef: `codex-memory:${"a".repeat(32)}`,
+    },
+    observedAt: 2000,
   };
   assert.deepEqual(store.append(importEntry), importEntry);
-  assert.throws(() => store.append({ ...importEntry, operationId: "bad-path",
-    importFile: { ...importEntry.importFile, name: "/private/secret.md" } }),
-  { code: "MEMORY_PROVENANCE_INVALID" });
-  const legacyImport = { ...entry, operationId: "legacy-import", memoryId: "old-import",
-    origin: "import", runId: null, sessionId: null, eventId: null, eventTextHash: null,
-    quoteHash: null, quoteStartUtf16: null, quoteEndUtf16: null };
+  assert.throws(
+    () =>
+      store.append({
+        ...importEntry,
+        operationId: "bad-path",
+        importFile: { ...importEntry.importFile, name: "/private/secret.md" },
+      }),
+    { code: "MEMORY_PROVENANCE_INVALID" },
+  );
+  const legacyImport = {
+    ...entry,
+    operationId: "legacy-import",
+    memoryId: "old-import",
+    origin: "import",
+    runId: null,
+    sessionId: null,
+    eventId: null,
+    eventTextHash: null,
+    quoteHash: null,
+    quoteStartUtf16: null,
+    quoteEndUtf16: null,
+  };
   assert.deepEqual(store.append(legacyImport), legacyImport);
   const target = path.join(fixture.paths.agentsDir, "profile-1", "memory", "provenance.jsonl");
-  assert.deepEqual(fs.readFileSync(target, "utf8").trim().split("\n")
-    .map((line) => JSON.parse(line).schemaVersion), [1, 2, 1],
-  "新旧来源记录可以共存，不迁移旧版 journal");
+  assert.deepEqual(
+    fs
+      .readFileSync(target, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).schemaVersion),
+    [1, 2, 1],
+    "新旧来源记录可以共存，不迁移旧版 journal",
+  );
   assert.equal(fs.readFileSync(target, "utf8").includes(sourceText), false, "旁表不复制原话");
   store.close();
 

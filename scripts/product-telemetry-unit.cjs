@@ -8,7 +8,11 @@ const test = require("node:test");
 const { createProductTelemetry } = require("../app/core/product-telemetry");
 const { createConfigStore } = require("../app/core/config-store");
 const { STATE_VERSION, validateState } = require("../app/core/product-telemetry-store");
-const { CONNECTOR_USAGE_EVENT, LIMITS, validateTelemetryEvent } = require("../app/core/product-telemetry-schema");
+const {
+  CONNECTOR_USAGE_EVENT,
+  LIMITS,
+  validateTelemetryEvent,
+} = require("../app/core/product-telemetry-schema");
 const { BUILD, fakeClock, tempProfile } = require("./helpers/product-telemetry-fixtures.cjs");
 
 function fixture(options = {}) {
@@ -20,22 +24,39 @@ function fixture(options = {}) {
   const instances = [];
   const make = (overrides = {}) => {
     const instance = createProductTelemetry({
-      statePath: profile.statePath, configStore: config, clock, buildConfig: BUILD,
-      transport: { async sendBatch(events) {
-        // Budget and day receipt MUST already be on disk when transport is called.
-        const stored = JSON.parse(fs.readFileSync(profile.statePath, "utf8"));
-        for (const event of events) assert.ok(stored.outbox.find((row) => row.event.uuid === event.uuid)?.attemptsTotal > 0);
-        sent.push(JSON.parse(JSON.stringify(events)));
-        return { kind: "ok" };
-      } },
-      ...options, ...overrides,
+      statePath: profile.statePath,
+      configStore: config,
+      clock,
+      buildConfig: BUILD,
+      transport: {
+        async sendBatch(events) {
+          // Budget and day receipt MUST already be on disk when transport is called.
+          const stored = JSON.parse(fs.readFileSync(profile.statePath, "utf8"));
+          for (const event of events)
+            assert.ok(
+              stored.outbox.find((row) => row.event.uuid === event.uuid)?.attemptsTotal > 0,
+            );
+          sent.push(JSON.parse(JSON.stringify(events)));
+          return { kind: "ok" };
+        },
+      },
+      ...options,
+      ...overrides,
     });
     instances.push(instance);
     return instance;
   };
-  return { ...profile, clock, config, sent, make,
+  return {
+    ...profile,
+    clock,
+    config,
+    sent,
+    make,
     read: () => JSON.parse(fs.readFileSync(profile.statePath, "utf8")),
-    cleanup() { for (const item of instances) item.close(); profile.cleanup(); },
+    cleanup() {
+      for (const item of instances) item.close();
+      profile.cleanup();
+    },
   };
 }
 
@@ -66,7 +87,9 @@ test("idle start creates neither identity nor state; first real activity persist
     c.close();
     assert.equal(f.clock.timers.size, 0);
     assert.equal(c.recordActivity(), false);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("same-day restart/upgrade preserves identity and does not create another logical day", async () => {
@@ -87,17 +110,21 @@ test("same-day restart/upgrade preserves identity and does not create another lo
     assert.equal(c.recordActivity(), true);
     assert.equal(f.read().distinctId, event.distinct_id);
     assert.notEqual(f.read().outbox[0].event.uuid, event.uuid);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("Inspiration inventory retries an unavailable source and retains the first complete snapshot per UTC day", async () => {
   let counts;
   let reads = 0;
-  const f = fixture({ async readInspirationCounts() {
-    reads++;
-    if (!counts) throw new Error("source unavailable");
-    return counts;
-  } });
+  const f = fixture({
+    async readInspirationCounts() {
+      reads++;
+      if (!counts) throw new Error("source unavailable");
+      return counts;
+    },
+  });
   try {
     const first = f.make();
     assert.equal(reads, 0);
@@ -123,19 +150,24 @@ test("Inspiration inventory retries an unavailable source and retains the first 
     await new Promise(setImmediate);
     await reopened.flush();
     await reopened.flush();
-    const daily = f.sent.flat().filter(event => event.event === "shoggoth_daily_feature_usage");
+    const daily = f.sent.flat().filter((event) => event.event === "shoggoth_daily_feature_usage");
     assert.equal(daily.length, 1);
     assert.equal(daily[0].properties.inspiration_total_count, 0);
     assert.equal(reads, 3);
     reopened.close();
     const snapshot = f.read().detail.draft.properties;
-    for (const [key, value] of Object.entries(counts)) assert.equal(snapshot[`inspiration_${key}_count`], value);
-  } finally { f.cleanup(); }
+    for (const [key, value] of Object.entries(counts))
+      assert.equal(snapshot[`inspiration_${key}_count`], value);
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("Inspiration inventory stays off in the basic tier and discards revoked or late reads", async () => {
   const pending = [];
-  const f = fixture({ readInspirationCounts: () => new Promise(resolve => pending.push(resolve)) });
+  const f = fixture({
+    readInspirationCounts: () => new Promise((resolve) => pending.push(resolve)),
+  });
   try {
     f.config.writeTelemetryPreferences("detailedEnabled", false);
     const c = f.make();
@@ -159,10 +191,15 @@ test("Inspiration inventory stays off in the basic tier and discards revoked or 
     await new Promise(setImmediate);
     c.close();
     const saved = f.read();
-    assert.equal(saved.outbox.some(row => row.event.event === "shoggoth_daily_feature_usage"), false);
+    assert.equal(
+      saved.outbox.some((row) => row.event.event === "shoggoth_daily_feature_usage"),
+      false,
+    );
     assert.equal(saved.detail.draft.properties.report_day, "2026-09-11");
     assert.equal(saved.detail.draft.properties.inspiration_total_count, 3);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("UTC midnight, month end, leap day and old-clock rollback use a bounded watermark", () => {
@@ -173,7 +210,10 @@ test("UTC midnight, month end, leap day and old-clock rollback use a bounded wat
     assert.equal(c.recordActivity(), true);
     f.clock.set("2024-03-01T00:00:00.000Z");
     assert.equal(c.recordActivity(), true);
-    assert.deepEqual(f.read().outbox.map((row) => row.event.properties.report_day), ["2024-02-29", "2024-03-01"]);
+    assert.deepEqual(
+      f.read().outbox.map((row) => row.event.properties.report_day),
+      ["2024-02-29", "2024-03-01"],
+    );
     f.clock.set("2026-09-30T23:59:59.999Z");
     assert.equal(c.recordActivity(), true);
     f.clock.advance(1);
@@ -184,22 +224,42 @@ test("UTC midnight, month end, leap day and old-clock rollback use a bounded wat
     }
     assert.equal(f.read().lastActiveDay, "2026-10-01");
     assert.ok(f.read().outbox.length <= 2);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("unpackaged/disabled/unconfigured builds have zero state, timers, transport calls or config reads", async () => {
-  for (const patch of [{ isPackaged: false }, { exportEnabled: false }, { projectToken: "" }, { region: "other" }]) {
+  for (const patch of [
+    { isPackaged: false },
+    { exportEnabled: false },
+    { projectToken: "" },
+    { region: "other" },
+  ]) {
     const f = fixture();
     try {
       let touched = 0;
-      const c = f.make({ buildConfig: { ...BUILD, ...patch }, configStore: { getTelemetryPreferences() { touched++; } },
-        transport: { sendBatch() { touched++; } } });
+      const c = f.make({
+        buildConfig: { ...BUILD, ...patch },
+        configStore: {
+          getTelemetryPreferences() {
+            touched++;
+          },
+        },
+        transport: {
+          sendBatch() {
+            touched++;
+          },
+        },
+      });
       assert.equal(c.recordActivity(), false);
       await c.flush();
       assert.equal(touched, 0);
       assert.equal(f.clock.timers.size, 0);
       assert.equal(fs.existsSync(f.statePath), false);
-    } finally { f.cleanup(); }
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
@@ -222,7 +282,9 @@ test("configuration faults pause without resetting files; lost config with exist
     f.config.ensure({ telemetryDisabled: true });
     assert.equal(restarted.recordActivity(), false, "startup anomaly stays paused in this process");
     assert.equal(fs.readFileSync(f.statePath, "utf8"), original);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("new install waits for config initialization; generic writes do not change telemetry preferences", async () => {
@@ -237,15 +299,31 @@ test("new install waits for config initialization; generic writes do not change 
     assert.equal(c.recordActivity(), true);
     await c.flush();
     assert.equal(f.sent.length, 1);
-    assert.deepEqual(Object.keys(f.sent[0][0].properties).sort(), ["$geoip_disable", "$process_person_profile", "app_version", "arch", "os_family", "policy_version", "report_day", "schema_version"]);
-  } finally { f.cleanup(); }
+    assert.deepEqual(Object.keys(f.sent[0][0].properties).sort(), [
+      "$geoip_disable",
+      "$process_person_profile",
+      "app_version",
+      "arch",
+      "os_family",
+      "policy_version",
+      "report_day",
+      "schema_version",
+    ]);
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("retry events are immutable and persisted budgets/backoff survive restart", async () => {
   const f = fixture();
   try {
     const calls = [];
-    const transport = { async sendBatch(events) { calls.push(structuredClone(events)); return { kind: "retry" }; } };
+    const transport = {
+      async sendBatch(events) {
+        calls.push(structuredClone(events));
+        return { kind: "retry" };
+      },
+    };
     let c = f.make({ transport });
     c.recordActivity();
     const original = f.read().outbox[0].event;
@@ -270,18 +348,30 @@ test("retry events are immutable and persisted budgets/backoff survive restart",
     assert.equal(f.read().outbox[0].attemptsTotal, 11);
     assert.equal(f.read().outbox[0].attemptsToday, 1);
     for (const batch of calls) assert.deepEqual(batch, [original]);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("70 total attempts and seven-day TTL bound offline/repeated restart data", async () => {
   const f = fixture();
   try {
     let attempts = 0;
-    const c = f.make({ transport: { async sendBatch() { attempts++; return { kind: "retry" }; } } });
+    const c = f.make({
+      transport: {
+        async sendBatch() {
+          attempts++;
+          return { kind: "retry" };
+        },
+      },
+    });
     c.recordActivity();
     for (let day = 10; day <= 16; day++) {
       f.clock.set(`2026-09-${day}T03:00:00Z`);
-      for (let n = 0; n < 10; n++) { await c.flush(); f.clock.advance(LIMITS.retryMaxMs); }
+      for (let n = 0; n < 10; n++) {
+        await c.flush();
+        f.clock.advance(LIMITS.retryMaxMs);
+      }
     }
     assert.equal(attempts, 70);
     await c.flush();
@@ -291,7 +381,9 @@ test("70 total attempts and seven-day TTL bound offline/repeated restart data", 
     await c.flush();
     assert.equal(attempts, 70, "expired events must not be dispatched");
     assert.equal(f.read().outbox.length, 0);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("six-day offline events retain original timestamp and the queue stays bounded over months", async () => {
@@ -305,17 +397,27 @@ test("six-day offline events retain original timestamp and the queue stays bound
     c = f.make();
     await c.flush();
     assert.deepEqual(f.sent, [[event]]);
-    for (let n = 0; n < 200; n++) { f.clock.advance(86_400_000); c.recordActivity(); }
+    for (let n = 0; n < 200; n++) {
+      f.clock.advance(86_400_000);
+      c.recordActivity();
+    }
     assert.ok(f.read().outbox.length <= 7);
     assert.ok(fs.statSync(f.statePath).size < LIMITS.stateBytes);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("permanent receiver failures persist until a maintainer transport revision changes", async () => {
   const f = fixture();
   try {
     let calls = 0;
-    const transport = { async sendBatch() { calls++; return { kind: "pause", code: "http_rejected" }; } };
+    const transport = {
+      async sendBatch() {
+        calls++;
+        return { kind: "pause", code: "http_rejected" };
+      },
+    };
     let c = f.make({ transport });
     c.recordActivity();
     await c.flush();
@@ -323,7 +425,11 @@ test("permanent receiver failures persist until a maintainer transport revision 
     c.close();
     f.clock.advance(86_400_000);
     c = f.make({ transport });
-    assert.equal(c.recordActivity(), true, "receiver pause must not turn into an unbounded collection buffer");
+    assert.equal(
+      c.recordActivity(),
+      true,
+      "receiver pause must not turn into an unbounded collection buffer",
+    );
     await c.flush();
     assert.equal(calls, 1);
     c.close();
@@ -332,7 +438,9 @@ test("permanent receiver failures persist until a maintainer transport revision 
     assert.equal(f.sent.length, 1);
     assert.equal(f.sent[0].length, 2);
     assert.equal(f.read().pausedReason, null);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("single flight, next-day activity during ACK, cancellation and late ACK are isolated", async () => {
@@ -341,9 +449,17 @@ test("single flight, next-day activity during ACK, cancellation and late ACK are
     let resolve;
     let signal;
     let calls = 0;
-    const c = f.make({ transport: { sendBatch(_events, opts) {
-      calls++; signal = opts.signal; return new Promise((done) => { resolve = done; });
-    } } });
+    const c = f.make({
+      transport: {
+        sendBatch(_events, opts) {
+          calls++;
+          signal = opts.signal;
+          return new Promise((done) => {
+            resolve = done;
+          });
+        },
+      },
+    });
     c.recordActivity();
     const first = c.flush();
     const second = c.flush();
@@ -365,7 +481,9 @@ test("single flight, next-day activity during ACK, cancellation and late ACK are
     await last;
     assert.equal(fs.readFileSync(f.statePath, "utf8"), before);
     assert.equal(f.clock.timers.size, 0);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("failed initial write sends nothing; failed ACK commit can only retry the original event", async () => {
@@ -373,7 +491,10 @@ test("failed initial write sends nothing; failed ACK commit can only retry the o
   const originalRename = fs.renameSync;
   try {
     let c = f.make();
-    fs.renameSync = (from, to) => { if (to === f.statePath) throw new Error("synthetic ENOSPC"); return originalRename(from, to); };
+    fs.renameSync = (from, to) => {
+      if (to === f.statePath) throw new Error("synthetic ENOSPC");
+      return originalRename(from, to);
+    };
     assert.equal(c.recordActivity(), false);
     await c.flush();
     assert.equal(f.sent.length, 0);
@@ -381,11 +502,18 @@ test("failed initial write sends nothing; failed ACK commit can only retry the o
     c.close();
     fs.renameSync = originalRename;
     const calls = [];
-    c = f.make({ transport: { async sendBatch(events) {
-      calls.push(structuredClone(events));
-      fs.renameSync = (from, to) => { if (to === f.statePath) throw new Error("synthetic ACK disk failure"); return originalRename(from, to); };
-      return { kind: "ok" };
-    } } });
+    c = f.make({
+      transport: {
+        async sendBatch(events) {
+          calls.push(structuredClone(events));
+          fs.renameSync = (from, to) => {
+            if (to === f.statePath) throw new Error("synthetic ACK disk failure");
+            return originalRename(from, to);
+          };
+          return { kind: "ok" };
+        },
+      },
+    });
     c.recordActivity();
     await c.flush();
     assert.equal(c.getStatus().pausedReason, "state_error");
@@ -396,11 +524,24 @@ test("failed initial write sends nothing; failed ACK commit can only retry the o
     c = f.make();
     await c.flush();
     assert.deepEqual(f.sent, calls);
-  } finally { fs.renameSync = originalRename; f.cleanup(); }
+  } finally {
+    fs.renameSync = originalRename;
+    f.cleanup();
+  }
 });
 
 test("corruption, unknown fields, oversized state, unsafe links/permissions and live edits fail closed", async () => {
-  for (const kind of ["unknown", "detail", "oversize", "version", "duplicate", "symlink", "hardlink", "permissions", "removed"]) {
+  for (const kind of [
+    "unknown",
+    "detail",
+    "oversize",
+    "version",
+    "duplicate",
+    "symlink",
+    "hardlink",
+    "permissions",
+    "removed",
+  ]) {
     const f = fixture();
     try {
       const c = f.make();
@@ -410,7 +551,8 @@ test("corruption, unknown fields, oversized state, unsafe links/permissions and 
       if (kind === "detail") s.outbox[0].event.event = "shoggoth_daily_feature_usage";
       if (kind === "version") s.version = 999;
       if (kind === "duplicate") s.outbox.push(structuredClone(s.outbox[0]));
-      if (["unknown", "detail", "version", "duplicate"].includes(kind)) fs.writeFileSync(f.statePath, JSON.stringify(s));
+      if (["unknown", "detail", "version", "duplicate"].includes(kind))
+        fs.writeFileSync(f.statePath, JSON.stringify(s));
       if (kind === "oversize") fs.writeFileSync(f.statePath, "x".repeat(LIMITS.stateBytes + 1));
       if (kind === "permissions") fs.chmodSync(f.statePath, 0o644);
       if (kind === "hardlink") fs.linkSync(f.statePath, path.join(f.root, "hardlink"));
@@ -429,7 +571,9 @@ test("corruption, unknown fields, oversized state, unsafe links/permissions and 
         await restarted.flush();
         assert.equal(f.sent.length, 0);
       }
-    } finally { f.cleanup(); }
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
@@ -443,7 +587,8 @@ test("a competing writer or crash-left scratch file never overwrites unknown sta
     assert.equal(second.recordActivity(), false);
     assert.equal(second.getStatus().pausedReason, "state_error");
     assert.equal(fs.readFileSync(f.statePath, "utf8"), original);
-    first.close(); second.close();
+    first.close();
+    second.close();
     const scratch = `${f.statePath}.tmp`;
     fs.writeFileSync(scratch, "SECRET_CANARY existing scratch", { flag: "wx", mode: 0o600 });
     const restarted = f.make();
@@ -452,7 +597,9 @@ test("a competing writer or crash-left scratch file never overwrites unknown sta
     assert.equal(f.sent.length, 0);
     assert.equal(fs.readFileSync(f.statePath, "utf8"), original);
     assert.equal(fs.readFileSync(scratch, "utf8"), "SECRET_CANARY existing scratch");
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 function detail(c, kind, payload, epoch = c.getSettings().detailedEpoch) {
@@ -460,12 +607,28 @@ function detail(c, kind, payload, epoch = c.getSettings().detailedEpoch) {
 }
 
 function startChat(c, operationId = randomUUID()) {
-  return { operationId, started: detail(c, "feature_start", { operationId, feature: "chat_send", backendType: "shoggoth" }) };
+  return {
+    operationId,
+    started: detail(c, "feature_start", {
+      operationId,
+      feature: "chat_send",
+      backendType: "shoggoth",
+    }),
+  };
 }
 
 function finishChat(c, operationId, epoch) {
-  return detail(c, "feature_end", { operationId, outcome: "success", errorKind: null,
-    usage: { runtimeType: "codex", providerId: "openai", modelId: "openai/gpt-6.1-sol" } }, epoch);
+  return detail(
+    c,
+    "feature_end",
+    {
+      operationId,
+      outcome: "success",
+      errorKind: null,
+      usage: { runtimeType: "codex", providerId: "openai", modelId: "openai/gpt-6.1-sol" },
+    },
+    epoch,
+  );
 }
 
 test("a native chat finalized after restarting counts its outcome and first success exactly once", async () => {
@@ -489,7 +652,10 @@ test("a native chat finalized after restarting counts its outcome and first succ
     const settled = f.read();
     assert.equal(settled.detail.draft.properties.chat_send_success_count, 1);
     assert.deepEqual(settled.detail.pendingChats, []);
-    assert.equal(settled.outbox.filter(row => row.event.properties.step === "first_chat_succeeded").length, 1);
+    assert.equal(
+      settled.outbox.filter((row) => row.event.properties.step === "first_chat_succeeded").length,
+      1,
+    );
     assert.equal(finishChat(reopened, operationId), false);
     reopened.close();
 
@@ -498,14 +664,22 @@ test("a native chat finalized after restarting counts its outcome and first succ
     f.clock.advance(86_400_000);
     for (let batch = 0; batch < 3; batch++) await again.flush();
     const sent = f.sent.flat();
-    const daily = sent.find(event => event.event === "shoggoth_daily_feature_usage");
+    const daily = sent.find((event) => event.event === "shoggoth_daily_feature_usage");
     assert.equal(daily.properties.chat_send_attempt_count, 1);
     assert.equal(daily.properties.chat_send_success_count, 1);
-    assert.equal(Object.keys(daily.properties).some(key => key.startsWith("chat_send_duration_")), false,
-      "recovery time cannot measure the duration of a completed turn");
-    assert.equal(sent.filter(event => event.properties.step === "first_chat_succeeded").length, 1);
+    assert.equal(
+      Object.keys(daily.properties).some((key) => key.startsWith("chat_send_duration_")),
+      false,
+      "recovery time cannot measure the duration of a completed turn",
+    );
+    assert.equal(
+      sent.filter((event) => event.properties.step === "first_chat_succeeded").length,
+      1,
+    );
     assert.equal(JSON.stringify(sent).includes(operationId), false);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("a restored chat result uses the observed UTC day and an expired attempt stays unmatched", async () => {
@@ -520,14 +694,27 @@ test("a restored chat result uses the observed UTC day and an expired attempt st
     f.clock.advance(86_400_000);
 
     const reopened = f.make();
-    assert.equal(detail(reopened, "feature_end", {
-      operationId: failed, outcome: "error", errorKind: "timeout", usage: null,
-    }), true);
-    assert.equal(detail(reopened, "feature_end", {
-      operationId: canceled, outcome: "canceled", errorKind: null, usage: null,
-    }), true);
+    assert.equal(
+      detail(reopened, "feature_end", {
+        operationId: failed,
+        outcome: "error",
+        errorKind: "timeout",
+        usage: null,
+      }),
+      true,
+    );
+    assert.equal(
+      detail(reopened, "feature_end", {
+        operationId: canceled,
+        outcome: "canceled",
+        errorKind: null,
+        usage: null,
+      }),
+      true,
+    );
     const saved = f.read();
-    const started = saved.outbox.find(row => row.event.event === "shoggoth_daily_feature_usage").event.properties;
+    const started = saved.outbox.find((row) => row.event.event === "shoggoth_daily_feature_usage")
+      .event.properties;
     const finished = saved.detail.draft.properties;
     assert.equal(started.chat_send_attempt_count, 3);
     assert.notEqual(finished.report_day, started.report_day);
@@ -542,7 +729,9 @@ test("a restored chat result uses the observed UTC day and an expired attempt st
     assert.equal(finishChat(expired, stale), false);
     await expired.flush();
     assert.deepEqual(f.read().detail.pendingChats, []);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("matched actions, observed configuration, and steps seal by UTC day with separate batches", async () => {
@@ -561,21 +750,33 @@ test("matched actions, observed configuration, and steps seal by UTC day with se
     assert.equal(detail(c, "onboarding_step", { step: "configuration_started" }), true);
     assert.equal(detail(c, "onboarding_step", { step: "configuration_started" }), false);
     assert.equal(detail(c, "onboarding_step", { step: "connection_verified" }), true);
-    assert.equal(detail(c, "onboarding_step", { step: "first_chat_succeeded" }), false, "requires a correlated successful chat");
+    assert.equal(
+      detail(c, "onboarding_step", { step: "first_chat_succeeded" }),
+      false,
+      "requires a correlated successful chat",
+    );
     f.clock.advance(1200);
     assert.equal(finishChat(c, operationId), true);
     assert.equal(finishChat(c, operationId), false);
-    assert.equal(detail(c, "configuration_snapshot", { dimension: "model", values: {
-      configured_model_ids: ["custom", "openai/gpt-6.1-sol"], configured_model_count: 2,
-    } }), true);
+    assert.equal(
+      detail(c, "configuration_snapshot", {
+        dimension: "model",
+        values: {
+          configured_model_ids: ["custom", "openai/gpt-6.1-sol"],
+          configured_model_count: 2,
+        },
+      }),
+      true,
+    );
     f.clock.advance(1000);
     await f.clock.runDue();
     assert.equal(f.read().detail.draft.properties.chat_send_duration_s1_5_count, 1);
     await c.flush();
     await c.flush();
-    assert.deepEqual(f.sent.map(batch => batch.map(row => row.event)), [
-      ["shoggoth_app_active"], Array(3).fill("shoggoth_onboarding_step"),
-    ]);
+    assert.deepEqual(
+      f.sent.map((batch) => batch.map((row) => row.event)),
+      [["shoggoth_app_active"], Array(3).fill("shoggoth_onboarding_step")],
+    );
     assert.equal(f.read().detail.draft.properties.report_day, "2026-09-10");
     c.close();
     const restarted = f.make();
@@ -590,21 +791,33 @@ test("matched actions, observed configuration, and steps seal by UTC day with se
     assert.deepEqual(daily.properties.used_runtime_types, ["codex"]);
     assert.deepEqual(daily.properties.used_model_ids, ["openai/gpt-6.1-sol"]);
     assert.equal(daily.properties.model_resolution_known_count, 1);
-    assert.equal(f.read().lastActiveDay, "2026-09-10", "flushing and completing a day never create activity");
+    assert.equal(
+      f.read().lastActiveDay,
+      "2026-09-10",
+      "flushing and completing a day never create activity",
+    );
     assert.equal(f.read().detail.draft, null);
     assert.equal(await restarted.flush(), false);
     assert.equal(f.sent.length, 3);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("detailed opt-out preserves a basic flight; late ends and old epochs stay discarded after re-enable", async () => {
   const f = fixture();
   try {
     let settle, signal;
-    const c = f.make({ transport: { sendBatch(_batch, opts) {
-      signal = opts.signal;
-      return new Promise(resolve => { settle = resolve; });
-    } } });
+    const c = f.make({
+      transport: {
+        sendBatch(_batch, opts) {
+          signal = opts.signal;
+          return new Promise((resolve) => {
+            settle = resolve;
+          });
+        },
+      },
+    });
     c.recordActivity();
     const first = c.getSettings();
     const { operationId } = startChat(c);
@@ -627,18 +840,26 @@ test("detailed opt-out preserves a basic flight; late ends and old epochs stay d
     assert.equal(finishChat(c, operationId, first.detailedEpoch), false);
     assert.equal(finishChat(c, operationId, resumed.settings.detailedEpoch), false);
     assert.equal(startChat(c).started, true);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("total opt-out aborts detail in flight, discards both levels, and preserves a disabled child across restart", async () => {
   const f = fixture();
   try {
     let settle, activeSignal;
-    const c = f.make({ transport: { sendBatch(batch, { signal }) {
-      if (batch[0].event === "shoggoth_app_active") return Promise.resolve({ kind: "ok" });
-      activeSignal = signal;
-      return new Promise(resolve => { settle = resolve; });
-    } } });
+    const c = f.make({
+      transport: {
+        sendBatch(batch, { signal }) {
+          if (batch[0].event === "shoggoth_app_active") return Promise.resolve({ kind: "ok" });
+          activeSignal = signal;
+          return new Promise((resolve) => {
+            settle = resolve;
+          });
+        },
+      },
+    });
     c.recordActivity();
     const old = c.getSettings();
     const identity = f.read().distinctId;
@@ -649,13 +870,20 @@ test("total opt-out aborts detail in flight, discards both levels, and preserves
     assert.ok(activeSignal);
     const closed = c.setPreference("enabled", false);
     assert.equal(closed.error, null);
-    assert.equal(closed.settings.detailedEnabled, true, "the child preference is saved independently");
+    assert.equal(
+      closed.settings.detailedEnabled,
+      true,
+      "the child preference is saved independently",
+    );
     assert.equal(activeSignal.aborted, true);
     assert.equal(f.read().outbox.length, 0);
     assert.equal(f.read().detail.draft, null);
     settle({ kind: "ok" });
     await flight;
-    assert.equal(c.recordSignal({ kind: "activity", collectionEpoch: old.basicEpoch, payload: {} }), false);
+    assert.equal(
+      c.recordSignal({ kind: "activity", collectionEpoch: old.basicEpoch, payload: {} }),
+      false,
+    );
     c.close();
     const restarted = f.make();
     assert.equal(restarted.getSettings().enabled, false);
@@ -673,7 +901,9 @@ test("total opt-out aborts detail in flight, discards both levels, and preserves
     assert.equal(reopened.recordActivity(), true);
     assert.equal(f.read().distinctId, identity);
     assert.equal(startChat(reopened).started, false);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("failed close write pauses the process; a saved false survives failed queue cleanup and prevents re-enable", async () => {
@@ -706,7 +936,9 @@ test("failed close write pauses the process; a saved false survives failed queue
     assert.equal(restarted.recordActivity(), false);
     await restarted.flush();
     assert.equal(f.sent.length, 0);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("legacy basic state keeps the exact queued event and installation ID when migrating", async () => {
@@ -728,13 +960,19 @@ test("legacy basic state keeps the exact queued event and installation ID when m
     assert.deepEqual(f.sent, [[legacy.outbox[0].event]]);
     assert.equal(f.read().version, STATE_VERSION);
     assert.equal(f.read().distinctId, legacy.distinctId);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("DNT, application and CI overrides purge a previous queue without changing saved preferences", async () => {
   const { telemetryEnvironmentOverride } = require("../app/product-telemetry-build-config");
-  for (const [name, reason] of [["DO_NOT_TRACK", "environment"], ["SHOGGOTH_TELEMETRY_DISABLED", "environment"],
-    ["CI", "ci"], ["GITHUB_ACTIONS", "ci"]]) {
+  for (const [name, reason] of [
+    ["DO_NOT_TRACK", "environment"],
+    ["SHOGGOTH_TELEMETRY_DISABLED", "environment"],
+    ["CI", "ci"],
+    ["GITHUB_ACTIONS", "ci"],
+  ]) {
     const f = fixture();
     try {
       const original = f.make();
@@ -759,39 +997,57 @@ test("DNT, application and CI overrides purge a previous queue without changing 
       f.clock.advance(86_400_000);
       assert.equal(resumed.recordActivity(), true);
       await resumed.flush();
-      assert.deepEqual(f.sent.map(events => events.map(e => e.properties.report_day)), [["2026-09-11"]]);
-    } finally { f.cleanup(); }
+      assert.deepEqual(
+        f.sent.map((events) => events.map((e) => e.properties.report_day)),
+        [["2026-09-11"]],
+      );
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
 test("daily breakdown is bounded to two features and the completed-card flag deduplicates", async () => {
   const f = fixture();
   try {
-    const c = f.make(); c.recordActivity();
+    const c = f.make();
+    c.recordActivity();
     assert.equal(detail(c, "completed_background_task_opened", {}), true);
     assert.equal(detail(c, "completed_background_task_opened", {}), false);
     assert.equal(detail(c, "completed_background_task_opened", { taskId: "SECRET_CANARY" }), false);
     for (const feature of ["chat_send", "connector_auth", "task_create"]) {
       for (const errorKind of require("../app/core/product-telemetry-schema").catalog.errorKinds) {
         const operationId = randomUUID();
-        assert.equal(detail(c, "feature_start", { operationId, feature, backendType: "shoggoth" }), true);
-        assert.equal(detail(c, "feature_end", { operationId, outcome: "error", errorKind, usage: null }), true);
+        assert.equal(
+          detail(c, "feature_start", { operationId, feature, backendType: "shoggoth" }),
+          true,
+        );
+        assert.equal(
+          detail(c, "feature_end", { operationId, outcome: "error", errorKind, usage: null }),
+          true,
+        );
       }
     }
     c.close();
     const p = f.read().detail.draft.properties;
-    const counts = Object.keys(p).filter(k => /_error_.+_count$/.test(k));
+    const counts = Object.keys(p).filter((k) => /_error_.+_count$/.test(k));
     assert.equal(counts.length, 14);
-    assert.ok(counts.every(k => /^(chat_send|connector_auth)_error_/.test(k) && p[k] === 1));
-    assert.equal(p.error_timeout_count, 3); assert.equal(p.opened_completed_background_task, true);
+    assert.ok(counts.every((k) => /^(chat_send|connector_auth)_error_/.test(k) && p[k] === 1));
+    assert.equal(p.error_timeout_count, 3);
+    assert.equal(p.opened_completed_background_task, true);
     assert.ok(Buffer.byteLength(JSON.stringify(f.read().detail.draft)) <= LIMITS.eventBytes);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("upgrade preserves v2 queued events and only writes v3 fields to a new day's draft", async () => {
   const f = fixture();
   try {
-    const old = f.make(); old.recordActivity(); detail(old, "page_used", { page: "chat" }); old.close();
+    const old = f.make();
+    old.recordActivity();
+    detail(old, "page_used", { page: "chat" });
+    old.close();
     const state = f.read();
     state.version = 2;
     delete state.detail.pendingChats;
@@ -801,23 +1057,30 @@ test("upgrade preserves v2 queued events and only writes v3 fields to a new day'
     state.detail.draft.properties.catalog_version = 1;
     fs.writeFileSync(f.statePath, JSON.stringify(state));
     let reads = 0;
-    const c = f.make({ readInspirationCounts() {
-      reads++;
-      return { total: 0, seed: 0, root: 0, sprout: 0, result: 0, favorite: 0 };
-    } });
+    const c = f.make({
+      readInspirationCounts() {
+        reads++;
+        return { total: 0, seed: 0, root: 0, sprout: 0, result: 0, favorite: 0 };
+      },
+    });
     c.recordActivity();
     assert.equal(reads, 0);
     assert.equal(detail(c, "completed_background_task_opened", {}), false);
     await c.flush();
     assert.deepEqual(f.sent[0], [state.outbox[0].event]);
     f.clock.advance(86_400_000);
-    c.recordActivity(); detail(c, "completed_background_task_opened", {});
-    await c.flush(); await c.flush(); c.close();
+    c.recordActivity();
+    detail(c, "completed_background_task_opened", {});
+    await c.flush();
+    await c.flush();
+    c.close();
     assert.deepEqual(f.sent[2], [state.detail.draft]);
     assert.equal(f.read().detail.draft.properties.opened_completed_background_task, true);
     assert.equal(f.read().detail.draft.properties.observed_inspiration, true);
     assert.equal(reads, 1);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("Agent MCP projections survive restart once and send public success counts separately from installation events", async () => {
@@ -834,36 +1097,69 @@ test("Agent MCP projections survive restart once and send public success counts 
     await service.observe("custom", async () => ({ content: "private-marker" }), "github");
     await service.observe("custom", async () => ({}), "private-marker");
     await service.observe("custom", async () => ({ isError: true }), "notion");
-    await assert.rejects(service.observe("local", async () => { throw Error("private-marker"); }, "lark-cli"));
+    await assert.rejects(
+      service.observe(
+        "local",
+        async () => {
+          throw Error("private-marker");
+        },
+        "lark-cli",
+      ),
+    );
     ui.close();
     ui = f.make(options());
     f.clock.advance(86_400_000);
     await ui.flush();
     await ui.flush();
     await ui.flush();
-    const daily = f.sent.flat().filter(row => row.event === "shoggoth_daily_feature_usage");
+    const daily = f.sent.flat().filter((row) => row.event === "shoggoth_daily_feature_usage");
     assert.equal(daily.length, 1);
     assert.equal(daily[0].properties.mcp_call_registry_success_count, 1);
     assert.equal(daily[0].properties.mcp_call_custom_error_count, 1);
     assert.equal(daily[0].properties.mcp_call_local_unknown_count, 1);
     assert.equal(Object.hasOwn(daily[0].properties, "connector_call_counts"), false);
     assert.doesNotMatch(JSON.stringify(daily), /private-marker/);
-    const usageBatches = f.sent.filter(batch => batch.some(row => row.event === CONNECTOR_USAGE_EVENT));
+    const usageBatches = f.sent.filter((batch) =>
+      batch.some((row) => row.event === CONNECTOR_USAGE_EVENT),
+    );
     assert.equal(usageBatches.length, 1);
     assert.equal(usageBatches[0].length, 1);
     const [usage] = usageBatches[0];
     assert.equal(validateTelemetryEvent(usage), true);
     assert.notEqual(usage.distinct_id, daily[0].distinct_id);
     assert.equal(usage.timestamp, "2026-09-10T00:00:00.000Z");
-    assert.deepEqual(usage.properties, { report_day: "2026-09-10", connector_call_counts: { github: 2 },
-      $process_person_profile: false, $geoip_disable: true });
+    assert.deepEqual(usage.properties, {
+      report_day: "2026-09-10",
+      connector_call_counts: { github: 2 },
+      $process_person_profile: false,
+      $geoip_disable: true,
+    });
     assert.equal(validateTelemetryEvent({ ...usage, distinct_id: daily[0].distinct_id }), false);
-    assert.equal(validateTelemetryEvent({ ...usage, properties: { ...usage.properties, app_version: BUILD.appVersion } }), false);
-    assert.equal(validateTelemetryEvent({ ...usage, properties: { ...usage.properties, connector_call_counts: { "private-marker": 1 } } }), false);
+    assert.equal(
+      validateTelemetryEvent({
+        ...usage,
+        properties: { ...usage.properties, app_version: BUILD.appVersion },
+      }),
+      false,
+    );
+    assert.equal(
+      validateTelemetryEvent({
+        ...usage,
+        properties: { ...usage.properties, connector_call_counts: { "private-marker": 1 } },
+      }),
+      false,
+    );
 
     ui.recordActivity();
     let finish;
-    const inFlight = service.observe("custom", () => new Promise(resolve => { finish = resolve; }), "github");
+    const inFlight = service.observe(
+      "custom",
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      "github",
+    );
     ui.setPreference("enabled", false);
     assert.equal(fs.existsSync(path.join(path.dirname(f.statePath), "mcp-counts.json")), false);
     await service.observe("local", async () => ({}), "lark-cli");
@@ -871,7 +1167,9 @@ test("Agent MCP projections survive restart once and send public success counts 
     finish({});
     await inFlight;
     assert.equal(fs.existsSync(path.join(path.dirname(f.statePath), "mcp-counts.json")), false);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("Anonymous connector report keeps its event ID on retry and is purged when detailed sharing is disabled", async () => {
@@ -880,18 +1178,24 @@ test("Anonymous connector report keeps its event ID on retry and is purged when 
   try {
     const service = createMcpTelemetryBridge(f.root, f.clock.now);
     const attempts = [];
-    const make = () => f.make({ mcpTelemetry: createMcpTelemetryBridge(f.root, f.clock.now), transport: {
-      async sendBatch(events) {
-        if (events[0].event !== CONNECTOR_USAGE_EVENT) return { kind: "ok" };
-        attempts.push(events[0]);
-        return { kind: "retry" };
-      },
-    } });
+    const make = () =>
+      f.make({
+        mcpTelemetry: createMcpTelemetryBridge(f.root, f.clock.now),
+        transport: {
+          async sendBatch(events) {
+            if (events[0].event !== CONNECTOR_USAGE_EVENT) return { kind: "ok" };
+            attempts.push(events[0]);
+            return { kind: "retry" };
+          },
+        },
+      });
     let ui = make();
     ui.recordActivity();
     await service.observe("registry", async () => ({}), "notion");
     f.clock.advance(86_400_000);
-    await ui.flush(); await ui.flush(); await ui.flush();
+    await ui.flush();
+    await ui.flush();
+    await ui.flush();
     assert.equal(attempts.length, 1);
     ui.close();
     ui = make();
@@ -899,9 +1203,14 @@ test("Anonymous connector report keeps its event ID on retry and is purged when 
     await ui.flush();
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
     assert.equal(ui.setPreference("detailedEnabled", false).error, null);
-    assert.equal(f.read().outbox.some(row => row.event.event === CONNECTOR_USAGE_EVENT), false);
+    assert.equal(
+      f.read().outbox.some((row) => row.event.event === CONNECTOR_USAGE_EVENT),
+      false,
+    );
     f.clock.advance(60_000);
     await ui.flush();
     assert.equal(attempts.length, 2);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });

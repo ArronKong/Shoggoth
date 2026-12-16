@@ -7,37 +7,94 @@ const { notificationRollout } = require("./notification-policy");
 // The same horizon as the native sender's original notice-id cache. Never
 // extend a fact's lifetime merely because a duplicate was suppressed.
 const RETENTION = 7 * 86_400_000;
-const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const token = value => typeof value === "string" && value.length > 0 && value.length <= 1024
-  && !/[\u0000-\u001f\u007f]/u.test(value) && value.trim() === value;
+const digest = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const token = (value) =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= 1024 &&
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: preserve baseline control-character regex
+  !/[\u0000-\u001f\u007f]/u.test(value) &&
+  value.trim() === value;
 
 // Service-owned, verified metadata only. In particular a PR URL or title in a
 // model response does not establish a repository, head revision, or authority.
 function pullRequestFact({ accountId, repository, number, sha, change }) {
-  if (!token(accountId) || !token(repository) || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/iu.test(repository)
-    || !Number.isSafeInteger(number) || number < 1 || !token(sha) || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(sha)
-    || !token(change)) return null;
-  return { accountId, resource: `github.com/${repository.toLowerCase()}/pull/${number}`, version: sha.toLowerCase(), change };
+  if (
+    !token(accountId) ||
+    !token(repository) ||
+    !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/iu.test(repository) ||
+    !Number.isSafeInteger(number) ||
+    number < 1 ||
+    !token(sha) ||
+    !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(sha) ||
+    !token(change)
+  )
+    return null;
+  return {
+    accountId,
+    resource: `github.com/${repository.toLowerCase()}/pull/${number}`,
+    version: sha.toLowerCase(),
+    change,
+  };
 }
 
 // Only a single revalidated failed run is shared by heartbeat and a
 // background report. Never infer identity from the title or generated text.
 function failedRunFact(run, profileId, item) {
-  if (!run || run.profileId !== profileId || !token(run.id) || !["failed", "interrupted"].includes(run.status)
-    || !Number.isSafeInteger(run.eventSeq) || run.eventSeq < 0) return null;
-  const version = require("./proactive-service-protocol").digest([run.id, run.status, run.eventSeq, null, null]);
-  if (item && (item.runId !== run.id || item.reason !== "execution_failed" || item.requestId
-    || item.eventKey !== `run:${run.id}:execution_failed` || item.evidenceVersion !== version)) return null;
-  return { accountId: digest([profileId, run.runtimeAccountId ?? null]), resource: "run:" + run.id, version, change: run.status };
+  if (
+    !run ||
+    run.profileId !== profileId ||
+    !token(run.id) ||
+    !["failed", "interrupted"].includes(run.status) ||
+    !Number.isSafeInteger(run.eventSeq) ||
+    run.eventSeq < 0
+  )
+    return null;
+  const version = require("./proactive-service-protocol").digest([
+    run.id,
+    run.status,
+    run.eventSeq,
+    null,
+    null,
+  ]);
+  if (
+    item &&
+    (item.runId !== run.id ||
+      item.reason !== "execution_failed" ||
+      item.requestId ||
+      item.eventKey !== `run:${run.id}:execution_failed` ||
+      item.evidenceVersion !== version)
+  )
+    return null;
+  return {
+    accountId: digest([profileId, run.runtimeAccountId ?? null]),
+    resource: "run:" + run.id,
+    version,
+    change: run.status,
+  };
 }
 
 // Only an individually verified arrival may be shared. An analysis, a
 // digest of several messages or a pending decision has different meaning.
 function mailArrivalFact(binding, messageId) {
-  if (!binding || ![binding.accountId, binding.userId, binding.scope].every(token)
-    || typeof messageId !== "string" || !/^[0-9a-f]{1,64}$/iu.test(messageId)) return null;
-  return { accountId: digest([binding.provider ?? "composio", binding.accountId, binding.userId, binding.scope]),
-    resource: "gmail:" + messageId, version: messageId, change: "received" };
+  if (
+    !binding ||
+    ![binding.accountId, binding.userId, binding.scope].every(token) ||
+    typeof messageId !== "string" ||
+    !/^[0-9a-f]{1,64}$/iu.test(messageId)
+  )
+    return null;
+  return {
+    accountId: digest([
+      binding.provider ?? "composio",
+      binding.accountId,
+      binding.userId,
+      binding.scope,
+    ]),
+    resource: "gmail:" + messageId,
+    version: messageId,
+    change: "received",
+  };
 }
 
 function destination(target) {
@@ -54,12 +111,19 @@ function destination(target) {
 function identity(input) {
   const { source, target, fact, userId, visibility, repeat, approval } = input.coordination;
   const scope = destination(target);
-  if (!scope || (userId !== undefined && !token(userId)) || (visibility !== undefined && !token(visibility))) return null;
+  if (
+    !scope ||
+    (userId !== undefined && !token(userId)) ||
+    (visibility !== undefined && !token(visibility))
+  )
+    return null;
   // A Service database belongs to one local user. Account and group membership
   // are additional visibility boundaries, not substitutes for that user.
   const owner = [process.getuid?.() ?? null, userId ?? null, visibility ?? null, scope];
   const valid = fact && [fact.accountId, fact.resource, fact.version, fact.change].every(token);
-  const event = valid ? digest(["fact-v1", owner, fact.accountId, fact.resource, fact.version, fact.change]) : null;
+  const event = valid
+    ? digest(["fact-v1", owner, fact.accountId, fact.resource, fact.version, fact.change])
+    : null;
   const occurrence = token(input.noticeId) ? input.noticeId : randomUUID();
   return {
     receipt: digest(["native-v1", owner, event, source, occurrence]),
@@ -87,14 +151,19 @@ function database(store) {
 
 function compare(db, key, mode, now) {
   const since = now - RETENTION;
-  const prior = db.prepare(`SELECT submitted, mode FROM native_notification_history
-    WHERE receipt=? AND observed_at BETWEEN ? AND ?`).get(key.receipt, since, now);
+  const prior = db
+    .prepare(`SELECT submitted, mode FROM native_notification_history
+    WHERE receipt=? AND observed_at BETWEEN ? AND ?`)
+    .get(key.receipt, since, now);
   // Switching temporarily to shadow must never erase an enabled receipt.
-  if (mode === "shadow" && prior?.mode === "enabled") return { submit: !!prior.submitted, keepPrior: true };
-  if (mode === "enabled" && prior?.mode === "enabled") return { replay: true, submit: !!prior.submitted };
+  if (mode === "shadow" && prior?.mode === "enabled")
+    return { submit: !!prior.submitted, keepPrior: true };
+  if (mode === "enabled" && prior?.mode === "enabled")
+    return { replay: true, submit: !!prior.submitted };
   if (!key.fact) return { submit: true };
   // Shadow rows describe a simulation. They must never suppress real traffic.
-  const duplicate = db.prepare(`SELECT 1 FROM native_notification_history
+  const duplicate = db
+    .prepare(`SELECT 1 FROM native_notification_history
     WHERE fact=? AND observed_at BETWEEN ? AND ? AND
     ((mode='enabled' AND submitted=1) OR (?='shadow' AND mode='shadow' AND proposed=1)) LIMIT 1`)
     .get(key.fact, since, now, mode);
@@ -105,8 +174,15 @@ function remember(db, key, source, mode, submitted, proposed, now) {
   transaction(db, () => {
     db.prepare("DELETE FROM native_notification_history WHERE observed_at<?").run(now - RETENTION);
     db.prepare(`INSERT OR REPLACE INTO native_notification_history
-      (receipt,fact,source,mode,submitted,proposed,observed_at) VALUES(?,?,?,?,?,?,?)`)
-      .run(key.receipt, key.fact, source, mode, Number(submitted), Number(proposed), now);
+      (receipt,fact,source,mode,submitted,proposed,observed_at) VALUES(?,?,?,?,?,?,?)`).run(
+      key.receipt,
+      key.fact,
+      source,
+      mode,
+      Number(submitted),
+      Number(proposed),
+      now,
+    );
     db.exec(`DELETE FROM native_notification_history WHERE rowid IN
       (SELECT rowid FROM native_notification_history ORDER BY observed_at DESC,rowid DESC LIMIT -1 OFFSET 8192)`);
   });
@@ -119,22 +195,41 @@ function createNotificationCoordinator({ getStore, enabledSources, onComparison 
     const source = info?.source;
     const mode = rollout(source, input.category);
     const existing = !info?.introduced;
-    const legacy = () => existing ? show() : { state: "suppressed", reason: "coordination_shadow" };
+    const legacy = () =>
+      existing ? show() : { state: "suppressed", reason: "coordination_shadow" };
     if (!mode) return legacy();
     let key, db, proposal;
     try {
       key = identity(input);
       db = key && database(getStore?.());
       if (db) proposal = compare(db, key, mode, now);
-    } catch { return legacy(); }
+    } catch {
+      return legacy();
+    }
     if (!proposal) return legacy();
-    if (proposal.replay) return proposal.submit ? { state: "submitted" } : { state: "suppressed", reason: "duplicate_fact" };
+    if (proposal.replay)
+      return proposal.submit
+        ? { state: "submitted" }
+        : { state: "suppressed", reason: "duplicate_fact" };
     const submit = mode === "shadow" ? existing : proposal.submit;
     // No suspension between comparison and submission on the Service writer.
     // A thrown native submission must never enter the known-submitted set.
-    const receipt = submit ? show() : { state: "suppressed", reason: existing || mode === "enabled" ? "duplicate_fact" : "coordination_shadow" };
-    try { if (!proposal.keepPrior) remember(db, key, source, mode, submit, proposal.submit, now); } catch { /* never replay a submitted notice */ }
-    try { onComparison?.({ source, mode, existing, proposed: proposal.submit, submitted: submit }); } catch { /* diagnostic only */ }
+    const receipt = submit
+      ? show()
+      : {
+          state: "suppressed",
+          reason: existing || mode === "enabled" ? "duplicate_fact" : "coordination_shadow",
+        };
+    try {
+      if (!proposal.keepPrior) remember(db, key, source, mode, submit, proposal.submit, now);
+    } catch {
+      /* never replay a submitted notice */
+    }
+    try {
+      onComparison?.({ source, mode, existing, proposed: proposal.submit, submitted: submit });
+    } catch {
+      /* diagnostic only */
+    }
     return receipt;
   };
 }
@@ -154,13 +249,27 @@ function claimDesktopCron({ store, receipt, enabledSources, now = Date.now() }) 
   try {
     const db = database(store);
     if (db) {
-      const prior = db.prepare("SELECT mode FROM native_notification_history WHERE receipt=? AND observed_at BETWEEN ? AND ?")
+      const prior = db
+        .prepare(
+          "SELECT mode FROM native_notification_history WHERE receipt=? AND observed_at BETWEEN ? AND ?",
+        )
         .get(key.receipt, now - RETENTION, now);
       if (mode === "enabled" && prior?.mode === "enabled") return { accepted: false };
-      if (prior?.mode !== "enabled") remember(db, key, "cron", mode, false, !prior || mode === "enabled", now);
+      if (prior?.mode !== "enabled")
+        remember(db, key, "cron", mode, false, !prior || mode === "enabled", now);
     }
-  } catch { /* old/closed writer: the desktop still gates one submission locally */ }
+  } catch {
+    /* old/closed writer: the desktop still gates one submission locally */
+  }
   return { accepted: true };
 }
 
-module.exports = { createNotificationCoordinator, nativeNoticeKey, claimDesktopCron, pullRequestFact, failedRunFact, mailArrivalFact, RETENTION };
+module.exports = {
+  createNotificationCoordinator,
+  nativeNoticeKey,
+  claimDesktopCron,
+  pullRequestFact,
+  failedRunFact,
+  mailArrivalFact,
+  RETENTION,
+};

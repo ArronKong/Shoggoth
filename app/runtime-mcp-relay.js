@@ -20,28 +20,49 @@ function relayError(code) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validateBridgeContext(context) {
-  if (!exactObject(context, [
-    "gatePath", "nonce", "parentPid", "runtimeProfileId", "runtimeAccountId", "servicePaths",
-  ]) || !RUNTIME_PROFILE_PATTERN.test(context.runtimeProfileId || "")
-    || !RUNTIME_ACCOUNT_PATTERN.test(context.runtimeAccountId || "")
-    || !path.isAbsolute(context.gatePath || "")
-    || !/^[a-f0-9]{64}$/u.test(context.nonce || "")
-    || !Number.isSafeInteger(context.parentPid) || context.parentPid <= 1
-    || !exactObject(context.servicePaths, [
-      "trustedRoot", "stateDir", "mcpAuthPath", "runtimeDir", "socketPath",
-    ])) {
+  if (
+    !exactObject(context, [
+      "gatePath",
+      "nonce",
+      "parentPid",
+      "runtimeProfileId",
+      "runtimeAccountId",
+      "servicePaths",
+    ]) ||
+    !RUNTIME_PROFILE_PATTERN.test(context.runtimeProfileId || "") ||
+    !RUNTIME_ACCOUNT_PATTERN.test(context.runtimeAccountId || "") ||
+    !path.isAbsolute(context.gatePath || "") ||
+    !/^[a-f0-9]{64}$/u.test(context.nonce || "") ||
+    !Number.isSafeInteger(context.parentPid) ||
+    context.parentPid <= 1 ||
+    !exactObject(context.servicePaths, [
+      "trustedRoot",
+      "stateDir",
+      "mcpAuthPath",
+      "runtimeDir",
+      "socketPath",
+    ])
+  ) {
     throw relayError("MCP_RELAY_CONTEXT_INVALID");
   }
   const { runtimeDir, socketPath } = context.servicePaths;
-  if (!path.isAbsolute(runtimeDir) || !path.isAbsolute(socketPath)
-    || path.dirname(socketPath) !== runtimeDir || path.basename(socketPath) !== "service.sock") {
+  if (
+    !path.isAbsolute(runtimeDir) ||
+    !path.isAbsolute(socketPath) ||
+    path.dirname(socketPath) !== runtimeDir ||
+    path.basename(socketPath) !== "service.sock"
+  ) {
     throw relayError("MCP_RELAY_CONTEXT_INVALID");
   }
   return context;
@@ -52,10 +73,16 @@ function validatePrivateSocket(fileSystem, runtimeDir, socketPath) {
     const runtimeStat = fileSystem.lstatSync(runtimeDir);
     const socketStat = fileSystem.lstatSync(socketPath);
     const uid = typeof process.getuid === "function" ? process.getuid() : null;
-    if (!runtimeStat.isDirectory() || runtimeStat.isSymbolicLink()
-      || (runtimeStat.mode & 0o077) !== 0 || (uid !== null && runtimeStat.uid !== uid)
-      || !socketStat.isSocket() || socketStat.isSymbolicLink()
-      || (socketStat.mode & 0o077) !== 0 || (uid !== null && socketStat.uid !== uid)) {
+    if (
+      !runtimeStat.isDirectory() ||
+      runtimeStat.isSymbolicLink() ||
+      (runtimeStat.mode & 0o077) !== 0 ||
+      (uid !== null && runtimeStat.uid !== uid) ||
+      !socketStat.isSocket() ||
+      socketStat.isSymbolicLink() ||
+      (socketStat.mode & 0o077) !== 0 ||
+      (uid !== null && socketStat.uid !== uid)
+    ) {
       throw new Error("unsafe socket");
     }
     return Object.freeze({ dev: socketStat.dev, ino: socketStat.ino });
@@ -65,20 +92,30 @@ function validatePrivateSocket(fileSystem, runtimeDir, socketPath) {
 }
 
 function validateBridgeAck(value) {
-  return exactObject(value, ["ok", "result"])
-    && value.ok === true
-    && exactObject(value.result, ["bridged"])
-    && value.result.bridged === true;
+  return (
+    exactObject(value, ["ok", "result"]) &&
+    value.ok === true &&
+    exactObject(value.result, ["bridged"]) &&
+    value.result.bridged === true
+  );
 }
 
 function openRuntimeMcpBridge(context, options = {}) {
   let input;
-  try { input = validateBridgeContext(context); } catch (error) { return Promise.reject(error); }
+  try {
+    input = validateBridgeContext(context);
+  } catch (error) {
+    return Promise.reject(error);
+  }
   const fileSystem = options.fs || fs;
   const createConnection = options.createConnection || net.createConnection;
   const timeoutMs = options.timeoutMs ?? RUNTIME_MCP_BRIDGE_TIMEOUT_MS;
-  if (typeof createConnection !== "function" || !Number.isSafeInteger(timeoutMs)
-    || timeoutMs < 10 || timeoutMs > 10_000) {
+  if (
+    typeof createConnection !== "function" ||
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < 10 ||
+    timeoutMs > 10_000
+  ) {
     return Promise.reject(relayError("MCP_RELAY_OPTIONS_INVALID"));
   }
   let expectedSocket;
@@ -91,17 +128,20 @@ function openRuntimeMcpBridge(context, options = {}) {
   } catch (error) {
     return Promise.reject(error);
   }
-  const requestFrame = Buffer.from(`${JSON.stringify({
-    version: SERVICE_PROTOCOL_VERSION,
-    method: "mcp.runtime.bridge.open",
-    params: {
-      runtimeProfileId: input.runtimeProfileId,
-      runtimeAccountId: input.runtimeAccountId,
-      gatePath: input.gatePath,
-      nonce: input.nonce,
-      parentPid: input.parentPid,
-    },
-  })}\n`, "utf8");
+  const requestFrame = Buffer.from(
+    `${JSON.stringify({
+      version: SERVICE_PROTOCOL_VERSION,
+      method: "mcp.runtime.bridge.open",
+      params: {
+        runtimeProfileId: input.runtimeProfileId,
+        runtimeAccountId: input.runtimeAccountId,
+        gatePath: input.gatePath,
+        nonce: input.nonce,
+        parentPid: input.parentPid,
+      },
+    })}\n`,
+    "utf8",
+  );
 
   return new Promise((resolve, reject) => {
     let socket;
@@ -126,19 +166,24 @@ function openRuntimeMcpBridge(context, options = {}) {
         if (socket && typeof socket.destroy === "function") socket.destroy();
         buffered.fill(0);
         requestFrame.fill(0);
-        reject(error?.code?.startsWith("MCP_RELAY_") || MCP_AUTH_STORAGE_CODES.includes(error?.code)
-          ? error : relayError("MCP_RELAY_BRIDGE_FAILED"));
+        reject(
+          error?.code?.startsWith("MCP_RELAY_") || MCP_AUTH_STORAGE_CODES.includes(error?.code)
+            ? error
+            : relayError("MCP_RELAY_BRIDGE_FAILED"),
+        );
         return;
       }
       socket.pause();
       handshakeErrorListeners.set(socket, onError);
       buffered.fill(0);
       requestFrame.fill(0);
-      resolve(Object.freeze({
-        runtimeProfileId: input.runtimeProfileId,
-        runtimeAccountId: input.runtimeAccountId,
-        socket,
-      }));
+      resolve(
+        Object.freeze({
+          runtimeProfileId: input.runtimeProfileId,
+          runtimeAccountId: input.runtimeAccountId,
+          socket,
+        }),
+      );
     };
     const onError = () => {
       if (settled) {
@@ -188,23 +233,32 @@ function openRuntimeMcpBridge(context, options = {}) {
         }
         return;
       }
-      if (newline === 0 || newline > RUNTIME_MCP_BRIDGE_ACK_MAX_BYTES
-        || buffered.length !== newline + 1) {
+      if (
+        newline === 0 ||
+        newline > RUNTIME_MCP_BRIDGE_ACK_MAX_BYTES ||
+        buffered.length !== newline + 1
+      ) {
         finish(relayError("MCP_RELAY_ACK_INVALID"));
         return;
       }
       let ack;
-      try { ack = JSON.parse(buffered.subarray(0, newline).toString("utf8")); } catch {
+      try {
+        ack = JSON.parse(buffered.subarray(0, newline).toString("utf8"));
+      } catch {
         finish(relayError("MCP_RELAY_ACK_INVALID"));
         return;
       }
-      if (exactObject(ack, ["id", "ok", "error"]) && ack.id === null && ack.ok === false
-        && exactObject(ack.error, ["code", "message"]) && MCP_AUTH_STORAGE_CODES.includes(ack.error.code)) {
+      if (
+        exactObject(ack, ["id", "ok", "error"]) &&
+        ack.id === null &&
+        ack.ok === false &&
+        exactObject(ack.error, ["code", "message"]) &&
+        MCP_AUTH_STORAGE_CODES.includes(ack.error.code)
+      ) {
         finish(relayError(ack.error.code));
         return;
       }
-      if (buffered.toString("utf8") !== RUNTIME_MCP_BRIDGE_ACK_FRAME
-        || !validateBridgeAck(ack)) {
+      if (buffered.toString("utf8") !== RUNTIME_MCP_BRIDGE_ACK_FRAME || !validateBridgeAck(ack)) {
         finish(relayError("MCP_RELAY_ACK_INVALID"));
         return;
       }
@@ -214,10 +268,16 @@ function openRuntimeMcpBridge(context, options = {}) {
     timer.unref?.();
     try {
       socket = createConnection(input.servicePaths.socketPath);
-      if (!socket || typeof socket.on !== "function" || typeof socket.write !== "function"
-        || typeof socket.pause !== "function" || typeof socket.pipe !== "function"
-        || typeof socket.once !== "function" || typeof socket.off !== "function"
-        || typeof socket.destroy !== "function") {
+      if (
+        !socket ||
+        typeof socket.on !== "function" ||
+        typeof socket.write !== "function" ||
+        typeof socket.pause !== "function" ||
+        typeof socket.pipe !== "function" ||
+        typeof socket.once !== "function" ||
+        typeof socket.off !== "function" ||
+        typeof socket.destroy !== "function"
+      ) {
         throw new Error("invalid socket");
       }
       socket.once("connect", onConnect);
@@ -235,14 +295,25 @@ function startRuntimeMcpRelay(options = {}) {
   const socket = options.socket;
   const input = options.input || process.stdin;
   const output = options.output || process.stdout;
-  if (!socket || typeof socket.pipe !== "function" || typeof socket.destroy !== "function"
-    || typeof socket.off !== "function" || typeof socket.once !== "function"
-    || typeof socket.unpipe !== "function" || typeof socket.resume !== "function"
-    || socket.destroyed
-    || !input || typeof input.pipe !== "function" || typeof input.unpipe !== "function"
-    || typeof input.once !== "function" || typeof input.off !== "function"
-    || !output || typeof output.write !== "function"
-    || typeof output.once !== "function" || typeof output.off !== "function") {
+  if (
+    !socket ||
+    typeof socket.pipe !== "function" ||
+    typeof socket.destroy !== "function" ||
+    typeof socket.off !== "function" ||
+    typeof socket.once !== "function" ||
+    typeof socket.unpipe !== "function" ||
+    typeof socket.resume !== "function" ||
+    socket.destroyed ||
+    !input ||
+    typeof input.pipe !== "function" ||
+    typeof input.unpipe !== "function" ||
+    typeof input.once !== "function" ||
+    typeof input.off !== "function" ||
+    !output ||
+    typeof output.write !== "function" ||
+    typeof output.once !== "function" ||
+    typeof output.off !== "function"
+  ) {
     return Promise.reject(relayError("MCP_RELAY_OPTIONS_INVALID"));
   }
   const handshakeError = handshakeErrorListeners.get(socket);
@@ -268,8 +339,9 @@ function startRuntimeMcpRelay(options = {}) {
       cleanup();
       if (error) {
         socket.destroy();
-        reject(error?.code?.startsWith("MCP_RELAY_")
-          ? error : relayError("MCP_RELAY_STREAM_FAILED"));
+        reject(
+          error?.code?.startsWith("MCP_RELAY_") ? error : relayError("MCP_RELAY_STREAM_FAILED"),
+        );
       } else {
         resolve();
       }

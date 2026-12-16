@@ -9,24 +9,43 @@ export function openClawModelReference(id: string, provider?: string): string {
   return id ? (provider ? `${provider}/${id}` : id) : "";
 }
 
-export function findOpenClawModel<T extends { id: string; provider?: string }>(models: T[], reference: string): T | undefined {
-  return models.find((model) => openClawModelReference(model.id, model.provider) === reference)
-    ?? models.find((model) => model.id === reference);
+export function findOpenClawModel<T extends { id: string; provider?: string }>(
+  models: T[],
+  reference: string,
+): T | undefined {
+  return (
+    models.find((model) => openClawModelReference(model.id, model.provider) === reference) ??
+    models.find((model) => model.id === reference)
+  );
 }
 
-function findInheritedModel(models: ModelMenuChoice[], selection: CronModelChoice | undefined, kind?: BackendCronKind) {
+function findInheritedModel(
+  models: ModelMenuChoice[],
+  selection: CronModelChoice | undefined,
+  kind?: BackendCronKind,
+) {
   if (!selection?.model) return undefined;
   if ("bindingId" in selection) {
-    const choices = models.filter(model => model.bindingId === selection.bindingId
-      && model.modelProviderRef === selection.modelProviderRef);
-    return choices.find(model => model.id === selection.model)
-      ?? (selection.model === "default" ? choices.find(model => model.isDefault) : undefined);
+    const choices = models.filter(
+      (model) =>
+        model.bindingId === selection.bindingId &&
+        model.modelProviderRef === selection.modelProviderRef,
+    );
+    return (
+      choices.find((model) => model.id === selection.model) ??
+      (selection.model === "default" ? choices.find((model) => model.isDefault) : undefined)
+    );
   }
   let matches = models.filter((model) => {
     if (kind === "openclaw") {
-      return Boolean(model.provider) && openClawModelReference(model.id, model.provider) === selection.model;
+      return (
+        Boolean(model.provider) &&
+        openClawModelReference(model.id, model.provider) === selection.model
+      );
     }
-    return model.id === selection.model && (!selection.provider || model.provider === selection.provider);
+    return (
+      model.id === selection.model && (!selection.provider || model.provider === selection.provider)
+    );
   });
   if (kind === "openclaw" && matches.length === 0) {
     matches = models.filter((model) => model.id === selection.model);
@@ -34,7 +53,18 @@ function findInheritedModel(models: ModelMenuChoice[], selection: CronModelChoic
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function CronTaskModelField({ backendId, agentId, kind, value, defaultModelHint, onChange, disabled, allowedBindingIds, catalog, label }: {
+export function CronTaskModelField({
+  backendId,
+  agentId,
+  kind,
+  value,
+  defaultModelHint,
+  onChange,
+  disabled,
+  allowedBindingIds,
+  catalog,
+  label,
+}: {
   backendId: string;
   agentId: string;
   kind?: BackendCronKind;
@@ -58,22 +88,30 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
   );
   const data = catalog ? catalog.data : cache.data;
   const loading = !catalog && cache.loading;
-  const allowed = (id?: string) => !allowedBindingIds || !!id && allowedBindingIds.includes(id);
-  const models: ModelMenuChoice[] = ready ? data?.models
-    .filter(model => allowed("bindingId" in model ? model.bindingId : undefined))
-    .map(model => ({ ...model, provider: model.provider ?? undefined })) ?? [] : [];
+  const allowed = (id?: string) => !allowedBindingIds || (!!id && allowedBindingIds.includes(id));
+  const models: ModelMenuChoice[] = ready
+    ? (data?.models
+        .filter((model) => allowed("bindingId" in model ? model.bindingId : undefined))
+        .map((model) => ({ ...model, provider: model.provider ?? undefined })) ?? [])
+    : [];
   const inherited = ready ? data?.defaultSelection : undefined;
   const inheritedModel = findInheritedModel(models, inherited, kind);
   const inheritedName = inheritedModel?.name || inherited?.model || defaultModelHint;
-  const defaultLabel = inheritedName ? t("cronForm.modelDefaultNamed", { model: inheritedName }) : t("cronForm.modelDefault");
+  const defaultLabel = inheritedName
+    ? t("cronForm.modelDefaultNamed", { model: inheritedName })
+    : t("cronForm.modelDefault");
   const native = value && "bindingId" in value ? value : null;
   const current = value
-    ? (kind === "openclaw" ? findOpenClawModel(models, value.model) : findInheritedModel(models, value, kind))
+    ? kind === "openclaw"
+      ? findOpenClawModel(models, value.model)
+      : findInheritedModel(models, value, kind)
     : inheritedModel;
   const provider = value && "provider" in value ? value.provider : current?.provider;
   return (
     <div className="field">
-      <span className="field-label" id={labelId}>{label ?? t("cronForm.taskModelLabel")}</span>
+      <span className="field-label" id={labelId}>
+        {label ?? t("cronForm.taskModelLabel")}
+      </span>
       <div className="cron-model-picker">
         <ChatModelMenu
           key={JSON.stringify([backendId, agentId])}
@@ -82,21 +120,35 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
           activeProvider={provider}
           activeBindingId={native?.bindingId ?? current?.bindingId}
           activeModelProviderRef={native?.modelProviderRef ?? current?.modelProviderRef}
-          runtimeGroups={ready ? data?.runtimes?.filter(group => allowed(group.bindingId)) : undefined}
+          runtimeGroups={
+            ready ? data?.runtimes?.filter((group) => allowed(group.bindingId)) : undefined
+          }
           labelledBy={labelId}
           triggerLabel={!ready ? t("cronForm.modelSelectAgent") : !value ? defaultLabel : undefined}
-          emptyLabel={allowedBindingIds && value ? t("chat.followUp.tracking.inheritModel") : undefined}
+          emptyLabel={
+            allowedBindingIds && value ? t("chat.followUp.tracking.inheritModel") : undefined
+          }
           disabled={disabled || !ready}
           loading={ready && loading}
           loadError={catalog ? catalog.error : Boolean(cache.error)}
-          onRefresh={catalog?.refresh ?? (() => { if (!loading) void cache.refresh().catch(() => {}); })}
+          onRefresh={
+            catalog?.refresh ??
+            (() => {
+              if (!loading) void cache.refresh().catch(() => {});
+            })
+          }
           onSelect={(model, source, bindingId, modelProviderRef) => {
-            const usesDefault = inheritedModel?.id === model && inheritedModel.provider === source
-              && inheritedModel.bindingId === bindingId && inheritedModel.modelProviderRef === modelProviderRef;
+            const usesDefault =
+              inheritedModel?.id === model &&
+              inheritedModel.provider === source &&
+              inheritedModel.bindingId === bindingId &&
+              inheritedModel.modelProviderRef === modelProviderRef;
             if (!model || usesDefault) {
               if (value) onChange(null);
-            } else if (bindingId) onChange({ model, bindingId, ...(modelProviderRef ? { modelProviderRef } : {}) });
-            else if (kind === "openclaw") onChange({ model: openClawModelReference(model, source) });
+            } else if (bindingId)
+              onChange({ model, bindingId, ...(modelProviderRef ? { modelProviderRef } : {}) });
+            else if (kind === "openclaw")
+              onChange({ model: openClawModelReference(model, source) });
             else onChange({ model, provider: source });
           }}
           portalInDialog
@@ -106,13 +158,24 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
   );
 }
 
-function findHermesModel(models: UnifiedModel[], id: string, provider: string): UnifiedModel | undefined {
+function findHermesModel(
+  models: UnifiedModel[],
+  id: string,
+  provider: string,
+): UnifiedModel | undefined {
   const candidates = models.filter((model) => model.id === id);
-  return candidates.find((model) => model.provider === provider || model.acpProviderRef === provider)
-    ?? (candidates.length === 1 ? candidates[0] : undefined);
+  return (
+    candidates.find((model) => model.provider === provider || model.acpProviderRef === provider) ??
+    (candidates.length === 1 ? candidates[0] : undefined)
+  );
 }
 
-export function OpenClawModelPicker({ models, loading, value, onChange }: {
+export function OpenClawModelPicker({
+  models,
+  loading,
+  value,
+  onChange,
+}: {
   models: UnifiedModel[];
   loading: boolean;
   value: string;
@@ -136,7 +199,13 @@ export function OpenClawModelPicker({ models, loading, value, onChange }: {
   );
 }
 
-export function HermesModelPicker({ models, loading, model, provider, onChange }: {
+export function HermesModelPicker({
+  models,
+  loading,
+  model,
+  provider,
+  onChange,
+}: {
   models: UnifiedModel[];
   loading: boolean;
   model: string;
@@ -158,9 +227,11 @@ export function HermesModelPicker({ models, loading, model, provider, onChange }
             onChange(null);
             return;
           }
-          onChange(models.find((choice) => choice.id === id && choice.provider === pickedProvider)
-            ?? models.find((choice) => choice.id === id)
-            ?? null);
+          onChange(
+            models.find((choice) => choice.id === id && choice.provider === pickedProvider) ??
+              models.find((choice) => choice.id === id) ??
+              null,
+          );
         }}
         loading={loading}
         portalInDialog
@@ -170,10 +241,18 @@ export function HermesModelPicker({ models, loading, model, provider, onChange }
 }
 
 function refsFromText(value: string): string[] {
-  return value.split(",").map((item) => item.trim()).filter(Boolean);
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
-export function OpenClawFallbackPicker({ models, loading, value, onChange }: {
+export function OpenClawFallbackPicker({
+  models,
+  loading,
+  value,
+  onChange,
+}: {
   models: UnifiedModel[];
   loading: boolean;
   value: string;
@@ -185,18 +264,29 @@ export function OpenClawFallbackPicker({ models, loading, value, onChange }: {
     const current = findOpenClawModel(models, reference);
     return current ? openClawModelReference(current.id, current.provider) : reference;
   });
-  const remove = (reference: string) => onChange(refs.filter((item) => item !== reference).join(", "));
+  const remove = (reference: string) =>
+    onChange(refs.filter((item) => item !== reference).join(", "));
   const toggle = (id: string, provider?: string) => {
     const qualified = openClawModelReference(id, provider);
     const index = refs.findIndex((reference) => reference === qualified || reference === id);
-    onChange((index >= 0 ? refs.filter((_, itemIndex) => itemIndex !== index) : [...refs, qualified]).join(", "));
+    onChange(
+      (index >= 0 ? refs.filter((_, itemIndex) => itemIndex !== index) : [...refs, qualified]).join(
+        ", ",
+      ),
+    );
   };
   return (
     <div className="cron-fallback-picker">
       {refs.map((reference) => (
         <span className="cron-model-chip" key={reference}>
           <span>{reference}</span>
-          <button type="button" onClick={() => remove(reference)} aria-label={t("cronForm.modelRemove", { model: reference })}>×</button>
+          <button
+            type="button"
+            onClick={() => remove(reference)}
+            aria-label={t("cronForm.modelRemove", { model: reference })}
+          >
+            ×
+          </button>
         </span>
       ))}
       <div className="cron-model-picker">
@@ -204,9 +294,11 @@ export function OpenClawFallbackPicker({ models, loading, value, onChange }: {
           models={models}
           activeModel=""
           selectedRefs={selectedRefs}
-          triggerLabel={refs.length
-            ? t("cronForm.modelFallbackCount", { count: refs.length })
-            : t("cronForm.modelFallbackAdd")}
+          triggerLabel={
+            refs.length
+              ? t("cronForm.modelFallbackCount", { count: refs.length })
+              : t("cronForm.modelFallbackAdd")
+          }
           onSelect={toggle}
           loading={loading}
           portalInDialog

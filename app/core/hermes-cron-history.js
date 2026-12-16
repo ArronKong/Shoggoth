@@ -21,18 +21,38 @@ async function readHermesCronHistory(filePath, sinceMs = 0, { jobId } = {}) {
   } finally {
     db?.close();
   }
-  const items = records.map(row => ({ id: row.id, jobId: row.job_id,
-    startedAt: Date.parse(row.started_at || row.claimed_at), finishedAt: row.finished_at ? Date.parse(row.finished_at) : null,
-    status: row.status === "completed" ? "ok" : row.status === "failed" ? "error" : row.status === "unknown" ? "unknown" : "running",
-    error: row.error || undefined }));
-  if (items.some(row => typeof row.id !== "string" || typeof row.jobId !== "string"
-    || !Number.isFinite(row.startedAt) || (row.finishedAt !== null && !Number.isFinite(row.finishedAt)))) {
+  const items = records.map((row) => ({
+    id: row.id,
+    jobId: row.job_id,
+    startedAt: Date.parse(row.started_at || row.claimed_at),
+    finishedAt: row.finished_at ? Date.parse(row.finished_at) : null,
+    status:
+      row.status === "completed"
+        ? "ok"
+        : row.status === "failed"
+          ? "error"
+          : row.status === "unknown"
+            ? "unknown"
+            : "running",
+    error: row.error || undefined,
+  }));
+  if (
+    items.some(
+      (row) =>
+        typeof row.id !== "string" ||
+        typeof row.jobId !== "string" ||
+        !Number.isFinite(row.startedAt) ||
+        (row.finishedAt !== null && !Number.isFinite(row.finishedAt)),
+    )
+  ) {
     throw new Error("Hermes execution history invalid");
   }
-  const terminal = items.filter(row => row.finishedAt !== null);
-  return { items: items.filter(row => (row.finishedAt ?? row.startedAt) >= sinceMs),
+  const terminal = items.filter((row) => row.finishedAt !== null);
+  return {
+    items: items.filter((row) => (row.finishedAt ?? row.startedAt) >= sinceMs),
     // Upstream keeps only the latest 1000 terminal attempts; if all retained
     // rows are today, older attempts from today may have been pruned.
-    truncated: terminal.length >= 1000 && terminal.every(row => row.finishedAt >= sinceMs) };
+    truncated: terminal.length >= 1000 && terminal.every((row) => row.finishedAt >= sinceMs),
+  };
 }
 module.exports = { readHermesCronHistory };

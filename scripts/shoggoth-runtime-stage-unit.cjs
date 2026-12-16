@@ -49,23 +49,50 @@ for (const stage of STARTUP_STAGES.slice(0, -1)) {
   assert.equal(runtimeStageError("runtime_acquire", legacy), legacy, "旧错误码必须继续可读");
 }
 assert.throws(() => runtimeStageCode("unknown"), TypeError);
-const unavailableWorkspace = runtimeStageError("runtime_acquire", Object.assign(new Error("private/workspace/path"), {
-  code: "RUNTIME_WORKSPACE_UNAVAILABLE",
-}));
+const unavailableWorkspace = runtimeStageError(
+  "runtime_acquire",
+  Object.assign(new Error("private/workspace/path"), {
+    code: "RUNTIME_WORKSPACE_UNAVAILABLE",
+  }),
+);
 assert.equal(unavailableWorkspace.code, "RUNTIME_WORKSPACE_UNAVAILABLE");
 assert.equal(runtimeStageFromError(unavailableWorkspace), "runtime_acquire");
 assert.equal(unavailableWorkspace.message.includes("private/workspace/path"), false);
-assert.equal(isRetryablePreTurnStageError(unavailableWorkspace), false, "a missing workspace is deterministic, not a retryable acquire failure");
-for (const code of ["RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN",
+assert.equal(
+  isRetryablePreTurnStageError(unavailableWorkspace),
+  false,
+  "a missing workspace is deterministic, not a retryable acquire failure",
+);
+for (const code of [
+  "RUNTIME_TURN_ACCEPTANCE_UNKNOWN",
+  "RUNTIME_SESSION_ACCEPTANCE_UNKNOWN",
   ...Object.keys(require("../app/core/chat-secret-contract").SECRET_MESSAGES),
-  "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE", "RUNTIME_SESSION_BUSY", "RUNTIME_MODEL_UNAVAILABLE",
-  "RUNTIME_QUOTA_EXHAUSTED", "RUNTIME_ACCOUNT_BLOCKED", "RUNTIME_MODEL_SETTINGS_INVALID", "RUNTIME_MODEL_CATALOG_TOO_LARGE",
-  "CODEX_ACCOUNT_PROTOCOL_INVALID", "CODEX_SCHEMA_ERROR", "RUNTIME_PROTOCOL_ERROR", "RUNTIME_OUTPUT_LIMIT_EXCEEDED"]) {
+  "GROK_ACP_OUTBOUND_FRAME_TOO_LARGE",
+  "RUNTIME_SESSION_BUSY",
+  "RUNTIME_MODEL_UNAVAILABLE",
+  "RUNTIME_QUOTA_EXHAUSTED",
+  "RUNTIME_ACCOUNT_BLOCKED",
+  "RUNTIME_MODEL_SETTINGS_INVALID",
+  "RUNTIME_MODEL_CATALOG_TOO_LARGE",
+  "CODEX_ACCOUNT_PROTOCOL_INVALID",
+  "CODEX_SCHEMA_ERROR",
+  "RUNTIME_PROTOCOL_ERROR",
+  "RUNTIME_OUTPUT_LIMIT_EXCEEDED",
+]) {
   const cause = Object.assign(new Error("private"), { code });
-  assert.equal(isRetryablePreTurnStageError(runtimeStageError("session_start_or_resume", cause)), false, code);
+  assert.equal(
+    isRetryablePreTurnStageError(runtimeStageError("session_start_or_resume", cause)),
+    false,
+    code,
+  );
 }
 let getterCalls = 0;
-const unsafeCause = Object.defineProperty({}, "code", { get() { getterCalls += 1; return "AUTH_REQUIRED"; } });
+const unsafeCause = Object.defineProperty({}, "code", {
+  get() {
+    getterCalls += 1;
+    return "AUTH_REQUIRED";
+  },
+});
 const safeWrapper = runtimeStageError("session_start_or_resume");
 Object.defineProperty(safeWrapper, "cause", { value: unsafeCause });
 isRetryablePreTurnStageError(safeWrapper);
@@ -75,7 +102,10 @@ const rawAuthRequired = Object.assign(new Error("private auth detail"), { code: 
 const normalizedAuthRequired = runtimeOperationalError(rawAuthRequired);
 assert.equal(normalizedAuthRequired.code, "RUNTIME_AUTH_REQUIRED");
 assert.equal(normalizedAuthRequired.message.includes("private auth detail"), false);
-assert.equal(runtimeStageError("session_start_or_resume", rawAuthRequired).code, "RUNTIME_AUTH_REQUIRED");
+assert.equal(
+  runtimeStageError("session_start_or_resume", rawAuthRequired).code,
+  "RUNTIME_AUTH_REQUIRED",
+);
 const publicAuthRequired = Object.assign(new Error("RUNTIME_AUTH_REQUIRED"), {
   code: "RUNTIME_AUTH_REQUIRED",
 });
@@ -91,15 +121,22 @@ const rateLimited = runtimeAccountBackoffError(
 const stagedRateLimit = runtimeStageError("runtime_acquire", rateLimited);
 assert.equal(runtimeAccountRetryAt(rateLimited), 1_234);
 assert.equal(runtimeAccountRetryAt(stagedRateLimit), 1_234);
-assert.equal(runtimeAccountRetryAt(Object.assign(new Error("untrusted"), { retryAt: 1_234 })), null);
+assert.equal(
+  runtimeAccountRetryAt(Object.assign(new Error("untrusted"), { retryAt: 1_234 })),
+  null,
+);
 assert.throws(() => runtimeAccountBackoffError(new Error("bad"), -1), TypeError);
 
 async function adapterFailureStage(diagnostic) {
-  const remoteError = Object.assign(new Error("private remote failure"), { code: "RPC_REMOTE_ERROR" });
+  const remoteError = Object.assign(new Error("private remote failure"), {
+    code: "RPC_REMOTE_ERROR",
+  });
   const host = {
     terminated: new Promise(() => {}),
     rpc: { stderrDiagnostic: () => diagnostic },
-    threadStart: async () => { throw remoteError; },
+    threadStart: async () => {
+      throw remoteError;
+    },
   };
   const adapter = new CodexRuntimeAdapter({ runtimePool: { get: async () => host } });
   const handle = await adapter.acquire({
@@ -108,13 +145,10 @@ async function adapterFailureStage(diagnostic) {
     runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
   });
   let captured;
-  await assert.rejects(
-    handle.sessionStart({ source: "stage-test", persistent: true }),
-    (error) => {
-      captured = error;
-      return typeof error?.stage === "string";
-    },
-  );
+  await assert.rejects(handle.sessionStart({ source: "stage-test", persistent: true }), (error) => {
+    captured = error;
+    return typeof error?.stage === "string";
+  });
   return captured;
 }
 
@@ -136,8 +170,12 @@ async function poolFailureStage(stage) {
     },
     hostFactory: () => ({
       startupStage: stage,
-      initialize: async () => { throw new Error("private startup failure"); },
-      stop: async () => { stopCalls += 1; },
+      initialize: async () => {
+        throw new Error("private startup failure");
+      },
+      stop: async () => {
+        stopCalls += 1;
+      },
     }),
   });
   await assert.rejects(
@@ -151,12 +189,14 @@ async function poolFailureStage(stage) {
   await poolFailureStage("process_spawn");
   await poolFailureStage("rpc_initialize");
 
-  assert.equal((await adapterFailureStage(
-    "[bootstrap] startup failure: BOOTSTRAP_ROLE_REJECTED",
-  )).stage, "bootstrap_role");
-  assert.equal((await adapterFailureStage(
-    "[bootstrap] startup failure: MCP_HELPER_AUTH_FAILED",
-  )).stage, "mcp_initialize");
+  assert.equal(
+    (await adapterFailureStage("[bootstrap] startup failure: BOOTSTRAP_ROLE_REJECTED")).stage,
+    "bootstrap_role",
+  );
+  assert.equal(
+    (await adapterFailureStage("[bootstrap] startup failure: MCP_HELPER_AUTH_FAILED")).stage,
+    "mcp_initialize",
+  );
   assert.equal((await adapterFailureStage("")).stage, "session_start_or_resume");
 
   console.log("Shoggoth Runtime stage unit tests passed");

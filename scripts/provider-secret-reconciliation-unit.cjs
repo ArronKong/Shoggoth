@@ -5,12 +5,14 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const {
-  reconcileProviderCredentialSecrets,
-} = require(path.join(ROOT, "app", "agent-service", "provider-secret-reconciliation.js"));
+const { reconcileProviderCredentialSecrets } = require(
+  path.join(ROOT, "app", "agent-service", "provider-secret-reconciliation.js"),
+);
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function provider(credentialRef) {
   return { credentialRef };
@@ -21,7 +23,9 @@ function secretStoreFixture(metadata, deleteImpl = null) {
   const deleted = [];
   return {
     deleted,
-    listMetadata() { return entries.map((entry) => ({ ...entry })); },
+    listMetadata() {
+      return entries.map((entry) => ({ ...entry }));
+    },
     async delete(credentialRef) {
       deleted.push(credentialRef);
       if (deleteImpl) return deleteImpl(credentialRef, entries);
@@ -50,47 +54,51 @@ test("只清理 Provider 管理命名空间内且没有 ModelProvider owner 的�
     { credentialRef: "provider-credential-orphan-b", kind: "openai-api-key" },
   ]);
 
-  assert.deepEqual(
-    await reconcileProviderCredentialSecrets({ productStore, secretStore }),
-    { ownedCredentialCount: 3, deletedCredentialCount: 2 },
-  );
+  assert.deepEqual(await reconcileProviderCredentialSecrets({ productStore, secretStore }), {
+    ownedCredentialCount: 3,
+    deletedCredentialCount: 2,
+  });
   assert.deepEqual(secretStore.deleted, [
     "provider-credential-orphan-a",
     "provider-credential-orphan-b",
   ]);
-  assert.deepEqual(secretStore.listMetadata().map((entry) => entry.credentialRef), [
-    "provider-credential-owned-a",
-    "legacy-credential-orphan",
-    "provider-credential-owned-b",
-  ]);
+  assert.deepEqual(
+    secretStore.listMetadata().map((entry) => entry.credentialRef),
+    ["provider-credential-owned-a", "legacy-credential-orphan", "provider-credential-owned-b"],
+  );
 });
 
 test("delete commit uncertain 会阻止启动对账继续且错误不携带底层 secret", async () => {
   const plaintextCanary = "plaintext-provider-secret-must-not-leak";
-  const secretStore = secretStoreFixture([
-    { credentialRef: "provider-credential-orphan-a", kind: "openai-api-key" },
-    { credentialRef: "provider-credential-orphan-b", kind: "openai-api-key" },
-  ], async () => {
-    const error = new Error(plaintextCanary);
-    error.code = "SECRET_COMMIT_UNCERTAIN";
-    throw error;
-  });
+  const secretStore = secretStoreFixture(
+    [
+      { credentialRef: "provider-credential-orphan-a", kind: "openai-api-key" },
+      { credentialRef: "provider-credential-orphan-b", kind: "openai-api-key" },
+    ],
+    async () => {
+      const error = new Error(plaintextCanary);
+      error.code = "SECRET_COMMIT_UNCERTAIN";
+      throw error;
+    },
+  );
 
   await assert.rejects(
     reconcileProviderCredentialSecrets({
       productStore: { listModelProviders: () => [] },
       secretStore,
     }),
-    (error) => error.code === "PROVIDER_SECRET_RECONCILIATION_FAILED"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(plaintextCanary),
+    (error) =>
+      error.code === "PROVIDER_SECRET_RECONCILIATION_FAILED" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(plaintextCanary),
   );
   assert.deepEqual(secretStore.deleted, ["provider-credential-orphan-a"]);
 });
 
 test("delete 静默未提交也由二次 metadata 校验 fail closed", async () => {
-  const secretStore = secretStoreFixture([
-    { credentialRef: "provider-credential-orphan", kind: "openrouter" },
-  ], async () => false);
+  const secretStore = secretStoreFixture(
+    [{ credentialRef: "provider-credential-orphan", kind: "openrouter" }],
+    async () => false,
+  );
 
   await assert.rejects(
     reconcileProviderCredentialSecrets({

@@ -1,4 +1,4 @@
-import type { InspirationExecution } from '../types';
+import type { InspirationExecution } from "../types";
 
 type Listener = { runId: string; changed: () => void };
 const sessions = new Map<string, Set<Listener>>();
@@ -14,20 +14,25 @@ export function inspirationActivitySession(execution: InspirationExecution): str
   if (execution.sessionHref) {
     try {
       const href = execution.sessionHref;
-      return new URLSearchParams(href.slice(href.indexOf('?') + 1)).get('session');
-    } catch { return null; }
+      return new URLSearchParams(href.slice(href.indexOf("?") + 1)).get("session");
+    } catch {
+      return null;
+    }
   }
-  return ['openclaw', 'hermes'].includes(execution.backendId) || execution.sessionKey.startsWith('agent:')
-    ? execution.sessionKey : `agent:${execution.agentId}:${execution.sessionKey}`;
+  return ["openclaw", "hermes"].includes(execution.backendId) ||
+    execution.sessionKey.startsWith("agent:")
+    ? execution.sessionKey
+    : `agent:${execution.agentId}:${execution.sessionKey}`;
 }
 
 function send(method: string, params: object, id = `inspiration-${++sequence}`) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'req', id, method, params }));
+  if (socket?.readyState === WebSocket.OPEN)
+    socket.send(JSON.stringify({ type: "req", id, method, params }));
 }
 
 function watch(sessionKey: string) {
   // A read attaches the same recovery observer used when opening an active Chat.
-  send('chat.history', { sessionKey, limit: 1 });
+  send("chat.history", { sessionKey, limit: 1 });
 }
 
 function disconnect() {
@@ -40,31 +45,44 @@ function disconnect() {
 }
 
 function connect() {
-  if (socket || !sessions.size || typeof WebSocket === 'undefined') return;
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/__chatws`);
+  if (socket || !sessions.size || typeof WebSocket === "undefined") return;
+  const ws = new WebSocket(
+    `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/__chatws`,
+  );
   socket = ws;
   const listId = `inspiration-sessions-${++sequence}`;
   ws.onopen = () => {
     if (socket !== ws) return;
-    send('sessions.list', {}, listId);
+    send("sessions.list", {}, listId);
     handshake = setTimeout(() => ws.close(), 15000);
   };
-  ws.onmessage = event => {
+  ws.onmessage = (event) => {
     if (socket !== ws) return;
-    let frame;
-    try { frame = JSON.parse(event.data); } catch { return; }
-    if (frame.type === 'res' && frame.id === listId) {
+    let frame: any;
+    try {
+      frame = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (frame.type === "res" && frame.id === listId) {
       clearTimeout(handshake);
-      if (frame.ok !== true) { ws.close(); return; }
+      if (frame.ok !== true) {
+        ws.close();
+        return;
+      }
       ready = true;
-      send('sessions.subscribe', {});
+      send("sessions.subscribe", {});
       for (const [key, listeners] of sessions) {
         watch(key);
         for (const listener of listeners) listener.changed();
       }
       return;
     }
-    if (frame.type !== 'event' || !['chat', 'session.tool', 'session.message', 'agent'].includes(frame.event)) return;
+    if (
+      frame.type !== "event" ||
+      !["chat", "session.tool", "session.message", "agent"].includes(frame.event)
+    )
+      return;
     const payload = frame.payload;
     const listeners = sessions.get(payload?.sessionKey);
     if (!listeners) return;

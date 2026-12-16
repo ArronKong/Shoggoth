@@ -86,7 +86,9 @@ function structuralSelector(el: HTMLElement): string {
     }
     const tag = node.tagName.toLowerCase();
     const parent: HTMLElement | null = node.parentElement;
-    const twins = parent ? Array.from(parent.children).filter((c) => c.tagName === node!.tagName) : [];
+    const twins = parent
+      ? Array.from(parent.children).filter((c) => c.tagName === node!.tagName)
+      : [];
     parts.unshift(twins.length > 1 ? `${tag}:nth-of-type(${twins.indexOf(node) + 1})` : tag);
     node = parent;
   }
@@ -118,13 +120,30 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function Editor({ kind, value, onChange }: { kind: PropKind; value: string; onChange: (v: string) => void }) {
+function Editor({
+  kind,
+  value,
+  onChange,
+}: {
+  kind: PropKind;
+  value: string;
+  onChange: (v: string) => void;
+}) {
   if (kind === "color") return <ColorField value={value} onChange={onChange} />;
   // same swatch + picker as a color, but it only rewrites the color inside the value
   if (kind === "shadow") return <ColorField value={value} onChange={onChange} compound />;
-  if (kind === "length") return <ScrubNumber value={value} onChange={onChange} defaultUnit="px" step={1} />;
-  if (kind === "number") return <ScrubNumber value={value} onChange={onChange} defaultUnit="" step={0.05} />;
-  return <input className={styles.scrubInput} value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />;
+  if (kind === "length")
+    return <ScrubNumber value={value} onChange={onChange} defaultUnit="px" step={1} />;
+  if (kind === "number")
+    return <ScrubNumber value={value} onChange={onChange} defaultUnit="" step={0.05} />;
+  return (
+    <input
+      className={styles.scrubInput}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      spellCheck={false}
+    />
+  );
 }
 
 export default function DebugInspector() {
@@ -134,7 +153,12 @@ export default function DebugInspector() {
   // z-index 2147483647）整个盖住 —— 那正是「点了没反应」的成因。
   // 也不另插一条提示行：那会把面板撑高、挤动下面的内容。
   // 详细信息（写入路径、失败原因）挂在按钮 title 上，不占版面。
-  const [btnMsg, setBtnMsg] = useState<{ key: BtnKey; short: string; detail?: string; err?: boolean } | null>(null);
+  const [btnMsg, setBtnMsg] = useState<{
+    key: BtnKey;
+    short: string;
+    detail?: string;
+    err?: boolean;
+  } | null>(null);
   const btnTimer = useRef<number | null>(null);
 
   // Panel-local language, deliberately NOT the app's. The point is the export: the
@@ -165,7 +189,12 @@ export default function DebugInspector() {
     if (btnTimer.current) window.clearTimeout(btnTimer.current);
     btnTimer.current = window.setTimeout(() => setBtnMsg(null), 1800);
   }, []);
-  useEffect(() => () => { if (btnTimer.current) window.clearTimeout(btnTimer.current); }, []);
+  useEffect(
+    () => () => {
+      if (btnTimer.current) window.clearTimeout(btnTimer.current);
+    },
+    [],
+  );
 
   const reposition = useCallback((target: HTMLElement | null) => {
     if (!target) {
@@ -185,8 +214,18 @@ export default function DebugInspector() {
       width: r.width,
       height: r.height,
       mg: { t: n(cs.marginTop), r: n(cs.marginRight), b: n(cs.marginBottom), l: n(cs.marginLeft) },
-      bd: { t: n(cs.borderTopWidth), r: n(cs.borderRightWidth), b: n(cs.borderBottomWidth), l: n(cs.borderLeftWidth) },
-      pd: { t: n(cs.paddingTop), r: n(cs.paddingRight), b: n(cs.paddingBottom), l: n(cs.paddingLeft) },
+      bd: {
+        t: n(cs.borderTopWidth),
+        r: n(cs.borderRightWidth),
+        b: n(cs.borderBottomWidth),
+        l: n(cs.borderLeftWidth),
+      },
+      pd: {
+        t: n(cs.paddingTop),
+        r: n(cs.paddingRight),
+        b: n(cs.paddingBottom),
+        l: n(cs.paddingLeft),
+      },
     });
   }, []);
 
@@ -315,7 +354,8 @@ export default function DebugInspector() {
   // True once any declaration had to be forced — drives the export blurb and the
   // badge in the change log.
   const anyForced = (): boolean => {
-    for (const props of overrides.current.values()) for (const d of props.values()) if (d.imp) return true;
+    for (const props of overrides.current.values())
+      for (const d of props.values()) if (d.imp) return true;
     return false;
   };
 
@@ -386,7 +426,12 @@ export default function DebugInspector() {
       const r = await saveOverridesToSource(obj);
       say("save", t("debug.btnSaved"), t("debug.savedToCode", { n: r.selectors ?? 0 }));
     } catch (e) {
-      say("save", t("debug.btnFailed"), t("debug.saveFailed", { msg: e instanceof Error ? e.message : String(e) }), true);
+      say(
+        "save",
+        t("debug.btnFailed"),
+        t("debug.saveFailed", { msg: e instanceof Error ? e.message : String(e) }),
+        true,
+      );
     }
   };
 
@@ -454,7 +499,9 @@ export default function DebugInspector() {
   const q = search.trim().toLowerCase();
   const catalog = catalogFor(el); // img/svg swap the typography group for what actually applies
   const visibleGroups = q
-    ? catalog.map((g) => ({ ...g, props: g.props.filter((p) => p.prop.includes(q)) })).filter((g) => g.props.length)
+    ? catalog
+        .map((g) => ({ ...g, props: g.props.filter((p) => p.prop.includes(q)) }))
+        .filter((g) => g.props.length)
     : catalog;
 
   const searchProps = useMemo(() => {
@@ -477,7 +524,10 @@ export default function DebugInspector() {
   };
   const onHeaderMove = (e: ReactPointerEvent) => {
     if (!dragRef.current) return;
-    setPos({ x: dragRef.current.px + (e.clientX - dragRef.current.sx), y: dragRef.current.py + (e.clientY - dragRef.current.sy) });
+    setPos({
+      x: dragRef.current.px + (e.clientX - dragRef.current.sx),
+      y: dragRef.current.py + (e.clientY - dragRef.current.sy),
+    });
   };
   const onHeaderUp = (e: ReactPointerEvent) => {
     dragRef.current = null;
@@ -491,11 +541,20 @@ export default function DebugInspector() {
   // 动作按钮：反馈期内换短文案（按钮定宽，不会因文字变化跳动），详细信息进 title。
   const actionBtn = (key: BtnKey, label: string, onClick: () => void, primary = false) => {
     const on = btnMsg?.key === key;
-    const cls = [styles.toolBtn, primary ? styles.toolBtnPrimary : "", on && btnMsg?.err ? styles.toolBtnErr : ""]
+    const cls = [
+      styles.toolBtn,
+      primary ? styles.toolBtnPrimary : "",
+      on && btnMsg?.err ? styles.toolBtnErr : "",
+    ]
       .filter(Boolean)
       .join(" ");
     return (
-      <button className={cls} onClick={onClick} title={on ? btnMsg?.detail : undefined}>
+      <button
+        type="button"
+        className={cls}
+        onClick={onClick}
+        title={on ? btnMsg?.detail : undefined}
+      >
         {on ? btnMsg!.short : label}
       </button>
     );
@@ -516,7 +575,10 @@ export default function DebugInspector() {
   // Size badge rides above the margin box, flipping below it near the viewport top.
   const badge = rect
     ? {
-        top: rect.top - rect.mg.t - 18 >= 2 ? rect.top - rect.mg.t - 18 : rect.top + rect.height + rect.mg.b + 4,
+        top:
+          rect.top - rect.mg.t - 18 >= 2
+            ? rect.top - rect.mg.t - 18
+            : rect.top + rect.height + rect.mg.b + 4,
         left: Math.max(2, rect.left - rect.mg.l),
       }
     : null;
@@ -569,14 +631,28 @@ export default function DebugInspector() {
           </div>
         </>
       )}
-      <div className={styles.panel} data-debug-ui="panel" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
-        <header className={styles.header} onPointerDown={onHeaderDown} onPointerMove={onHeaderMove} onPointerUp={onHeaderUp}>
+      <div
+        className={styles.panel}
+        data-debug-ui="panel"
+        style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}
+      >
+        <header
+          className={styles.header}
+          onPointerDown={onHeaderDown}
+          onPointerMove={onHeaderMove}
+          onPointerUp={onHeaderUp}
+        >
           <span className={styles.title}>{t("debug.panelTitle")}</span>
           <div className={styles.headRight}>
             {/* stopPropagation so a click here isn't read as the start of a panel drag */}
-            <div className={styles.langSwitch} title={t("debug.lang")} onPointerDown={(e) => e.stopPropagation()}>
+            <div
+              className={styles.langSwitch}
+              title={t("debug.lang")}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
               {(["zh-CN", "en"] as const).map((l) => (
                 <button
+                  type="button"
                   key={l}
                   className={l === lang ? `${styles.langBtn} ${styles.langBtnOn}` : styles.langBtn}
                   onClick={() => setLang(l)}
@@ -586,7 +662,15 @@ export default function DebugInspector() {
               ))}
             </div>
             {el && (
-              <button className={styles.close} onClick={() => { setEl(null); setRect(null); }} title={t("common.close")}>
+              <button
+                type="button"
+                className={styles.close}
+                onClick={() => {
+                  setEl(null);
+                  setRect(null);
+                }}
+                title={t("common.close")}
+              >
                 ×
               </button>
             )}
@@ -599,9 +683,12 @@ export default function DebugInspector() {
           <div className={styles.body}>
             <div className={styles.crumbs}>
               {ancestry.map((node, i) => {
-                const label = node.tagName.toLowerCase() + (node.classList[0] ? "." + node.classList[0] : "");
+                const label =
+                  node.tagName.toLowerCase() + (node.classList[0] ? "." + node.classList[0] : "");
                 return (
                   <button
+                    type="button"
+                    // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
                     key={i}
                     className={node === el ? `${styles.crumb} ${styles.crumbCur}` : styles.crumb}
                     onClick={() => selectElement(node)}
@@ -624,9 +711,12 @@ export default function DebugInspector() {
                     const on = active.includes(c);
                     return (
                       <button
+                        type="button"
                         key={c}
                         className={on ? `${styles.chip} ${styles.chipOn}` : styles.chip}
-                        onClick={() => setActive((a) => (on ? a.filter((x) => x !== c) : [...a, c]))}
+                        onClick={() =>
+                          setActive((a) => (on ? a.filter((x) => x !== c) : [...a, c]))
+                        }
                       >
                         .{c}
                       </button>
@@ -713,7 +803,12 @@ export default function DebugInspector() {
                 <span>
                   {t("debug.history")} ({history.current.length})
                 </span>
-                <button className={styles.toolBtn} onClick={undo} disabled={history.current.length === 0}>
+                <button
+                  type="button"
+                  className={styles.toolBtn}
+                  onClick={undo}
+                  disabled={history.current.length === 0}
+                >
                   {t("debug.undo")}
                 </button>
               </div>

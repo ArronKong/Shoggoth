@@ -19,7 +19,9 @@ export default function ImmersiveProfilePanel({
   avatarVersion: number;
 }) {
   const { t } = useTranslation();
-  const { data: detail, loading } = usePageCache(`immersive:profile:${backendId}:${agentId}`, () => getAgent(backendId, agentId));
+  const { data: detail, loading } = usePageCache(`immersive:profile:${backendId}:${agentId}`, () =>
+    getAgent(backendId, agentId),
+  );
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [fileBody, setFileBody] = useState<{ name: string; content: string } | null>(null);
   const [fileBusy, setFileBusy] = useState(false);
@@ -34,14 +36,20 @@ export default function ImmersiveProfilePanel({
       setFileBusy(true);
       setFileBody(null);
       getAgentFile(backendId, agentId, name)
-        .then((f) => setFileBody({ name, content: f.missing ? t("chat.panelFileMissing") : f.content || "" }))
+        .then((f) =>
+          setFileBody({ name, content: f.missing ? t("chat.panelFileMissing") : f.content || "" }),
+        )
         .catch((e) => setFileBody({ name, content: e instanceof Error ? e.message : String(e) }))
         .finally(() => setFileBusy(false));
     }
   };
 
   if (!detail) {
-    return <div className={styles.empty}>{loading ? t("common.loading") : t("chat.panelProfileEmpty")}</div>;
+    return (
+      <div className={styles.empty}>
+        {loading ? t("common.loading") : t("chat.panelProfileEmpty")}
+      </div>
+    );
   }
   const fileDesc = (name: string): string => {
     const stem = name.replace(/\.md$/i, "").toUpperCase();
@@ -50,7 +58,12 @@ export default function ImmersiveProfilePanel({
   return (
     <div>
       <div className={styles.profileHead}>
-        <AgentAvatarView agentId={agentId} name={detail.name} version={avatarVersion} className={styles.profileAvatar} />
+        <AgentAvatarView
+          agentId={agentId}
+          name={detail.name}
+          version={avatarVersion}
+          className={styles.profileAvatar}
+        />
         <div>
           <div className={styles.profileName}>
             {detail.emoji ? `${detail.emoji} ` : ""}
@@ -86,7 +99,11 @@ export default function ImmersiveProfilePanel({
               <div key={f.name}>
                 <button
                   type="button"
-                  className={openFile === f.name ? `${styles.fileBtn} ${styles.fileBtnActive}` : styles.fileBtn}
+                  className={
+                    openFile === f.name
+                      ? `${styles.fileBtn} ${styles.fileBtnActive}`
+                      : styles.fileBtn
+                  }
                   onClick={() => toggleFile(f.name)}
                 >
                   <span className={styles.fileName}>{f.name}</span>
@@ -96,7 +113,9 @@ export default function ImmersiveProfilePanel({
                   (fileBusy && fileBody?.name !== f.name ? (
                     <div className={styles.loading}>{t("common.loading")}</div>
                   ) : fileBody?.name === f.name ? (
-                    <pre className={styles.fileContent}>{fileBody.content || t("chat.panelFileEmpty")}</pre>
+                    <pre className={styles.fileContent}>
+                      {fileBody.content || t("chat.panelFileEmpty")}
+                    </pre>
                   ) : null)}
               </div>
             ))}

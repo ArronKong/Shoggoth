@@ -20,16 +20,33 @@ function diagnosticCode(error) {
 // provider messages. Recording is best effort: a failed write cannot change
 // the recall result or delay its cleanup.
 function recallDiagnostics({ host, runId, now }) {
-  const started = now(), runKey = sha256(String(runId)).slice(0, 16);
-  let sequence = 0, store = null;
+  const started = now(),
+    runKey = sha256(String(runId)).slice(0, 16);
+  let sequence = 0,
+    store = null;
   return ({ stage, outcome, code = null }) => {
     try {
-      if (!NAME.test(stage) || !NAME.test(outcome) || code !== null && !CODE.test(code)) return;
+      if (!NAME.test(stage) || !NAME.test(outcome) || (code !== null && !CODE.test(code))) return;
       store ||= host.database.openKeyedStore({ namespace: NAMESPACE, maxEntries: MAX_ENTRIES });
       const at = now();
-      store.register(`${runKey}:${++sequence}`, { at, runKey, stage, outcome, code, elapsedMs: Math.max(0, at - started) }).catch(() => {});
-    } catch { /* best effort */ }
+      store
+        .register(`${runKey}:${++sequence}`, {
+          at,
+          runKey,
+          stage,
+          outcome,
+          code,
+          elapsedMs: Math.max(0, at - started),
+        })
+        .catch(() => {});
+    } catch {
+      /* best effort */
+    }
   };
 }
 
-module.exports = { recallDiagnostics, diagnosticCode, ACTIVE_MEMORY_DIAGNOSTICS_NAMESPACE: NAMESPACE };
+module.exports = {
+  recallDiagnostics,
+  diagnosticCode,
+  ACTIVE_MEMORY_DIAGNOSTICS_NAMESPACE: NAMESPACE,
+};

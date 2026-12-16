@@ -5,14 +5,19 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
 
-const root = path.resolve(import.meta.dirname, ".."), ui = path.join(root, "app/manage-ui");
+const root = path.resolve(import.meta.dirname, ".."),
+  ui = path.join(root, "app/manage-ui");
 const requireUi = createRequire(path.join(ui, "package.json"));
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-inline-cursor-"));
-const output = process.argv.find(value => value.startsWith("--output="))?.slice(9);
-const screenshot = process.argv.find(value => value.startsWith("--screenshot="))?.slice(13);
+const output = process.argv.find((value) => value.startsWith("--output="))?.slice(9);
+const screenshot = process.argv.find((value) => value.startsWith("--screenshot="))?.slice(13);
 try {
   await requireUi("esbuild").build({
-    stdin: { resolveDir: root, sourcefile: "inline-cursor-fixture.tsx", loader: "tsx", contents: `
+    stdin: {
+      resolveDir: root,
+      sourcefile: "inline-cursor-fixture.tsx",
+      loader: "tsx",
+      contents: `
       import React from "react";
       import {createRoot} from "react-dom/client";
       import {flushSync} from "react-dom";
@@ -90,31 +95,58 @@ try {
         document.documentElement.dataset.theme="light";
         return {outcome:"PASS",rows};
       };
-    ` },
-    bundle: true, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".woff2": "dataurl", ".woff": "dataurl", ".png": "dataurl", ".webp": "dataurl", ".svg": "dataurl" },
-    nodePaths: [path.join(ui, "node_modules")], outfile: path.join(temp, "fixture.js"), logLevel: "silent",
+    `,
+    },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: {
+      ".woff2": "dataurl",
+      ".woff": "dataurl",
+      ".png": "dataurl",
+      ".webp": "dataurl",
+      ".svg": "dataurl",
+    },
+    nodePaths: [path.join(ui, "node_modules")],
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
   });
-  const page = path.join(temp, "index.html"), main = path.join(temp, "main.cjs");
-  fs.writeFileSync(page, '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:24px}#root{width:360px}</style><div id="root"></div><script type="module" src="fixture.js"></script>');
-  fs.writeFileSync(main, `const {app,BrowserWindow}=require("electron"),fs=require("node:fs");
+  const page = path.join(temp, "index.html"),
+    main = path.join(temp, "main.cjs");
+  fs.writeFileSync(
+    page,
+    '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>body{margin:24px}#root{width:360px}</style><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow}=require("electron"),fs=require("node:fs");
     app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
     app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:900,height:500,webPreferences:{backgroundThrottling:false}});
       try{await w.loadFile(${JSON.stringify(page)});const result=await w.webContents.executeJavaScript("window.runCursorFixture()",true);
         console.log(JSON.stringify(result));${output ? `fs.writeFileSync(${JSON.stringify(output)},JSON.stringify(result,null,2));` : ""}
-        ${screenshot ? `await w.webContents.executeJavaScript('window.renderCursor("正在查看应用内关于网易云音乐连接器的帮助文档，并核对相关配置。",350);document.querySelector(".chat-cursor").getAnimations().forEach(a=>{a.pause();a.currentTime=750;})',true);
+        ${
+          screenshot
+            ? `await w.webContents.executeJavaScript('window.renderCursor("正在查看应用内关于网易云音乐连接器的帮助文档，并核对相关配置。",350);document.querySelector(".chat-cursor").getAnimations().forEach(a=>{a.pause();a.currentTime=750;})',true);
           const rect=await w.webContents.executeJavaScript('(()=>{const r=document.querySelector(".chat-bubble").getBoundingClientRect();return {x:Math.floor(r.x-12),y:Math.floor(r.y-12),width:Math.ceil(r.width+24),height:Math.ceil(r.height+24)}})()',true);
-          fs.writeFileSync(${JSON.stringify(screenshot)},(await w.webContents.capturePage(rect)).toPNG());` : ""}
+          fs.writeFileSync(${JSON.stringify(screenshot)},(await w.webContents.capturePage(rect)).toPNG());`
+            : ""
+        }
         w.destroy();app.quit();
       }catch(error){console.error(error);w.destroy();app.exit(1);}
-    }).catch(error=>{console.error(error);app.exit(1)});`);
+    }).catch(error=>{console.error(error);app.exit(1)});`,
+  );
   const child = spawn(createRequire(path.join(root, "package.json"))("electron"), [main], {
-    stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
   });
-  child.stdout.on("data", data => process.stdout.write(data));
-  child.stderr.on("data", data => process.stderr.write(data));
+  child.stdout.on("data", (data) => process.stdout.write(data));
+  child.stderr.on("data", (data) => process.stderr.write(data));
   const timeout = setTimeout(() => child.kill("SIGTERM"), 60000);
-  const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
+  const code = await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", resolve);
+  });
   clearTimeout(timeout);
   assert.equal(code, 0, "inline cursor fixture failed");
 } finally {

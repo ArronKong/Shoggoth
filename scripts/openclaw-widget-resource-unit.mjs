@@ -37,28 +37,36 @@ function close(server) {
 function requestLoopback(baseUrl, pathname, { method = "GET", headers = {} } = {}) {
   const base = new URL(baseUrl);
   return new Promise((resolve, reject) => {
-    const req = http.request({
-      hostname: base.hostname,
-      port: base.port,
-      method,
-      path: pathname,
-      headers,
-    }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => resolve({
-        status: res.statusCode,
-        headers: res.headers,
-        body: Buffer.concat(chunks),
-      }));
-    });
+    const req = http.request(
+      {
+        hostname: base.hostname,
+        port: base.port,
+        method,
+        path: pathname,
+        headers,
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          }),
+        );
+      },
+    );
     req.on("error", reject);
     req.end();
   });
 }
 
 assert.deepEqual(CONNECT_CAPS, ["tool-events", "inline-widgets"]);
-assert.equal(normalizeWidgetResourceContentType("text/html; charset=UTF-8"), "text/html; charset=utf-8");
+assert.equal(
+  normalizeWidgetResourceContentType("text/html; charset=UTF-8"),
+  "text/html; charset=utf-8",
+);
 assert.equal(normalizeWidgetResourceContentType("text/html; charset=iso-8859-1"), null);
 assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
 
@@ -71,10 +79,7 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
 }
 
 {
-  const valid = [
-    DOCUMENT_PATH,
-    `${CANVAS_PREFIX}cv-a_1.2/sub%20dir/%E6%96%87%E6%A1%A3.html`,
-  ];
+  const valid = [DOCUMENT_PATH, `${CANVAS_PREFIX}cv-a_1.2/sub%20dir/%E6%96%87%E6%A1%A3.html`];
   for (const candidate of valid) {
     assert.equal(normalizeCanvasWidgetResourcePath(candidate), candidate);
   }
@@ -108,10 +113,16 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
 }
 
 {
-  const html = Buffer.from("<!doctype html><style>body{color:red}</style><script>document.body.append('ok')</script>");
+  const html = Buffer.from(
+    "<!doctype html><style>body{color:red}</style><script>document.body.append('ok')</script>",
+  );
   const upstreamCalls = [];
   const upstream = http.createServer((req, res) => {
-    upstreamCalls.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
+    upstreamCalls.push({
+      method: req.method,
+      url: req.url,
+      authorization: req.headers.authorization,
+    });
     if (req.url === `${CANVAS_PREFIX}cv_test/redirect.html`) {
       res.writeHead(302, { Location: "http://127.0.0.1:1/must-not-follow" });
       res.end();
@@ -181,13 +192,34 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
       contentType: "text/html; charset=utf-8",
       contentLength: html.length,
     });
-    assert.equal((await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/redirect.html`)).reason, "upstream-rejected");
-    assert.equal((await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/wrong.bin`)).reason, "content-type");
-    assert.equal((await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/declared-large.html`)).reason, "too-large");
-    assert.equal((await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/stream-large.html`)).reason, "too-large");
-    assert.equal((await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/missing.html`)).reason, "not-found");
-    assert.equal((await backend.fetchWidgetResource("https://evil.example/widget.html")).reason, "invalid-path");
-    assert.equal((await backend.fetchWidgetResource(DOCUMENT_PATH, { method: "POST" })).reason, "invalid-method");
+    assert.equal(
+      (await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/redirect.html`)).reason,
+      "upstream-rejected",
+    );
+    assert.equal(
+      (await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/wrong.bin`)).reason,
+      "content-type",
+    );
+    assert.equal(
+      (await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/declared-large.html`)).reason,
+      "too-large",
+    );
+    assert.equal(
+      (await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/stream-large.html`)).reason,
+      "too-large",
+    );
+    assert.equal(
+      (await backend.fetchWidgetResource(`${CANVAS_PREFIX}cv_test/missing.html`)).reason,
+      "not-found",
+    );
+    assert.equal(
+      (await backend.fetchWidgetResource("https://evil.example/widget.html")).reason,
+      "invalid-path",
+    );
+    assert.equal(
+      (await backend.fetchWidgetResource(DOCUMENT_PATH, { method: "POST" })).reason,
+      "invalid-method",
+    );
   } finally {
     await close(upstream);
   }
@@ -195,8 +227,12 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
 
 {
   class FixtureBackend extends AgentBackend {
-    get id() { return "fixture"; }
-    get name() { return "Fixture"; }
+    get id() {
+      return "fixture";
+    }
+    get name() {
+      return "Fixture";
+    }
     async fetchWidgetResource() {
       return {
         supported: true,
@@ -231,7 +267,12 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
     async fetchWidgetResource(backendId, resourcePath, options) {
       calls.push({ backendId, resourcePath, options });
       if (resourcePath.endsWith("wrong.bin")) {
-        return { supported: true, ok: true, contentType: "application/octet-stream", body: Buffer.from("x") };
+        return {
+          supported: true,
+          ok: true,
+          contentType: "application/octet-stream",
+          body: Buffer.from("x"),
+        };
       }
       if (resourcePath.endsWith("large.html")) {
         return {
@@ -270,8 +311,11 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
     assert.match(get.headers["permissions-policy"], /camera=\(\)/);
     assert.equal(get.headers["set-cookie"], undefined);
     assert.match(get.headers["content-security-policy"], /default-src 'none'/);
-    assert.match(get.headers["content-security-policy"], /(?:^|;)\s*sandbox allow-scripts(?:;|$)/,
-      "the response itself must stay sandboxed if its URL is opened outside the chat iframe");
+    assert.match(
+      get.headers["content-security-policy"],
+      /(?:^|;)\s*sandbox allow-scripts(?:;|$)/,
+      "the response itself must stay sandboxed if its URL is opened outside the chat iframe",
+    );
     assert.match(get.headers["content-security-policy"], /connect-src 'none'/);
     assert.doesNotMatch(get.headers["content-security-policy"], /https:|default-src \*/);
     assert.deepEqual(calls[0], {
@@ -293,28 +337,64 @@ assert.equal(normalizeWidgetResourceContentType("application/xhtml+xml"), null);
     }
     // Sandboxed child resources have an opaque origin and are deliberately
     // cross-site in M7a, even though the generic route can represent the path.
-    const child = await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/style.css`, {
-      headers: { "Sec-Fetch-Site": "cross-site" },
-    });
+    const child = await requestLoopback(
+      server.url,
+      `/__widget/fixture${CANVAS_PREFIX}cv_test/style.css`,
+      {
+        headers: { "Sec-Fetch-Site": "cross-site" },
+      },
+    );
     assert.equal(child.status, 403);
     assert.equal(calls.length, beforeBlocked);
 
-    assert.equal((await requestLoopback(server.url, route, { method: "POST", headers: sameOrigin })).status, 405);
-    assert.equal((await requestLoopback(server.url, `${route}?leak=1`, { headers: sameOrigin })).status, 404);
-    assert.equal((await requestLoopback(server.url, "/__widget/%2Fbad/x", { headers: sameOrigin })).status, 404);
-    assert.equal((await requestLoopback(server.url, "/__widget/%zz/x", { headers: sameOrigin })).status, 404);
-    assert.equal((await requestLoopback(server.url, route, {
-      headers: { ...sameOrigin, Host: "evil.example" },
-    })).status, 403);
-    assert.equal((await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/wrong.bin`, {
-      headers: sameOrigin,
-    })).status, 415);
-    assert.equal((await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/large.html`, {
-      headers: sameOrigin,
-    })).status, 413);
-    assert.equal((await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/timeout.html`, {
-      headers: sameOrigin,
-    })).status, 504);
+    assert.equal(
+      (await requestLoopback(server.url, route, { method: "POST", headers: sameOrigin })).status,
+      405,
+    );
+    assert.equal(
+      (await requestLoopback(server.url, `${route}?leak=1`, { headers: sameOrigin })).status,
+      404,
+    );
+    assert.equal(
+      (await requestLoopback(server.url, "/__widget/%2Fbad/x", { headers: sameOrigin })).status,
+      404,
+    );
+    assert.equal(
+      (await requestLoopback(server.url, "/__widget/%zz/x", { headers: sameOrigin })).status,
+      404,
+    );
+    assert.equal(
+      (
+        await requestLoopback(server.url, route, {
+          headers: { ...sameOrigin, Host: "evil.example" },
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/wrong.bin`, {
+          headers: sameOrigin,
+        })
+      ).status,
+      415,
+    );
+    assert.equal(
+      (
+        await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/large.html`, {
+          headers: sameOrigin,
+        })
+      ).status,
+      413,
+    );
+    assert.equal(
+      (
+        await requestLoopback(server.url, `/__widget/fixture${CANVAS_PREFIX}cv_test/timeout.html`, {
+          headers: sameOrigin,
+        })
+      ).status,
+      504,
+    );
   } finally {
     await server.close();
   }

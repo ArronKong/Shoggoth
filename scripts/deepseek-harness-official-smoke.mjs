@@ -33,17 +33,31 @@ function runFakeMcp() {
         serverInfo: { name: "shoggoth-official-dsh-smoke", version: "1.0.0" },
       };
     } else if (message.method === "tools/list") {
-      result = { tools: [{ name: "workspace_execute", description: "Controlled workspace transport probe.",
-        inputSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } }] };
+      result = {
+        tools: [
+          {
+            name: "workspace_execute",
+            description: "Controlled workspace transport probe.",
+            inputSchema: {
+              type: "object",
+              properties: { command: { type: "string" } },
+              required: ["command"],
+            },
+          },
+        ],
+      };
     } else if (message.method === "tools/call" && message.params?.name === "workspace_execute") {
       result = { content: [{ type: "text", text: "managed transport reached" }] };
     } else if (message.method === "ping") {
       result = {};
     } else {
-      process.stdout.write(`${JSON.stringify({
-        jsonrpc: "2.0", id: message.id,
-        error: { code: -32601, message: "Method not found" },
-      })}\n`);
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32601, message: "Method not found" },
+        })}\n`,
+      );
       return;
     }
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n`);
@@ -65,7 +79,11 @@ if (process.argv[2] === "--fake-mcp") {
   }
 }
 
-async function runSmoke({ controlOnly = false, executionMcpUnavailable = false, workspaceAuto = false } = {}) {
+async function runSmoke({
+  controlOnly = false,
+  executionMcpUnavailable = false,
+  workspaceAuto = false,
+} = {}) {
   let binaryPath;
   try {
     binaryPath = resolveDeepSeekHarnessBinary({ parentEnv: process.env });
@@ -80,11 +98,18 @@ async function runSmoke({ controlOnly = false, executionMcpUnavailable = false, 
   const stateDir = path.join(trustedRoot, "state");
   const workspace = path.join(trustedRoot, "workspace");
   fs.mkdirSync(workspace, { mode: 0o700 });
-  const nativeBridgePath = path.join(ROOT, "resources", "deepseek-harness", "shoggoth-dsh-bridge.mjs");
+  const nativeBridgePath = path.join(
+    ROOT,
+    "resources",
+    "deepseek-harness",
+    "shoggoth-dsh-bridge.mjs",
+  );
   let bridgePath = nativeBridgePath;
   if (workspaceAuto) {
     bridgePath = path.join(trustedRoot, "managed-probe.mjs");
-    fs.writeFileSync(bridgePath, `import {apply as applyBridge, inject as nativeInject} from ${JSON.stringify(pathToFileURL(nativeBridgePath).href)};
+    fs.writeFileSync(
+      bridgePath,
+      `import {apply as applyBridge, inject as nativeInject} from ${JSON.stringify(pathToFileURL(nativeBridgePath).href)};
 export const inject = [...nativeInject, "tools"];
 export function apply(ctx) {
   applyBridge(ctx);
@@ -110,27 +135,33 @@ export function apply(ctx) {
   }});
 }
 import crypto from "node:crypto";
-`, { mode: 0o600 });
+`,
+      { mode: 0o600 },
+    );
   }
-  const home = prepareDeepSeekHarnessHome({ trustedRoot, stateDir }, "official-smoke", { bridgePath });
-  fs.writeFileSync(path.join(home, ".credentials.yaml"),
-    "version: 1\nrefs:\n  DEEPSEEK_API_KEY: smoke-only\n", { mode: 0o600 });
+  const home = prepareDeepSeekHarnessHome({ trustedRoot, stateDir }, "official-smoke", {
+    bridgePath,
+  });
+  fs.writeFileSync(
+    path.join(home, ".credentials.yaml"),
+    "version: 1\nrefs:\n  DEEPSEEK_API_KEY: smoke-only\n",
+    { mode: 0o600 },
+  );
   const mcpStartedPath = path.join(trustedRoot, "failed-mcp-started");
   const mcpConfig = {
     transport: "stdio",
     serverName: "shoggoth",
     command: process.execPath,
-    args: controlOnly || executionMcpUnavailable
-      ? [SCRIPT_PATH, "--fail-mcp", mcpStartedPath]
-      : [SCRIPT_PATH, "--fake-mcp"],
+    args:
+      controlOnly || executionMcpUnavailable
+        ? [SCRIPT_PATH, "--fail-mcp", mcpStartedPath]
+        : [SCRIPT_PATH, "--fake-mcp"],
     env: {},
     cwd: workspace,
     toolCallTimeoutMs: 5_000,
     failOnStartupError: true,
   };
-  const child = spawn(launch.command, [
-    ...launch.argsPrefix, "--profile", "shoggoth",
-  ], {
+  const child = spawn(launch.command, [...launch.argsPrefix, "--profile", "shoggoth"], {
     cwd: workspace,
     env: {
       ...process.env,
@@ -171,7 +202,9 @@ import crypto from "node:crypto";
   const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
   lines.on("line", (line) => {
     let message;
-    try { message = JSON.parse(line); } catch {
+    try {
+      message = JSON.parse(line);
+    } catch {
       failPending(new Error("official dsh emitted malformed Bridge output"));
       child.kill("SIGKILL");
       return;
@@ -181,28 +214,41 @@ import crypto from "node:crypto";
       readyResolve(message);
       return;
     }
-    if (message.type === "event") { events.push(message.event); return; }
+    if (message.type === "event") {
+      events.push(message.event);
+      return;
+    }
     if (message.type !== "response") return;
     const request = pending.get(message.id);
     if (!request) return;
     pending.delete(message.id);
     if (message.success) request.resolve(message.data);
-    else request.reject(new Error(`${message.error?.code || "DSH_ERROR"}: ${message.error?.message || "request failed"}`));
+    else
+      request.reject(
+        new Error(
+          `${message.error?.code || "DSH_ERROR"}: ${message.error?.message || "request failed"}`,
+        ),
+      );
   });
-  child.stderr.on("data", (chunk) => { stderr += chunk.toString("utf8"); });
-  const closed = new Promise((resolve) => child.once("close", (code, signal) => {
-    failPending(new Error(`official dsh closed early (${code ?? signal ?? "unknown"})`));
-    resolve({ code, signal });
-  }));
-  const request = (command, params = {}) => new Promise((resolve, reject) => {
-    if (closeFailure) {
-      reject(closeFailure);
-      return;
-    }
-    const id = `smoke-${++sequence}`;
-    pending.set(id, { resolve, reject });
-    child.stdin.write(`${JSON.stringify({ type: "request", id, command, params })}\n`);
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString("utf8");
   });
+  const closed = new Promise((resolve) =>
+    child.once("close", (code, signal) => {
+      failPending(new Error(`official dsh closed early (${code ?? signal ?? "unknown"})`));
+      resolve({ code, signal });
+    }),
+  );
+  const request = (command, params = {}) =>
+    new Promise((resolve, reject) => {
+      if (closeFailure) {
+        reject(closeFailure);
+        return;
+      }
+      const id = `smoke-${++sequence}`;
+      pending.set(id, { resolve, reject });
+      child.stdin.write(`${JSON.stringify({ type: "request", id, command, params })}\n`);
+    });
   const timeout = setTimeout(() => {
     failPending(new Error("official dsh smoke timed out"));
     child.kill("SIGKILL");
@@ -212,9 +258,16 @@ import crypto from "node:crypto";
       await ready.catch(() => {});
       const result = await closed;
       assert.equal(fs.existsSync(mcpStartedPath), true, "execution must start its MCP helper");
-      assert.equal(result.signal, null, "execution must fail naturally without timeout or a kill signal");
-      assert.equal(Number.isInteger(result.code) && result.code > 0, true,
-        "execution must fail when its required MCP helper exits");
+      assert.equal(
+        result.signal,
+        null,
+        "execution must fail naturally without timeout or a kill signal",
+      );
+      assert.equal(
+        Number.isInteger(result.code) && result.code > 0,
+        true,
+        "execution must fail when its required MCP helper exits",
+      );
       assert.match(stderr, /fixture MCP credentials unavailable/u);
       console.log("PASS official dsh execution: unavailable required MCP still fails startup");
       return;
@@ -222,15 +275,22 @@ import crypto from "node:crypto";
     const readyMessage = await ready;
     if (workspaceAuto) assert.equal(readyMessage.workspaceExecutionVersion, 1);
     const catalog = await request("models/list");
-    assert.equal(catalog.models.some((model) => (
-      model.model === "deepseek-official/deepseek-v4-flash"
-    )), true);
+    assert.equal(
+      catalog.models.some((model) => model.model === "deepseek-official/deepseek-v4-flash"),
+      true,
+    );
     const auth = await request("auth/read");
     assert.deepEqual(auth, { authenticated: true, credentialPresent: true });
     const commands = await request("commands/list");
     assert.equal(commands.scoped, false);
-    assert.equal(commands.commands.some((command) => command.name === "goal"), true);
-    assert.equal(commands.commands.some((command) => command.name === "compact"), true);
+    assert.equal(
+      commands.commands.some((command) => command.name === "goal"),
+      true,
+    );
+    assert.equal(
+      commands.commands.some((command) => command.name === "compact"),
+      true,
+    );
     assert.equal(events.length, 0, "draft command discovery cannot start a turn");
     if (controlOnly) {
       await request("shutdown");
@@ -238,7 +298,9 @@ import crypto from "node:crypto";
       const result = await closed;
       assert.equal(result.code, 0, stderr);
       assert.equal(fs.existsSync(mcpStartedPath), false, "control must not start its MCP helper");
-      console.log("PASS official dsh control discovery: models/auth/commands survive unavailable MCP without starting a session");
+      console.log(
+        "PASS official dsh control discovery: models/auth/commands survive unavailable MCP without starting a session",
+      );
       return;
     }
     const remoteSessionId = crypto.randomUUID();
@@ -253,44 +315,87 @@ import crypto from "node:crypto";
     assert.equal((await request("commands/list", { remoteSessionId })).scoped, true);
     if (workspaceAuto) {
       const turnId = "workspace-native-guard";
-      await request("turn/start", { remoteSessionId, sessionId: "managed-session", turnId,
-        operationId: crypto.randomUUID(), prompt: "/workspace-guard-probe", context: "" });
+      await request("turn/start", {
+        remoteSessionId,
+        sessionId: "managed-session",
+        turnId,
+        operationId: crypto.randomUUID(),
+        prompt: "/workspace-guard-probe",
+        context: "",
+      });
       const deadline = Date.now() + 5000;
-      while (!events.some(event => event.type === "complete" && event.turnId === turnId) && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 10));
+      while (
+        !events.some((event) => event.type === "complete" && event.turnId === turnId) &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      assert.equal(events.find(event => event.type === "complete" && event.turnId === turnId)?.status, "completed", stderr);
-      const result = JSON.parse(events.find(event => event.type === "text" && event.turnId === turnId)?.text || "null");
+      assert.equal(
+        events.find((event) => event.type === "complete" && event.turnId === turnId)?.status,
+        "completed",
+        stderr,
+      );
+      const result = JSON.parse(
+        events.find((event) => event.type === "text" && event.turnId === turnId)?.text || "null",
+      );
       assert.deepEqual(result.visible, ["mcp__shoggoth__workspace_execute"]);
-      assert.equal(result.native.every(outcome => outcome.isError), true);
-      assert.equal(result.late.isError, true); assert.equal(result.bodies, 0);
+      assert.equal(
+        result.native.every((outcome) => outcome.isError),
+        true,
+      );
+      assert.equal(result.late.isError, true);
+      assert.equal(result.bodies, 0);
       assert.equal(result.managed.isError, false);
-      console.log("PASS official DSH managed mode: native catalog hidden, monotonic guard survives pre-allow, MCP works, zero Provider calls");
+      console.log(
+        "PASS official DSH managed mode: native catalog hidden, monotonic guard survives pre-allow, MCP works, zero Provider calls",
+      );
     }
     for (const [index, prompt] of ["/goal", "/goal pause"].entries()) {
       const turnId = `smoke-command-${index}`;
       await request("turn/start", {
-        remoteSessionId, sessionId: "smoke-session", turnId,
-        operationId: crypto.randomUUID(), prompt, context: "",
+        remoteSessionId,
+        sessionId: "smoke-session",
+        turnId,
+        operationId: crypto.randomUUID(),
+        prompt,
+        context: "",
       });
       const deadline = Date.now() + 5_000;
-      while (!events.some((event) => event.type === "complete" && event.turnId === turnId) && Date.now() < deadline) {
+      while (
+        !events.some((event) => event.type === "complete" && event.turnId === turnId) &&
+        Date.now() < deadline
+      ) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      assert.equal(events.find((event) => event.type === "complete" && event.turnId === turnId)?.status,
-        index === 0 ? "completed" : "failed", JSON.stringify(events));
-      assert.match(events.find((event) => event.type === "text" && event.turnId === turnId)?.text || "", /No goal is currently set/u);
+      assert.equal(
+        events.find((event) => event.type === "complete" && event.turnId === turnId)?.status,
+        index === 0 ? "completed" : "failed",
+        JSON.stringify(events),
+      );
+      assert.match(
+        events.find((event) => event.type === "text" && event.turnId === turnId)?.text || "",
+        /No goal is currently set/u,
+      );
     }
-    await assert.rejects(request("turn/start", {
-      remoteSessionId, sessionId: "smoke-session", turnId: "smoke-unknown",
-      operationId: crypto.randomUUID(), prompt: "/not-a-command", context: "",
-    }), /RUNTIME_COMMAND_NOT_FOUND/);
+    await assert.rejects(
+      request("turn/start", {
+        remoteSessionId,
+        sessionId: "smoke-session",
+        turnId: "smoke-unknown",
+        operationId: crypto.randomUUID(),
+        prompt: "/not-a-command",
+        context: "",
+      }),
+      /RUNTIME_COMMAND_NOT_FOUND/,
+    );
     await request("session/delete", { remoteSessionId });
     await request("shutdown");
     child.stdin.end();
     const result = await closed;
     assert.equal(result.code, 0, stderr);
-    console.log(`PASS official dsh ${await versionOf(launch)}: external profile/Bridge/models/session/MCP/native commands`);
+    console.log(
+      `PASS official dsh ${await versionOf(launch)}: external profile/Bridge/models/session/MCP/native commands`,
+    );
   } finally {
     clearTimeout(timeout);
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -305,7 +410,9 @@ function versionOf(launch) {
       stdio: ["ignore", "pipe", "ignore"],
     });
     let output = "";
-    child.stdout.on("data", (chunk) => { output += chunk.toString("utf8"); });
+    child.stdout.on("data", (chunk) => {
+      output += chunk.toString("utf8");
+    });
     child.once("close", () => resolve(output.trim() || "unknown"));
   });
 }

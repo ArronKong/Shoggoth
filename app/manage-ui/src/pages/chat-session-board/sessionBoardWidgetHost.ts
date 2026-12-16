@@ -27,28 +27,45 @@ type DesktopBoardWidgetBridge = {
     ticketId: string,
     nonce: string,
   ) => Promise<DesktopEnvelope<{ ready: true }>>;
-  revokeSessionBoardHtmlWidget?: (
-    ticketId: string,
-  ) => Promise<DesktopEnvelope<{ revoked: true }>>;
+  revokeSessionBoardHtmlWidget?: (ticketId: string) => Promise<DesktopEnvelope<{ revoked: true }>>;
 };
 
 function bridge(): DesktopBoardWidgetBridge | null {
-  return (window as unknown as { openclawDesktop?: DesktopBoardWidgetBridge }).openclawDesktop ?? null;
+  return (
+    (window as unknown as { openclawDesktop?: DesktopBoardWidgetBridge }).openclawDesktop ?? null
+  );
 }
 
-function safeLease(value: unknown, expected: { name: string; revision: number; instanceId: string }): SessionBoardWidgetLease | null {
+function safeLease(
+  value: unknown,
+  expected: { name: string; revision: number; instanceId: string },
+): SessionBoardWidgetLease | null {
   if (!value || typeof value !== "object") return null;
   const lease = value as Partial<SessionBoardWidgetLease>;
-  if (typeof lease.ticketId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(lease.ticketId)
-    || typeof lease.nonce !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(lease.nonce)
-    || typeof lease.frameUrl !== "string" || !lease.widgetIdentity
-    || lease.widgetIdentity.name !== expected.name
-    || lease.widgetIdentity.revision !== expected.revision
-    || lease.widgetIdentity.instanceId !== expected.instanceId) return null;
+  if (
+    typeof lease.ticketId !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/.test(lease.ticketId) ||
+    typeof lease.nonce !== "string" ||
+    !/^[A-Za-z0-9_-]{32}$/.test(lease.nonce) ||
+    typeof lease.frameUrl !== "string" ||
+    !lease.widgetIdentity ||
+    lease.widgetIdentity.name !== expected.name ||
+    lease.widgetIdentity.revision !== expected.revision ||
+    lease.widgetIdentity.instanceId !== expected.instanceId
+  )
+    return null;
   try {
     const url = new URL(lease.frameUrl);
-    if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.username || url.password
-      || url.search || url.hash || url.pathname !== `/v1/board-widget/${lease.ticketId}`) return null;
+    if (
+      url.protocol !== "http:" ||
+      url.hostname !== "127.0.0.1" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== `/v1/board-widget/${lease.ticketId}`
+    )
+      return null;
   } catch {
     return null;
   }
@@ -58,10 +75,12 @@ function safeLease(value: unknown, expected: { name: string; revision: number; i
 export function hostableSessionBoardWidget(
   widget: SessionBoardWidget,
 ): widget is SessionBoardWidget & { instanceId: string } {
-  return widget.content.kind === "html"
-    && (widget.grantState === "none" || widget.grantState === "granted")
-    && typeof widget.instanceId === "string"
-    && widget.instanceId.length > 0;
+  return (
+    widget.content.kind === "html" &&
+    (widget.grantState === "none" || widget.grantState === "granted") &&
+    typeof widget.instanceId === "string" &&
+    widget.instanceId.length > 0
+  );
 }
 
 export async function mintSessionBoardWidget(
@@ -91,7 +110,11 @@ export async function markSessionBoardWidgetReady(lease: SessionBoardWidgetLease
 
 export async function revokeSessionBoardWidget(ticketId: string): Promise<void> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(ticketId)) return;
-  try { await bridge()?.revokeSessionBoardHtmlWidget?.(ticketId); } catch { /* idempotent cleanup */ }
+  try {
+    await bridge()?.revokeSessionBoardHtmlWidget?.(ticketId);
+  } catch {
+    /* idempotent cleanup */
+  }
 }
 
 export function clampSessionBoardWidgetHeight(value: unknown): number {
@@ -133,36 +156,55 @@ export function mountSessionBoardWidgetLease({
   };
   const sendTheme = () => {
     if (closed) return;
-    try { controlPort?.postMessage({ type: "theme", ...getTheme() }); } catch { fail(); }
+    try {
+      controlPort?.postMessage({ type: "theme", ...getTheme() });
+    } catch {
+      fail();
+    }
   };
   const onWindowMessage = (event: MessageEvent) => {
     if (closed) {
-      event.ports.forEach((port) => port.close());
+      event.ports.forEach((port) => {
+        port.close();
+      });
       return;
     }
     const frameWindow = frame.contentWindow;
     if (!frameWindow || event.source !== frameWindow || event.origin !== "null") return;
-    event.ports.forEach((port) => port.close());
+    event.ports.forEach((port) => {
+      port.close();
+    });
     const message = event.data as Record<string, unknown> | null;
-    if (event.ports.length !== 0 || !message || Object.keys(message).length !== 2
-      || message.type !== "shoggoth:board-widget-bootstrap" || message.nonce !== lease.nonce
-      || connected) return;
+    if (
+      event.ports.length !== 0 ||
+      !message ||
+      Object.keys(message).length !== 2 ||
+      message.type !== "shoggoth:board-widget-bootstrap" ||
+      message.nonce !== lease.nonce ||
+      connected
+    )
+      return;
     connected = true;
     const channel = new MessageChannel();
     controlPort = channel.port1;
     channel.port1.addEventListener("message", (portEvent) => {
-      portEvent.ports.forEach((port) => port.close());
+      portEvent.ports.forEach((port) => {
+        port.close();
+      });
       if (closed) return;
       const payload = portEvent.data as Record<string, unknown> | null;
       if (!payload || typeof payload.type !== "string") return;
       if (payload.type === "ready") {
-        if (readyReceived || Object.keys(payload).length !== 2 || payload.nonce !== lease.nonce) return;
+        if (readyReceived || Object.keys(payload).length !== 2 || payload.nonce !== lease.nonce)
+          return;
         readyReceived = true;
-        void markSessionBoardWidgetReady(lease).then(() => {
-          if (closed) return;
-          readyAcknowledged = true;
-          onReady();
-        }).catch(fail);
+        void markSessionBoardWidgetReady(lease)
+          .then(() => {
+            if (closed) return;
+            readyAcknowledged = true;
+            onReady();
+          })
+          .catch(fail);
         return;
       }
       if (payload.type === "height" && readyReceived && Object.keys(payload).length === 2) {
@@ -178,11 +220,15 @@ export function mountSessionBoardWidgetLease({
     });
     channel.port1.start();
     try {
-      frameWindow.postMessage({
-        type: "shoggoth:board-widget-connect",
-        nonce: lease.nonce,
-        theme: getTheme(),
-      }, "*", [channel.port2]);
+      frameWindow.postMessage(
+        {
+          type: "shoggoth:board-widget-connect",
+          nonce: lease.nonce,
+          theme: getTheme(),
+        },
+        "*",
+        [channel.port2],
+      );
       sendTheme();
     } catch {
       fail();

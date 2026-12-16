@@ -10,8 +10,12 @@ const { E5_MODEL } = createRequire(import.meta.url)("../app/agent-service/e5-mod
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, "package-lock.json"), "utf8"));
-const codex = JSON.parse(fs.readFileSync(path.join(repoRoot, "build", "codex-runtime-manifest.json"), "utf8"));
-const cua = JSON.parse(fs.readFileSync(path.join(repoRoot, "build", "cua-driver-manifest.json"), "utf8"));
+const codex = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "build", "codex-runtime-manifest.json"), "utf8"),
+);
+const cua = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "build", "cua-driver-manifest.json"), "utf8"),
+);
 
 function purlName(name) {
   if (!name.startsWith("@")) return name;
@@ -28,7 +32,8 @@ function hashFromIntegrity(integrity) {
 
 function licenses(value) {
   if (typeof value !== "string" || value.length === 0) throw new Error("RELEASE_LICENSE_MISSING");
-  if (value.startsWith("SEE LICENSE") || value.startsWith("LicenseRef-")) return [{ license: { name: value } }];
+  if (value.startsWith("SEE LICENSE") || value.startsWith("LicenseRef-"))
+    return [{ license: { name: value } }];
   return value.includes(" AND ") || value.includes(" OR ") || value.includes(" WITH ")
     ? [{ expression: value }]
     : [{ license: { id: value } }];
@@ -56,13 +61,17 @@ const electronRef = addNpm("electron", "node_modules/electron", [
   { name: "shoggoth:role", value: "desktop-runtime" },
 ]);
 const wsRef = addNpm("ws", "node_modules/ws");
-const undiciRef = addNpm("undici", "node_modules/undici", [{ name: "shoggoth:role", value: "mcp-http-proxy" }]);
+const undiciRef = addNpm("undici", "node_modules/undici", [
+  { name: "shoggoth:role", value: "mcp-http-proxy" },
+]);
 const fflateRef = addNpm("fflate", "node_modules/fflate", [
   { name: "shoggoth:role", value: "inspiration-archive;independent-skill-archive" },
 ]);
-const mcpClientRef = addNpm("@modelcontextprotocol/client", "node_modules/@modelcontextprotocol/client", [
-  { name: "shoggoth:role", value: "standalone-mcp-client" },
-]);
+const mcpClientRef = addNpm(
+  "@modelcontextprotocol/client",
+  "node_modules/@modelcontextprotocol/client",
+  [{ name: "shoggoth:role", value: "standalone-mcp-client" }],
+);
 const mcpCoreRef = addNpm("@modelcontextprotocol/core", "node_modules/@modelcontextprotocol/core");
 const mcpClientDependencyRefs = [
   addNpm("cross-spawn", "node_modules/cross-spawn"),
@@ -73,7 +82,9 @@ const mcpClientDependencyRefs = [
   addNpm("zod", "node_modules/zod"),
 ];
 const cronRef = addNpm("cron-parser", "node_modules/cron-parser");
-const e5Runtime = JSON.parse(fs.readFileSync(path.join(repoRoot, "build/e5-runtime-manifest.json")));
+const e5Runtime = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "build/e5-runtime-manifest.json")),
+);
 const e5RuntimeRef = addNpm("onnxruntime-node", "node_modules/onnxruntime-node", [
   { name: "shoggoth:role", value: "offline-native-memory-inference" },
   { name: "shoggoth:pre-signing-native-assets", value: JSON.stringify(e5Runtime.architectures) },
@@ -81,16 +92,37 @@ const e5RuntimeRef = addNpm("onnxruntime-node", "node_modules/onnxruntime-node",
 const e5CommonRef = addNpm("onnxruntime-common", "node_modules/onnxruntime-common");
 const e5TokenizerRef = addNpm("@huggingface/tokenizers", "node_modules/@huggingface/tokenizers");
 const e5Ref = `pkg:generic/multilingual-e5-small@${E5_MODEL.revision}`;
-components.set(e5Ref, { type: "data", name: E5_MODEL.modelId, version: E5_MODEL.revision,
-  "bom-ref": e5Ref, purl: e5Ref, licenses: licenses(E5_MODEL.license),
-  hashes: [{ alg: "SHA-256", content: E5_MODEL.files.find(file => file.name === E5_MODEL.weight).sha256 }],
-  externalReferences: [{ type: "distribution", url: `https://huggingface.co/${E5_MODEL.modelId}/tree/${E5_MODEL.revision}` }],
-  properties: [{ name: "shoggoth:model-contract", value: JSON.stringify(E5_MODEL) }] });
-const sqlite = JSON.parse(fs.readFileSync(path.join(repoRoot, "build/inspiration-sqlite-manifest.json")));
+components.set(e5Ref, {
+  type: "data",
+  name: E5_MODEL.modelId,
+  version: E5_MODEL.revision,
+  "bom-ref": e5Ref,
+  purl: e5Ref,
+  licenses: licenses(E5_MODEL.license),
+  hashes: [
+    {
+      alg: "SHA-256",
+      content: E5_MODEL.files.find((file) => file.name === E5_MODEL.weight).sha256,
+    },
+  ],
+  externalReferences: [
+    {
+      type: "distribution",
+      url: `https://huggingface.co/${E5_MODEL.modelId}/tree/${E5_MODEL.revision}`,
+    },
+  ],
+  properties: [{ name: "shoggoth:model-contract", value: JSON.stringify(E5_MODEL) }],
+});
+const sqlite = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "build/inspiration-sqlite-manifest.json")),
+);
 const sqliteRef = addNpm("better-sqlite3", "node_modules/better-sqlite3", [
   { name: "shoggoth:role", value: "inspiration-storage" },
   { name: "shoggoth:sqlite-version", value: sqlite.sqliteVersion },
-  ...Object.entries(sqlite.architectures).map(([arch, entry]) => ({ name: `shoggoth:electron-native-${arch}-sha256`, value: entry.binarySha256 })),
+  ...Object.entries(sqlite.architectures).map(([arch, entry]) => ({
+    name: `shoggoth:electron-native-${arch}-sha256`,
+    value: entry.binarySha256,
+  })),
 ]);
 const luxonRef = addNpm("luxon", "node_modules/luxon");
 const cuaSdkRef = addNpm("@trycua/cua-driver", "node_modules/@trycua/cua-driver", [
@@ -101,7 +133,8 @@ const ubjsNodeRef = addNpm("@ubjs/node", "node_modules/@ubjs/node");
 const nativeRefs = cua.nodePackages.map((entry) => {
   const purl = `pkg:npm/${purlName(entry.name)}@${entry.version}`;
   const lockEntry = lock.packages[`node_modules/${entry.name}`];
-  if (!lockEntry || lockEntry.version !== entry.version) throw new Error("RELEASE_CUA_LOCK_MISMATCH");
+  if (!lockEntry || lockEntry.version !== entry.version)
+    throw new Error("RELEASE_CUA_LOCK_MISMATCH");
   components.set(purl, {
     type: "library",
     name: entry.name,
@@ -151,28 +184,38 @@ const codexRefs = Object.entries(codex.platforms).map(([platform, entry]) => {
   return ref;
 });
 
-
 const check = process.argv.includes("--check");
 const inventory = collectThirdPartyLicenses(repoRoot, { check });
 const { pico, playwright, advisory } = createRequire(import.meta.url)("./picomatch-security.cjs");
 const inventoryRefs = inventory.npm.map((entry) => {
   const purl = `pkg:npm/${purlName(entry.name)}@${entry.version}`;
   const existing = components.get(purl);
-  const patch = [pico, playwright].find(item => item.name === entry.name && item.version === entry.version);
+  const patch = [pico, playwright].find(
+    (item) => item.name === entry.name && item.version === entry.version,
+  );
   components.set(purl, {
-    type: "library", name: entry.name, version: entry.version, "bom-ref": purl, purl,
+    type: "library",
+    name: entry.name,
+    version: entry.version,
+    "bom-ref": purl,
+    purl,
     hashes: [hashFromIntegrity(entry.integrity)],
     licenses: licenses(entry.selectedLicense || entry.license),
     ...existing,
     properties: [
       ...(existing?.properties || []),
-      ...(patch ? [
-        { name: "shoggoth:security-backport", value: advisory },
-        { name: "shoggoth:patched-file", value: patch.file },
-        { name: "shoggoth:patched-sha256", value: patch.patched },
-      ] : []),
+      ...(patch
+        ? [
+            { name: "shoggoth:security-backport", value: advisory },
+            { name: "shoggoth:patched-file", value: patch.file },
+            { name: "shoggoth:patched-sha256", value: patch.patched },
+          ]
+        : []),
       { name: "shoggoth:dependency-scopes", value: entry.scopes.join(",") },
-      { name: "shoggoth:distribution", value: entry.distributed ? "macos-production-input" : "development-or-other-platform" },
+      {
+        name: "shoggoth:distribution",
+        value: entry.distributed ? "macos-production-input" : "development-or-other-platform",
+      },
     ],
   });
   return purl;
@@ -181,7 +224,9 @@ for (const entry of inventory.sources) {
   const ref = `source:${entry.name}`;
   components.set(ref, {
     type: entry.license === "OFL-1.1" ? "file" : "library",
-    name: entry.name, version: entry.revision, "bom-ref": ref,
+    name: entry.name,
+    version: entry.revision,
+    "bom-ref": ref,
     licenses: licenses(entry.license),
     properties: [{ name: "shoggoth:local-files", value: entry.localFiles.join(",") }],
   });
@@ -201,15 +246,39 @@ const bom = {
       licenses: licenses(packageJson.license),
       "bom-ref": rootRef,
       purl: rootRef,
-      properties: [{ name: "shoggoth:release-metadata", value: "source-and-build-inventory; distribution scope recorded per component" }],
+      properties: [
+        {
+          name: "shoggoth:release-metadata",
+          value: "source-and-build-inventory; distribution scope recorded per component",
+        },
+      ],
     },
   },
-  components: [...components.values()].sort((left, right) => left["bom-ref"].localeCompare(right["bom-ref"])),
+  components: [...components.values()].sort((left, right) =>
+    left["bom-ref"].localeCompare(right["bom-ref"]),
+  ),
   dependencies: [
-    { ref: rootRef, dependsOn: [
-      electronRef, wsRef, undiciRef, fflateRef, mcpClientRef, cronRef, sqliteRef, cuaSdkRef, cuaBinaryRef,
-      e5Ref, e5RuntimeRef, e5TokenizerRef, ...codexRefs, ...inventoryRefs,
-    ].filter((ref, index, refs) => refs.indexOf(ref) === index).sort() },
+    {
+      ref: rootRef,
+      dependsOn: [
+        electronRef,
+        wsRef,
+        undiciRef,
+        fflateRef,
+        mcpClientRef,
+        cronRef,
+        sqliteRef,
+        cuaSdkRef,
+        cuaBinaryRef,
+        e5Ref,
+        e5RuntimeRef,
+        e5TokenizerRef,
+        ...codexRefs,
+        ...inventoryRefs,
+      ]
+        .filter((ref, index, refs) => refs.indexOf(ref) === index)
+        .sort(),
+    },
     { ref: mcpClientRef, dependsOn: [mcpCoreRef, ...mcpClientDependencyRefs].sort() },
     { ref: mcpCoreRef, dependsOn: [mcpClientDependencyRefs.at(-1)] },
     { ref: cronRef, dependsOn: [luxonRef] },
@@ -222,6 +291,9 @@ const bom = {
 const sbomPath = path.join(repoRoot, "build", "release-sbom.cdx.json");
 const sbomText = `${JSON.stringify(bom, null, 2)}\n`;
 if (check) {
-  if (fs.readFileSync(sbomPath, "utf8") !== sbomText) throw new Error("SBOM out of date; run npm run release:metadata");
+  if (fs.readFileSync(sbomPath, "utf8") !== sbomText)
+    throw new Error("SBOM out of date; run npm run release:metadata");
 } else fs.writeFileSync(sbomPath, sbomText, "utf8");
-process.stdout.write(`Release metadata ${check ? "verified" : "generated"}: ${bom.components.length} components\n`);
+process.stdout.write(
+  `Release metadata ${check ? "verified" : "generated"}: ${bom.components.length} components\n`,
+);

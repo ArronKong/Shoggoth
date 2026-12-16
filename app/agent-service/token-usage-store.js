@@ -24,15 +24,35 @@ const MAX_PROFILE_SCOPE_SIZE = 8192;
 const SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive"]);
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const USAGE_FIELDS = Object.freeze([
-  "totalTokens", "inputTokens", "cachedInputTokens", "cacheWriteInputTokens",
-  "outputTokens", "reasoningOutputTokens",
+  "totalTokens",
+  "inputTokens",
+  "cachedInputTokens",
+  "cacheWriteInputTokens",
+  "outputTokens",
+  "reasoningOutputTokens",
 ]);
 const BASE_RECORD_FIELDS = Object.freeze([
-  "id", "profileId", "agentId", "agentName", "source", "sourceId", "threadId", "turnId",
-  "model", "provider", ...USAGE_FIELDS, "createdAt",
+  "id",
+  "profileId",
+  "agentId",
+  "agentName",
+  "source",
+  "sourceId",
+  "threadId",
+  "turnId",
+  "model",
+  "provider",
+  ...USAGE_FIELDS,
+  "createdAt",
 ]);
 
-const ATTRIBUTION_FIELDS = ["identityVersion", "runId", "runtime", "runtimeAccountId", "responseId"];
+const ATTRIBUTION_FIELDS = [
+  "identityVersion",
+  "runId",
+  "runtime",
+  "runtimeAccountId",
+  "responseId",
+];
 const RECORD_FIELDS = Object.freeze([...BASE_RECORD_FIELDS, ...ATTRIBUTION_FIELDS]);
 
 function usageError(code, message) {
@@ -42,16 +62,25 @@ function usageError(code, message) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function safeString(value, field, maxBytes = 512, nullable = false) {
   if (nullable && value === null) return;
-  if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()
-    || value.includes("\0") || Buffer.byteLength(value, "utf8") > maxBytes) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    !value.isWellFormed() ||
+    value.includes("\0") ||
+    Buffer.byteLength(value, "utf8") > maxBytes
+  ) {
     throw usageError("TOKEN_USAGE_INVALID", `${field} 无效`);
   }
 }
@@ -71,9 +100,19 @@ function recordChecksum(record) {
 }
 
 function recordIdentity(input) {
-  return `usage-${crypto.createHash("sha256").update(JSON.stringify([
-    "v2", input.runtime, input.runtimeAccountId, input.threadId, input.turnId, input.responseId,
-  ])).digest("hex")}`;
+  return `usage-${crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        "v2",
+        input.runtime,
+        input.runtimeAccountId,
+        input.threadId,
+        input.turnId,
+        input.responseId,
+      ]),
+    )
+    .digest("hex")}`;
 }
 function validateRecord(value) {
   const fields = RECORD_FIELDS;
@@ -94,12 +133,14 @@ function validateRecord(value) {
   safeString(value.model, "model", 512, true);
   safeString(value.provider, "provider", 512, true);
   for (const field of USAGE_FIELDS) safeCount(value[field], field);
-  if (Object.hasOwn(value, "costUsd") && !validUsd(value.costUsd)) throw usageError("TOKEN_USAGE_INVALID", "costUsd 无效");
+  if (Object.hasOwn(value, "costUsd") && !validUsd(value.costUsd))
+    throw usageError("TOKEN_USAGE_INVALID", "costUsd 无效");
   safeCount(value.createdAt, "createdAt");
   {
-    if (value.identityVersion !== 2) throw usageError("TOKEN_USAGE_INVALID", "Token usage identityVersion 无效");
-    for (const field of ["runId", "runtime", "runtimeAccountId", "responseId"]) safeString(value[field], field,
-      field === "responseId" ? 512 : 128);
+    if (value.identityVersion !== 2)
+      throw usageError("TOKEN_USAGE_INVALID", "Token usage identityVersion 无效");
+    for (const field of ["runId", "runtime", "runtimeAccountId", "responseId"])
+      safeString(value[field], field, field === "responseId" ? 512 : 128);
     if (value.id !== recordIdentity(value)) {
       throw usageError("TOKEN_USAGE_INVALID", "Token usage identity 与归因不匹配");
     }
@@ -109,17 +150,36 @@ function validateRecord(value) {
 
 function validateRecordInput(input) {
   const fields = [
-    "profileId", "agentId", "agentName", "source", "sourceId", "threadId", "turnId",
-    "responseId", "runId", "runtime", "runtimeAccountId", "model", "provider", "usage", "createdAt",
+    "profileId",
+    "agentId",
+    "agentName",
+    "source",
+    "sourceId",
+    "threadId",
+    "turnId",
+    "responseId",
+    "runId",
+    "runtime",
+    "runtimeAccountId",
+    "model",
+    "provider",
+    "usage",
+    "createdAt",
   ];
-  if ((!exactObject(input, fields) && !exactObject(input, [...fields, "costUsd"])) || !exactObject(input.usage, USAGE_FIELDS)) {
+  if (
+    (!exactObject(input, fields) && !exactObject(input, [...fields, "costUsd"])) ||
+    !exactObject(input.usage, USAGE_FIELDS)
+  ) {
     throw usageError("TOKEN_USAGE_INVALID", "Token usage 输入无效");
   }
   safeString(input.responseId, "responseId", 512);
   return validateRecord({
     id: recordIdentity(input),
-    identityVersion: 2, runId: input.runId, runtime: input.runtime,
-    runtimeAccountId: input.runtimeAccountId, responseId: input.responseId,
+    identityVersion: 2,
+    runId: input.runId,
+    runtime: input.runtime,
+    runtimeAccountId: input.runtimeAccountId,
+    responseId: input.responseId,
     profileId: input.profileId,
     agentId: input.agentId,
     agentName: input.agentName,
@@ -195,9 +255,15 @@ function displayParts(record) {
 
 function addParts(target, parts) {
   for (const field of [
-    "totalTokens", "totalCost", "inputTokens", "outputTokens",
-    "cacheReadTokens", "cacheWriteTokens", "reasoningTokens",
-  ]) target[field] += parts[field];
+    "totalTokens",
+    "totalCost",
+    "inputTokens",
+    "outputTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "reasoningTokens",
+  ])
+    target[field] += parts[field];
   return target;
 }
 
@@ -210,9 +276,13 @@ function mapRow(map, key, create, parts) {
 
 function summaryScope(options) {
   if (options === undefined) return { backendId: "shoggoth", profileIds: null };
-  if (!exactObject(options, ["backendId", "profileIds"])
-    || typeof options.backendId !== "string" || !BACKEND_ID_PATTERN.test(options.backendId)
-    || !(options.profileIds instanceof Set) || options.profileIds.size > MAX_PROFILE_SCOPE_SIZE) {
+  if (
+    !exactObject(options, ["backendId", "profileIds"]) ||
+    typeof options.backendId !== "string" ||
+    !BACKEND_ID_PATTERN.test(options.backendId) ||
+    !(options.profileIds instanceof Set) ||
+    options.profileIds.size > MAX_PROFILE_SCOPE_SIZE
+  ) {
     throw usageError("TOKEN_USAGE_INVALID", "Token usage 归属范围无效");
   }
   const profileIds = new Set();
@@ -235,11 +305,15 @@ class TokenUsageStore {
     this.maxRecords = options.maxRecords ?? DEFAULT_MAX_RECORDS;
     this.maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     this.isSensitiveValue = options.isSensitiveValue || null;
-    if (!Number.isSafeInteger(this.maxRecords) || this.maxRecords < 1
-      || this.maxRecords > DEFAULT_MAX_RECORDS
-      || !Number.isSafeInteger(this.maxFileBytes) || this.maxFileBytes < 1024
-      || this.maxFileBytes > DEFAULT_MAX_FILE_BYTES
-      || (this.isSensitiveValue !== null && typeof this.isSensitiveValue !== "function")) {
+    if (
+      !Number.isSafeInteger(this.maxRecords) ||
+      this.maxRecords < 1 ||
+      this.maxRecords > DEFAULT_MAX_RECORDS ||
+      !Number.isSafeInteger(this.maxFileBytes) ||
+      this.maxFileBytes < 1024 ||
+      this.maxFileBytes > DEFAULT_MAX_FILE_BYTES ||
+      (this.isSensitiveValue !== null && typeof this.isSensitiveValue !== "function")
+    ) {
       throw usageError("TOKEN_USAGE_INVALID_OPTIONS", "TokenUsageStore 配置无效");
     }
     this.records = new Map();
@@ -257,10 +331,16 @@ class TokenUsageStore {
     const byProfileId = new Map();
     for (const record of this.records.values()) {
       let runBucket = byRunId.get(record.runId);
-      if (!runBucket) { runBucket = []; byRunId.set(record.runId, runBucket); }
+      if (!runBucket) {
+        runBucket = [];
+        byRunId.set(record.runId, runBucket);
+      }
       runBucket.push(record);
       let profileBucket = byProfileId.get(record.profileId);
-      if (!profileBucket) { profileBucket = []; byProfileId.set(record.profileId, profileBucket); }
+      if (!profileBucket) {
+        profileBucket = [];
+        byProfileId.set(record.profileId, profileBucket);
+      }
       profileBucket.push(record);
     }
     this.recordsByRunId = byRunId;
@@ -271,7 +351,12 @@ class TokenUsageStore {
   open() {
     if (this.opened) return this;
     preparePrivateParent(this.paths.tokenUsagePath, this.paths.trustedRoot, this.fs);
-    if (recoverInterruptedPrivateFile(this.paths.tokenUsagePath, { fs: this.fs, trustedRoot: this.paths.trustedRoot }) === "uncertain") {
+    if (
+      recoverInterruptedPrivateFile(this.paths.tokenUsagePath, {
+        fs: this.fs,
+        trustedRoot: this.paths.trustedRoot,
+      }) === "uncertain"
+    ) {
       throw usageError("TOKEN_USAGE_MIGRATION_COMMIT_UNCERTAIN", "Token usage 文件恢复不确定");
     }
     if (!statIfExists(this.fs, this.paths.tokenUsagePath)) {
@@ -293,11 +378,16 @@ class TokenUsageStore {
     const lines = complete.length === 0 ? [] : complete.slice(0, -1).split("\n");
     for (let index = 0; index < lines.length; index += 1) {
       let envelope;
-      try { envelope = JSON.parse(lines[index]); } catch {
+      try {
+        envelope = JSON.parse(lines[index]);
+      } catch {
         throw usageError("TOKEN_USAGE_STORE_CORRUPT", `token-usage 第 ${index + 1} 行不是 JSON`);
       }
-      if (!exactObject(envelope, ["version", "record", "checksum"])
-        || envelope.version !== STORE_VERSION || typeof envelope.checksum !== "string") {
+      if (
+        !exactObject(envelope, ["version", "record", "checksum"]) ||
+        envelope.version !== STORE_VERSION ||
+        typeof envelope.checksum !== "string"
+      ) {
         throw usageError("TOKEN_USAGE_STORE_CORRUPT", "Token usage envelope 无效");
       }
       let record = validateRecord(envelope.record, envelope.version);
@@ -322,7 +412,9 @@ class TokenUsageStore {
       try {
         this.fs.ftruncateSync(fd, completeLength);
         this.fs.fsyncSync(fd);
-      } finally { this.fs.closeSync(fd); }
+      } finally {
+        this.fs.closeSync(fd);
+      }
     }
     this.opened = true;
     return this;
@@ -342,9 +434,18 @@ class TokenUsageStore {
   #assertSafe(record) {
     if (!this.isSensitiveValue) return;
     for (const value of [
-      record.profileId, record.agentId, record.agentName, record.sourceId,
-      record.threadId, record.turnId, record.model, record.provider, record.runId, record.runtime,
-      record.runtimeAccountId, record.responseId,
+      record.profileId,
+      record.agentId,
+      record.agentName,
+      record.sourceId,
+      record.threadId,
+      record.turnId,
+      record.model,
+      record.provider,
+      record.runId,
+      record.runtime,
+      record.runtimeAccountId,
+      record.responseId,
     ]) {
       if (value !== null && this.isSensitiveValue(value) === true) {
         throw usageError("TOKEN_USAGE_SENSITIVE_VALUE", "Token usage 含已登记敏感值");
@@ -387,8 +488,14 @@ class TokenUsageStore {
       writeAttempted = true;
       writeFully(this.fs, fd, line, "TOKEN_USAGE_WRITE_FAILED");
       this.fs.fsyncSync(fd);
-    } catch (error) { operationError = error; }
-    try { this.fs.closeSync(fd); } catch (error) { closeError = error; }
+    } catch (error) {
+      operationError = error;
+    }
+    try {
+      this.fs.closeSync(fd);
+    } catch (error) {
+      closeError = error;
+    }
     if (operationError || closeError) {
       if (writeAttempted) {
         this.commitUncertain = true;
@@ -404,13 +511,25 @@ class TokenUsageStore {
   purgeProfile(profileId) {
     this.#assertOpen();
     safeString(profileId, "profileId", 128);
-    const records = new Map([...this.records].filter(([, record]) => record.profileId !== profileId));
+    const records = new Map(
+      [...this.records].filter(([, record]) => record.profileId !== profileId),
+    );
     if (records.size === this.records.size) return;
-    const text = [...records.values()].map((record) => `${JSON.stringify({
-      version: STORE_VERSION, record, checksum: recordChecksum(record),
-    })}\n`).join("");
+    const text = [...records.values()]
+      .map(
+        (record) =>
+          `${JSON.stringify({
+            version: STORE_VERSION,
+            record,
+            checksum: recordChecksum(record),
+          })}\n`,
+      )
+      .join("");
     try {
-      atomicWritePrivateFile(this.paths.tokenUsagePath, text, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
+      atomicWritePrivateFile(this.paths.tokenUsagePath, text, {
+        fs: this.fs,
+        trustedRoot: this.paths.trustedRoot,
+      });
     } catch (error) {
       if (error?.committed !== true) {
         if (error?.committedUncertain) this.commitUncertain = true;
@@ -423,12 +542,28 @@ class TokenUsageStore {
 
   list(query = {}) {
     this.#assertOpen();
-    if (!query || typeof query !== "object" || Array.isArray(query)
-      || Object.getPrototypeOf(query) !== Object.prototype
-      || Object.keys(query).some((field) => !["threadId", "turnId", "profileId", "runId", "runtime", "runtimeAccountId"].includes(field))) {
+    if (
+      !query ||
+      typeof query !== "object" ||
+      Array.isArray(query) ||
+      Object.getPrototypeOf(query) !== Object.prototype ||
+      Object.keys(query).some(
+        (field) =>
+          !["threadId", "turnId", "profileId", "runId", "runtime", "runtimeAccountId"].includes(
+            field,
+          ),
+      )
+    ) {
       throw usageError("TOKEN_USAGE_INVALID", "Token usage 查询无效");
     }
-    for (const field of ["threadId", "turnId", "profileId", "runId", "runtime", "runtimeAccountId"]) {
+    for (const field of [
+      "threadId",
+      "turnId",
+      "profileId",
+      "runId",
+      "runtime",
+      "runtimeAccountId",
+    ]) {
       if (query[field] !== undefined) safeString(query[field], field, 512);
     }
     let base;
@@ -448,11 +583,16 @@ class TokenUsageStore {
       if (query.profileId !== undefined && record.profileId !== query.profileId) continue;
       if (query.runId !== undefined && record.runId !== query.runId) continue;
       if (query.runtime !== undefined && record.runtime !== query.runtime) continue;
-      if (query.runtimeAccountId !== undefined && record.runtimeAccountId !== query.runtimeAccountId) continue;
+      if (
+        query.runtimeAccountId !== undefined &&
+        record.runtimeAccountId !== query.runtimeAccountId
+      )
+        continue;
       records.push(record);
     }
-    return records.sort((left, right) => left.createdAt - right.createdAt
-      || left.id.localeCompare(right.id)).map(clone);
+    return records
+      .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
+      .map(clone);
   }
 
   summarize(rawRange = "30d", options) {
@@ -460,8 +600,11 @@ class TokenUsageStore {
     const range = validateUsageRange(rawRange);
     const scope = summaryScope(options);
     const cutoff = rangeStart(range, this.now());
-    const records = [...this.records.values()].filter((record) => record.createdAt >= cutoff
-      && (scope.profileIds === null || scope.profileIds.has(record.profileId)));
+    const records = [...this.records.values()].filter(
+      (record) =>
+        record.createdAt >= cutoff &&
+        (scope.profileIds === null || scope.profileIds.has(record.profileId)),
+    );
     const totals = emptyParts();
     const daily = new Map();
     const byModel = new Map();
@@ -479,21 +622,31 @@ class TokenUsageStore {
       mapRow(daily, date, () => ({ date, ...emptyParts() }), parts);
       const model = record.model || "unknown";
       const modelKey = `${model}\0${record.provider || ""}`;
-      const modelRow = mapRow(byModel, modelKey, () => ({
-        model,
-        provider: record.provider,
-        count: 0,
-        ...emptyParts(),
-      }), parts);
+      const modelRow = mapRow(
+        byModel,
+        modelKey,
+        () => ({
+          model,
+          provider: record.provider,
+          count: 0,
+          ...emptyParts(),
+        }),
+        parts,
+      );
       modelRow.count += 1;
-      mapRow(byAgent, record.agentId, () => ({
-        agentId: record.agentId,
-        agentName: record.agentName,
-        profileId: record.profileId,
-        model: record.model,
-        provider: record.provider,
-        ...emptyParts(),
-      }), parts);
+      mapRow(
+        byAgent,
+        record.agentId,
+        () => ({
+          agentId: record.agentId,
+          agentName: record.agentName,
+          profileId: record.profileId,
+          model: record.model,
+          provider: record.provider,
+          ...emptyParts(),
+        }),
+        parts,
+      );
       const modelDayKey = `${date}\0${model}\0${record.provider || ""}`;
       const dayModel = modelDaily.get(modelDayKey) || {
         date,
@@ -508,7 +661,10 @@ class TokenUsageStore {
       const sessionKey = `${record.source}\0${record.sourceId}`;
       const session = bySession.get(sessionKey) || {
         key: `${scope.backendId}:${record.source}:${record.sourceId}`,
-        label: record.source === "chat" ? `${record.agentName} · Chat` : `${record.agentName} · ${record.source}`,
+        label:
+          record.source === "chat"
+            ? `${record.agentName} · Chat`
+            : `${record.agentName} · ${record.source}`,
         sessionId: record.sourceId,
         agentId: record.agentId,
         model: record.model,
@@ -527,8 +683,16 @@ class TokenUsageStore {
     const runtimeRows = new Map();
     for (const record of records) {
       const key = JSON.stringify([record.runtime, record.runtimeAccountId]);
-      mapRow(runtimeRows, key, () => ({ runtime: record.runtime, runtimeAccountId: record.runtimeAccountId,
-        ...emptyParts() }), displayParts(record).parts);
+      mapRow(
+        runtimeRows,
+        key,
+        () => ({
+          runtime: record.runtime,
+          runtimeAccountId: record.runtimeAccountId,
+          ...emptyParts(),
+        }),
+        displayParts(record).parts,
+      );
     }
     const completeTotals = { ...totals, missingCostEntries, estimatedCostEntries };
     const agentRows = [...byAgent.values()].sort((a, b) => b.totalTokens - a.totalTokens);
@@ -538,27 +702,42 @@ class TokenUsageStore {
         totals: { ...completeTotals },
       },
       breakdown: {
-        runtimes: [...runtimeRows.values()].sort((a,b) => b.totalTokens - a.totalTokens).slice(0,128),
-        byModel: [...byModel.values()].sort((a, b) => b.totalTokens - a.totalTokens)
+        runtimes: [...runtimeRows.values()]
+          .sort((a, b) => b.totalTokens - a.totalTokens)
+          .slice(0, 128),
+        byModel: [...byModel.values()]
+          .sort((a, b) => b.totalTokens - a.totalTokens)
           .slice(0, MAX_MODEL_ROWS),
-        byAgent: agentRows.map(({ agentId, agentName: _name, profileId: _profile, model: _model,
-          provider: _provider, ...parts }) => ({ agentId, ...parts })).slice(0, MAX_AGENT_ROWS),
-        bySource: agentRows.map((row) => ({
-          id: row.agentId,
-          label: row.agentName,
-          kind: "agent",
-          backendId: scope.backendId,
-          profile: row.profileId,
-          model: row.model,
-          provider: row.provider,
-          totalTokens: row.totalTokens,
-          totalCost: row.totalCost,
-          inputTokens: row.inputTokens,
-          outputTokens: row.outputTokens,
-          cacheReadTokens: row.cacheReadTokens,
-          cacheWriteTokens: row.cacheWriteTokens,
-          reasoningTokens: row.reasoningTokens,
-        })).slice(0, MAX_AGENT_ROWS),
+        byAgent: agentRows
+          .map(
+            ({
+              agentId,
+              agentName: _name,
+              profileId: _profile,
+              model: _model,
+              provider: _provider,
+              ...parts
+            }) => ({ agentId, ...parts }),
+          )
+          .slice(0, MAX_AGENT_ROWS),
+        bySource: agentRows
+          .map((row) => ({
+            id: row.agentId,
+            label: row.agentName,
+            kind: "agent",
+            backendId: scope.backendId,
+            profile: row.profileId,
+            model: row.model,
+            provider: row.provider,
+            totalTokens: row.totalTokens,
+            totalCost: row.totalCost,
+            inputTokens: row.inputTokens,
+            outputTokens: row.outputTokens,
+            cacheReadTokens: row.cacheReadTokens,
+            cacheWriteTokens: row.cacheWriteTokens,
+            reasoningTokens: row.reasoningTokens,
+          }))
+          .slice(0, MAX_AGENT_ROWS),
         totals: { ...completeTotals },
         modelDaily: [...modelDaily.values()]
           .sort((a, b) => a.date.localeCompare(b.date) || b.tokens - a.tokens)

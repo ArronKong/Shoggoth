@@ -11,7 +11,9 @@ import { HermesBackend } from "../app/core/hermes-backend.js";
 const captured = [];
 const server = createServer((req, res) => {
   let raw = "";
-  req.on("data", (chunk) => { raw += chunk; });
+  req.on("data", (chunk) => {
+    raw += chunk;
+  });
   req.on("end", () => {
     captured.push({ method: req.method, url: req.url, raw });
     res.writeHead(200, { "content-type": "application/json" });
@@ -26,14 +28,26 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 try {
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const backend = new HermesBackend({ getConfig: () => ({ hermesMode: "local", hermesRemotes: [] }) });
+  const backend = new HermesBackend({
+    getConfig: () => ({ hermesMode: "local", hermesRemotes: [] }),
+  });
   backend.dashboards.set("default", { profile: "default", baseUrl, token: "tok" });
 
   await backend.createTask({ title: "created", column: "done" }, { board: "board-b" });
   const create = captured.find((entry) => entry.method === "POST" && entry.url.includes("/tasks"));
-  const move = captured.find((entry) => entry.method === "PATCH" && entry.url.includes("/tasks/42"));
-  assert.match(create?.url || "", /[?&]board=board-b(?:&|$)/, "create must target the viewed board");
-  assert.match(move?.url || "", /[?&]board=board-b(?:&|$)/, "follow-up move must stay on the viewed board");
+  const move = captured.find(
+    (entry) => entry.method === "PATCH" && entry.url.includes("/tasks/42"),
+  );
+  assert.match(
+    create?.url || "",
+    /[?&]board=board-b(?:&|$)/,
+    "create must target the viewed board",
+  );
+  assert.match(
+    move?.url || "",
+    /[?&]board=board-b(?:&|$)/,
+    "follow-up move must stay on the viewed board",
+  );
   console.log("PASS Hermes task creation preserves board context");
 } finally {
   await new Promise((resolve) => server.close(resolve));

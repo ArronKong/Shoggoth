@@ -1,6 +1,10 @@
 "use strict";
 
-const { MAX_RUNTIME_COMMANDS, normalizeRuntimeCommands, parseRuntimeCommand } = require("./runtime-commands");
+const {
+  MAX_RUNTIME_COMMANDS,
+  normalizeRuntimeCommands,
+  parseRuntimeCommand,
+} = require("./runtime-commands");
 const { serviceError } = require("./security");
 
 // Terminal-owned commands are NOT advertised by app-server/ACP/SDK command APIs.
@@ -85,7 +89,11 @@ const CLI_COMMAND_ROWS = {
     ["bug", "Issue report", "[report]", ["share"]],
     ["cd", "Session directory", "<path>"],
     ["chrome", "Chrome integration"],
-    ["claude-api", "API reference", "[migrate|upgrade|managed-agents-onboard|prompt-audit|cost-optimize]"],
+    [
+      "claude-api",
+      "API reference",
+      "[migrate|upgrade|managed-agents-onboard|prompt-audit|cost-optimize]",
+    ],
     ["clear", "New conversation", "[previous-session-name]", ["reset", "new"]],
     ["code-review", "Code review", "[level] [--fix] [--comment] [target]", ["review"]],
     ["color", "Prompt color", "[color|default]"],
@@ -225,7 +233,12 @@ const CLI_COMMAND_ROWS = {
     ["feedback", "Compose feedback", "[message]"],
     ["btw", "Ask a side question", "<question>"],
     ["mcps", "Manage MCP servers"],
-    ["doctor", "Inspect terminal setup", "[fix]", ["terminal-setup", "terminal-check", "terminal-info"]],
+    [
+      "doctor",
+      "Inspect terminal setup",
+      "[fix]",
+      ["terminal-setup", "terminal-check", "terminal-info"],
+    ],
     ["release-notes", "Read version changes", null, ["changelog"]],
     ["docs", "Read product guides", "[web|title]", ["howto", "guides"]],
     ["tutorial", "Open the tutorial", null, ["tour", "onboarding"]],
@@ -274,50 +287,74 @@ const CLI_COMMAND_ROWS = {
     ["model", "Model selection", "[model]"],
     ["rename", "Conversation name", "<name>"],
   ],
-  "deepseek-harness": [
-    ["model", "Select the session model", "[provider/model]"],
-  ],
+  "deepseek-harness": [["model", "Select the session model", "[provider/model]"]],
 };
 
 const RUNTIME_LABELS = {
-  codex: "Codex", "claude-code": "Claude Code", "grok-build": "Grok Build",
-  pi: "Pi", antigravity: "Antigravity", "deepseek-harness": "DeepSeek",
+  codex: "Codex",
+  "claude-code": "Claude Code",
+  "grok-build": "Grok Build",
+  pi: "Pi",
+  antigravity: "Antigravity",
+  "deepseek-harness": "DeepSeek",
 };
 const CLIENT_COMMANDS = new Set(["new", "clear", "model", "rename", "name", "copy", "help"]);
 
 function cliReferenceCommands(runtime) {
-  return normalizeRuntimeCommands((CLI_COMMAND_ROWS[runtime] || []).map(([name, description, args, aliases]) => ({
-    name, description, args, aliases: aliases || [],
-    source: `${RUNTIME_LABELS[runtime]} CLI`,
-    execution: CLIENT_COMMANDS.has(name) ? "client" : "cli",
-  })));
+  return normalizeRuntimeCommands(
+    (CLI_COMMAND_ROWS[runtime] || []).map(([name, description, args, aliases]) => ({
+      name,
+      description,
+      args,
+      aliases: aliases || [],
+      source: `${RUNTIME_LABELS[runtime]} CLI`,
+      execution: CLIENT_COMMANDS.has(name) ? "client" : "cli",
+    })),
+  );
 }
 
 function mergeNativeCommands(runtime, live = [], reference = cliReferenceCommands(runtime)) {
-  const dynamic = normalizeRuntimeCommands(live.map((command) => ({
-    ...command, source: command.source || `${RUNTIME_LABELS[runtime]} runtime`,
-    execution: command.execution || (CLIENT_COMMANDS.has(command.name) ? "client" : "runtime"),
-  })));
+  const dynamic = normalizeRuntimeCommands(
+    live.map((command) => ({
+      ...command,
+      source: command.source || `${RUNTIME_LABELS[runtime]} runtime`,
+      execution: command.execution || (CLIENT_COMMANDS.has(command.name) ? "client" : "runtime"),
+    })),
+  );
   // An alias in the authoritative catalog must not be stolen by a fallback name.
   const claimed = new Set(dynamic.flatMap((command) => [command.name, ...command.aliases]));
   // Live catalogs grow with the user's installed skills. Reference rows only
   // fill the remaining room, so a large live catalog never voids the whole
   // list (and with it /compact and every other runtime command).
   const room = Math.max(0, MAX_RUNTIME_COMMANDS - dynamic.length);
-  const fallback = reference.filter((command) => !claimed.has(command.name)).slice(0, room).map((command) => ({
-    ...command, aliases: command.aliases.filter((alias) => !claimed.has(alias)),
-  }));
+  const fallback = reference
+    .filter((command) => !claimed.has(command.name))
+    .slice(0, room)
+    .map((command) => ({
+      ...command,
+      aliases: command.aliases.filter((alias) => !claimed.has(alias)),
+    }));
   return normalizeRuntimeCommands([...dynamic, ...fallback]);
 }
 
 function requireRuntimeCommand(text, commands, runtime) {
   const parsed = parseRuntimeCommand(text, commands);
-  if (!parsed) throw serviceError("RUNTIME_COMMAND_NOT_FOUND", `${RUNTIME_LABELS[runtime]} command is not available`);
+  if (!parsed)
+    throw serviceError(
+      "RUNTIME_COMMAND_NOT_FOUND",
+      `${RUNTIME_LABELS[runtime]} command is not available`,
+    );
   if (parsed.command.execution === "cli") {
-    throw serviceError("RUNTIME_COMMAND_CLI_ONLY", `/${parsed.command.name} requires the ${RUNTIME_LABELS[runtime]} terminal interface. It was not sent to the model.`);
+    throw serviceError(
+      "RUNTIME_COMMAND_CLI_ONLY",
+      `/${parsed.command.name} requires the ${RUNTIME_LABELS[runtime]} terminal interface. It was not sent to the model.`,
+    );
   }
   if (parsed.command.execution === "client") {
-    throw serviceError("RUNTIME_COMMAND_CLIENT_REQUIRED", `/${parsed.command.name} must be handled by the Shoggoth conversation UI`);
+    throw serviceError(
+      "RUNTIME_COMMAND_CLIENT_REQUIRED",
+      `/${parsed.command.name} must be handled by the Shoggoth conversation UI`,
+    );
   }
   return parsed;
 }

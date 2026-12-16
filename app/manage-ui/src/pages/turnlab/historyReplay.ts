@@ -18,7 +18,11 @@ export interface ReplayTurn {
   events: TurnEvent[];
 }
 
-type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = {
+  resolve: (v: any) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
 
 export class ChatWsClient {
   private ws: WebSocket | null = null;
@@ -117,7 +121,7 @@ export async function listReplaySessions(client: ChatWsClient): Promise<ReplaySe
   let offset = 0;
   let paged = true;
   for (let i = 0; i < 30; i += 1) {
-    let res;
+    let res: any;
     try {
       res = await client.request("sessions.list", paged ? { limit: 200, offset } : {});
     } catch (e) {
@@ -182,10 +186,25 @@ interface LiteMsg {
 }
 
 function normalizeLite(raw: any): LiteMsg {
-  const role = raw?.role === "assistant" || raw?.role === "toolResult" || raw?.role === "system" ? raw.role : "user";
-  const msg: LiteMsg = { role, parts: [], isError: raw?.isError === true, errorMessage: raw?.errorMessage };
+  const role =
+    raw?.role === "assistant" || raw?.role === "toolResult" || raw?.role === "system"
+      ? raw.role
+      : "user";
+  const msg: LiteMsg = {
+    role,
+    parts: [],
+    isError: raw?.isError === true,
+    errorMessage: raw?.errorMessage,
+  };
   if (role === "toolResult") {
-    msg.parts = [{ type: "toolResult", text: contentToText(raw?.content), toolName: raw?.toolName, isError: raw?.isError === true }];
+    msg.parts = [
+      {
+        type: "toolResult",
+        text: contentToText(raw?.content),
+        toolName: raw?.toolName,
+        isError: raw?.isError === true,
+      },
+    ];
     return msg;
   }
   if (role === "user" || role === "system") {
@@ -195,9 +214,23 @@ function normalizeLite(raw: any): LiteMsg {
   const content = raw?.content;
   if (Array.isArray(content)) {
     for (const c of content) {
-      const cc = c as { type?: string; text?: string; thinking?: string; toolName?: string; name?: string; arguments?: unknown; args?: unknown; input?: unknown };
+      const cc = c as {
+        type?: string;
+        text?: string;
+        thinking?: string;
+        toolName?: string;
+        name?: string;
+        arguments?: unknown;
+        args?: unknown;
+        input?: unknown;
+      };
       if (cc?.type === "thinking") msg.parts.push({ type: "thinking", text: cc.thinking ?? "" });
-      else if (cc?.type === "toolCall") msg.parts.push({ type: "toolCall", toolName: cc.toolName ?? cc.name ?? "tool", toolArgs: cc.arguments ?? cc.args ?? cc.input });
+      else if (cc?.type === "toolCall")
+        msg.parts.push({
+          type: "toolCall",
+          toolName: cc.toolName ?? cc.name ?? "tool",
+          toolArgs: cc.arguments ?? cc.args ?? cc.input,
+        });
       else if (typeof cc?.text === "string") msg.parts.push({ type: "text", text: cc.text });
     }
   } else if (typeof content === "string") {
@@ -210,7 +243,10 @@ function normalizeLite(raw: any): LiteMsg {
   return msg;
 }
 
-export async function fetchReplayTurns(client: ChatWsClient, sessionKey: string): Promise<ReplayTurn[]> {
+export async function fetchReplayTurns(
+  client: ChatWsClient,
+  sessionKey: string,
+): Promise<ReplayTurn[]> {
   const res = await client.request("chat.history", { sessionKey, limit: 1000 });
   const messages: any[] = res?.payload?.messages || [];
   const turns: ReplayTurn[] = [];
@@ -228,7 +264,8 @@ export async function fetchReplayTurns(client: ChatWsClient, sessionKey: string)
     if (interimIdxs.length) {
       const lastIdx = interimIdxs[interimIdxs.length - 1];
       const last = turn.events[lastIdx];
-      if (last.kind === "interim") turn.events[lastIdx] = { kind: "final", text: last.text, errored: lastErrored };
+      if (last.kind === "interim")
+        turn.events[lastIdx] = { kind: "final", text: last.text, errored: lastErrored };
     } else if (turn.events.length > 1) {
       turn.events.push({ kind: "final", text: "", errored: lastErrored });
     }
@@ -245,14 +282,24 @@ export async function fetchReplayTurns(client: ChatWsClient, sessionKey: string)
     if (m.role === "user") {
       finishTurn();
       const text = m.parts[0]?.text ?? "";
-      cur = { label: text.replace(/\s+/g, " ").trim().slice(0, 60) || "(empty)", events: [{ kind: "user", text }] };
+      cur = {
+        label: text.replace(/\s+/g, " ").trim().slice(0, 60) || "(empty)",
+        events: [{ kind: "user", text }],
+      };
       continue;
     }
     const turn = cur;
     if (!turn) continue; // 首个 user 之前的杂项(心跳/占位)不回放
     if (m.role === "toolResult") {
       const id = openToolIds.shift() ?? `h${toolSeq++}`;
-      turn.events.push({ kind: "tool", toolCallId: id, name: m.parts[0]?.toolName, phase: "result", result: m.parts[0]?.text, isError: m.parts[0]?.isError });
+      turn.events.push({
+        kind: "tool",
+        toolCallId: id,
+        name: m.parts[0]?.toolName,
+        phase: "result",
+        result: m.parts[0]?.text,
+        isError: m.parts[0]?.isError,
+      });
       continue;
     }
     // assistant:按 parts 顺序转事件
@@ -262,7 +309,13 @@ export async function fetchReplayTurns(client: ChatWsClient, sessionKey: string)
       } else if (p.type === "toolCall") {
         const id = `h${toolSeq++}`;
         openToolIds.push(id);
-        turn.events.push({ kind: "tool", toolCallId: id, name: p.toolName, phase: "start", args: p.toolArgs });
+        turn.events.push({
+          kind: "tool",
+          toolCallId: id,
+          name: p.toolName,
+          phase: "start",
+          args: p.toolArgs,
+        });
       } else if (p.type === "text" && p.text?.trim()) {
         interimIdxs.push(turn.events.length);
         turn.events.push({ kind: "interim", text: p.text });

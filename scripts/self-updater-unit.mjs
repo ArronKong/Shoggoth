@@ -100,7 +100,9 @@ async function waitDone(updater, timeoutMs = 8000) {
   const u = new SelfUpdater({
     command: node("process.exit(3)"),
     statePath: statePath("cmd-fail"),
-    onSuccess: () => { ran = true; },
+    onSuccess: () => {
+      ran = true;
+    },
   });
   u.run();
   const s = await waitDone(u);
@@ -120,12 +122,15 @@ async function waitDone(updater, timeoutMs = 8000) {
 // 定时器属于旧 app，app 退出后不能把“年龄”误当成进程已经死亡并启动第二轮。
 {
   const file = statePath("stale-live");
-  fs.writeFileSync(file, JSON.stringify({
-    running: true,
-    pid: process.pid,
-    startedAt: Date.now() - 24 * 60 * 60 * 1000,
-    command: "redacted update",
-  }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      running: true,
+      pid: process.pid,
+      startedAt: Date.now() - 24 * 60 * 60 * 1000,
+      command: "redacted update",
+    }),
+  );
   let commandCalls = 0;
   const u = new SelfUpdater({
     command: () => {

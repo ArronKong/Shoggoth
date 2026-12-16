@@ -22,8 +22,10 @@ function rpcError(code, message) {
 }
 
 function validRequestId(id) {
-  return (typeof id === "string" && id.length > 0)
-    || (typeof id === "number" && Number.isSafeInteger(id));
+  return (
+    (typeof id === "string" && id.length > 0) ||
+    (typeof id === "number" && Number.isSafeInteger(id))
+  );
 }
 
 function validateRegisteredSecrets(values = []) {
@@ -41,8 +43,10 @@ function validateRegisteredSecrets(values = []) {
     }
     if (secrets.includes(value)) continue;
     const valueBytes = Buffer.byteLength(value, "utf8");
-    if (secrets.length >= DEFAULT_MAX_REGISTERED_SECRETS
-      || totalBytes + valueBytes > DEFAULT_MAX_REGISTERED_SECRET_BYTES) {
+    if (
+      secrets.length >= DEFAULT_MAX_REGISTERED_SECRETS ||
+      totalBytes + valueBytes > DEFAULT_MAX_REGISTERED_SECRET_BYTES
+    ) {
       throw rpcError("RPC_REGISTERED_SECRET_LIMIT", "Registered secret capacity was exceeded");
     }
     secrets.push(value);
@@ -81,7 +85,10 @@ function truncateUtf8Tail(value, limit) {
   if (limit <= 0) return "";
   const bytes = Buffer.from(value, "utf8");
   if (bytes.length <= limit) return value;
-  return bytes.subarray(bytes.length - limit).toString("utf8").replace(/^\uFFFD+/, "");
+  return bytes
+    .subarray(bytes.length - limit)
+    .toString("utf8")
+    .replace(/^\uFFFD+/, "");
 }
 
 function boundedTimeout(task, timeoutMs, timeoutError) {

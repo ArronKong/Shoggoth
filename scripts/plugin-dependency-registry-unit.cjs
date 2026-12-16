@@ -11,13 +11,19 @@ const { resolveServicePaths } = require("../app/agent-service/paths");
 const { PluginStore } = require("../app/agent-service/plugin-store");
 const { PluginPackageInstaller } = require("../app/agent-service/plugin-package-installer");
 const { PluginComponentCatalog } = require("../app/agent-service/plugin-component-catalog");
-const { PluginDependencyRegistry, inspectExecutable } = require("../app/agent-service/plugin-dependency-registry");
+const {
+  PluginDependencyRegistry,
+  inspectExecutable,
+} = require("../app/agent-service/plugin-dependency-registry");
 const { PluginMcpLaunchPlanner } = require("../app/agent-service/plugin-mcp-launch-planner");
 const { PluginMcpClient } = require("../app/agent-service/plugin-mcp-client");
 const { PluginDataScopeLeaseManager } = require("../app/agent-service/plugin-data-scope-lease");
 const { spawnSync } = require("node:child_process");
-const { createAuthorityBackup, restoreAuthorityBackup } = require("../app/agent-service/authority-backup");
-const hash = value => crypto.createHash("sha256").update(value).digest("hex");
+const {
+  createAuthorityBackup,
+  restoreAuthorityBackup,
+} = require("../app/agent-service/authority-backup");
+const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const server = `"use strict";
 const fs=require('node:fs'),path=require('node:path');
 fs.writeFileSync(path.join(process.env.PLUGIN_DATA,'startup.json'),JSON.stringify({
@@ -33,11 +39,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 function fakeNative(file) {
   const bytes = Buffer.alloc(64);
   if (process.platform === "darwin") {
-    bytes.writeUInt32LE(0xfeedfacf); bytes.writeUInt32LE(process.arch === "arm64" ? 0x100000c : 0x1000007, 4);
+    bytes.writeUInt32LE(0xfeedfacf);
+    bytes.writeUInt32LE(process.arch === "arm64" ? 0x100000c : 0x1000007, 4);
     bytes.writeUInt32LE(2, 12);
   } else {
     Buffer.from([127, 69, 76, 70, 2, 1]).copy(bytes);
-    bytes.writeUInt16LE(2, 16); bytes.writeUInt16LE(process.arch === "arm64" ? 183 : 62, 18);
+    bytes.writeUInt16LE(2, 16);
+    bytes.writeUInt16LE(process.arch === "arm64" ? 183 : 62, 18);
   }
   fs.writeFileSync(file, bytes, { mode: 0o700 });
 }
@@ -45,60 +53,123 @@ async function withFixture(run, spec = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-dependency-fixture-"));
   const paths = resolveServicePaths({ stateRoot: path.join(temp, "state"), trustedRoot: temp });
   const store = new PluginStore({ paths }).open();
-  const source = path.join(temp, "source"); fs.mkdirSync(source, { mode: 0o700 });
-  fs.writeFileSync(path.join(source, "plugin.json"), JSON.stringify({
-    $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "dependency-fixture", version: "1.0.0" }));
+  const source = path.join(temp, "source");
+  fs.mkdirSync(source, { mode: 0o700 });
+  fs.writeFileSync(
+    path.join(source, "plugin.json"),
+    JSON.stringify({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      name: "dependency-fixture",
+      version: "1.0.0",
+    }),
+  );
   fs.writeFileSync(path.join(source, "server.cjs"), server);
   fs.writeFileSync(path.join(source, "server.py"), "print('fixture')\n");
-  fs.writeFileSync(path.join(source, "mcp.json"), JSON.stringify({
-    $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-    mcpServers: { local: { type: "stdio", command: "node", args: ["./server.cjs", "--fixture"], ...spec } } }));
+  fs.writeFileSync(
+    path.join(source, "mcp.json"),
+    JSON.stringify({
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: {
+        local: { type: "stdio", command: "node", args: ["./server.cjs", "--fixture"], ...spec },
+      },
+    }),
+  );
   const installer = new PluginPackageInstaller({ store });
   const preview = installer.preview(source);
-  const installed = installer.install({ sourcePath: source, previewDigest: preview.contentDigest,
-    expectedRevision: 0, operationId: "install-fixture" });
-  const component = new PluginComponentCatalog({ store }).list()[0].components.find(item => item.localName === "local");
-  const input = { installationId: installed.installationId, componentId: component.componentId,
-    releaseDigest: installed.releaseDigest, descriptorDigest: component.descriptorDigest };
-  const executablePath = path.join(temp, "native-interpreter"); fakeNative(executablePath);
+  const installed = installer.install({
+    sourcePath: source,
+    previewDigest: preview.contentDigest,
+    expectedRevision: 0,
+    operationId: "install-fixture",
+  });
+  const component = new PluginComponentCatalog({ store })
+    .list()[0]
+    .components.find((item) => item.localName === "local");
+  const input = {
+    installationId: installed.installationId,
+    componentId: component.componentId,
+    releaseDigest: installed.releaseDigest,
+    descriptorDigest: component.descriptorDigest,
+  };
+  const executablePath = path.join(temp, "native-interpreter");
+  fakeNative(executablePath);
   const probes = [];
-  const runProbe = (...args) => { probes.push(args); return { status: 0, stdout: "v22.22.3\n", stderr: "" }; };
+  const runProbe = (...args) => {
+    probes.push(args);
+    return { status: 0, stdout: "v22.22.3\n", stderr: "" };
+  };
   const registry = new PluginDependencyRegistry({ store, runProbe });
-  const state = { temp, paths, store, source, input, executablePath, registry, probes, runProbe,
+  const state = {
+    temp,
+    paths,
+    store,
+    source,
+    input,
+    executablePath,
+    registry,
+    probes,
+    runProbe,
     setEnabled(enabled) {
       const current = store.getInstallation(input.installationId);
-      return store.setInstallationDesiredState({ installationId: input.installationId,
-        expectedRevision: current.revision, desiredState: enabled ? "enabled" : "disabled" });
+      return store.setInstallationDesiredState({
+        installationId: input.installationId,
+        expectedRevision: current.revision,
+        desiredState: enabled ? "enabled" : "disabled",
+      });
     },
     prepare(options = {}) {
       const request = { ...input, executablePath, ...options };
       const before = registry.preview(request);
-      return registry.prepare({ ...request, previewDigest: before.previewDigest,
-        expectedRevision: before.expectedRevision, operationId: "prepare-fixture", confirmed: true, ...options });
-    } };
-  try { await run(state); }
-  finally { store.close(); fs.rmSync(temp, { recursive: true, force: true }); }
+      return registry.prepare({
+        ...request,
+        previewDigest: before.previewDigest,
+        expectedRevision: before.expectedRevision,
+        operationId: "prepare-fixture",
+        confirmed: true,
+        ...options,
+      });
+    },
+  };
+  try {
+    await run(state);
+  } finally {
+    store.close();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 test("preview is read only and explicit prepare registers a bounded clean version probe", async () => {
   await withFixture(({ registry, input, executablePath, probes, paths }) => {
     const before = registry.preview({ ...input, executablePath });
-    assert.equal(before.probeStatus, "not-executed"); assert.equal(before.executable.version, null);
+    assert.equal(before.probeStatus, "not-executed");
+    assert.equal(before.executable.version, null);
     assert.equal(before.executable.canonicalPath, fs.realpathSync(executablePath));
     assert.equal(before.executable.sha256, hash(fs.readFileSync(executablePath)));
-    assert.equal(before.expectedRevision, 0); assert.equal(probes.length, 0);
+    assert.equal(before.expectedRevision, 0);
+    assert.equal(probes.length, 0);
     assert.equal(fs.existsSync(registry.directory), false);
-    const request = { ...input, executablePath, previewDigest: before.previewDigest,
-      expectedRevision: 0, operationId: "explicit" };
+    const request = {
+      ...input,
+      executablePath,
+      previewDigest: before.previewDigest,
+      expectedRevision: 0,
+      operationId: "explicit",
+    };
     assert.throws(() => registry.prepare(request), { code: "DEPENDENCY_CONFIRMATION_REQUIRED" });
     const result = registry.prepare({ ...request, confirmed: true });
-    assert.equal(result.status, "ready"); assert.equal(result.expectedRevision, 1);
-    assert.equal(result.executable.version, "v22.22.3"); assert.equal(probes.length, 1);
+    assert.equal(result.status, "ready");
+    assert.equal(result.expectedRevision, 1);
+    assert.equal(result.executable.version, "v22.22.3");
+    assert.equal(probes.length, 1);
     const [command, args, options] = probes[0];
-    assert.equal(command, before.executable.canonicalPath); assert.deepEqual(args, ["--version"]);
-    assert.equal(options.shell, false); assert.equal(options.timeout, 2000); assert.equal(options.maxBuffer, 1024);
+    assert.equal(command, before.executable.canonicalPath);
+    assert.deepEqual(args, ["--version"]);
+    assert.equal(options.shell, false);
+    assert.equal(options.timeout, 2000);
+    assert.equal(options.maxBuffer, 1024);
     assert.deepEqual(Object.keys(options.env).sort(), ["HOME", "LANG", "LC_ALL", "PATH", "TMPDIR"]);
-    assert.equal(options.env.PATH, ""); assert.equal(fs.existsSync(options.cwd), false);
+    assert.equal(options.env.PATH, "");
+    assert.equal(fs.existsSync(options.cwd), false);
     assert.equal(fs.statSync(registry.file).mode & 0o777, 0o600);
     assert.equal(fs.statSync(registry.directory).mode & 0o777, 0o700);
     assert.ok(registry.file.startsWith(`${paths.pluginDataDir}${path.sep}`));
@@ -110,21 +181,38 @@ test("preview is read only and explicit prepare registers a bounded clean versio
 
 test("binary content, symlink destination, owner, permissions and native format are checked", async () => {
   await withFixture(({ registry, input, executablePath, temp, prepare }) => {
-    const alias = path.join(temp, "node"); fs.symlinkSync(executablePath, alias);
+    const alias = path.join(temp, "node");
+    fs.symlinkSync(executablePath, alias);
     const preview = registry.preview({ ...input, executablePath: alias });
     assert.equal(preview.executable.selectedPath, alias);
     prepare({ executablePath: alias });
-    const other = path.join(temp, "other"); fs.copyFileSync(executablePath, other); fs.chmodSync(other, 0o700);
-    fs.unlinkSync(alias); fs.symlinkSync(other, alias);
+    const other = path.join(temp, "other");
+    fs.copyFileSync(executablePath, other);
+    fs.chmodSync(other, 0o700);
+    fs.unlinkSync(alias);
+    fs.symlinkSync(other, alias);
     assert.equal(registry.queryState(input).status, "changed");
-    assert.throws(() => registry.prepare({ ...input, executablePath: alias, previewDigest: preview.previewDigest,
-      expectedRevision: 1, operationId: "swapped", confirmed: true }), { code: "DEPENDENCY_CHANGED" });
+    assert.throws(
+      () =>
+        registry.prepare({
+          ...input,
+          executablePath: alias,
+          previewDigest: preview.previewDigest,
+          expectedRevision: 1,
+          operationId: "swapped",
+          confirmed: true,
+        }),
+      { code: "DEPENDENCY_CHANGED" },
+    );
     fs.chmodSync(other, 0o722);
     assert.throws(() => inspectExecutable(other), { code: "DEPENDENCY_EXECUTABLE_INVALID" });
-    fs.chmodSync(other, 0o700); fs.writeFileSync(other, "#!/bin/sh\necho v22.22.3\n".repeat(3));
+    fs.chmodSync(other, 0o700);
+    fs.writeFileSync(other, "#!/bin/sh\necho v22.22.3\n".repeat(3));
     assert.throws(() => inspectExecutable(other), { code: "DEPENDENCY_EXECUTABLE_INVALID" });
     fs.linkSync(executablePath, path.join(temp, "hardlink"));
-    assert.throws(() => inspectExecutable(executablePath), { code: "DEPENDENCY_EXECUTABLE_INVALID" });
+    assert.throws(() => inspectExecutable(executablePath), {
+      code: "DEPENDENCY_EXECUTABLE_INVALID",
+    });
   });
 });
 
@@ -151,55 +239,124 @@ test("only fixed in-package node/python scripts and safe interpreter arguments a
 });
 
 test("revocation and CAS persist across registry reopen and invalidate captured plans", async () => {
-  await withFixture(({ registry, input, executablePath, store, prepare, runProbe, probes, setEnabled }) => {
-    const before = registry.preview({ ...input, executablePath });
-    prepare();
-    setEnabled(true);
-    const planner = new PluginMcpLaunchPlanner({ store, dependencies: registry });
-    const plan = planner.planStdio(input);
-    assert.equal(plan.command, fs.realpathSync(executablePath));
-    assert.deepEqual(plan.args.slice(0, 3), ["--no-addons", "--no-global-search-paths", "--"]);
-    assert.equal(plan.env.PATH, ""); assert.equal(plan.env.HOME, "${PLUGIN_DATA}");
-    assert.throws(() => registry.prepare({ ...input, executablePath, previewDigest: before.previewDigest,
-      expectedRevision: 0, operationId: "active", confirmed: true }), { code: "DEPENDENCY_REQUIRES_DISABLE" });
-    setEnabled(false);
-    assert.throws(() => registry.prepare({ ...input, executablePath, previewDigest: before.previewDigest,
-      expectedRevision: 0, operationId: "stale", confirmed: true }), { code: "REVISION_CONFLICT" });
-    const revoked = registry.revoke({ ...input, expectedRevision: 1, operationId: "revoke", confirmed: true });
-    assert.equal(revoked.status, "revoked"); assert.equal(revoked.expectedRevision, 2);
-    setEnabled(true);
-    assert.throws(() => plan.assertDependencyCurrent(), { code: "DEPENDENCY_CHANGED" });
-    const reopened = new PluginDependencyRegistry({ store, runProbe });
-    assert.equal(reopened.queryState(input).status, "revoked");
-    assert.deepEqual(reopened.revoke({ ...input, expectedRevision: 1, operationId: "revoke", confirmed: true }), revoked);
-    assert.equal(probes.length, 1);
-  });
+  await withFixture(
+    ({ registry, input, executablePath, store, prepare, runProbe, probes, setEnabled }) => {
+      const before = registry.preview({ ...input, executablePath });
+      prepare();
+      setEnabled(true);
+      const planner = new PluginMcpLaunchPlanner({ store, dependencies: registry });
+      const plan = planner.planStdio(input);
+      assert.equal(plan.command, fs.realpathSync(executablePath));
+      assert.deepEqual(plan.args.slice(0, 3), ["--no-addons", "--no-global-search-paths", "--"]);
+      assert.equal(plan.env.PATH, "");
+      assert.equal(plan.env.HOME, "${PLUGIN_DATA}");
+      assert.throws(
+        () =>
+          registry.prepare({
+            ...input,
+            executablePath,
+            previewDigest: before.previewDigest,
+            expectedRevision: 0,
+            operationId: "active",
+            confirmed: true,
+          }),
+        { code: "DEPENDENCY_REQUIRES_DISABLE" },
+      );
+      setEnabled(false);
+      assert.throws(
+        () =>
+          registry.prepare({
+            ...input,
+            executablePath,
+            previewDigest: before.previewDigest,
+            expectedRevision: 0,
+            operationId: "stale",
+            confirmed: true,
+          }),
+        { code: "REVISION_CONFLICT" },
+      );
+      const revoked = registry.revoke({
+        ...input,
+        expectedRevision: 1,
+        operationId: "revoke",
+        confirmed: true,
+      });
+      assert.equal(revoked.status, "revoked");
+      assert.equal(revoked.expectedRevision, 2);
+      setEnabled(true);
+      assert.throws(() => plan.assertDependencyCurrent(), { code: "DEPENDENCY_CHANGED" });
+      const reopened = new PluginDependencyRegistry({ store, runProbe });
+      assert.equal(reopened.queryState(input).status, "revoked");
+      assert.deepEqual(
+        reopened.revoke({ ...input, expectedRevision: 1, operationId: "revoke", confirmed: true }),
+        revoked,
+      );
+      assert.equal(probes.length, 1);
+    },
+  );
 });
 
 test("failed probes, source races, and interrupted commits never silently change a pin", async () => {
   await withFixture(({ registry, input, executablePath, store, runProbe }) => {
     const preview = registry.preview({ ...input, executablePath });
-    const request = { ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "crash-commit", confirmed: true };
-    const crashing = new PluginDependencyRegistry({ store, runProbe, onPhase(phase) {
-      if (phase === "dependency-committed") throw Object.assign(new Error("crash"), { code: "PLUGIN_SIMULATED_CRASH" });
-    } });
+    const request = {
+      ...input,
+      executablePath,
+      previewDigest: preview.previewDigest,
+      expectedRevision: 0,
+      operationId: "crash-commit",
+      confirmed: true,
+    };
+    const crashing = new PluginDependencyRegistry({
+      store,
+      runProbe,
+      onPhase(phase) {
+        if (phase === "dependency-committed")
+          throw Object.assign(new Error("crash"), { code: "PLUGIN_SIMULATED_CRASH" });
+      },
+    });
     assert.throws(() => crashing.prepare(request), { code: "PLUGIN_SIMULATED_CRASH" });
-    const reopened = new PluginDependencyRegistry({ store, runProbe: () => { throw new Error("must not probe"); } });
+    const reopened = new PluginDependencyRegistry({
+      store,
+      runProbe: () => {
+        throw new Error("must not probe");
+      },
+    });
     assert.equal(reopened.prepare(request).status, "ready");
     const next = registry.preview({ ...input, executablePath });
-    const racing = new PluginDependencyRegistry({ store, runProbe() {
-      fs.appendFileSync(executablePath, "changed"); return { status: 0, stdout: "v22.22.3" };
-    } });
-    assert.throws(() => racing.prepare({ ...request, expectedRevision: 1, previewDigest: next.previewDigest,
-      operationId: "binary-race" }), { code: "DEPENDENCY_CHANGED" });
+    const racing = new PluginDependencyRegistry({
+      store,
+      runProbe() {
+        fs.appendFileSync(executablePath, "changed");
+        return { status: 0, stdout: "v22.22.3" };
+      },
+    });
+    assert.throws(
+      () =>
+        racing.prepare({
+          ...request,
+          expectedRevision: 1,
+          previewDigest: next.previewDigest,
+          operationId: "binary-race",
+        }),
+      { code: "DEPENDENCY_CHANGED" },
+    );
     assert.equal(registry.queryState(input).status, "changed");
   });
   await withFixture(({ input, executablePath, registry, store }) => {
     const preview = registry.preview({ ...input, executablePath });
-    const bad = new PluginDependencyRegistry({ store, runProbe: () => ({ status: 0, stdout: "not node" }) });
-    const request = { ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "bad-probe", confirmed: true };
+    const bad = new PluginDependencyRegistry({
+      store,
+      runProbe: () => ({ status: 0, stdout: "not node" }),
+    });
+    const request = {
+      ...input,
+      executablePath,
+      previewDigest: preview.previewDigest,
+      expectedRevision: 0,
+      operationId: "bad-probe",
+      confirmed: true,
+    };
     assert.throws(() => bad.prepare(request), { code: "DEPENDENCY_PROBE_FAILED" });
     assert.throws(() => bad.prepare(request), { code: "DEPENDENCY_OPERATION_FAILED" });
     assert.equal(registry.queryState(input).status, "missing");
@@ -210,13 +367,16 @@ test("registry tampering and symlink storage fail closed", async () => {
   await withFixture(({ registry, input, prepare, temp }) => {
     prepare();
     const bytes = fs.readFileSync(registry.file);
-    const record = JSON.parse(bytes); record.entries[Object.keys(record.entries)[0]].revision += 1;
+    const record = JSON.parse(bytes);
+    record.entries[Object.keys(record.entries)[0]].revision += 1;
     fs.writeFileSync(registry.file, JSON.stringify(record));
     assert.throws(() => registry.queryState(input), { code: "DEPENDENCY_REGISTRY_INVALID" });
-    fs.writeFileSync(registry.file, bytes); fs.chmodSync(registry.file, 0o644);
+    fs.writeFileSync(registry.file, bytes);
+    fs.chmodSync(registry.file, 0o644);
     assert.throws(() => registry.queryState(input), { code: "UNSAFE_PERMISSIONS" });
     fs.chmodSync(registry.file, 0o600);
-    const moved = path.join(temp, "moved-registry"); fs.renameSync(registry.directory, moved);
+    const moved = path.join(temp, "moved-registry");
+    fs.renameSync(registry.directory, moved);
     fs.symlinkSync(moved, registry.directory);
     assert.throws(() => registry.queryState(input), { code: "UNSAFE_SYMLINK" });
   });
@@ -225,11 +385,21 @@ test("registry tampering and symlink storage fail closed", async () => {
 test("interrupted probing can resume unchanged, while changed content cannot resume registration", async () => {
   await withFixture(({ registry, input, executablePath, store, probes, runProbe }) => {
     const preview = registry.preview({ ...input, executablePath });
-    const request = { ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "probe-interrupted", confirmed: true };
-    const crashing = new PluginDependencyRegistry({ store, runProbe, onPhase() {
-      throw Object.assign(new Error("crash"), { code: "PLUGIN_SIMULATED_CRASH" });
-    } });
+    const request = {
+      ...input,
+      executablePath,
+      previewDigest: preview.previewDigest,
+      expectedRevision: 0,
+      operationId: "probe-interrupted",
+      confirmed: true,
+    };
+    const crashing = new PluginDependencyRegistry({
+      store,
+      runProbe,
+      onPhase() {
+        throw Object.assign(new Error("crash"), { code: "PLUGIN_SIMULATED_CRASH" });
+      },
+    });
     assert.throws(() => crashing.prepare(request), { code: "PLUGIN_SIMULATED_CRASH" });
     assert.equal(registry.getOperation(request.operationId).phase, "probing");
     assert.equal(probes.length, 0);
@@ -245,27 +415,46 @@ test("interrupted probing can resume unchanged, while changed content cannot res
 });
 
 test("Python preparation uses isolated no-site no-bytecode flags and no module entry points", async () => {
-  await withFixture(({ input, executablePath, store, setEnabled }) => {
-    const calls = [];
-    const registry = new PluginDependencyRegistry({ store, runProbe(...args) {
-      calls.push(args); return { status: 0, stdout: "Python 3.14.6\n" };
-    } });
-    const preview = registry.preview({ ...input, executablePath });
-    registry.prepare({ ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "python-fixed", confirmed: true });
-    assert.deepEqual(calls[0][1], ["-I", "-S", "--version"]);
-    setEnabled(true);
-    const plan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
-    assert.deepEqual(plan.args.slice(0, 4), ["-I", "-S", "-B", "--"]);
-    assert.ok(plan.args[4].endsWith("/server.py"));
-  }, { command: "python3", args: ["./server.py"] });
+  await withFixture(
+    ({ input, executablePath, store, setEnabled }) => {
+      const calls = [];
+      const registry = new PluginDependencyRegistry({
+        store,
+        runProbe(...args) {
+          calls.push(args);
+          return { status: 0, stdout: "Python 3.14.6\n" };
+        },
+      });
+      const preview = registry.preview({ ...input, executablePath });
+      registry.prepare({
+        ...input,
+        executablePath,
+        previewDigest: preview.previewDigest,
+        expectedRevision: 0,
+        operationId: "python-fixed",
+        confirmed: true,
+      });
+      assert.deepEqual(calls[0][1], ["-I", "-S", "--version"]);
+      setEnabled(true);
+      const plan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
+      assert.deepEqual(plan.args.slice(0, 4), ["-I", "-S", "-B", "--"]);
+      assert.ok(plan.args[4].endsWith("/server.py"));
+    },
+    { command: "python3", args: ["./server.py"] },
+  );
 });
 
 test("restore rotates dependency authority and requires fresh consent instead of replaying old completed receipts", async () => {
   await withFixture(({ registry, input, executablePath, store, setEnabled }) => {
     const preview = registry.preview({ ...input, executablePath });
-    const request = { ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "before-restore", confirmed: true };
+    const request = {
+      ...input,
+      executablePath,
+      previewDigest: preview.previewDigest,
+      expectedRevision: 0,
+      operationId: "before-restore",
+      confirmed: true,
+    };
     registry.prepare(request);
     setEnabled(true);
     const oldPlan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
@@ -277,16 +466,25 @@ test("restore rotates dependency authority and requires fresh consent instead of
     assert.throws(() => registry.prepare(request), { code: "REVISION_CONFLICT" });
     setEnabled(true);
     assert.throws(() => oldPlan.assertDependencyCurrent(), { code: "DEPENDENCY_CHANGED" });
-    assert.throws(() => new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input), { code: "DEPENDENCY_CHANGED" });
+    assert.throws(
+      () => new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input),
+      { code: "DEPENDENCY_CHANGED" },
+    );
     setEnabled(false);
     const fresh = registry.preview({ ...input, executablePath });
     assert.notEqual(fresh.previewDigest, preview.previewDigest);
-    const replaced = registry.prepare({ ...request, operationId: "after-restore", expectedRevision: fresh.expectedRevision,
-      previewDigest: fresh.previewDigest });
+    const replaced = registry.prepare({
+      ...request,
+      operationId: "after-restore",
+      expectedRevision: fresh.expectedRevision,
+      previewDigest: fresh.previewDigest,
+    });
     assert.equal(replaced.status, "ready");
     assert.equal(replaced.authorityIncarnation, store.getAuthorityIncarnation());
     setEnabled(true);
-    const freshPlan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
+    const freshPlan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(
+      input,
+    );
     assert.notEqual(freshPlan.dependencyFingerprint, oldPlan.dependencyFingerprint);
     freshPlan.assertDependencyCurrent();
   });
@@ -294,21 +492,30 @@ test("restore rotates dependency authority and requires fresh consent instead of
 
 test("authority backup includes the private registry and restored state invalidates its execution trust", async () => {
   await withFixture(({ registry, input, store, paths, temp, prepare }) => {
-    prepare(); store.close();
+    prepare();
+    store.close();
     const backup = createAuthorityBackup({ paths, backupId: "dependency-backup" });
-    const entry = backup.manifest.entries.find(item => item.path === "plugins/data/.prepared-dependencies/registry.json");
-    assert.ok(entry); assert.equal(entry.mode, 0o600);
+    const entry = backup.manifest.entries.find(
+      (item) => item.path === "plugins/data/.prepared-dependencies/registry.json",
+    );
+    assert.ok(entry);
+    assert.equal(entry.mode, 0o600);
     assert.equal(entry.sha256, hash(fs.readFileSync(registry.file)));
     const destinationStateDir = path.join(temp, "restored-state");
     restoreAuthorityBackup({ paths, backupId: "dependency-backup", destinationStateDir });
-    const restoredPaths = resolveServicePaths({ stateRoot: destinationStateDir, trustedRoot: temp });
+    const restoredPaths = resolveServicePaths({
+      stateRoot: destinationStateDir,
+      trustedRoot: temp,
+    });
     const restored = new PluginStore({ paths: restoredPaths }).open();
     try {
       const dependencies = new PluginDependencyRegistry({ store: restored });
       assert.equal(dependencies.queryState(input).status, "stale");
       assert.equal(dependencies.getOperation("prepare-fixture").phase, "outcome_unknown");
       assert.equal(fs.statSync(dependencies.file).mode & 0o777, 0o600);
-    } finally { restored.close(); }
+    } finally {
+      restored.close();
+    }
   });
 });
 
@@ -317,30 +524,73 @@ test("actual local node version is fixed and starts package code with isolated i
     const registry = new PluginDependencyRegistry({ store });
     const executablePath = process.execPath;
     const preview = registry.preview({ ...input, executablePath });
-    const receipt = registry.prepare({ ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "actual-node", confirmed: true });
+    const receipt = registry.prepare({
+      ...input,
+      executablePath,
+      previewDigest: preview.previewDigest,
+      expectedRevision: 0,
+      operationId: "actual-node",
+      confirmed: true,
+    });
     assert.equal(receipt.executable.version, process.version);
     setEnabled(true);
     const plan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
-    const scopeId = "b".repeat(64), leaseManager = new PluginDataScopeLeaseManager({ paths });
-    const client = await PluginMcpClient.connectStdio({ ...plan, connectionId: "fixture-connection",
-      principalIdentity: "fixture-local", authorizeEgress: () => true,
-      dataScope: { leaseManager, installationId: input.installationId, scopeId }, timeoutMs: 3000 });
-    try { assert.deepEqual(await client.listTools(), []); }
-    finally { await client.close(); }
-    const startup = JSON.parse(fs.readFileSync(path.join(paths.pluginDataDir, input.installationId, scopeId, "startup.json")));
-    assert.equal(startup.nodeOptions, null); assert.equal(startup.path, "");
-    assert.equal(startup.home, fs.realpathSync(path.join(paths.pluginDataDir, input.installationId, scopeId)));
+    const scopeId = "b".repeat(64),
+      leaseManager = new PluginDataScopeLeaseManager({ paths });
+    const client = await PluginMcpClient.connectStdio({
+      ...plan,
+      connectionId: "fixture-connection",
+      principalIdentity: "fixture-local",
+      authorizeEgress: () => true,
+      dataScope: { leaseManager, installationId: input.installationId, scopeId },
+      timeoutMs: 3000,
+    });
+    try {
+      assert.deepEqual(await client.listTools(), []);
+    } finally {
+      await client.close();
+    }
+    const startup = JSON.parse(
+      fs.readFileSync(
+        path.join(paths.pluginDataDir, input.installationId, scopeId, "startup.json"),
+      ),
+    );
+    assert.equal(startup.nodeOptions, null);
+    assert.equal(startup.path, "");
+    assert.equal(
+      startup.home,
+      fs.realpathSync(path.join(paths.pluginDataDir, input.installationId, scopeId)),
+    );
     assert.deepEqual(startup.args, ["--fixture"]);
     setEnabled(false);
-    registry.revoke({ ...input, expectedRevision: 1, operationId: "revoke-before-spawn", confirmed: true });
+    registry.revoke({
+      ...input,
+      expectedRevision: 1,
+      operationId: "revoke-before-spawn",
+      confirmed: true,
+    });
     setEnabled(true);
-    await assert.rejects(PluginMcpClient.connectStdio({ ...plan, connectionId: "fixture-stale",
-      principalIdentity: "fixture-local", authorizeEgress: () => true,
-      dataScope: { leaseManager, installationId: input.installationId, scopeId: "c".repeat(64) }, timeoutMs: 3000 }),
-    { code: "DEPENDENCY_CHANGED" });
-    assert.equal(fs.existsSync(path.join(paths.pluginDataDir, input.installationId, "c".repeat(64), "startup.json")), false);
-    const reclaimed = leaseManager.acquire({ installationId: input.installationId, scopeId: "c".repeat(64) });
+    await assert.rejects(
+      PluginMcpClient.connectStdio({
+        ...plan,
+        connectionId: "fixture-stale",
+        principalIdentity: "fixture-local",
+        authorizeEgress: () => true,
+        dataScope: { leaseManager, installationId: input.installationId, scopeId: "c".repeat(64) },
+        timeoutMs: 3000,
+      }),
+      { code: "DEPENDENCY_CHANGED" },
+    );
+    assert.equal(
+      fs.existsSync(
+        path.join(paths.pluginDataDir, input.installationId, "c".repeat(64), "startup.json"),
+      ),
+      false,
+    );
+    const reclaimed = leaseManager.acquire({
+      installationId: input.installationId,
+      scopeId: "c".repeat(64),
+    });
     reclaimed.release();
   });
 });
@@ -348,19 +598,33 @@ test("actual local node version is fixed and starts package code with isolated i
 test("locally installed Python executes only the fixed package script", {
   skip: !fs.existsSync("/opt/homebrew/bin/python3") && !process.env.PLUGIN_FIXTURE_PYTHON,
 }, async () => {
-  await withFixture(({ input, store, setEnabled }) => {
-    const registry = new PluginDependencyRegistry({ store });
-    const executablePath = process.env.PLUGIN_FIXTURE_PYTHON || "/opt/homebrew/bin/python3";
-    const preview = registry.preview({ ...input, executablePath });
-    const registered = registry.prepare({ ...input, executablePath, previewDigest: preview.previewDigest,
-      expectedRevision: 0, operationId: "real-python", confirmed: true });
-    assert.match(registered.executable.version, /^Python 3\./u);
-    setEnabled(true);
-    const plan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
-    plan.assertDependencyCurrent();
-    const result = spawnSync(plan.command, plan.args, { cwd: plan.pluginRoot,
-      env: { PATH: "" }, timeout: 2000, maxBuffer: 1024, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr || String(result.error));
-    assert.equal(result.stdout.trim(), "fixture");
-  }, { command: "python3", args: ["./server.py"] });
+  await withFixture(
+    ({ input, store, setEnabled }) => {
+      const registry = new PluginDependencyRegistry({ store });
+      const executablePath = process.env.PLUGIN_FIXTURE_PYTHON || "/opt/homebrew/bin/python3";
+      const preview = registry.preview({ ...input, executablePath });
+      const registered = registry.prepare({
+        ...input,
+        executablePath,
+        previewDigest: preview.previewDigest,
+        expectedRevision: 0,
+        operationId: "real-python",
+        confirmed: true,
+      });
+      assert.match(registered.executable.version, /^Python 3\./u);
+      setEnabled(true);
+      const plan = new PluginMcpLaunchPlanner({ store, dependencies: registry }).planStdio(input);
+      plan.assertDependencyCurrent();
+      const result = spawnSync(plan.command, plan.args, {
+        cwd: plan.pluginRoot,
+        env: { PATH: "" },
+        timeout: 2000,
+        maxBuffer: 1024,
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, result.stderr || String(result.error));
+      assert.equal(result.stdout.trim(), "fixture");
+    },
+    { command: "python3", args: ["./server.py"] },
+  );
 });

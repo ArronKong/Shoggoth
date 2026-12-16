@@ -23,7 +23,9 @@ export interface BgMedia {
 }
 
 // static-server listImmersiveBgManifest() 的返回形状（state → 文件项）。
-export type BgManifest = Partial<Record<ImmersivePhase, { file: string; type: "video" | "image"; mtime?: number }>>;
+export type BgManifest = Partial<
+  Record<ImmersivePhase, { file: string; type: "video" | "image"; mtime?: number }>
+>;
 
 // 内置默认（编译期常量，随 app 打包）：素材在 app/manage-ui/public/immersive/
 // <state>.<ext>，在这里登记。当前 8 相全量登记——素材暂为 glass-bg.mp4 的改名
@@ -69,7 +71,11 @@ export function customBgUrl(file: string): string {
 }
 
 // 解析某相位当前应显示的媒体源。blacklist = 本会话加载失败过的 url。
-export function resolveBgMedia(phase: ImmersivePhase, manifest: BgManifest, blacklist: ReadonlySet<string>): BgMedia {
+export function resolveBgMedia(
+  phase: ImmersivePhase,
+  manifest: BgManifest,
+  blacklist: ReadonlySet<string>,
+): BgMedia {
   const chain: ImmersivePhase[] = [phase, ...FALLBACK[phase]];
   for (const p of chain) {
     const custom = manifest[p];

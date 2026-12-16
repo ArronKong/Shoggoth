@@ -2,6 +2,9 @@
 export const PENDING_CHAT_TELEMETRY_KEY = "shoggoth.chat.pending-send-telemetry.v1";
 
 export function clearPendingChatTelemetry() {
-  try { window.localStorage.removeItem(PENDING_CHAT_TELEMETRY_KEY); }
-  catch { /* storage may be unavailable */ }
+  try {
+    window.localStorage.removeItem(PENDING_CHAT_TELEMETRY_KEY);
+  } catch {
+    /* storage may be unavailable */
+  }
 }

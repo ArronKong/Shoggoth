@@ -7,9 +7,7 @@ import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
-const electron = path.join(
-  ROOT, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-);
+const electron = path.join(ROOT, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron");
 if (!fs.existsSync(electron)) throw new Error("Electron binary missing");
 
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-browser-spike-")));
@@ -131,15 +129,25 @@ try {
   });
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (chunk) => { stdout += chunk; });
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
   const code = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new Error("browser spike timeout"));
     }, 20_000);
-    child.once("error", (error) => { clearTimeout(timer); reject(error); });
-    child.once("exit", (value) => { clearTimeout(timer); resolve(value); });
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("exit", (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
   });
   assert.equal(code, 0, stderr);
   const result = JSON.parse(stdout);

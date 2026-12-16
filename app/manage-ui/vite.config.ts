@@ -18,23 +18,28 @@ function isAllowedDevOrigin(req: IncomingMessage): boolean {
 
   try {
     const url = new URL(origin);
-    return url.protocol === "http:"
-      && url.hostname === "127.0.0.1"
-      && url.port !== ""
-      && url.origin === origin
-      && url.host === host;
+    return (
+      url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      url.port !== "" &&
+      url.origin === origin &&
+      url.host === host
+    );
   } catch {
     return false;
   }
 }
 
 function isAllowedDevFetchSite(req: IncomingMessage): boolean {
-  const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  const fetchSite = String(req.headers["sec-fetch-site"] || "")
+    .trim()
+    .toLowerCase();
   return !fetchSite || fetchSite === "same-origin" || fetchSite === "none";
 }
 
 function isAllowedDevApiRequest(req: IncomingMessage): boolean {
-  if (!isAllowedDevFetchSite(req) || req.headers.host !== `127.0.0.1:${req.socket.localPort}`) return false;
+  if (!isAllowedDevFetchSite(req) || req.headers.host !== `127.0.0.1:${req.socket.localPort}`)
+    return false;
   if (req.headers.origin !== undefined) return isAllowedDevOrigin(req);
   return true;
 }
@@ -111,7 +116,8 @@ function sharedCommonJsDevExports(): Plugin {
     transform(code, id) {
       if (!SHARED_COMMONJS.has(id.split("?")[0])) return null;
       const match = /^module\.exports = \{([\w$,\s]+)\};$/mu.exec(code);
-      if (!match || /\brequire\(/u.test(code)) throw new Error(`${id} is not a plain shared CommonJS module`);
+      if (!match || /\brequire\(/u.test(code))
+        throw new Error(`${id} is not a plain shared CommonJS module`);
       return { code: code.replace(match[0], `export {${match[1]}};`), map: null };
     },
   };
@@ -129,14 +135,16 @@ export default defineConfig(async ({ mode }) => {
     plugins: [dynamicLocaleBundle(), react(), ...plugins, sharedCommonJsDevExports()],
     server: {
       host: "127.0.0.1",
-      proxy: preview ? undefined : {
-        "/__api": devApiProxy(),
-        "/__widget": DESKTOP_TARGET,
-        "/__chat-html-preview": DESKTOP_TARGET,
-        "/avatar": devApiProxy(),
-        "/__chatws": devWsProxy(),
-        "/__kanbanws": devWsProxy(),
-      },
+      proxy: preview
+        ? undefined
+        : {
+            "/__api": devApiProxy(),
+            "/__widget": DESKTOP_TARGET,
+            "/__chat-html-preview": DESKTOP_TARGET,
+            "/avatar": devApiProxy(),
+            "/__chatws": devWsProxy(),
+            "/__kanbanws": devWsProxy(),
+          },
     },
     build: {
       outDir: "dist",

@@ -3,7 +3,14 @@ import { createRoot, type Root } from "react-dom/client";
 import "./page-kit.css";
 import scrollbarStyles from "../../manage-ui/src/components/ScrollbarProvider.css?inline";
 import { installDocumentScrollbars } from "../../manage-ui/src/lib/documentScrollbars";
-import { BRAND_PADDING, EXPORT_LABEL, EXPORT_STAMP_META, STAMP_FONT, exportBrandSrc, loadStampFont } from "./exportBrand";
+import {
+  BRAND_PADDING,
+  EXPORT_LABEL,
+  EXPORT_STAMP_META,
+  STAMP_FONT,
+  exportBrandSrc,
+  loadStampFont,
+} from "./exportBrand";
 import { PageLiveSources } from "./components/LiveSources";
 import { PageChecklists } from "./components/Checklist";
 import { exportPageJpg } from "./exportJpg";
@@ -15,10 +22,7 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
-class PageErrorBoundary extends Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
+class PageErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBoundaryState> {
   state: ErrorBoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
@@ -88,7 +92,8 @@ function SandboxShell({
   }, [standalone]);
 
   useEffect(() => {
-    if (standalone || new URLSearchParams(window.location.search).get("scrollbar") !== "app") return;
+    if (standalone || new URLSearchParams(window.location.search).get("scrollbar") !== "app")
+      return;
     const style = document.createElement("style");
     style.textContent = scrollbarStyles;
     document.head.appendChild(style);
@@ -104,22 +109,35 @@ function SandboxShell({
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.type === "shoggoth-page:theme" && (data.theme === "light" || data.theme === "dark")) {
+      if (
+        data.type === "shoggoth-page:theme" &&
+        (data.theme === "light" || data.theme === "dark")
+      ) {
         setThemeKind(data.theme);
       } else if (data.type === "shoggoth-page:width") {
         setWidthOverride(data.width ?? null);
-      } else if (data.type === "shoggoth-page:assets" && data.assets && typeof data.assets === "object") {
+      } else if (
+        data.type === "shoggoth-page:assets" &&
+        data.assets &&
+        typeof data.assets === "object"
+      ) {
         setAssets(data.assets as Record<string, string>);
-      } else if (data.type === "shoggoth-page:export-jpg" && event.source === window.parent
-        && !target.hasAttribute("data-spk-thumbnail") && event.ports.length === 1) {
+      } else if (
+        data.type === "shoggoth-page:export-jpg" &&
+        event.source === window.parent &&
+        !target.hasAttribute("data-spk-thumbnail") &&
+        event.ports.length === 1
+      ) {
         const port = event.ports[0];
-        void exportPageJpg(target).catch(() => null).then(blob => {
-          try {
-            port.postMessage(blob);
-          } finally {
-            port.close();
-          }
-        });
+        void exportPageJpg(target)
+          .catch(() => null)
+          .then((blob) => {
+            try {
+              port.postMessage(blob);
+            } finally {
+              port.close();
+            }
+          });
       }
     };
     window.addEventListener("message", onMessage);
@@ -158,12 +176,31 @@ function SandboxShell({
       {standalone ? (
         <div className="spk-export" data-theme={themeKind}>
           <header className="spk-export-header">
-            <img className="spk-export-logo" src={exportBrandSrc()} alt="Shoggoth" style={{ margin: -BRAND_PADDING }} />
+            <img
+              className="spk-export-logo"
+              src={exportBrandSrc()}
+              alt="Shoggoth"
+              style={{ margin: -BRAND_PADDING }}
+            />
             <div className="spk-export-actions">
-              <button className="spk-export-theme" type="button" aria-label={themeToggleLabel} title={themeToggleLabel}
-                onClick={() => setThemeKind(t => t === "dark" ? "light" : "dark")}>
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                  strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <button
+                className="spk-export-theme"
+                type="button"
+                aria-label={themeToggleLabel}
+                title={themeToggleLabel}
+                onClick={() => setThemeKind((t) => (t === "dark" ? "light" : "dark"))}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
                   {themeKind === "dark" ? (
                     <>
                       <circle cx="8" cy="8" r="2.7" />
@@ -175,13 +212,16 @@ function SandboxShell({
                 </svg>
               </button>
               <span className="spk-export-stamp" style={{ font: STAMP_FONT, lineHeight: "16px" }}>
-                {document.querySelector<HTMLMetaElement>(`meta[name="${EXPORT_STAMP_META}"]`)?.content || EXPORT_LABEL}
+                {document.querySelector<HTMLMetaElement>(`meta[name="${EXPORT_STAMP_META}"]`)
+                  ?.content || EXPORT_LABEL}
               </span>
             </div>
           </header>
           <main className="spk-export-content">{page}</main>
         </div>
-      ) : page}
+      ) : (
+        page
+      )}
     </PageHostContext.Provider>
   );
 }
@@ -189,7 +229,9 @@ function SandboxShell({
 let activeRoot: Root | null = null;
 
 function mountPage(options: MountOptions): void {
-  const thumbnail = options.standalone !== true && new URLSearchParams(window.location.search).get("layout") === "thumbnail";
+  const thumbnail =
+    options.standalone !== true &&
+    new URLSearchParams(window.location.search).get("layout") === "thumbnail";
   options.target.toggleAttribute("data-spk-thumbnail", thumbnail);
   if (!activeRoot) {
     activeRoot = createRoot(options.target);

@@ -21,7 +21,12 @@ function fail(message) {
 
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
-  return relative !== "" && !relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative);
+  return (
+    relative !== "" &&
+    !relative.startsWith(`..${path.sep}`) &&
+    relative !== ".." &&
+    !path.isAbsolute(relative)
+  );
 }
 
 function comparePaths(left, right) {
@@ -51,7 +56,8 @@ export function parseCliArgs(argv) {
     if (!key) fail(`unknown argument: ${option ?? "<missing>"}`);
     if (seen.has(option)) fail(`duplicate argument: ${option}`);
     const value = argv[index + 1];
-    if (value === undefined || value.startsWith("--")) fail(`missing value for argument: ${option}`);
+    if (value === undefined || value.startsWith("--"))
+      fail(`missing value for argument: ${option}`);
     seen.add(option);
     result[key] = value;
   }
@@ -83,20 +89,24 @@ async function validateRuntime(runtimePath, requiredRoot) {
   } catch (error) {
     fail(`runtime is unavailable: ${error.code ?? "stat failed"}`);
   }
-  if (stat.isSymbolicLink() || !stat.isFile()) fail("runtime must be a regular file, not a symlink");
+  if (stat.isSymbolicLink() || !stat.isFile())
+    fail("runtime must be a regular file, not a symlink");
   if ((stat.mode & 0o111) === 0) fail("runtime must be executable");
   if (requiredRoot) {
     const [realRoot, realRuntime] = await Promise.all([
       fs.promises.realpath(requiredRoot),
       fs.promises.realpath(runtimePath),
     ]);
-    if (!inside(realRoot, realRuntime)) fail("manifest runtime destination must remain inside repo root");
+    if (!inside(realRoot, realRuntime))
+      fail("manifest runtime destination must remain inside repo root");
   }
 }
 
 async function loadConfiguration(options) {
   const repoRoot = path.resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
-  const manifestPath = path.resolve(options.manifestPath ?? path.join(repoRoot, "build", "codex-runtime-manifest.json"));
+  const manifestPath = path.resolve(
+    options.manifestPath ?? path.join(repoRoot, "build", "codex-runtime-manifest.json"),
+  );
   const manifest = await readJson(manifestPath, "runtime manifest");
   const version = manifest?.runtime?.version;
   if (typeof version !== "string" || !version) fail("runtime manifest version is invalid");
@@ -118,7 +128,8 @@ async function loadConfiguration(options) {
     fail(`runtime manifest has no destination for ${platform}`);
   }
   const defaultRuntime = path.resolve(repoRoot, platformEntry.destination);
-  if (!inside(repoRoot, defaultRuntime)) fail("manifest runtime destination must remain inside repo root");
+  if (!inside(repoRoot, defaultRuntime))
+    fail("manifest runtime destination must remain inside repo root");
   const runtimePath = options.runtimePath ? path.resolve(options.runtimePath) : defaultRuntime;
   await validateRuntime(runtimePath, options.runtimePath ? undefined : repoRoot);
   return { repoRoot, manifestPath, manifest, version, platform, target, runtimePath };
@@ -199,7 +210,9 @@ function runProcess(command, args, { env, timeoutMs = DEFAULT_TIMEOUT_MS }) {
           child.kill("SIGKILL");
         } catch (error) {
           if (error.code !== "ESRCH") {
-            terminationError = new Error(`${terminationError.message}; unable to kill direct child`);
+            terminationError = new Error(
+              `${terminationError.message}; unable to kill direct child`,
+            );
           }
         }
       }
@@ -217,8 +230,12 @@ function runProcess(command, args, { env, timeoutMs = DEFAULT_TIMEOUT_MS }) {
       return Buffer.concat([current, chunk]);
     }
 
-    child.stdout.on("data", (chunk) => { stdout = capture(stdout, chunk); });
-    child.stderr.on("data", (chunk) => { stderr = capture(stderr, chunk); });
+    child.stdout.on("data", (chunk) => {
+      stdout = capture(stdout, chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr = capture(stderr, chunk);
+    });
     child.on("error", () => finish(new Error("unable to start command")));
     child.on("close", (code, signal) => {
       if (settled) return;
@@ -235,7 +252,11 @@ async function verifyVersion(config, codexHome, timeoutMs) {
     timeoutMs,
   });
   const expected = `codex-cli ${config.version}`;
-  if (result.stdout !== expected && result.stdout !== `${expected}\n` && result.stdout !== `${expected}\r\n`) {
+  if (
+    result.stdout !== expected &&
+    result.stdout !== `${expected}\n` &&
+    result.stdout !== `${expected}\r\n`
+  ) {
     fail(`runtime version mismatch: expected ${expected}`);
   }
 }
@@ -264,7 +285,8 @@ async function scanFiles(root, options = {}) {
     emptyDirectoryErrors,
   } = options;
   const rootStat = await fs.promises.lstat(root);
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) fail(`${rootLabel} must be a real directory, not a symlink`);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory())
+    fail(`${rootLabel} must be a real directory, not a symlink`);
   if (allowedRoot) {
     const realRoot = await fs.promises.realpath(root);
     const realAllowedRoot = await fs.promises.realpath(allowedRoot);
@@ -340,7 +362,9 @@ async function generate(config, stagingRoot, timeoutMs) {
     }
   }
   const files = await scanFiles(generatedRoot, {
-    allowedRoot: stagingRoot, rejectReservedManifest: true, rootLabel: "generated output root",
+    allowedRoot: stagingRoot,
+    rejectReservedManifest: true,
+    rootLabel: "generated output root",
   });
   for (const kind of Object.keys(GENERATORS)) {
     if (!Object.keys(files).some((name) => name.startsWith(`${kind}/`))) {
@@ -349,7 +373,9 @@ async function generate(config, stagingRoot, timeoutMs) {
   }
   const manifest = createSchemaManifest(config.version, files);
   const text = stableManifest(manifest);
-  await fs.promises.writeFile(path.join(generatedRoot, "schema-manifest.json"), text, { mode: 0o600 });
+  await fs.promises.writeFile(path.join(generatedRoot, "schema-manifest.json"), text, {
+    mode: 0o600,
+  });
   return {
     generatedRoot,
     manifest,
@@ -362,7 +388,10 @@ function diffFiles(expected, actual) {
   const changes = [];
   for (const name of Object.keys(expected)) {
     if (!actual[name]) changes.push(`deleted: ${name}`);
-    else if (actual[name].sha256 !== expected[name].sha256 || actual[name].size !== expected[name].size) {
+    else if (
+      actual[name].sha256 !== expected[name].sha256 ||
+      actual[name].size !== expected[name].size
+    ) {
       changes.push(`modified: ${name}`);
     }
   }
@@ -400,10 +429,11 @@ async function checkTarget(target, generated) {
   } catch (error) {
     changes.push(`${error.code === "ENOENT" ? "deleted" : "modified"}: schema-manifest.json`);
   }
-  if (targetManifest && (
-    targetManifestText !== stableManifest(targetManifest)
-    || JSON.stringify(targetManifest) !== JSON.stringify(generated.manifest)
-  )) {
+  if (
+    targetManifest &&
+    (targetManifestText !== stableManifest(targetManifest) ||
+      JSON.stringify(targetManifest) !== JSON.stringify(generated.manifest))
+  ) {
     changes.push("modified: schema-manifest.json");
   }
   if (changes.length > 0) fail(`schema drift detected\n${[...new Set(changes)].sort().join("\n")}`);
@@ -414,7 +444,8 @@ async function commitTarget(target, generatedRoot, operations) {
   let targetExists = false;
   try {
     const stat = await fs.promises.lstat(target);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) fail("existing schema target must be a directory, not a symlink");
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      fail("existing schema target must be a directory, not a symlink");
     targetExists = true;
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -424,7 +455,10 @@ async function commitTarget(target, generatedRoot, operations) {
     return;
   }
 
-  const backup = path.join(path.dirname(target), `.${path.basename(target)}.backup-${crypto.randomUUID()}`);
+  const backup = path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.backup-${crypto.randomUUID()}`,
+  );
   await rename(target, backup);
   try {
     await rename(generatedRoot, target);
@@ -447,11 +481,14 @@ export async function runCodexSchema(options = {}) {
   const mode = options.mode ?? "check";
   if (mode !== "write" && mode !== "check") fail("mode must be write or check");
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) fail("timeoutMs must be a positive integer");
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
+    fail("timeoutMs must be a positive integer");
   const config = await loadConfiguration(options);
   const parent = path.dirname(config.target);
   await ensureSafeDirectoryTree(config.repoRoot, parent);
-  const stagingRoot = await fs.promises.mkdtemp(path.join(parent, `.${path.basename(config.target)}.staging-`));
+  const stagingRoot = await fs.promises.mkdtemp(
+    path.join(parent, `.${path.basename(config.target)}.staging-`),
+  );
   const codexHome = path.join(stagingRoot, "codex-home");
   let generated;
   let operationError;

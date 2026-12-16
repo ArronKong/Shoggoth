@@ -11,29 +11,40 @@ export function createTypewriterSound() {
   let disposed = false;
   let generation = 0;
   const abort = new AbortController();
-  const desktop = (window as unknown as { openclawDesktop?: {
-    getMicrophoneAccessStatus?: () => Promise<string>;
-    typewriterSound?: { start: () => void; stop: () => void };
-  } }).openclawDesktop;
+  const desktop = (
+    window as unknown as {
+      openclawDesktop?: {
+        getMicrophoneAccessStatus?: () => Promise<string>;
+        typewriterSound?: { start: () => void; stop: () => void };
+      };
+    }
+  ).openclawDesktop;
 
   const play = async () => {
     if (!typing || disposed || source || nativePlaying) return;
     const request = ++generation;
     try {
       const status = desktop?.getMicrophoneAccessStatus
-        ? await desktop.getMicrophoneAccessStatus().catch(() => 'unknown') : undefined;
+        ? await desktop.getMicrophoneAccessStatus().catch(() => "unknown")
+        : undefined;
       if (disposed || !typing || request !== generation) return;
-      if ((status !== undefined && status !== 'granted') || !window.AudioContext) {
+      if ((status !== undefined && status !== "granted") || !window.AudioContext) {
         desktop?.typewriterSound?.start();
         nativePlaying = Boolean(desktop?.typewriterSound);
         return;
       }
-      const audio = context ??= new AudioContext();
-      buffer ??= fetch('/audio/typewriter-loop.wav', { signal: abort.signal })
-        .then(response => {
-          if (!response.ok) throw new Error('Typewriter audio unavailable');
+      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+      const audio = (context ??= new AudioContext());
+      buffer ??= fetch("/audio/typewriter-loop.wav", { signal: abort.signal })
+        .then((response) => {
+          if (!response.ok) throw new Error("Typewriter audio unavailable");
           return response.arrayBuffer();
-        }).then(data => audio.decodeAudioData(data)).catch(error => { buffer = null; throw error; });
+        })
+        .then((data) => audio.decodeAudioData(data))
+        .catch((error) => {
+          buffer = null;
+          throw error;
+        });
       const decoded = await buffer;
       if (disposed || !typing || request !== generation) return;
       // A browser may wait for a user gesture. Recheck after resume so collapsing
@@ -41,7 +52,7 @@ export function createTypewriterSound() {
       await audio.resume();
       if (disposed || !typing || request !== generation) return;
       gain ??= audio.createGain();
-      gain.gain.value = .3;
+      gain.gain.value = 0.3;
       gain.connect(audio.destination);
       source = audio.createBufferSource();
       source.buffer = decoded;
@@ -49,23 +60,31 @@ export function createTypewriterSound() {
       source.playbackRate.value = 2.5;
       source.connect(gain);
       source.start(0, Math.random() * Math.min(20, decoded.duration));
-    } catch { /* Missing audio or autoplay denial must leave the screen usable. */ }
+    } catch {
+      /* Missing audio or autoplay denial must leave the screen usable. */
+    }
   };
   const stop = () => {
     generation++;
     if (nativePlaying) {
       nativePlaying = false;
-      try { desktop?.typewriterSound?.stop(); } catch { /* Renderer teardown can revoke IPC first. */ }
+      try {
+        desktop?.typewriterSound?.stop();
+      } catch {
+        /* Renderer teardown can revoke IPC first. */
+      }
     }
     source?.stop();
     source?.disconnect();
     source = null;
     gain?.disconnect();
-    if (context?.state === 'running') void context.suspend().catch(() => {});
+    if (context?.state === "running") void context.suspend().catch(() => {});
   };
-  const unlock = () => { if (typing) void play(); };
-  document.addEventListener('pointerdown', unlock);
-  document.addEventListener('keydown', unlock);
+  const unlock = () => {
+    if (typing) void play();
+  };
+  document.addEventListener("pointerdown", unlock);
+  document.addEventListener("keydown", unlock);
 
   return {
     setTyping(value: boolean) {
@@ -80,8 +99,8 @@ export function createTypewriterSound() {
       typing = false;
       stop();
       abort.abort();
-      document.removeEventListener('pointerdown', unlock);
-      document.removeEventListener('keydown', unlock);
+      document.removeEventListener("pointerdown", unlock);
+      document.removeEventListener("keydown", unlock);
       if (context) void context.close().catch(() => {});
     },
   };

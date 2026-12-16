@@ -15,10 +15,19 @@ const { MCP_AUTH_STORAGE_CODES, mcpAuthStorageFailure } = require("./mcp-helper-
 const { serviceError } = require("./security");
 
 const REQUIRED_PATH_FIELDS = Object.freeze([
-  "trustedRoot", "stateDir", "mcpAuthPath", "profileDir", "cacheDir",
+  "trustedRoot",
+  "stateDir",
+  "mcpAuthPath",
+  "profileDir",
+  "cacheDir",
 ]);
 const DELEGATE_METHODS = Object.freeze([
-  "open", "close", "loadOrCreateForService", "readForHelper", "encrypt", "decrypt",
+  "open",
+  "close",
+  "loadOrCreateForService",
+  "readForHelper",
+  "encrypt",
+  "decrypt",
 ]);
 
 function validAbsolutePath(value) {
@@ -28,48 +37,72 @@ function validAbsolutePath(value) {
 function validPaths(paths) {
   if (!paths || typeof paths !== "object" || Array.isArray(paths)) return false;
   if (!REQUIRED_PATH_FIELDS.every((field) => validAbsolutePath(paths[field]))) return false;
-  return path.dirname(paths.mcpAuthPath) === paths.stateDir
-    && path.basename(paths.mcpAuthPath) === "mcp-auth.json";
+  return (
+    path.dirname(paths.mcpAuthPath) === paths.stateDir &&
+    path.basename(paths.mcpAuthPath) === "mcp-auth.json"
+  );
 }
 
 function validDelegate(delegate) {
-  return delegate && (typeof delegate === "object" || typeof delegate === "function")
-    && DELEGATE_METHODS.every((method) => typeof delegate[method] === "function");
+  return (
+    delegate &&
+    (typeof delegate === "object" || typeof delegate === "function") &&
+    DELEGATE_METHODS.every((method) => typeof delegate[method] === "function")
+  );
 }
 
 function validDeveloperIdentity(identity) {
-  return identity && typeof identity === "object"
-    && typeof identity.teamIdentifier === "string" && identity.teamIdentifier.length > 0
-    && typeof identity.designatedRequirement === "string"
-    && identity.designatedRequirement.length > 0;
+  return (
+    identity &&
+    typeof identity === "object" &&
+    typeof identity.teamIdentifier === "string" &&
+    identity.teamIdentifier.length > 0 &&
+    typeof identity.designatedRequirement === "string" &&
+    identity.designatedRequirement.length > 0
+  );
 }
 
 class PackagedMcpCryptoBroker {
   constructor(options = {}) {
     try {
-      if (!validPaths(options.paths)
-        || !["agent-service", "mcp"].includes(options.callerRole)
-        || !validAbsolutePath(options.executablePath)
-        || !validAbsolutePath(options.appRoot)
-        || !validAbsolutePath(options.resourcesPath)
-        || !validAbsolutePath(options.applicationsRoot)
-        || typeof options.defaultApp !== "boolean"
-        || !options.parentEnv || typeof options.parentEnv !== "object"
-        || Array.isArray(options.parentEnv)) {
+      if (
+        !validPaths(options.paths) ||
+        !["agent-service", "mcp"].includes(options.callerRole) ||
+        !validAbsolutePath(options.executablePath) ||
+        !validAbsolutePath(options.appRoot) ||
+        !validAbsolutePath(options.resourcesPath) ||
+        !validAbsolutePath(options.applicationsRoot) ||
+        typeof options.defaultApp !== "boolean" ||
+        !options.parentEnv ||
+        typeof options.parentEnv !== "object" ||
+        Array.isArray(options.parentEnv)
+      ) {
         throw cryptoError();
       }
-      this.assertStableAppPaths = options.assertStableAppPaths === undefined
-        ? assertStableAppPaths : options.assertStableAppPaths;
-      this.readCodeIdentityAsync = options.readCodeIdentityAsync === undefined
-        ? readCodeIdentityAsync : options.readCodeIdentityAsync;
-      this.createLocalFileSafeStorage = options.createLocalFileSafeStorage === undefined
-        ? createLocalFileSafeStorage : options.createLocalFileSafeStorage;
-      this.createExternalBroker = options.createExternalBroker === undefined
-        ? ((brokerOptions) => new McpCryptoBroker(brokerOptions))
-        : options.createExternalBroker;
-      if (![this.assertStableAppPaths, this.readCodeIdentityAsync,
-        this.createLocalFileSafeStorage, this.createExternalBroker]
-        .every((factory) => typeof factory === "function")) {
+      this.assertStableAppPaths =
+        options.assertStableAppPaths === undefined
+          ? assertStableAppPaths
+          : options.assertStableAppPaths;
+      this.readCodeIdentityAsync =
+        options.readCodeIdentityAsync === undefined
+          ? readCodeIdentityAsync
+          : options.readCodeIdentityAsync;
+      this.createLocalFileSafeStorage =
+        options.createLocalFileSafeStorage === undefined
+          ? createLocalFileSafeStorage
+          : options.createLocalFileSafeStorage;
+      this.createExternalBroker =
+        options.createExternalBroker === undefined
+          ? (brokerOptions) => new McpCryptoBroker(brokerOptions)
+          : options.createExternalBroker;
+      if (
+        ![
+          this.assertStableAppPaths,
+          this.readCodeIdentityAsync,
+          this.createLocalFileSafeStorage,
+          this.createExternalBroker,
+        ].every((factory) => typeof factory === "function")
+      ) {
         throw cryptoError();
       }
 
@@ -106,8 +139,13 @@ class PackagedMcpCryptoBroker {
 
   open(options = {}) {
     const generation = options.generation;
-    if (!Number.isSafeInteger(generation) || generation <= 0
-      || this.opened || this.closePromise || this.cleanupFailed) {
+    if (
+      !Number.isSafeInteger(generation) ||
+      generation <= 0 ||
+      this.opened ||
+      this.closePromise ||
+      this.cleanupFailed
+    ) {
       throw cryptoError();
     }
     this.epoch += 1;
@@ -145,18 +183,25 @@ class PackagedMcpCryptoBroker {
   }
 
   migrateLegacyMcpAuth({ generation, isCurrent } = {}) {
-    if (this.callerRole !== "agent-service" || generation !== this.generation
-      || !Number.isSafeInteger(generation) || generation <= 0 || !this.opened
-      || (isCurrent !== undefined && typeof isCurrent !== "function")) {
+    if (
+      this.callerRole !== "agent-service" ||
+      generation !== this.generation ||
+      !Number.isSafeInteger(generation) ||
+      generation <= 0 ||
+      !this.opened ||
+      (isCurrent !== undefined && typeof isCurrent !== "function")
+    ) {
       return Promise.reject(cryptoError());
     }
     if (this.migrationPromise) return this.migrationPromise;
     const epoch = this.epoch;
     const pending = this.#migrate(generation, epoch, isCurrent);
     this.migrationPromise = pending;
-    void pending.finally(() => {
-      if (this.migrationPromise === pending) this.migrationPromise = null;
-    }).catch(() => {});
+    void pending
+      .finally(() => {
+        if (this.migrationPromise === pending) this.migrationPromise = null;
+      })
+      .catch(() => {});
     return pending;
   }
 
@@ -179,15 +224,24 @@ class PackagedMcpCryptoBroker {
           if (this.migrationAttempted) throw cryptoError();
           this.migrationAttempted = true;
           const broker = this.createExternalBroker({
-            paths: this.paths, callerRole: "agent-service",
-            executablePath: this.executablePath, appRoot: this.appRoot,
-            defaultApp: this.defaultApp, parentEnv: this.parentEnv,
+            paths: this.paths,
+            callerRole: "agent-service",
+            executablePath: this.executablePath,
+            appRoot: this.appRoot,
+            defaultApp: this.defaultApp,
+            parentEnv: this.parentEnv,
             // Only explicit migration may wait for a user's Keychain prompt.
-            requestTimeoutMs: 60_000, termGraceMs: this.termGraceMs,
+            requestTimeoutMs: 60_000,
+            termGraceMs: this.termGraceMs,
             killConfirmMs: this.killConfirmMs,
           });
-          if (!broker || typeof broker.open !== "function" || typeof broker.close !== "function"
-            || typeof broker.rewrapLegacyMcpAuth !== "function") throw cryptoError();
+          if (
+            !broker ||
+            typeof broker.open !== "function" ||
+            typeof broker.close !== "function" ||
+            typeof broker.rewrapLegacyMcpAuth !== "function"
+          )
+            throw cryptoError();
           this.migrationBroker = broker;
           this.migrationBrokerClosePromise = null;
           try {
@@ -195,8 +249,9 @@ class PackagedMcpCryptoBroker {
             assertCurrent();
             return await broker.rewrapLegacyMcpAuth({ generation });
           } finally {
-            try { await this.#closeMigrationBroker(); }
-            finally {
+            try {
+              await this.#closeMigrationBroker();
+            } finally {
               if (this.migrationBroker === broker) {
                 this.migrationBroker = null;
                 this.migrationBrokerClosePromise = null;
@@ -206,8 +261,9 @@ class PackagedMcpCryptoBroker {
         },
       });
     } catch (error) {
-      throw cryptoError(error?.code === "MCP_CRYPTO_MIGRATION_COMMIT_UNCERTAIN"
-        ? error.code : undefined);
+      throw cryptoError(
+        error?.code === "MCP_CRYPTO_MIGRATION_COMMIT_UNCERTAIN" ? error.code : undefined,
+      );
     }
   }
 
@@ -215,10 +271,12 @@ class PackagedMcpCryptoBroker {
     if (!this.migrationBroker) return Promise.resolve();
     if (!this.migrationBrokerClosePromise) {
       const broker = this.migrationBroker;
-      this.migrationBrokerClosePromise = Promise.resolve().then(() => broker.close()).catch(() => {
-        this.cleanupFailed = true;
-        throw cryptoError();
-      });
+      this.migrationBrokerClosePromise = Promise.resolve()
+        .then(() => broker.close())
+        .catch(() => {
+          this.cleanupFailed = true;
+          throw cryptoError();
+        });
     }
     return this.migrationBrokerClosePromise;
   }
@@ -241,17 +299,31 @@ class PackagedMcpCryptoBroker {
 
     const closing = (async () => {
       let closeFailed = this.cleanupFailed;
-      try { await this.#closeMigrationBroker(); } catch { closeFailed = true; }
+      try {
+        await this.#closeMigrationBroker();
+      } catch {
+        closeFailed = true;
+      }
       if (migration) {
-        try { await migration; } catch { /* retired generations cannot commit */ }
+        try {
+          await migration;
+        } catch {
+          /* retired generations cannot commit */
+        }
         closeFailed ||= this.cleanupFailed;
       }
       if (selection) {
-        try { await selection; } catch { /* selection owns unpublished cleanup */ }
+        try {
+          await selection;
+        } catch {
+          /* selection owns unpublished cleanup */
+        }
         closeFailed ||= this.cleanupFailed;
       }
       if (delegate) {
-        try { await delegate.close(); } catch {
+        try {
+          await delegate.close();
+        } catch {
           this.cleanupFailed = true;
           closeFailed = true;
         }
@@ -259,9 +331,11 @@ class PackagedMcpCryptoBroker {
       if (closeFailed) throw cryptoError();
     })();
     this.closePromise = closing;
-    void closing.finally(() => {
-      if (this.closePromise === closing) this.closePromise = null;
-    }).catch(() => {});
+    void closing
+      .finally(() => {
+        if (this.closePromise === closing) this.closePromise = null;
+      })
+      .catch(() => {});
     return closing;
   }
 
@@ -270,12 +344,15 @@ class PackagedMcpCryptoBroker {
     let localStorage = null;
     try {
       this.#assertCurrent(generation, epoch);
-      this.assertStableAppPaths({
-        appPath: inferAppPath(this.executablePath, this.applicationsRoot),
-        executablePath: this.executablePath,
-        bootstrapPath: path.join(this.appRoot, "app", "bootstrap.js"),
-        resourcesPath: this.resourcesPath,
-      }, { applicationsRoot: this.applicationsRoot });
+      this.assertStableAppPaths(
+        {
+          appPath: inferAppPath(this.executablePath, this.applicationsRoot),
+          executablePath: this.executablePath,
+          bootstrapPath: path.join(this.appRoot, "app", "bootstrap.js"),
+          resourcesPath: this.resourcesPath,
+        },
+        { applicationsRoot: this.applicationsRoot },
+      );
       this.#assertCurrent(generation, epoch);
 
       this.#assertCurrent(generation, epoch);
@@ -345,9 +422,17 @@ class PackagedMcpCryptoBroker {
     } catch (error) {
       let cleanupFailed = false;
       if (delegate) {
-        try { await delegate.close(); } catch { cleanupFailed = true; }
+        try {
+          await delegate.close();
+        } catch {
+          cleanupFailed = true;
+        }
       } else if (localStorage && typeof localStorage.close === "function") {
-        try { await localStorage.close(); } catch { cleanupFailed = true; }
+        try {
+          await localStorage.close();
+        } catch {
+          cleanupFailed = true;
+        }
       }
       if (cleanupFailed) this.cleanupFailed = true;
       const code = mcpAuthStorageFailure(error, { missingIsStorage: true });
@@ -362,15 +447,19 @@ class PackagedMcpCryptoBroker {
     const epoch = this.epoch;
     const selection = this.selection;
     try {
-      const operationOptions = operation === "encrypt" || operation === "decrypt"
-        ? args[1]
-        : args[0];
-      const operationGeneration = operationOptions?.generation === undefined
-        && (operation === "encrypt" || operation === "decrypt")
-        ? generation
-        : operationOptions?.generation;
-      if (!Number.isSafeInteger(operationGeneration) || operationGeneration <= 0
-        || operationGeneration !== generation || !selection) {
+      const operationOptions =
+        operation === "encrypt" || operation === "decrypt" ? args[1] : args[0];
+      const operationGeneration =
+        operationOptions?.generation === undefined &&
+        (operation === "encrypt" || operation === "decrypt")
+          ? generation
+          : operationOptions?.generation;
+      if (
+        !Number.isSafeInteger(operationGeneration) ||
+        operationGeneration <= 0 ||
+        operationGeneration !== generation ||
+        !selection
+      ) {
         throw cryptoError();
       }
       this.#assertCurrent(generation, epoch);
@@ -388,11 +477,15 @@ class PackagedMcpCryptoBroker {
       if (Buffer.isBuffer(result)) result.fill(0);
       let code = null;
       try {
-        if (error && typeof error === "object") code = Object.getOwnPropertyDescriptor(error, "code")?.value;
-      } catch { /* hostile diagnostics must not escape the fixed error boundary */ }
+        if (error && typeof error === "object")
+          code = Object.getOwnPropertyDescriptor(error, "code")?.value;
+      } catch {
+        /* hostile diagnostics must not escape the fixed error boundary */
+      }
       if (this.#isCurrent(generation, epoch)) {
         if (MCP_AUTH_STORAGE_CODES.includes(code)) throw serviceError(code, code.toLowerCase());
-        if (["MCP_CRYPTO_BACKPRESSURE", "MCP_CRYPTO_CANCELED"].includes(code)) throw cryptoError(code);
+        if (["MCP_CRYPTO_BACKPRESSURE", "MCP_CRYPTO_CANCELED"].includes(code))
+          throw cryptoError(code);
       }
       throw cryptoError();
     }

@@ -1,14 +1,37 @@
 #!/bin/sh
 # pre-commit — 自包含、秒级。见 ARCHITECTURE.md §10。
-# 只做类型检查（最常踩、最快）。依赖真后端的 smoke 不放这里。
+# 对暂存的 JS/TS 文件运行 Biome lint/format 检查，并对 app/manage-ui 运行类型检查。
 # 跳过：git commit --no-verify
 
 ROOT=$(git rev-parse --show-toplevel)
 UI="$ROOT/app/manage-ui"
+BIOME="$ROOT/node_modules/.bin/biome"
+
+if [ ! -d "$ROOT/node_modules" ] || [ ! -x "$BIOME" ]; then
+  echo "[pre-commit] ✗ 根目录 node_modules 或 Biome 缺失，无法运行 lint/format 检查。"
+  echo "[pre-commit]   请先在仓库根目录执行：npm ci"
+  exit 1
+fi
+
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR -- \
+  '*.js' '*.cjs' '*.mjs' '*.ts' '*.tsx')
+
+if [ -n "$STAGED_FILES" ]; then
+  echo "[pre-commit] biome check (staged JS/TS) …"
+  # shellcheck disable=SC2086
+  if printf '%s\n' "$STAGED_FILES" | tr '\n' '\0' | xargs -0 "$BIOME" check --no-errors-on-unmatched --files-ignore-unknown=true --; then
+    echo "[pre-commit] ✓ Biome 检查通过"
+  else
+    echo "[pre-commit] ✗ Biome lint/format 检查未通过"
+    echo "[pre-commit]   可运行 npm run format 自动格式化，并运行 npm run check 查看剩余问题（如确需跳过：git commit --no-verify）"
+    exit 1
+  fi
+fi
 
 if [ ! -d "$UI/node_modules" ]; then
-  echo "[pre-commit] ⚠ app/manage-ui/node_modules 缺失，跳过 tsc。先跑 npm run build:manage。"
-  exit 0
+  echo "[pre-commit] ✗ app/manage-ui/node_modules 缺失，无法运行类型检查。"
+  echo "[pre-commit]   请先执行：npm --prefix app/manage-ui ci"
+  exit 1
 fi
 
 echo "[pre-commit] tsc --noEmit …"

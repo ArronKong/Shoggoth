@@ -51,15 +51,23 @@ export default function LiquidGooeyDemo() {
   const [activeTab, setActiveTab] = useState(0);
   const [switchOn, setSwitchOn] = useState(false);
   const [buttonPressed, setButtonPressed] = useState(false);
-  const [indicatorMetrics, setIndicatorMetrics] = useState({ left: 8, top: 8, width: 0, height: 32 });
+  const [indicatorMetrics, setIndicatorMetrics] = useState({
+    left: 8,
+    top: 8,
+    width: 0,
+    height: 32,
+  });
   const pressRef = useRef<HTMLButtonElement>(null);
   const pressTimerRef = useRef<number | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  useEffect(() => () => {
-    if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const list = tabListRef.current;
@@ -74,14 +82,14 @@ export default function LiquidGooeyDemo() {
         width: tabRect.width,
         height: tabRect.height,
       };
-      setIndicatorMetrics((current) => (
-        current.left === next.left
-        && current.top === next.top
-        && current.width === next.width
-        && current.height === next.height
+      setIndicatorMetrics((current) =>
+        current.left === next.left &&
+        current.top === next.top &&
+        current.width === next.width &&
+        current.height === next.height
           ? current
-          : next
-      ));
+          : next,
+      );
     };
 
     updateIndicator();
@@ -96,15 +104,17 @@ export default function LiquidGooeyDemo() {
   // Read border boxes without the button's press transform. Font and locale changes
   // update the paired surfaces, but animation frames never trigger layout reads.
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(entries => {
-      const widths = tabRefs.current.map(tab => tab?.getBoundingClientRect().width ?? 0);
-      if (widths.length === TAB_KEYS.length && widths.every(width => width > 0)) {
-        setTabWidths(previous => previous.every((v, i) => v === widths[i]) ? previous : widths);
+    const observer = new ResizeObserver((entries) => {
+      const widths = tabRefs.current.map((tab) => tab?.getBoundingClientRect().width ?? 0);
+      if (widths.length === TAB_KEYS.length && widths.every((width) => width > 0)) {
+        setTabWidths((previous) => (previous.every((v, i) => v === widths[i]) ? previous : widths));
       }
-      const press = entries.find(entry => entry.target === pressRef.current);
+      const press = entries.find((entry) => entry.target === pressRef.current);
       if (press?.borderBoxSize[0]?.inlineSize) setButtonWidth(press.borderBoxSize[0].inlineSize);
     });
-    tabRefs.current.forEach(tab => { if (tab) observer.observe(tab); });
+    tabRefs.current.forEach((tab) => {
+      if (tab) observer.observe(tab);
+    });
     if (pressRef.current) observer.observe(pressRef.current);
     return () => observer.disconnect();
   }, [setTabWidths, setButtonWidth]);
@@ -141,12 +151,17 @@ export default function LiquidGooeyDemo() {
     setActiveTab(data.tabs);
   }, [playing, data.switch, data.menu, data.tabs]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (playing && data.button) handlePress();
   }, [playing, data.button]);
 
   return (
-    <section className={styles.root} data-gallery="liquid-gooey" aria-label={t("componentsGallery.gooeyTitle")}>
+    <section
+      className={styles.root}
+      data-gallery="liquid-gooey"
+      aria-label={t("componentsGallery.gooeyTitle")}
+    >
       <div className={styles.demoGrid}>
         <article className={styles.demoPanel} data-gallery="gooey-switch-panel">
           <LiquidPair name="switch" hint={t("componentsGallery.gooeySwitchHint")}>
@@ -223,7 +238,9 @@ export default function LiquidGooeyDemo() {
                 {TAB_KEYS.map((key, index) => (
                   <button
                     key={key}
-                    ref={(node) => { tabRefs.current[index] = node; }}
+                    ref={(node) => {
+                      tabRefs.current[index] = node;
+                    }}
                     type="button"
                     role="tab"
                     data-tab-index={index}
@@ -253,9 +270,7 @@ export default function LiquidGooeyDemo() {
                 shadow="0 10px 24px rgba(0, 0, 0, .16)"
                 filterPadding={32}
               >
-                <Liquid.Item
-                  morph={{ shape: true, speed: 1.35, bounce: 0.22, contentBlur: 0 }}
-                >
+                <Liquid.Item morph={{ shape: true, speed: 1.35, bounce: 0.22, contentBlur: 0 }}>
                   <button
                     type="button"
                     ref={pressRef}
@@ -312,7 +327,10 @@ export default function LiquidGooeyDemo() {
                     aria-expanded={menuOpen}
                     onClick={() => setMenuOpen((open) => !open)}
                   >
-                    <span className={menuOpen ? styles.toggleIconOpen : styles.toggleIcon} aria-hidden="true" />
+                    <span
+                      className={menuOpen ? styles.toggleIconOpen : styles.toggleIcon}
+                      aria-hidden="true"
+                    />
                   </button>
                 </Liquid.Item>
               </Liquid>

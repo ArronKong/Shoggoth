@@ -18,11 +18,24 @@ const htmlBody = '<!doctype html><div id="root">UI fixture</div>';
 // real UI build. All dependencies still resolve relative to the actual module.
 function loadServer(appDirectory) {
   const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(sourcePath, "utf8"), {
-    require: createRequire(sourcePath), module, exports: module.exports,
-    __dirname: appDirectory, __filename: sourcePath,
-    Buffer, URL, URLSearchParams, process, console, setTimeout, clearTimeout,
-  }, { filename: sourcePath });
+  vm.runInNewContext(
+    fs.readFileSync(sourcePath, "utf8"),
+    {
+      require: createRequire(sourcePath),
+      module,
+      exports: module.exports,
+      __dirname: appDirectory,
+      __filename: sourcePath,
+      Buffer,
+      URL,
+      URLSearchParams,
+      process,
+      console,
+      setTimeout,
+      clearTimeout,
+    },
+    { filename: sourcePath },
+  );
   return module.exports.startStaticServer;
 }
 
@@ -78,17 +91,26 @@ async function electronFixture() {
     assert.equal(streamError.code, "ENOENT");
     assert.ok(streamError.message.includes(assetName));
     server = await loadServer(appDirectory)(0, {
-      homeDir: path.join(root, "home"), userDataRoot: path.join(root, "data"),
+      homeDir: path.join(root, "home"),
+      userDataRoot: path.join(root, "data"),
     });
     const assetResult = await read(server.url, `/assets/${assetName}`);
     assert.equal(assetResult.response.status, 200);
     assert.equal(assetResult.body, assetBody);
     const pageResult = await read(server.url, "/agents");
     assert.equal(pageResult.body, htmlBody);
-    assert.equal(pageResult.response.headers.get("content-security-policy"), UI_CONTENT_SECURITY_POLICY);
-    console.log(JSON.stringify({ electron: process.versions.electron,
-      temporaryExtractionError: streamError.code, assetStatus: assetResult.response.status,
-      pageStatus: pageResult.response.status }));
+    assert.equal(
+      pageResult.response.headers.get("content-security-policy"),
+      UI_CONTENT_SECURITY_POLICY,
+    );
+    console.log(
+      JSON.stringify({
+        electron: process.versions.electron,
+        temporaryExtractionError: streamError.code,
+        assetStatus: assetResult.response.status,
+        pageStatus: pageResult.response.status,
+      }),
+    );
   } finally {
     await server?.close();
   }
@@ -96,18 +118,23 @@ async function electronFixture() {
 }
 
 if (process.versions.electron) {
-  electronFixture().catch(error => { console.error(error); require("electron").app.exit(1); });
+  electronFixture().catch((error) => {
+    console.error(error);
+    require("electron").app.exit(1);
+  });
 } else {
   const test = require("node:test");
 
-  test("UI assets read without fs.open; MIME, SPA fallback and CSP are preserved", async t => {
+  test("UI assets read without fs.open; MIME, SPA fallback and CSP are preserved", async (t) => {
     const f = await startFixture(t);
     const open = fs.open;
     let temporaryOpens = 0;
     fs.open = function (file, ...args) {
       if (file === f.asset) {
         temporaryOpens += 1;
-        const error = Object.assign(new Error("Temporary ASAR extraction failed"), { code: "ENOENT" });
+        const error = Object.assign(new Error("Temporary ASAR extraction failed"), {
+          code: "ENOENT",
+        });
         process.nextTick(args.at(-1), error);
         return;
       }
@@ -126,14 +153,17 @@ if (process.versions.electron) {
       assert.equal(fallback.response.status, 200);
       assert.equal(fallback.body, htmlBody);
       assert.equal(fallback.response.headers.get("cache-control"), "no-cache");
-      assert.equal(fallback.response.headers.get("content-security-policy"), UI_CONTENT_SECURITY_POLICY);
+      assert.equal(
+        fallback.response.headers.get("content-security-policy"),
+        UI_CONTENT_SECURITY_POLICY,
+      );
       assert.equal((await read(f.server.url, "/assets/missing.js")).response.status, 404);
     } finally {
       fs.open = open;
     }
   });
 
-  test("stable assets revalidate and a replaced same-sized font is returned in full", async t => {
+  test("stable assets revalidate and a replaced same-sized font is returned in full", async (t) => {
     const f = await startFixture(t);
     for (const name of ["theme-init.js", "assets/stable.js", "assets/logo-not-a-hash.js"]) {
       fs.writeFileSync(path.join(f.uiDirectory, name), "stable");
@@ -160,13 +190,21 @@ if (process.versions.electron) {
     assert.notEqual(changed.headers.get("etag"), etag);
   });
 
-  for (const [code, status] of [["ENOENT", 404], ["ENOTDIR", 404], ["ENOSPC", 500], ["EIO", 500]]) {
-    test(`UI read failure ${code} returns ${status} and the server stays available`, async t => {
+  for (const [code, status] of [
+    ["ENOENT", 404],
+    ["ENOTDIR", 404],
+    ["ENOSPC", 500],
+    ["EIO", 500],
+  ]) {
+    test(`UI read failure ${code} returns ${status} and the server stays available`, async (t) => {
       const f = await startFixture(t);
       const readFile = fs.readFile;
       fs.readFile = function (file, ...args) {
         if (file === f.asset) {
-          process.nextTick(args.at(-1), Object.assign(new Error(`private path: ${file}`), { code }));
+          process.nextTick(
+            args.at(-1),
+            Object.assign(new Error(`private path: ${file}`), { code }),
+          );
           return;
         }
         return readFile.call(this, file, ...args);
@@ -184,7 +222,7 @@ if (process.versions.electron) {
     });
   }
 
-  test("Content-Length follows the bytes read when a file changes after stat", async t => {
+  test("Content-Length follows the bytes read when a file changes after stat", async (t) => {
     const f = await startFixture(t);
     const readFile = fs.readFile;
     const updated = `${assetBody}// replacement with a different length\n`;
@@ -202,7 +240,8 @@ if (process.versions.electron) {
   });
 
   test("Electron serves packed UI when temporary ASAR extraction cannot write", {
-    skip: process.platform !== "darwin", timeout: 20000,
+    skip: process.platform !== "darwin",
+    timeout: 20000,
   }, async () => {
     const f = createFixture();
     try {
@@ -211,10 +250,19 @@ if (process.versions.electron) {
       fs.mkdirSync(path.join(f.root, "session"));
       await asar.createPackage(f.root, path.join(f.root, "ui.asar"));
       const electron = require("electron");
-      const result = spawnSync("/bin/zsh", ["-c",
-        'trap \'\' XFSZ\nulimit -f 0\nexec "$@"',
-        "shoggoth-ui-read-test", electron, __filename, "--asar-fixture", f.root,
-      ], { encoding: "utf8", timeout: 15000 });
+      const result = spawnSync(
+        "/bin/zsh",
+        [
+          "-c",
+          "trap '' XFSZ\nulimit -f 0\nexec \"$@\"",
+          "shoggoth-ui-read-test",
+          electron,
+          __filename,
+          "--asar-fixture",
+          f.root,
+        ],
+        { encoding: "utf8", timeout: 15000 },
+      );
       assert.equal(result.error, undefined);
       assert.equal(result.status, 0, result.stderr || result.stdout);
       const receipt = JSON.parse(result.stdout.trim().split("\n").at(-1));
