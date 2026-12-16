@@ -149,6 +149,7 @@ function closure(name, environment) {
   return vm.runInNewContext(compile(`const result = ${expression}; result;`), environment);
 }
 const calls = [];
+let durableStop = true;
 const state = { key: "session-a", messages: [] };
 const environment = {
   crypto: globalThis.crypto,
@@ -161,18 +162,28 @@ const environment = {
   pushLocal: (text) => calls.push(["local", text]), t: (key) => key,
   send: async (method, params) => { calls.push([method, plain(params)]); return { payload: { key: "new-session" } }; },
   setMessages: (value) => { state.messages = typeof value === "function" ? value(state.messages) : value; },
+  sessionSupportsDurableStop: () => durableStop,
+  abortSession: async (key) => { calls.push(["durable-stop", key]); return "requested"; },
   markInFlight() {}, setSending() {}, setToast() {}, setTimeout() {},
   optimisticHistoryRef: { current: { forget: key => calls.push(["forget-optimistic", key]) } },
   openclawPreamblesRef: { current: { forget() {} } },
   active: { model: "gpt-5.6", modelProvider: "codex" }, models: [], modelsBackendRef: { current: "codex" },
   inheritedModelChoice: () => undefined, ensureSessionRow() {}, openSession: (key) => calls.push(["open", key]),
 };
+environment.createChatSession = closure("createChatSession", {
+  ...environment, creatingSessionKeys: { current: new Set() }, sessionOpenIntentRef: { current: 0 },
+  activeGroupIdRef: { current: null },
+});
 const dispatch = closure("dispatchSlash", environment);
 assert.equal(await dispatch(command("stop", { execution: "cli", source: "Codex CLI" }), "", "/stop"), true);
 assert.equal(calls.some(([method]) => method === "chat.abort"), false, "Codex /stop means background terminals, not chat.abort");
 assert.equal(await dispatch(command("compact", { execution: "runtime" }), "", "/compact"), false);
 assert.equal(await dispatch(command("shoggoth:stop", { execution: "client", source: "Shoggoth" }), "", "/shoggoth:stop"), true);
-assert.equal(calls.some(([method]) => method === "chat.abort"), true);
+assert.deepEqual(calls.filter(([method]) => method === "durable-stop"), [["durable-stop", "session-a"]]);
+assert.equal(calls.some(([method]) => method === "chat.abort"), false);
+durableStop = false;
+await dispatch(command("shoggoth:stop", { execution: "client", source: "Shoggoth" }), "", "/shoggoth:stop");
+assert.equal(calls.filter(([method]) => method === "chat.abort").length, 1);
 await dispatch(command("clear", { execution: "client", source: "Codex CLI" }), "", "/clear");
 assert.equal(calls.find(([method]) => method === "sessions.create")[1].parentSessionKey, "session-a");
 const created = calls.filter(([method]) => method === "sessions.create").length;
@@ -202,7 +213,7 @@ state.key = "session-a";
 const submissions = [], cleared = [];
 let ready = true;
 const submit = closure("submit", {
-  ...environment, attachments: [], input: "", slashPool: () => [memoryCommand, { ...memoryCommand, name: "compact", allowWhileRunning: false }],
+  ...environment, attachments: [], draftExcerpts: [], runtimeModels: { getPendingWrite: () => null }, input: "", slashPool: () => [memoryCommand, { ...memoryCommand, name: "compact", allowWhileRunning: false }],
   sendController: { composerButton: (_key, action) => ready ? action() : undefined, slash: (_key, action) => ready ? action() : undefined },
   supportsBackendSlash: () => true, capabilitiesForSession: () => ({ slash: true }),
   recoverySlashCommandsForBackend: policy.recoverySlashCommandsForBackend, SLASH_COMMANDS: [],

@@ -71,6 +71,39 @@ try {
   // 固定四档页面矩阵：桌面明暗、960 与 720。
   for (const [name, width, theme] of [["light-1380", 1380, "light"], ["dark-1380", 1380, "dark"], ["light-960", 960, "light"], ["light-720", 720, "light"]]) {
     const { context, page } = await createPage(browser, width, theme);
+    const gallery = page.locator('[data-gallery="liquid-ui"]');
+    for (const name of ["switch", "tabs", "button", "menu", "loader", "agent", "volume", "wave"]) {
+      const sample = gallery.locator(`[data-liquid="${name}"]`);
+      if (await sample.count() !== 1 || !(await sample.isVisible())) throw new Error(`missing liquid sample: ${name}`);
+      // 只看液态表面，排除开关的黄色底色及边缘的半透明像素。
+      const surfaces = await sample.locator("canvas").evaluateAll(nodes => nodes.map(canvas => {
+        const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+        let peak = 0, warm = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i + 3] !== 255) continue;
+          peak = Math.max(peak, pixels[i], pixels[i + 1], pixels[i + 2]);
+          warm = Math.max(warm, pixels[i] - pixels[i + 2]);
+        }
+        return { peak, warm };
+      }));
+      if (!surfaces.length || surfaces.some(({ peak, warm }) => peak < 72 || peak > 215 || warm > 15)) {
+        throw new Error(`Unexpected Liquid UI reflections on ${name}: ${JSON.stringify(surfaces)}`);
+      }
+    }
+    for (const [original, liquid] of [
+      ['[data-gallery="gooey-switch-panel"] button[role="switch"]', '[data-liquid="switch"] [role="switch"]'],
+      ['[data-gallery="gooey-tabs"]', '[data-liquid="tabs"] canvas'],
+      ['[data-gallery="gooey-press-button"]', '[data-liquid="button"] button'],
+      ['[data-gallery="gooey-morph-toggle"]', '[data-liquid="menu"] [aria-expanded]'],
+      ['[data-gallery="fusion-loader"] > span:first-child svg', '[data-liquid="loader"] [data-small=true]'],
+      ['[data-gallery="fusion-loader"] > span:last-child svg', '[data-liquid="loader"] [data-small=false]'],
+    ]) {
+      const a = await gallery.locator(original).boundingBox();
+      const b = await gallery.locator(liquid).boundingBox();
+      if (!a || !b || Math.abs(a.width - b.width) > 0.1 || Math.abs(a.height - b.height) > 0.1) {
+        throw new Error(`Mismatched sizes for ${original} and ${liquid}: ${JSON.stringify({ a, b })}`);
+      }
+    }
     if (width === 720) {
       const overflow = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth);
       if (overflow > 1) throw new Error(`720 overflow ${overflow}`);
@@ -94,6 +127,19 @@ try {
     }
   });
 
+  // Magnification shares state with the inline sample. Escape leaves the current tab selected.
+  const selection = page.locator('[data-liquid="tabs"] [aria-pressed=true]');
+  const initial = await selection.innerText();
+  await page.locator('[data-pair="tabs"] button[aria-label][title]').click();
+  const zoom = page.locator('[data-preview="tabs"]');
+  await zoom.locator('[aria-pressed]').filter({ hasText: /文件|Files/ }).click();
+  await page.screenshot({ path: resolve(OUTPUT, "states", "liquid-tabs.png"), animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await zoom.waitFor({ state: "hidden" });
+  const changedTab = await selection.innerText();
+  await page.locator('[data-liquid="tabs"]').getByText(initial, { exact: true }).click();
+  record("liquid-tabs", initial, changedTab, await selection.innerText());
+
   const text = page.locator('[data-gallery="text-input"]');
   const textBefore = await text.inputValue();
   await text.fill(`${textBefore} demo`);
@@ -108,14 +154,16 @@ try {
   await textarea.fill(textareaBefore);
   record("textarea", textareaBefore, textareaChanged, await textarea.inputValue());
 
-  const tabs = page.locator('.components-page [role="tab"]');
-  const tabBefore = await page.locator('.components-page [role="tab"][aria-selected="true"]').textContent();
-  await tabs.nth(1).click();
-  const tabChanged = await page.locator('.components-page [role="tab"][aria-selected="true"]').textContent();
-  await tabs.first().click();
-  record("backend-tabs", tabBefore, tabChanged, await page.locator('.components-page [role="tab"][aria-selected="true"]').textContent());
+  // The gallery contains multiple kinds of tab lists. The backend tabs use accessible names on icons.
+  const tabs = page.locator('.components-page [role="tab"]:has([data-backend-icon])');
+  const selectedBackend = () => tabs.and(page.locator('[aria-selected="true"]')).getAttribute("aria-label");
+  const tabBefore = await selectedBackend();
+  await tabs.and(page.locator('[aria-selected="false"]')).first().click();
+  const tabChanged = await selectedBackend();
+  await tabs.and(page.getByRole("tab", { name: tabBefore, exact: true })).click();
+  record("backend-tabs", tabBefore, tabChanged, await selectedBackend());
 
-  const select = page.locator('.components-page [role="combobox"]');
+  const select = page.locator('.components-page main [role="combobox"]');
   const selectBefore = await select.textContent();
   await select.click();
   let listbox = page.locator('[role="listbox"]:visible');
@@ -133,7 +181,7 @@ try {
   await listbox.locator('[role="option"]').first().click();
   record("select", selectBefore, selectChanged, await select.textContent());
 
-  const switchControl = page.locator('.components-page [role="switch"]');
+  const switchControl = page.locator('.components-page main [role="switch"]');
   const switchBefore = await switchControl.getAttribute("aria-checked");
   await switchControl.click();
   const switchChanged = await switchControl.getAttribute("aria-checked");

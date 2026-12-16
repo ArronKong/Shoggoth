@@ -8,6 +8,10 @@
   white-space: normal;
   color: var(--ui-text-2);
 }
+.attribution[data-immersive] {
+  --ui-text-2: rgba(255, 255, 255, .75);
+  --ui-focus: #9cc6ff;
+}
 .attribution dd { margin: 0; overflow-wrap: anywhere; }
 .attribution a { color: var(--ui-focus); text-decoration: none; }
 .attribution a:hover { text-decoration: underline; }
