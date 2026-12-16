@@ -36,7 +36,7 @@ function videoCoverFromFrame(video: HTMLVideoElement): string | undefined {
 
 function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
   file: FileLink;
-  onOpen: (src: string, kind: MediaKind) => void;
+  onOpen: (src: string, kind: MediaKind, alt?: string) => void;
 }) {
   const { t } = useTranslation();
   const [media, setMedia] = useState<{ name: string; kind: MediaKind }>();
@@ -117,7 +117,7 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
       <div className={styles.media} hidden={!loaded} data-chat-published-image={!video || undefined} data-chat-published-video={video || undefined}>
         {coverSrc && (
           <button type="button" className={video ? `${styles.open} ${styles.play}` : styles.open}
-            onClick={() => onOpen(src, kind)} aria-label={openLabel} title={openLabel}>
+            onClick={() => onOpen(src, kind, name)} aria-label={openLabel} title={openLabel}>
             <img className="chat-att-thumb" src={coverSrc} alt={name} decoding="async"
               onLoad={event => showPreview(event.currentTarget)} onError={() => setMedia(undefined)} />
             {video && <span className="chat-att-play" aria-hidden="true">▶</span>}
@@ -133,7 +133,7 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
 
 function SessionImageMedia({ image: { src, label }, onOpen }: {
   image: SessionImageLink;
-  onOpen: (src: string, kind: MediaKind) => void;
+  onOpen: (src: string, kind: MediaKind, alt?: string) => void;
 }) {
   const { t } = useTranslation();
   const [loaded, setLoaded] = useState(false);
@@ -166,7 +166,7 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
   };
   return (
     <div className={styles.media} hidden={!loaded} data-chat-session-image>
-      <button type="button" className={styles.open} onClick={() => onOpen(src, "image")} aria-label={openLabel} title={openLabel}>
+      <button type="button" className={styles.open} onClick={() => onOpen(src, "image", label)} aria-label={openLabel} title={openLabel}>
         <img className="chat-att-thumb" src={src} alt={label} decoding="async"
           onLoad={event => showPreview(event.currentTarget)} onError={() => setFailed(true)} />
       </button>
@@ -176,7 +176,7 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
 
 type ChatPublishedMediaProps = {
   markdownParts: readonly string[];
-  onOpen: (src: string, kind: MediaKind) => void;
+  onOpen: (src: string, kind: MediaKind, alt?: string) => void;
 };
 
 function arePublishedMediaPropsEqual(prev: ChatPublishedMediaProps, next: ChatPublishedMediaProps): boolean {
