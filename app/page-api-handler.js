@@ -2,7 +2,7 @@
 
 const crypto = require("node:crypto");
 const { ShoggothPageStore } = require("./agent-service/page-store");
-const { PAGE_SANDBOX_CSP } = require("./page-sandbox-html");
+const { PAGE_SANDBOX_HTTP_CSP } = require("./page-sandbox-html");
 const {
   PAGE_AUTHORING_DECISION_PROMPT,
   PAGE_SDK_REFERENCE_MD,
@@ -96,7 +96,7 @@ function createPageApiHandler({ store, registry } = {}) {
         res.writeHead(html ? 200 : 404, {
           "Content-Type": "text/html; charset=utf-8",
           "Content-Length": buf.length,
-          "Content-Security-Policy": PAGE_SANDBOX_CSP,
+          "Content-Security-Policy": PAGE_SANDBOX_HTTP_CSP,
           "Permissions-Policy": FRAME_PERMISSIONS_POLICY,
           "Cache-Control": "no-store",
           "Referrer-Policy": "no-referrer",

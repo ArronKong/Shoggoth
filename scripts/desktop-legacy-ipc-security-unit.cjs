@@ -32,7 +32,7 @@ function sliceSource(startMarker, endMarker) {
 
 const getConfigSlice = sliceSource(
   'ipcMain.on("openclaw:get-config",',
-  "const modelOperationRecoveryIpc =",
+  "const followUpIpc =",
 );
 const cliHandlersSlice = sliceSource(
   'ipcMain.handle("openclaw:scan-cli-tools",',
@@ -87,6 +87,7 @@ function createLegacyIpcFixture(overrides = {}) {
   const configData = overrides.config || {
     theme: "dark",
     locale: "zh-CN",
+    setupCompletedAt: 12345,
     disabledBackends: ["hermes"],
     gatewayUrl: "ws://127.0.0.1:18789",
     token: "super-secret-gateway-token",
@@ -192,12 +193,15 @@ test("openclaw:get-config returns non-secret startup projection without token fo
     theme: "dark",
     locale: "zh-CN",
     effectiveLocale: "zh-CN",
+    setupCompleted: true,
     disabledBackends: ["hermes"],
     gatewayUrl: "ws://127.0.0.1:18789",
     proxyUrl: "ws://127.0.0.1:18799",
   });
   assert.equal("token" in trusted, false, "plaintext token must never be returned");
   assert.equal("hermesRemotes" in trusted, false, "remote credentials must never be returned");
+  const firstRun = createLegacyIpcFixture({ config: { setupCompletedAt: 0 } });
+  assert.equal(firstRun.getConfig(firstRun.trustedEvent()).setupCompleted, false);
 
   for (const { label, event } of f.untrustedEvents()) {
     assert.equal(f.getConfig(event), null, `expected null for ${label}`);

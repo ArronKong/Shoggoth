@@ -53,7 +53,8 @@ function isAllowedBrowserOrigin(origin, selfPort) {
   } catch {
     return false;
   }
-  if (!LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return false;
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.origin !== origin
+    || !LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) return false;
   const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
   return !selfPort || port === selfPort;
 }

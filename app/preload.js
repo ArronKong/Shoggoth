@@ -113,6 +113,15 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
     ipcRenderer.send("shoggoth:system-issue:ready");
     return () => ipcRenderer.removeListener("shoggoth:system-issue", handler);
   },
+  deferredWrite: Object.freeze({
+    resolve: identity => ipcRenderer.invoke("shoggoth:deferred-write:resolve", identity),
+  }),
+  followUp: Object.freeze({
+    sendAccounts: identity => ipcRenderer.invoke("shoggoth:follow-up:send-accounts", identity),
+    permission: identity => ipcRenderer.invoke("shoggoth:follow-up:permission", identity),
+    confirm: identity => ipcRenderer.invoke("shoggoth:follow-up:confirm", identity),
+    reconcile: identity => ipcRenderer.invoke("shoggoth:follow-up:reconcile", identity),
+  }),
   // Only safe model-operation identities cross this bridge. Main verifies the
   // current window/frame and actual journal outcome before acknowledging.
   modelOperationRecovery: {
@@ -137,6 +146,14 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
     start: () => ipcRenderer.send("shoggoth:typewriter-sound:start"),
     stop: () => ipcRenderer.send("shoggoth:typewriter-sound:stop"),
   } } : {}),
+  ...(process.platform === "darwin" ? { desktopCompanion: {
+    request: (action, input) => ipcRenderer.invoke("shoggoth:companion:settings", action, input),
+    onChange(callback) {
+      const listener = () => callback();
+      ipcRenderer.on("shoggoth:companion:changed", listener);
+      return () => ipcRenderer.removeListener("shoggoth:companion:changed", listener);
+    },
+  } } : {}),
   desktopInspiration: {
     getPreferences: () => ipcRenderer.invoke("shoggoth:desktop-inspiration:preferences"),
     captureShortcut: value => ipcRenderer.invoke("shoggoth:desktop-inspiration:capture-shortcut", value),
@@ -144,6 +161,10 @@ contextBridge.exposeInMainWorld("openclawDesktop", {
   },
   saveInspirationArchive: input => ipcRenderer.invoke("shoggoth:inspiration:save-archive", input),
   getConfig: () => ({ ...currentConfig }),
+  storage: {
+    read: () => ipcRenderer.invoke("shoggoth:storage:read"),
+    open: kind => ipcRenderer.invoke("shoggoth:storage:open", kind),
+  },
   // Main validates frame ownership, preferences, epochs and the signal schema.
   productTelemetry: {
     record: signal => ipcRenderer.send("shoggoth:telemetry:signal", signal),

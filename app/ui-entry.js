@@ -33,6 +33,7 @@ const { createProductHostController } = require("./product-host-controller");
 const { createFederationHostServer } = require("./federation-host-server");
 const { notificationPolicy } = require("./agent-service/notification-policy");
 const { showNativeNotification } = require("./agent-service/native-notification-sender");
+const notifyDesktopCron = require("./desktop-cron-notification").createDesktopCronNotification();
 const { ExternalInspirationRunner } = require("./external-inspiration-runner");
 const { createFederationMcpRegistrar } = require("./federation-mcp-registrar");
 const { createExternalPluginAdapterRegistrar } = require("./external-plugin-adapter-registrar");
@@ -184,6 +185,8 @@ const chatReadStateStore = createChatReadStateStore({ trustedRoot: app.getPath("
 // they appear in the contact list. OpenClaw traffic is otherwise untouched.
 const GATEWAY_PROXY_PORT = resolveDesktopProxyPort({ isPackaged: app.isPackaged });
 const APP_VERSION = require("../package.json").version;
+const devCompanionService = !app.isPackaged && process.env.SHOGGOTH_COMPANION_DEV_SERVICE;
+delete process.env.SHOGGOTH_COMPANION_DEV_SERVICE;
 
 // Supported UI languages. "" means "follow system" (we resolve via app.getLocale
 // at read time and pass that through to renderers/preload).
@@ -209,6 +212,8 @@ const NATIVE_STRINGS = {
     "proxy.failed.body": "Shoggoth 无法安全连接后端。应用将退出，请重启后再试。",
     "appUpdate.ready.title": "Shoggoth 更新已就绪",
     "appUpdate.ready.body": "版本 {version} 已下载。可在 Shoggoth 中重启更新。",
+    "notification.cronTitle": "定时任务：{name}",
+    "notification.cronRan": "已运行一次",
     "backendQuit.failed.title": "后台服务未能停止",
     "backendQuit.failed.body": "请重试退出，或在设置中关闭「退出 App 时停止后台」。",
   },
@@ -231,6 +236,8 @@ const NATIVE_STRINGS = {
     "proxy.failed.body": "Shoggoth cannot connect to backends safely. The app will quit; please restart it and try again.",
     "appUpdate.ready.title": "Shoggoth update ready",
     "appUpdate.ready.body": "Version {version} is downloaded. Restart and update from Shoggoth.",
+    "notification.cronTitle": "Scheduled task: {name}",
+    "notification.cronRan": "Ran once",
     "backendQuit.failed.title": "The background service could not stop",
     "backendQuit.failed.body": "Try quitting again, or turn off “Stop background service on quit” in Settings.",
   },
@@ -259,6 +266,7 @@ function nativeT(locale, key, params) {
 let mainWindow = null;
 let desktopSystemIssues = null;
 let desktopInspiration = null;
+let desktopCompanion = null;
 let appIconController = null;
 let disposeMicrophoneIpc = null;
 let disposeScreenshotIpc = null;
@@ -698,6 +706,7 @@ function createMainWindow() {
   });
 
   void mainWindow.loadURL(serverOrigin).then(() => {
+    if (devCompanionService) console.log("[companion-dev] UI loaded", process.pid, devCompanionService);
     const id = pendingProactiveNotice; pendingProactiveNotice = null;
     if (id) void openProactiveNotice(id).catch(() => {});
   });
@@ -861,12 +870,23 @@ ipcMain.on("openclaw:get-config", (event) => {
     theme: cfg.theme,
     locale: cfg.locale,
     effectiveLocale: resolveLocale(cfg.locale),
+    setupCompleted: cfg.setupCompletedAt > 0,
     disabledBackends: Array.isArray(cfg.disabledBackends) ? [...cfg.disabledBackends] : [],
     gatewayUrl: cfg.gatewayUrl,
     proxyUrl: gatewayProxyUrl,
   };
 });
 
+const followUpIpc = require("./desktop-follow-up-ipc").registerDesktopFollowUpIpc({
+  getCompanionChat: event => desktopCompanion?.chatForEvent(event),
+  ipcMain, dialog, getMainWindow: () => mainWindow, getUiOrigin: () => serverOrigin,
+  getRegistry: () => appIsQuitting ? null : appBackendRegistry, getLocale: () => resolveLocale(readConfig().locale),
+});
+const deferredWriteIpc = require("./desktop-deferred-write-ipc").registerDesktopDeferredWriteIpc({
+  getCompanionChat: event => desktopCompanion?.chatForEvent(event),
+  ipcMain, dialog, getMainWindow: () => mainWindow, getUiOrigin: () => serverOrigin,
+  getRegistry: () => appIsQuitting ? null : appBackendRegistry, getLocale: () => resolveLocale(readConfig().locale),
+});
 const modelOperationRecoveryIpc = registerDesktopModelOperationRecoveryIpc({
   ipcMain,
   getMainWindow: () => mainWindow,
@@ -880,6 +900,10 @@ const modelOperationRecoveryIpc = registerDesktopModelOperationRecoveryIpc({
   },
 });
 
+const storageIpc = require("./desktop-storage-ipc").registerDesktopStorageIpc({
+  ipcMain, shell, getMainWindow: () => appIsQuitting ? null : mainWindow, getUiOrigin: () => serverOrigin,
+  getPaths: () => getBootstrappedDesktopPaths(app),
+});
 require("./desktop-runtime-cli-update").registerRuntimeCliUpdate({
   ipcMain, getRegistry: () => appIsQuitting ? null : appBackendRegistry,
   getMainWindow: () => mainWindow, getUiOrigin: () => serverOrigin,
@@ -993,9 +1017,16 @@ ipcMain.handle("openclaw:resolve-cli-version", async (event, cliPath) => {
 // Desktop notifications. The renderer-side Notifier detects a notify-worthy event
 // (chat reply / cron run / task or Inspiration change) and asks main to fire a native macOS
 // notification. Main is the authoritative gate: it re-checks the per-category
-// config toggle (config-store is the single source) and suppresses while the
-// window is focused (you're already looking at the app). A click routes back to
+// config toggle and treats only the focused Chat page as foreground. A click routes back to
 // the renderer via "openclaw:open-target" so the Notifier can navigate.
+function isChatInForeground() {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isFocused() || mainWindow.isMinimized()) return false;
+  // Chat stays mounted behind other pages. Read the main frame's current HashRouter
+  // location at delivery time, including after an asynchronous cron claim.
+  const route = mainWindow.webContents.mainFrame.url.split("#")[1]?.split("?")[0] || "/";
+  return route === "/" || /^\/chat\/*$/i.test(route);
+}
+
 let notificationTargetReceiver = null;
 let pendingNotificationTarget = null;
 function flushNotificationTarget() {
@@ -1023,13 +1054,18 @@ ipcMain.on("openclaw:open-target-ready", (event) => {
 });
 
 function proactiveNoticeArgument(argv) {
-  const value = argv.find(arg => typeof arg === "string" && /^--shoggoth-open-notice=notice-[a-f0-9]{64}$/u.test(arg));
+  const value = argv.find(arg => typeof arg === "string" && /^--shoggoth-open-notice=(?:notice|condition-watch)-[a-f0-9]{64}$/u.test(arg));
   return value ? value.slice("--shoggoth-open-notice=".length) : null;
 }
 let pendingProactiveNotice = proactiveNoticeArgument(process.argv);
 let proactiveUiRegistry = null;
 async function openProactiveNotice(id) {
   if (!proactiveUiRegistry || !id) return;
+  if (id.startsWith("condition-watch-")) {
+    const target = await proactiveUiRegistry.watchNoticeTarget(id.slice("condition-watch-".length));
+    if (target?.kind === "chat") openNotificationTarget({ category: "proactive", target });
+    return;
+  }
   const { notice } = await proactiveUiRegistry.proactiveCall("proactive.notice.get", { id });
   if (!notice.sessionKey) return;
   let cursor = null, profile = null;
@@ -1049,7 +1085,21 @@ ipcMain.handle("openclaw:notify", (event, opts) => {
   const category = typeof o.category === "string" ? o.category : "";
   if (!["chat", "cron", "task", "proactive"].includes(category)) return false;
   if (!Notification.isSupported()) return false;
-  if (!notificationPolicy({ config: readConfig(), category, focused: mainWindow?.isFocused() === true }).allowed) return false;
+  if (!notificationPolicy({ config: readConfig(), category, focused: isChatInForeground() }).allowed) return false;
+  if (category === "cron") {
+    const registry = appBackendRegistry;
+    return notifyDesktopCron({ registry, target: o.target, lastRunAt: o.lastRunAt,
+      current: () => !appIsQuitting && registry === appBackendRegistry
+        && trustedRenderer(event, () => mainWindow, () => serverOrigin)
+        && notificationPolicy({ config: readConfig(), category, focused: isChatInForeground() }).allowed,
+      show(target, name, status) {
+        const locale = resolveLocale(readConfig().locale);
+        const title = nativeT(locale, "notification.cronTitle", { name });
+        const body = nativeT(locale, "notification.cronRan") + (status ? " · " + status : "");
+        showNativeNotification(Notification, { title, body }, () => openNotificationTarget({ category, target }));
+      },
+    });
+  }
   const title = typeof o.title === "string" && o.title ? o.title : "OpenClaw";
   const body = typeof o.body === "string" ? o.body : "";
   showNativeNotification(Notification, { title, body }, () => openNotificationTarget({ category, target: o.target ?? null }));
@@ -1116,7 +1166,7 @@ if (!gotLock) {
     // (see applyConfigChange) instead of reconnecting everything unconditionally.
     appliedConfig = configStore.read();
     try {
-      nativeTheme.themeSource = configStore.read().theme || "light";
+      nativeTheme.themeSource = appliedConfig.theme || "light";
     } catch {
       /* ignore */
     }
@@ -1158,6 +1208,16 @@ if (!gotLock) {
         token = null;
       }
     };
+    if (devCompanionService) {
+      const currentService = await shoggothServiceRequest("service.status");
+      if (!currentService.healthy || currentService.pid + "/" + currentService.serviceVersion !== devCompanionService
+        || require("../scripts/companion-dev.cjs").version() !== currentService.serviceVersion) {
+        console.error("[companion-dev] service identity changed before UI startup");
+        app.exit(1);
+        return;
+      }
+      console.log("[companion-dev] UI verified Service", currentService.pid, currentService.serviceVersion);
+    }
     const shoggothProductHost = createProductHostController({
       launchAgent: shoggothLaunchAgent,
       onProfileConfigured: () => reloadNativeBackends(),
@@ -1519,8 +1579,16 @@ if (!gotLock) {
     // after serverOrigin is known so the renderer window and backend warmup can
     // start immediately without waiting for optional sidecar hosts or tray setup.
     try {
+      const allowedOriginPorts = [staticServer.port];
+      try {
+        const uiOriginPort = Number(new URL(serverOrigin).port);
+        if (Number.isInteger(uiOriginPort) && uiOriginPort > 0 && !allowedOriginPorts.includes(uiOriginPort)) {
+          allowedOriginPorts.push(uiOriginPort);
+        }
+      } catch { /* ignore non-URL serverOrigin */ }
       gatewayProxy = await startProxyGateway({
         port: GATEWAY_PROXY_PORT,
+        observeChatSend: (...args) => desktopCompanion?.observeChatSend(...args),
         getUpstreamGeneration: () => openClawCredentialGeneration.current(),
         // OpenClaw 断开时上游 URL 视作未配置：proxy 现有的降级路径（本地握手 +
         // 外籍 list 合成）就是「只剩 Hermes」的正确形态，重连开关翻回即恢复透传。
@@ -1529,6 +1597,7 @@ if (!gotLock) {
           return cfg.disabledBackends.includes("openclaw") ? "" : openClawUpstreamUrl();
         },
         origin: serverOrigin,
+        allowedOriginPorts,
         registry,
         workAdmissionGate,
       });
@@ -1551,7 +1620,14 @@ if (!gotLock) {
       const cfg = readConfig();
       const hasExternalEnabled = !cfg.disabledBackends.includes("openclaw") || !cfg.disabledBackends.includes("hermes");
       if (hasExternalEnabled) {
-        const shoggothStart = registry.start(shoggothBackend.id).catch(() => {});
+        // A second start while the native connection is pending replaces its
+        // ready hook and broadcasts the same roster twice. Only retry here if
+        // the first attempt already failed before the shell became available.
+        let retryNative = false;
+        const shoggothStart = registry.start(shoggothBackend.id).then(
+          results => { retryNative = !results.get(shoggothBackend.id); },
+          () => { retryNative = true; },
+        );
         await loginShellEnvReady;
         if (hostStopping) return;
         if (managedOpenClawProductHost.isManaged() && !readConfig().disabledBackends.includes("openclaw")) {
@@ -1560,7 +1636,8 @@ if (!gotLock) {
         if (managedHermesProductHost.isManaged() && !readConfig().disabledBackends.includes("hermes")) {
           managedHermesProductHost.prepare({ operationId: `desktop-start-${crypto.randomUUID()}` });
         }
-        await Promise.all([shoggothStart, registry.start()]);
+        const remaining = retryNative ? registry.start() : registry.start(undefined, { alreadyStarted: shoggothBackend.id });
+        await Promise.all([shoggothStart, remaining]);
       } else {
         await registry.start();
       }
@@ -1641,6 +1718,7 @@ if (!gotLock) {
     void (async () => {
       try {
         const host = createFederationHostServer({
+          checkFollowUpApproval: params => followUpIpc.checkApproval(params) || deferredWriteIpc.checkApproval(params),
           appleDeviceHost: require("./apple-device-host").createAppleDeviceHost({
             native: require("./apple-device-native").createAppleDeviceNative({
               addonPath: app.isPackaged ? path.join(process.resourcesPath, "apple-device", "apple-device.node")
@@ -1651,7 +1729,7 @@ if (!gotLock) {
           mcpConnectionOrigin: staticServer.url,
           paths: shoggothServicePaths,
           registry,
-          getNotificationContext: () => ({ focused: mainWindow?.isFocused() === true }),
+          getNotificationContext: () => ({ focused: isChatInForeground() }),
           inspirationRunner: new ExternalInspirationRunner({ registry, origin: staticServer.url }),
           // 群聊外部成员：同一外部执行合同的并列实例，OpenClaw 会话按群用途命名。
           groupRunner: new (require("./group-runtime-router").GroupRuntimeRouter)({ registry, paths: shoggothServicePaths,
@@ -1693,7 +1771,20 @@ if (!gotLock) {
     })();
 
     buildMenu();
+    if (process.platform === "darwin") desktopCompanion = require("./desktop-companion-controller").createDesktopCompanionController({
+      app, BrowserWindow, Menu, ipcMain, screen, systemPreferences, desktopCapturer, shell, powerMonitor, configStore, registry,
+      safeStorage: require("electron").safeStorage,
+      getMainWindow: () => mainWindow, getUiOrigin: () => serverOrigin, getLocale: () => resolveLocale(readConfig().locale),
+      openSettings: () => {
+        showMainWindow();
+        const view = mainWindow.webContents;
+        const navigate = () => { if (!view.isDestroyed()) view.send("openclaw:navigate", "/settings?section=companion"); };
+        if (view.isLoadingMainFrame()) view.once("did-finish-load", navigate);
+        else navigate();
+      },
+    });
     desktopInspiration = createDesktopInspirationController({ BrowserWindow, Tray, Menu, nativeImage, globalShortcut, screen, ipcMain,
+      openCompanion: () => desktopCompanion?.open(),
       configStore, getMainWindow: () => mainWindow, showMainWindow, getUiOrigin: () => serverOrigin,
       stopBackend: createDesktopBackendStopAction({ dialog, productHost: shoggothProductHost,
         getLocale: () => resolveLocale(readConfig().locale) }),
@@ -1708,7 +1799,7 @@ if (!gotLock) {
     if (process.platform === "darwin") disposeTypewriterSoundIpc = registerDesktopTypewriterSoundIpc({ ipcMain,
       getWindows: () => [mainWindow, desktopInspiration?.getWindow()], getUiOrigin: () => serverOrigin,
       audioPath: app.isPackaged
-        ? path.join(process.resourcesPath, "app.asar.unpacked", "app", "manage-ui", "public", "audio", "typewriter-loop.wav")
+        ? path.join(process.resourcesPath, "app.asar.unpacked", "app", "manage-ui", "dist", "audio", "typewriter-loop.wav")
         : path.join(__dirname, "manage-ui", "public", "audio", "typewriter-loop.wav") });
     disposeChatClipboardIpc = registerDesktopChatClipboardIpc({ ipcMain, clipboard, ClipboardItem,
       getWindows: () => [mainWindow], getUiOrigin: () => serverOrigin,
@@ -1752,11 +1843,14 @@ if (!gotLock) {
     if (appUpdateController?.getState().status !== "installing" && desktopBackendQuitGate?.deferCleanup()) return;
     appIsQuitting = true;
     desktopTelemetryIpc?.dispose();
+    storageIpc.dispose();
     productTelemetry?.close();
     groupSendJournalIpc.dispose();
     const sendJournalStore = groupSendJournalStore;
     groupSendJournalStore = null; groupSendJournalOpening = null;
     if (sendJournalStore) await sendJournalStore.close().catch(() => {});
+    followUpIpc.dispose();
+    deferredWriteIpc.dispose();
     modelOperationRecoveryIpc.dispose();
     const recoveryStore = modelOperationRecoveryStore;
     modelOperationRecoveryStore = null;
@@ -1765,6 +1859,7 @@ if (!gotLock) {
     managedOpenClawCredentialBroker?.retire();
     managedOpenClawCredentialBroker = null;
     desktopInspiration?.dispose(); desktopInspiration = null;
+    desktopCompanion?.dispose(); desktopCompanion = null;
     disposeMicrophoneIpc?.(); disposeMicrophoneIpc = null;
     disposeScreenshotIpc?.(); disposeScreenshotIpc = null;
     disposeTypewriterSoundIpc?.(); disposeTypewriterSoundIpc = null;
