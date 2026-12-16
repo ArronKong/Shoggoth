@@ -38,12 +38,20 @@ const { ShoggothBackend } = require("../app/core/shoggoth-backend");
     return [{ id: `b${profile.id}` }];
   };
   native._assertDomainAggregate = () => ({ bytes: 0, items: 0 });
-  let legacyKanban = false;
+  let kanbanMode = "activities";
+  native._page = async (method, params) => {
+    assert.equal(method, "run.list");
+    assert.equal(params.status, "failed");
+    assert.deepEqual(params.scope, { backendId: "native", source: "kanban", sinceMs: 100 });
+    kanbanCalls.push("scoped");
+    if (kanbanMode === "legacy") throw Object.assign(Error("Legacy Service"), { code: "INVALID_PARAMS" });
+    return [1, 2].map(i => ({ id: `rcbp${i}`, profileId: `p${i}`, source: "kanban", sourceId: `cbp${i}`, status: "failed", finishedAt: 150 }));
+  };
   native._domainPage = async (method, params) => {
-    kanbanCalls.push(method);
     if (method === "kanban.activities") {
       assert.deepEqual(params, { backendId: "native", sinceMs: 100 });
-      if (legacyKanban) throw Object.assign(new Error("Legacy Service"), { code: "INVALID_PARAMS" });
+      kanbanCalls.push("kanban.activities");
+      if (kanbanMode !== "activities") throw Object.assign(new Error("Legacy Service"), { code: "INVALID_PARAMS" });
       return [1, 2].flatMap(i => [
         {
           cardId: `cbp${i}`, boardId: `bp${i}`, profileId: `p${i}`, agentId: `a${i}`,
@@ -55,31 +63,195 @@ const { ShoggothBackend } = require("../app/core/shoggoth-backend");
         },
       ]);
     }
-    return method === "kanban.card.list"
-      ? [{ id: `c${params.boardId}`, title: "Archived completed task", boardId: params.boardId,
-        profileId: params.boardId.slice(1), archivedAt: 300, updatedAt: 300, completion: { at: 200 } }]
-      : [{ id: `r${params.cardId}`, profileId: params.cardId.slice(2), status: "failed", finishedAt: 150 }];
+    if (method === "kanban.card.list") {
+      kanbanCalls.push(`cards:${params.boardId}`);
+      return [{ id: `c${params.boardId}`, title: "Archived completed task", boardId: params.boardId,
+        profileId: params.boardId.slice(1), archivedAt: 300, updatedAt: 300, completion: { at: 200 } }];
+    }
+    assert.equal(method, "kanban.run.list");
+    assert.equal(params.status, "failed");
+    kanbanCalls.push(`runs:${params.cardId}`);
+    return [{ id: `r${params.cardId}`, profileId: params.cardId.slice(2), status: "failed", finishedAt: 150 }];
   };
   const activities = await native.getRecentKanbanActivities({ sinceMs: 100 });
   assert.deepEqual(kanbanCalls.splice(0), ["kanban.activities"],
     "Current Service issues only 1 kanban.activities RPC and zero board/card/run/profile list calls");
   assert.equal(activities.items.length, 4);
   assert.deepEqual(computeTaskStats(activities.items).total, { ok: 2, error: 2 });
+  kanbanMode = "scoped";
+  const scopedActivities = await native.getRecentKanbanActivities({ sinceMs: 100 });
+  assert.deepEqual(scopedActivities, activities, "Scoped run.list fallback keeps identical activities");
+  assert.deepEqual(kanbanCalls.splice(0).sort(), [
+    "cards:bp1", "cards:bp2", "kanban.activities", "kanban.board.list:p1", "kanban.board.list:p2", "profile.list", "scoped",
+  ]);
+  kanbanMode = "legacy";
+  const legacyActivities = await native.getRecentKanbanActivities({ sinceMs: 100 });
+  assert.deepEqual(legacyActivities, activities, "Legacy Kanban fallback keeps identical activities");
+  assert.deepEqual(kanbanCalls.splice(0).sort(), [
+    "cards:bp1", "cards:bp2", "kanban.activities", "kanban.board.list:p1", "kanban.board.list:p2", "profile.list",
+    "runs:cbp1", "runs:cbp2", "scoped",
+  ]);
 
-  legacyKanban = true;
-  const fallbackActivities = await native.getRecentKanbanActivities({ sinceMs: 100 });
-  const byId = (list) => [...list].sort((a, b) => a.id.localeCompare(b.id));
-  assert.deepEqual(byId(fallbackActivities.items), byId(activities.items),
-    "Legacy fallback returns identical Kanban activity items");
-  assert.equal(kanbanCalls[0], "kanban.activities");
-  assert.equal(kanbanCalls.includes("kanban.card.list"), true);
-  assert.equal(kanbanCalls.includes("kanban.run.list"), true);
+  // Bounded-concurrency and RPC-count regression test (P=4, B=12, C_recent=24, 10ms per RPC)
+  {
+    const P = 4;
+    const B = 12;
+    const C_RECENT = 24;
+    const SINCE_MS = 1_000;
+    const DELAY_MS = 10;
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const profiles = Array.from({ length: P }, (_, p) => ({ id: `p${p}`, agentId: `agent-${p}`, backendId: "native" }));
+    const boardsByProfile = new Map();
+    const cardsByBoard = new Map();
+    const runsByCard = new Map();
+    const allFailedRuns = [];
+    const allActivities = [];
+    for (let p = 0; p < P; p++) {
+      const boards = [];
+      for (let b = 0; b < B / P; b++) {
+        const boardId = `b-${p}-${b}`;
+        boards.push({ id: boardId, profileId: `p${p}` });
+        const cards = [];
+        for (let c = 0; c < C_RECENT / B; c++) {
+          const cardId = `c-${p}-${b}-${c}`;
+          const completion = c === 0 ? { at: SINCE_MS + 400, note: "ok" } : null;
+          cards.push({
+            id: cardId, boardId, profileId: `p${p}`, title: `Card ${cardId}`,
+            updatedAt: SINCE_MS + 500,
+            completion,
+          });
+          if (completion) {
+            allActivities.push({
+              cardId, boardId, profileId: `p${p}`, agentId: `agent-${p}`,
+              action: "completed", occurredAt: completion.at, title: `Card ${cardId}`,
+              runId: null, summary: completion.note,
+            });
+          }
+          const run = {
+            id: `r-${cardId}`, profileId: `p${p}`, source: "kanban", sourceId: cardId,
+            status: "failed", finishedAt: SINCE_MS + 300, errorCode: "BOOM",
+          };
+          runsByCard.set(cardId, [run]);
+          allFailedRuns.push(run);
+          allActivities.push({
+            cardId, boardId, profileId: `p${p}`, agentId: `agent-${p}`,
+            action: "failed", occurredAt: run.finishedAt, title: `Card ${cardId}`,
+            runId: run.id, summary: run.errorCode,
+          });
+        }
+        cardsByBoard.set(boardId, cards);
+      }
+      boardsByProfile.set(`p${p}`, boards);
+    }
+
+    const runScenario = async ({ mode }) => {
+      const be = Object.create(ShoggothBackend.prototype);
+      be.backendId = "native";
+      be._state = "started";
+      be._acceptsProfileBackend = id => id === "native";
+      let inFlight = 0;
+      let peakInFlight = 0;
+      const methodCounts = {};
+      const runListParams = [];
+      be._page = async (method, params) => {
+        methodCounts[method] = (methodCounts[method] || 0) + 1;
+        inFlight += 1;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        try {
+          // A slow scoped lookup overlaps even the second wave of card reads.
+          await sleep(method === "run.list" ? 5 * DELAY_MS : DELAY_MS);
+          if (method === "kanban.activities") {
+            if (mode !== "activities") throw Object.assign(Error("Legacy Service"), { code: "INVALID_PARAMS" });
+            assert.deepEqual(params, { backendId: "native", sinceMs: SINCE_MS });
+            return allActivities;
+          }
+          if (method === "profile.list") return profiles;
+          if (method === "run.list") {
+            runListParams.push(params);
+            if (mode === "legacy" && params.scope) throw Object.assign(Error("Legacy Service"), { code: "INVALID_PARAMS" });
+            return allFailedRuns;
+          }
+          if (method === "kanban.board.list") return boardsByProfile.get(params.profileId) || [];
+          if (method === "kanban.card.list") return cardsByBoard.get(params.boardId) || [];
+          if (method === "kanban.run.list") {
+            assert.equal(params.status, "failed");
+            return runsByCard.get(params.cardId) || [];
+          }
+          throw Error(`Unexpected RPC: ${method}`);
+        } finally {
+          inFlight -= 1;
+        }
+      };
+      const result = await be.getRecentKanbanActivities({ sinceMs: SINCE_MS });
+      return { result, peakInFlight, methodCounts, runListParams };
+    };
+
+    const activitiesRun = await runScenario({ mode: "activities" });
+    assert.deepEqual(activitiesRun.methodCounts, { "kanban.activities": 1 });
+    assert.equal(activitiesRun.peakInFlight, 1);
+    assert.equal(activitiesRun.result.items.length, B + C_RECENT);
+
+    const scopedRun = await runScenario({ mode: "scoped" });
+    assert.equal(scopedRun.methodCounts["kanban.activities"], 1);
+    assert.equal(scopedRun.methodCounts["profile.list"], 1);
+    assert.equal(scopedRun.methodCounts["run.list"], 1);
+    assert.equal(scopedRun.methodCounts["kanban.board.list"], P);
+    assert.equal(scopedRun.methodCounts["kanban.card.list"], B);
+    assert.equal(scopedRun.methodCounts["kanban.run.list"] || 0, 0, "Scoped mode must not invoke kanban.run.list");
+    assert.deepEqual(scopedRun.runListParams, [{
+      profileId: null, sessionKey: null, status: "failed",
+      scope: { backendId: "native", source: "kanban", sinceMs: SINCE_MS },
+    }]);
+    assert.ok(scopedRun.peakInFlight > 1 && scopedRun.peakInFlight <= 8,
+      `Scoped peak in-flight RPCs must be in (1, 8], got ${scopedRun.peakInFlight}`);
+    assert.equal(scopedRun.result.items.length, B + C_RECENT);
+    assert.deepEqual(scopedRun.result, activitiesRun.result, "Scoped fallback must return identical activity items");
+
+    const legacyRun = await runScenario({ mode: "legacy" });
+    assert.equal(legacyRun.methodCounts["kanban.activities"], 1);
+    assert.equal(legacyRun.methodCounts["run.list"], 1);
+    assert.equal(legacyRun.methodCounts["kanban.run.list"], C_RECENT);
+    assert.ok(legacyRun.peakInFlight > 1 && legacyRun.peakInFlight <= 8,
+      `Legacy fallback peak in-flight RPCs must be in (1, 8], got ${legacyRun.peakInFlight}`);
+    assert.deepEqual(legacyRun.result, scopedRun.result, "Legacy fallback must return identical activity items");
+
+    // Validation checks: invalid scoped run source/status and mismatched profileId
+    const badScoped = Object.create(ShoggothBackend.prototype);
+    badScoped.backendId = "native";
+    badScoped._state = "started";
+    badScoped._acceptsProfileBackend = id => id === "native";
+    badScoped._page = async method => {
+      if (method === "kanban.activities") throw Object.assign(Error("Legacy Service"), { code: "INVALID_PARAMS" });
+      if (method === "profile.list") return [profiles[0]];
+      if (method === "run.list") return [{ id: "r-bad", profileId: "p0", source: "cron", sourceId: "c-0-0-0", status: "failed", finishedAt: SINCE_MS + 1 }];
+      if (method === "kanban.board.list") return [];
+      return [];
+    };
+    await assert.rejects(() => badScoped.getRecentKanbanActivities({ sinceMs: SINCE_MS }), { code: "CHAT_RESPONSE_INVALID" });
+    badScoped._listBoardsForProfile = async () => [boardsByProfile.get("p0")[0]];
+    badScoped._domainPage = async method => {
+      if (method === "kanban.activities") throw Object.assign(Error("Legacy Service"), { code: "INVALID_PARAMS" });
+      return cardsByBoard.get("b-0-0");
+    };
+    badScoped._page = async method => method === "profile.list"
+      ? [profiles[0]] : [{ ...allFailedRuns[0], profileId: "p1" }];
+    await assert.rejects(() => badScoped.getRecentKanbanActivities({ sinceMs: SINCE_MS }), { code: "KANBAN_PROFILE_MISMATCH" });
+    const aggregateSizes = [];
+    badScoped._assertDomainAggregate = (values, bytes, items) => {
+      aggregateSizes.push(items + values.length);
+      return { bytes, items: items + values.length };
+    };
+    badScoped._page = async method => method === "profile.list" ? [profiles[0]] : [allFailedRuns[0]];
+    await badScoped.getRecentKanbanActivities({ sinceMs: SINCE_MS });
+    assert.deepEqual(aggregateSizes, [2, 3], "Cards and scoped runs share one aggregate budget");
+  }
 
   // Verify legacy fallback bounds concurrent in-flight RPCs to <= 8 (MAX_PROFILE_SESSION_CONCURRENCY).
   const boundedNative = Object.create(ShoggothBackend.prototype);
   boundedNative.backendId = "native";
   boundedNative._assertDomainReady = () => {};
   boundedNative._assertDomainAggregate = () => ({ bytes: 0, items: 0 });
+  boundedNative._page = async () => { throw Object.assign(new Error("Legacy"), { code: "INVALID_PARAMS" }); };
   let inFlight = 0;
   let maxInFlight = 0;
   const trackConcurrency = async (fn) => {

@@ -3,6 +3,9 @@ import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Switch } from "../../components/Field";
 import { APP_UPDATE_SECTION_ID, appUpdateBridge, getAppUpdateInstallPhase, observeAppUpdateState, type AppUpdateState } from "../../lib/appUpdate";
+import type { AppConfig } from "../../types";
+import shoggothIp from "../../assets/app-icons/shoggoth-ip.png";
+import shoggothLogo from "../../assets/app-icons/shoggoth-logo.png";
 import { SettingsIcon } from "./SettingsIcons";
 
 const fallbackState: AppUpdateState = {
@@ -21,7 +24,7 @@ const fallbackState: AppUpdateState = {
   installBlockReason: null,
 };
 
-export default function SettingsAppUpdate() {
+export default function SettingsAppUpdate({ appIcon }: { appIcon?: AppConfig["appIcon"] }) {
   const { t } = useTranslation();
   const { hash, key } = useLocation();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -115,10 +118,10 @@ export default function SettingsAppUpdate() {
   return (
     <div id={APP_UPDATE_SECTION_ID}>
       <div className="settings-list-row settings-update-heading">
-        <SettingsIcon name="update" />
+        <img className="settings-product-icon" src={appIcon === "shoggoth-logo" ? shoggothLogo : shoggothIp} alt="" />
         <div className="settings-list-copy">
           <h4 ref={headingRef} tabIndex={-1}>
-            {t("settings.appUpdate.title")}
+            <strong>Shoggoth</strong>
             <span className="settings-app-update-version mono" aria-label={t("settings.appUpdate.currentVersion")}>{state?.currentVersion || "—"}</span>
           </h4>
         </div>

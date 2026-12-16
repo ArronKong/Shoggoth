@@ -189,7 +189,7 @@ test("session runtime state reads the current meter without validating unrelated
   } finally { await f.close(); }
 });
 
-test("session list verifies selected checkpoints inside one owner view per page", async () => {
+test("session list skips the memory view only for pages confirmed to have no checkpoints", async () => {
   const f = await openHandoffFixture({ serviceOptions: { memoryCore: true } });
   try {
     const config = f.service.nativeRuntimeConfig.read();
@@ -200,6 +200,20 @@ test("session list verifies selected checkpoints inside one owner view per page"
       .filter(session => session.status !== "archived")
       .map(session => session.sessionKey).sort();
     const checkpoints = f.service.workRunCoordinator.conversationCheckpointStore;
+    const { planConversationCompaction } = require("../app/agent-service/conversation-compaction");
+    const { SUMMARY_FIELDS } = require("../app/agent-service/conversation-checkpoint-store");
+    const saved = f.service.chatSessionStore.getSession(sessions[1]);
+    const { transcriptStore } = f.service;
+    transcriptStore.appendEvent({ profileId: saved.profileId, sessionId: saved.id,
+      id: "prior-message", kind: "user", content: { text: "previous conversation" } });
+    const plan = planConversationCompaction({ profileId: saved.profileId, sessionId: saved.id,
+      transcriptStore, checkpointStore: checkpoints, force: true, targetThroughSeq: 1 });
+    const checkpoint = checkpoints.commit({ ...plan,
+      summary: Object.fromEntries(SUMMARY_FIELDS.map(field => [field, []])),
+      provenance: { runId: "saved-summary", runtime: f.profile.runtime, bindingId: saved.runtimeBindingId,
+        model: "fixture-model", method: "model" } });
+    assert.equal(checkpoint.borrowedMemoryRefs?.length ?? 0, 0);
+    const get = checkpoints.get.bind(checkpoints);
     const compatible = checkpoints.compatible.bind(checkpoints);
     const memory = f.service.memoryEngine;
     const originalStore = memory.store.withAsyncReadView.bind(memory.store);
@@ -219,29 +233,42 @@ test("session list verifies selected checkpoints inside one owner view per page"
         try { return read(view); } finally { inside = false; }
       }, scanSignal);
     };
-    checkpoints.compatible = (profileId, sessionId) => {
-      if (!pageScope.getStore()) return compatible(profileId, sessionId);
+    checkpoints.compatible = (profileId, sessionId, ...args) => {
+      if (!pageScope.getStore()) return compatible(profileId, sessionId, ...args);
       assert.equal(inside, true, "the page must never synchronously open a memory snapshot per session");
       visits.push(f.service.chatSessionStore.findSessionById(sessionId).sessionKey);
-      return compatible(profileId, sessionId);
+      return compatible(profileId, sessionId, ...args);
     };
     try {
-      const read = cursor => pageScope.run(true, () => f.service.chatServiceController.handle("chat.session.list",
-        { profileId: f.profile.id, includeArchived: false, cursor, limit: 1 }));
-      const first = await read(null), second = await read(first.nextCursor);
+      const read = (cursor, limit = 1) => pageScope.run(true, () => f.service.chatServiceController.handle("chat.session.list",
+        { profileId: f.profile.id, includeArchived: false, cursor, limit }));
+      const first = await read(null);
       assert.equal(first.sessions[0].sessionKey, sessions[0]);
+      assert.equal(first.sessions[0].productContext.checkpointId, null);
+      assert.equal(views, 0, "a page without checkpoints needs no file-memory scan");
+      const second = await read(first.nextCursor);
       assert.equal(second.sessions[0].sessionKey, sessions[1]);
-      assert.ok(first.sessions[0].productContext);
-      assert.deepEqual(visits, sessions.slice(0, 2));
+      assert.equal(second.sessions[0].productContext.checkpointId, checkpoint.id);
+      assert.equal(views, 1, "a checkpoint with no borrowed owners still needs a fresh view");
+      const mixed = await read(null, 2);
+      assert.deepEqual(mixed.sessions.map(row => row.productContext.checkpointId), [null, checkpoint.id]);
+      assert.deepEqual(visits, [sessions[1], ...sessions.slice(0, 2)]);
       assert.equal(views, 2);
       unavailableWorker = true;
-      const unavailable = await read(null);
-      assert.equal(unavailable.sessions[0].sessionKey, sessions[0]);
+      const unavailable = await read(first.nextCursor);
+      assert.equal(unavailable.sessions[0].sessionKey, sessions[1]);
       assert.equal(unavailable.sessions[0].productContext.checkpointId, null);
-      assert.deepEqual(visits, sessions.slice(0, 2), "unavailable workers never trigger a synchronous fallback");
+      assert.equal(visits.length, 3, "unavailable workers never trigger a synchronous fallback");
+      unavailableWorker = false;
+      checkpoints.get = undefined;
+      await read(null);
+      assert.equal(views, 3, "an unavailable checkpoint reader is not proof of absence");
+      checkpoints.get = () => { throw Object.assign(Error("corrupt"), { code: "CHECKPOINT_STORE_CORRUPT" }); };
+      await assert.rejects(read(null), { code: "CHECKPOINT_STORE_CORRUPT" });
     } finally {
       memory.store.withAsyncReadView = originalStore;
       checkpoints.compatible = compatible;
+      checkpoints.get = get;
     }
   } finally { await f.close(); }
 });

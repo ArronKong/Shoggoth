@@ -14,6 +14,7 @@ const {
 } = require("./domain-service-protocol");
 const { computeNextOccurrence, normalizeSchedule } = require("./native-cron-store");
 const { sameCronModel } = require("./native-cron-model");
+const { changedCronExecutionBindingFields } = require("./native-cron-scheduler");
 const { TERMINAL_WORK_RUN_STATUSES } = require("./work-run");
 
 const TRUSTED_LOCAL_ACTOR_ID = "shoggoth-local-user";
@@ -234,6 +235,7 @@ class NativeDomainServiceController {
     this.getProfilesByBackend = options.getProfilesByBackend || null;
     this.getRunSessionKey = options.getRunSessionKey || (() => null);
     this.getCronOutput = options.getCronOutput || (() => null);
+    this.getCronReplyPreview = options.getCronReplyPreview || (() => null);
     this.getCronFailure = options.getCronFailure || (() => null);
     this.getCronGroupReply = options.getCronGroupReply || (() => null);
     this.validateCronModel = options.validateCronModel;
@@ -488,6 +490,10 @@ class NativeDomainServiceController {
       const scheduleRecovery = params.includeScheduleRecovery === true && description.kind === "schedule"
         ? this.cronStore.recovery?.get(runValue, description.createdAt) : null;
       const sessionKey = this.getRunSessionKey(runValue);
+      const replyPreview = !groupBound && !job.groupDelivery && sessionKey && params.previewSinceMs !== undefined
+        && runValue.status === "completed" && runValue.finishedAt >= params.previewSinceMs
+        && !runValue.resultSummary && cronOutput?.disposition === "deliver"
+        ? this.getCronReplyPreview(runValue, sessionKey) : null;
       const groupReply = job.groupDelivery && params.groupReplySinceMs !== undefined && runValue.status === "completed"
         && runValue.finishedAt >= params.groupReplySinceMs && cronOutput?.disposition !== "silent"
         ? this.getCronGroupReply({ target: job.groupDelivery, jobId: job.id, runId: runValue.id }) : null;
@@ -501,6 +507,7 @@ class NativeDomainServiceController {
           ...(scheduleRecovery ? { scheduleRecovery } : {}),
           ...(groupBound ? { deliveryTarget: "group" } : {}),
           ...(cronOutput ? { cronOutput } : {}),
+          ...(replyPreview ? { replyPreview } : {}),
           ...(groupReply ? { groupReply } : {}),
           ...(sessionKey ? { sessionKey } : {}),
           ...(failure ? { failure } : {}) },
@@ -668,11 +675,17 @@ class NativeDomainServiceController {
       const value = await this.#mutateCronAndTick(
         () => {
           // Cron recovery binds in-flight runs to the saved execution definition.
-          if (requestedModel !== undefined && !this.cronStore.getOperation?.(params.operationId)
-            && !sameCronModel(requestedModel, this.cronStore.getJob(params.jobId)?.modelSelection)
-            && this.workDispatcher.listRuns({ source: "cron", sourceId: params.jobId })
-              .some(run => !TERMINAL_WORK_RUN_STATUSES.has(run.status))) {
-            throw internalError("CRON_MODEL_UPDATE_BUSY");
+          if (!this.cronStore.getOperation?.(params.operationId)) {
+            const changedFields = changedCronExecutionBindingFields(
+              this.cronStore.getJob(params.jobId),
+              params.patch,
+            );
+            if (changedFields.length > 0
+              && this.workDispatcher.listRuns({ source: "cron", sourceId: params.jobId })
+                .some(run => !TERMINAL_WORK_RUN_STATUSES.has(run.status))) {
+              const onlyModelChanged = changedFields.length === 1 && changedFields[0] === "modelSelection";
+              throw internalError(onlyModelChanged ? "CRON_MODEL_UPDATE_BUSY" : "CRON_UPDATE_BUSY");
+            }
           }
           return this.cronStore.updateJobDerived(params);
         },
