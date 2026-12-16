@@ -659,19 +659,19 @@ test("runtime catalog/provider stays bound to each visible Agent", async () => {
   const codexCaps = backend.getChatCapabilities(codex.agentId);
   assert.deepEqual({ ...codexCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codex.id, permissions: undefined,
   });
   const codexOtherCaps = backend.getChatCapabilities(codexOther.agentId);
   assert.deepEqual({ ...codexOtherCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codexOther.id, permissions: undefined,
   });
   const grokCaps = backend.getChatCapabilities(grok.agentId);
   assert.deepEqual({ ...grokCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: false, modelProvider: "grok-build", modelScope: grok.id, permissions: undefined,
   });
   assert.deepEqual(codexCaps.permissions.options.map((option) => option.id), ["request-approval", "auto-review", "full-access"]);
@@ -3908,6 +3908,57 @@ test("pending start must fully quiesce before stop permits a fresh generation", 
   await backend.stop();
 });
 
+test("automatic startup reuses the same Service when its health check beats the first readiness sample", async () => {
+  const firstSample = Promise.withResolvers();
+  const { backend, calls } = fakeBackend(request => request.method === "profile.list"
+    ? page("profiles", [profile()]) : page("sessions", [session()]), {
+    serviceStatus: call => call === 0 ? firstSample.promise : readyStatus(true, INSTANCE_A),
+  });
+  const starting = backend.start();
+  try {
+    const reusing = backend.reuseStartupSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.filter(({ request }) => request.method === "service.status").length, 2);
+    assert.deepEqual(backend.getAgents(), []);
+    firstSample.resolve(readyStatus(true, INSTANCE_A));
+    assert.equal(await starting, true);
+    assert.equal(await reusing, true);
+    assert.equal(calls.filter(({ request }) => request.method === "profile.list").length, 1);
+  } finally {
+    firstSample.resolve(readyStatus(false));
+    await backend.stop();
+  }
+});
+
+test("automatic startup still rejects mismatched, locked, failed or stopped early probes", async () => {
+  const ready = readyStatus(true, INSTANCE_A);
+  const locked = readyStatus(false, INSTANCE_A);
+  for (const [scenario, sample, check, shouldStart] of [
+    ["different instance", readyStatus(true, INSTANCE_B), ready, true],
+    ["locked check", ready, locked, true],
+    ["failed readiness", locked, ready, false],
+    ["stopped", ready, ready, false],
+  ]) {
+    const firstSample = Promise.withResolvers();
+    const { backend } = fakeBackend(request => request.method === "profile.list"
+      ? page("profiles", [profile()]) : page("sessions", [session()]), {
+      readinessMaxAttempts: 1,
+      serviceStatus: call => call === 0 ? firstSample.promise : check,
+    });
+    const starting = backend.start();
+    const reusing = backend.reuseStartupSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    const stopping = scenario === "stopped" ? backend.stop() : null;
+    firstSample.resolve(sample);
+    try {
+      assert.equal(await starting, shouldStart, scenario);
+      assert.equal(await reusing, false, scenario);
+    } finally {
+      await (stopping ?? backend.stop());
+    }
+  }
+});
+
 test("automatic startup reuses the in-flight roster of the same Service instance", async () => {
   const rosterEntered = Promise.withResolvers();
   const releaseRoster = Promise.withResolvers();
@@ -6352,6 +6403,30 @@ test("public runtime failures reach both live chat and canonical history", async
   }
 });
 
+test("only the same interrupted chat turn uses a verified follow-up notice live and on reload", async () => {
+  const original = "RUNTIME_TURN_INTERRUPTED", display = "FOLLOW_UP_CREATED_REPLY_INTERRUPTED";
+  const { transcriptHistoryItem } = require("../app/agent-service/chat-service-controller");
+  const item = transcriptHistoryItem({ id: "terminal-error", runId: "run-1", kind: "error", occurredAt: 200, seq: 1,
+    contextExcluded: false, content: { transcriptType: "terminal", status: "interrupted", errorCode: display } });
+  item.payload.message.notice = "followUpCreated";
+  const { backend } = await readyBackend(request => {
+    assert.equal(request.method, "chat.history");
+    return page("messages", [item]);
+  });
+  const errors = [], key = `agent:shoggoth-default:${SESSION_A}`;
+  const context = { key, sessionKey: SESSION_A, run: run(), poll: { cancelled: false }, generation: backend._generation,
+    hooks: { error: (text, meta) => errors.push({ text, code: meta.code }) } };
+  await backend._consumeEvent(context, { settled: false }, event(1, "terminal", { status: "interrupted", errorCode: original }));
+  const [saved] = (await backend.getHistory(key)).messages;
+  assert.equal(saved.notice, "followUpCreated");
+  assert.deepEqual(errors, [{ code: display, text: saved.content[0].text }]);
+  assert.match(errors[0].text, /^跟进已创建，无需重复确认/u);
+  const other = run("interrupted", { id: "run-2", errorCode: original });
+  await backend._settleTerminal({ ...context, run: other }, { settled: false }, other);
+  assert.equal(errors[1].code, original);
+  assert.match(errors[1].text, /尚无法确认完整执行结果/u);
+});
+
 test("real failure detail is identical in live errors, history and terminal snapshot recovery", async () => {
   const code = "ANTIGRAVITY_REGION_UNSUPPORTED";
   const failure = { message: "User location is not supported for the API use.", httpStatus: 400, upstreamCode: "FAILED_PRECONDITION" };
@@ -6927,6 +7002,111 @@ test("a stale, foreign or invalid targeted abort never falls back to the active 
   }
   assert.deepEqual(aborts, []);
   assert.deepEqual(backend._activeBySession.get(SESSION_A), producer);
+});
+
+test("sendMessage evicts _acceptedChatOperations in finally when confirmation returns null or throws", async () => {
+  let seenDuringConfirm = false;
+  let throwOnRead = false;
+  const { backend } = await readyBackend((request) => {
+    if (request.method === "chat.send.accept") {
+      return {
+        version: 1,
+        operationId: request.params.operationId,
+        sessionKey: SESSION_A,
+        runId: "run-unconfirmed",
+        acceptedAt: 100,
+      };
+    }
+    if (request.method === "chat.operation.get") {
+      seenDuringConfirm = backend._acceptedChatOperations.has(SESSION_A);
+      if (throwOnRead) throw Object.assign(new Error("boom"), { code: "INTERNAL_ERROR" });
+      return { status: "unresolved", run: null };
+    }
+    if (request.method === "memory.active.status") return { status: "idle" };
+    throw new Error(`unexpected ${request.method}`);
+  });
+  backend._chatAcceptanceV1 = true;
+  backend.maxPollErrors = 1;
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+  const statuses = [];
+  await backend.sendMessage(key, "first", "op-null", { status: s => statuses.push(s) });
+  assert.equal(seenDuringConfirm, true);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.ok(statuses.some(s => s?.kind === "needs_verification"));
+
+  seenDuringConfirm = false;
+  throwOnRead = true;
+  await backend.sendMessage(key, "second", "op-throw", { status: s => statuses.push(s) });
+  assert.equal(seenDuringConfirm, true);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+});
+
+test("_clearSessionRuntime evicts matching or unconditional _acceptedChatOperations entries", () => {
+  const backend = new ShoggothBackend({});
+  const receipt = { version: 1, operationId: "op-1", sessionKey: SESSION_A, runId: "run-1", acceptedAt: 100 };
+  backend._acceptedChatOperations.set(SESSION_A, receipt);
+  backend._clearSessionRuntime(SESSION_A, "run-other");
+  assert.equal(backend._acceptedChatOperations.get(SESSION_A), receipt);
+  backend._clearSessionRuntime(SESSION_A, "run-1");
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  backend._acceptedChatOperations.set(SESSION_A, receipt);
+  backend._clearSessionRuntime(SESSION_A);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+});
+
+test("bare abortChat validates cached receipt, evicts stale entries, and falls back to _findActiveRun", async () => {
+  const staleReceipt = {
+    version: 1,
+    operationId: "op-stale",
+    sessionKey: SESSION_A,
+    runId: "run-stale",
+    acceptedAt: 100,
+  };
+  const currentRun = run("running", { id: "run-current", idempotencyKey: "shoggoth:chat-send:op-current" });
+  let operationGetResponse = {
+    status: "found",
+    run: run("completed", { id: "run-stale", idempotencyKey: `shoggoth:chat-send:${staleReceipt.operationId}` }),
+  };
+  const methods = [];
+  const aborts = [];
+  const { backend } = await readyBackend((request) => {
+    methods.push(request.method);
+    if (request.method === "chat.operation.get") {
+      assert.equal(request.params.operationId, staleReceipt.operationId);
+      return operationGetResponse;
+    }
+    if (request.method === "run.list") return page("runs", [currentRun]);
+    if (request.method === "chat.abort") {
+      aborts.push(structuredClone(request.params));
+      return { run: run("canceled", { id: currentRun.id, idempotencyKey: currentRun.idempotencyKey }) };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  });
+  backend._chatAcceptanceV1 = true;
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+
+  // Case 1: cached receipt already completed -> evict and abort current active run
+  backend._acceptedChatOperations.set(SESSION_A, staleReceipt);
+  assert.deepEqual(
+    await backend.abortChat(key),
+    { stateAuthority: "native-service", status: "terminal", runId: currentRun.id, runStatus: "canceled" },
+  );
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.equal(aborts.length, 1);
+  assert.equal(aborts[0].runId, currentRun.id);
+  assert.equal(methods.includes("chat.send.cancel"), false);
+
+  // Case 2: cached receipt is unresolved -> evict and abort current active run
+  operationGetResponse = { status: "unresolved", run: null };
+  backend._acceptedChatOperations.set(SESSION_A, staleReceipt);
+  assert.deepEqual(
+    await backend.abortChat(key),
+    { stateAuthority: "native-service", status: "terminal", runId: currentRun.id, runStatus: "canceled" },
+  );
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.equal(aborts.length, 2);
+  assert.equal(aborts[1].runId, currentRun.id);
+  assert.equal(methods.includes("chat.send.cancel"), false);
 });
 
 test("abort is best-effort, while local cancellation and stop never call chat.abort", async () => {

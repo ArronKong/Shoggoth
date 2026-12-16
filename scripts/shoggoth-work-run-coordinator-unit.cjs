@@ -385,6 +385,11 @@ class FakeDispatcher {
     return [...this.runs.values()]
       .filter((run) => !query.source || run.source === query.source)
       .filter((run) => !query.sourceId || run.sourceId === query.sourceId)
+      .filter((run) => !query.status || run.status === query.status)
+      .filter((run) => {
+        const active = ["starting", "running", "waiting_approval", "waiting_input"].includes(run.status);
+        return (!query.activeOnly || active) && (!query.liveOnly || active || run.status === "queued");
+      })
       .map(clone);
   }
 
