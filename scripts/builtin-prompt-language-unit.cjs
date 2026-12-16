@@ -44,8 +44,12 @@ test("the default heartbeat explanation is English and still causes no model che
 
 test("shared native and external product instructions use English", () => {
   const localizedDownloadLabel = '"下载" in Simplified Chinese';
+  const watch = require("../app/agent-service/product-help-catalog").PRODUCT_HELP_CATALOG.find(item => item.id === "condition-watch");
+  const watchNames = `Call the feature ${watch.content["zh-CN"].title} in Chinese and ${watch.content.en.title} in English.`;
+  assert.ok(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS.includes(watchNames));
+  assert.ok(!SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS.includes(watchNames));
   for (const [label, instructions] of [
-    ["native product instructions", SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS],
+    ["native product instructions", SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS.replace(watchNames, "")],
     ["external product instructions", SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS],
   ]) {
     assert.match(instructions, /use the file name or a short description/u, label);

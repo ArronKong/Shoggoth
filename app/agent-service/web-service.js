@@ -65,7 +65,7 @@ function raceAbort(promise, signal) {
 }
 async function requestPublic(value, { method = "GET", headers = {}, body, signal, maxBytes = 1024 * 1024,
   allowRedirects = true, redirectTarget, allowProxyFakeIp = true, acceptNotModified = false, captureRetryAfter = false, beforeRequest,
-  providerRequest = false, lookup = dns.lookup, request = (url, options, callback) => (url.protocol === "https:" ? https : http).request(url, options, callback) } = {}) {
+  captureGithubQuota = false, providerRequest = false, lookup = dns.lookup, request = (url, options, callback) => (url.protocol === "https:" ? https : http).request(url, options, callback) } = {}) {
   let url = publicUrl(value);
   signal ??= AbortSignal.timeout(60000);
   for (let hop = 0; hop <= 5; hop++) {
@@ -123,6 +123,8 @@ async function requestPublic(value, { method = "GET", headers = {}, body, signal
       url = redirectTarget ? redirectTarget(url, next) : next;
       continue;
     }
+    if (captureGithubQuota && !providerRequest && method === "GET" && url.origin === "https://api.github.com"
+      && [403, 429].includes(response.status)) return response;
     if (captureRetryAfter && response.status === 429 || acceptNotModified && response.status === 304) return response;
     if (response.status === 429) fail("WEB_RATE_LIMITED");
     if (providerRequest && [401,403].includes(response.status)) fail("WEB_AUTH_FAILED");

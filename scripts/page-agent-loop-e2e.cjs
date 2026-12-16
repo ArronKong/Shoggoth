@@ -28,7 +28,7 @@ const { reduceNativeContent, projectNativeContent, projectNativeHistory } = requ
 const { BackendRegistry } = require("../app/core/backend-registry");
 const { ShoggothBackend } = require("../app/core/shoggoth-backend");
 const { createPageApiHandler } = require("../app/page-api-handler");
-const { PAGE_SANDBOX_CSP } = require("../app/page-sandbox-html");
+const { PAGE_SANDBOX_CSP, PAGE_SANDBOX_HTTP_CSP } = require("../app/page-sandbox-html");
 
 const VALID_TSX_V1 = `
 import { Page, Section, Metrics, LineChart, Table, Image, Segmented, useState } from "shoggoth/page";
@@ -443,8 +443,23 @@ async function main() {
 
     const frameResp = await httpRequest(port, "GET", renderJson.frameUrl);
     assert.equal(frameResp.status, 200);
-    assert.equal(frameResp.headers["content-security-policy"], PAGE_SANDBOX_CSP);
+    assert.equal(frameResp.headers["content-security-policy"], PAGE_SANDBOX_HTTP_CSP);
+    const frameCspDirectives = String(frameResp.headers["content-security-policy"] || "")
+      .toLowerCase()
+      .split(";")
+      .map((d) => d.trim());
+    assert.ok(frameCspDirectives.includes("sandbox allow-scripts"), "HTTP CSP must enforce sandbox allow-scripts");
+    assert.ok(!frameCspDirectives.some((d) => d.includes("allow-same-origin")), "HTTP CSP must not allow-same-origin");
+    assert.ok(frameCspDirectives.includes("frame-ancestors 'self'"), "HTTP CSP must enforce frame-ancestors 'self'");
     assert.match(frameResp.text, /季度经营复盘报告（修订 v2）/);
+
+    const expiredThumbResp = await httpRequest(
+      port,
+      "GET",
+      `/__api/pages/frame?ticket=${"0".repeat(32)}&layout=thumbnail`,
+    );
+    assert.equal(expiredThumbResp.status, 404);
+    assert.equal(expiredThumbResp.headers["content-security-policy"], PAGE_SANDBOX_HTTP_CSP);
     const originalFrame = JSON.parse((await httpRequest(port, "POST", "/__api/pages/render", {
       id: writeV1.pageId, revision: 1,
     })).text);
@@ -467,6 +482,11 @@ async function main() {
     const standaloneJson = JSON.parse(standaloneResp.text);
     assert.equal(standaloneJson.ok, true);
     assert.ok(standaloneJson.html.length > 200_000, "standalone HTML embeds runtime");
+    assert.ok(
+      standaloneJson.html.includes(`<meta http-equiv="Content-Security-Policy" content="${PAGE_SANDBOX_CSP}" />`),
+      "standalone HTML keeps meta PAGE_SANDBOX_CSP",
+    );
+    assert.ok(!standaloneJson.html.includes("frame-ancestors"), "standalone HTML meta omits frame-ancestors");
 
     // The ordinary chat send path resolves the reference, saves a text snapshot,
     // and inlines the complete content in the Runtime's user message.

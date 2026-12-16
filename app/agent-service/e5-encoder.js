@@ -132,6 +132,27 @@ class E5Encoder {
   }
   splitText(text) { return [...this.sourceRanges(text)]; }
 
+  // A memory-core citation is one logical chunk, but its character estimate
+  // can exceed E5's 512-token input. Keep its hash, lines and provenance
+  // intact. Only over-limit inputs need multiple local inference calls.
+  async encodeMemory(text, kind, betweenRanges) {
+    try { return await this.encode(text, kind); }
+    catch (error) { if (error?.code !== "E5_INPUT_TOO_LONG") throw error; }
+    const sum = new Float64Array(E5_MODEL.dimensions);
+    let covered = 0;
+    for (const { start, end } of this.sourceRanges(text)) {
+      if (covered) await betweenRanges?.();
+      const vector = await this.encode(text.slice(start, end), kind);
+      // Overlap supplies context. Weight only the newly covered source.
+      const weight = end - covered;
+      for (let i = 0; i < sum.length; i++) sum[i] += vector[i] * weight;
+      covered = end;
+    }
+    const norm = Math.hypot(...sum);
+    if (covered !== text.length || !Number.isFinite(norm) || !norm) throw embeddingError("E5_MODEL_OUTPUT_INVALID");
+    return Float32Array.from(sum, value => value / norm);
+  }
+
   async encode(text, kind = "passage") {
     await this.open();
     const cacheKey = kind === "query" ? hashText(text) : null;

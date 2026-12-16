@@ -1,7 +1,6 @@
 {
   "app/static-server.js": 8,
   "app/core/proxy-gateway.js": 5,
-  "app/manage-ui/src/api/client.ts": 1,
   "app/manage-ui/src/components/BackendTabIcon.tsx": 1,
   "app/manage-ui/src/components/ComposioWatchRequests.tsx": 1,
   "app/manage-ui/src/components/SetupOverlay.tsx": 8,
@@ -11,7 +10,6 @@
   "app/manage-ui/src/lib/backends.ts": 1,
   "app/manage-ui/src/lib/chatBackend.ts": 2,
   "app/manage-ui/src/lib/chatHistoryRuntime.ts": 3,
-  "app/manage-ui/src/lib/chatRuntime.ts": 1,
   "app/manage-ui/src/lib/chatSendRecovery.ts": 1,
   "app/manage-ui/src/lib/cronChatHandoff.ts": 1,
   "app/manage-ui/src/lib/cronVisibility.ts": 2,

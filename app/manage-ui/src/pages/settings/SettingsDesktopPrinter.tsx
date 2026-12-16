@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { SettingsIcon } from './SettingsIcons';
 import { desktopInspirationBridge, type DesktopShortcutState } from '../../lib/desktop-inspiration';
 
+const DEFAULT_SHORTCUT = 'Alt+S';
+
 export function shortcutFromKeyboard(event: Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): string | null {
   const key = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : /^Digit[0-9]$/.test(event.code) ? event.code.slice(5)
     : /^F([1-9]|1[0-9]|2[0-4])$/.test(event.code) || event.code === 'Space' ? event.code : null;
@@ -14,7 +16,8 @@ export const displayShortcut = (value: string) => value.replace('Control+', '⌃
 export default function SettingsDesktopPrinter({ disabled }: { disabled: boolean }) {
   const { t } = useTranslation();
   const host = desktopInspirationBridge();
-  const [state, setState] = useState<DesktopShortcutState>({ accelerator: 'Alt+S', registered: false });
+  const [state, setState] = useState<DesktopShortcutState>({ accelerator: DEFAULT_SHORTCUT, registered: false });
+  const shortcutButton = useRef<HTMLButtonElement>(null);
   const [capturing, setCapturing] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const mounted = useRef(true), capture = useRef(false), operation = useRef(false);
   useEffect(() => {
@@ -62,7 +65,14 @@ export default function SettingsDesktopPrinter({ disabled }: { disabled: boolean
           : t('settings.desktopPrinter.hint')}</p>}
     </div>
     <div className="settings-shortcut-row">
-      <button type="button" className="btn-secondary btn-sm settings-shortcut" disabled={disabled || !host?.setShortcut} aria-busy={busy || undefined}
+      {state.accelerator !== DEFAULT_SHORTCUT && (
+        <button type="button" className="btn-secondary btn-sm" disabled={disabled || busy || !host?.setShortcut}
+          onClick={() => {
+            shortcutButton.current?.focus({ preventScroll: true });
+            void apply(DEFAULT_SHORTCUT);
+          }}>{t('settings.desktopPrinter.reset')}</button>
+      )}
+      <button ref={shortcutButton} type="button" className="btn-secondary btn-sm settings-shortcut" disabled={disabled || !host?.setShortcut} aria-busy={busy || undefined}
         aria-label={t(capturing ? 'settings.desktopPrinter.recording' : 'settings.desktopPrinter.change')}
         data-shortcut-capturing={capturing || undefined} onClick={() => { void begin(); }} onBlur={() => { if (capture.current) endCapture(); }}
         onKeyDown={event => {
@@ -75,8 +85,6 @@ export default function SettingsDesktopPrinter({ disabled }: { disabled: boolean
         }}>
         {capturing ? t('settings.desktopPrinter.recording') : <kbd>{displayShortcut(state.accelerator)}</kbd>}
       </button>
-      <button type="button" className="btn-secondary btn-sm" disabled={disabled || busy || !host?.setShortcut || state.accelerator === 'Alt+S'}
-        onClick={() => { void apply('Alt+S'); }}>{t('settings.desktopPrinter.reset')}</button>
     </div>
   </div>;
 }
