@@ -288,7 +288,7 @@ state.runFixture = async () => {
   check(state.fixtureWrites === 0, "loading must not write defaults");
   check(noSaveActions(), "no save buttons on first load");
   check(!document.querySelector(".settings-save-state"), "no automatic-save hint in the page header");
-  check(!document.querySelector('input[name="settings-theme"]'), "theme picker must stay hidden");
+  check(document.querySelectorAll('input[name="settings-theme"]').length === 3, "theme picker must expose light, dark, and system options");
   check([...document.querySelectorAll<HTMLButtonElement>("#settings-notif [role=switch]")]
     .map(node => node.getAttribute("aria-checked")).join() === "true,true", "new notification settings default to on");
   await state.chooseLocale("英文");
