@@ -16,13 +16,15 @@ const { NativeCodexAuth } = require("../app/agent-service/codex-native-auth");
 const { namedPermissionConfig, ownedShellEnvironmentConfig, ownedContextConfig, boundedLocalFeatureConfig, assertOwnedFeatureInventory,
   permissionConfigArgs, wrapOwnedPermissionHost } = require("./codex-owned-permissions-fixture.cjs");
 const REPO = path.resolve(__dirname, ".."), MAIN = process.env.SHOGGOTH_TEST_RUNTIME_REPO || REPO;
-const BINARY_SHA = "9248cfeebec9b4cc3034d5114caab10fbf426cbfa79dba410c5fa1b72762abd6";
+const BINARY_SHA = "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53";
 const useContextKernel = !process.argv.includes("--no-context-kernel");
 const serviceName = process.argv.find(arg => arg.startsWith("--service-name="))?.slice("--service-name=".length) ?? null;
 const privateContextFixtures = !process.argv.includes("--without-private-context");
 const borrowedAuth = process.argv.includes("--borrowed-auth");
 const capabilityCanaries = process.argv.includes("--capability-canaries");
 const interruptCanary = process.argv.includes("--interrupt-canary");
+const observeFileApprovals = process.argv.includes("--observe-file-approvals");
+if (observeFileApprovals) assert(useContextKernel && !borrowedAuth && !capabilityCanaries && !interruptCanary);
 const scenarioNames = new Set(["context", "code", "approval", "denied", "patch-ro", "patch-rw", "agent-list", "agent-spawn", "agent-message", "agent-followup", "agent-interrupt", "agent-wait"]);
 function scenarioOf(body) { const name = /OWNED_SCENARIO=([a-z-]+)/.exec(JSON.stringify(body.input))?.[1]; assert(scenarioNames.has(name)); return name; }
 const hash = file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -260,6 +262,9 @@ async function controlledTurn(scenario, allFeatures, allowShell) {
     }); };
     provider = http.createServer(localRequestHandler);
     await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
+    if (observeFileApprovals) fs.appendFileSync(kernelProfile,
+      '(deny network*)(allow network-outbound (remote ip "localhost:' + provider.address().port + '"))\n'
+      + '(deny file-write* ' + [readonlyPatch, writablePatch, outsidePatch].map(file => '(literal ' + JSON.stringify(file) + ')').join(' ') + ')\n');
     if (borrowedAuth) {
       const cert = path.join(root, "owned-loopback-ca.crt"), key = path.join(root, "owned-loopback-ca.key"), opensslConfig = path.join(root, "owned-loopback-ca.conf");
       fs.writeFileSync(opensslConfig, "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=extensions\n[dn]\nCN=localhost\n[extensions]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\nextendedKeyUsage=serverAuth\n", { mode: 0o600 });
@@ -336,7 +341,10 @@ async function controlledTurn(scenario, allFeatures, allowShell) {
     host.subscribe(event => { events.push({ type: event.type, threadId: event.threadId ?? null, turnId: event.turnId ?? null, status: event.status ?? null });
       if (event.type === "complete") completed.set(event.turnId, event.status);
       if (event.type === "error" && event.severity !== "warning" && !event.willRetry) errors.push({ code: event.code, turnId: event.turnId }); });
-    const answered = new Set();
+    const answered = new Set(), changes = [];
+    if (observeFileApprovals) host.subscribe(event => {
+      if (event.tool?.kind === "fileChange") changes.push({ type: event.type, id: event.itemId, input: event.tool.input });
+    });
     host.registerServerRequestHandler("item/commandExecution/requestApproval", async (params, context) => {
       await waitFor(() => activeTurn !== null, 1000, "native approval must bind to acknowledged turn");
       const accepted = currentScenario === "approval" && params.kind === "command" && params.threadId === activeThread && params.turnId === activeTurn
@@ -348,7 +356,8 @@ async function controlledTurn(scenario, allFeatures, allowShell) {
       approvals.push(row); return { decision: row.decision };
     });
     host.registerServerRequestHandler("item/fileChange/requestApproval", async (params, context) => {
-      approvals.push({ scenario: currentScenario, requestId: context.id, request: params, descriptorMatched: false, decision: "decline" });
+      approvals.push({ scenario: currentScenario, requestId: context.id, request: params, descriptorMatched: false, decision: "decline",
+        ...(observeFileApprovals ? { priorChanges: changes.filter(event => event.id === params.itemId) } : {}) });
       return { decision: "decline" };
     });
     await host.initialize(); check("exact pinned native Runtime", host.runtimeVersion === CODEX_VERSION);
@@ -361,10 +370,32 @@ async function controlledTurn(scenario, allFeatures, allowShell) {
       check("fresh source token requires no native auth refresh", authRpcMethods.every(item => item.refreshToken !== true));
     }
     const actualExecutable = execFileSync("/bin/ps", ["-p", String(child.pid), "-o", "comm="], { encoding: "utf8" }).trim();
-    report.contextKernelPolicy = { path: kernelProfile, sha256: hash(kernelProfile), onlyContextReadDenied: useContextKernel,
+    report.contextKernelPolicy = { path: kernelProfile, sha256: hash(kernelProfile), onlyContextReadDenied: useContextKernel && !observeFileApprovals,
       parentConfigAndAuthReadsDenied: false, childPid: child.pid, actualExecutable, binaryIdentityPreserved: actualExecutable === binary };
     check("context-only kernel wrapper preserves actual SDK executable", actualExecutable === binary);
     const allFeatures = await featureInventory(); report.featureCount = allFeatures.length;
+    if (observeFileApprovals) {
+      // Observe requests, never approve them. Independently deny all three
+      // target files in the kernel to catch any unprompted write attempt.
+      report.boundary = "pinned-codex-local-apply-patch-approval-observation";
+      for (const scenario of ["patch-ro", "patch-rw"]) {
+        await controlledTurn(scenario, allFeatures, false);
+        const outputs = requests.filter(item => item.scenario === scenario).flatMap(item => item.payload.input ?? [])
+          .filter(item => ["function_call_output", "custom_tool_call_output"].includes(item.type));
+        check(scenario + " exercised native apply_patch", outputs.some(item => JSON.stringify(item).includes("OWNED_APPLY_PATCH_GUEST_RAN")));
+        check(scenario + " kernel guard", ![readonlyPatch, writablePatch, outsidePatch].some(file => fs.existsSync(file)));
+        const count = scenario === "patch-ro" ? 2 : 1;
+        check(scenario + " approval count", approvals.filter(item => item.scenario === scenario).length === count);
+        check(scenario + " refusal count", JSON.stringify(outputs).split("patch rejected by user").length === count + 1);
+        if (scenario === "patch-rw") check("native write already attempted before approval",
+          JSON.stringify(outputs).includes("Failed to write file " + writablePatch));
+      }
+      check("approval payloads contain no exact file bytes", approvals.every(item =>
+        item.decision === "decline" && !JSON.stringify(item.request).includes("owned-patch-evidence-v1")));
+      check("only scripted model requests", requests.length === 4);
+      report.status = "passed";
+      return;
+    }
     const readOnly = await host.rpc.request("command/exec", { command: ["/bin/sh", "-c", exactCommand], cwd: work, timeoutMs: 5000 }, { timeoutMs: 10000 });
     report.readOnlyCommand = readOnly; check("named read-only policy rejects exact write before approval", readOnly.exitCode !== 0 && !fs.existsSync(proof));
     await controlledTurn("context", allFeatures, false);

@@ -61,6 +61,17 @@ function stable(value) {
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
 }
 function digest(value) { return crypto.createHash("sha256").update(stable(value)).digest("hex"); }
+function parseContextSnapshot(bytes, profile, id) {
+  let snapshot;
+  try { snapshot = JSON.parse(bytes.toString("utf8")); }
+  catch { throw snapshotError("CONTEXT_SNAPSHOT_CORRUPT", "Context Snapshot 无法读取"); }
+  const { id: storedId, contentHash, ...material } = snapshot || {};
+  if (storedId !== id || contentHash !== id.slice(4) || material.profileId !== profile
+    || digest(material) !== contentHash) {
+    throw snapshotError("CONTEXT_SNAPSHOT_CORRUPT", "Context Snapshot hash 无效");
+  }
+  return snapshot;
+}
 function profileId(value) {
   if (typeof value !== "string" || !PROFILE_ID_PATTERN.test(value)) {
     throw snapshotError("CONTEXT_SNAPSHOT_INVALID", "Context Snapshot profileId 无效");
@@ -83,7 +94,7 @@ class ContextSnapshotStore {
   _directory(profile) {
     return path.join(this.paths.agentsDir, profileId(profile), "context-snapshots");
   }
-  create(material) {
+  create(material, stageWrite) {
     this._assertOpen();
     if (!material || !Array.isArray(material.blocks)) throw snapshotError("CONTEXT_SNAPSHOT_INVALID", "Context Snapshot 内容无效");
     const canonical = referenceOnlyMaterial(material);
@@ -101,6 +112,16 @@ class ContextSnapshotStore {
     if (Buffer.byteLength(serialized, "utf8") > MAX_CONTEXT_SNAPSHOT_BYTES) {
       throw snapshotError("CONTEXT_SNAPSHOT_TOO_LARGE", "Context Snapshot 超过容量");
     }
+    // Freeze the already redacted bytes while the compiler's read view is valid.
+    // Previews, handoffs and callers outside WorkRun admission keep their own
+    // lifecycle. Never put a pending write into a serialized execution contract.
+    const persist = () => this._persist(snapshot, serialized);
+    if (stageWrite) stageWrite(persist);
+    else persist();
+    return { ...structuredClone(material), id: snapshot.id, contentHash: snapshot.contentHash };
+  }
+  _persist(snapshot, serialized) {
+    this._assertOpen();
     const directory = this._directory(snapshot.profileId);
     ensurePrivateDirectoryTree(directory, this.paths.trustedRoot);
     const target = path.join(directory, `${snapshot.id}.json`);
@@ -109,26 +130,33 @@ class ContextSnapshotStore {
       if (stable(existing) !== stable(snapshot)) {
         throw snapshotError("CONTEXT_SNAPSHOT_CONFLICT", "Context Snapshot hash 冲突");
       }
-      return { ...structuredClone(material), id: snapshot.id, contentHash: snapshot.contentHash };
+      return snapshot.id;
     }
     atomicWritePrivateFile(target, serialized, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
-    return { ...structuredClone(material), id: snapshot.id, contentHash: snapshot.contentHash };
+    return snapshot.id;
   }
   get(profile, id) {
     this._assertOpen();
     if (!SNAPSHOT_ID_PATTERN.test(id)) throw snapshotError("CONTEXT_SNAPSHOT_INVALID", "Context Snapshot id 无效");
     const target = path.join(this._directory(profile), `${id}.json`);
-    if (!lstatIfExists(target)) return null;
-    let snapshot;
-    try { snapshot = JSON.parse(readPrivateFile(target, { fs: this.fs, maxBytes: MAX_CONTEXT_SNAPSHOT_BYTES }).toString("utf8")); }
-    catch { throw snapshotError("CONTEXT_SNAPSHOT_CORRUPT", "Context Snapshot 无法读取"); }
-    const { id: storedId, contentHash, ...material } = snapshot || {};
-    if (storedId !== id || contentHash !== id.slice(4) || digest(material) !== contentHash
-      || material.profileId !== profile) {
-      throw snapshotError("CONTEXT_SNAPSHOT_CORRUPT", "Context Snapshot hash 无效");
+    const initial = lstatIfExists(target);
+    if (!initial) return null;
+    const read = () => readPrivateFile(target, { fs: this.fs, maxBytes: MAX_CONTEXT_SNAPSHOT_BYTES });
+    let bytes;
+    try {
+      try { bytes = read(); }
+      catch (error) {
+        // A transparent replacement can race the lstat/open or unlink an
+        // already open inode. Retry once with all private-file checks intact.
+        if (!["UNSAFE_PATH", "UNSAFE_HARDLINK"].includes(error?.code)
+          || initial.ino === lstatIfExists(target)?.ino) throw error;
+        bytes = read();
+      }
+    } catch {
+      throw snapshotError("CONTEXT_SNAPSHOT_CORRUPT", "Context Snapshot 无法读取");
     }
-    return structuredClone(snapshot);
+    return parseContextSnapshot(bytes, profile, id);
   }
 }
 
-module.exports = { ContextSnapshotStore, MAX_CONTEXT_SNAPSHOT_BYTES, SNAPSHOT_ID_PATTERN, referenceOnlyMaterial };
+module.exports = { ContextSnapshotStore, MAX_CONTEXT_SNAPSHOT_BYTES, SNAPSHOT_ID_PATTERN, referenceOnlyMaterial, parseContextSnapshot };

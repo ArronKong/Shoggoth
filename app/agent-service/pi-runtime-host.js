@@ -397,6 +397,7 @@ class PiRuntimeHost {
       // a CLI that implements the required protocol. Optional pinned features
       // (native Hooks) still require their separately verified contract.
       this.cliVersion = parsePiVersion(versionResult.stdout);
+      this.cliVersionLabel = versionResult.stdout.trim();
       await this._probeProtocol();
       this.protocolProbeVerified = true;
       if (this.state !== "initializing") throw hostError("RUNTIME_HOST_TERMINATED", "Pi host stopped during initialization");
@@ -504,6 +505,29 @@ class PiRuntimeHost {
     this.profileState.authIdentity = this._modelCatalogIdentity();
     this.profileState.authExpiresAt = now + 30_000;
     return state;
+  }
+
+  deferredWriteIdentity() {
+    this._assertExecutionInstance();
+    this.assertRuntimeIdentityCurrent();
+    const proof = require("./pi-hook-contract").piNativeHookCapabilities(this).runtime_builtin?.guard;
+    if (proof?.runtimeVersion !== "1.7.0" || this.cliVersionLabel !== proof.runtimeVersion
+      || !/^[0-9a-f]{64}$/u.test(this.runtimeIdentity?.digest || "")
+      || this.nativeHookScope?.toolNames?.length || this.workspaceExecutionVersion) {
+      throw hostError("MCP_EXTERNAL_APPROVAL_INVALID", "Pi 写入授权不可用");
+    }
+    return crypto.createHash("sha256").update(JSON.stringify([this.runtimeIdentity.digest,
+      // Bind the real account files and environment across restarts. An
+      // in-memory cache invalidation counter has no cross-process meaning.
+      this._modelCatalogIdentity(0), proof.extensionDigest, this.launch, this.home, this.workspace])).digest("hex");
+  }
+
+  async checkDeferredWriteAccount(model, identity) {
+    if (!parsePiModelRef(model) || this.deferredWriteIdentity() !== identity) return false;
+    // Probe the exact provider/model that issued the call. Neither a warm
+    // default-model cache nor a successful protocol probe attests this account.
+    const result = await this._runControl(["auth", "check", "--model", model, "--json", "--no-refresh"], { timeoutMs: 15000 });
+    return result.code === 0 && JSON.parse(result.stdout)?.status === "ready" && this.deferredWriteIdentity() === identity;
   }
 
   subscribe(listener) {
@@ -1235,6 +1259,15 @@ class PiRuntimeHost {
       return;
     }
     if (event.type === "message_end" && event.message?.role === "assistant" && active.currentMessageId) {
+      if (this.deferredWrite && active.messageSequence === 1 && Array.isArray(event.message.content)) {
+        const calls = event.message.content.filter(part => part?.type === "toolCall");
+        if (calls.length === 1 && calls[0].name === "write") {
+          try {
+            const model = piModelRef(event.message.provider, event.message.model);
+            if (!active.model || active.model === model) active.writeCall = { ...calls[0], model };
+          } catch { /* Missing model identity keeps the normal prompt. */ }
+        }
+      }
       const text = messageText(event.message);
       const itemId = active.currentMessageId;
       if (text && !active.completedMessages.has(itemId)) {
@@ -1254,6 +1287,11 @@ class PiRuntimeHost {
     }
     if (event.type === "tool_execution_start" && safeString(event.toolCallId, 512)
       && safeString(event.toolName, 256)) {
+      if (this.deferredWrite) {
+        if (active.writeStarted || event.toolName !== "write" || active.writeCall?.id !== event.toolCallId
+          || JSON.stringify(active.writeCall.arguments) !== JSON.stringify(event.args)) active.writeCall = null;
+        active.writeStarted = true;
+      }
       const input = event.args === undefined ? undefined : safeSnapshot(event.args, {
         registeredSecrets: this.registeredSecrets,
         maxSnapshotBytes: 64 * 1024,
@@ -1276,6 +1314,10 @@ class PiRuntimeHost {
     }
     if (event.type === "tool_execution_end" && safeString(event.toolCallId, 512)
       && safeString(event.toolName, 256)) {
+      if (active.deferredId === event.toolCallId && event.toolName === "write" && event.isError === true
+        && event.result?.content?.[0]?.text === "The user declined this tool call.") {
+        active.deferredAbort = active.process.request("abort", {}, { timeoutMs: 3000 }).then(() => true, () => false);
+      }
       const output = event.result === undefined ? undefined : safeSnapshot(event.result, {
         registeredSecrets: this.registeredSecrets,
         maxSnapshotBytes: 64 * 1024,
@@ -1337,6 +1379,29 @@ class PiRuntimeHost {
       const assistants = turnMessages.filter((message) => message?.role === "assistant");
       let usage = emptyPiUsage();
       for (const message of assistants) usage = addUsage(usage, piUsage(message.usage));
+      if (active.deferredId && !active.interruptRequested) {
+        const refused = turnMessages.some(m => m?.role === "toolResult" && m.toolCallId === active.deferredId
+          && m.toolName === "write" && m.isError === true);
+        if (!refused || active.writeCall?.id !== active.deferredId || !(await active.deferredAbort))
+          throw hostError("PI_TURN_FAILED", "无法确认 Pi 已取消写入");
+        active.drainingWrite = true;
+        active.process.endInput();
+        const closed = await Promise.race([active.process.closedPromise, delay(this.killGraceMs)]);
+        if (active.settled) return;
+        if (!active.process.closed || closed?.error || closed?.code !== 0 || closed?.signal) {
+          this._killActiveProcess(active, "SIGKILL");
+          if (!active.process.closed) this.deferredWrite.poison(hostError("RUNTIME_STOP_UNCONFIRMED", "无法确认 Pi 已停止"));
+          throw hostError("PI_PROCESS_CLOSE_TIMEOUT", "无法确认 Pi 已停止");
+        }
+        this.mcpGateIssuer.revokeMcpServer({ reservationId: active.reservationId });
+        active.reservationId = null;
+        if (active.interruptRequested) throw hostError("PI_TURN_FAILED", "Pi 写入已取消");
+        this.deferredWrite.stopped();
+        const first = assistants[0];
+        return this._finishActive(active, { status: "completed", usage, errorCode: null,
+          responseId: responseIdFor(active, assistants), provider: first?.provider ?? null, model: first?.model ?? null,
+          texts: ["新建文件需要你确认。请在工具审批卡片中核对文件路径和内容。"] });
+      }
       const last = assistants[assistants.length - 1] || null;
       const status = active.interruptRequested || last?.stopReason === "aborted"
         ? "interrupted" : last?.stopReason === "error" ? "failed" : "completed";
@@ -1534,6 +1599,7 @@ class PiRuntimeHost {
   }
 
   _onProcessClosed(active, result) {
+    if (active.drainingWrite) return;
     if (!active.settled) {
       const projectionFailed = result?.code === 78 && this.modelSecretEndpoints?.has(active.sessionId)
         && /(?:^|\n)SECRET_MODEL_PROJECTION_UNAVAILABLE\n?$/u.test(result?.stderr || "");
@@ -1559,6 +1625,7 @@ class PiRuntimeHost {
   }
 
   async _onExtensionRequest(active, request) {
+    if (active.deferredId || active.deferringWrite) return { type: "extension_ui_response", id: request.id, cancelled: true };
     const { PI_HOOK_TITLE, PI_CALL_BINDING_TITLE, piNativeHookCapabilities } = require("./pi-hook-contract");
     if (request.method === "input" && [PI_HOOK_TITLE, PI_CALL_BINDING_TITLE].includes(request.title)) {
       const binding = request.title === PI_CALL_BINDING_TITLE;
@@ -1609,6 +1676,19 @@ class PiRuntimeHost {
         else {
           try { toolInput = JSON.parse(detail); } catch {}
           if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) toolInput = undefined;
+        }
+        if (this.deferredWrite && toolName === "write" && active.writeStarted && active.writeCall
+          && active.messageSequence === 1 && active.accepted && !active.interruptRequested
+          && toolInput && Object.keys(toolInput).sort().join(",") === "content,path"
+          && JSON.stringify(active.writeCall.arguments) === detail) {
+          active.deferringWrite = true;
+          try {
+            const id = active.writeCall.id;
+            await this.deferredWrite.prepare(active, id, { file_path: toolInput.path, content: toolInput.content });
+            active.deferredId = id;
+            return { type: "extension_ui_response", id: request.id, confirmed: false };
+          } catch { /* Unsupported calls keep their live permission prompt. */ }
+          finally { active.deferringWrite = false; }
         }
         const params = method === "item/fileChange/requestApproval"
           ? {
@@ -1747,10 +1827,10 @@ class PiRuntimeHost {
     }
   }
 
-  _modelCatalogIdentity() {
+  _modelCatalogIdentity(authGeneration = this.profileState.authGeneration || 0) {
     return modelCatalogIdentity({
       fs: this.fs,
-      values: [this.runtimeEnvironment, this.cliVersion, this.profileState.authGeneration || 0,
+      values: [this.runtimeEnvironment, this.cliVersion, authGeneration,
         PARENT_ENV_ALLOWLIST.map((key) => [key, this.parentEnv[key] ?? null])],
       files: [this.binaryPath, ...["auth.json", "settings.json", "models.json", "models-store.json"]
         .map((name) => path.join(this.home, name))],

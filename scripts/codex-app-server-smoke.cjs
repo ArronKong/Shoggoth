@@ -82,8 +82,8 @@ function rejectsCode(action, code) {
 
 function testGeneratedMethodMappingAndContracts() {
   const contract = new CodexSchemaContract({ repoRoot: REPO_ROOT });
-  assert.equal(contract.version, "0.170.0");
-  assert.equal(CODEX_VERSION, "0.170.0");
+  assert.equal(contract.version, "0.177.4");
+  assert.equal(CODEX_VERSION, "0.177.4");
   assert.deepEqual(Object.fromEntries(Object.entries(contract.operations).map(([name, operation]) => [name, operation.method])), {
     initialize: "initialize",
     threadStart: "thread/start",
@@ -990,7 +990,7 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
   assert.deepEqual(calls[0].options.stdio, ["ignore", "pipe", "pipe"]);
   assert.equal(calls[0].options.windowsHide, true);
 
-  for (const version of [CODEX_VERSION, "0.171.0", "0.171.0-alpha.2", "0.170.0+build.1", "0.167.1", "0.159.2", "0.170.0-alpha.1", "nightly", "2.0.0"]) {
+  for (const version of [CODEX_VERSION, "0.171.0", "0.171.0-alpha.2", "0.177.4+build.1", "0.167.1", "0.159.2", "0.177.4-alpha.1", "nightly", "2.0.0"]) {
     const result = await probeCodexBinaryVersion("/safe/system-codex", {
       installationKind: "system",
       env: safeEnv,

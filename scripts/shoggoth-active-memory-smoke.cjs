@@ -423,6 +423,7 @@ test("multi-part recall keeps five-minute model budgets and combines facts after
     assert.match(prompt, /under 600 characters/u);
     if (++models === 1) return { text: JSON.stringify({ tool: "memory_search", arguments: { query: "amber revised release owner rollback" }, checkpoint: review }) };
     assert.match(prompt, /signed calibration record/u);
+    assert.doesNotMatch(prompt, /ifNoNewEvidence/u, "the first checkpoint is still needed");
     assert.ok(f.rows()[0].events.some(event => event.message.role === "assistant" && event.message.content[0].text === review));
     return { text: JSON.stringify({ summary }) };
   } });
@@ -458,6 +459,49 @@ test("recall checkpoints survive a later timeout only with grounding and never s
       const statuses = f.database.db.prepare("SELECT value FROM memory_state WHERE namespace=? AND value IS NOT NULL").all(statusNamespace);
       assert.ok(!JSON.stringify(statuses).includes("CHECKPOINT_AMBER"));
     } finally { clearTimeout(keepAlive); }
+  }
+});
+
+test("model can finish an unproductive refinement after the authorized search, without another paid round", async t => {
+  const f = fixture(t);
+  const hit = { path: "MEMORY.md", source: "memory", startLine: 1, endLine: 1, snippet: "A telescope.", score: 0.5 };
+  const other = { ...hit, path: "USER.md" };
+  for (const next of [[], [other, { ...hit, score: 0.2 }], [other]]) {
+    let searches = 0, calls = 0;
+    const { runtime } = f.create({ initialSearchQuery: "telescope",
+      callTool: async () => ({ results: ++searches === 1 ? [hit, other] : next }),
+      complete: async ({ prompt }) => {
+        calls++;
+        assert.match(prompt, /ifNoNewEvidence/u);
+        return { text: JSON.stringify({ tool: "memory_search", arguments: { query: "amber" }, ifNoNewEvidence: "NONE" }) };
+      } });
+    assert.equal(result(await run(runtime)).status, "no_relevant_memory");
+    assert.equal(calls, 1); assert.equal(searches, 2); assert.deepEqual(f.rows(), []);
+  }
+});
+
+test("a new location, edited evidence or an open-ended follow-up still reaches the model", async t => {
+  const f = fixture(t);
+  const hit = { path: "MEMORY.md", startLine: 1, endLine: 1, snippet: "The amber telescope is in the observatory." };
+  for (const update of [{ path: "USER.md" }, { startLine: 2, endLine: 2 }, { snippet: "The amber telescope is outside." },
+    { borrowed: true, ownerProfileId: "two" }, { provenance: { observedAt: "2026-12-08" } }, null]) {
+    let calls = 0, searches = 0;
+    const { runtime } = f.create({ initialSearchQuery: "telescope",
+      callTool: async () => ({ results: [++searches === 1 ? hit : { ...hit, ...update }] }),
+      complete: async () => ++calls === 1 ? { text: JSON.stringify({ tool: "memory_search", arguments: { query: "amber" },
+        ...(update ? { ifNoNewEvidence: "NONE" } : { checkpoint: hit.snippet }) }) } : { text: JSON.stringify({ summary: update?.snippet || hit.snippet }) } });
+    assert.equal(result(await run(runtime)).status, "ok"); assert.equal(calls, 2); assert.deepEqual(f.rows(), []);
+  }
+});
+
+test("conditional no-evidence exit cannot supply a summary, override a checkpoint or change the tool", async t => {
+  const f = fixture(t);
+  for (const change of [{ ifNoNewEvidence: "unverified fact" }, { checkpoint: "keep this" }, { tool: "memory_get" }]) {
+    let calls = 0;
+    const { runtime } = f.create({ initialSearchQuery: "telescope", callTool: async () => { calls++; return { results: [] }; },
+      complete: async () => ({ text: JSON.stringify({ tool: "memory_search", arguments: { query: "amber" },
+        ifNoNewEvidence: "NONE", ...change }) }) });
+    assert.equal(result(await run(runtime)).status, "failed"); assert.equal(calls, 1); assert.deepEqual(f.rows(), []);
   }
 });
 

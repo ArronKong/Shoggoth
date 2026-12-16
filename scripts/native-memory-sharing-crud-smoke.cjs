@@ -31,6 +31,12 @@ async function run() {
     assert.deepEqual(context.data.agents.map(agent => agent.profileId), profiles.map(profile => profile.id));
     assert.equal(context.data.agents.every(agent => agent.participating), true); assert.equal(context.data.revision, 0);
     const excluded = profiles[1].id;
+    const suggestions = `agents/${encodeURIComponent(profiles[0].agentId)}/memory-preferences?backend=shoggoth`;
+    assert.deepEqual(await request(suggestions), { status: 200, data: { enabled: true, items: [] } });
+    assert.equal((await request(suggestions, {}, null, "POST")).status, 403);
+    assert.equal((await request(suggestions, {}, "https://foreign.invalid", "POST")).status, 403);
+    assert.equal((await request(suggestions, {})).status, 405);
+    console.log("PASS isolated native preferences REST/IPC: enabled by default, origin and method checks");
     const input = { expectedRevision: 0, config: { enabled: true, excludedProfiles: [excluded] } };
     assert.equal((await request("native-memory-sharing-config", input, null)).status, 403);
     assert.equal((await request("native-memory-sharing-config", input, "https://foreign.invalid")).status, 403);

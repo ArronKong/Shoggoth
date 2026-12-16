@@ -239,6 +239,23 @@ test("capacity eviction drops oldest observed before rejected and preserves unco
     await assert.rejects(reopened.open(), { code: "GROUP_JOURNAL_CORRUPT" }, "open() keeps strict non-pruning validation");
   } finally { await reopened?.close(); await f.cleanup(); }
 });
+test("the byte limit includes the final newline on disk and on reopen", async () => {
+  const f = await fixture();
+  let reopened;
+  try {
+    const draft = await f.save("中文");
+    const row = await f.prepare(draft);
+    const exact = fs.statSync(f.file).size;
+    f.store.limits.bytes = exact - 1;
+    assert.throws(() => f.store.bounded(structuredClone(f.store.state)), { code: "GROUP_JOURNAL_FULL" });
+    await f.store.close();
+    reopened = new DesktopGroupSendJournalStore({ userDataRoot: f.root, limits: { bytes: exact } });
+    await reopened.open();
+    assert.equal((await reopened.read(scope)).sends[0].key, row.key);
+    await reopened.accepted({ record: row, message: { id: "m1", groupId: "g", seq: 1 }, discussionId: "d1" });
+    assert.ok(fs.statSync(f.file).size <= exact);
+  } finally { await reopened?.close(); await f.cleanup(); }
+});
 test("byte cap eviction drops oldest observed then rejected while preserving unconfirmed sends", async () => {
   const tick = () => new Promise(resolve => setTimeout(resolve, 5));
   const big = "x".repeat(3000);
