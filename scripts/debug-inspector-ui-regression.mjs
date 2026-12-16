@@ -103,6 +103,46 @@ state.runInspectorFixture = async () => {
   button("debug.undo").click();
   await pause();
   must(rows().length === 39, "undo must remove exactly one edit");
+  const exportBtn = button("debug.export");
+  must(exportBtn, "export button must be visible");
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const originalExecCommand = document.execCommand;
+  let execCommandCalls = 0;
+  let copiedText = "";
+  const setClipboard = (value: unknown) => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value });
+  };
+  document.execCommand = ((...args: Parameters<Document["execCommand"]>) => {
+    execCommandCalls += 1;
+    return typeof originalExecCommand === "function" ? originalExecCommand.apply(document, args) : false;
+  }) as Document["execCommand"];
+  try {
+    setClipboard(undefined);
+    exportBtn.click();
+    await wait(() => exportBtn.textContent === i18n.t("debug.btnFailed"), "export did not report failure when clipboard API is missing");
+    must(exportBtn.title === i18n.t("debug.copyFailed"), "export failure tooltip missing when clipboard API is unavailable");
+    must(exportBtn.classList.contains(styles.toolBtnErr), "export button missing error style when clipboard API is unavailable");
+    must(execCommandCalls === 0, "execCommand must not be called when clipboard API is unavailable");
+
+    setClipboard({ writeText: async (text: string) => { copiedText = text; } });
+    exportBtn.click();
+    await wait(() => exportBtn.textContent === i18n.t("debug.btnCopied"), "export did not report copy success");
+    must(exportBtn.title === i18n.t("debug.copied"), "export success tooltip missing");
+    must(!exportBtn.classList.contains(styles.toolBtnErr), "export button must not have error style on copy success");
+    must(copiedText.includes("font-size:"), "copied export text missing CSS overrides");
+    must(execCommandCalls === 0, "execCommand must not be called on copy success");
+
+    setClipboard({ writeText: async () => { throw new Error("clipboard denied"); } });
+    exportBtn.click();
+    await wait(() => exportBtn.textContent === i18n.t("debug.btnFailed"), "export did not report copy failure on rejection");
+    must(exportBtn.title === i18n.t("debug.copyFailed"), "export failure tooltip missing on rejection");
+    must(exportBtn.classList.contains(styles.toolBtnErr), "export button missing error style on rejection");
+    must(execCommandCalls === 0, "execCommand must not be called on clipboard rejection");
+  } finally {
+    document.execCommand = originalExecCommand;
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else delete (navigator as any).clipboard;
+  }
   // Leave the requested nine-record case visible in the verification screenshot.
   clear(); await pause();
   for (const [prop, value] of moreEdits) await set(prop, value);

@@ -94,27 +94,15 @@ function structuralSelector(el: HTMLElement): string {
   return parts.join(" > ");
 }
 
-// Copy text to the clipboard, falling back to a hidden textarea + execCommand.
-// navigator.clipboard rejects in some webviews (no focus / no permission), and
-// the export must not silently fail — copying the tweaks out is the whole point.
+// Copy text to the clipboard via the Async Clipboard API.
+// Returns false when unavailable or rejected so the caller can show failure feedback.
 async function copyText(text: string): Promise<boolean> {
+  if (!navigator.clipboard?.writeText) return false;
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      const ok = document.execCommand("copy");
-      ta.remove();
-      return ok;
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
