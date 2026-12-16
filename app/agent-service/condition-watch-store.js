@@ -4,9 +4,18 @@ const path = require("node:path");
 const { openDatabase, transaction } = require("./inspiration-database");
 const { preparePrivateParent, fsyncPrivateParent } = require("./private-file");
 const { acquirePrivateWriterLease } = require("./private-writer-lease");
-const { fail, digest, normalizeDefinition, fields, isWatchId, at, watchUrl, isEventSource, validText } = require("./condition-watch-protocol");
+const { fail, digest, normalizeDefinition, fields, isWatchId, at, watchUrl, isEventSource, validText, MESSAGES } = require("./condition-watch-protocol");
 
+const { absenceReschedule, dailyRescheduleCheckpoint } = require("./tracking-reschedule");
+const { dailyCutoff, aggregate } = require("./tracking-plan-digest");
+const { ruleReceipt } = require("./tracking-execution");
 const { isGmail } = require("./composio-gmail-watch");
+const { FollowUpStore, migrateFollowUps } = require("./follow-up-store");
+const { isInvestigation, LIMITS } = require("./follow-up-investigation");
+
+const tracking = require("./tracking-tasks");
+const { validRuntimeModelSelection } = require("./runtime-model-selection");
+const archive = require("./tracking-usage-archive");
 
 const WATCH_DB = "condition-watches.sqlite";
 const WATCH_LOCK = "condition-watches.writer.lock";
@@ -80,16 +89,33 @@ function definitionKey(definition) {
   return digest(condition);
 }
 
+function resetPending(checkpoint) {
+  return { ...checkpoint, pending: null, validator: null,
+    ...(checkpoint.additional && { additional: { ...checkpoint.additional, pending: null, validator: null } }) };
+}
+
+function bindingMatchesPage(binding, page) {
+  return !!binding?.url && binding.url === page.url;
+}
+
 function validBinding(definition, binding) {
   if (binding === null) return true;
   if (isEventSource(definition.source)) return fields(binding, ["scope", "accountId", "userId", "triggerId", ...(definition.source.kind === "connector_event" ? ["provider", "mode"] : [])])
     && (definition.source.kind !== "connector_event" || validText(binding.provider, 60) && ["webhook","long_poll","event_stream"].includes(binding.mode))
     && /^[a-f0-9]{64}$/u.test(binding.scope) && [binding.accountId, binding.userId, binding.triggerId].every(value => validText(value, 200));
-  const localKey = ["log_file", "heartbeat_file"].includes(definition.source.kind) ? "parent" : definition.source.kind === "directory" ? "directory" : null;
-  if (localKey) return fields(binding, ["workspace", localKey])
+  const localKey = ["log_file", "heartbeat_file", "workspace_file"].includes(definition.source.kind) ? "parent" : definition.source.kind === "directory" ? "directory" : null;
+  if (localKey) return fields(binding, ["workspace", localKey, ...(definition.diagnosticLog ? ["diagnosticIdentity"] : [])])
+    && (!definition.diagnosticLog || typeof binding.diagnosticIdentity === "string" && /^[a-f0-9]{64}$/u.test(binding.diagnosticIdentity))
     && [binding.workspace, binding[localKey]].every(identity => Array.isArray(identity) && identity.length === 2
       && identity.every(part => typeof part === "string" && /^\d+$/u.test(part)));
+  if (definition.source.comparePath) return fields(binding, ["url", "document"])
+    && binding.url === require("./follow-up-github").pullUrl(definition.source)
+    && !!binding.document && validBinding({ source: { kind: "workspace_file" } }, binding.document);
+  if (definition.source.kind === "github_activity") return fields(binding, ["url","repoId"])
+    && Number.isSafeInteger(binding.repoId) && binding.repoId > 0
+    && binding.url === require("./tracking-github-activity").activityUrl(definition.source);
   if (!fields(binding, ["url"]) || typeof binding.url !== "string") return false;
+  if (definition.source.kind === "github_pr") return binding.url === require("./follow-up-github").pullUrl(definition.source);
   return watchUrl(binding.url).origin === watchUrl(definition.source.url).origin;
 }
 
@@ -102,6 +128,8 @@ function validLogCursor(cursor) {
 
 function nextSlot(watch, now) {
   if (isEventSource(watch.definition.source)) return watch.definition.deadlineAt;
+  // While the due read is in flight, reserve a fresh slot for recovery.
+  if (watch.definition.source.kind === "github_activity") return Math.max(now + 60_000, watch.definition.predicate.at);
   const interval = watch.definition.intervalMs;
   const nextAt = now < watch.anchorAt ? watch.anchorAt : now + interval - ((now - watch.anchorAt) % interval);
   return Math.min(nextAt, watch.definition.deadlineAt ?? Infinity);
@@ -114,7 +142,12 @@ function verifyWatchRows(db) {
     const group = target?.kind === "group";
     const scopeFields = group ? ["kind", "profileId", "ownerScope", "groupId", "memberId", "messageId"]
       : ["kind", "profileId", "sessionKey", "sessionId", "messageId"];
+    if (group && definition.source.compareHistory) scopeFields.push("groupProof");
     if (!isWatchId(watch.id) || !fields(target, scopeFields, ["sourceMessageIds", "updateMessageId"]) || !["group", "chat"].includes(target.kind)
+      || watch.modelSelection != null && (group || !validRuntimeModelSelection(watch.modelSelection))
+      || definition.additionalPage && (group || !target.updateMessageId || !target.sourceMessageIds?.length
+        || bindingMatchesPage(watch.binding, definition.additionalPage))
+      || group && definition.source.compareHistory && !/^[a-f0-9]{64}$/u.test(target.groupProof)
       || target.updateMessageId !== undefined && !validText(target.updateMessageId, 256)
       || target.sourceMessageIds !== undefined && (!Array.isArray(target.sourceMessageIds) || target.sourceMessageIds.length > 32
         || target.sourceMessageIds.some(id => !validText(id, 256)))
@@ -145,12 +178,20 @@ function migrateAgentReview(db) {
 }
 
 class ConditionWatchStore {
-  constructor({ paths, now = Date.now }) {
+  constructor({ paths, now = Date.now, upgradeFollowUps = true }) {
     this.paths = paths;
+    this.upgradeFollowUps = upgradeFollowUps;
+    this.hasFollowUps = false;
     this.now = now;
     this.filePath = path.join(paths.stateDir, WATCH_DB);
     this.db = null;
     this.poisoned = false;
+    this.followUps = new FollowUpStore({
+      database: () => { this.#ready(); return this.db; },
+      write: action => this.#write(action), now, reviewLimits: REVIEW_LIMITS,
+      markResume: row => tracking.markResume(this.db, row),
+      transition: (prior, row) => tracking.recordTransition(this.db, prior, row, this.now()),
+    });
   }
 
   open() {
@@ -172,10 +213,18 @@ class ConditionWatchStore {
         "CREATE TABLE watch_setups(id TEXT PRIMARY KEY, destination_key TEXT NOT NULL, updated_at INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));" +
         "CREATE INDEX watch_setups_scope ON watch_setups(destination_key,updated_at); PRAGMA user_version=5;"
       ));
-      if (![0, 1, 2, 3, 4, 5].includes(version) || this.db.prepare("PRAGMA quick_check").get().quick_check !== "ok") fail("WATCH_UNAVAILABLE");
+      if (![0, 1, 2, 3, 4, 5, 6].includes(version) || this.db.prepare("PRAGMA quick_check").get().quick_check !== "ok") fail("WATCH_UNAVAILABLE");
       if (this.db.prepare("SELECT count(*) AS count FROM watches").get().count > 128) fail("WATCH_UNAVAILABLE");
       verifyWatchRows(this.db);
+      // Leave v5 readable by older builds until the feature is opted in.
+      this.hasFollowUps = version === 6 || this.upgradeFollowUps;
+      if (version < 6 && this.upgradeFollowUps) transaction(this.db, () => migrateFollowUps(this.db));
+      if (this.hasFollowUps) this.followUps.verify(this.db);
       this.db.exec("CREATE INDEX IF NOT EXISTS events_activity ON events(created_at DESC,id DESC)");
+      transaction(this.db, () => {
+        tracking.installTracking(this.db, this.hasFollowUps);
+        archive.prune(this.db, this.now());
+      });
       this.lease = lease;
       this.poisoned = false;
       return this;
@@ -204,7 +253,8 @@ class ConditionWatchStore {
     this.#ready();
     try { return transaction(this.db, action); }
     catch (error) {
-      if (/^SQLITE_(?:IOERR|CORRUPT|NOTADB|FULL)/u.test(error.code || "")) this.poisoned = true;
+      if (/^SQLITE_(?:IOERR|CORRUPT|NOTADB|FULL)/u.test(error.code || "")
+        || error.code === "ERR_SQLITE_ERROR" && [10, 11, 13, 26].includes(error.errcode & 255)) this.poisoned = true;
       throw error;
     }
   }
@@ -212,6 +262,22 @@ class ConditionWatchStore {
   get(id) {
     this.#ready();
     return parse(this.db.prepare("SELECT data FROM watches WHERE id=?").get(id));
+  }
+
+  githubQuota() {
+    this.#ready();
+    const row = this.db.prepare("SELECT resume_at AS resumeAt,calls FROM tracking_github_quota WHERE id=1").get();
+    if (!row) return { resumeAt: 0, calls: [] };
+    const calls = JSON.parse(row.calls);
+    if (!Number.isSafeInteger(row.resumeAt) || row.resumeAt < 0 || !Array.isArray(calls)
+      || calls.length > LIMITS.hourlyGithub || calls.some(time => !Number.isSafeInteger(time) || time < 0)) fail("WATCH_UNAVAILABLE");
+    return { resumeAt: row.resumeAt, calls };
+  }
+
+  saveGithubQuota(resumeAt, calls) {
+    // Shared anonymous allowance. No account, repository, URL or response.
+    this.#write(() => this.db.prepare("INSERT OR REPLACE INTO tracking_github_quota(id,resume_at,calls) VALUES(1,?,?)")
+      .run(resumeAt, JSON.stringify(calls)));
   }
 
   getSetup(target, id) {
@@ -275,7 +341,54 @@ class ConditionWatchStore {
     return { watches: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
   }
 
-  #put(watch) {
+  // Bounded by the existing per-profile alert limit. No second scheduler or
+  // copy of a merchant URL, price series or conversation is needed.
+  followUpWatches(profileId, includeOrdinary = false) {
+    this.#ready();
+    return this.db.prepare(`SELECT data FROM watches WHERE profile_id=? AND state NOT IN ('draft','completed')
+      AND (?=1 OR json_extract(data,'$.definition.source.kind') IN ('github_pr','workspace_file') OR
+        (json_extract(data,'$.definition.source.kind')='product_offer'
+         AND json_extract(data,'$.definition.source.compareHistory')=1)) ORDER BY id`).all(profileId, Number(includeOrdinary)).map(parse);
+  }
+
+  trackingRows(profileId, history, sessionKey = null) {
+    this.#ready();
+    return this.db.prepare(`SELECT data FROM tracking_tasks WHERE profile_id=? AND closed=?
+      AND json_extract(data,'$.target.kind')='chat' AND (? IS NULL OR json_extract(data,'$.target.sessionKey')=?)`)
+      .all(profileId, Number(history), sessionKey, sessionKey).map(parse);
+  }
+
+  publishedFileReceipt(watch, version) {
+    this.#ready();
+    const current = this.db.prepare(`SELECT json_extract(data,'$.receipt.messageId') AS messageId
+      FROM events WHERE watch_id=? AND state='published' AND json_extract(data,'$.epoch')=?
+      AND json_extract(data,'$.evidence.version')=? AND json_extract(data,'$.evidence.stamp')=?
+      ORDER BY seq DESC LIMIT 1`).get(watch.id, watch.epoch, version, watch.checkpoint?.stamp ?? null);
+    return current?.messageId;
+  }
+
+  trackingChatUpdate(id) {
+    this.#ready();
+    const receipt = this.db.prepare(`SELECT h.changes,d.data FROM tracking_history h
+      LEFT JOIN tracking_schedule_changes d ON d.seq=h.seq
+      WHERE h.task_id=? AND h.kind='chat_updated' ORDER BY h.seq DESC LIMIT 1`).get(id);
+    return { changes: receipt?.changes.split(",").filter(k => tracking.CHANGES.has(k)) ?? [],
+      ...(receipt?.data && { scheduleChange: JSON.parse(receipt.data) }) };
+  }
+
+  trackingChanges(id) {
+    return this.trackingChatUpdate(id).changes;
+  }
+
+  trackingDetail(row) {
+    this.#ready();
+    return tracking.trackingDetail(this.db, row, this.now());
+  }
+
+  #put(watch, changes) {
+    tracking.recordTransition(this.db, this.get(watch.id), watch, this.now(), changes);
+    if (this.hasFollowUps && ["blocked","paused","completed","draft"].includes(watch.state))
+      this.followUps.updateSequencesInTransaction(watch);
     this.db.prepare(`INSERT INTO watches(id,profile_id,destination_key,spec_key,state,next_at,data) VALUES(?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET spec_key=excluded.spec_key,state=excluded.state,next_at=excluded.next_at,data=excluded.data`)
       .run(watch.id, watch.target.profileId, destinationKey(watch.target), definitionKey(watch.definition),
@@ -305,15 +418,27 @@ class ConditionWatchStore {
     if (this.db.prepare("SELECT count(*) AS count FROM operations").get().count >= MAX_OPERATIONS) fail("WATCH_CAPACITY");
   }
 
+  // Public mutations normally run inside operation(). The offline importer
+  // and direct store callers also need the source and its dependent plans
+  // committed or rolled back together. Never nest BEGIN IMMEDIATE.
+  #mutate(apply) {
+    this.#ready();
+    return (this.db.isTransaction ?? this.db.inTransaction) === false ? this.#write(apply) : apply();
+  }
+
   create(id, definition, target) {
+    return this.#mutate(() => this.#create(id, definition, target));
+  }
+
+  #create(id, definition, target) {
     const existing = this.db.prepare(`SELECT data FROM watches WHERE destination_key=? AND spec_key=?
       AND state IN ('draft','enabled','paused','blocked','finishing') ORDER BY id`)
       .all(destinationKey(target), definitionKey(definition)).map(parse);
     const prior = existing.find(item => item.definition.intervalMs === definition.intervalMs);
     if (prior) return prior;
     const total = this.db.prepare("SELECT count(*) AS count FROM watches").get().count;
-    const owned = this.db.prepare("SELECT count(*) AS count FROM watches WHERE profile_id=?").get(target.profileId).count;
-    if (total >= 128 || owned >= 32) fail("WATCH_CAPACITY");
+    const owned = this.db.prepare("SELECT count(*) AS count FROM watches WHERE profile_id=? AND state!='completed'").get(target.profileId).count;
+    if (total >= 128 || owned >= 100) fail("WATCH_CAPACITY");
     return this.#put({ id, target, definition, ...(isGmail(definition.source) && { mailDelivery: definition.stopAfterDelivery ? "immediate" : definition.source.mail?.delivery ?? "digest" }), state: "draft", revision: 1, version: 1, epoch: 1,
       nextDueAt: null, anchorAt: null, test: null, binding: null, checkpoint: null, failure: null,
       reason: null, createdAt: this.now(), updatedAt: this.now() });
@@ -328,6 +453,124 @@ class ConditionWatchStore {
   }
 
   update(watch, definition, updateMessageId) {
+    return this.#mutate(() => this.#update(watch, definition, updateMessageId));
+  }
+
+  setModel(watch, modelSelection) {
+    return this.#mutate(() => {
+      const live = this.require(watch.id, watch.target, watch.revision);
+      if (live.target.kind !== "chat" || ["draft", "completed"].includes(live.state)
+        || modelSelection !== null && !validRuntimeModelSelection(modelSelection)) fail("WATCH_INVALID");
+      return this.#put({ ...live, modelSelection, revision: live.revision + 1, updatedAt: this.now() });
+    });
+  }
+
+  // A confirmed amendment cannot replace the source or implicitly bind a
+  // different account. Fence in-flight work before installing the new plan.
+  replan(watch, definition, updateMessageId, changes, confirmationId, diagnosticIdentity) {
+    return this.#replan(watch, definition, updateMessageId, changes, confirmationId, false, diagnosticIdentity);
+  }
+
+  editPrice(watch, definition) {
+    if (watch.definition.source.kind !== "product_offer" || !["lt","lte"].includes(watch.definition.predicate.op)
+      || digest({ ...definition.predicate, value: watch.definition.predicate.value }) !== digest(watch.definition.predicate))
+      fail("WATCH_INVALID");
+    return this.#replan(watch, definition, null, ["predicate","name","intervalMs"], null, true);
+  }
+
+  #replan(watch, definition, updateMessageId, changes, confirmationId, fromPanel = false, diagnosticIdentity) {
+    return this.#mutate(() => {
+      const live = this.require(watch.id, watch.target, watch.revision);
+      const now = this.now();
+      const prior = live.definition;
+      const changed = key => digest(prior[key] ?? null) !== digest(definition[key] ?? null);
+      const keys = [...new Set([...Object.keys(prior), ...Object.keys(definition)])].filter(changed);
+      if (!["enabled", "paused"].includes(live.state) || !live.binding || live.target.kind !== "chat"
+        || !fromPanel && !validText(updateMessageId, 256) || !keys.length || keys.some(k => !tracking.CHANGES.has(k) || !changes.includes(k))
+        || digest(normalizeDefinition(definition)) !== digest(definition)
+        || (definition.deadlineAt ?? Infinity) <= now) fail("WATCH_CONFLICT");
+      const moved = absenceReschedule(prior, definition, now);
+      const daily = definition.predicate.op === "missing_daily";
+      const activity = definition.source.kind === "github_activity";
+      if (moved && (fromPanel || !validText(confirmationId, 256) || confirmationId === updateMessageId
+        || daily && !(live.checkpoint?.dueAt > now))) fail("WATCH_CONFLICT");
+      const pageChange = changed("additionalPage");
+      if (pageChange && (fromPanel || !validText(confirmationId, 256) || confirmationId === updateMessageId
+        || definition.additionalPage && (prior.additionalPage || bindingMatchesPage(live.binding, definition.additionalPage)))) fail("WATCH_CONFLICT");
+      const binding = { ...live.binding };
+      if (changed("diagnosticLog")) {
+        if (definition.diagnosticLog) binding.diagnosticIdentity = diagnosticIdentity;
+        else delete binding.diagnosticIdentity;
+        if (!validBinding(definition, binding)) fail("WATCH_SOURCE_DENIED");
+      }
+      const target = { ...live.target };
+      if (!fromPanel) {
+        target.updateMessageId = confirmationId ?? updateMessageId;
+        target.sourceMessageIds = [...new Set([...(target.sourceMessageIds ?? [target.messageId]), live.target.updateMessageId, updateMessageId].filter(Boolean))];
+        if (target.sourceMessageIds.length > 32 || !validText(target.updateMessageId, 256)) fail("WATCH_CAPACITY");
+      }
+      const duplicate = this.db.prepare(`SELECT 1 FROM watches WHERE destination_key=? AND spec_key=? AND id<>?
+        AND state NOT IN ('draft','completed') AND json_extract(data,'$.definition.intervalMs') IS ?`)
+        .get(destinationKey(target),definitionKey(definition),live.id,definition.intervalMs);
+      if (duplicate) fail("WATCH_CONFLICT");
+      // Changing the label or cadence does not change the meaning of an
+      // observation. Preserve in-flight work and the epoch bound by other plans.
+      const dailyTiming = moved ? {} : this.#dailyTiming(live, definition, now);
+      if (keys.every(k => k === "name" || k === "intervalMs")) {
+        const timing = changed("intervalMs") && live.state === "enabled" && !isEventSource(definition.source)
+          ? { anchorAt: now, nextDueAt: Math.min(Math.max(now + definition.intervalMs, live.failure?.until ?? 0),
+              definition.deadlineAt ?? Infinity, definition.predicate.at ?? live.checkpoint?.dueAt ?? Infinity) }
+          : {};
+        return this.#put({ ...live, target, definition, ...timing, ...dailyTiming, updatedAt: now, revision: live.revision + 1 }, keys);
+      }
+      // Dependent plans refer to the previous epoch. Do not leave their
+      // steps waiting for facts which that epoch can never publish again.
+      if (this.hasFollowUps && live.state === "enabled") this.followUps.updateSequencesInTransaction(live);
+      this.#revoke(live,"definition_changed");
+      let checkpoint = live.checkpoint;
+      if (moved && daily) checkpoint = dailyRescheduleCheckpoint(live, definition, now);
+      else if (moved && !activity) {
+        // The deadline moves, but evidence of a prior gap must survive.
+        // Preserve the old directory stamp across cancellation of an in-flight read.
+        if (!checkpoint?.directoryStamp || checkpoint.observedAt > now) fail("WATCH_CONFLICT");
+        const previousIntervalMs = checkpoint.previousIntervalMs ?? prior.intervalMs;
+        checkpoint = { ...checkpoint, previousIntervalMs,
+          coverageGap: !!checkpoint.coverageGap || now - checkpoint.observedAt >= 2 * previousIntervalMs };
+      } else if (checkpoint && (changed("predicate") || changed("confirmation"))) {
+        checkpoint = { ...checkpoint, pending: null, validator: null, suspect: null };
+        if (changed("predicate") && checkpoint.baseline && Object.hasOwn(checkpoint.baseline,"matched"))
+          checkpoint.baseline = { ...checkpoint.baseline, matched: false };
+      }
+      if (checkpoint?.additional && (pageChange || changed("confirmation"))) {
+        checkpoint = { ...checkpoint };
+        if (pageChange) delete checkpoint.additional;
+        else checkpoint.additional = { ...checkpoint.additional, pending: null, validator: null };
+      }
+      const push = isEventSource(definition.source);
+      // Public history has no polling interval. File sources re-sample now
+      // to bridge the two schedules and cap every future slot at the new cutoff.
+      const nextDueAt = live.state === "paused" ? null : push ? definition.deadlineAt
+        : activity ? definition.predicate.at : moved || pageChange && definition.additionalPage ? now : Math.min(definition.deadlineAt ?? Infinity, definition.predicate.at ?? checkpoint?.dueAt ?? Infinity, now + definition.intervalMs,
+          changed("intervalMs") ? Infinity : live.nextDueAt ?? Infinity);
+      return this.#put({ ...live, target, definition, binding, checkpoint, nextDueAt, ...dailyTiming,
+        anchorAt: moved || changed("intervalMs") ? now : live.anchorAt,
+        ...((moved || pageChange) && !live.failure && { reason: null }),
+        ...(isGmail(definition.source) && { mailDelivery: definition.stopAfterDelivery ? "immediate" : definition.source.mail?.delivery ?? "digest" }),
+        revision: live.revision + 1, version: live.version + 1, epoch: live.epoch + 1,
+        test: null, updatedAt: now }, keys);
+    });
+  }
+
+  #dailyTiming(watch, definition, now) {
+    if (watch.state !== "enabled" || definition.predicate.op !== "missing_daily" || !watch.checkpoint
+      || definition.intervalMs === watch.definition.intervalMs) return {};
+    // Sample the transition using the interval in force at the previous read.
+    const previousIntervalMs = watch.checkpoint.previousIntervalMs ?? watch.definition.intervalMs;
+    return { checkpoint: { ...watch.checkpoint, previousIntervalMs },
+      nextDueAt: Math.min(watch.checkpoint.dueAt, Math.max(now, watch.failure?.until ?? 0)) };
+  }
+
+  #update(watch, definition, updateMessageId) {
     const changed = definitionKey(definition) !== definitionKey(watch.definition);
     const intervalChanged = definition.intervalMs !== watch.definition.intervalMs;
     const now = this.now();
@@ -342,31 +585,64 @@ class ConditionWatchStore {
       Object.assign(patch, { state: "draft", version: watch.version + 1, epoch: watch.epoch + 1,
         nextDueAt: null, anchorAt: null, checkpoint: null, mailSync: null, test: null, binding: null, failure: null, reason: null });
     } else if (intervalChanged && watch.state === "enabled") {
-      Object.assign(patch, { anchorAt: now, nextDueAt: Math.max(now + definition.intervalMs, watch.failure?.until ?? 0) });
+      Object.assign(patch, { anchorAt: now, nextDueAt: Math.min(Math.max(now + definition.intervalMs, watch.failure?.until ?? 0),
+        definition.predicate.at ?? watch.checkpoint?.dueAt ?? definition.deadlineAt ?? Infinity), ...this.#dailyTiming(watch, definition, now) });
     }
     return this.#put({ ...watch, ...patch });
   }
 
   setEnabled(watch, enabled, eventBinding = null, startedAt = null) {
+    return this.#mutate(() => this.#setEnabled(watch, enabled, eventBinding, startedAt));
+  }
+
+  #setEnabled(watch, enabled, eventBinding, startedAt) {
     const now = this.now();
     if (enabled) {
       if (watch.state === "enabled" || watch.state === "finishing") return watch;
-      if (watch.state === "completed" || (watch.definition.deadlineAt ?? Infinity) <= now) fail("WATCH_CONFLICT");
-      const reusable = watch.binding && watch.state === "paused";
+      if (watch.state === "completed" || (watch.definition.deadlineAt ?? watch.definition.predicate.at ?? Infinity) <= now) fail("WATCH_CONFLICT");
+      const reusable = tracking.canResumeWatch(watch, now);
       if (!reusable && (watch.test?.ok !== true || watch.test.expiresAt <= now
         || watch.test.version !== watch.version || watch.test.epoch !== watch.epoch)) fail("WATCH_TEST_REQUIRED");
       const mailbox = eventBinding?.mailbox;
       if (mailbox) { const { mailbox: _baseline, ...identity } = eventBinding; eventBinding = identity; }
       const binding = isEventSource(watch.definition.source) ? eventBinding : reusable ? watch.binding : watch.test.binding;
       if (!binding || !validBinding(watch.definition, binding)) fail("WATCH_TEST_REQUIRED");
-      const checkpoint = watch.definition.source.kind === "log_file" && !reusable
+      let checkpoint = watch.definition.source.kind === "log_file" && !reusable
         ? { logCursor: watch.test.logCursor, observedAt: null }
         : (reusable && !isEventSource(watch.definition.source) || digest(watch.binding) === digest(binding)) ? watch.checkpoint : null;
+      if (isInvestigation(watch.definition.source)) {
+        checkpoint = { submitted: watch.checkpoint?.submitted ?? [], ...((watch.definition.source.kind === "workspace_file" || watch.definition.source.comparePath)
+          && { identity: (reusable ? watch.checkpoint : watch.test)?.identity ?? null }) };
+      }
+      if (watch.definition.predicate.op === "missing_at") {
+        if (watch.anchorAt !== null) checkpoint = { ...watch.checkpoint, coverageGap: true };
+        else {
+          if (!watch.test?.directoryStamp || watch.test.observedAt > now) fail("WATCH_TEST_REQUIRED");
+          checkpoint = { directoryStamp: watch.test.directoryStamp, observedAt: now, fromAt: now, coverageGap: false };
+        }
+      }
+      if (watch.definition.predicate.op === "missing_daily") {
+        // Explicit resumption begins a fresh window. Never backfill an
+        // unverified day or infer absence from a period the user paused.
+        const next = require("./tracking-daily-file").initialDailyFile(watch.definition, now);
+        // An edit can move tomorrow's cutoff to a later local time.
+        // Do not reopen today's completed report when resuming the task.
+        if (checkpoint?.dueAt >= next.dueAt) {
+          // If the new reporting period has not started yet, the user
+          // resumed before its beginning. Otherwise the pause is a gap.
+          next.coverageGap = checkpoint.dueAt === next.dueAt;
+          next.dueAt = checkpoint.dueAt;
+          next.seen = checkpoint.seen;
+        }
+        checkpoint = next;
+      }
       const enabledWatch = this.#put({ ...watch, state: "enabled", epoch: watch.epoch + 1, revision: watch.revision + 1,
-        nextDueAt: isEventSource(watch.definition.source) ? watch.definition.deadlineAt : now,
+        ...(watch.reason === "WATCH_BUDGET_EXHAUSTED" && { budget: null }),
+        nextDueAt: isEventSource(watch.definition.source) ? watch.definition.deadlineAt
+          : watch.definition.source.kind === "github_activity" ? watch.definition.predicate.at : now,
         anchorAt: startedAt ?? now, binding, checkpoint,
         ...(mailbox && { mailSync: { ...mailbox, fromAt: startedAt ?? now, retryAt: now, gap: null } }), failure: null, reason: null, updatedAt: now });
-      if (!reusable && watch.definition.source.kind === "product_offer" && watch.test.initialEvaluation
+      if (!reusable && watch.definition.source.kind === "product_offer" && !watch.definition.source.compareHistory && watch.test.initialEvaluation
         && now - watch.test.observedAt < Math.min(watch.definition.intervalMs, 60000)) {
         const check = { id: digest([watch.id, enabledWatch.epoch, "initial_offer"]), watchId: watch.id, epoch: enabledWatch.epoch, version: watch.version,
           scheduledAt: now, startedAt: watch.test.observedAt, finishedAt: null, outcome: "reading", reason: null, eventId: null, coverageGap: false };
@@ -380,10 +656,27 @@ class ConditionWatchStore {
     if (watch.state === "paused" || watch.state === "completed") return watch;
     this.#revoke(watch, "paused");
     return this.#put({ ...watch, state: "paused", epoch: watch.epoch + 1, revision: watch.revision + 1,
-      nextDueAt: null, checkpoint: watch.checkpoint ? { ...watch.checkpoint, pending: null } : null, reason: "paused", updatedAt: now });
+      nextDueAt: null, checkpoint: watch.checkpoint?.additional ? resetPending(watch.checkpoint)
+        : watch.checkpoint ? { ...watch.checkpoint, pending: null,
+          ...(watch.definition.source.compareHistory && { suspect: null, validator: null }) } : null,
+      reason: "paused", updatedAt: now });
+  }
+
+  // Ending an ordinary watch keeps its historical notices and operation receipts.
+  finishWatch(watch) {
+    return this.#mutate(() => {
+      this.#revoke(watch, "canceled");
+      return this.#put({ ...watch, state: "completed", reason: "canceled", epoch: watch.epoch + 1,
+        nextDueAt: null, revision: watch.revision + 1, updatedAt: this.now() });
+    });
   }
 
   delete(watch) {
+    return this.#mutate(() => this.#delete(watch));
+  }
+
+  #delete(watch) {
+    if (this.hasFollowUps) this.followUps.updateSequencesInTransaction(watch);
     // Keep the bounded idempotency receipts. A delayed replay must not recreate this ID.
     this.db.prepare("DELETE FROM operations WHERE watch_id=?").run(watch.id);
     this.db.prepare("INSERT INTO operations VALUES(?,?,?,?,?)")
@@ -402,6 +695,22 @@ class ConditionWatchStore {
     return !!this.db.prepare("SELECT 1 FROM operations WHERE id=?").get(id);
   }
 
+  activationCandidates(target, messageId) {
+    this.#ready();
+    return this.db.prepare(`SELECT data FROM watches WHERE destination_key=? AND profile_id=?
+      AND json_extract(data,'$.target.messageId')=? AND state IN ('enabled','finishing','completed')`)
+      .all(destinationKey(target), target.profileId, messageId).map(parse);
+  }
+
+  hasSetupActivation(id, runId, start, finish = null) {
+    this.#ready();
+    if (!isWatchId(id) || !validText(runId, 256) || !at(start) || finish !== null && !at(finish)) return false;
+    // A draft or a later manual activation must not mask the original turn's interruption.
+    return this.db.prepare(`SELECT count(*) AS n FROM operations
+      WHERE watch_id=? AND id IN (?,?) AND created_at BETWEEN ? AND ? AND json_extract(data,'$.watchId')=?`)
+      .get(id, "setup:" + id, "enable:" + digest([id, runId]), start, finish ?? this.now(), id).n === 2;
+  }
+
   #revoke(watch, reason) {
     const now = this.now();
     const checks = this.db.prepare("SELECT data FROM checks WHERE watch_id=? AND state='reading'").all(watch.id);
@@ -416,8 +725,33 @@ class ConditionWatchStore {
     }
   }
 
+  withdrawSource({ profileId, sessionId, eventId }) {
+    return this.#write(() => {
+      const now = this.now();
+      const matches = target => target.kind === "chat" && target.profileId === profileId && target.sessionId === sessionId
+        && (target.messageId === eventId || target.updateMessageId === eventId || target.sourceMessageIds?.includes(eventId));
+      const followIds = this.hasFollowUps ? this.followUps.withdrawInTransaction(profileId, matches, now) : [];
+      this.db.prepare(`UPDATE watch_setups SET data=json_set(data,'$.state','canceled'),updated_at=?
+        WHERE json_extract(data,'$.state')='pending' AND json_extract(data,'$.followUpOwner.profileId')=?
+        AND json_extract(data,'$.followUpOwner.sessionId')=?
+        AND EXISTS(SELECT 1 FROM json_each(watch_setups.data,'$.refs') ref WHERE json_extract(ref.value,'$.id')=?)`)
+        .run(now, profileId, sessionId, eventId);
+      const watchIds = [];
+      for (const record of this.db.prepare("SELECT data FROM watches WHERE profile_id=? AND state IN ('enabled','finishing')").all(profileId)) {
+        const watch = parse(record);
+        if (!matches(watch.target)) continue;
+        this.#revoke(watch, "WATCH_TARGET_INVALID");
+        this.#put({ ...watch, state: "blocked", test: null, reason: "WATCH_TARGET_INVALID", nextDueAt: null,
+          epoch: watch.epoch + 1, revision: watch.revision + 1, updatedAt: now });
+        watchIds.push(watch.id);
+      }
+      return { followIds, watchIds };
+    });
+  }
+
   pauseProfile(profileId) {
     this.#write(() => {
+      if (this.hasFollowUps) this.followUps.pauseProfileInTransaction(profileId);
       for (const row of this.db.prepare("SELECT data FROM watches WHERE profile_id=? AND state IN ('enabled','finishing','completed')").all(profileId)) {
         const watch = parse(row);
         if (watch.state === "completed") this.#revoke(watch, "paused");
@@ -428,14 +762,22 @@ class ConditionWatchStore {
 
   purgeProfile(profileId) {
     this.#write(() => {
+      this.db.prepare("DELETE FROM watch_setups WHERE json_extract(data,'$.followUpOwner.profileId')=?").run(profileId);
+      if (this.hasFollowUps) this.db.prepare("DELETE FROM follow_ups WHERE profile_id=?").run(profileId);
       this.db.prepare("DELETE FROM operations WHERE watch_id IN (SELECT id FROM watches WHERE profile_id=?)").run(profileId);
       this.db.prepare("DELETE FROM watches WHERE profile_id=?").run(profileId);
       this.db.prepare("DELETE FROM review_attempts WHERE profile_id=?").run(profileId);
     });
   }
 
-  recover({ restore = false } = {}) {
+  recover({ restore = false, priceHistory = true } = {}) {
     this.#write(() => {
+      if (this.hasFollowUps) this.followUps.recoverInTransaction(restore, priceHistory);
+      if (!restore && !priceHistory) {
+        for (const row of this.db.prepare(`SELECT data FROM watches WHERE state IN ('enabled','finishing','blocked')
+          AND (json_extract(data,'$.definition.source.compareHistory')=1
+            OR json_extract(data,'$.definition.source.kind') IN ('github_pr','workspace_file'))`).all()) this.setEnabled(parse(row), false);
+      }
       const now = this.now();
       for (const row of this.db.prepare(`SELECT data FROM events WHERE state='published'
         AND json_extract(data,'$.systemState')='submitting'`).all()) {
@@ -457,10 +799,19 @@ class ConditionWatchStore {
         this.#settleCheck(check, "interrupted", "service_restarted", now);
         const watch = this.get(check.watchId);
         if (!restore && watch?.epoch === check.epoch && watch.state === "enabled") {
-          this.#put({ ...watch, nextDueAt: Math.max(now, check.scheduledAt + 1) });
+          tracking.markResume(this.db, watch);
+          this.#put({ ...watch, nextDueAt: Math.max(now, check.scheduledAt + 1),
+            ...((watch.checkpoint?.pending || watch.checkpoint?.additional?.pending) && { checkpoint: resetPending(watch.checkpoint) }) });
         }
       }
-      if (!restore) return;
+      if (!restore) {
+        for (const row of this.db.prepare(`SELECT data FROM watches WHERE state='enabled'
+          AND json_extract(data,'$.definition.predicate.op') IN ('missing_at','missing_daily')`).all()) {
+          const watch = parse(row);
+          this.#put({ ...watch, checkpoint: { ...watch.checkpoint, coverageGap: true } });
+        }
+        return;
+      }
       this.db.prepare("UPDATE watch_setups SET data=json_set(data,'$.state','canceled'),updated_at=? WHERE json_extract(data,'$.state')='pending'").run(now);
       for (const row of this.db.prepare("SELECT data FROM watches").all()) {
         const watch = parse(row);
@@ -478,8 +829,13 @@ class ConditionWatchStore {
 
   due(now, limit = 16) {
     this.#ready();
-    return this.db.prepare("SELECT data FROM watches WHERE state='enabled' AND next_at<=? ORDER BY next_at,id LIMIT ?")
-      .all(now, limit).map(parse);
+    // Rank the small keys before loading full definitions. Taking the first
+    // 16 records first would hide another agent behind a large overdue batch.
+    return this.db.prepare(`WITH candidates AS (
+      SELECT id, next_at, row_number() OVER (PARTITION BY profile_id ORDER BY next_at,id) AS turn
+      FROM watches WHERE state='enabled' AND next_at<=?)
+      SELECT w.data FROM candidates c JOIN watches w ON w.id=c.id
+      ORDER BY c.turn,c.next_at,c.id LIMIT ?`).all(now, limit).map(parse);
   }
 
   nextWake() {
@@ -501,13 +857,29 @@ class ConditionWatchStore {
   }
 
   block(id, reason) {
-    return this.#write(() => {
-      const watch = this.require(id);
-      if (!["enabled", "finishing"].includes(watch.state)) return watch;
-      this.#revoke(watch, reason);
-      return this.#put({ ...watch, state: "blocked", nextDueAt: null, reason, test: null,
-        epoch: watch.epoch + 1, revision: watch.revision + 1, updatedAt: this.now() });
+    return this.#write(() => this.#block(this.require(id), reason));
+  }
+
+  recheckActivity(watch) {
+    return this.#mutate(() => {
+      const row = this.require(watch.id, watch.target, watch.revision);
+      const now = this.now();
+      if (!tracking.canRecheckActivity(row, now) || this.db.prepare(`SELECT 1 FROM events
+        WHERE watch_id=? AND state IN ('published','writing','needs_verification') LIMIT 1`).get(row.id)) fail("WATCH_CONFLICT");
+      // Retry the original window, with the original repository binding. No
+      // new target, permission, deadline or external action may be supplied.
+      const next = { ...row, state: "enabled", reason: "activity_recheck_requested", failure: null,
+        nextDueAt: now, epoch: row.epoch + 1, revision: row.revision + 1, updatedAt: now };
+      tracking.markResume(this.db, next);
+      return this.#put(next);
     });
+  }
+
+  #block(watch, reason) {
+    if (!["enabled", "finishing"].includes(watch.state)) return watch;
+    this.#revoke(watch, reason);
+    return this.#put({ ...watch, state: "blocked", nextDueAt: null, reason, test: null,
+      epoch: watch.epoch + 1, revision: watch.revision + 1, updatedAt: this.now() });
   }
 
   expire(watch, now) {
@@ -519,8 +891,13 @@ class ConditionWatchStore {
     });
   }
 
-  #backlog(watchId) {
-    return this.db.prepare(`SELECT count(*) AS count FROM events WHERE watch_id=? AND state IN ${PENDING}`).get(watchId).count;
+  #backlog(watchId, daily = false) {
+    if (!daily) return this.db.prepare(`SELECT count(*) AS count FROM events WHERE watch_id=? AND state IN ${PENDING}`).get(watchId).count;
+    // Members require no independent action. Bound retained evidence too,
+    // including manual bursts and failed deliveries spanning several days.
+    const { total, leaders } = this.db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE state!='digest_member') AS leaders
+      FROM events WHERE watch_id=? AND state IN ${PENDING}`).get(watchId);
+    return total >= MAX_HISTORY ? MAX_PENDING : leaders;
   }
 
   eventWatches(triggerId = null) {
@@ -570,6 +947,21 @@ class ConditionWatchStore {
     });
   }
 
+  signalPull(watch, id) {
+    return this.#write(() => {
+      const current = this.get(watch.id);
+      const now = this.now();
+      const key = digest([watch.id, watch.epoch, id]);
+      if (current?.epoch !== watch.epoch || current.state !== "enabled" || current.definition.source.kind !== "github_pr"
+        || current.hints?.includes(key) || (current.definition.deadlineAt ?? Infinity) <= now) return false;
+      // Coalesce bursts and retain backoff. Do not reuse a scheduled slot
+      // even if the wall clock has not advanced during webhook delivery.
+      const due = Math.max(now, (current.checkpoint?.observedAt ?? current.anchorAt) + 60_000, current.failure?.until ?? 0);
+      this.#put({ ...current, hints: [...(current.hints ?? []).slice(-63), key], nextDueAt: Math.min(current.nextDueAt, due) });
+      return true;
+    });
+  }
+
   claim(id, now, manualId = null, operationId = null) {
     return this.#write(() => {
       const watch = this.require(id);
@@ -582,7 +974,7 @@ class ConditionWatchStore {
         if (operationId) this.#recordCheckAlias(watch.id, operationId, inflight.id);
         return { check: inflight, start: false };
       }
-      if (this.#backlog(id) >= MAX_PENDING) {
+      if (this.#backlog(id, !!watch.definition.dailyDigest) >= MAX_PENDING) {
         this.#put({ ...watch, nextDueAt: now + 60_000, reason: "delivery_backlog" });
         return null;
       }
@@ -593,13 +985,27 @@ class ConditionWatchStore {
       if (existing) return null;
       const check = { id: manualId ?? digest([watch.id, watch.epoch, slotAt]), watchId: watch.id, version: watch.version,
         epoch: watch.epoch, scheduledAt: slotAt ?? now, startedAt: now, finishedAt: null,
-        outcome: "reading", reason: null, eventId: null, coverageGap: slotAt !== null && now - slotAt >= watch.definition.intervalMs };
+        outcome: "reading", reason: null, eventId: null, coverageGap: slotAt !== null && watch.definition.intervalMs !== null
+          && now - slotAt >= watch.definition.intervalMs };
       this.db.prepare("INSERT INTO checks(id,watch_id,epoch,slot_at,created_at,state,data) VALUES(?,?,?,?,?,?,?)")
         .run(check.id, watch.id, watch.epoch, slotAt, now, "reading", JSON.stringify(check));
+      tracking.recordRead(this.db, watch, check.id, !manualId && !!watch.failure, !!manualId);
       if (operationId) this.#recordCheckAlias(watch.id, operationId, check.id);
       this.#trim(watch.id, now);
       return { check, watch, start: true };
     });
+  }
+
+  // Mark the secondary read before dispatch. If the process exits or the
+  // task is revoked in flight, the check still accounts for both sources.
+  startAdditionalRead(check) {
+    this.#write(() => {
+      const result = this.db.prepare(`UPDATE checks SET data=json_set(data,'$.additionalReads',1)
+        WHERE id=? AND watch_id=? AND epoch=? AND state='reading' AND json_extract(data,'$.additionalReads') IS NULL`)
+        .run(check.id, check.watchId, check.epoch);
+      if (result.changes !== 1) fail("WATCH_CANCELED");
+    });
+    check.additionalReads = 1;
   }
 
   #settleCheck(check, outcome, reason, now, eventId = null) {
@@ -649,9 +1055,40 @@ class ConditionWatchStore {
       (created_at<? OR seq <= (SELECT coalesce(max(seq),0) FROM (
         SELECT seq FROM events WHERE watch_id=? ORDER BY seq DESC LIMIT 1 OFFSET ${MAX_HISTORY})))`)
       .run(id, now - RETAIN_MS, id);
+    archive.prune(this.db, now, id);
   }
 
-  settle(check, evaluation, { error = null, retryAt = null } = {}) {
+  // Reserve before each external read or model submission. An interruption
+  // can lose a reservation but cannot replay the same model request.
+  chargeInvestigation(watch, unit, evidence = null) {
+    return this.#write(() => {
+      const saved = this.require(watch.id);
+      if (saved.epoch !== watch.epoch || saved.version !== watch.version || !isInvestigation(saved.definition.source)
+        || !["calls", "wakes", "reviews"].includes(unit)) fail("WATCH_CANCELED");
+      const budget = { calls: 0, wakes: 0, reviews: 0, ...saved.budget };
+      if (!Number.isSafeInteger(budget[unit]) || budget[unit] < 0 || ++budget[unit] > LIMITS[unit]) fail("WATCH_BUDGET_EXHAUSTED");
+      let checkpoint = saved.checkpoint;
+      if (unit === "reviews") {
+        if (saved.state !== "enabled" || !evidence || checkpoint?.pendingVersion !== evidence.version
+          || checkpoint.submitted.includes(evidence.version)) fail("WATCH_VERSION_CHANGED");
+        if (checkpoint.submitted.length >= LIMITS.versions) fail("WATCH_CAPACITY");
+        checkpoint = { ...checkpoint, submitted: [...checkpoint.submitted, evidence.version] };
+      }
+      this.#put({ ...saved, budget, checkpoint });
+    });
+  }
+
+  stopInvestigation(watch, reason) {
+    this.#write(() => {
+      const saved = this.get(watch.id);
+      if (saved?.epoch !== watch.epoch || saved.state !== "enabled" || !isInvestigation(saved.definition.source)) return;
+      this.#revoke(saved, reason);
+      this.#put({ ...saved, state: reason === "WATCH_BUDGET_EXHAUSTED" ? "paused" : "completed",
+        nextDueAt: null, reason, epoch: saved.epoch + 1, revision: saved.revision + 1, updatedAt: this.now() });
+    });
+  }
+
+  settle(check, evaluation, { error = null, retryAt = null, budgetWait = false } = {}) {
     return this.#write(() => {
       const watch = this.get(check.watchId);
       if (watch?.state !== "enabled" || watch.epoch !== check.epoch || watch.version !== check.version
@@ -663,17 +1100,28 @@ class ConditionWatchStore {
         return null;
       }
       if (error) {
-        const count = (watch.failure?.count ?? 0) + 1;
+        const activity = watch.definition.source.kind === "github_activity";
+        const waitingForBudget = activity && budgetWait && error === "WATCH_RATE_LIMITED" && retryAt > now;
+        const count = (watch.failure?.count ?? 0) + Number(!waitingForBudget);
         const sameCode = watch.failure?.code === error ? (watch.failure.sameCode ?? 1) + 1 : 1;
-        const blocked = ["WATCH_SOURCE_DENIED", "WATCH_TARGET_INVALID"].includes(error) || error === "WATCH_SOURCE_INVALID" && sameCode >= 3;
+        const daily = watch.definition.predicate.op === "missing_daily";
+        const missing = daily || watch.definition.predicate.op === "missing_at";
+        const cutoff = daily ? watch.checkpoint.dueAt : watch.definition.predicate.at;
+        const incomplete = (missing || activity) && now >= cutoff;
+        const blocked = incomplete && (!activity || error === "WATCH_EVIDENCE_INCOMPLETE" || count >= 3)
+          || ["WATCH_SOURCE_DENIED", "WATCH_TARGET_INVALID"].includes(error) || error === "WATCH_SOURCE_INVALID" && sameCode >= 3;
         const until = Math.max(retryAt ?? 0, now + Math.min(3_600_000, 60_000 * (2 ** Math.min(6, count - 1))));
         this.#settleCheck(check, "error", error, now);
         if (error === "WATCH_TARGET_INVALID") this.#revoke(watch, error);
         this.#put({ ...watch, state: blocked ? "blocked" : "enabled", nextDueAt: blocked ? null
-          : Math.min(watch.definition.deadlineAt ?? Infinity, Math.max(watch.nextDueAt ?? 0, until)),
+          : Math.min(missing ? cutoff : watch.definition.deadlineAt ?? Infinity, Math.max(watch.nextDueAt ?? 0, until)),
         test: blocked ? null : watch.test, revision: watch.revision + Number(blocked),
-        epoch: watch.epoch + Number(error === "WATCH_TARGET_INVALID"), reason: error,
-        checkpoint: watch.checkpoint ? { ...watch.checkpoint, pending: null, validator: null } : null,
+        epoch: watch.epoch + Number(error === "WATCH_TARGET_INVALID"),
+        reason: daily && incomplete && !["WATCH_TARGET_INVALID","WATCH_SOURCE_DENIED"].includes(error) ? "coverage_gap" : error,
+        checkpoint: watch.checkpoint ? { ...resetPending(watch.checkpoint),
+          ...(missing && { coverageGap: true }),
+          ...(watch.definition.source.compareHistory && { suspect: null }),
+          ...((watch.definition.source.kind === "workspace_file" || watch.definition.source.comparePath) && { stamp: null, since: null }) } : null,
         failure: { count, sameCode, code: error, until } });
         return null;
       }
@@ -682,16 +1130,51 @@ class ConditionWatchStore {
   }
 
   #recordOutcome(watch, check, evaluation, now) {
+    if (isInvestigation(watch.definition.source) && watch.checkpoint) {
+      // An asynchronous probe may predate a review reservation or failure.
+      // Keep the latest transaction's deduplication state when it settles.
+      const saved = watch.checkpoint;
+      const checkpoint = { ...evaluation.checkpoint, submitted: saved.submitted ?? [] };
+      if (evaluation.reason === "already_observed" && checkpoint.pendingVersion !== saved.pendingVersion)
+        checkpoint.pendingVersion = null;
+      if (evaluation.evidence && checkpoint.submitted.includes(evaluation.evidence.version)) {
+        evaluation = { outcome: "no_change", reason: "already_observed", checkpoint };
+      } else evaluation = { ...evaluation, checkpoint };
+    }
     const eventId = evaluation.outcome === "hit" ? digest([watch.id, check.id]) : null;
     const finishing = eventId && watch.definition.stopAfterDelivery && watch.state !== "finishing";
     this.#settleCheck(check, evaluation.outcome, evaluation.reason, now, eventId);
+    if (isInvestigation(watch.definition.source) && (evaluation.terminal || watch.checkpoint?.sha !== evaluation.checkpoint.sha
+      || watch.checkpoint?.baseSha !== evaluation.checkpoint.baseSha || watch.checkpoint?.stamp !== evaluation.checkpoint.stamp)) {
+      this.#revoke(watch, "WATCH_VERSION_CHANGED");
+    }
+    if (evaluation.blocked) {
+      this.#put({ ...watch, state: "blocked", nextDueAt: null, test: null, checkpoint: evaluation.checkpoint,
+        reason: evaluation.reason, revision: watch.revision + 1, updatedAt: now, failure: null });
+      return null;
+    }
+    if (evaluation.terminal) {
+      this.#put({ ...watch, state: "completed", nextDueAt: null, checkpoint: evaluation.checkpoint, reason: evaluation.reason,
+        epoch: watch.epoch + 1, revision: watch.revision + 1, updatedAt: now, failure: null });
+      return null;
+    }
     let nextDueAt = watch.nextDueAt;
+    if (watch.definition.predicate.op === "missing_daily") {
+      nextDueAt = Math.min(nextDueAt, evaluation.checkpoint.dueAt);
+    }
+    if ((watch.definition.predicate.op === "missing_at" || watch.definition.source.kind === "github_activity") && !eventId) {
+      nextDueAt = Math.min(nextDueAt, watch.definition.predicate.at);
+    }
+    if (watch.definition.source.comparePath && evaluation.reason === "waiting_for_stability") {
+      nextDueAt = Math.min(nextDueAt, now + 30_000);
+    }
     if (watch.definition.source.kind === "heartbeat_file" && evaluation.checkpoint.baseline.value === false) {
       nextDueAt = Math.min(nextDueAt, evaluation.checkpoint.heartbeatAt + watch.definition.predicate.durationMs);
     }
     this.#put({ ...watch, checkpoint: evaluation.checkpoint, failure: null, reason: evaluation.reason,
       state: finishing ? "finishing" : watch.state, nextDueAt: finishing ? null : nextDueAt,
-      revision: watch.revision + Number(Boolean(finishing)), updatedAt: finishing ? now : watch.updatedAt });
+      revision: watch.revision + Number(Boolean(finishing)),
+      updatedAt: finishing || watch.definition.source.compareHistory || isInvestigation(watch.definition.source) ? now : watch.updatedAt });
     if (!eventId) return null;
     const held = watch.state === "finishing";
     let batch = null;
@@ -700,9 +1183,25 @@ class ConditionWatchStore {
         .get(watch.id, watch.epoch, now));
       batch = open?.batch ?? { id: eventId, until: now + 60000 };
     }
+    const rule = !held && (watch.definition.action === "rule_notify"
+      || watch.definition.diagnosticLog && evaluation.evidence.stale === false);
     const event = { id: eventId, watchId: watch.id, watchName: watch.definition.name, epoch: watch.epoch, version: watch.version,
-      state: held ? "waiting_for_prior_hit" : "review_queued",
+      state: held ? "waiting_for_prior_hit" : rule ? "pending" : "review_queued",
+      ...(rule && { review: ruleReceipt(watch.definition, evaluation.evidence, now) }),
       reason: null, attempts: 0, ...(batch && { batch }), nextAt: held ? null : batch?.until ?? now, createdAt: now, evidence: evaluation.evidence, receipt: null, target: watch.target };
+    if (watch.definition.dailyDigest) {
+      const leader = parse(this.db.prepare(`SELECT data FROM events WHERE watch_id=? AND state='pending' AND next_at>?
+        AND json_extract(data,'$.epoch')=? AND json_extract(data,'$.batch.daily')=1
+        AND json_extract(data,'$.batch.until')>? ORDER BY seq DESC LIMIT 1`).get(watch.id, now, watch.epoch, now));
+      const stats = aggregate(leader?.dailyStats, event, check.coverageGap || evaluation.reason === "coverage_gap");
+      if (leader) {
+        this.#putEvent({ ...leader, dailyStats: stats });
+        Object.assign(event, { state: "digest_member", leaderId: leader.id, batch: leader.batch, nextAt: null });
+      } else {
+        const until = dailyCutoff(watch.definition.dailyDigest, now);
+        Object.assign(event, { batch: { id: eventId, until, daily: true }, dailyStats: stats, nextAt: until });
+      }
+    }
     this.db.prepare("INSERT INTO events(id,watch_id,created_at,state,next_at,data) VALUES(?,?,?,?,?,?)")
       .run(event.id, watch.id, now, event.state, event.nextAt, JSON.stringify(event));
     return event;
@@ -719,10 +1218,89 @@ class ConditionWatchStore {
     return parse(this.db.prepare("SELECT data FROM events WHERE id=?").get(id));
   }
 
-  pendingReviews(now, limit) {
+  // A terminal event failure needs attention even if the watch is still
+  // finishing. Leave the receipt and the retryable evidence in place.
+  trackingIssue(watch) {
+    return this.trackingProblem(watch)?.reason ?? null;
+  }
+
+  #issueQueries = new WeakMap();
+
+  trackingProblem(watch) {
     this.#ready();
-    return this.db.prepare("SELECT data FROM events WHERE state='review_queued' AND next_at<=? ORDER BY next_at,seq LIMIT ?")
-      .all(now, limit).map(parse);
+    if (!["enabled", "finishing"].includes(watch.state)) return null;
+    let queries = this.#issueQueries.get(this.db);
+    if (!queries) {
+      queries = { current: this.db.prepare(`SELECT e.data
+        FROM events e JOIN watches w ON w.id=e.watch_id
+        WHERE e.watch_id=? AND w.state IN ('enabled','finishing') AND e.next_at IS NULL
+          AND (e.state IN ('review_failed','review_uncertain','blocked','needs_verification')
+            OR (w.state='finishing' AND e.state='canceled' AND json_extract(e.data,'$.reason')='WATCH_SOURCE_DENIED'))
+          AND json_extract(w.data,'$.epoch')=? AND json_extract(e.data,'$.epoch')=?
+          AND json_extract(e.data,'$.version')=?
+        ORDER BY e.seq DESC LIMIT 1`) };
+      this.#issueQueries.set(this.db, queries);
+    }
+    const issue = parse(queries.current.get(watch.id, watch.epoch, watch.epoch, watch.version));
+    if (!issue && watch.state === "finishing" && watch.definition.source.kind === "github_activity") {
+      queries.verification ??= this.db.prepare(`SELECT next_at AS nextCheckAt FROM events
+        WHERE watch_id=? AND state='pending' AND next_at>? AND json_extract(data,'$.reason') IS NOT NULL
+          AND json_extract(data,'$.epoch')=? AND json_extract(data,'$.version')=? ORDER BY seq DESC LIMIT 1`);
+      return queries.verification.get(watch.id, this.now(), watch.epoch, watch.version) ?? null;
+    }
+    if (!issue) return null;
+    const reason = issue.state === "review_uncertain" ? "WATCH_REVIEW_UNCERTAIN"
+      : typeof issue.reason === "string" && Object.hasOwn(MESSAGES, issue.reason) ? issue.reason
+      : issue.state === "review_failed" ? "WATCH_REVIEW_UNAVAILABLE" : "WATCH_DELIVERY_UNAVAILABLE";
+    return { reason, ...(this.#canRetryTracking(watch, issue, queries) && { retryEventId: issue.id }) };
+  }
+
+  #canRetryTracking(watch, event, queries) {
+    // A panel command must never start a second submission, replay an
+    // ambiguous receipt, or use a different conversation's evidence.
+    if (!watch.binding || watch.target.kind !== "chat" || !event?.target || !event.evidence
+      || event.watchId !== watch.id || event.version !== watch.version || event.epoch !== watch.epoch
+      || digest(event.target) !== digest(watch.target) || event.receipt !== null || event.publishedAt != null
+      || event.reconcileOnly || event.leaderId || event.nextAt !== null
+      || event.dailyStats && event.batch.until > this.now()
+      || isInvestigation(watch.definition.source) && (!event.evidence.version
+        || watch.checkpoint?.pendingVersion !== event.evidence.version
+        || !Array.isArray(watch.checkpoint.submitted) || watch.checkpoint.submitted.includes(event.evidence.version)
+        || watch.checkpoint.submitted.length >= LIMITS.versions || (watch.budget?.reviews ?? 0) >= LIMITS.reviews
+        || (watch.budget?.calls ?? 0) >= LIMITS.calls)) return false;
+    const review = event.review;
+    if (!at(review?.finishedAt)) return false;
+    if (event.state === "blocked") {
+      if (event.reason !== "WATCH_DELIVERY_UNAVAILABLE" || !(event.attempts >= 4)
+        || review.decision !== "report" || !review.note) return false;
+      if (watch.definition.action === "rule_notify" || watch.definition.diagnosticLog && review.mode === "rule_notify") return review.mode === "rule_notify";
+      if (!review.conversationHash) return false;
+    } else if (event.state !== "review_failed"
+      || !["WATCH_REVIEW_INVALID", "WATCH_REVIEW_CONTEXT_CHANGED", "WATCH_REVIEW_ROUTE_CHANGED"].includes(event.reason)
+      || review.decision !== null || !review.operationId) return false;
+    // Delivery can require re-review when the conversation has changed.
+    if (watch.definition.action !== "agent_review") return false;
+    const day = Math.floor(this.now() / DAY_MS) * DAY_MS;
+    queries.budget ??= this.db.prepare(`SELECT count(*) AS profile, count(CASE WHEN watch_id=? THEN 1 END) AS watch,
+      (SELECT count(*) FROM events WHERE watch_id=? AND state IN ${PENDING}) AS pending
+      FROM review_attempts WHERE profile_id=? AND started_at>=? AND started_at<?`);
+    const usage = queries.budget.get(watch.id, watch.id, watch.target.profileId, day, day + DAY_MS);
+    return usage.profile < REVIEW_LIMITS.perProfile && usage.watch < REVIEW_LIMITS.perWatch
+      && (event.state === "blocked" || usage.pending < MAX_PENDING);
+  }
+
+  #pendingEvents(now, limit, review) {
+    this.#ready();
+    const ready = review ? "e.state='review_queued'" : "e.state IN ('pending','writing','needs_verification')";
+    return this.db.prepare(`WITH candidates AS (
+      SELECT e.seq,e.next_at,row_number() OVER (PARTITION BY w.profile_id ORDER BY e.next_at,e.seq) AS turn
+      FROM events e JOIN watches w ON w.id=e.watch_id WHERE ${ready} AND e.next_at<=?)
+      SELECT e.data FROM candidates c JOIN events e ON e.seq=c.seq
+      ORDER BY c.turn,c.next_at,c.seq LIMIT ?`).all(now, limit).map(parse);
+  }
+
+  pendingReviews(now, limit) {
+    return this.#pendingEvents(now, limit, true);
   }
 
   reviewGroup(event) {
@@ -761,6 +1339,10 @@ class ConditionWatchStore {
       const reason = unavailable ?? (!route ? "WATCH_REVIEW_UNAVAILABLE"
         : usage.profile >= REVIEW_LIMITS.perProfile || usage.watch >= REVIEW_LIMITS.perWatch ? "WATCH_REVIEW_LIMITED" : null);
       if (reason) {
+        if (watch.definition.diagnosticLog && ["WATCH_REVIEW_LIMITED", "WATCH_REVIEW_UNAVAILABLE"].includes(reason)) {
+          this.#diagnosticFact(event, watch, reason === "WATCH_REVIEW_LIMITED" ? "quota_exhausted" : "model_unavailable");
+          return null;
+        }
         for (const row of group) this.#putEvent({ ...row, state: "review_failed", reason, nextAt: null });
         this.#finalizeDigest(event);
         return null;
@@ -775,6 +1357,39 @@ class ConditionWatchStore {
           ...(isGmail(watch.definition.source) && { preparingMail: true }),
           requestedModel: route.model, model: null, attempts: (row.review?.attempts ?? 0) + 1, startedAt: now, finishedAt: null, usage: null, decision: null, note: null } }));
       return claimed[0];
+    });
+  }
+
+  // A notification is a model call, but never a second check, investigation
+  // or mail action. Use the same per-Agent and per-task budget as reviews.
+  claimNoticeModel(watchId, profileId, noticeId) {
+    return this.#write(() => {
+      const now = this.now(), day = now - now % DAY_MS;
+      const operationId = "watch-notice-" + digest([profileId, watchId, noticeId]);
+      const usage = this.db.prepare(`SELECT count(*) AS profile, count(CASE WHEN watch_id=? THEN 1 END) AS watch
+        FROM review_attempts WHERE profile_id=? AND started_at>=? AND started_at<?`).get(watchId, profileId, day, day + DAY_MS);
+      if (usage.profile >= REVIEW_LIMITS.perProfile || usage.watch >= REVIEW_LIMITS.perWatch) return { reason: "quota_exhausted" };
+      // After a crash between dispatch and saving the copy, use the verified
+      // fact. Do not submit the same generation again.
+      this.db.prepare("DELETE FROM review_attempts WHERE started_at<?").run(now - RETAIN_MS);
+      const inserted = this.db.prepare("INSERT OR IGNORE INTO review_attempts(operation_id,watch_id,profile_id,started_at) VALUES(?,?,?,?)")
+        .run(operationId, watchId, profileId, now);
+      return inserted.changes ? { operationId } : { reason: "outcome_unknown" };
+    });
+  }
+
+  finishNoticeModel(operationId, usage) {
+    const tokens = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+    this.#write(() => this.db.prepare("UPDATE review_attempts SET input_tokens=?,output_tokens=? WHERE operation_id=?")
+      .run(tokens(usage?.inputTokens), tokens(usage?.outputTokens), operationId));
+  }
+
+  saveNoticeCopy(event, copy) {
+    return this.#write(() => {
+      const live = this.event(event.id);
+      if (!live || live.copy || live.review?.mode !== "rule_notify" || live.reconcileOnly
+        || digest(live) !== digest(event) || this.get(event.watchId)?.epoch !== event.epoch) fail("WATCH_CANCELED");
+      return this.#putEvent({ ...live, copy });
     });
   }
 
@@ -827,9 +1442,10 @@ class ConditionWatchStore {
       group.forEach((event, index) => {
         const receipt = receipts[index];
         const current = !generated && this.event(event.id);
-        if (current?.state === "reviewing" && current.review.operationId === operationId && current.review.preparingMail) {
+        if (current?.state === "reviewing" && current.review.operationId === operationId
+          && (current.review.preparingMail || this.get(current.watchId)?.definition.comparePage && !receipt.uncertain)) {
           const failures = current.evidenceFailures ?? 0;
-          const backoff = [30000, 120000, 600000][failures];
+          const backoff = (current.review.preparingMail ? [30000, 120000, 600000] : [30000, 120000])[failures];
           if (receipt.uncertain || backoff && ["WATCH_TIMEOUT", "WATCH_SOURCE_UNAVAILABLE", "WATCH_RATE_LIMITED"].includes(receipt.reason)) {
             this.#putEvent({ ...current, state: "review_queued", reason: receipt.reason, nextAt: this.now() + (receipt.uncertain ? 0 : backoff),
               evidenceFailures: failures + (receipt.uncertain ? 0 : 1) });
@@ -842,15 +1458,77 @@ class ConditionWatchStore {
     });
   }
 
-  #settleReview(eventId, operationId, { decision = null, note = null, model = null, usage = null, reason = null, uncertain = false, conversationHash }) {
+  #retireDiagnostic(event, now) {
+    const watch = this.get(event.watchId);
+    if (!watch?.definition.diagnosticLog || watch.epoch !== event.epoch) return;
+    if (watch.state === "finishing") {
+      const report = watch.definition.predicate.op === "missing_at";
+      const expired = (watch.definition.deadlineAt ?? Infinity) <= now;
+      const finished = report || expired;
+      this.#put({ ...watch, state: finished ? "completed" : "enabled", reason: report ? "file_present" : expired ? "deadline" : null,
+        nextDueAt: finished ? null : now, revision: watch.revision + 1, updatedAt: now });
+    }
+    return this.#putEvent({ ...event, state: "canceled", reason: "WATCH_VERSION_CHANGED", review: null, nextAt: null });
+  }
+
+  #diagnosticFact(event, watch, modelUnavailable = false) {
+    const now = this.now();
+    const review = ruleReceipt(watch.definition, event.evidence, now);
+    review.note += "未能核实获准的日志，暂时无法判断原因。";
+    return this.#putEvent({ ...event, state: "pending", review, diagnosticUnavailable: true,
+      ...(modelUnavailable && { modelUnavailable }), reason: null, nextAt: now });
+  }
+
+  diagnosticFact(event) {
+    return this.#write(() => {
+      const live = this.event(event.id);
+      const watch = this.get(event.watchId);
+      if (!watch?.definition.diagnosticLog || live?.state !== "pending" || watch.epoch !== live.epoch
+        || live.review.diagnosticVersion !== event.review.diagnosticVersion || !live.review.diagnosticVersion
+        || live.review.operationId !== event.review.operationId || live.reconcileOnly) return null;
+      return this.#diagnosticFact(live, watch);
+    });
+  }
+
+  #settleReview(eventId, operationId, { diagnosticVersion, diagnosticUnavailable, modelUnavailable, decision = null, note = null, model = null, usage = null, reason = null, uncertain = false, conversationHash, comparisonHash, comparisons }) {
     if (usage) this.db.prepare("UPDATE review_attempts SET input_tokens=?,output_tokens=? WHERE operation_id=?")
       .run(usage.inputTokens, usage.outputTokens, operationId);
     const event = this.event(eventId);
     if (event?.state !== "reviewing" || event.review.operationId !== operationId) return null;
     const now = this.now();
+    if (reason === "WATCH_VERSION_CHANGED" && this.get(event.watchId)?.definition.diagnosticLog)
+      return this.#retireDiagnostic(event, now);
+    if (diagnosticVersion !== undefined || diagnosticUnavailable) {
+      const watch = this.get(event.watchId);
+      if (!watch?.definition.diagnosticLog || event.epoch !== watch.epoch) fail("WATCH_REVIEW_INVALID");
+      if (diagnosticUnavailable) return this.#diagnosticFact(event, watch, modelUnavailable);
+      if (typeof diagnosticVersion !== "string" || !/^[0-9a-f]{64}$/u.test(diagnosticVersion)) fail("WATCH_REVIEW_INVALID");
+    }
+    if (comparisonHash !== undefined || comparisons !== undefined) {
+      const definition = this.get(event.watchId)?.definition;
+      if (comparisonHash !== undefined && (!definition?.comparePage || typeof comparisonHash !== "string" || !/^[0-9a-f]{64}$/u.test(comparisonHash)))
+        fail("WATCH_REVIEW_INVALID");
+      if (comparisons !== undefined && (!Array.isArray(comparisons) || comparisons.length !== definition?.compareOffers?.length
+        || !comparisons.every((row, index) => {
+          const source = definition.compareOffers[index];
+          return fields(row, ["status", "seller", "url"], row?.status === "verified" ? ["amount", "shipping", "difference", "currency", "freshAt"] : [])
+            && row.seller === source.seller && row.url === source.url && (row.status === "unverified" || row.status === "verified"
+              && Number.isSafeInteger(row.amount) && row.amount > 0 && row.currency === source.currency
+              && row.difference === row.amount - event.evidence.offer?.amount && at(row.freshAt)
+              && (row.shipping === null || Number.isSafeInteger(row.shipping) && row.shipping >= 0));
+        }))) fail("WATCH_REVIEW_INVALID");
+    }
     const state = decision === "report" ? event.batch ? "digest_report" : "pending" : decision === "dismiss" ? "dismissed" : uncertain ? "review_uncertain" : "review_failed";
+    if (state === "review_failed" && event.evidence?.version) {
+      const watch = this.get(event.watchId);
+      if (watch?.epoch === event.epoch && isInvestigation(watch.definition.source)
+        && watch.checkpoint?.pendingVersion === event.evidence.version && !watch.checkpoint.submitted.includes(event.evidence.version)) {
+        this.#put({ ...watch, checkpoint: { ...watch.checkpoint, pendingVersion: null }, reason });
+      }
+    }
     const result = this.#putEvent({ ...event, state, reason, nextAt: state === "pending" ? now : null,
-      review: { ...event.review, decision, note, model, usage, ...(conversationHash && { conversationHash }), finishedAt: now } });
+      review: { ...event.review, decision, note, model, usage, ...(conversationHash && { conversationHash }),
+        ...(diagnosticVersion && { diagnosticVersion }), ...(comparisonHash && { comparisonHash }), ...(comparisons && { comparisons }), finishedAt: now } });
     this.#finalizeDigest(event);
     if (state === "dismissed") {
       const watch = this.get(event.watchId);
@@ -869,9 +1547,7 @@ class ConditionWatchStore {
   }
 
   pending(now, limit = 16) {
-    this.#ready();
-    return this.db.prepare("SELECT data FROM events WHERE state IN ('pending','writing','needs_verification') AND next_at<=? ORDER BY next_at,seq LIMIT ?")
-      .all(now, limit).map(parse);
+    return this.#pendingEvents(now, limit, false);
   }
 
   queueUnreviewedDelivery(id) {
@@ -895,16 +1571,29 @@ class ConditionWatchStore {
 
   markWriting(event) { return this.#write(() => this.#putEvent({ ...event, state: "writing" })); }
 
-  settleDelivery(event, { receipt = null, reason = null, uncertain = false, canceled = false } = {}) {
+  settleDelivery(event, { receipt = null, proof, reason = null, uncertain = false, canceled = false, retryAt, budgetWait = false } = {}) {
     return this.#write(() => {
       const current = this.event(event.id);
       if (!current || current.state === "published" || current.state === "canceled" && !receipt) return current;
       const now = this.now();
+      if (canceled && !receipt && reason === "WATCH_VERSION_CHANGED" && current.state === "pending"
+        && this.get(current.watchId)?.definition.diagnosticLog) return this.#retireDiagnostic(current, now);
+      if (budgetWait && reason === "WATCH_RATE_LIMITED" && Number.isSafeInteger(retryAt) && retryAt > now
+        && !receipt && !uncertain && !canceled && current.state === "pending" && current.epoch === event.epoch) {
+        return this.#putEvent({ ...current, reason, nextAt: retryAt });
+      }
       const attempts = current.attempts + 1;
       const delay = [30_000, 120_000, 600_000][attempts - 1];
       const state = receipt ? "published" : canceled ? "canceled" : uncertain ? "needs_verification" : delay ? "pending" : "blocked";
-      const result = this.#putEvent({ ...current, state, reason, attempts, receipt,
-        nextAt: receipt || canceled || !delay ? null : now + delay });
+      const result = this.#putEvent({ ...current, state, reason, attempts, receipt, ...(receipt && { publishedAt: now }),
+        nextAt: receipt || canceled || !delay ? null : Math.max(now + delay, retryAt ?? 0) });
+      if (current.dailyStats && (receipt || canceled)) {
+        // One outbox identity for the whole period. Keep per-hit history and
+        // settle its member receipts in the same transaction as publication.
+        this.db.prepare(`UPDATE events SET state=?, data=json_set(data,'$.state',?,'$.receipt',json(?))
+          WHERE watch_id=? AND state IN ('digest_member','canceled') AND json_extract(data,'$.leaderId')=?`)
+          .run(state, state, JSON.stringify(receipt), current.watchId, current.id);
+      }
       if (receipt && current.digestIds) {
         for (const id of current.digestIds.slice(1)) {
           const member = this.event(id);
@@ -912,6 +1601,22 @@ class ConditionWatchStore {
         }
       }
       const watch = this.get(event.watchId);
+      if (state === "blocked" && watch?.epoch === current.epoch && watch.state === "finishing"
+        && watch.definition.source.kind === "github_activity"
+        && ["WATCH_TIMEOUT","WATCH_RATE_LIMITED","WATCH_SOURCE_UNAVAILABLE","WATCH_SOURCE_INVALID"].includes(reason)) {
+        // No publication was attempted. Retire this evidence before offering
+        // a new check. Ambiguous writes must stay on the receipt recovery path.
+        this.#block(watch, reason);
+      }
+      if (!receipt && canceled && watch?.epoch === current.epoch
+        && ["WATCH_TARGET_INVALID","WATCH_SOURCE_DENIED"].includes(reason)) this.#block(watch, reason);
+      if (this.hasFollowUps && receipt?.kind === current.target.kind && watch && !current.leaderId && !current.reconcileOnly
+        && current.review?.decision === "report" && current.target.sessionId === watch.target.sessionId
+        && destinationKey(current.target) === destinationKey(watch.target)) {
+        this.followUps.updateSequencesInTransaction(watch, { id: "notice-" + current.id,
+          eventId: receipt.messageId, epoch: current.epoch, createdAt: current.createdAt, proof,
+          seq: this.db.prepare("SELECT seq FROM events WHERE id=?").get(current.id).seq }, now);
+      }
       if (receipt && watch?.state === "finishing" && watch.epoch === event.epoch) {
         for (const row of this.db.prepare("SELECT data FROM events WHERE watch_id=? AND state='waiting_for_prior_hit'").all(watch.id)) {
           this.#putEvent({ ...parse(row), state: "canceled", reason: "delivered", nextAt: null });
@@ -922,10 +1627,20 @@ class ConditionWatchStore {
     });
   }
 
+  retryTracking(watch, eventId) {
+    // Called inside operation() after live source and transcript checks.
+    if (this.trackingProblem(watch)?.retryEventId !== eventId) fail("WATCH_CONFLICT");
+    this.retry(watch, eventId);
+    this.#put({ ...watch, revision: watch.revision + 1, updatedAt: this.now() });
+    return { watchId: watch.id, eventId };
+  }
+
   retry(watch, eventId) {
     const event = this.event(eventId);
     if (!event || event.watchId !== watch.id) fail("WATCH_NOT_FOUND");
+    if (event.dailyStats && event.batch.until > this.now()) fail("WATCH_CONFLICT");
     if (REVIEW_RETRYABLE.includes(event.state)) {
+      if (isInvestigation(watch.definition.source) && watch.checkpoint?.submitted?.includes(event.evidence.version)) fail("WATCH_CONFLICT");
       if (event.epoch !== watch.epoch || event.version !== watch.version || watch.definition.action !== "agent_review"
         || !["enabled", "finishing", "completed"].includes(watch.state)) fail("WATCH_CONFLICT");
       if (this.#backlog(watch.id) >= MAX_PENDING) fail("WATCH_CAPACITY");
@@ -963,18 +1678,31 @@ class ConditionWatchStore {
   activities({ sinceMs, cursor, limit }, readMessage) {
     this.#ready();
     // Keep the hit count available to the Task Board. Only delivered messages have text in the activity feed.
-    const before = cursor ? "AND (e.created_at, e.id) < (?, ?)" : "";
-    const rows = this.db.prepare(`SELECT e.id, e.created_at AS occurredAt, e.watch_id AS watchId, w.profile_id AS profileId,
+    // One verified incoming reply can create one activity. A timer, silent
+    // completion, draft, approval, sent receipt or redelivery cannot.
+    const replies = this.hasFollowUps ? `UNION ALL
+      SELECT substr(json_extract(f.data,'$.outbox.id'),8), json_extract(f.data,'$.outbox.createdAt'),
+        NULL, f.profile_id, json_extract(f.data,'$.target'), json_extract(f.data,'$.outbox.eventId'),
+        json_extract(f.data,'$.followUp.name'), f.id
+      FROM follow_ups f WHERE f.state='completed'
+        AND json_extract(f.data,'$.reason') IN ('replied','late')
+        AND json_extract(f.data,'$.fact.messageId') IS NOT NULL
+        AND json_extract(f.data,'$.outbox.kind')='reply'
+        AND json_extract(f.data,'$.outbox.state')='published'` : "";
+    const before = cursor ? "AND (occurredAt, id) < (?, ?)" : "";
+    const rows = this.db.prepare(`SELECT * FROM (SELECT e.id,
+        CASE WHEN e.state='published' AND json_extract(e.data,'$.dailyStats') IS NOT NULL THEN json_extract(e.data,'$.batch.until') ELSE e.created_at END AS occurredAt,
+        e.watch_id AS watchId, w.profile_id AS profileId,
         json_extract(e.data, '$.target') AS target,
         CASE WHEN e.state = 'published' AND json_extract(e.data, '$.leaderId') IS NULL
           THEN json_extract(e.data, '$.receipt.messageId') END AS messageId,
-        coalesce(json_extract(e.data, '$.watchName'), json_extract(w.data, '$.definition.name')) AS title
-      FROM events e JOIN watches w ON w.id = e.watch_id WHERE e.created_at >= ? ${before}
-      ORDER BY e.created_at DESC, e.id DESC LIMIT ?`)
+        coalesce(json_extract(e.data, '$.watchName'), json_extract(w.data, '$.definition.name')) AS title, NULL AS followId
+      FROM events e JOIN watches w ON w.id = e.watch_id ${replies})
+      WHERE occurredAt >= ? ${before} ORDER BY occurredAt DESC, id DESC LIMIT ?`)
       .all(sinceMs, ...(cursor ? [cursor.at, cursor.id] : []), limit + 1);
-    const items = rows.slice(0, limit).map(({ id, occurredAt, watchId, target, profileId, messageId, title }) => {
+    const items = rows.slice(0, limit).map(({ id, occurredAt, watchId, target, profileId, messageId, title, followId }) => {
       const destination = JSON.parse(target);
-      const message = messageId ? readMessage({ id, watchId, target: destination, messageId }) : null;
+      const message = messageId ? readMessage({ id, watchId, target: destination, messageId, ...(followId && { followId }) }) : null;
       // Delivered hits carry their verified sources and where the notice was posted.
       const conversation = destination?.kind === "group" ? { kind: "group", groupId: destination.groupId, ownerScope: destination.ownerScope }
         : destination?.kind === "chat" ? { kind: "chat", sessionKey: destination.sessionKey } : null;

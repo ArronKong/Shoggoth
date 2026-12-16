@@ -31,26 +31,26 @@ class McpOAuthClient {
     try { const result = this.onChange?.({ id: session.id, signInId: session.signInId, status: session.status, errorCode: session.errorCode || null }); Promise.resolve(result).catch(() => {}); } catch {}
   }
   _active(session) { return !this.closed && this.sessions.get(session.signInId) === session && ["starting", "pending", "exchanging"].includes(session.status) && this.now() < session.expiresAt; }
-  _oauthFetchFor(serverUrl, { preserveTransient = false } = {}) {
-    return (input, init) => this._oauthFetch(input, init, { preserveTransient, serverUrl });
+  _oauthFetchFor({ serverUrl, customServer }, { preserveTransient = false } = {}) {
+    return (input, init) => this._oauthFetch(input, init, { preserveTransient, serverUrl, customServer });
   }
   async _oauthFetch(input, init = {}, options = false) {
-    const { preserveTransient = false, serverUrl = null } = typeof options === "boolean" ? { preserveTransient: options } : (options || {});
+    const { preserveTransient = false, serverUrl = null, customServer = false } = typeof options === "boolean" ? { preserveTransient: options } : (options || {});
     const rawUrl = input instanceof URL ? input.href : input.url || input;
-    const { url, loopback } = assertSafeOAuthUrl(rawUrl, serverUrl);
+    const { url, loopback } = assertSafeOAuthUrl(rawUrl, serverUrl, customServer);
     let pinnedDispatcher = null;
     if (!loopback) {
       const proxied = Boolean(this.fetch.usesProxyFor?.(url));
       const shouldPinDns = Boolean(this.lookup) || typeof this.fetch.usesProxyFor === "function" || this.fetch === globalThis.fetch;
-      if (!proxied && !init.dispatcher && shouldPinDns) {
-        const { addresses } = await resolveOAuthEndpoint(url, { serverUrl, ...(this.lookup ? { lookup: this.lookup } : {}) });
+      if (!proxied && shouldPinDns) {
+        const { addresses } = await resolveOAuthEndpoint(url, { serverUrl, customServer, lookup: this.lookup });
         pinnedDispatcher = createPinnedDispatcher(url.hostname, addresses);
       }
     }
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000);
     let raw;
     try {
-      raw = await this.fetch(url, { ...init, ...(pinnedDispatcher ? { dispatcher: pinnedDispatcher } : {}), redirect: "manual", signal });
+      raw = await this.fetch(url, { ...init, dispatcher: pinnedDispatcher || undefined, redirect: "manual", signal });
     } catch (error) {
       if (error?.code === "MCP_SERVER_URL_INVALID") throw error;
       throw oauthError("MCP_SERVER_CONNECTION_FAILED");
@@ -98,7 +98,9 @@ class McpOAuthClient {
         if (!validOAuthToken(value.access_token) || String(value.token_type || "Bearer").toLowerCase() !== "bearer") throw oauthError("MCP_SERVER_RESPONSE_INVALID");
         session.tokens = { ...value, expiresAt: Number.isFinite(value.expires_in) ? this.now() + value.expires_in * 1000 : null };
       },
-      redirectToAuthorization: value => { session.authorizationUrl = endpointOf(value.href).href; },
+      redirectToAuthorization: value => {
+        session.authorizationUrl = assertSafeOAuthUrl(value.href, session.serverUrl, session.customServer).url.href;
+      },
       saveCodeVerifier: value => { session.verifier = value; },
       codeVerifier: () => { if (!this._active(session) || !session.verifier) throw oauthError(); return session.verifier; },
       saveDiscoveryState: value => { session.discovery = value; },
@@ -143,7 +145,7 @@ class McpOAuthClient {
     const session = { id, signInId: crypto.randomUUID(), state: crypto.randomBytes(32).toString("base64url"), redirectUri, client, preRegistered,
       status: "starting", createdAt: this.now(), expiresAt: this.now() + SESSION_LIFETIME_MS, geminiNotebook,
       // Bind discovery to this exact server URL. Saved discovery is only reused for a refresh.
-      discovery: undefined, serverUrl: record.transport.url, verifier: undefined, tokens: undefined };
+      discovery: undefined, serverUrl: record.transport.url, customServer: record.source?.kind === "custom", verifier: undefined, tokens: undefined };
     this.sessions.set(session.signInId, session);
     try {
       await this.callback.register({ id: session.signInId, state: session.state, expiresAt: session.expiresAt,
@@ -154,7 +156,7 @@ class McpOAuthClient {
         session.verifier = codeVerifier;
         session.discovery = { geminiNotebook: true, authorizationServerUrl: GOOGLE_ISSUER };
       } else {
-        const result = await auth(this._provider(session), { serverUrl: session.serverUrl, forceReauthorization: true, fetchFn: this._oauthFetchFor(session.serverUrl), ...this.challenges.get(id) });
+        const result = await auth(this._provider(session), { serverUrl: session.serverUrl, forceReauthorization: true, fetchFn: this._oauthFetchFor(session), ...this.challenges.get(id) });
         if (result !== "REDIRECT") throw oauthError();
       }
       if (!this._active(session) || !session.authorizationUrl || !session.verifier || !session.discovery) throw oauthError();
@@ -210,11 +212,11 @@ class McpOAuthClient {
       if (session.geminiNotebook) {
         const tokens = await exchangeGeminiNotebookCode(session.client, {
           code, iss, redirectUri: session.redirectUri, codeVerifier: session.verifier,
-          fetchFn: this._oauthFetchFor(session.serverUrl, { preserveTransient: true }),
+          fetchFn: this._oauthFetchFor(session, { preserveTransient: true }),
         });
         if (this._active(session)) session.tokens = { ...tokens, expiresAt: this.now() + tokens.expires_in * 1000 };
       } else {
-        const result = await auth(this._provider(session), { serverUrl: session.serverUrl, authorizationCode: code, iss, fetchFn: this._oauthFetchFor(session.serverUrl) });
+        const result = await auth(this._provider(session), { serverUrl: session.serverUrl, authorizationCode: code, iss, fetchFn: this._oauthFetchFor(session) });
         if (result !== "AUTHORIZED") throw oauthError();
       }
       if (!this._active(session) || !session.tokens) throw oauthError();
@@ -297,16 +299,17 @@ class McpOAuthClient {
     const configuration = this._deviceConfiguration(record);
     if (!saved.oauthToken.refresh_token || !saved.oauthClient || discovery?.serverUrl !== record.transport.url || !discovery.authorizationServerUrl) throw oauthError();
     try {
+      const target = { serverUrl: record.transport.url, customServer: record.source?.kind === "custom" };
       const resource = discovery.resourceMetadata?.resource || record.transport.url;
       const client = { ...saved.oauthClient }; delete client.redirectUri;
       const profile = discovery.deviceProfileId ? deviceProfile(record, client) : null;
       if (discovery.deviceProfileId && (!profile || discovery.authorizationServerUrl !== profile.issuer || discovery.authorizationServerMetadata?.token_endpoint !== profile.tokenEndpoint)) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
       let tokens;
       if (discovery.geminiNotebook) {
-        tokens = await refreshGeminiNotebookTokens(client, saved.oauthToken.refresh_token, this._oauthFetchFor(record.transport.url, { preserveTransient: true }));
+        tokens = await refreshGeminiNotebookTokens(client, saved.oauthToken.refresh_token, this._oauthFetchFor(target, { preserveTransient: true }));
       } else if (profile) tokens = await this.device.refresh(profile, saved.oauthToken);
       else tokens = await refreshAuthorization(discovery.authorizationServerUrl, { metadata: discovery.authorizationServerMetadata, clientInformation: client,
-        refreshToken: saved.oauthToken.refresh_token, resource, fetchFn: this._oauthFetchFor(record.transport.url) });
+        refreshToken: saved.oauthToken.refresh_token, resource, fetchFn: this._oauthFetchFor(target) });
       // Readiness checks update status/timestamps without changing credentials.
       // Fence the actual resource/client configuration and token generation.
       if (this.closed || !validOAuthToken(tokens.access_token) || String(tokens.token_type || "Bearer").toLowerCase() !== "bearer"

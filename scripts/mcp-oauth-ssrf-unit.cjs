@@ -468,3 +468,74 @@ test("same-origin loopback development OAuth server continues to work", async ()
     await oauthServer.close();
   }
 });
+
+test("only a configured custom HTTPS origin can use its own private OAuth service", async () => {
+  const config = { serverUrl: "https://mcp.corp.test:8443/mcp", customServer: true };
+  const local = "https://mcp.corp.test:8443/token";
+  const addresses = [{ address: "10.0.1.2", family: 4 }, { address: "fd00::2", family: 6 }];
+  const opts = { ...config, lookup: async () => addresses };
+  assert.deepEqual((await resolveOAuthEndpoint(local, opts)).addresses, addresses);
+  const invalid = { code: "MCP_SERVER_URL_INVALID" };
+  for (const url of ["https://sso.corp.test:8443/token", "https://mcp.corp.test/token"]) {
+    await assert.rejects(resolveOAuthEndpoint(url, opts), invalid);
+  }
+  await assert.rejects(resolveOAuthEndpoint(local, { ...opts, customServer: false }), invalid);
+  for (const extra of ["1.1.1.1", "127.0.0.1", "169.254.1.1"]) {
+    await assert.rejects(resolveOAuthEndpoint(local, { ...opts, lookup: async () => [...addresses, { address: extra, family: 4 }] }), invalid);
+  }
+  assertSafeOAuthUrl("https://192.168.1.2/token", "https://192.168.1.2/mcp", true);
+  assert.throws(() => assertSafeOAuthUrl("https://192.168.1.2/token", "https://192.168.1.2/mcp"), invalid);
+  assert.throws(() => assertSafeOAuthUrl("https://192.168.1.2/token", "https://192.168.1.3/mcp", true), invalid);
+});
+
+test("proxy exceptions preserve host boundaries, IPv6, ports and configuration changes", async () => {
+  const env = { HTTP_PROXY: "http://proxy.example:3128", NO_PROXY: "*.corp.test:443,[2606:4700::1111]:443" };
+  const sent = [];
+  class Agent { constructor(config) { this.config = config; } }
+  const send = createMcpFetch({ env, Agent, fetch: async (_, init) => sent.push(init.dispatcher) });
+  assert.equal(send.usesProxyFor("https://a.corp.test"), false);
+  assert.equal(send.usesProxyFor("https://[2606:4700::1111]"), false);
+  assert.equal(send.usesProxyFor("https://a.corp.test:9443"), true);
+  assert.equal(send.usesProxyFor("https://notcorp.test"), true);
+  await send("https://example.test");
+  env.HTTPS_PROXY = "http://second.example:3128";
+  await send("https://example.test");
+  assert.equal(sent[1].config.httpsProxy, env.HTTPS_PROXY);
+  assert.notEqual(sent[0], sent[1]);
+  delete env.HTTPS_PROXY;
+  delete env.HTTP_PROXY;
+  await send("https://example.test");
+  assert.equal(sent[2], undefined);
+});
+
+test("custom enterprise discovery and registration stay on the configured origin", async () => {
+  const origin = "https://mcp.corp.test:8443";
+  const server = { ...remoteRecord("enterprise", origin + "/mcp"), source: { kind: "custom" } };
+  const fetched = [];
+  const client = new McpOAuthClient({
+    store: storeOf(server), secrets: memorySecrets(), callbackPort: await freePort(),
+    lookup: async () => [{ address: "192.168.1.2", family: 4 }],
+    fetch: async (url, init) => {
+      assert.equal(url.origin, origin);
+      assert.ok(init.dispatcher, "direct connections use a validated address");
+      fetched.push(url.pathname);
+      if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
+        return Response.json({ resource: server.transport.url, authorization_servers: [origin] });
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server") {
+        return Response.json({ issuer: origin, authorization_endpoint: origin + "/authorize",
+          token_endpoint: origin + "/token", registration_endpoint: origin + "/register",
+          response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
+          token_endpoint_auth_methods_supported: ["none"], code_challenge_methods_supported: ["S256"] });
+      }
+      assert.equal(url.pathname, "/register");
+      return Response.json({ ...JSON.parse(init.body), client_id: "internal-client" }, { status: 201 });
+    },
+  });
+  try {
+    const pending = await client.start(server.id);
+    assert.equal(pending.status, "pending");
+    assert.equal(new URL(pending.authorizationUrl).origin, origin);
+    assert.equal(fetched.filter(path => path === "/register").length, 1);
+  } finally { await client.close(); }
+});

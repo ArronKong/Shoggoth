@@ -15,37 +15,35 @@ function resolveProxyConfig(env) {
 }
 function shouldBypassProxy(url, noProxy) {
   if (!noProxy) return false;
-  if (noProxy.trim() === "*") return true;
+  // Match the installed EnvHttpProxyAgent, including bracketed IPv6 and
+  // port-specific exclusions. A false override would bypass the system proxy.
+  if (noProxy === "*") return true;
   const hostname = url.hostname.toLowerCase();
-  const port = Number.parseInt(url.port, 10) || DEFAULT_PORTS[url.protocol] || 0;
-  for (const rawEntry of noProxy.split(/[,\s]+/u)) {
-    if (!rawEntry) continue;
-    let entry = rawEntry.toLowerCase();
-    let entryPort = 0;
-    const ipv6End = entry.lastIndexOf("]");
-    const colon = entry.lastIndexOf(":");
-    if (colon > ipv6End) {
-      entryPort = Number.parseInt(entry.slice(colon + 1), 10) || 0;
-      entry = entry.slice(0, colon);
-    }
-    if (entry.startsWith("*.")) entry = entry.slice(2);
-    else if (entry.startsWith(".")) entry = entry.slice(1);
-    if (!entry) continue;
-    if (entryPort && entryPort !== port) continue;
-    if (hostname === entry || hostname.endsWith(`.${entry}`)) return true;
+  const port = Number(url.port) || DEFAULT_PORTS[url.protocol];
+  for (const raw of noProxy.split(/[,\s]+/u)) {
+    const parsed = raw.match(/^(.+):(\d+)$/u);
+    if (parsed && Number(parsed[2]) && Number(parsed[2]) !== port) continue;
+    const name = (parsed ? parsed[1] : raw).replace(/^\*?\./u, "").toLowerCase();
+    if (name && (hostname === name || hostname.endsWith(`.${name}`))) return true;
   }
   return false;
 }
 function createMcpFetch({ env = process.env, fetch: fetchImpl = globalThis.fetch, Agent = EnvHttpProxyAgent } = {}) {
-  let dispatcher;
+  let dispatcher, lastConfig;
   const mcpFetch = async (input, init = {}) => {
     const url = new URL(input instanceof URL ? input.href : input.url || input);
     // Local MCP servers and OAuth callbacks must never leave this machine.
     const local = isLoopbackHostname(url.hostname);
     if (local || init.dispatcher) return fetchImpl(input, init);
     const config = resolveProxyConfig(env);
-    if (config) dispatcher ||= new Agent(config);
-    return fetchImpl(input, dispatcher ? { ...init, dispatcher } : init);
+    if (!config) return fetchImpl(input, init);
+    if (!dispatcher || Object.keys(config).some(key => config[key] !== lastConfig[key])) {
+      const next = new Agent(config);
+      void dispatcher?.close?.()?.catch?.(() => {});
+      dispatcher = next;
+      lastConfig = config;
+    }
+    return fetchImpl(input, { ...init, dispatcher });
   };
   mcpFetch.usesProxyFor = (input) => {
     const url = input instanceof URL ? input : new URL(input.url || input);

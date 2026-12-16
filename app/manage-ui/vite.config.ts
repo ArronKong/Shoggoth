@@ -11,7 +11,7 @@ const DESKTOP_TARGET = "http://127.0.0.1:18799";
 // rewriteWsOrigin is only safe after proving the browser came from this exact
 // Vite origin. Vite 5 does not run bypass() for WebSocket upgrades, so the
 // upgrade must also be rejected at http-proxy's proxyReqWs boundary.
-function isAllowedDevWsUpgrade(req: IncomingMessage): boolean {
+function isAllowedDevOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   const host = req.headers.host;
   if (typeof origin !== "string" || typeof host !== "string") return false;
@@ -28,16 +28,51 @@ function isAllowedDevWsUpgrade(req: IncomingMessage): boolean {
   }
 }
 
+function isAllowedDevFetchSite(req: IncomingMessage): boolean {
+  const fetchSite = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  return !fetchSite || fetchSite === "same-origin" || fetchSite === "none";
+}
+
+function isAllowedDevApiRequest(req: IncomingMessage): boolean {
+  if (!isAllowedDevFetchSite(req) || req.headers.host !== `127.0.0.1:${req.socket.localPort}`) return false;
+  if (req.headers.origin !== undefined) return isAllowedDevOrigin(req);
+  return true;
+}
+
+function devApiProxy(): ProxyOptions {
+  return {
+    target: DESKTOP_TARGET,
+    changeOrigin: true,
+    bypass: (req) => (isAllowedDevApiRequest(req) ? undefined : false),
+    configure: (proxy, options) => {
+      const targetOrigin = typeof options?.target === "string" ? options.target : DESKTOP_TARGET;
+      proxy.on("proxyReq", (proxyReq, req, res) => {
+        if (!isAllowedDevApiRequest(req)) {
+          proxyReq.destroy();
+          if (!res.headersSent) {
+            res.writeHead(403);
+            res.end("Forbidden");
+          }
+          return;
+        }
+        if (typeof req.headers.origin === "string") {
+          proxyReq.setHeader("origin", targetOrigin);
+        }
+      });
+    },
+  };
+}
+
 function devWsProxy(): ProxyOptions {
   return {
     target: DESKTOP_TARGET,
     ws: true,
     changeOrigin: true,
     rewriteWsOrigin: true,
-    bypass: (req) => (isAllowedDevWsUpgrade(req) ? undefined : false),
+    bypass: (req) => (isAllowedDevOrigin(req) ? undefined : false),
     configure: (proxy) => {
       proxy.on("proxyReqWs", (proxyReq, req, socket) => {
-        if (isAllowedDevWsUpgrade(req)) return;
+        if (isAllowedDevOrigin(req)) return;
         proxyReq.destroy();
         socket.destroy();
       });
@@ -95,9 +130,10 @@ export default defineConfig(async ({ mode }) => {
     server: {
       host: "127.0.0.1",
       proxy: preview ? undefined : {
-        "/__api": DESKTOP_TARGET,
+        "/__api": devApiProxy(),
         "/__widget": DESKTOP_TARGET,
-        "/avatar": DESKTOP_TARGET,
+        "/__chat-html-preview": DESKTOP_TARGET,
+        "/avatar": devApiProxy(),
         "/__chatws": devWsProxy(),
         "/__kanbanws": devWsProxy(),
       },

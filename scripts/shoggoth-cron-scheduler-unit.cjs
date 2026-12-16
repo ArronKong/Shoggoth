@@ -31,12 +31,16 @@ let describeCronRun;
 let MAX_INFLIGHT_TASKS;
 let MAX_CRON_SCAN_STEPS;
 let MAX_CRON_RUN_SCAN;
+let MAX_TIMER_DELAY_MS;
+let MAX_TIMER_SLICE_MS;
+let CLOCK_DRIFT_RECOVERY_THRESHOLD_MS;
 let TIMER_RETRY_DELAY_MS;
 let moduleLoadError = null;
 try {
   ({
     NativeCronScheduler, dueOccurrences, describeCronRun, MAX_INFLIGHT_TASKS, MAX_CRON_SCAN_STEPS,
-    MAX_CRON_RUN_SCAN, TIMER_RETRY_DELAY_MS,
+    MAX_CRON_RUN_SCAN, MAX_TIMER_DELAY_MS, MAX_TIMER_SLICE_MS, CLOCK_DRIFT_RECOVERY_THRESHOLD_MS,
+    TIMER_RETRY_DELAY_MS,
   } = require(path.join(
     ROOT, "app", "agent-service", "native-cron-scheduler.js",
   )));
@@ -2692,7 +2696,7 @@ test("周期 Job 的 wall clock 回拨只重排 timer，不倒退 nextRunAt 或�
   await scheduler.tick();
   assert.equal(ctx.cronStore.getJob(job.id).nextRunAt, tickAt(6));
   assert.equal(cronRuns(ctx, job.id).length, 1);
-  assert.equal([...ctx.timer.entries.values()][0].delay, tickAt(2));
+  assert.equal([...ctx.timer.entries.values()][0].delay, MAX_TIMER_SLICE_MS);
   ctx.clock.value = tickAt(6);
   ctx.clock.monotonic = 13_000;
   await scheduler.tick();
@@ -3336,11 +3340,251 @@ test("Dreaming receipt changes rearm the scheduler without dispatching another t
   try {
     await scheduler.open();
     const initialTicks = ticks;
-    assert.deepEqual([...ctx.timer.entries.values()].map(timer => timer.delay), [3600_000]);
-    due = ctx.clock.value + 60_000;
+    assert.deepEqual([...ctx.timer.entries.values()].map(timer => timer.delay), [MAX_TIMER_SLICE_MS]);
+    due = ctx.clock.value + 30_000;
     scheduler.refreshMemoryTimer();
-    assert.deepEqual([...ctx.timer.entries.values()].map(timer => timer.delay), [60_000]);
+    assert.deepEqual([...ctx.timer.entries.values()].map(timer => timer.delay), [30_000]);
     assert.equal(ticks, initialTicks);
+  } finally {
+    await scheduler.close();
+    ctx.close();
+  }
+});
+
+test("sleep gap promotes tick to recovery mode for misfirePolicy skip and records missed decision", async () => {
+  const ctx = fixture({ clock: { value: tickAt(100), monotonic: 10_000 } });
+  const job = createEveryJob(ctx, {
+    operationId: "create-sleep-skip",
+    createdAt: tickAt(100),
+    everyMs: 3_600_000,
+    anchorMs: tickAt(45),
+    nextRunAt: tickAt(105),
+    misfirePolicy: "skip",
+  });
+  let memoryTicks = 0;
+  const scheduler = ctx.createScheduler({
+    memoryMaintenance: { nextDueAt: () => null, tick: () => { memoryTicks += 1; } },
+  });
+  try {
+    await scheduler.open();
+    assert.equal(memoryTicks, 1);
+    assert.equal(cronRuns(ctx, job.id).length, 0);
+    // Simulate a 10-minute sleep gap where wall time jumps past the single scheduled slot
+    // while monotonic time advances by only 100 ms.
+    ctx.clock.value = tickAt(110);
+    ctx.clock.monotonic += 100;
+    await scheduler.tick();
+    assert.equal(memoryTicks, 2);
+    const runs = cronRuns(ctx, job.id);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, "skipped");
+    assert.equal(runs[0].resultSummary, "CRON_MISFIRE_SKIPPED");
+    assert.equal(ctx.executor.calls.length, 0);
+    assert.deepEqual(ctx.cronStore.recovery.get(runs[0], tickAt(105)), {
+      reason: "missed",
+      decidedAt: tickAt(110),
+      coalescedCount: 0,
+      countCapped: false,
+    });
+    assert.equal(ctx.cronStore.getJob(job.id).nextRunAt, tickAt(165));
+  } finally {
+    await scheduler.close();
+    ctx.close();
+  }
+});
+
+test("sleep gap for misfirePolicy latest executes once, records catch-up, and stays idempotent on repeated wake ticks", async () => {
+  const ctx = fixture({ clock: { value: tickAt(100), monotonic: 10_000 } });
+  const job = createEveryJob(ctx, {
+    operationId: "create-sleep-latest",
+    createdAt: tickAt(100),
+    everyMs: 3_600_000,
+    anchorMs: tickAt(45),
+    nextRunAt: tickAt(105),
+    misfirePolicy: "latest",
+  });
+  const scheduler = ctx.createScheduler();
+  try {
+    await scheduler.open();
+    assert.equal(cronRuns(ctx, job.id).length, 0);
+    ctx.clock.value = tickAt(110);
+    ctx.clock.monotonic += 100;
+    await scheduler.tick();
+    const runsAfterWake = cronRuns(ctx, job.id);
+    assert.equal(runsAfterWake.length, 1);
+    assert.equal(runsAfterWake[0].status, "queued");
+    assert.equal(runsAfterWake[0].idempotencyKey, testOccurrenceIntentKey(job, tickAt(105), "run"));
+    assert.equal(ctx.executor.calls.length, 1);
+    assert.deepEqual(ctx.cronStore.recovery.get(runsAfterWake[0], tickAt(105)), {
+      reason: "catch-up",
+      decidedAt: tickAt(110),
+      coalescedCount: 0,
+      countCapped: false,
+    });
+    // Repeated wake ticks do not duplicate the occurrence or alter its idempotency key.
+    await scheduler.resume();
+    ctx.clock.value = tickAt(111);
+    ctx.clock.monotonic += 50;
+    await scheduler.resume();
+    const runsAfterRepeat = cronRuns(ctx, job.id);
+    assert.equal(runsAfterRepeat.length, 1);
+    assert.equal(runsAfterRepeat[0].id, runsAfterWake[0].id);
+    assert.equal(runsAfterRepeat[0].idempotencyKey, runsAfterWake[0].idempotencyKey);
+    assert.equal(ctx.executor.calls.length, 1);
+  } finally {
+    await scheduler.close();
+    ctx.close();
+  }
+});
+
+test("job hours in the future caps timer to bounded slice and reconciles via clock drift on missed resume", async () => {
+  assert.equal(MAX_TIMER_DELAY_MS, 2_147_483_647);
+  assert.equal(MAX_TIMER_SLICE_MS, 60_000);
+  assert.ok(CLOCK_DRIFT_RECOVERY_THRESHOLD_MS > 0);
+  const ctx = fixture({ clock: { value: tickAt(10), monotonic: 10_000 } });
+  const scheduledAt = tickAt(10) + 3 * 3_600_000;
+  const job = createEveryJob(ctx, {
+    operationId: "create-bounded-slice",
+    createdAt: tickAt(10),
+    everyMs: 3 * 3_600_000,
+    anchorMs: tickAt(10),
+    nextRunAt: scheduledAt,
+    misfirePolicy: "skip",
+  });
+  const scheduler = ctx.createScheduler();
+  try {
+    await scheduler.open();
+    assert.equal(ctx.timer.entries.size, 1);
+    const [armed] = [...ctx.timer.entries.values()];
+    assert.equal(armed.delay, MAX_TIMER_SLICE_MS);
+    // Simulate a missed resume event: system slept 3h10m while timer slice fired after 60s monotonic.
+    ctx.clock.value = scheduledAt + 600_000;
+    ctx.clock.monotonic += MAX_TIMER_SLICE_MS;
+    armed.callback();
+    await scheduler.tickPromise;
+    const runs = cronRuns(ctx, job.id);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, "skipped");
+    assert.equal(runs[0].resultSummary, "CRON_MISFIRE_SKIPPED");
+    assert.deepEqual(ctx.cronStore.recovery.get(runs[0], scheduledAt), {
+      reason: "missed",
+      decidedAt: scheduledAt + 600_000,
+      coalescedCount: 0,
+      countCapped: false,
+    });
+  } finally {
+    await scheduler.close();
+    ctx.close();
+  }
+});
+
+test("resume() queues one follow-up recovery tick while tick() is in flight and safely ignores closed/poisoned states", async () => {
+  const ctx = fixture({ clock: { value: tickAt(100), monotonic: 10_000 } });
+  const job = createEveryJob(ctx, {
+    operationId: "create-resume-queue",
+    createdAt: tickAt(100),
+    everyMs: 3_600_000,
+    anchorMs: tickAt(45),
+    nextRunAt: tickAt(105),
+    misfirePolicy: "skip",
+  });
+  const scheduler = ctx.createScheduler();
+  // Calling resume() before open is safely ignored.
+  await scheduler.resume();
+  await scheduler.open();
+
+  // Call tick() synchronously (in-flight until microtask settles), then queue two resume() calls.
+  // Advance wall+monotonic together past the slot BEFORE the queued recovery tick runs so only
+  // the explicit recovering=true flag (not clock drift) can trigger single-slot misfire skip.
+  const inFlightTick = scheduler.tick();
+  const resumeA = scheduler.resume();
+  const resumeB = scheduler.resume();
+  assert.strictEqual(resumeA, resumeB);
+  ctx.clock.value = tickAt(106);
+  ctx.clock.monotonic += tickAt(6);
+  await Promise.all([inFlightTick, resumeA, resumeB]);
+
+  const runs = cronRuns(ctx, job.id);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].status, "skipped");
+  assert.equal(runs[0].resultSummary, "CRON_MISFIRE_SKIPPED");
+  assert.deepEqual(ctx.cronStore.recovery.get(runs[0], tickAt(105)), {
+    reason: "missed",
+    decidedAt: tickAt(106),
+    coalescedCount: 0,
+    countCapped: false,
+  });
+
+  // Calling resume() while closing or after close is safely ignored.
+  const closing = scheduler.close();
+  await scheduler.resume();
+  await closing;
+  await scheduler.resume();
+
+  // Calling resume() when poisoned is safely ignored, and transient resume errors route through #handleTimerError.
+  let failOnce = false;
+  const transientError = new Error("transient resume failure");
+  const wrapStore = (listJobsOverride) => ({
+    recovery: ctx.cronStore.recovery,
+    listJobs: listJobsOverride,
+    getJob: (id) => ctx.cronStore.getJob(id),
+    setJobNextRunAt: (input) => ctx.cronStore.setJobNextRunAt(input),
+    setJobEnabled: (input) => ctx.cronStore.setJobEnabled(input),
+  });
+  const failingStore = wrapStore((filter) => {
+    if (filter?.enabled && failOnce) {
+      failOnce = false;
+      throw transientError;
+    }
+    return ctx.cronStore.listJobs(filter);
+  });
+  const flaky = ctx.createScheduler({ cronStore: failingStore });
+  await flaky.open();
+  failOnce = true;
+  await assert.rejects(() => flaky.resume(), (error) => error === transientError);
+  assert.equal(flaky.lastError, transientError);
+  assert.equal([...ctx.timer.entries.values()].at(-1).delay, TIMER_RETRY_DELAY_MS);
+  await flaky.close();
+
+  const poisoned = ctx.createScheduler({
+    cronStore: wrapStore((filter) => {
+      if (filter?.enabled) throw Object.assign(new Error("corrupt"), { code: "CRON_STORE_CORRUPT" });
+      return ctx.cronStore.listJobs(filter);
+    }),
+  });
+  await assert.rejects(() => poisoned.open(), (error) => error.code === "CRON_STORE_CORRUPT");
+  await poisoned.resume();
+  await poisoned.close();
+  ctx.close();
+});
+
+test("backward wall-clock jump does not trigger recovery mode or rewind nextRunAt", async () => {
+  const ctx = fixture({ clock: { value: tickAt(10), monotonic: 10_000 } });
+  const job = createEveryJob(ctx, {
+    operationId: "create-backward-jump",
+    createdAt: tickAt(10),
+    everyMs: 3_600_000,
+    anchorMs: tickAt(10),
+    nextRunAt: tickAt(70),
+    misfirePolicy: "skip",
+  });
+  const scheduler = ctx.createScheduler();
+  try {
+    await scheduler.open();
+    let discardCalls = 0;
+    const originalDiscard = ctx.cronStore.recovery.discardUnbound.bind(ctx.cronStore.recovery);
+    ctx.cronStore.recovery.discardUnbound = (runs) => {
+      discardCalls += 1;
+      return originalDiscard(runs);
+    };
+    ctx.clock.value = tickAt(5);
+    ctx.clock.monotonic += 1_000;
+    await scheduler.tick();
+    assert.equal(discardCalls, 0);
+    assert.equal(ctx.cronStore.getJob(job.id).nextRunAt, tickAt(70));
+    assert.equal(scheduler.wallClockHighWater, tickAt(10));
+    assert.equal(ctx.timer.entries.size, 1);
+    assert.equal([...ctx.timer.entries.values()][0].delay, MAX_TIMER_SLICE_MS);
   } finally {
     await scheduler.close();
     ctx.close();

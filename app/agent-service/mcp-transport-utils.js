@@ -66,23 +66,17 @@ function isPublicIpAddress(ip) {
   if (family === 6) {
     const g = parseIpv6(raw);
     if (!g) return false;
-    const zeroPrefix5 = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
-    if (zeroPrefix5 && g[5] === 0) return false; // ::/96 unspecified, ::1 loopback, IPv4-compatible
-    if (zeroPrefix5 && g[5] === 0xffff) return false; // ::ffff:0:0/96 IPv4-mapped IPv6
-    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) return false; // ::ffff:0:0:0/96 IPv4-translated
     if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return false; // 64:ff9b:1::/48 local-use NAT64
     if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
       return isPublicIpv4Bytes([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff]);
     }
-    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return false; // 100::/64 discard-only
-    if (g[0] === 0x2001 && g[1] === 0x0db8) return false; // 2001:db8::/32 documentation
+    // Outside the well-known NAT64 prefix, only global unicast is eligible.
+    if ((g[0] & 0xe000) !== 0x2000) return false;
+    if (g[0] === 0x2001 && (g[1] < 0x0200 || g[1] === 0x0db8)) return false;
+    if (g[0] === 0x3fff && g[1] < 0x1000) return false;
     if (g[0] === 0x2002) {
       return isPublicIpv4Bytes([g[1] >> 8, g[1] & 0xff, g[2] >> 8, g[2] & 0xff]); // 2002::/16 6to4
     }
-    if ((g[0] & 0xfe00) === 0xfc00) return false; // fc00::/7 ULA
-    if ((g[0] & 0xffc0) === 0xfe80) return false; // fe80::/10 link-local
-    if ((g[0] & 0xffc0) === 0xfec0) return false; // fec0::/10 site-local
-    if ((g[0] & 0xff00) === 0xff00) return false; // ff00::/8 multicast
     return true;
   }
   return false;
@@ -97,7 +91,16 @@ function isLoopbackHostname(hostname) {
   if (v6) return v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0 && v6[6] === 0 && v6[7] === 1;
   return false;
 }
-function assertSafeOAuthUrl(rawUrl, serverUrl = null) {
+// A manually configured enterprise MCP server may host OAuth at its own
+// HTTPS origin. Discovery cannot delegate that exception to a different origin.
+function isEnterpriseAddress(address) {
+  const v4 = parseIpv4(address);
+  if (v4) return v4[0] === 10 || (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31)
+    || (v4[0] === 192 && v4[1] === 168);
+  const v6 = parseIpv6(address);
+  return Boolean(v6 && (v6[0] & 0xfe00) === 0xfc00);
+}
+function assertSafeOAuthUrl(rawUrl, serverUrl = null, customServer = false) {
   const url = endpointOf(rawUrl);
   const server = serverUrl ? endpointOf(serverUrl) : null;
   if (server && isLoopbackHostname(server.hostname)) {
@@ -113,13 +116,14 @@ function assertSafeOAuthUrl(rawUrl, serverUrl = null) {
   if (!host || isLoopbackHostname(host)) {
     throw serviceError("MCP_SERVER_URL_INVALID", "远程 MCP OAuth 拒绝访问本机回环地址");
   }
-  if (net.isIP(host) && !isPublicIpAddress(host)) {
+  const allowPrivate = customServer === true && server?.origin === url.origin;
+  if (net.isIP(host) && !isPublicIpAddress(host) && !(allowPrivate && isEnterpriseAddress(host))) {
     throw serviceError("MCP_SERVER_URL_INVALID", "远程 MCP OAuth 拒绝访问私有或保留网络地址");
   }
-  return { url, loopback: false };
+  return { url, loopback: false, allowPrivate };
 }
-async function resolveOAuthEndpoint(rawUrl, { serverUrl = null, lookup = dns.promises.lookup } = {}) {
-  const { url, loopback } = assertSafeOAuthUrl(rawUrl, serverUrl);
+async function resolveOAuthEndpoint(rawUrl, { serverUrl = null, customServer = false, lookup = dns.promises.lookup } = {}) {
+  const { url, loopback, allowPrivate } = assertSafeOAuthUrl(rawUrl, serverUrl, customServer);
   if (loopback) return { url, loopback: true, addresses: [] };
   const host = normalizeHost(url.hostname);
   const literalFamily = net.isIP(host);
@@ -130,7 +134,9 @@ async function resolveOAuthEndpoint(rawUrl, { serverUrl = null, lookup = dns.pro
   const list = (Array.isArray(resolved) ? resolved : [resolved])
     .filter(entry => entry && typeof entry.address === "string")
     .map(entry => ({ address: stripBrackets(entry.address), family: entry.family || net.isIP(stripBrackets(entry.address)) }));
-  if (!list.length || list.some(entry => !entry.family || !isPublicIpAddress(entry.address))) {
+  const allPublic = list.every(entry => isPublicIpAddress(entry.address));
+  const allPrivate = allowPrivate && list.every(entry => isEnterpriseAddress(entry.address));
+  if (!list.length || list.some(entry => net.isIP(entry.address) !== entry.family) || !(allPublic || allPrivate)) {
     throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 域名解析到非公网地址");
   }
   return { url, loopback: false, addresses: list };
@@ -148,7 +154,8 @@ function createPinnedDispatcher(hostname, addresses, { Agent = UndiciAgent } = {
           return;
         }
         const matches = opts.family ? pinned.filter(entry => entry.family === opts.family) : pinned;
-        const selected = matches.length ? matches : pinned;
+        if (!matches.length) return cb(serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败"));
+        const selected = matches;
         if (opts.all) cb(null, selected.map(entry => ({ address: entry.address, family: entry.family })));
         else cb(null, selected[0].address, selected[0].family);
       },
