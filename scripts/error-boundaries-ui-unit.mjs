@@ -141,6 +141,7 @@ test("OverlayBoundary isolates crashes in all 5 global overlays without unmounti
     if (name === "react-router-dom") {
       return {
         useLocation: () => ({ pathname, search: "" }),
+        useNavigate: () => () => {},
         NavLink: ({ to, children, "aria-label": ariaLabel }) =>
           React.createElement("a", { href: to, "aria-label": ariaLabel, "data-nav": to }, children),
         Navigate: () => null,
