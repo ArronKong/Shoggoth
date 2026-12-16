@@ -208,6 +208,8 @@ try {
   assert.match(chatSource, /if \(file\.fileId\) await revealManagedAgentFile\(backend, agentId, file\.fileId\);\s*else await revealPath\(file\.path\)/);
   assert.match(clientSource, /export async function revealPath[\s\S]*\/__api\/host\/reveal-path/);
   assert.match(clientSource, /export function locateSessionFile[\s\S]*\/__api\/sessions\/locate-file/);
+  const uiEntrySource = fs.readFileSync(path.join(root, "app/ui-entry.js"), "utf8");
+  assert.match(uiEntrySource, /resolveHostOpenPath/);
 
   const home = fs.realpathSync(outDir);
   const desktop = path.join(home, "Desktop");
