@@ -730,7 +730,6 @@ test("removing an external member or stopping a group while cancel hangs frees t
   assert.equal(f.client.calls.filter(c => c.method === "group.external.start" && c.params.agentId === "main").length, 1,
     "stopped external member stays busy until hung run finishes");
 });
-
 test("external result recovery fails within resultRecoveryTimeoutMs across restart, releases floor, and stops polling", async (t) => {
   for (const mode of ["unavailable", "empty"]) {
     await t.test(mode, async (t) => {
@@ -767,4 +766,3 @@ test("external result recovery fails within resultRecoveryTimeoutMs across resta
     });
   }
 });
-

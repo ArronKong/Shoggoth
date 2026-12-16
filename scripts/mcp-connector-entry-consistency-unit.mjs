@@ -69,7 +69,7 @@ async function fixture({ language = 'zh-CN', target = { registryName }, initialS
     '../components/Modal': { __esModule: true, default: Modal }, './Modal': { __esModule: true, default: Modal },
     '../components/ConnectorDetails': loadConnectorDetails(t), '../components/ui': { useConfirm: () => async () => false },
     '../components/McpConnectorIcon': { __esModule: true, default: ({ iconId, identity }) => React.createElement('i', { 'data-icon': iconId || identity }) },
-    './McpConnectorIcon': { __esModule: true, default: ({ iconId, identity }) => React.createElement('i', { 'data-icon': iconId || identity }) },
+    './ChatConnectorIcon': { __esModule: true, default: ({ iconId, identity }) => React.createElement('i', { 'data-icon': iconId || identity }) },
     '../components/ConnectorTools': { __esModule: true, default: props => React.createElement('div', { 'data-preview': props.previewId }, props.description) },
     '../../../agent-service/data/mcp-featured-presets.json': { __esModule: true, default: presets },
     '../../../agent-service/data/mcp-bundled-bridge-versions.json': bundledBridgeVersions,

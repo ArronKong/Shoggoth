@@ -650,7 +650,6 @@ test("native empty-text result recovery fails within resultRecoveryTimeoutMs acr
   assert.equal(f.started("写手").length, 1, "owner fallback hands off after result recovery expires");
   assert.equal(f.timers.filter(timer => !timer.cleared).length, 0, "no reconcile timers left running");
 });
-
 test("restart cancels aborted pre-dispatch turns and orphaned queued turns so queuedMemberIds is empty", async (t) => {
   const f = fixture(t);
   let releaseSession;
@@ -665,6 +664,7 @@ test("restart cancels aborted pre-dispatch turns and orphaned queued turns so qu
   assert.equal(f.store.getOpportunity(turn.id).state, "cancelled");
   assert.deepEqual(f.store.getGroup(f.groupId).queuedMemberIds, []);
   assert.equal(f.started("写手").length, 0);
+  assert.equal(f.bodies().filter(body => body === "[turn_stopped]").length, 1, "restart preserves one announcement");
   releaseSession?.("session-late");
 });
 
@@ -707,4 +707,3 @@ test("restart after executor.start and before recordRun on first turn finds live
     });
   }
 });
-

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
-import { loadConnectorAddButton, loadConnectorDetails } from "./fixtures/connector-details-ui.mjs";
+import { connectorTelemetryStub, loadConnectorAddButton, loadConnectorDetails } from "./fixtures/connector-details-ui.mjs";
 const require = createRequire(new URL("../app/manage-ui/package.json", import.meta.url));
 const React = require("react"), Renderer = require("react-test-renderer"), ts = require("typescript"), i18next = require("i18next");
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -58,6 +58,7 @@ for (const language of ["zh-CN", "en"]) {
   assert.equal(api.larkCliErrorKey({ code: "toString" }), "failed");
   const cache = load("../app/manage-ui/src/lib/usePageCache.ts", {}, { window: events, document });
   const componentImports = {
+    "../lib/productTelemetry": connectorTelemetryStub,
     "react-i18next": { useTranslation: () => ({ t, i18n: translator }) }, "../api/larkCliConnector": api,
     "../components/ConnectorDetails": loadConnectorDetails(t),
     "../components/ConnectorAddButton": loadConnectorAddButton(t),
@@ -69,6 +70,7 @@ for (const language of ["zh-CN", "en"]) {
   const setup = load("../app/manage-ui/src/pages/LarkCliSetup.tsx", componentImports);
   const lark = load("../app/manage-ui/src/pages/LarkCliConnector.tsx", { ...componentImports, "./LarkCliSetup": setup }, { window: events, document });
   const page = load("../app/manage-ui/src/pages/ConnectorsPage.tsx", {
+    "../../../core/data/product-telemetry-catalog.json": require("../core/data/product-telemetry-catalog.json"),
     ...componentImports, "react-router-dom": { useLocation: () => ({ search: "" }) }, "./LarkCliConnector": lark,
     "./OfficialSkillConnectors": { __esModule: true, default: () => null, useOfficialSkillConnectors: () => ({ data: { items: [] }, refresh: async () => {}, loading: false }), officialConnectorDefinitions: [], OfficialSkillInstalledRows: () => null, OfficialSkillRecommendation: () => null },
     "../api/mcpConnectors": { listMcpConnectors: async () => ({ servers: [], revision: 0 }), MCP_CHANGE_EVENT: "mcp-change", mcpPublicError: () => "registry-failed", searchMcpRegistry: async () => { throw Error("registry unavailable"); } },
