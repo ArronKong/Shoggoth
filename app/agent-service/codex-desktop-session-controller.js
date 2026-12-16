@@ -305,8 +305,13 @@ class CodexDesktopSessionController {
         if (pageIndex === 999) fail("CODEX_DESKTOP_UNAVAILABLE");
         sequence++;
       }
-      this.transcripts.importHistoryItems({ profileId: session.profileId, sessionId: session.id, items,
-        runtimeRef: { ...target.binding, sessionId: target.row.id } });
+      const importPayload = { profileId: session.profileId, sessionId: session.id, items,
+        runtimeRef: { ...target.binding, sessionId: target.row.id } };
+      if (typeof this.transcripts.importHistoryItemsAsync === "function") {
+        await this.transcripts.importHistoryItemsAsync(importPayload);
+      } else {
+        this.transcripts.importHistoryItems(importPayload);
+      }
     }
     return { session };
   }
