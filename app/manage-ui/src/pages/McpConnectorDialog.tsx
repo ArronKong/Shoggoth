@@ -16,6 +16,24 @@ import flightawarePolicy from "../../../core/flightaware-connector-policy.json";
 
 function InlineFrame({ children }: { children?: ReactNode }) { return <div>{children}</div>; }
 
+function getDesktopOpenLogsFolder(): ((relativeFile?: string) => Promise<"opened" | "failed">) | null {
+  if (typeof window === "undefined") return null;
+  const host = (window as unknown as {
+    openclawDesktop?: {
+      openLogsFolder?: (relativeFile?: string) => Promise<"opened" | "failed">;
+      productTelemetry?: { openLogsFolder?: (relativeFile?: string) => Promise<"opened" | "failed"> };
+    };
+  }).openclawDesktop;
+  return typeof host?.openLogsFolder === "function"
+    ? host.openLogsFolder
+    : (typeof host?.productTelemetry?.openLogsFolder === "function" ? host.productTelemetry.openLogsFolder : null);
+}
+
+function sanitizeMcpLogId(id: string): string {
+  const cleaned = id.trim().replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^\.+/, "").replace(/\.{2,}/gu, ".");
+  return cleaned || "unknown";
+}
+
 const googleWorkspaceCopy = {
   "zh-CN": {
     personal: "打开 Google 个人模式",
@@ -761,7 +779,10 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         </>}
       </>}
       {recommendation?.setupSteps && <ol className={s.setupSteps}>{recommendation.setupSteps.map((step, index) => <li key={index}>{mcpRecommendationText(step, language)}</li>)}</ol>}
-      {server && ["failed", "needsSetup", "disabled"].includes(server.status) && <p className={s.notice}>{tr("failedHint")}{server.lastCheck?.errorCode && !clientRequired && <span> {formatMcpError({ code: server.lastCheck.errorCode }, t)}</span>}</p>}
+      {server && ["failed", "needsSetup", "disabled"].includes(server.status) && <p className={s.notice}>
+        {tr("failedHint")}{server.lastCheck?.errorCode && !clientRequired && <span> {formatMcpError({ code: server.lastCheck.errorCode }, t)}</span>}
+        {server.transport.kind !== "remote" && getDesktopOpenLogsFolder() && <>{" "}<button type="button" className={s.textButton} data-reveal-mcp-log={server.id} onClick={() => void getDesktopOpenLogsFolder()?.(`mcp-${sanitizeMcpLogId(server.id)}.log`)}>{tr("revealServerLog")}</button></>}
+      </p>}
       {clientRequired && !error && server?.status !== "ready" && <p className={s.notice}>{tr("errors.client")}</p>}
       {!managed && setupFields.length > 0 && <div className={s.fields}>{setupFields.map(field => <label key={`${field.location}:${field.name}`} className={s.field}><span>{setupFieldLabel(field)}{field.required ? " *" : ""}</span><input autoComplete="off" spellCheck={false} type={field.secret && !showSecrets ? "password" : "text"} required={field.required} disabled={locked} value={values[`${field.location}:${field.name}`] ?? (!server ? field.default : undefined) ?? ""} onChange={event => setValues(current => ({ ...current, [`${field.location}:${field.name}`]: event.target.value }))} /><small>{field.description}</small></label>)}</div>}
       {!builtinQuery && recommendation?.setup === "local" && !presetPackage && (!server || repair) && input(tr("commandLabel"), command, setCommand)}

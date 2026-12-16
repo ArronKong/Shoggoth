@@ -15,6 +15,7 @@ const { ticketmasterBridgeEnvironment, validateTicketmasterBridgeCredentials } =
 const { flightawareBridgeEnvironment, validateFlightawareBridgeCredentials } = require("./flightaware-mcp-launch");
 const { GoogleWorkspaceCliClient, isGoogleWorkspaceCommand } = require("./google-workspace-cli");
 const { isGeminiNotebookOAuth } = require("./gemini-notebook-oauth");
+const { createRotatingLineWriter, sanitizeLogId } = require("../core/rotating-log");
 
 const PROTOCOL_VERSION = "2024-11-05";
 // This revision is supported by the bundled SDK's explicit negotiation mode.
@@ -152,6 +153,12 @@ class StdioMcpClient {
     this.trustedFlightawareBridge = options.trustedFlightawareBridge === true;
     this.timeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
     this.callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    this.logsDir = typeof options.logsDir === "string" && options.logsDir ? options.logsDir : null;
+    this.serverId = typeof options.serverId === "string" && options.serverId
+      ? options.serverId
+      : (typeof spec?.id === "string" && spec.id ? spec.id : null);
+    this.sensitiveValues = Array.isArray(options.sensitiveValues) ? options.sensitiveValues : [];
+    this.stderrWriter = null;
     this.child = null;
     this.exitPromise = null;
     this.buffer = "";
@@ -220,6 +227,10 @@ class StdioMcpClient {
   _handleExit(exitCode, signal) {
     if (this.exitHandled || this.closed) return;
     this.exitHandled = true;
+    this.stderrWriter?.flush();
+    if (exitCode && exitCode !== 0) {
+      this.stderrWriter?.writeLine(`[exit] code=${exitCode}${signal ? ` signal=${signal}` : ""}`);
+    }
     const classified = this._classifyStartupFailure("MCP_SERVER_EXITED", "MCP Server 已退出");
     this._logDiagnostics(classified.code, { exitCode, signal });
     this._failAll(classified.code, classified.message, this._diagnostics());
@@ -248,12 +259,29 @@ class StdioMcpClient {
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk) => this._consume(chunk));
     if (this.child.stderr) {
-      this.child.stderr.on("data", (chunk) => this.stderrBuffer.push(chunk));
-      this.child.stderr.once("end", () => { this.stderrEnded = true; });
+      if (this.logsDir && this.serverId) {
+        const extraSecrets = [
+          ...this.sensitiveValues,
+          ...Object.values(this.secretEnv || {}).filter((v) => typeof v === "string" && v.length >= 4),
+        ];
+        this.stderrWriter = createRotatingLineWriter(this.logsDir, `mcp-${sanitizeLogId(this.serverId)}.log`, { extraSecrets });
+      }
+      this.child.stderr.on("data", (chunk) => {
+        this.stderrBuffer.push(chunk);
+        if (this.stderrWriter) {
+          this.stderrWriter.push(Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk));
+        }
+      });
+      this.child.stderr.once("end", () => {
+        this.stderrEnded = true;
+        this.stderrWriter?.flush();
+      });
     } else {
       this.stderrEnded = true;
     }
-    this.child.on("error", () => {
+    this.child.on("error", (err) => {
+      this.stderrWriter?.writeLine(`[error] ${err?.message || "MCP Server spawn error"}`);
+      this.stderrWriter?.flush();
       this._logDiagnostics("MCP_SERVER_START_FAILED", { reason: "spawn-error" });
       this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败", this._diagnostics());
     });
@@ -807,6 +835,7 @@ class NativeMcpClientManager {
       const flightawareEnv = flightawareBridgeEnvironment(launch.command, launch.args);
       client = new StdioMcpClient({ ...launch, args: launch.args || [] }, { spawn: this.spawn, env: this.env, secretEnv: env, trustedEnv: { ...officialEnv, ...ticketmasterEnv, ...flightawareEnv },
         connectorSpec: spec, secretValues: secret, logger: this.logger,
+        logsDir: this.store.paths?.logsDir, serverId: spec.id, sensitiveValues: values,
         trustedOfficialBridge: officialEnv.ELECTRON_RUN_AS_NODE === "1", trustedTicketmasterBridge: ticketmasterEnv.ELECTRON_RUN_AS_NODE === "1", trustedFlightawareBridge: flightawareEnv.ELECTRON_RUN_AS_NODE === "1", readinessTimeoutMs: this.readinessTimeoutMs, callTimeoutMs: this.callTimeoutMs });
     }
     client.secretValues = secret; return client;
