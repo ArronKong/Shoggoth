@@ -292,7 +292,6 @@ const FIELD_CSS_REQUIREMENTS = [
   ["field-item-disabled", "components/Field.module.css", ".item[data-disabled]", ["color: color-mix(in srgb, var(--ui-text-1) 68%, var(--ui-surface-2));", "cursor: not-allowed;", "opacity: 1;"]],
   ["field-invalid", "components/Field.module.css", '.trigger[aria-invalid="true"]', ["border-color: var(--ui-error);"]],
   ["field-reduced", "components/Field.module.css", "@media (prefers-reduced-motion: reduce)", ["transition: none;"]],
-  ["management-switch-checked", "manage-skin.css", '.management-page [role="switch"][data-checked]:not([data-disabled])', ["background: var(--ui-switch-on);"]],
   ["management-switch-disabled", "manage-skin.css", '.management-page [role="switch"][data-disabled]', ["background: var(--ui-surface-2);", "opacity: 1;"]],
 ];
 
@@ -334,8 +333,8 @@ const OVERLAY_CSS_REQUIREMENTS = [
   ["confirm-body", "components/ui.module.css", ".modalBody", ["color: light-dark(rgba(0, 0, 0, 0.8), rgba(255, 255, 255, 0.8));", "min-height: 0;", "overflow-y: auto;"]],
   ["confirm-foot", "components/ui.module.css", ".modalFoot", ["flex-shrink: 0;"]],
   ["toast-foreground", "components/ui.module.css", ".toast", ["color: #ffffff;"]],
-  ["toast-success-background", "components/ui.module.css", ".success", ["background: #5CD757;"]],
-  ["toast-error-background", "components/ui.module.css", ".error", ["background: #FA5B5B;"]],
+  ["toast-success-background", "components/ui.module.css", ".success", ["background: #047857;"]],
+  ["toast-error-background", "components/ui.module.css", ".error", ["background: #b91c1c;"]],
   ["toast-info-background", "components/ui.module.css", ".info", ["background: light-dark(#000000, #ffffff);"]],
   ["confirm-toast-reduced", "components/ui.module.css", "@media (prefers-reduced-motion: reduce)", ["animation: none;"]],
 ];

@@ -48,7 +48,7 @@ export default function GroupChatSearch({ view, onClose, onOpenMessage }: {
           <option value="">{t('groupChat.search.allAuthors')}</option><option value="user">{t('groupChat.search.user')}</option>
           {view.members.map(member => <option key={member.id} value={`member:${member.id}`}>{member.displayName}</option>)}
         </select></label>
-        <button className="btn" type="submit" disabled={!query.trim() || loading}>{t(loading ? 'groupChat.search.searching' : 'groupChat.search.search')}</button>
+        <button className="btn-primary btn-sm" type="submit" disabled={!query.trim() || loading}>{t(loading ? 'groupChat.search.searching' : 'groupChat.search.search')}</button>
       </form>
       {error && <p role="alert">{error}</p>}
       {page && <><p>{t('groupChat.search.snapshot', { seq: page.upperSeq })}</p>
