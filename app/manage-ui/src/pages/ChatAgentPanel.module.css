@@ -20,6 +20,7 @@
   padding: 48px 24px 32px;
   color: var(--chat-text);
 }
+.body.tasks { display: flex; flex-direction: column; overflow: hidden; }
 .profileBody {
   container-type: inline-size;
   scrollbar-gutter: stable;

@@ -12,15 +12,20 @@ const { transcriptHistoryItem } = require("../app/agent-service/chat-service-con
 const { transcriptEventId } = require("../app/agent-service/transcript-store");
 const { normalizeInteractiveRequestV1 } = require("../app/core/shoggoth-interaction-contract");
 const prompts = [], receipts = [];
-for (let index = 0; index < 2; index++) {
+for (let index = 0; index < 3; index++) {
   const payload = { requestId: `input-${index}`, message: index ? "确认订单" : "选择门店", requestedSchema: {
     type: "object", properties: { answer: { type: "string", title: index ? "确认内容" : "门店名称" } }, required: ["answer"],
   } };
+  if (index === 2) {
+    payload.message = "Cursor 的官方 RSS 未通过预检。新版本跟踪要改成每 6 小时查一次官方更新日志吗？";
+    payload.requestedSchema.properties.answer.title = "检查频率";
+  }
   prompts.push(normalizeInteractiveRequestV1({ runId: "input-run", eventType: "prompt", payload, expiresAt: null }));
   receipts.push([
     { id: transcriptEventId("chat-request", payload.requestId), seq: index * 10 + 4, kind: "input", content: { transcriptType: "prompt", ...payload } },
     { id: transcriptEventId("interactive-response", payload.requestId), seq: index * 10 + 5, kind: "user", content: {
-      transcriptType: "interaction.response", requestId: payload.requestId, displayText: index ? "确认下单" : "门店 A",
+      transcriptType: "interaction.response", requestId: payload.requestId,
+      displayText: ["门店 A", "确认下单", "每3天检查一次"][index],
     } },
   ].map(event => transcriptHistoryItem({ ...event, runId: "input-run", occurredAt: Date.now() }).payload.message));
 }
@@ -32,6 +37,7 @@ try {
     define: { "process.env.NODE_ENV": '"production"', __INPUT_FIXTURE__: JSON.stringify({ prompts, receipts }) },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",
+    alias: Object.fromEntries(["react", "react-dom", "react-router-dom"].map(pkg => [pkg, path.join(root, "app/manage-ui/node_modules", pkg)])),
     plugins: [viteArtworkFixturePlugin(root), ...(process.env.CHAT_INPUT_BASELINE ? [{ name: "baseline", setup(builder) {
       builder.onLoad({ filter: /\/pages\/ChatPage\.tsx$/ }, () => ({ loader: "tsx", contents: execFileSync("git", ["show", "HEAD:app/manage-ui/src/pages/ChatPage.tsx"], { cwd: root, encoding: "utf8" }) }));
     } }] : [])],
@@ -43,10 +49,23 @@ app.on("window-all-closed",()=>{});
 app.whenReady().then(async()=>{let w;const results=[];try {
 for(const scheme of ["http","https"])protocol.handle(scheme,request=>new Response('<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220"><rect width="220" height="220" fill="white"/><path d="M20 20h60v60H20zm120 0h60v60h-60zM20 140h60v60H20zm90-30h20v20h-20zm40 40h50v50h-50z" fill="black"/></svg>',{headers:{"content-type":"image/svg+xml"}}));
 for(const immersive of [0,1])for(const width of [1200,390]){
+w=new BrowserWindow({show:false,width,height:width===390?1850:1470,useContentSize:true,enableLargerThanScreen:true,webPreferences:{backgroundThrottling:false}});
+await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{immersive:String(immersive),background:"1"}});
+const capture=async stage=>fs.writeFileSync(${JSON.stringify(output)}+'/'+stage+'-'+immersive+'-'+width+'.png',
+  (await w.webContents.capturePage()).resize({width:width===390?780:1200}).toPNG());
+await w.webContents.executeJavaScript('window.runWaitingFixture()');await capture("waiting");
+const result=await w.webContents.executeJavaScript('window.resumeInput()');results.push(result);
+await capture("background");w.destroy();w=null;
+}for(const immersive of [0,1])for(const width of [1200,390]){
 w=new BrowserWindow({show:false,width,height:950,webPreferences:{backgroundThrottling:false}});
 await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{immersive:String(immersive)}});
 const result=await w.webContents.executeJavaScript('window.runFixture()');results.push(result);
 fs.writeFileSync(${JSON.stringify(output)}+'/input-'+immersive+'-'+width+'.png',(await w.webContents.capturePage()).toPNG());w.destroy();w=null;
+}for(const immersive of [0,1]){
+w=new BrowserWindow({show:false,width:1200,height:950,webPreferences:{backgroundThrottling:false}});
+await w.loadFile(${JSON.stringify(path.join(temp, "index.html"))},{query:{immersive:String(immersive)}});
+const result=await w.webContents.executeJavaScript('window.runUnphasedFixture()');results.push(result);
+fs.writeFileSync(${JSON.stringify(output)}+'/unphased-'+immersive+'.png',(await w.webContents.capturePage()).toPNG());w.destroy();w=null;
 }console.log(JSON.stringify({passed:true,results}));app.exit(0);
 }catch(error){console.error(error.stack||error);if(w){fs.writeFileSync(${JSON.stringify(output)}+'/input-failed.png',(await w.webContents.capturePage()).toPNG());w.destroy()}app.exit(1)}});`);
   const result = spawnSync(path.join(root, "node_modules/.bin/electron"), [path.join(temp, "main.cjs")], {
