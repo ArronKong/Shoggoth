@@ -155,7 +155,7 @@ test("app/ui-entry.js rejects untrusted senders on all legacy openclaw:* IPC han
     const getConfigListener = ipcListeners.get("openclaw:get-config");
     assert.equal(typeof getConfigListener, "function");
     getConfigListener(untrustedEvent);
-    assert.deepEqual(untrustedEvent.returnValue, {});
+    assert.equal(untrustedEvent.returnValue, null);
     assert.notEqual(untrustedEvent.returnValue?.token, inertToken);
 
     // 3. openclaw:scan-cli-tools must fail closed without scanning $PATH
@@ -222,7 +222,9 @@ test("cliExecutionGate and openclaw:get-config enforce allowlist and token omiss
 
     // Verify ui-entry.js omits token from openclaw:get-config and enforces cliExecutionGate in hostOps.resolveCliVersion
     const uiEntrySrc = fs.readFileSync(path.join(ROOT, "app", "ui-entry.js"), "utf8");
-    assert.match(uiEntrySrc, /const \{ token: _omittedToken, \.\.\.cfg \} = readConfig\(\);/);
+    const getConfigMatch = uiEntrySrc.match(/ipcMain\.on\("openclaw:get-config"[\s\S]*?\n\}\);/);
+    assert.ok(getConfigMatch, "openclaw:get-config handler should exist");
+    assert.doesNotMatch(getConfigMatch[0], /\btoken\b/);
     assert.match(uiEntrySrc, /ipcMain\.on\("openclaw:get-config"[\s\S]*?trustedRenderer\(event, \(\) => mainWindow, \(\) => serverOrigin\)/);
     assert.match(uiEntrySrc, /ipcMain\.handle\("openclaw:scan-cli-tools"[\s\S]*?trustedRenderer\(event, \(\) => mainWindow, \(\) => serverOrigin\)/);
     assert.match(uiEntrySrc, /ipcMain\.handle\("openclaw:resolve-cli-version"[\s\S]*?trustedRenderer\(event, \(\) => mainWindow, \(\) => serverOrigin\)/);

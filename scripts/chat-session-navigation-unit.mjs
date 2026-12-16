@@ -17,7 +17,10 @@ const compile = (file, stubs = {}) => {
   const { outputText } = ts.transpileModule(source, { fileName: file, compilerOptions: {
     jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } });
-  vm.runInNewContext(outputText, { exports: mod.exports, require: name => stubs[name] || require(name) });
+  vm.runInNewContext(outputText, {
+    TextEncoder, performance, setTimeout, clearTimeout,
+    exports: mod.exports, require: name => stubs[name] || require(name),
+  });
   return mod.exports;
 };
 const agentDisplay = compile("lib/agentDisplay.ts");
@@ -29,6 +32,17 @@ const gate = () => { let resolve; const promise = new Promise(r => { resolve = r
 const flush = () => new Promise(setImmediate);
 const existing = { key: "agent:worker:main", backendId: "openclaw" };
 const cron = { key: "agent:worker:cron:job:run:42", backendId: "openclaw" };
+
+// An old link or cached name must not turn a hidden Companion row into a normal chat.
+{
+  const { isVisibleSession } = compile("lib/sessionKind.ts");
+  const stale = { key: "agent:worker:old", agentName: "Worker", label: "陪伴" };
+  const linked = new Map([[stale.key, stale]]);
+  const rows = [{ ...existing, label: "陪伴" }, { key: stale.key, source: "companion", label: "Design review" }];
+  const merged = applyChatSessionAgentNames(mergeLinkedSessionRows(rows, linked, rows), {}, [stale]);
+  assert.equal(linked.size, 0);
+  assert.deepEqual(Array.from(merged.filter(isVisibleSession), row => row.key), [existing.key]);
+}
 
 // The display name belongs to the agent, including before its new session is
 // listed by the backend. Never derive it from a UUID or the session title.
@@ -192,12 +206,20 @@ const RenameModal = compile("pages/ChatSessionRenameModal.tsx", {
 }
 const chat = fs.readFileSync(path.join(uiRoot, "src/pages/ChatPage.tsx"), "utf8");
 assert.doesNotMatch(chat, /window\.prompt\s*\(/, "installed Electron cannot use browser prompt");
-assert.match(chat, /onSubmit=\{\(key, label\) => renameSessionTo\(label, key\)\}/);
+// The current inline editor submits the active session synchronously. A modal
+// that can outlive a navigation must still submit the original key explicitly.
+assert.match(chat, /onRenameSubmit=\{\(label\) => void renameSessionTo\(label\)\}/);
+assert.match(chat, /const renameSessionTo = async \(next: string, key = activeKeyRef\.current\)[\s\S]*?await send\("sessions\.patch", \{ key, label: label \|\| null \}\)/);
+if (chat.includes("<ChatSessionRenameModal")) {
+  assert.match(chat, /onSubmit=\{\(key, label\) => renameSessionTo\(label, key\)\}/);
+}
 assert.match(chat, /commitSessions\(next\.rows, true\)/);
 assert.match(chat, /commitSessions\(fetchedRows \|\| sessionsRef\.current\)/);
 assert.match(chat, /applyChatSessionAgentNames\(\s*mergeSynthetic\(merged, authoritative \? all : undefined\)/,
   "refresh must enrich names after the linked placeholders are merged");
 assert.match(chat, /const \[row\] = applyChatSessionAgentNames<SessionRow>\(/,
   "new, fork and deep-link entries must resolve their name before opening");
-assert.match(chat, /void openChatSessionLink\(key,/);
+assert.match(chat, /const openLink = \(seed\?: SessionRow\) => openChatSessionLink\(key,/);
+assert.match(chat, /if \(!isVisibleSession\(known \|\| \{ key \}\)\) return;/);
+assert.match(chat, /if \(isVisibleSession\(row\)\) void openLink\(row\);/);
 console.log("PASS Chat session navigation: both metadata/list race orders, exact history and quote, authoritative rows, degradation, stale navigation, errors; rename submit, cancel, retry, blank input and duplicate guard");

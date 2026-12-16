@@ -13,6 +13,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
+const { resolveHostOpenPath } = require("./host-path-open");
 const { UI_CONTENT_SECURITY_POLICY } = require("./ui-content-security");
 const { createHash, randomUUID } = require("node:crypto");
 const { SYSTEM_ISSUE_CODES, storageIssueCode } = require("./system-issue");
@@ -26,7 +27,13 @@ const {
   ensureAssetDirectory, migrateLegacyDesktopAssets,
 } = require("./desktop-assets");
 const { createDefaultAgentAvatarPool, listAgentAvatarPresets, resolveAgentAvatarPreset } = require("./default-agent-avatar-pool");
-const { scanInstalledClis, resolveCliVersion, resolveCliInfo, CLI_CATEGORIES } = require("./cli-scanner");
+const {
+  scanInstalledClis,
+  resolveCliVersion,
+  resolveCliInfo,
+  CLI_CATEGORIES,
+  createCliExecutionGate,
+} = require("./cli-scanner");
 const { detectOpenclawHost, startOpenclawGateway } = require("./openclaw-host");
 const { browseOpenclawGateways } = require("./core/mdns-browser");
 const { attachChatBroker, CHAT_WS_PATH, isAllowedBrowserOrigin } = require("./core/chat-broker");
@@ -66,7 +73,6 @@ const {
 } = require("./core/session-board-projection");
 
 const WS_CLOSE_GRACE_MS = 100;
-const CLI_EXECUTION_LIMIT = 2;
 /**
  * REST 数据面统一从 active 集合取后端。最后的 Map 回退只服务不实现
  * BackendRegistry 接口的轻量测试桩；生产 registry 必须经过 disabled gate。
@@ -85,52 +91,6 @@ function hasAgentScopedSkills(backend) {
     // A broken capability descriptor cannot prove that profile-less access is safe.
     return true;
   }
-}
-
-function canonicalExecutablePath(candidate) {
-  if (typeof candidate !== "string" || !path.isAbsolute(candidate)) return null;
-  try {
-    const canonical = fs.realpathSync.native(candidate);
-    const stat = fs.statSync(canonical);
-    fs.accessSync(canonical, fs.constants.X_OK);
-    return stat.isFile() ? canonical : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 每个 loopback server 独立维护最近一次 /cli 扫描的可执行文件白名单。 */
-function createCliExecutionGate() {
-  let allowlist = new Map();
-  let active = 0;
-  return {
-    remember(tools) {
-      const next = new Map();
-      for (const tool of Array.isArray(tools) ? tools : []) {
-        const canonical = canonicalExecutablePath(tool?.path);
-        if (!canonical || next.has(canonical)) continue;
-        next.set(canonical, {
-          name: String(tool?.name || path.basename(canonical)),
-          path: canonical,
-        });
-      }
-      allowlist = next;
-    },
-    resolve(candidate) {
-      const canonical = canonicalExecutablePath(candidate);
-      return canonical ? allowlist.get(canonical) || null : null;
-    },
-    acquire() {
-      if (active >= CLI_EXECUTION_LIMIT) return null;
-      active += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        active -= 1;
-      };
-    },
-  };
 }
 
 function closeWebSocketServer(wss) {
@@ -280,6 +240,22 @@ const CONTENT_TYPES = {
 
 function contentTypeFor(filePath) {
   return CONTENT_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream";
+}
+
+const SANDBOXED_MEDIA_HEADERS = Object.freeze({
+  "Content-Security-Policy": "default-src 'none'; sandbox",
+  "X-Content-Type-Options": "nosniff",
+  "Cross-Origin-Resource-Policy": "same-origin",
+});
+
+// Shared response headers for user-controlled and agent-controlled media routes
+// so active formats such as SVG cannot execute scripts or access the loopback
+// Control UI origin while remaining renderable in same-origin <img> tags.
+function sandboxedMediaHeaders(extraHeaders = {}) {
+  return {
+    ...extraHeaders,
+    ...SANDBOXED_MEDIA_HEADERS,
+  };
 }
 
 // Map a single-segment agent id to its avatar file, trying known image
@@ -495,11 +471,19 @@ function isLoopbackHost(hostHeader) {
   return name === "127.0.0.1" || name === "localhost" || name === "[::1]" || name === "::1";
 }
 
+// REST and local asset writes accept native clients, but browser requests
+// must come from this listener. Vite validates before rewriting the origin.
+function isAllowedManagementRequest(req) {
+  const site = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  return (!site || site === "same-origin" || site === "none")
+    && isAllowedBrowserOrigin(req.headers.origin, req.socket.localPort);
+}
+
 // Shoggoth 原生 Service/LaunchAgent mutation 比旧管理面更高权：只接受真实
-// 浏览器 loopback Origin。全局管理面为兼容本机 CLI 允许缺 Origin；这里不能沿用。
-function hasShoggothMutationOrigin(req) {
+// 浏览器 loopback Origin（且必须精确匹配当前监听端口）。全局管理面为兼容本机 CLI 允许缺 Origin；这里不能沿用。
+function hasShoggothMutationOrigin(req, selfPort = req?.socket?.localPort) {
   return typeof req.headers.origin === "string"
-    && isAllowedBrowserOrigin(req.headers.origin);
+    && isAllowedBrowserOrigin(req.headers.origin, selfPort);
 }
 
 const SHOGGOTH_PROFILE_PUBLIC_CODES = new Set([
@@ -590,6 +574,27 @@ function sendJson(res, status, obj) {
 }
 
 const WIDGET_ROUTE_PREFIX = "/__widget/";
+// A fixed document, with no session or HTML in the URL. The one-use port
+// belongs to this document even if its frame navigates before delivery.
+const CHAT_HTML_SHELL = Buffer.from(`<!doctype html><meta charset="utf-8"><script>
+  const channel = new MessageChannel();
+  channel.port1.onmessage = ({ data }) => {
+    channel.port1.close();
+    if (typeof data !== "string") return;
+    document.open();
+    document.write(data);
+    document.close();
+  };
+  parent.postMessage({ __chatHtmlArtifact: "ready" }, location.origin, [channel.port2]);
+</script>`);
+const CHAT_HTML_CDN = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com";
+const CHAT_HTML_CSP = [
+  "sandbox allow-scripts", "frame-ancestors 'self'", "default-src 'none'", "base-uri 'none'",
+  "form-action 'none'", "frame-src 'none'", "connect-src 'none'",
+  `script-src 'unsafe-inline' ${CHAT_HTML_CDN}`, `style-src 'unsafe-inline' ${CHAT_HTML_CDN} https://fonts.googleapis.com`,
+  "font-src data: https://fonts.gstatic.com https://cdnjs.cloudflare.com",
+  `img-src data: blob: ${CHAT_HTML_CDN}`, "media-src data: blob:",
+].join("; ");
 const WIDGET_RESPONSE_CSP = [
   "sandbox allow-scripts",
   "default-src 'none'",
@@ -720,9 +725,29 @@ async function handleWidgetResourceRequest(req, res, rawTarget, registry) {
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
-// 读取不超过 1 MiB 的 JSON body；畸形或中断输入返回 null，字节超限立即 reject。
+function isJsonContentType(contentType) {
+  if (typeof contentType !== "string") return false;
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "application/json" || mediaType.endsWith("+json");
+}
+
+function unsupportedMediaTypeError() {
+  const error = new Error("Content-Type must be application/json");
+  error.code = "UNSUPPORTED_MEDIA_TYPE";
+  error.status = 415;
+  return error;
+}
+
+// 读取不超过 1 MiB 的 JSON body；畸形或中断输入返回 null，字节超限或非 JSON Content-Type 立即 reject。
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
+    const hasHeaders = Boolean(req && typeof req.headers === "object" && req.headers !== null);
+    const contentType = hasHeaders ? req.headers["content-type"] : undefined;
+    if (hasHeaders && contentType !== undefined && !isJsonContentType(contentType)) {
+      try { req.resume(); } catch { /* 排空失败交给请求自身 close/error 收尾 */ }
+      reject(unsupportedMediaTypeError());
+      return;
+    }
     const chunks = [];
     let bytes = 0;
     let settled = false;
@@ -753,6 +778,9 @@ function readJsonBody(req) {
       if (settled) return;
       const data = Buffer.concat(chunks, bytes).toString("utf8");
       if (!data) return settle(resolve, {});
+      if (hasHeaders && !isJsonContentType(contentType)) {
+        return settle(reject, unsupportedMediaTypeError());
+      }
       try {
         settle(resolve, JSON.parse(data));
       } catch {
@@ -840,15 +868,12 @@ async function handleManagedAgentFiles(req, res, backend, agentId, segments, que
       const rangeHeader = video ? req.headers.range : null;
       const range = rangeHeader ? parseSingleByteRange(rangeHeader, bytes.length) : null;
       const encoded = encodeURIComponent(file.name).replace(/['()*]/gu, character => "%" + character.charCodeAt(0).toString(16));
-      const headers = {
+      const headers = sandboxedMediaHeaders({
         "Content-Type": mime || "application/octet-stream",
         "Content-Disposition": `${mime ? "inline" : "attachment"}; filename*=UTF-8''${encoded}`,
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "Cross-Origin-Resource-Policy": "same-origin",
         "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
         ...(video ? { "Accept-Ranges": "bytes" } : {}),
-      };
+      });
       if (rangeHeader && !range) {
         res.writeHead(416, { ...headers, "Content-Range": `bytes */${bytes.length}`, "Content-Length": 0 });
         return res.end();
@@ -861,7 +886,10 @@ async function handleManagedAgentFiles(req, res, backend, agentId, segments, que
     }
     if (fileId && !subresource && method === "GET") {
       res.setHeader("Cache-Control", "no-store");
-      return sendJson(res, 200, await backend.agentFiles(agentId, "get", { fileId }));
+      const result = await backend.agentFiles(agentId, "get", { fileId });
+      if (!result.path) return sendJson(res, 200, result);
+      const target = await resolveHostOpenPath(result.path);
+      return sendJson(res, 200, target && !target.revealOnly ? result : { ...result, revealOnly: true });
     }
     if (fileId && subresource === "locate" && method === "POST") {
       res.setHeader("Cache-Control", "no-store");
@@ -1163,6 +1191,34 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           ...(error?.ranges ? { details: { ranges: error.ranges } } : {}) });
       }
     }
+    if (segs[0] === "extensions") {
+      const protocol = require("./agent-service/native-extension-protocol");
+      const operation = "nativeExtension." + segs[1];
+      if (segs.length !== 2 || !protocol.METHODS.has(operation)) return sendJson(res, 404, { error: "Not found" });
+      const read = operation === "nativeExtension.list";
+      if (method !== (read ? "GET" : "POST")) return sendJson(res, 405, { error: "Method not allowed" });
+      const { origin, host } = req.headers;
+      if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin"
+        || origin !== undefined && origin !== "http://" + host
+        || !read && (!hasShoggothMutationOrigin(req) || !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || ""))) {
+        return sendJson(res, 403, { error: "Forbidden" });
+      }
+      if (!requestUrl || requestUrl.search || read && (req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0))) {
+        return sendJson(res, 400, { code: "EXTENSION_INVALID", error: "Invalid request" });
+      }
+      const backend = registry.getServiceBackend?.("shoggoth");
+      if (backend?.getBackendDescriptor?.()?.surfaces?.nativeExtensions !== true) {
+        return sendJson(res, 503, { code: "EXTENSION_UNAVAILABLE", error: "Service unavailable" });
+      }
+      try {
+        const params = protocol.validateParams(operation, read ? {} : await readJsonBody(req));
+        const result = await backend.nativeExtensionRequest(operation, params);
+        return sendJson(res, 200, result);
+      } catch (error) {
+        const { status, code, message } = protocol.publicError(error?.code === "BODY_TOO_LARGE" ? { code: "EXTENSION_CAPACITY" } : error);
+        return sendJson(res, status, { code, error: message });
+      }
+    }
     if (segs[0] === "connectors") {
       if (segs.length === 3 && segs[1] === "official") {
         const methods = { status: ["GET", "connector.official.status"], install: ["POST", "connector.official.install"],
@@ -1300,10 +1356,17 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
             ({ start, end } = bounds);
           }
           const { CHUNK_BYTES } = require("./agent-service/inspiration-media");
-          const headers = { "Content-Type": attachment.mimeType, "Content-Length": end - start + 1,
-            ...(!/^(image|video|audio)\//u.test(attachment.mimeType) ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, c => '%' + c.charCodeAt(0).toString(16))}` } : {}),
-            "X-Content-Type-Options": "nosniff", "Cache-Control": attachment.local ? "no-store" : "private, max-age=31536000, immutable", "Accept-Ranges": "bytes",
-            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}) };
+          const forceAttachment = !/^(image|video|audio)\//u.test(attachment.mimeType)
+            || /^image\/svg\+xml\b/iu.test(attachment.mimeType);
+          const headers = sandboxedMediaHeaders({
+            "Content-Type": attachment.mimeType,
+            "Content-Length": end - start + 1,
+            ...(forceAttachment ? { "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(attachment.name).replace(/['()*]/gu, c => '%' + c.charCodeAt(0).toString(16))}` } : {}),
+            "Cache-Control": attachment.local || /^Companion-\d+\.(?:jpg|png)$/u.test(attachment.name)
+              ? "no-store" : "private, max-age=31536000, immutable",
+            "Accept-Ranges": "bytes",
+            ...(range ? { "Content-Range": `bytes ${start}-${end}/${attachment.size}` } : {}),
+          });
           async function* mediaChunks() {
             for (let offset = Math.floor(start / CHUNK_BYTES) * CHUNK_BYTES; !res.destroyed && offset <= end; offset += CHUNK_BYTES) {
               const chunk = offset === 0 ? first : await registry.readInspirationMedia({ id, offset, ...preview });
@@ -3408,12 +3471,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     if (segs[0] === "host" && segs[1] === "open-path" && segs.length === 2) {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const body = await readJsonBody(req);
-      if (!body || !body.path) return sendJson(res, 400, { error: "missing path" });
+      if (!isBoundedApiString(body?.path)) return sendJson(res, 400, { error: "missing or invalid path" });
       if (!hostOps || typeof hostOps.openPath !== "function") {
         return sendJson(res, 501, { error: "openPath unavailable (non-Electron host)" });
       }
-      // shell.openPath resolves to "" on success, else the OS error message.
-      const failure = await hostOps.openPath(body.path);
+      // Recheck at dispatch even when the file was safe at inspection time.
+      const target = await resolveHostOpenPath(body.path, deps.homeDir);
+      if (!target) return sendJson(res, 400, { ok: false, error: "invalid or inaccessible path" });
+      if (target.revealOnly) return sendJson(res, 400, { ok: false, error: "file can only be revealed" });
+      const failure = await hostOps.openPath(target.path);
       if (failure) return sendJson(res, 500, { ok: false, error: failure });
       return sendJson(res, 200, { ok: true });
     }
@@ -3491,6 +3557,35 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       return sendJson(res, 200, await backend.getAgentCreationModels());
     }
     if (segs[0] === "agents") {
+      if (segs[2] === "reconnect") {
+        if (segs.length !== 3 || !/^\/__api\/agents\/[^/]+\/reconnect$/.test(req.url.split("?")[0])) {
+          return sendJson(res, 404, { error: "not found" });
+        }
+        if (method !== "POST") {
+          res.setHeader("Allow", "POST");
+          return sendJson(res, 405, { error: "method not allowed" });
+        }
+        if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (!requestUrl || requestUrl.hash || !hasExactSearchParams(requestUrl.searchParams, ["backend"])
+          || req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) !== 0) {
+          return sendJson(res, 400, { code: "AGENT_RECONNECT_INVALID", error: "Invalid Agent reconnect parameters" });
+        }
+        try {
+          const result = await registry.reconnectAgent(requestUrl.searchParams.get("backend"), segs[1]);
+          return sendJson(res, 200, result);
+        } catch (error) {
+          switch (error?.code) {
+            case "AGENT_RECONNECT_INVALID":
+              return sendJson(res, 400, { code: error.code, error: "Invalid Agent reconnect parameters" });
+            case "AGENT_RECONNECT_UNAVAILABLE":
+              return sendJson(res, 404, { code: error.code, error: "Agent reconnect unavailable" });
+            case "AGENT_RECONNECT_BUSY":
+              return sendJson(res, 409, { code: error.code, error: "Agent is ready or already connecting" });
+            default:
+              return sendJson(res, 503, { code: "AGENT_RECONNECT_FAILED", error: "Agent reconnect failed" });
+          }
+        }
+      }
       const url = new URL(req.url, "http://127.0.0.1");
       const backendId = url.searchParams.get("backend") || "openclaw";
       const backend = getActiveBackend(registry, backendId);
@@ -3521,6 +3616,15 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         catch (error) {
           return sendJson(res, error?.statusCode === 501 ? 501 : 503,
             { code: "AGENT_MODEL_CATALOG_UNAVAILABLE", error: "Agent model catalog unavailable" });
+        }
+      }
+      if (segs[2] === "chat-html-attachment" && segs.length === 3) {
+        if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+        try {
+          return sendJson(res, 200, await backend.readChatHtmlAttachment(id, url.searchParams.get("sessionKey"), url.searchParams.get("artifactId")));
+        } catch (error) {
+          const status = [400, 413, 501].includes(error?.statusCode) ? error.statusCode : 502;
+          return sendJson(res, status, { error: "HTML attachment unavailable" });
         }
       }
       if (segs[2] === "managed-files" && segs.length <= 5) {
@@ -3798,6 +3902,14 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
           id, url.searchParams.get("memoryId") || "",
         ) });
       }
+      if (segs.length === 3 && segs[2] === "memory-preferences") {
+        if (method === "POST" && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        const service = registry.memoryPreferenceBackend(backend.id);
+        res.setHeader("Cache-Control", "no-store");
+        if (method === "GET") return sendJson(res, 200, await service.listMemoryPreferences(id, url.searchParams.get("evidenceId")));
+        if (method === "POST") return sendJson(res, 200, await service.decideMemoryPreference(id, await readJsonBody(req)));
+        return sendJson(res, 405, { error: "method not allowed" });
+      }
       if (segs.length === 3 && segs[2] === "memory-candidates") {
         if (method === "GET") {
           return sendJson(res, 200, { candidates: await backend.listAgentMemoryCandidates(id, {
@@ -3882,6 +3994,42 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     }
     if (segs[0] === "pages" && segs.length <= 2 && typeof getPageApi === "function") {
       return getPageApi().handle(req, res, segs, sendJson);
+    }
+    if (segs[0] === "follow-ups") {
+      res.setHeader("Cache-Control", "no-store");
+      const protocol = require("./agent-service/follow-up-protocol");
+      const op = segs.length === 1 ? "list" : segs.length === 2 ? segs[1] : null;
+      if (!["list", "detail", "command", "capabilities"].includes(op)) return sendJson(res, 404, { error: "not found" });
+      const write = op === "command";
+      if (method !== (write ? "POST" : "GET")) return sendJson(res, 405, { error: "method not allowed" });
+      const query = new URL(req.url, "http://127.0.0.1").searchParams;
+      const invalid = () => sendJson(res, 400, { code: "WATCH_INVALID", error: "跟进请求无效" });
+      const keys = write ? [] : op === "list"
+        ? ["backend", "agentId", ...protocol.LIST_FILTERS.filter(key => query.has(key))]
+        : op === "capabilities" ? ["backend", "agentId", ...["account", "source"].filter(key => query.has(key))]
+        : ["backend", "agentId", "id", ...(op === "detail" ? ["sessionKey", "readVersion"].filter(key => query.has(key)) : [])];
+      if (!hasExactSearchParams(query, keys)) return invalid();
+      let input;
+      try { input = write ? await readJsonBody(req) : Object.fromEntries(query); } catch { return invalid(); }
+      if (!isBoundedApiString(input?.backend, 64)) return invalid();
+      const { backend, ...params } = input;
+      if (op === "list" && Object.hasOwn(params, "limit")) {
+        if (!/^[1-9][0-9]?$/u.test(params.limit)) return invalid();
+        params.limit = Number(params.limit);
+      }
+      const rpc = "followUp." + op;
+      try {
+        protocol.validateParams(rpc, params);
+        let result = await registry.followUp(backend, rpc, params);
+        if (op === "list" && protocol.isListPage(params) && exactJsonObject(result, ["supported", "items"])
+          && result.supported === false && Array.isArray(result.items) && result.items.length === 0) {
+          result = { ...result, nextCursor: null };
+        }
+        return sendJson(res, 200, protocol.validateResult(rpc, result, params));
+      } catch (error) {
+        const { code, status, message } = protocol.publicError(error);
+        return sendJson(res, status, { code, error: message });
+      }
     }
     if (segs[0] === "background-tasks" && segs.length <= 2) {
       // Details and controls are scoped to the chat that dispatched the task.
@@ -4148,7 +4296,8 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     // （服务端取本地 0 点）；smoke 传 sinceMs=0 保证离线确定性断言。
     if (segs[0] === "dashboard" && segs[1] === "live" && segs.length === 2) {
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-      return sendJson(res, 200, await registry.getDashboardLiveWork());
+      const scope = new URL(req.url, "http://127.0.0.1").searchParams.get("scope");
+      return sendJson(res, 200, await registry.getDashboardLiveWork({ chatCronOnly: scope === "chat-cron" }));
     }
 
     if (segs[0] === "dashboard" && segs.length === 1) {
@@ -4194,7 +4343,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
         ".webp": "image/webp", ".svg": "image/svg+xml", ".heic": "image/heic",
       }[ext] || "application/octet-stream";
-      res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-store" });
+      res.writeHead(200, sandboxedMediaHeaders({ "Content-Type": mime, "Cache-Control": "no-store" }));
       fs.createReadStream(resolved.absPath)
         .on("error", () => { try { res.destroy(); } catch { /* closing */ } })
         .pipe(res);
@@ -4319,7 +4468,7 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
       // the pending chat settles or the Inbox can be checked.
       return sendJson(res, 409, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
     }
-    if (segs[0] === "cron" && segs[1] === "jobs" && ["CRON_MODEL_UNAVAILABLE", "CRON_MODEL_UPDATE_BUSY"].includes(err?.code)) {
+    if (segs[0] === "cron" && segs[1] === "jobs" && ["CRON_MODEL_UNAVAILABLE", "CRON_MODEL_UPDATE_BUSY", "CRON_UPDATE_BUSY"].includes(err?.code)) {
       const { PUBLIC_MESSAGES } = require("./agent-service/domain-service-protocol");
       return sendJson(res, 409, { code: err.code, error: PUBLIC_MESSAGES[err.code] });
     }
@@ -4340,7 +4489,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         ? 400
         : err?.code === "BODY_TOO_LARGE"
           ? 413
-          : 500);
+          : err?.code === "UNSUPPORTED_MEDIA_TYPE"
+            ? 415
+            : 500);
     const safeDetails = modelChangeError ? safeModelChangeDetails(err.details) : undefined;
     return sendJson(res, status, {
       error: systemIssue ? "Disk space is insufficient" : err?.message || String(err),
@@ -4478,12 +4629,12 @@ function startStaticServer(
     authResolver,
     modelChangeCoordinator,
     workAdmissionGate,
+    cliExecutionGate: providedCliExecutionGate,
     homeDir = os.homedir(),
     userDataRoot,
     packaged = false,
     resourcesPath = process.resourcesPath,
     chatReadStateStore,
-    cliExecutionGate: providedCliExecutionGate,
   } = {},
 ) {
   // Development/isolated servers have their own config root. Never fall back to
@@ -4537,6 +4688,7 @@ function startStaticServer(
     return pageApiInstance;
   };
   const apiDeps = {
+    homeDir,
     onSystemIssue,
     configStore,
     hostOps,
@@ -4604,13 +4756,24 @@ function startStaticServer(
       return;
     }
 
+    if (rawTarget === "/__chat-html-preview") {
+      if (req.headers["sec-fetch-site"] !== "same-origin" || req.headers["sec-fetch-dest"] !== "iframe") {
+        return sendWidgetFailure(res, 403);
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return sendWidgetFailure(res, 405, { Allow: "GET, HEAD" });
+      }
+      res.writeHead(200, {
+        ...widgetResponseHeaders("text/html; charset=utf-8", CHAT_HTML_SHELL.length),
+        "Content-Security-Policy": CHAT_HTML_CSP,
+      });
+      res.end(req.method === "HEAD" ? undefined : CHAT_HTML_SHELL);
+      return;
+    }
+
     // Management REST plane (cron/tasks/agents). Async; manages its own response.
     if (pathname.startsWith("/__api/")) {
-      // CSRF guard: Host 检查挡不住 evil.com 直接 POST 本机(它发的正是本机 Host)。
-      // 这里故意不锁端口:dev 下 UI 跑在 vite(5173)并把 /__api 代理到本服务,
-      // 转发过来的 Origin 是 5173,锁端口会打断 dev 链路;非环回一律拒。
-      const fetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
-      if (!isAllowedBrowserOrigin(req.headers.origin) || fetchSite === "cross-site") {
+      if (!isAllowedManagementRequest(req)) {
         res.writeHead(403);
         res.end("Forbidden");
         return;
@@ -4683,22 +4846,22 @@ function startStaticServer(
           res.end();
           return;
         }
-        res.writeHead(206, {
+        res.writeHead(206, sandboxedMediaHeaders({
           "Content-Type": contentTypeFor(filePath),
           "Content-Length": end - start + 1,
           "Content-Range": `bytes ${start}-${end}/${bgStat.size}`,
           "Accept-Ranges": "bytes",
           "Cache-Control": "no-cache",
-        });
+        }));
         fs.createReadStream(filePath, { start, end }).pipe(res);
         return;
       }
-      res.writeHead(200, {
+      res.writeHead(200, sandboxedMediaHeaders({
         "Content-Type": contentTypeFor(filePath),
         "Content-Length": bgStat.size,
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-cache",
-      });
+      }));
       if (req.method === "HEAD") {
         res.end();
         return;
@@ -4715,12 +4878,19 @@ function startStaticServer(
 
     // Agent avatars belong to Shoggoth, independently of the agent's backend.
     if (pathname.startsWith("/avatar/")) {
-      prepareDesktopAssets();
       const agentId = pathname.slice("/avatar/".length);
       if (req.method === "PUT" || req.method === "POST") {
+        // Reject untrusted writes before asset migration or reading the body.
+        if (!isAllowedManagementRequest(req)) {
+          res.writeHead(403);
+          res.end("Forbidden");
+          return;
+        }
+        prepareDesktopAssets();
         handleAvatarUpload(req, res, agentId, assetPaths.avatarDir, () => avatarPool.release(agentId));
         return;
       }
+      prepareDesktopAssets();
       const avatarPath = resolveAgentAvatarFile(agentId, assetPaths, avatarPool);
       if (!avatarPath) {
         res.writeHead(404);
@@ -4735,11 +4905,11 @@ function startStaticServer(
         res.end("Not Found");
         return;
       }
-      res.writeHead(200, {
+      res.writeHead(200, sandboxedMediaHeaders({
         "Content-Type": contentTypeFor(avatarPath),
         "Content-Length": avatarStat.size,
         "Cache-Control": "no-cache",
-      });
+      }));
       fs.createReadStream(avatarPath).pipe(res);
       return;
     }
@@ -4767,11 +4937,11 @@ function startStaticServer(
         res.end("Not Found");
         return;
       }
-      res.writeHead(200, {
+      res.writeHead(200, sandboxedMediaHeaders({
         "Content-Type": contentTypeFor(mediaPath),
         "Content-Length": mediaStat.size,
         "Cache-Control": "no-cache",
-      });
+      }));
       fs.createReadStream(mediaPath).pipe(res);
       return;
     }
@@ -4789,7 +4959,7 @@ function startStaticServer(
   if (chatUpstreamUrl) {
     brokerServers.push(attachChatBroker(server, {
       getUpstreamUrl: () => chatUpstreamUrl,
-      getOrigin: () => chatOrigin,
+      getOrigin: () => chatOrigin || (server.address()?.port ? `http://127.0.0.1:${server.address().port}` : undefined),
       authResolver,
     }));
     activeUpgradePaths.add(CHAT_WS_PATH);
