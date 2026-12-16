@@ -16,6 +16,8 @@ const AGENT_HARNESS_METHODS = Object.freeze([
   "harness.definition.import.commit",
   "harness.memory.list",
   "harness.memory.explain",
+  "harness.memory.preferences.list",
+  "harness.memory.preferences.decide",
   "harness.memory.candidates.list",
   "harness.memory.candidates.accept",
   "harness.memory.candidates.acceptMany",
@@ -379,6 +381,13 @@ function validateAgentHarnessParams(method, params) {
       && integer(params.cursor, 0) && integer(params.limit, 1, 100);
   } else if (method === "harness.memory.explain") {
     valid = exact(params, ["profileId", "id"]) && id(params.id);
+  } else if (method === "harness.memory.preferences.list") {
+    valid = exact(params, ["profileId", "evidenceId"]) && (params.evidenceId === null || id(params.evidenceId));
+  } else if (method === "harness.memory.preferences.decide") {
+    valid = exact(params, ["profileId", "id", "action", "operationId", "expectedRevision", "scope", "content"])
+      && id(params.id) && id(params.operationId) && id(params.expectedRevision)
+      && (params.action === "ignore" ? params.scope === null && params.content === null
+        : params.action === "confirm" && ["user", "workspace"].includes(params.scope) && text(params.content, 1024, false));
   } else if (method === "harness.memory.candidates.list") {
     valid = exact(params, ["profileId", "status", "cursor", "limit", "expectedRevision"])
       && ["pending", "accepted", "rejected", "all"].includes(params.status)
@@ -486,6 +495,17 @@ function validateAgentHarnessResult(method, result, params = null) {
           && (params.expectedHash === null || params.expectedHash === result.reportHash)
           && result.text.length <= params.limit
           && (result.nextCursor === null || result.nextCursor === params.cursor + result.text.length))));
+  } else if (method === "harness.memory.preferences.list") {
+    valid = exact(result, ["enabled", "items"]) && typeof result.enabled === "boolean" && Array.isArray(result.items)
+      && result.items.length <= 32 && result.items.every(item =>
+        exact(item, ["id", "revision", "workspace", "content", "count", "evidence"]) && id(item.id) && id(item.revision)
+        && text(item.workspace) && text(item.content, 1024, false) && integer(item.count, 3)
+        && Array.isArray(item.evidence) && (item.id === params?.evidenceId || !item.evidence.length)
+        && item.evidence.every(e => exact(e, ["sessionId", "eventId", "day", "quote"]) && id(e.sessionId) && id(e.eventId)
+          && text(e.day, 10) && text(e.quote, 1024, false)));
+  } else if (method === "harness.memory.preferences.decide") {
+    valid = exact(result, ["action", "memoryId"]) && (result.action === "ignore" ? result.memoryId === null
+      : result.action === "confirm" && id(result.memoryId));
   } else if (method === "harness.memory.candidates.list") {
     valid = own(result) && integer(result.revision) && Array.isArray(result.items)
       && result.items.length <= 100 && result.items.every(validReviewCandidate)
