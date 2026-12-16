@@ -57,6 +57,7 @@ class ClaudeCodeRuntimeAdapter extends PooledRuntimeAdapter {
       adapterName: "Claude Code",
       invalidPoolMessage: "Claude Code adapter requires a ClaudeCodeRuntimePool",
     });
+    this.chatInlineImages = true;
   }
 
   createHandle(binding, host) {

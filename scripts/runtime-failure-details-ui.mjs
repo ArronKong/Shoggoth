@@ -161,6 +161,7 @@ const output = path.resolve(process.env.RUNTIME_FAILURE_UI_OUTPUT || path.join(r
 fs.mkdirSync(output, { recursive: true });
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/runtime-failure-details.tsx")], bundle: true, format: "esm",
+    alias: { react: path.dirname(uiRequire.resolve("react/package.json")), "react-dom": path.dirname(uiRequire.resolve("react-dom/package.json")) },
     // The offline fixture does not open connector dialogs; Vite's optional
     // logo globs use their normal empty-artwork fallback under esbuild.
     define: { "process.env.NODE_ENV": '"production"', "import.meta.glob": "fixtureAssetGlob", __ERROR_FIXTURE__: JSON.stringify({ key, cases }) },

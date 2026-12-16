@@ -213,6 +213,61 @@ test("Dashboard reads the full report by run ID even when a scheduled run starts
   assert.deepEqual(await ctx.backend.getCronRunResult(`shoggoth:${other.id}`, row.runId), { source: "none" });
 });
 
+test("Dashboard previews a delivered long cron reply by run without rewriting its summary or loading chat history", async (t) => {
+  const ctx = await fixture(t);
+  const job = await ctx.create("continue");
+  const report = "📄 [日报文件](/__api/agents/demo/managed-files/report/content)\n\n# 全球 AI 新闻深度日报\n"
+    + "今天的变化🌏".repeat(1300) + "【报告结尾】";
+  const first = await ctx.complete(await ctx.trigger(job), report);
+  assert.ok(Buffer.byteLength(report) > 16 * 1024);
+  assert.equal(first.resultSummary, null);
+  const next = await ctx.complete(await ctx.trigger(job), "同一会话的另一份报告");
+  const params = { jobId: job.id, status: null, cursor: null, limit: 100 };
+  const list = async extra => (await ctx.ipc("cron.run.list", { ...params, ...extra })).runs;
+  assert.ok((await list({})).every(item => item.replyPreview === undefined));
+  const page = ctx.backend._page.bind(ctx.backend);
+  ctx.backend._page = (method, ...args) => {
+    assert.notEqual(method, "chat.history");
+    return page(method, ...args);
+  };
+  const { runs } = await ctx.backend.getRecentCronRuns({ sinceMs: first.finishedAt });
+  const activity = cronRunToActivity(runs.find(row => row.runId === first.id));
+  assert.ok(activity.summary?.includes("全球 AI 新闻深度日报"));
+  assert.ok(report.startsWith(activity.summary));
+  assert.ok(Buffer.byteLength(activity.summary) <= 1024);
+  assert.ok((await list({ previewSinceMs: first.finishedAt + 1 })).every(item => item.replyPreview === undefined));
+  assert.equal(runs.find(row => row.runId === next.id).summary, "同一会话的另一份报告");
+  assert.equal(ctx.service.workDispatcher.getRun(first.id).resultSummary, null);
+  ctx.backend._page = page;
+  const detail = await ctx.backend.getCronRunResult(`shoggoth:${job.id}`, first.id);
+  assert.equal(detail.fullText, report);
+  assert.equal(ctx.host.turnStarts, 2);
+});
+
+test("Dashboard never bypasses a rejected preview or loses other results on an older Service", async (t) => {
+  const ctx = await fixture(t, undefined, {
+    sanitizeSummary: text => text.includes("restricted-fixture") ? null : text,
+  });
+  const job = await ctx.create("continue");
+  const hidden = await ctx.complete(await ctx.trigger(job), "a".repeat(1020) + "restricted-fixture" + "报告".repeat(3000));
+  const visible = await ctx.complete(await ctx.trigger(job), "可公开的短结果");
+  const { runs } = await ctx.backend.getRecentCronRuns();
+  assert.equal(runs.find(run => run.id === hidden.id).summary, undefined);
+  const requestPage = ctx.backend._domainPage.bind(ctx.backend);
+  let retried = false;
+  ctx.backend._domainPage = async (method, params, ...args) => {
+    if (method === "cron.run.list" && Object.hasOwn(params, "previewSinceMs")) {
+      retried = true;
+      throw Object.assign(new Error("Legacy Service"), { code: "INVALID_PARAMS" });
+    }
+    return requestPage(method, params, ...args);
+  };
+  const fallback = (await ctx.backend.getRecentCronRuns()).runs;
+  assert.equal(retried, true);
+  assert.equal(fallback.find(run => run.id === visible.id).summary, "可公开的短结果");
+  assert.equal(fallback.find(run => run.id === hidden.id).summary, undefined);
+});
+
 test("Dashboard shows the saved provider reason for the exact failed cron occurrence", async (t) => {
   const ctx = await fixture(t);
   const job = await ctx.create("continue");

@@ -75,6 +75,7 @@ class PiRuntimeAdapter extends PooledRuntimeAdapter {
       invalidPoolMessage: "Pi adapter requires a PiRuntimePool",
     });
     this.secretGateway = options.secretGateway || null;
+    this.chatInlineImages = true;
   }
 
   createHandle(binding, host) {

@@ -86,7 +86,9 @@ async function harness(t, options = {}) {
     onError: error => errors.push(error),
     sendSystemNotice: options.systemNotices ? async notice => { systemNotices.push(notice); return { state: "submitted" }; } : undefined,
     resolveReview: () => ({ fingerprint: "fixed", runtime: "codex", bindingId: "route", model: "fixture" }),
-    generateReview: async ({ prompt, recordModel }) => {
+    generateReview: async input => {
+      if (input.operationId.startsWith("watch-notice-")) return require("./fixtures/watch-notification.cjs").noticeModel(input);
+      const { prompt, recordModel } = input;
       const evidence = JSON.parse(prompt.split("\n").at(-1).slice("Evidence (JSON): ".length));
       const rows = evidence.messages ?? [evidence]; assert(rows.length <= 5);
       assert(Buffer.byteLength(JSON.stringify(evidence)) <= 8192);
@@ -144,6 +146,30 @@ async function harness(t, options = {}) {
     remove(id){messages.delete(id);}, expireCursor(){expired=true;}, revoke(){allowed=false; service.refreshEventAccess();},
     async restart(){await service.close();store.close();store.open();await service.open();} };
 }
+
+test("periodic Gmail reconciliation keeps its absolute deadline during unrelated wakes", async t => {
+  const h = await harness(t, { mailReconcileIntervalMs: 30000 });
+  await h.tick();
+  const last = h.sync().lastSyncedAt;
+  const expected = last + 30000;
+  const initialReads = h.calls.length;
+  // An earlier heartbeat armed by activation may still be pending. Run it
+  // at its scheduled time, without letting it count as a mailbox read.
+  if (h.service.timerAt < expected) {
+    h.advance(h.service.timerAt - h.time());
+    await h.runTimer();
+  }
+  for (let i = 0; i < 6; i++) {
+    h.advance(Math.min(5000, expected - h.time()));
+    h.service.wake();
+    assert.equal(h.service.timerAt, expected);
+  }
+  assert.equal(h.calls.length, initialReads);
+  await h.runTimer();
+  assert.equal(h.calls.length, initialReads + 1);
+  assert.equal(h.sync().lastSyncedAt, expected);
+  assert.deepEqual(h.errors, []);
+});
 
 for (const positives of [0,3,20]) test("Gmail push, restart within digest, all native IDs get a verdict: "+positives+"/20 reports", async t => {
   const h = await harness(t);
@@ -245,7 +271,9 @@ test("v3 pending hits go to the Agent, an existing chat receipt is reconciled, a
   const definition = { ...original.definition, action:"notify" };
   const {name,intervalMs,...key} = definition;
   h.store.db.prepare("UPDATE watches SET spec_key=?,data=? WHERE id=?").run(digest(key),JSON.stringify({...original,definition}),original.id);
-  h.store.db.exec("DROP TABLE watch_setups; PRAGMA user_version=3");
+  h.store.db.exec(`DROP TABLE follow_up_operations; DROP TABLE follow_up_events; DROP TABLE follow_up_steps;
+    DROP TABLE follow_up_actions; DROP TABLE follow_up_outbox; DROP TABLE follow_ups;
+    DROP TABLE watch_setups; PRAGMA user_version=3`);
   h.store.close(); h.store.open(); await h.service.open();
   const migrated = h.store.get(original.id);
   assert.equal(migrated.definition.action,"agent_review"); assert.equal(migrated.epoch,original.epoch);
@@ -511,6 +539,8 @@ test("a prolonged Gmail outage writes one alert and one recovery to the original
   const alertId = `notice-${digest([id, epoch, "mail_health", degradedSince])}`;
   const alert = h.published.get(watchNoticeEventId(id, alertId));
   assert.ok(isPublishedNoticeEvent(alert));
+  assert.match(alert.content.text, /^我刚帮你核对了/u);
+  assert.deepEqual(alert.content.watchProgress.pending, ["restore_mail_sync"]);
   assert.match(alert.content.text, /来自 A 的回复.*自动重试.*漏收/u);
   assert.ok(alert.content.text.includes(MESSAGES.WATCH_SOURCE_UNAVAILABLE));
   assert.equal(h.sync().degradedAlertedAt, h.time());
@@ -530,6 +560,9 @@ test("a prolonged Gmail outage writes one alert and one recovery to the original
   const recoveryId = `notice-${digest([id, epoch, "mail_recovered", degradedSince])}`;
   const recovery = h.published.get(watchNoticeEventId(id, recoveryId));
   assert.ok(isPublishedNoticeEvent(recovery));
+  assert.match(recovery.content.text, /^我刚帮你核对了/u);
+  assert.deepEqual(recovery.content.watchProgress.completed, ["mail_sync_restored"]);
+  assert.deepEqual(recovery.content.watchProgress.pending, []);
   assert.match(recovery.content.text, /邮箱补扫已恢复正常/u);
   assert.equal(h.sync().degradedSince, null);
   assert.equal(h.sync().degradedAlertedAt, null);

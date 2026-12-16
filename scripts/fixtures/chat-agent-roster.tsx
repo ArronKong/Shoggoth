@@ -22,28 +22,37 @@ const sessions = [...live, ghost].map(row => ({ key: keyOf(row.id), agentId: row
 const retainedSessions = JSON.stringify(sessions);
 let mode = "hold", roster = live, rosterReads = 0, writes = 0;
 let held: (() => void)[] = [];
+let sockets = 0, statusReads = 0;
+let releaseCatalog!: () => void;
+const catalogGate = new Promise<void>(resolve => { releaseCatalog = resolve; });
 state.fetch = async (url: unknown, init: RequestInit = {}) => {
   if (init.method && init.method !== "GET") { writes++; throw Error("Unexpected write " + url); }
   const pathname = String(url);
   let payload: unknown = {};
-  if (pathname.includes("/__api/status")) payload = { backends: live.map(row => ({ id: row.backendId, connected: true,
-    info: { readyAgentIds: [row.id] } })) };
+  if (pathname.includes("/__api/status")) {
+    const first = ++statusReads === 1;
+    payload = { backends: live.map(row => first && row.backendId === "shoggoth"
+      ? { id: row.backendId, connected: false, info: { starting: true, readyAgentIds: [] } }
+      : { id: row.backendId, connected: true, info: { readyAgentIds: [row.id] } }) };
+  }
   else if (pathname.includes("/__api/group-chats")) payload = { groups: [], enabled: false };
-  else if (pathname.includes("/__api/backends")) payload = { backends: [] };
+  else if (pathname.includes("/__api/connectors/mcp/requests") || pathname.includes("/__api/connectors/mcp/watch-connect")) payload = { items: [] };
+  else if (pathname.includes("/__api/backends")) { await catalogGate; payload = { backends: [] }; }
   else if (pathname.includes("/archive")) payload = { archive: { supported: true, segments: [] } };
   else if (pathname.includes("runtime-models")) payload = { selection: { canSwitch: false, candidates: [] }, capabilities: {}, models: [], runtimes: [] };
   return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
 };
 class FixtureSocket {
   static OPEN = 1; readyState = 1; onopen: any; onmessage: any; onclose: any;
-  constructor() { state.socket = this; setTimeout(() => this.onopen?.(), 0); }
+  constructor() { sockets++; state.socket = this; setTimeout(() => this.onopen?.(), 0); }
   emit(frame: unknown) { this.onmessage?.({ data: JSON.stringify(frame) }); }
   send(data: string) {
     const request = JSON.parse(data);
     if (["chat.send", "sessions.delete", "sessions.reset", "agents.delete"].includes(request.method)) { writes++; throw Error("Unexpected mutation"); }
     let payload: unknown = {}, ok = true;
     if (request.method === "sessions.list") payload = { sessions, hasMore: false };
-    if (request.method === "chat.history") payload = { messages: [{ role: "user", content: "Retained history: QA_PDF_TOKEN_913", timestamp: now }] };
+    if (request.method === "chat.history") payload = { messages: [{ role: "user", content: "Retained history: QA_PDF_TOKEN_913", timestamp: now }],
+      hasMore: false, nextCursor: null, sourceId: request.params.sessionKey };
     if (request.method === "agents.list") {
       rosterReads++;
       payload = mode === "partial" ? { agents: live.slice(1), degradedBackends: ["openclaw"] }
@@ -84,6 +93,11 @@ createRoot(document.getElementById("root")!).render(<HashRouter><UiProvider><Scr
 state.runRosterFixture = async () => {
   await wait(() => held.length && document.querySelector(".chat-thread")?.textContent?.includes("QA_PDF_TOKEN_913"), "cached history must load before roster");
   check(sameIds([...live, ghost].map(row => row.id)), "Unknown roster preserves cached entries");
+  releaseCatalog();
+  // No agents.changed broadcast. A starting backend must get the short
+  // status retry while the first socket is still waiting for its roster.
+  await wait(() => statusReads >= 2, "starting backend did not receive a fast retry");
+  check(sockets === 1 && rosterReads === 1, "Resolving backend descriptors preserves the original socket and roster read");
   mode = "full"; held.splice(0).forEach(reply => reply());
   await wait(() => sameIds(live.map(row => row.id)), "confirmed roster must hide Qa-agent-913");
   check(true, "Confirmed roster removes ghost from Agent list");
@@ -108,7 +122,7 @@ state.runRosterFixture = async () => {
   check(JSON.stringify(sessions) === retainedSessions, "Canonical session fixture unchanged");
   check(JSON.parse(localStorage.getItem("shoggoth.chat.sessions.v1") || "[]").some((row: any) => row.key === keyOf(ghost.id)), "Old session remains in history cache");
   check(writes === 0, "Zero Agent/session mutations or model sends");
-  return { language, passed: true, checks: results, currentAgents: ids(), rosterReads, writes };
+  return { language, passed: true, checks: results, currentAgents: ids(), sockets, rosterReads, writes };
 };
 document.getElementById("run")!.onclick = async () => {
   const output = document.getElementById("result")!;
