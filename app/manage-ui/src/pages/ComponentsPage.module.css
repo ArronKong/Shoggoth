@@ -1,13 +1,55 @@
 .pageRoot {
   flex-shrink: 0;
+  min-width: 0;
+  container: components / inline-size;
+}
+
+.pageRoot > :global(.page-head) {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--ui-canvas);
+  padding-block: 12px;
+  margin-block: -12px 12px;
+}
+.pageRoot :global(.page-head-actions) { max-width: 100%; }
+.pageRoot [data-gallery="liquid-ui"], .sectionTitle { scroll-margin-top: 96px; }
+.sections {
+  display: flex;
+  max-width: 100%;
+  padding: 7px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: 24px;
+  background: light-dark(#ececef, #303136);
+}
+.sections button {
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 20px;
+  white-space: nowrap;
+  color: var(--ui-text-2);
+  background: transparent;
+  font: 400 14px/24px system-ui;
+}
+.sections button:is(:hover, :focus-visible) {
+  color: var(--ui-text-1);
+}
+.sections button[aria-current] {
+  background: light-dark(#fff, #484950);
+  color: var(--ui-text-1);
+  box-shadow: 0 1px 5px #10142314;
+}
+@container components (max-width: 670px) {
+  .pageRoot > :global(.page-head) { gap: 12px; }
+  .pageRoot [data-gallery="liquid-ui"], .sectionTitle { scroll-margin-top: 156px; }
+  .sections button { padding-inline: 10px; font-size: 12px; }
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 24px;
-  align-items: start;
-  margin-top: 32px;
+  margin-top: 36px;
   padding-bottom: 40px;
 }
 
@@ -27,8 +69,34 @@
   transform: translateY(-1px);
 }
 
-.wide {
-  grid-column: span 2;
+.sectionTitle {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  color: var(--ui-text-1);
+}
+
+.sectionTitle:not(:first-child) {
+  margin-top: 12px;
+}
+
+/* Keep related samples on the same row even on very wide displays. */
+@container components (min-width: 960px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grid > [data-gallery="font-pingfang"] {
+    grid-row: span 2;
+  }
+}
+
+@container components (max-width: 959.99px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .cardHead {
@@ -109,6 +177,7 @@
 
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
 }
 
@@ -131,26 +200,19 @@
   line-height: 20px;
 }
 
-.loaderGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+.loaders {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
-.loaderSample {
-  min-height: 132px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: 12px;
-  padding: 16px;
-}
-
-.fusionSwatch {
-  background: #f5f4ef;
-  color: #20201f;
-}
-
-.fusionSwatch .specLabel {
-  color: #6f6e68;
+.loaders > span {
+  flex-direction: column;
+  gap: 8px;
+  white-space: nowrap;
 }
 
 .modalCopy {
@@ -170,6 +232,7 @@
 
 .fontRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 20px;
   min-width: 0;
@@ -302,10 +365,6 @@
 }
 
 @media (max-width: 960px) {
-  .wide {
-    grid-column: auto;
-  }
-
   .fieldGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -327,6 +386,10 @@
 
   .actions > button {
     flex: 1 1 180px;
+  }
+
+  .fontList, .fontRow {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .fontRow {
