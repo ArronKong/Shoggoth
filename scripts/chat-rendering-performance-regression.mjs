@@ -49,6 +49,25 @@ try {
           loader: "ts", resolveDir: path.dirname(file),
         };
       });
+    } }, { name: "thread-render-work", setup(builder) {
+      builder.onLoad({ filter: /\/pages\/ChatPage\.tsx$/ }, ({ path: file }) => {
+        const source = sourceRef
+          ? execFileSync("git", ["show", `${sourceRef}:${path.relative(root, file)}`], { cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 })
+          : fs.readFileSync(file, "utf8");
+        const instrumented = source
+          .replace(
+            /(const ChatThreadView = memo\(function ChatThreadView\([\s\S]*?:\s*ChatThreadViewProps\)\s*\{)/,
+            "$1 (window as any).threadViewRenders = ((window as any).threadViewRenders || 0) + 1;",
+          )
+          .replace(
+            /(const ChatThreadGroupItem = memo\(function ChatThreadGroupItem\([\s\S]*?:\s*ChatThreadGroupItemProps\)\s*\{)/,
+            "$1 (window as any).threadGroupRenders = ((window as any).threadGroupRenders || 0) + 1;",
+          );
+        return {
+          contents: instrumented,
+          loader: "tsx", resolveDir: path.dirname(file),
+        };
+      });
     } }, ...(sourceRef ? [{ name: "baseline-source", setup(builder) {
       builder.onLoad({ filter: /(?:ChatPage\.(?:tsx|css)|chatRuntime\.ts)$/ }, ({ path: file }) => ({
         contents: execFileSync("git", ["show", `${sourceRef}:${path.relative(root, file)}`], { cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }),

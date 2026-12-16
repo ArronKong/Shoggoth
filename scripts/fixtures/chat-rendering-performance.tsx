@@ -249,18 +249,31 @@ state.runFixture = async () => {
   check(Math.abs(bubbles()[historyCount - 1].getBoundingClientRect().top - lastTop) < 2, "initial bottom must not drift after deferred layout");
   if (!state.baseline) check(getComputedStyle(bubbles()[29]).contentVisibility === "auto", "offscreen history uses browser layout skipping");
 
-  const interactions: { name: string; elapsedMs: number; markdownCalls: number; childKeyCalls: number }[] = [];
-  const measureInteraction = async (name: string, action: () => void) => {
+  const interactions: { name: string; elapsedMs: number; markdownCalls: number; childKeyCalls: number; threadViewRenders: number; threadGroupRenders: number }[] = [];
+  const measureInteraction = async (name: string, action: () => void, opts?: { expectNoThreadRenders?: boolean }) => {
     const calls = state.markdownCalls || 0;
     const keyCalls = state.childKeyCalls || 0;
+    const viewRenders = state.threadViewRenders || 0;
+    const groupRenders = state.threadGroupRenders || 0;
     const settledBubbles = Array.from(bubbles());
     const started = performance.now();
     action();
     await frame(); await frame();
-    const result = { name, elapsedMs: Math.round(performance.now() - started), markdownCalls: (state.markdownCalls || 0) - calls, childKeyCalls: (state.childKeyCalls || 0) - keyCalls };
+    const result = {
+      name,
+      elapsedMs: Math.round(performance.now() - started),
+      markdownCalls: (state.markdownCalls || 0) - calls,
+      childKeyCalls: (state.childKeyCalls || 0) - keyCalls,
+      threadViewRenders: (state.threadViewRenders || 0) - viewRenders,
+      threadGroupRenders: (state.threadGroupRenders || 0) - groupRenders,
+    };
     interactions.push(result);
     if (!state.baseline) check(result.markdownCalls === 0, `${name} must not reparse settled history (${result.markdownCalls} calls)`);
     if (!state.baseline) check(result.childKeyCalls === 0, `${name} must not rehash settled message children (${result.childKeyCalls} calls)`);
+    if (!state.baseline && opts?.expectNoThreadRenders) {
+      check(result.threadViewRenders === 0, `${name} must not re-render ChatThreadView (${result.threadViewRenders} renders)`);
+      check(result.threadGroupRenders === 0, `${name} must not re-render ChatThreadGroupItem (${result.threadGroupRenders} renders)`);
+    }
     check(settledBubbles.every((bubble, index) => bubble === bubbles()[index]), `${name} must retain every settled bubble node`);
   };
   const input = document.querySelector<HTMLTextAreaElement>(".chat-composer__input")!;
@@ -268,9 +281,9 @@ state.runFixture = async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  await measureInteraction("type in composer", () => setInput("Draft"));
-  await measureInteraction("edit composer", () => setInput("Draft revised"));
-  await measureInteraction("clear composer", () => setInput(""));
+  await measureInteraction("type in composer", () => setInput("Draft"), { expectNoThreadRenders: true });
+  await measureInteraction("edit composer", () => setInput("Draft revised"), { expectNoThreadRenders: true });
+  await measureInteraction("clear composer", () => setInput(""), { expectNoThreadRenders: true });
   if (__CHAT_PERF_WITH_TOOLS__ && !state.baseline) {
     const activities = () => Array.from(document.querySelectorAll<HTMLButtonElement>(
       `.chat-thread button[aria-haspopup="dialog"][aria-label="${i18n.t("turnLab.processOpen")}"]`));
@@ -341,6 +354,8 @@ state.runFixture = async () => {
   let previous: Element | null = null;
   let replacements = 0;
   const streamCallsBefore = state.markdownCalls || 0;
+  const streamViewRendersBefore = state.threadViewRenders || 0;
+  const streamGroupRendersBefore = state.threadGroupRenders || 0;
   for (let index = 1; index <= 20; index++) {
     state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: longKey, state: "delta", message: { role: "assistant", content: [{ type: "text", text: "Streaming **text** ".repeat(index) }] } } });
     await frame(); await frame();
@@ -353,8 +368,12 @@ state.runFixture = async () => {
   check(bubbles().length === historyCount + 2, "no history may be dropped");
   if (!state.baseline) check(replacements === 0, "streaming must update, not remount, the pending bubble");
   const streamMarkdownCalls = (state.markdownCalls || 0) - streamCallsBefore;
+  const streamThreadViewRenders = (state.threadViewRenders || 0) - streamViewRendersBefore;
+  const streamThreadGroupRenders = (state.threadGroupRenders || 0) - streamGroupRendersBefore;
   if (!state.baseline) check(streamMarkdownCalls >= 20 && streamMarkdownCalls <= 22,
     `streaming must parse the changed reply, not the settled transcript (${streamMarkdownCalls} Markdown calls)`);
+  if (!state.baseline) check(streamThreadGroupRenders > 0 && streamThreadGroupRenders <= 40,
+    `streaming deltas must re-render O(1) thread groups per delta (${streamThreadGroupRenders} group renders across 20 deltas)`);
 
   // Reload canonical history, then exercise the real composer's tail following.
   state.socket.emit({ type: "event", event: "chat", payload: { sessionKey: longKey, state: "final", message: { role: "assistant", content: "Done" } } });
@@ -399,7 +418,7 @@ state.runFixture = async () => {
     .find((button) => button.getAttribute("aria-label") === i18n.t("chat.immersiveExit"))!.click();
   await wait(() => !document.querySelector('[data-testid="immersive-chat"]'), "exit immersive mode");
   return {
-    opening, interactions, agentSwitchMs, archiveAtTop: Boolean(state.archiveAtTop), withTools: __CHAT_PERF_WITH_TOOLS__, pinningEnabled: MESSAGE_PINNING_ENABLED, streamUpdates: 20, streamMarkdownCalls, bubbleReplacements: replacements,
+    opening, interactions, agentSwitchMs, archiveAtTop: Boolean(state.archiveAtTop), withTools: __CHAT_PERF_WITH_TOOLS__, pinningEnabled: MESSAGE_PINNING_ENABLED, streamUpdates: 20, streamMarkdownCalls, streamThreadViewRenders, streamThreadGroupRenders, bubbleReplacements: replacements,
     assertions: state.baseline ? "baseline measurement (new optimization assertions skipped)"
       : `bottom landing, ${MESSAGE_PINNING_ENABLED ? "pin jump" : "pin controls hidden and saved pins retained"}, archive prepend, old-message viewport, composer, reply tail following, session switch, immersive mode, full history retained`,
   };
