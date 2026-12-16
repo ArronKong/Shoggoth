@@ -1467,31 +1467,17 @@
     },
     {
       "name": "semver",
-      "version": "7.7.4",
+      "version": "7.8.6",
       "license": "ISC",
-      "integrity": "sha512-vFKC2IEtQnVhpT78h1Yp8wzwrf8CM+MzKMHGJZfBtzhZNycRFnXsHk6E5TxIkkMsgNS7mdX3AGB7x2QM2di4lA==",
+      "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
       "distributed": true,
       "scopes": [
         "desktop"
       ],
       "licenseFiles": [
-        "licenses/npm/semver@7.7.4/LICENSE"
+        "licenses/npm/semver@7.8.6/LICENSE"
       ],
-      "source": "https://registry.npmjs.org/semver/-/semver-7.7.4.tgz"
-    },
-    {
-      "name": "semver",
-      "version": "7.8.5",
-      "license": "ISC",
-      "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
-      "distributed": true,
-      "scopes": [
-        "desktop"
-      ],
-      "licenseFiles": [
-        "licenses/npm/semver@7.8.5/LICENSE"
-      ],
-      "source": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz"
+      "source": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz"
     },
     {
       "name": "serialize-error",
@@ -1928,10 +1914,10 @@
     {
       "name": "OpenAI Codex",
       "license": "Apache-2.0",
-      "source": "https://github.com/openai/codex/tree/rust-v0.170.0",
-      "revision": "0.170.0",
+      "source": "https://github.com/openai/codex/tree/rust-v0.177.4",
+      "revision": "0.177.4",
       "localFiles": [
-        "schemas/codex-app-server/0.170.0",
+        "schemas/codex-app-server/0.177.4",
         "build/codex-runtime-manifest.json",
         "app/agent-service/prompts/codex-0.167.1-model-fallback.md"
       ],
@@ -1939,13 +1925,13 @@
         "CODEX-LICENSE.txt",
         "CODEX-NOTICE.txt"
       ],
-      "notes": "Pinned unmodified runtime; generated protocol declarations retain upstream provenance. The fallback prompt is an unmodified copy of codex-rs/models-manager/prompt.md, identical in rust-v0.167.1 and rust-v0.170.0. Additional bundled programs are listed separately."
+      "notes": "Pinned unmodified runtime; generated protocol declarations retain upstream provenance. The fallback prompt is an unmodified copy of codex-rs/models-manager/prompt.md, identical in rust-v0.167.1 and rust-v0.177.4. Additional bundled programs are listed separately."
     },
     {
       "name": "Codex native voice libraries",
       "license": "LGPL-2.1-or-later AND MIT AND BSD-2-Clause AND BSD-3-Clause AND Zlib",
-      "source": "https://github.com/openai/codex/tree/rust-v0.170.0/third_party/voice",
-      "revision": "Codex 0.170.0; library versions and source archive hashes in codex-voice/sources.json",
+      "source": "https://github.com/openai/codex/tree/rust-v0.177.4/third_party/voice",
+      "revision": "Codex 0.177.4; library versions and source archive hashes in codex-voice/sources.json",
       "localFiles": [
         ".vendor/codex/arm64/package/codex-resources/voice",
         ".vendor/codex/x64/package/codex-resources/voice"
@@ -2004,8 +1990,8 @@
     {
       "name": "ripgrep (Codex bundled program)",
       "license": "MIT OR Unlicense",
-      "source": "https://github.com/BurntSushi/ripgrep/tree/15.2.0",
-      "revision": "15.2.0 (binary reports e89fff89ac)",
+      "source": "https://github.com/BurntSushi/ripgrep/tree/16.0.0",
+      "revision": "16.0.0 (binary reports 669cb4c755)",
       "localFiles": [
         "build/codex-runtime-manifest.json"
       ],

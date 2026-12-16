@@ -111,6 +111,72 @@ async function main() {
   unknown.host.prepare({ operationId: "verified-reenable" }); await unknown.host.waitForOperation("verified-reenable");
   assert.equal(unknown.counts().clients, 2);
   console.log("PASS disable clears readiness immediately; only verified original owned exit permits explicit re-enable with a fresh client");
-  console.log(JSON.stringify({ ok: true, groups: 9, modelCalls: 0, remoteCalls: 0 }));
+  function poisonedFixture({ closeBehavior = "ok" } = {}) {
+    let mode = "existing", enabled = true, ownedExits = 0, clientInstances = [];
+    const endpoint = { url: "ws://127.0.0.1:9", token: "private-secret", dataRoot: "/private/test" };
+    const execution = { home: "/private/test/home", configPath: "/private/test/config" };
+    const host = createManagedOpenClawProductHost({
+      getMode: () => mode, setManagedMode: () => { mode = "managed"; }, getEnabled: () => enabled,
+      onOwnedExit: async () => { ownedExits += 1; },
+      createClient: () => {
+        let state = "absent", candidate = null, closedCalls = [];
+        const instance = {
+          ready: Promise.resolve(),
+          getStatus: () => ({ state, ownership: state === "running" ? "managed" : state === "needs_verification" ? "unknown" : "absent", selectionSupported: state === "running" }),
+          getEndpoint: () => state === "running" ? endpoint : null,
+          getExecution: () => state === "running" ? execution : null,
+          controller: {
+            getCandidate: async () => { if (state === "needs_verification") throw Object.assign(new Error("poisoned"), { code: "MANAGED_WORKER_UNAVAILABLE" }); return candidate; },
+            prepareCandidate: async () => { if (state === "needs_verification") throw Object.assign(new Error("poisoned"), { code: "MANAGED_WORKER_UNAVAILABLE" }); return candidate = { candidateId: "b".repeat(64) }; },
+            activateCandidate: async () => { if (state === "needs_verification") throw Object.assign(new Error("poisoned"), { code: "MANAGED_WORKER_UNAVAILABLE" }); state = "running"; return { healthVerified: true }; },
+            stopOwned: async () => { state = "absent"; },
+          },
+          close: async args => {
+            closedCalls.push(args);
+            if (closeBehavior === "fail") throw Object.assign(new Error("close failed"), { code: "MANAGED_WORKER_CLOSE_NEEDS_VERIFICATION" });
+            if (closeBehavior === "unverified") return;
+            state = "closed";
+          },
+          poison: () => { state = "needs_verification"; },
+          closedCalls: () => closedCalls,
+        };
+        clientInstances.push(instance);
+        return instance;
+      },
+    });
+    return { host, clientInstances, ownedExits: () => ownedExits };
+  }
+  const pStop = poisonedFixture();
+  pStop.host.prepare({ operationId: "p-stop-init" }); await pStop.host.waitForOperation("p-stop-init");
+  pStop.clientInstances[0].poison(); assert.equal(pStop.host.getStatus().state, "needs_verification");
+  pStop.host.stop({ operationId: "p-stop-recover" });
+  assert.equal((await pStop.host.waitForOperation("p-stop-recover")).state, "stopped");
+  assert.equal(pStop.clientInstances.length, 1); assert.deepEqual(pStop.clientInstances[0].closedCalls(), [{ operationId: "p-stop-recover", timeoutMs: 60000 }]);
+  assert.equal(pStop.ownedExits(), 1);
+  pStop.host.prepare({ operationId: "p-stop-reprepare" });
+  assert.equal((await pStop.host.waitForOperation("p-stop-reprepare")).state, "running");
+  assert.equal(pStop.clientInstances.length, 2);
+  const pPrep = poisonedFixture();
+  pPrep.host.prepare({ operationId: "p-prep-init" }); await pPrep.host.waitForOperation("p-prep-init");
+  pPrep.clientInstances[0].poison();
+  pPrep.host.prepare({ operationId: "p-prep-recover" });
+  assert.equal((await pPrep.host.waitForOperation("p-prep-recover")).state, "running");
+  assert.equal(pPrep.clientInstances.length, 2); assert.equal(pPrep.ownedExits(), 1);
+  assert.deepEqual(pPrep.clientInstances[0].closedCalls(), [{ operationId: "p-prep-recover", timeoutMs: 60000 }]);
+  pPrep.clientInstances[1].poison();
+  pPrep.host.restart({ operationId: "p-restart-recover" });
+  assert.equal((await pPrep.host.waitForOperation("p-restart-recover")).state, "running");
+  assert.equal(pPrep.clientInstances.length, 3); assert.equal(pPrep.ownedExits(), 2);
+  for (const closeBehavior of ["fail", "unverified"]) {
+    const pFail = poisonedFixture({ closeBehavior });
+    pFail.host.prepare({ operationId: "p-fail-init" }); await pFail.host.waitForOperation("p-fail-init");
+    pFail.clientInstances[0].poison();
+    pFail.host.prepare({ operationId: "p-fail-retry" });
+    assert.equal((await pFail.host.waitForOperation("p-fail-retry")).state, "needs_verification");
+    assert.equal(pFail.clientInstances.length, 1); assert.equal(pFail.ownedExits(), 0);
+    assert.equal(pFail.host.isManaged(), true); assert.equal(pFail.host.getEndpoint(), null); assert.equal(pFail.host.getExecution(), null);
+  }
+  console.log("PASS poisoned client recovers via verified close on stop/prepare/restart and stays fail-closed without legacy fallback when close fails");
+  console.log(JSON.stringify({ ok: true, groups: 10, modelCalls: 0, remoteCalls: 0 }));
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -7,7 +7,9 @@ import styles from "./ImmersiveOverlay.module.css";
 // 点外关闭背板。Esc 关闭由 Base UI Dialog 接管（ImmersiveChat 的 Escape 监听
 // 会识别 role="dialog"[aria-modal="true"] 并让位）。面板本体挂 data-glass-panel
 // 参与 WebGL 折射，GL 不可用时靠 backdrop-filter 毛玻璃兜底。
-export default function ImmersiveOverlay({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export default function ImmersiveOverlay({ title, heading, onClose, children }: {
+  title: string; heading?: ReactNode; onClose: () => void; children: ReactNode;
+}) {
   const { t } = useTranslation();
 
   useLayoutEffect(() => {
@@ -31,12 +33,19 @@ export default function ImmersiveOverlay({ title, onClose, children }: { title: 
         <Dialog.Backdrop className={styles.backdrop} />
         <Dialog.Popup className={styles.panel} aria-modal="true" data-glass-panel>
           <div className={styles.head}>
-            <Dialog.Title className={styles.title}>{title}</Dialog.Title>
+            {heading ? (
+              <>
+                <Dialog.Title className={styles.srOnly}>{title}</Dialog.Title>
+                {heading}
+              </>
+            ) : (
+              <Dialog.Title className={styles.title}>{title}</Dialog.Title>
+            )}
             <Dialog.Close className={styles.close} aria-label={t("common.close")} title={t("common.close")}>
               <span aria-hidden="true">×</span>
             </Dialog.Close>
           </div>
-          <div className={styles.body}>{children}</div>
+          <div className={heading ? `${styles.body} ${styles.tabbed}` : styles.body}>{children}</div>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

@@ -324,3 +324,49 @@
     transform: translate(-50%, -50%);
   }
 }
+
+
+.panel.settings {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  max-width: calc(100vw - 36px);
+  height: min(650px, calc(100dvh - 40px));
+  max-height: calc(100dvh - 40px);
+}
+
+.settings .head {
+  position: absolute;
+  z-index: 2;
+  inset: 20px 20px auto 26px;
+  align-items: center;
+  pointer-events: none;
+}
+
+.settings .title {
+  font-size: 21px;
+  font-weight: 550;
+}
+
+.settings .close {
+  margin: 0;
+  pointer-events: auto;
+}
+
+.settings .body {
+  margin: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 520px) {
+  .panel.settings {
+    max-width: calc(100vw - 20px);
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .settings .head {
+    inset-inline: 23px 15px;
+  }
+}
