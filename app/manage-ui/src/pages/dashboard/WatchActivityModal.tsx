@@ -3,18 +3,11 @@ import { useNavigate } from "react-router-dom";
 import Modal from "../../components/Modal";
 import { cronGroupChatPath } from "../../lib/cronChatHandoff";
 import { legacyWatchHeader } from "../../lib/groupReply";
-import { md, toSanitizedMarkdownHtml } from "../../lib/markdown";
+import { toSanitizedMarkdownHtml } from "../../lib/markdown";
 import type { DashboardActivityWatchHit } from "../../types";
 import InspirationActionIcon from "../InspirationActionIcon";
 import reportStyles from "../cron/CronRunReportModal.module.css";
 import WatchMessageAttribution from "../WatchMessageAttribution";
-
-export function watchActivityPreview(text: string): string {
-  const body = text.replace(legacyWatchHeader, "");
-  return md.parse(body, {}).filter(token => token.type === "inline").map(token =>
-    (token.children ?? []).map(part => part.type.endsWith("break") ? " " : part.content).join("")
-  ).join(" ").replace(/\s+/g, " ").trim();
-}
 
 export default function WatchActivityModal({ activity, agentName, onClose }: {
   activity: DashboardActivityWatchHit | null;

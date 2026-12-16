@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, type Location } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import { useInspirationReturnTarget } from "./lib/inspiration-navigation";
@@ -47,6 +47,7 @@ const navigationPages = {
   "/models": () => import("./pages/ModelsPage"),
   "/skills": () => import("./pages/SkillsPage"),
   "/connectors": () => import("./pages/ConnectorsPage"),
+  "/extensions": () => import("./pages/ExtensionsPage"),
   "/settings": () => import("./pages/SettingsPage"),
 };
 
@@ -81,6 +82,10 @@ const AppUpdateReminder = lazy(() => import("./components/AppUpdateReminder"));
 const SETUP_SEEN_KEY = "shoggoth.setup.seen";
 function readSetupSeen(): boolean {
   try {
+    // A changed loopback port or cleared web storage loses the local flag.
+    // The preload still knows whether this installation completed onboarding.
+    const host = (window as Window & { openclawDesktop?: { getConfig?: () => { setupCompleted?: boolean } } }).openclawDesktop;
+    if (host?.getConfig?.()?.setupCompleted === true) return true;
     return window.localStorage.getItem(SETUP_SEEN_KEY) === "1";
   } catch {
     return true;
@@ -110,6 +115,16 @@ const ConnectorsPage = lazy(async () => {
   }
   return page;
 });
+const ExtensionsPage = lazy(async () => {
+  const [page, { nativeExtensionResources }] = await Promise.all([
+    navigationPages["/extensions"](),
+    import("./i18n/nativeExtensionResources"),
+  ]);
+  for (const [language, nativeExtensions] of Object.entries(nativeExtensionResources)) {
+    i18next.addResourceBundle(language, "translation", { nativeExtensions }, true);
+  }
+  return page;
+});
 const CliPage = lazy(() => import("./pages/CliPage"));
 const AgentsPage = lazy(navigationPages["/agents"]);
 const GlassLab = lazy(() => import("./pages/GlassLab"));
@@ -123,6 +138,7 @@ type NavEntry = { to: string; labelKey: string; iconSrc: string };
 // 玻璃实验台暂时移出主导航；保留 /glass 页面，方便后续恢复入口。
 // 本版本暂时隐藏 CLI 导航入口；保留 /cli 页面，方便后续恢复入口。
 // 组件展厅暂时移出主导航；保留 /components 页面，方便后续恢复入口。
+// 插件暂时移出主导航，保留已安装插件的管理和详情深链。
 const PRIMARY_NAV: NavEntry[] = [
   { to: "/dashboard", labelKey: "nav.dashboard", iconSrc: dashboardIcon },
   { to: "/chat", labelKey: "nav.chat", iconSrc: chatIcon },
@@ -174,7 +190,7 @@ function NavActiveBlob({ pinCount }: { pinCount: number }) {
         return;
       }
       const viewport = scroller?.contains(active) ? scroller : null;
-      const y = active.offsetTop - (viewport?.scrollTop ?? 0);
+      const y = active.offsetTop + (active.offsetHeight - BLOB_SIZE) / 2 - (viewport?.scrollTop ?? 0);
       const clipTop = viewport ? viewport.offsetTop - y : 0;
       const clipBottom = viewport ? y + BLOB_SIZE - viewport.offsetTop - viewport.clientHeight : 0;
       wrap.style.opacity = clipTop >= BLOB_SIZE || clipBottom >= BLOB_SIZE ? "0" : "1";
@@ -540,7 +556,23 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
   const location = useLocation();
-  const onChat = location.pathname === "/chat" || location.pathname === "/";
+  const navigate = useNavigate();
+  const settingsOpen = location.pathname === "/settings";
+  const lastPage = useRef<Location | null>(null);
+  useLayoutEffect(() => {
+    if (!settingsOpen) lastPage.current = location;
+  }, [location, settingsOpen]);
+  const historyBackground = (location.state as { settingsBackground?: Location } | null)?.settingsBackground;
+  const pageLocation = settingsOpen ? historyBackground ?? lastPage.current : location;
+  const onChat = pageLocation?.pathname === "/chat" || pageLocation?.pathname === "/";
+  const [keepSettings, setKeepSettings] = useState(settingsOpen);
+  useEffect(() => {
+    if (settingsOpen) setKeepSettings(true);
+  }, [settingsOpen]);
+  const closeSettings = () => {
+    if (historyBackground) navigate(-1);
+    else navigate(pageLocation ?? "/chat", { replace: true, state: pageLocation?.state });
+  };
   const [chatMounted, setChatMounted] = useState(onChat);
   useEffect(() => {
     if (onChat) setChatMounted(true);
@@ -589,9 +621,9 @@ export default function App() {
             </UiResourceBoundary>
           </div>
         )}
-        <UiResourceBoundary resetKey={location.pathname}>
+        {pageLocation && <UiResourceBoundary resetKey={pageLocation.pathname}>
           <Suspense fallback={<div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div>}>
-            <Routes>
+            <Routes location={pageLocation}>
               <Route path="/" element={<Navigate to="/chat" replace />} />
               {/* /chat 由上方常驻渲染；此处占位，避免 * 兜底把 /chat 重定向成死循环。 */}
               <Route path="/chat" element={null} />
@@ -611,19 +643,28 @@ export default function App() {
               <Route path="/token" element={<UsagePage />} />
               <Route path="/skills" element={<SkillsPage />} />
               <Route path="/connectors" element={<ConnectorsPage />} />
+              <Route path="/extensions" element={<ExtensionsPage />} />
+              <Route path="/extensions/:extensionId" element={<ExtensionsPage />} />
               <Route path="/plugins/*" element={<Navigate to="/connectors?legacy=1" replace />} />
               <Route path="/cli" element={<CliPage />} />
               <Route path="/models" element={<ModelsPage />} />
               <Route path="/glass" element={<GlassLab />} />
               <Route path="/components" element={<ComponentsPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
               {/* Turn Lab:回合过程可视化的临时演示页 —— 故意不进 PRIMARY_NAV(隐藏路由,直达 #/turnlab)。 */}
               <Route path="/turnlab" element={<TurnLabPage />} />
               <Route path="*" element={<Navigate to="/chat" replace />} />
             </Routes>
           </Suspense>
-        </UiResourceBoundary>
+        </UiResourceBoundary>}
       </main>
+      {(settingsOpen || keepSettings) && (
+        <UiResourceBoundary resetKey="/settings">
+          <Suspense fallback={null}>
+            <SettingsPage open={settingsOpen} onClose={closeSettings}
+              onOpenChangeComplete={(open) => { if (!open) setKeepSettings(false); }} />
+          </Suspense>
+        </UiResourceBoundary>
+      )}
     </div>
   );
 }

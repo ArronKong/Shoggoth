@@ -227,6 +227,7 @@ async function main() {
     if (WHICH === "oauth-account-quota") return;
   }
   if (WHICH === "all" || WHICH === "isolated") {
+    await require("./follow-up-rest-smoke.cjs").run();
     await require("./shoggoth-agent-files-rest-smoke.cjs").run();
     await require("./apple-device-service-e2e.cjs").run();
     await require("./mcp-connector-service-smoke.cjs").run();
@@ -235,12 +236,14 @@ async function main() {
     await require("./runtime-status-rest.cjs").run();
     await require("./session-runtime-models-rest.cjs").run();
     await require("./agent-default-model-rest.cjs").run();
+    await require("./agent-reconnect-rest.cjs").run();
     await require("./session-memory-status-rest.cjs").run();
     await require("./native-chat-prewarm-rest.cjs").run();
     await require("./session-context-breakdown-rest.cjs").run();
     await require("./group-chat-rest-smoke.cjs").run();
     await require("./background-task-rest-smoke.cjs").run();
   }
+  if (WHICH === "follow-ups") return require("./follow-up-rest-smoke.cjs").run();
   if (WHICH === "group-chat") {
     await require("./group-chat-rest-smoke.cjs").run();
     return;

@@ -111,6 +111,7 @@ async function withController(run, options = {}) {
     binaryPath: path.join(root, "cua-driver"),
     binaryManifest: { version: "0.22.0", contractVersion: "0.7.0" },
     verifyBinary: false,
+    companionAX: options.companionAX,
     sdkLoader: options.sdkLoader || (async () => fakeSdk(driver, input => {
       const worker = options.driverFactory ? options.driverFactory() : driver;
       workers.push(worker); workerOptions.push(input); return worker;
@@ -203,6 +204,21 @@ async function main() {
     }), { code: "COMPUTER_SNAPSHOT_STALE" });
   });
   console.log("ok 3 - discovery filters apps and action consumes snapshot once");
+
+  await withController(async ({ controller, driver }) => {
+    const scope = { profileId: "default", workRunId: "companion:test" };
+    const session = await controller.create({ ...scope, allowedApplications: ["com.apple.TextEdit"] });
+    const input = { ...scope, sessionId: session.id, pid: 42, windowId: 7 };
+    const result = await controller.companionSnapshot(input, "Doc");
+    assert.deepEqual(result.bounds, { x: 1, y: 2, width: 3, height: 4 });
+    assert.equal(result.snapshot.elements[0].ref, "c1");
+    assert.deepEqual(driver.calls.map(c => c.name), ["list_apps", "list_windows", "get_window_state"]);
+    assert.equal(driver.calls.at(-1).args.include_screenshot, false);
+    await assert.rejects(controller.companionSnapshot(input, "Other"), { code: "COMPUTER_TARGET_FORBIDDEN" });
+    await assert.rejects(controller.companionSnapshot({ ...input, pid: 99 }), { code: "COMPUTER_TARGET_FORBIDDEN" });
+    assert.equal(driver.calls.filter(c => c.name === "get_window_state").length, 1);
+  });
+  console.log("ok - Companion pin validates visibility, ownership and title in one window lookup");
 
   await withController(async ({ controller, setIdle }) => {
     const session = await controller.create({
@@ -529,6 +545,75 @@ async function main() {
     assert.equal(driver.calls.length, 0); assert.equal(driver.closed, true); assert.equal(controller.list().length, 0);
   }, { permissionStatus: () => ({ accessibility: permissionsGranted, screenRecording: permissionsGranted }) });
   console.log("ok 22 - every operation rechecks TCC before using an existing worker");
+
+  const pressInput = async (controller, workRunId = "companion:private", allowedApplications = ["com.apple.TextEdit"]) => {
+    const session = await controller.create({ profileId: "default", workRunId, allowedApplications });
+    return { sessionId: session.id, profileId: "default", workRunId, pid: 42, windowId: 7 };
+  };
+  const args = { step: { action: "click", target: "Save" }, sessionKey: "chat", checkGrant() {}, beforePress() {} };
+  let prepared = 0, sent = 0;
+  const companionAX = {
+    prepare(input, hint) {
+      const request = JSON.parse(input);
+      assert.equal(request.app, "com.apple.TextEdit");
+      assert.equal(request.pid, 42);
+      assert.equal(request.windowId, 7);
+      assert.equal(request.label, "Save");
+      prepared++;
+      assert.equal(hint?.id, prepared === 2 ? 1 : undefined);
+      return { id: prepared };
+    },
+    commit(ticket) {
+      assert.equal(ticket.id, ++sent);
+      return "dispatched";
+    },
+  };
+  await withController(async ({ controller, driver, advance }) => {
+    const input = await pressInput(controller);
+    assert.equal(await controller.companionPress(input, { ...args, step: { action: "click", target: "验证码" } }), "ambiguous");
+    for (const step of [{ action: "click", target: "@input" }, { action: "key", key: "cmd+w" },
+      { action: "type", text: "text" }, { action: "double_click", target: "Save" }]) {
+      assert.equal(await controller.companionPress(input, { ...args, step }), "unsupported");
+    }
+    for (const sessionKey of ["chat", "chat", "other", "other"]) {
+      if (prepared === 3) advance(8001);
+      assert.equal(await controller.companionPress(input, { ...args, sessionKey }), "dispatched");
+    }
+    assert.equal(prepared, 4);
+    assert.equal(sent, 4);
+    assert.equal(driver.calls.length, 0);
+  }, { companionAX });
+  console.log("ok 23 - hints expire, stay in one conversation and never replace fresh preparation");
+
+  for (const [mode, code] of [
+    ["normal", "COMPUTER_SESSION_FORBIDDEN"], ["multiple", "COMPUTER_SESSION_FORBIDDEN"],
+    ["locked", "COMPUTER_SCREEN_LOCKED"], ["idle", "COMPUTER_USER_TAKEOVER"],
+    ["stopped", "COMPUTER_SESSION_FORBIDDEN"], ["revoked", "COMPUTER_PERMISSION_REQUIRED"],
+    ["grant", "COMPANION_CANCELED"],
+  ]) {
+    let granted = true, onPrepare;
+    await withController(async ({ controller, setLocked, setIdle, revoke, driver }) => {
+      const input = await pressInput(controller, mode === "normal" ? "regular" : undefined,
+        mode === "multiple" ? ["com.apple.TextEdit", "com.apple.Notes"] : undefined);
+      let read = false, writes = 0;
+      onPrepare = () => {
+        read = true;
+        if (mode === "stopped") revoke();
+        if (mode === "locked") setLocked(true);
+        if (mode === "idle") setIdle(0);
+        if (mode === "revoked") granted = false;
+      };
+      await assert.rejects(controller.companionPress(input, { ...args,
+        checkGrant() { if (read && mode === "grant") throw Object.assign(new Error(), { code: "COMPANION_CANCELED" }); },
+        beforePress() { writes++; },
+      }), { code });
+      assert.equal(read, !["normal", "multiple"].includes(mode));
+      assert.equal(writes, 0);
+      assert.equal(driver.calls.length, 0);
+    }, { companionAX: { async prepare() { onPrepare(); return {}; }, commit() { assert.fail("unexpected input"); } },
+      permissionStatus: () => ({ accessibility: granted, screenRecording: true }) });
+  }
+  console.log("ok 24 - no native input outside Companion or after takeover, lock, cancellation or permission loss");
 
 }
 
