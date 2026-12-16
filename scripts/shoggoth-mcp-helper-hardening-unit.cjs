@@ -2043,7 +2043,7 @@ test("output.write(true) 后的异步 error 也被有界捕获", async () => {
   );
 });
 
-test("当前完整目录在一帧加载，未来分页拒绝无效游标且最坏 request ID 不超帧", async () => {
+test("目录分页保留完整工具清单，拒绝无效游标且最坏 request ID 不超帧", async () => {
   const handler = createMcpStdioHandler({
     runtimeProfileId: "runtime-a",
     sessionToken: token(0x37),
@@ -2052,10 +2052,6 @@ test("当前完整目录在一帧加载，未来分页拒绝无效游标且最�
   await handler(initialize());
   const id = "\0".repeat(256);
   const first = await handler({ jsonrpc: "2.0", id, method: "tools/list" });
-  assert.equal(first.result.nextCursor, undefined);
-  assert(first.result.tools.some((tool) => tool.name === "app_state_get"));
-  assert(first.result.tools.some((tool) => tool.name === "app_manage"));
-  assert(first.result.tools.some((tool) => tool.name === "federation_agent_list"));
   assert(Buffer.byteLength(JSON.stringify(first)) > MCP_MAX_FRAME_BYTES);
   assert(Buffer.byteLength(JSON.stringify(first)) < MCP_MAX_CATALOG_FRAME_BYTES);
   const large = createMcpStdioHandler({
@@ -2075,10 +2071,11 @@ test("当前完整目录在一帧加载，未来分页拒绝无效游标且最�
     [...MCP_PRODUCT_TOOL_NAMES, "product_result_read"],
   );
   large.close();
-  assert.deepEqual(
-    (await listAllTools(handler, id)).map((tool) => tool.name),
-    [...MCP_PRODUCT_TOOL_NAMES, "product_result_read"],
-  );
+  const names = (await listAllTools(handler, id)).map((tool) => tool.name);
+  assert.deepEqual(names, [...MCP_PRODUCT_TOOL_NAMES, "product_result_read"]);
+  assert(names.includes("app_state_get"));
+  assert(names.includes("app_manage"));
+  assert(names.includes("federation_agent_list"));
   for (const params of [
     { cursor: "" },
     { cursor: 1 },
@@ -2543,7 +2540,7 @@ test("确认期间权限丢失仍被服务拒绝，驱动与读取故障不会�
   }
 });
 
-test("stdio emits the complete >64KiB catalog while preserving ordinary frame limits", async () => {
+test("stdio emits the complete paginated catalog within the catalog frame limit", async () => {
   const input = new PassThrough(),
     output = capturingBufferOutput();
   const handler = createMcpStdioHandler({
@@ -2554,14 +2551,19 @@ test("stdio emits the complete >64KiB catalog while preserving ordinary frame li
   const session = runMcpStdioSession({ input, output, handler });
   input.write(rawJsonLine(initialize(1)));
   assert.equal((await output.nextMessage()).id, 1);
-  input.write(rawJsonLine({ jsonrpc: "2.0", id: 2, method: "tools/list" }));
-  const catalog = await output.nextMessage();
+  let usesCatalogFrameLimit = false;
+  const tools = await listAllTools(async (request) => {
+    input.write(rawJsonLine(request));
+    const response = await output.nextMessage();
+    assert.equal(response.id, request.id);
+    usesCatalogFrameLimit ||= Buffer.byteLength(JSON.stringify(response)) > MCP_MAX_FRAME_BYTES;
+    return response;
+  }, 2);
   assert.deepEqual(
-    catalog.result.tools.map((row) => row.name),
+    tools.map((tool) => tool.name),
     [...MCP_PRODUCT_TOOL_NAMES, "product_result_read"],
   );
-  assert(Buffer.byteLength(JSON.stringify(catalog)) > MCP_MAX_FRAME_BYTES);
-  assert.equal(catalog.result.nextCursor, undefined);
+  assert.equal(usesCatalogFrameLimit, true);
   input.end();
   await session;
   handler.close();

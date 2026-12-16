@@ -23,7 +23,16 @@ const FACT = "The amber telescope lens is calibrated every evening.";
 
 async function fixture(
   t,
-  { mode = "escalate", activeMemory = {}, runtimePool, daysAgo = 10, memorySearch = {} } = {},
+  {
+    mode = "escalate",
+    activeMemory = {},
+    runtimePool,
+    daysAgo = 10,
+    startMs,
+    memorySearch = {},
+    features = {},
+    timezone,
+  } = {},
 ) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "mrb-"));
   fs.chmodSync(root, 0o700);
@@ -36,11 +45,15 @@ async function fixture(
   const workspace = path.join(root, "w");
   fs.mkdirSync(workspace, { mode: 0o700 });
   // Stay in the past so day jumps never look like future operations.
-  let clock = Date.now() - daysAgo * DAY;
+  let clock = startMs ?? Date.now() - daysAgo * DAY;
   const config = {
     memory: { search: { provider: "none", ...memorySearch } },
+    ...(Object.keys(features).length
+      ? { agents: { entries: { [A]: { memory: { ...features } } } } }
+      : {}),
     plugins: {
       entries: {
+        ...(timezone ? { "memory-core": { config: { dreaming: { timezone } } } } : {}),
         "active-memory": {
           enabled: true,
           config: {
@@ -99,6 +112,7 @@ async function fixture(
     service,
     owner,
     B,
+    config,
     now: () => clock,
     advance(ms) {
       clock += ms;

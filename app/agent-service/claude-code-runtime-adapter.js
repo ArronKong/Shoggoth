@@ -132,6 +132,7 @@ class ClaudeCodeRuntimeAdapter {
     }
     this.runtimePool = options.runtimePool;
     this.modelOnly = true;
+    this.chatInlineImages = true;
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }

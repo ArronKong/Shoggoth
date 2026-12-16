@@ -101,6 +101,7 @@ class SystemHostController {
     );
     this.allowedUrlProtocols = new Set(options.allowedUrlProtocols || ["https:", "http:"]);
     this.searchCatalogCache = null;
+    this.companionCatalogCache = null;
   }
 
   #assertPlatform() {
@@ -179,7 +180,7 @@ class SystemHostController {
     return absolute;
   }
 
-  #application(target, rootIndex = 0) {
+  #application(target, rootIndex = 0, withAliases = false) {
     const applicationPath = this.#validatePath(target, this.applicationRoots, "application");
     const plistPath = path.join(applicationPath, "Contents", "Info.plist");
     this.#validatePath(plistPath, [applicationPath], "selection");
@@ -199,10 +200,13 @@ class SystemHostController {
     if (!BUNDLE_ID.test(bundleId) || !safeText(name, 512)) {
       throw hostError("SYSTEM_APPLICATION_INVALID", "应用身份无效");
     }
-    const aliases = [
-      path.basename(applicationPath, ".app"),
-      ...this.#localizedNames(applicationPath),
-    ].filter((alias, index, values) => alias !== name && values.indexOf(alias) === index);
+    // Search and exact localized-name resolution use aliases. Launch always
+    // re-resolves the canonical bundle independently.
+    const aliases = withAliases
+      ? [path.basename(applicationPath, ".app"), ...this.#localizedNames(applicationPath)].filter(
+          (alias, index, values) => alias !== name && values.indexOf(alias) === index,
+        )
+      : [];
     return Object.freeze({
       name,
       bundleId,
@@ -238,42 +242,52 @@ class SystemHostController {
       return [];
     }
     const names = [];
+    const collect = (entry) => {
+      for (const candidate of [entry?.CFBundleDisplayName, entry?.CFBundleName]) {
+        if (safeText(candidate, 512) && !names.includes(candidate)) names.push(candidate);
+      }
+    };
+    // Current macOS apps such as Notes can keep all localized names in one
+    // property list instead of individual .lproj/InfoPlist.strings files.
+    const readNames = (plistPath) => {
+      try {
+        const stat = this.fs.lstatSync(plistPath);
+        if (
+          stat.isSymbolicLink() ||
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          stat.size > MAX_LOCALIZED_PLIST_BYTES ||
+          this.fs.realpathSync(plistPath) !== plistPath
+        )
+          return;
+        return this.readPlist(plistPath);
+      } catch {
+        return;
+      }
+    };
+    const table = readNames(path.join(resourcesPath, "InfoPlist.loctable"));
+    if (table && typeof table === "object") {
+      for (const row of Object.values(table).slice(0, MAX_LOCALIZATIONS)) collect(row);
+    }
     for (const directory of directories) {
       const localizationPath = path.join(resourcesPath, directory.name);
-      const plistPath = path.join(localizationPath, "InfoPlist.strings");
-      let directoryStat;
-      let plistStat;
       try {
-        directoryStat = this.fs.lstatSync(localizationPath);
-        plistStat = this.fs.lstatSync(plistPath);
+        const stat = this.fs.lstatSync(localizationPath);
         if (
-          directoryStat.isSymbolicLink() ||
-          !directoryStat.isDirectory() ||
-          plistStat.isSymbolicLink() ||
-          !plistStat.isFile() ||
-          plistStat.nlink !== 1 ||
-          plistStat.size > MAX_LOCALIZED_PLIST_BYTES ||
-          this.fs.realpathSync(localizationPath) !== localizationPath ||
-          this.fs.realpathSync(plistPath) !== plistPath
+          stat.isSymbolicLink() ||
+          !stat.isDirectory() ||
+          this.fs.realpathSync(localizationPath) !== localizationPath
         )
           continue;
       } catch {
         continue;
       }
-      let plist;
-      try {
-        plist = this.readPlist(plistPath);
-      } catch {
-        continue;
-      }
-      for (const candidate of [plist?.CFBundleDisplayName, plist?.CFBundleName]) {
-        if (safeText(candidate, 512) && !names.includes(candidate)) names.push(candidate);
-      }
+      collect(readNames(path.join(localizationPath, "InfoPlist.strings")));
     }
     return names;
   }
 
-  #catalog() {
+  #catalog({ withAliases = false } = {}) {
     this.#assertPlatform();
     const roots = this.#existingRoots(this.applicationRoots);
     const applications = [];
@@ -302,7 +316,7 @@ class SystemHostController {
         if (name.endsWith(".app")) {
           if (seen.has(target)) continue;
           try {
-            applications.push(this.#application(target, rootIndex));
+            applications.push(this.#application(target, rootIndex, withAliases));
             seen.add(target);
           } catch (error) {
             if (!["SYSTEM_APPLICATION_INVALID", "SYSTEM_HOST_PATH_INVALID"].includes(error?.code))
@@ -327,12 +341,36 @@ class SystemHostController {
     if (this.searchCatalogCache && current < this.searchCatalogCache.expiresAt) {
       return this.searchCatalogCache.applications;
     }
-    const applications = Object.freeze(this.#catalog());
+    const applications = Object.freeze(this.#catalog({ withAliases: true }));
     this.searchCatalogCache = Object.freeze({
       applications,
       expiresAt: current + SEARCH_CATALOG_TTL_MS,
     });
     return applications;
+  }
+
+  // Local resolution only. The realtime provider never receives an app catalog.
+  companionApplications() {
+    const { application } = require("../core/companion-actions");
+    if (this.companionCatalogCache?.expiresAt > Date.now())
+      return this.companionCatalogCache.applications;
+    const apps = new Map();
+    for (const { bundleId: id, name } of this.#catalog()) {
+      if (apps.has(id)) apps.set(id, null);
+      else apps.set(id, application({ id, name }) ? Object.freeze({ id, name }) : null);
+    }
+    const applications = Object.freeze(
+      [...apps.values()].filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)),
+    );
+    this.companionCatalogCache = { applications, expiresAt: Date.now() + SEARCH_CATALOG_TTL_MS };
+    return applications;
+  }
+
+  companionAlias(key) {
+    const matches = this.#searchCatalog().filter((app) =>
+      app.aliases.some((alias) => alias.normalize("NFKC").trim().toLowerCase() === key),
+    );
+    return matches.length === 1 ? matches[0].bundleId : null;
   }
 
   search(input) {

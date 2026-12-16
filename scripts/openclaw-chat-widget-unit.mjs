@@ -246,7 +246,7 @@ try {
   );
   assert.match(
     pageSource,
-    /sendControllerRef\.current\.widget\(ownerSessionKey[\s\S]*sendChatMessageRef\.current\?\.\(text, \[\]\)/,
+    /sendControllerRef\.current\.widget\(ownerSessionKey[\s\S]*sendChatMessageRef\.current\?\.\(text, \[\], false, text, false, null\)/,
     "validated widget prompts must still pass through the ordinary chat sender",
   );
   assert.match(
@@ -254,9 +254,11 @@ try {
     /<ChatWidget[\s\S]*key=\{`\$\{activeKey \?\? ""\}:\$\{k\}`\}[\s\S]*backendId=\{activeBackend\}[\s\S]*sessionKey=\{activeKey \?\? ""\}/,
     "an identical persisted widget must remount synchronously when the owner session changes",
   );
+  const viteSource = fs.readFileSync(viteConfig, "utf8");
+  assert.match(viteSource, /const DESKTOP_TARGET = "http:\/\/127\.0\.0\.1:18799"/);
   assert.match(
-    fs.readFileSync(viteConfig, "utf8"),
-    /"\/__widget":\s*"http:\/\/127\.0\.0\.1:18799"/,
+    viteSource,
+    /"\/__widget":\s*DESKTOP_TARGET/,
     "Vite development must proxy widget documents to the static server",
   );
 

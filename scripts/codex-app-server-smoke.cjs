@@ -95,8 +95,8 @@ function rejectsCode(action, code) {
 
 function testGeneratedMethodMappingAndContracts() {
   const contract = new CodexSchemaContract({ repoRoot: REPO_ROOT });
-  assert.equal(contract.version, "0.170.0");
-  assert.equal(CODEX_VERSION, "0.170.0");
+  assert.equal(contract.version, "0.177.4");
+  assert.equal(CODEX_VERSION, "0.177.4");
   assert.deepEqual(
     Object.fromEntries(
       Object.entries(contract.operations).map(([name, operation]) => [name, operation.method]),
@@ -1148,10 +1148,10 @@ async function testBinaryVersionProbeIsStrictBoundedAndSanitized() {
     CODEX_VERSION,
     "0.171.0",
     "0.171.0-alpha.2",
-    "0.170.0+build.1",
+    "0.177.4+build.1",
     "0.167.1",
     "0.159.2",
-    "0.170.0-alpha.1",
+    "0.177.4-alpha.1",
     "nightly",
     "2.0.0",
   ]) {

@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 
 import { parseCliArgs, runCodexSchema } from "./generate-codex-app-server-schema.mjs";
 
-const VERSION = "0.170.0";
+const VERSION = "0.177.4";
 const GENERATOR_PATH = path.join(
   path.dirname(new URL(import.meta.url).pathname),
   "generate-codex-app-server-schema.mjs",

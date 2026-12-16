@@ -43,7 +43,6 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
    else if (mode === "invalid") result = { tools: [tools[1], { ...boundary, description: "bad\\0description" }] };
    else if (mode === "invalid-unicode") result = { tools: [tools[1], { ...boundary, description: "bad\\ud800description" }] };
    else if (mode === "invalid-type") result = { tools: [tools[1], { ...boundary, description: {} }] };
-   else result = { tools };
  } else if (m.method === "tools/call") result = { content: [{ type: "text", text: "x".repeat(70 * 1024) }] };
  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
 });`,
@@ -56,8 +55,8 @@ try {
     approvalPolicy: "on-request",
     sandbox: "workspace-write",
   });
+  // The complete catalog spans multiple frames. The resident catalog covers a single page.
   for (const mode of [
-    "full",
     "paged",
     "resident",
     "loop",
@@ -117,7 +116,7 @@ try {
             expected.map(({ name, description }) => ({ name, description })),
           );
         }
-        if (mode === "full") {
+        if (mode === "paged") {
           await assert.rejects(
             () => tools[0].execute("call", {}, null, null, {}),
             /Oversized Shoggoth MCP frame/u,

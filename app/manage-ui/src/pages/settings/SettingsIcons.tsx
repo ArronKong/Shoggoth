@@ -1,5 +1,12 @@
 // Small line icons for Settings rows. Decorative only: every row keeps its text label.
 const paths = {
+  storage: (
+    <>
+      <path d="m3 13 2.8-8h12.4l2.8 8" />
+      <rect x="3" y="13" width="18" height="6" rx="2" />
+      <path d="M6.5 16h.1m3 0h.1" />
+    </>
+  ),
   language: (
     <>
       <circle cx="12" cy="12" r="8.5" />

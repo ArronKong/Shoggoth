@@ -243,7 +243,10 @@ function createShoggothColdPreview({
     );
     const effectiveProfile = profileAtRuntimeBinding(profile, binding);
     sessionsByKey.set(session.sessionKey, session);
-    rows.push(sessionToRow(effectiveProfile, session, backendId));
+    const listed = chatSessionStore.isCompanionSession(session.sessionKey)
+      ? { ...session, source: "companion" }
+      : session;
+    rows.push(sessionToRow(effectiveProfile, listed, backendId));
   }
   rows.sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0));
 

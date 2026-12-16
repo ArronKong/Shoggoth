@@ -397,6 +397,10 @@ try {
     entryPoints: [path.join(root, "scripts/fixtures/runtime-failure-details.tsx")],
     bundle: true,
     format: "esm",
+    alias: {
+      react: path.dirname(uiRequire.resolve("react/package.json")),
+      "react-dom": path.dirname(uiRequire.resolve("react-dom/package.json")),
+    },
     // The offline fixture does not open connector dialogs; Vite's optional
     // logo globs use their normal empty-artwork fallback under esbuild.
     define: {

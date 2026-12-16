@@ -12,6 +12,7 @@ const {
   groupManagementRequest,
 } = require("./group-chat-agent-tools");
 
+const { groupProgress } = require("./watch-notice-progress");
 const budget = 40 * 1024;
 const clip = (text, length) => [...String(text ?? "")].slice(0, length).join("");
 const callerKey = (authority) =>
@@ -71,6 +72,7 @@ function memberInfo(member) {
   };
 }
 function messageInfo(message, members) {
+  const watchProgress = groupProgress(message);
   const member = members.get(message.author.memberId);
   const body =
     message.author.kind === "system"
@@ -79,6 +81,7 @@ function messageInfo(message, members) {
       : resultPage(message.body).text;
   return {
     seq: message.seq,
+    ...(watchProgress && { watchProgress }),
     author: {
       kind: message.author.kind,
       ...(message.author.kind === "member" ? { memberId: message.author.memberId } : {}),

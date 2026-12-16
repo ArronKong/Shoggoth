@@ -1197,6 +1197,186 @@ test("a detached direct chat without a summary runtime resumes once with recent 
   }
 });
 
+for (const scenario of ["new checkpoint", "saved checkpoint", "fragment", "timeout", "stop"])
+  test(`a detached chat with a summary runtime bounds foreground and idle work: ${scenario}`, async () => {
+    const f = await openHandoffFixture({ serviceOptions: { durableChatAcceptance: true } });
+    let release;
+    try {
+      enable(f);
+      const {
+        workRunCoordinator: coordinator,
+        chatSessionStore,
+        transcriptStore,
+        conversationCheckpointStore: checkpoints,
+      } = f.service;
+      // The incident's 258400-token window leaves room for the seeded turn
+      // below 80%, even when a timeout used the full physical input budget.
+      coordinator.getRuntimeModelContextWindow = () => 258_400;
+      const { profileId, sessionKey, id: sessionId } = f.createSession();
+      const read = () => chatSessionStore.getSession(sessionKey);
+      const events = () => transcriptStore.listEvents(profileId, sessionId);
+      const initial = await f.send(sessionKey, "before-detach");
+      await f.complete(initial);
+      const prior = read();
+      chatSessionStore.switchRuntime(sessionKey, {
+        bindingId: prior.runtimeBindingId,
+        revision: prior.revision,
+        clearModelOverride: false,
+      });
+      if (scenario === "fragment") {
+        for (const event of events().filter((e) => e.kind === "user" || e.kind === "assistant")) {
+          transcriptStore.setContextExcluded({
+            profileId,
+            sessionId,
+            eventId: event.id,
+            contextExcluded: true,
+          });
+        }
+        transcriptStore.appendEvent({
+          profileId,
+          sessionId,
+          id: "huge-source",
+          kind: "tool_result",
+          content: { text: "stored separately" },
+          contextContent: { text: "long output ".repeat(16000) },
+        });
+      }
+      appendHistory(f, prior, 23);
+      transcriptStore.appendEvent({
+        profileId,
+        sessionId,
+        id: "latest-reply",
+        kind: "assistant",
+        content: { text: "The morning report is scheduled at 07:30." },
+      });
+      if (scenario === "saved checkpoint") {
+        const plan =
+          require("../app/agent-service/conversation-compaction").planConversationCompaction({
+            profileId,
+            sessionId,
+            transcriptStore,
+            checkpointStore: checkpoints,
+            force: true,
+          });
+        const summary = Object.fromEntries(SUMMARY_FIELDS.map((field) => [field, []]));
+        summary.constraints = ["Preserve SOURCE_0"];
+        checkpoints.commit({
+          ...plan,
+          summary,
+          provenance: {
+            runId: "saved-summary",
+            runtime: "codex",
+            bindingId: prior.runtimeBindingId,
+            model: "fixture-model",
+            method: "model",
+          },
+        });
+      }
+      const originals = events();
+      if (scenario === "timeout") coordinator.summaryTurnHoldMs = 1200;
+      let pending;
+      const calls = modelOnly(f, (input) => {
+        if (scenario === "timeout" || scenario === "stop") {
+          pending = input;
+          return new Promise((resolve) => {
+            release = resolve;
+          });
+        }
+      });
+      const operationId = "detached-followup";
+      const receipt = await coordinator.send(
+        { sessionKey, operationId, prompt: "Run it now." },
+        { acceptanceOnly: true },
+      );
+      const current = () => coordinator.getRun(receipt.runId);
+      const summaries = () => coordinator.listRuns({ source: "compaction", sourceId: sessionKey });
+      if (scenario === "timeout" || scenario === "stop") {
+        await waitUntil(() => !!pending, 8000, "owned summary");
+        pending.onProgress();
+        if (scenario === "stop") {
+          await coordinator.abort({
+            sessionKey,
+            operationId: "stop-detached",
+            runId: receipt.runId,
+          });
+          assert.equal(current().status, "canceled");
+          assert.equal(pending.signal.aborted, true);
+        } else {
+          await waitUntil(
+            () => pending.signal.aborted && current().status === "running",
+            8000,
+            "chat proceeds before late output",
+          );
+        }
+        release();
+        await waitUntil(() => summaries()[0].status === "canceled", 5000, "late summary discarded");
+        assert.equal(checkpoints.get(profileId, sessionId), null);
+        if (scenario === "stop") {
+          assert.equal(f.transport.hosts.get("codex").turnStartCalls, 1);
+          assert.equal(calls(), 1);
+          return;
+        }
+      }
+      const expected = scenario === "saved checkpoint" ? 0 : 1;
+      await waitUntil(
+        () => calls() > expected || ["running", "failed"].includes(current()?.status),
+        12000,
+        "bounded admission",
+      );
+      assert.equal(calls(), expected, "never wait for all remaining chunks");
+      assert.equal(current().status, "running", current().errorCode);
+      const snapshot = coordinator.contextCompiler.snapshotStore.get(
+        profileId,
+        current().contextSnapshotId,
+      );
+      const request = snapshot.report.request;
+      assert.ok(request.recentHistoryOnly && !request.exceedsBudget && !request.transportExceeded);
+      assert.ok(request.estimatedTokens < 258_400 * 0.8);
+      assert.match(snapshot.dynamicContext, /morning report is scheduled/u);
+      if (scenario.endsWith("checkpoint")) {
+        assert.ok(request.coverage > 0);
+        assert.match(snapshot.dynamicContext, /Preserve SOURCE_0/u);
+      }
+      if (scenario === "fragment") assert.ok(checkpoints.get(profileId, sessionId).partial);
+      assert.equal(
+        coordinator.compactionTargets.has(sessionKey),
+        false,
+        "the accepted partial seed replaces the old target",
+      );
+      await f.complete(current());
+      const { run: nextInput } = await coordinator.send({
+        sessionKey,
+        operationId: "next-after-detach",
+        prompt: "Continue.",
+      });
+      await waitUntil(
+        () =>
+          calls() > expected ||
+          ["running", "failed"].includes(coordinator.getRun(nextInput.id)?.status),
+        12000,
+        "next admission",
+      );
+      const next = coordinator.getRun(nextInput.id);
+      assert.equal(next.status, "running", next.errorCode);
+      assert.equal(next.runtimeSessionRef.sessionId, current().runtimeSessionRef.sessionId);
+      assert.equal(
+        calls(),
+        expected,
+        "no continuation of the backlog in idle time or on the next input",
+      );
+      assert.equal(f.transport.hosts.get("codex").turnStartCalls, 3);
+      await f.complete(next);
+      assert.deepEqual(events().slice(0, originals.length), originals);
+      assert.equal(
+        events().filter((e) => e.kind === "user" && e.content.operationId === operationId).length,
+        1,
+      );
+    } finally {
+      release?.();
+      await f.close();
+    }
+  });
+
 test("recent history is rechecked after a detached chat has been admitted", async () => {
   const f = await openHandoffFixture();
   try {
@@ -2483,6 +2663,7 @@ test("stopping a model-switch /compact cancels only its unfinished batch and adm
 for (const scenario of [
   "saved checkpoint",
   "one new batch",
+  "a repeated pick during the summary",
   "oversized draft",
   "oversized runtime output",
 ])
@@ -2506,8 +2687,16 @@ for (const scenario of [
       summary.constraints = ["preserve the original history"];
       const oversized = scenario.startsWith("oversized");
       if (oversized) summary.state = ["fact ".repeat(7000)];
-      const calls = modelOnly(f, (input) => {
+      const repeatPick = scenario === "a repeated pick during the summary";
+      const calls = modelOnly(f, async (input) => {
         assert.equal(input.model, "small-model");
+        if (repeatPick) {
+          // A redundant write used to invalidate the summary and its waiting chat
+          // together (CHECKPOINT_STALE and CHAT_SESSION_REVISION_CONFLICT).
+          const before = read();
+          await select("small-model");
+          assert.equal(read().revision, before.revision);
+        }
         if (scenario === "oversized draft") parseConversationSummary(JSON.stringify(summary));
         if (scenario === "oversized runtime output")
           throw require("../app/agent-service/runtime-model-only").modelOnlyOutputError(
@@ -2542,6 +2731,9 @@ for (const scenario of [
           sessionKey: session.sessionKey,
           operationId,
           prompt: "What was our latest topic?",
+          ...(repeatPick && read().nextRuntimeSelection
+            ? { expectedModel: { bindingId: binding.id, model: "small-model" } }
+            : {}),
         });
         await waitUntil(
           () => ["running", "failed"].includes(coordinator.getRun(run.id)?.status),
@@ -2588,6 +2780,15 @@ for (const scenario of [
       await select("small-model");
       assert.equal(read().nextRuntimeSelection?.model, "small-model");
       const first = await send("first-after-same-binding-change");
+      if (repeatPick) {
+        assert.deepEqual(
+          coordinator
+            .listRuns({ source: "compaction", sourceId: session.sessionKey })
+            .map((run) => run.status),
+          ["completed"],
+        );
+        assert.equal(f.transport.hosts.get("pi").turnStartCalls, 2);
+      }
       const snapshot = coordinator.contextCompiler.snapshotStore.get(
         session.profileId,
         first.contextSnapshotId,
@@ -3481,6 +3682,166 @@ for (const cause of ["RUNTIME_FACTS_UNKNOWN", "PROFILE_MODEL_CATALOG_UNAVAILABLE
         "a transient failure keeps the pick",
       );
       assert.equal(f.transport.hosts.get("pi")?.turnStartCalls ?? 0, 0);
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const [code, current = false] of [
+  ["SESSION_MODEL_PROVIDER_UNAVAILABLE"],
+  ["SESSION_MODEL_PROVIDER_UNAVAILABLE", true],
+  ["CHAT_RUNTIME_SWITCH_PENDING"],
+  ["CHAT_RUNTIME_HISTORY_CAPACITY"],
+  ["CHAT_SESSION_COMMIT_UNCERTAIN"],
+])
+  test(`${current ? "saved" : "queued"} model selection isolates session errors and preserves storage fences (${code})`, async () => {
+    const f = await openHandoffFixture({
+      catalogs: { codex: ["fixture-model"], pi: ["fixture-model"] },
+      serviceOptions: { durableChatAcceptance: true },
+    });
+    try {
+      const { workRunCoordinator: coordinator, chatSessionStore: store } = f.service;
+      const { sessionKey, runtimeBindingId } = f.createSession();
+      const removed = code === "SESSION_MODEL_PROVIDER_UNAVAILABLE";
+      const expectedModel = removed
+        ? { bindingId: runtimeBindingId, model: "fixture-model", modelProviderRef: "removed-api" }
+        : { bindingId: f.binding("pi").id, model: "fixture-model" };
+      if (code === "CHAT_RUNTIME_SWITCH_PENDING")
+        store.requestBinding(sessionKey, "pending-thread", Date.now());
+      const pick = {
+        ...expectedModel,
+        permissionMode: null,
+        revision: store.getSession(sessionKey).revision,
+      };
+      if (current) store.switchRuntime(sessionKey, pick);
+      else store.queueRuntimeSelection(sessionKey, pick);
+      // Exercise the store boundary without creating 4096 retired sessions or damaging a real journal.
+      if (code === "CHAT_RUNTIME_HISTORY_CAPACITY" || code === "CHAT_SESSION_COMMIT_UNCERTAIN") {
+        const original = store.switchRuntime.bind(store);
+        store.switchRuntime = (key, input) => {
+          if (key === sessionKey && input.renewSession)
+            throw Object.assign(new Error(code), { code });
+          return original(key, input);
+        };
+      }
+      const { runId } = await coordinator.send(
+        { sessionKey, operationId: "queued-choice", prompt: "continue", expectedModel },
+        { acceptanceOnly: true },
+      );
+      await waitUntil(
+        () =>
+          coordinator.poisonError ||
+          ["running", "failed"].includes(coordinator.getRun(runId)?.status),
+        10000,
+        "handoff outcome",
+      );
+      assert.equal(f.transport.hosts.get("pi")?.turnStartCalls ?? 0, 0);
+      assert.equal(f.transport.hosts.get("codex")?.turnStartCalls ?? 0, 0);
+      if (code === "CHAT_SESSION_COMMIT_UNCERTAIN") {
+        assert.equal(coordinator.poisonError?.code, code);
+        assert.equal(coordinator.dispatcher.getRun(runId).status, "queued");
+        return;
+      }
+      assert.equal(coordinator.poisonError?.code, undefined);
+      assert.equal(coordinator.getRun(runId).status, "failed");
+      assert.equal(coordinator.getRun(runId).errorCode, code);
+      const saved = store.getSession(sessionKey);
+      assert.equal(saved.runtimeBindingId, runtimeBindingId);
+      assert.equal(
+        saved.nextRuntimeSelection?.bindingId,
+        removed ? undefined : expectedModel.bindingId,
+      );
+      if (current) assert.equal(saved.modelProviderRef, expectedModel.modelProviderRef);
+      const next = await coordinator.send({
+        sessionKey: f.createSession().sessionKey,
+        operationId: "after-choice",
+        prompt: "hello",
+      });
+      await waitUntil(
+        () => coordinator.getRun(next.run.id)?.status === "running",
+        10000,
+        "another chat starts",
+      );
+      await f.complete(coordinator.getRun(next.run.id));
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const code of [
+  "CODEX_NATIVE_AUTH_READ_FAILED",
+  "CODEX_RUNTIME_CLEANUP_INCOMPLETE",
+  "PROFILE_OPERATION_CONFLICT",
+])
+  test(`queued native Codex catalog failure is reported to one chat (${code})`, async () => {
+    const f = await openHandoffFixture({
+      catalogs: { codex: ["fixture-model"] },
+      serviceOptions: { durableChatAcceptance: true },
+    });
+    try {
+      const {
+        productStore,
+        chatSessionStore: store,
+        workRunCoordinator: coordinator,
+        transcriptStore,
+      } = f.service;
+      const { binding } = productStore.addAgentRuntimeBinding(
+        f.profile.id,
+        {
+          runtime: "codex",
+          runtimeAccountId: require("../app/agent-service/runtime-account")
+            .NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
+        },
+        { operationId: "native-codex" },
+      );
+      const session = f.createSession();
+      const expectedModel = { bindingId: binding.id, model: "fixture-model" };
+      store.queueRuntimeSelection(session.sessionKey, {
+        ...expectedModel,
+        permissionMode: null,
+        revision: session.revision,
+      });
+      const acquire = coordinator.runtimeManager.acquire.bind(coordinator.runtimeManager);
+      coordinator.runtimeManager.acquire = async (target, options) => {
+        if (target.runtimeAccountId === binding.runtimeAccountId) {
+          if (code !== "PROFILE_OPERATION_CONFLICT")
+            throw Object.assign(new Error("private catalog failure"), { code });
+          productStore.putAgentProfile({
+            ...productStore.getAgentProfile(session.profileId),
+            defaultModel: "changed-model",
+          });
+        }
+        return acquire(target, options);
+      };
+      const { runId } = await coordinator.send(
+        {
+          sessionKey: session.sessionKey,
+          operationId: "catalog-change",
+          prompt: "continue",
+          expectedModel,
+        },
+        { acceptanceOnly: true },
+      );
+      await waitUntil(
+        () =>
+          coordinator.poisonError ||
+          ["running", "failed"].includes(coordinator.getRun(runId)?.status),
+        10000,
+        "catalog failure",
+      );
+      assert.equal(coordinator.poisonError?.code, undefined);
+      const publicCode =
+        code === "PROFILE_OPERATION_CONFLICT" ? "RUNTIME_SELECTION_POLICY_STALE" : code;
+      assert.equal(coordinator.getRun(runId).status, "failed");
+      assert.equal(coordinator.getRun(runId).errorCode, publicCode);
+      const terminal = transcriptStore
+        .listEvents(session.profileId, session.id)
+        .find((event) => event.runId === runId && event.kind === "error");
+      assert.equal(terminal.content.errorCode, publicCode);
+      const messages = require("../app/agent-service/chat-error-messages.json");
+      assert.ok(messages.runtime[publicCode] || messages.chatOperational[publicCode]);
+      assert.equal(store.getSession(session.sessionKey).nextRuntimeSelection.bindingId, binding.id);
+      assert.equal(f.transport.hosts.get("codex")?.turnStartCalls ?? 0, 0);
     } finally {
       await f.close();
     }

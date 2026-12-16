@@ -133,6 +133,14 @@ class McpExternalToolService {
       ? validateMcpProductToolArguments(params.name, params.arguments)
       : SHARED_SKILL_NAMES.has(params.name) && validSkillArgs(params.name, params.arguments);
     if (!valid && params.name !== "mcp_server_call") fail("MCP_EXTERNAL_REQUEST_INVALID");
+    // The shared MCP schema includes the native namespace. Reject it before
+    // creating a federated run, presenting approvals or looking up a receipt.
+    if (
+      valid &&
+      ["mcp_server_call", "mcp_server_tools"].includes(params.name) &&
+      params.arguments.serverId.startsWith("ext.")
+    )
+      fail("MCP_CONNECTOR_ACCESS_DENIED");
     this.assertSecretSafe(JSON.stringify(params.arguments));
     if (!valid) {
       const { problems } = explainMcpProductToolArguments(params.name, params.arguments);
@@ -198,7 +206,7 @@ class McpExternalToolService {
       };
       this.runs.set(runKey, entry);
       try {
-        this.connector.captureRun({ ...run, profileId: subjectProfileId });
+        this.connector.captureRun({ ...run, profileId: subjectProfileId }, { external: true });
         this.hookService?.freezeRun(run, permissionProfile);
       } catch (error) {
         entry.controller.abort();

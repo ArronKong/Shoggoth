@@ -187,6 +187,7 @@ class AgentHarnessServiceController {
     }
     this.chatSessionStore = options.chatSessionStore;
     this.transcriptStore = options.transcriptStore;
+    this.withdrawWatchSource = options.withdrawWatchSource;
     this.toolRegistry = options.toolRegistry;
     this.permissionEngine = options.permissionEngine;
     this.skillStore = options.skillStore || null;
@@ -660,6 +661,14 @@ class AgentHarnessServiceController {
         ? this.memoryImportReport(params.profileId, params)
         : { applicable: false };
     }
+    if (
+      method === "harness.memory.preferences.list" ||
+      method === "harness.memory.preferences.decide"
+    ) {
+      const insights = this.memoryEngine.insights;
+      if (!insights) throw harnessError("MEMORY_NOT_CONFIRMABLE", "偏好建议不可用");
+      return method.endsWith(".list") ? insights.list(params) : insights.decide(params);
+    }
     if (method === "harness.memory.candidates.list") {
       if (!this.memoryCandidateService)
         throw harnessError("MEMORY_CANDIDATE_UNAVAILABLE", "候选审核不可用");
@@ -835,7 +844,19 @@ class AgentHarnessServiceController {
         params.expectedRevision,
         "TRANSCRIPT_REVISION_CONFLICT",
       );
+      // Recheck before restoring visibility, including after a crash between
+      // the transcript commit and the watch transaction. Re-including text
+      // must never revive an old approval.
+      if (this.withdrawWatchSource && !params.contextExcluded) {
+        const old = this.transcriptStore.getEvent(
+          params.profileId,
+          params.sessionId,
+          params.eventId,
+        );
+        if (old?.kind === "user" && old.contextExcluded) this.withdrawWatchSource(params);
+      }
       const event = this.transcriptStore.setContextExcluded(params);
+      if (event.kind === "user" && event.contextExcluded) this.withdrawWatchSource?.(params);
       return {
         revision: this.transcriptStore.getRevision(params.profileId, params.sessionId),
         event,

@@ -1,5 +1,13 @@
 export const mcpConnectorResources = {
   "zh-CN": {
+    createFile: "新建文件",
+    fileHint: "仅创建这一个文本文件，不会覆盖已有文件。",
+    filePath: "保存位置",
+    fileOriginal: "请回到发起请求的原对话查看文件并决定是否创建。",
+    fileDesktop: "请在桌面应用中处理这项请求。",
+    fileContent: "文件内容",
+    fileDeny: "拒绝",
+    fileAllow: "允许创建",
     flow: {
       notAdded: "未添加",
       pending: "待配置",
@@ -315,6 +323,15 @@ export const mcpConnectorResources = {
     },
   },
   en: {
+    createFile: "Create a file",
+    fileHint: "Create only this text file. Existing files will never be overwritten.",
+    filePath: "Save to",
+    fileOriginal:
+      "Return to the original conversation to review the file and decide whether to create it.",
+    fileDesktop: "Review this request in the desktop app.",
+    fileContent: "File contents",
+    fileDeny: "Deny",
+    fileAllow: "Allow creation",
     flow: {
       notAdded: "Not added",
       pending: "Needs setup",

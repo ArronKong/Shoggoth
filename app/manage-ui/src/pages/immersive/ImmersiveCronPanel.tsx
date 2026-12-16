@@ -24,16 +24,32 @@ export default function ImmersiveCronPanel({
   agentId: string;
 }) {
   const { t } = useTranslation();
-  const { data: jobs, loading } = usePageCache(`immersive:cron:${backendId}:${agentId}`, async () =>
-    (await listCronJobs({ agentIds: [agentId] })).filter((job) => job.backendId === backendId),
+  const {
+    data: jobs,
+    loading,
+    error,
+  } = usePageCache(`immersive:cron:${backendId}:${agentId}`, async () =>
+    (await listCronJobs({ backend: backendId, agentIds: [agentId] })).filter(
+      (job) => job.backendId === backendId && job.agentId === agentId,
+    ),
   );
   if (!jobs?.length) {
     return (
-      <div className={styles.empty}>{loading ? t("common.loading") : t("chat.panelCronEmpty")}</div>
+      <div className={styles.empty}>
+        {loading
+          ? t("common.loading")
+          : t(error ? "chat.panelCronUnavailable" : "chat.panelCronEmpty")}
+      </div>
     );
   }
   return (
     <div className={styles.list}>
+      <div className={styles.itemMeta}>{t("chat.agentCronCount", { count: jobs.length })}</div>
+      {error && (
+        <div role="status" className={styles.itemMeta}>
+          {t("chat.panelCronUnavailable")}
+        </div>
+      )}
       {jobs.map((j) => (
         <div key={j.id} className={styles.item}>
           <div className={styles.itemHead}>

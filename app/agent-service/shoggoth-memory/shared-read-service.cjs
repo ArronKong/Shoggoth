@@ -5,6 +5,8 @@ const path = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { serviceError } = require("../security");
 const { OwnerMemoryReader } = require("./owner-memory-reader.cjs");
+const { rankCalendar } = require("./recall-calendar.cjs");
+const { windowOf, sourceDay } = require("./fact-index.cjs");
 const {
   MAX_REFS,
   normalizeBorrowedMemoryRefs,
@@ -260,6 +262,7 @@ class SharedReadService {
       borrowed: true,
       persistPolicy: "reference_only",
       snippet: evidence.snippet,
+      ...(evidence[sourceDay] !== undefined ? { [sourceDay]: evidence[sourceDay] } : {}),
       ...Object.fromEntries(
         ["importance", "triggers", "projectKey", "provenance"]
           .filter((key) => evidence[key] !== undefined)
@@ -460,6 +463,7 @@ class SharedReadService {
               {
                 ...this.sourceInput(scoped, ownerProfileId),
                 query: input.query,
+                recallPlan: input.recallPlan,
                 maxResults: Math.min(input.maxResults ?? input.limit ?? 10, 20),
                 minScore: input.minScore,
                 lexicalOnly: input.lexicalOnly,
@@ -564,7 +568,9 @@ class SharedReadService {
     const results = [];
     let bytes = 0,
       selectionTruncated = false;
-    for (const entry of ranked) {
+    for (const entry of rankCalendar(ranked, input.recallPlan?.calendar, (item) =>
+      windowOf(item.value),
+    )) {
       if (results.length >= Math.min(input.maxResults ?? input.limit ?? 10, 20)) {
         selectionTruncated = true;
         break;
@@ -765,7 +771,7 @@ class SharedReadService {
     return structuredClone(this.runs.get(runId)?.refs || []);
   }
   hasRunDependencies(runId) {
-    return this.runs.has(runId);
+    return this.runs.has(runId) || this.service.insights?.delivered.has(runId) === true;
   }
   ownersForRun(runId) {
     return [...new Set((this.runs.get(runId)?.refs || []).map((ref) => ref.ownerProfileId))];
@@ -928,6 +934,28 @@ class SharedReadService {
       fail("MEMORY_SHARED_SOURCE_REVOKED", "借阅内容已屏蔽");
   }
   async withRunReadProof(runId, signal, publish, { markRevoked = false } = {}) {
+    // A temporary quote follows the same pending-output barrier. Leave the
+    // read view before publication and never turn it into a borrowed ref.
+    const insights = this.service.insights;
+    const quote = insights?.delivered.get(runId);
+    if (quote) {
+      const proof = await this.service.withAsyncMemoryReadView(quote.id, signal, (view) =>
+        view.retainProof(),
+      );
+      const commit = publish;
+      publish = () => {
+        signal?.throwIfAborted();
+        if (insights.delivered.get(runId) !== quote) fail("CONTEXT_SOURCE_STALE", "偏好引用已变化");
+        proof.read((view) =>
+          this.service.withSuppliedReadView(quote.id, view, () => {
+            insights.assertCurrent(runId);
+            view.assertFilesCurrent();
+          }),
+        );
+        return commit();
+      };
+      if (!this.runs.has(runId)) return publish();
+    }
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       const state = this.runs.get(runId);

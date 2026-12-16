@@ -8,16 +8,16 @@ import { sessionRuntimeSupportKey } from "./sessionRuntimeSupport";
 type RuntimeCatalog = Pick<SessionRuntimeModels, "models" | "runtimes">;
 type ReadState = { key: string; data?: SessionRuntimeModels; error?: boolean; needsRead?: boolean };
 type PickRequest = {
-  model: string;
-  bindingId: string;
+  choice: SessionRuntimeModel;
   permissionMode: string | null;
   quiet: boolean;
-  modelProviderRef?: string;
   activeTurn: boolean;
 };
 type SettingPick = { kind: "thinking"; level: string } | { kind: "fast" };
 type WriteKind = "model" | SettingPick["kind"];
-type WriteResults = Partial<Record<WriteKind, boolean>>;
+type WriteResults = Partial<Record<WriteKind, boolean>> & {
+  selection?: SessionRuntimeModels["selection"];
+};
 type QueuedWrite = {
   kind: WriteKind;
   save: (isLast: () => boolean, results: WriteResults) => Promise<boolean>;
@@ -39,6 +39,48 @@ function remember(key: string, agentKey: string, data: SessionRuntimeModels) {
   while (sessionReads.size > REMEMBERED_SESSIONS)
     sessionReads.delete(sessionReads.keys().next().value!);
   agentCatalogs.set(agentKey, { models: data.models, runtimes: data.runtimes });
+}
+
+function availablePick(data: SessionRuntimeModels, choice: SessionRuntimeModel) {
+  return (
+    (data.selection.canSwitch || choice.bindingId === data.selection.bindingId) &&
+    data.models.some(
+      (item) =>
+        item.id === choice.id &&
+        item.bindingId === choice.bindingId &&
+        item.runtime === choice.runtime &&
+        item.modelProviderRef === choice.modelProviderRef &&
+        item.provider === choice.provider,
+    )
+  );
+}
+
+// Applying a queued pick or attaching a native thread advances the revision without
+// changing the displayed route. Never overwrite another model, source or permission change.
+function canRetryPick(
+  before: SessionRuntimeModels["selection"],
+  after: SessionRuntimeModels,
+  choice: SessionRuntimeModel,
+) {
+  const next = after.selection;
+  const original = before.candidates.find(
+    (item) => item.bindingId === choice.bindingId,
+  )?.adjustments;
+  const updated = next.candidates.find((item) => item.bindingId === choice.bindingId)?.adjustments;
+  return (
+    next.sessionKey === before.sessionKey &&
+    next.revision > before.revision &&
+    next.bindingId === before.bindingId &&
+    next.runtime === before.runtime &&
+    next.model === before.model &&
+    next.modelProviderRef === before.modelProviderRef &&
+    next.canSwitch === before.canSwitch &&
+    original &&
+    updated &&
+    updated.permissionMode === original.permissionMode &&
+    updated.clearModelOverride === original.clearModelOverride &&
+    availablePick(after, choice)
+  );
 }
 
 /** A conversation owns its Runtime and model selection, independently of the Agent default. */
@@ -187,55 +229,84 @@ export function useSessionRuntimeModels(
 
   // Writes one pick. `isLast` tells whether no newer pick is waiting: only the last one
   // clears the shown choice, reports a failure and re-reads after it.
-  const writeModel = async (pick: PickRequest, isLast: () => boolean) => {
-    // A catalog shown from an earlier read carries an old revision: write after this conversation's own read.
-    if (confirmed.current.key !== key || !confirmed.current.data || confirmed.current.needsRead) {
-      await (flight.current?.key === key ? flight.current.promise : read(true));
-    }
-    const current =
-      mounted.current &&
-      currentKey.current === key &&
-      confirmed.current.key === key &&
-      !confirmed.current.error
-        ? confirmed.current.data
-        : undefined;
-    const choice = current?.models.find(
-      (item) =>
-        item.id === pick.model &&
-        item.bindingId === pick.bindingId &&
-        item.modelProviderRef === pick.modelProviderRef,
-    );
-    if (
-      !current ||
-      !choice ||
-      (!current.selection.canSwitch && pick.bindingId !== current.selection.bindingId)
-    ) {
-      if (isLast()) changePending();
-      return false;
-    }
-    const candidate = current.selection.candidates.find(
-      (item) => item.bindingId === pick.bindingId,
-    );
-    cancelRead();
-    const writeGeneration = generation.current;
-    setLoading(false);
-    // Selecting a model also selects its Runtime. Apply that Runtime's compatible
-    // permission mode as part of the same explicit action, without a second prompt.
-    const acceptAdjustments =
-      pick.bindingId !== current.selection.bindingId ||
-      candidate?.adjustments.clearModelOverride === true ||
-      candidate?.adjustments.permissionMode !== pick.permissionMode;
+  const writeModel = async (pick: PickRequest, isLast: () => boolean, results: WriteResults) => {
+    const { choice } = pick;
+    let writeGeneration = generation.current;
+    const live = () =>
+      mounted.current && currentKey.current === key && generation.current === writeGeneration;
+    const readForPick = async () => {
+      const reading = read(true);
+      writeGeneration = generation.current;
+      await reading;
+    };
+    let rechecked = false;
     try {
-      const selection = await selectSessionRuntimeModel(backend, agentId, sessionKey!, {
-        model: pick.model,
-        bindingId: pick.bindingId,
-        revision: current.selection.revision,
-        acceptAdjustments,
-        ...(pick.modelProviderRef ? { modelProviderRef: pick.modelProviderRef } : {}),
-      });
+      if (!live()) return false;
+      // An in-flight read may carry a newer revision even with a full menu on screen.
+      if (
+        flight.current?.key === key ||
+        confirmed.current.key !== key ||
+        !confirmed.current.data ||
+        confirmed.current.needsRead ||
+        confirmed.current.error
+      )
+        await readForPick();
+      if (!live()) return false;
+      let current =
+        confirmed.current.key === key && !confirmed.current.error
+          ? confirmed.current.data
+          : undefined;
+      if (!current || !availablePick(current, choice)) {
+        if (!pick.quiet && isLast())
+          toast.error(t(current ? "agents.defaultModelUnavailable" : "chat.modelLoadFailed"));
+        return false;
+      }
+      const candidate = current.selection.candidates.find(
+        (item) => item.bindingId === choice.bindingId,
+      );
+      const acceptAdjustments =
+        choice.bindingId !== current.selection.bindingId ||
+        candidate?.adjustments.clearModelOverride === true ||
+        candidate?.adjustments.permissionMode !== pick.permissionMode;
+      const save = (revision: number) =>
+        selectSessionRuntimeModel(backend, agentId, sessionKey!, {
+          model: choice.id,
+          bindingId: choice.bindingId,
+          revision,
+          acceptAdjustments,
+          ...(choice.modelProviderRef ? { modelProviderRef: choice.modelProviderRef } : {}),
+        });
+      let selection: Awaited<ReturnType<typeof save>>;
+      try {
+        selection = await save(current.selection.revision);
+      } catch (error) {
+        // Only a rejected CAS proves that the first write didn't commit. Never replay a timeout.
+        if (
+          !live() ||
+          !(error instanceof ApiError) ||
+          error.status !== 409 ||
+          error.code !== "CHAT_SESSION_REVISION_CONFLICT"
+        )
+          throw error;
+        await readForPick();
+        rechecked = true;
+        if (!live() || !isLast()) return false;
+        const fresh = confirmed.current;
+        if (
+          pick.quiet ||
+          fresh.key !== key ||
+          fresh.error ||
+          !fresh.data ||
+          !canRetryPick(current.selection, fresh.data, choice)
+        )
+          throw error;
+        current = fresh.data;
+        rechecked = false;
+        selection = await save(current.selection.revision);
+      }
+      results.selection = selection;
       // Navigation can invalidate the view while the Service still saves this conversation's pick.
-      if (!mounted.current || currentKey.current !== key || generation.current !== writeGeneration)
-        return true;
+      if (!live()) return true;
       const runtime =
         current.runtimes.find((group) => group.bindingId === selection.bindingId) ??
         current.runtimes.find((group) => !group.bindingId && group.runtime === selection.runtime);
@@ -252,33 +323,20 @@ export function useSessionRuntimeModels(
       });
       return true;
     } catch (error) {
-      // Support codes arrive untranslated; everything else already has a public message.
       const supportKey = error instanceof ApiError ? sessionRuntimeSupportKey(error.code) : null;
-      if (
-        mounted.current &&
-        currentKey.current === key &&
-        generation.current === writeGeneration &&
-        !pick.quiet &&
-        isLast()
-      ) {
+      if (live() && !pick.quiet && isLast()) {
         toast.error(
           supportKey ? t(supportKey) : error instanceof Error ? error.message : String(error),
         );
       }
+      if (live() && !rechecked) confirmed.current = { ...confirmed.current, needsRead: true };
     } finally {
       if (isLast()) changePending();
       // A return to this session or a reconnect may have skipped its read while the write was outstanding.
       if (mounted.current && currentKey.current === key && generation.current !== writeGeneration)
         void latestRefresh.current();
     }
-    // Restore the previous choice while re-reading a potentially changed revision.
-    if (
-      isLast() &&
-      mounted.current &&
-      currentKey.current === key &&
-      generation.current === writeGeneration
-    )
-      await latestRefresh.current();
+    if (!rechecked && isLast() && live()) await latestRefresh.current();
     return false;
   };
 
@@ -334,8 +392,11 @@ export function useSessionRuntimeModels(
     if (!choice || (data && !data.selection.canSwitch && bindingId !== data.selection.bindingId))
       return Promise.resolve(false);
     changePending(choice);
-    const pick = { model, bindingId, permissionMode, quiet, modelProviderRef, activeTurn };
-    return enqueueWrite({ kind: "model", save: (isLast) => writeModel(pick, isLast) });
+    const pick = { choice, permissionMode, quiet, activeTurn };
+    return enqueueWrite({
+      kind: "model",
+      save: (isLast, results) => writeModel(pick, isLast, results),
+    });
   };
 
   const changePendingThinking = (level?: string) => {

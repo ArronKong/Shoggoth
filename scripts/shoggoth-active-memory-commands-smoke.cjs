@@ -115,6 +115,39 @@ function inputFor(f, session, id) {
   };
 }
 
+test("explicit status shows separate nightly phases and question diversity without memory contents", async (t) => {
+  const f = await fixture(t),
+    session = f.createSession(),
+    owner = f.service.memoryEngine,
+    host = owner.host(profileId);
+  const { core } = require("../app/agent-service/shoggoth-memory/host.cjs");
+  const phases = {
+    capture: { written: 1 },
+    review: { state: "error", code: "MODEL_ONLY_FAILED" },
+    dream: { state: "empty", candidates: 0, applied: 0 },
+  };
+  owner.database.db
+    .prepare(`INSERT OR REPLACE INTO memory_dream_schedule(profile_id,config,state,phases)
+    VALUES (?, 'fixture', 'degraded', ?)`)
+    .run(profileId, JSON.stringify(phases));
+  const store = host.database.openKeyedStore({
+    namespace: core.SHORT_TERM_RECALL_NAMESPACE,
+    maxEntries: 50000,
+  });
+  const prefix = core.memoryCoreWorkspaceStateKey(host.workspaceDir);
+  await store.register(`${prefix}:example`, {
+    value: { snippet: "private content", userQueryHashes: ["one", "two"] },
+  });
+  await store.register("different-profile:example", {
+    value: { userQueryHashes: ["a", "b", "c", "d"] },
+  });
+  const { text } = await f.command(session, "/active-memory status");
+  assert.match(text, /私聊复盘失败（MODEL_ONLY_FAILED）/u);
+  assert.match(text, /选出 0 条/u);
+  assert.match(text, /最多被 2 个不同问题召回，晋升至少需要 3 个/u);
+  assert.doesNotMatch(text, /private content|example|undefined/u);
+});
+
 test("original session command persists only its own toggle and survives Service restart", async (t) => {
   const f = await fixture(t),
     session = f.createSession(),

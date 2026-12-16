@@ -6,6 +6,7 @@
 // sourceId = child session), so session admission keeps the source free.
 const crypto = require("node:crypto");
 const { isUtf8 } = require("node:buffer");
+const { failedRunFact } = require("./notification-coordination");
 const { readBoundedFile } = require("./agent-file-store");
 const { serviceError } = require("./security");
 const { transcriptEventId } = require("./transcript-store");
@@ -19,6 +20,8 @@ const {
   TASK_ID_PATTERN,
   TERMINAL_RUN_STATUSES,
   WAITING_RUN_STATUSES,
+  INPUT_REPORT_META,
+  MAX_INPUT_REPORTS,
   backgroundReportEventId,
   backgroundTaskId,
   backgroundTaskTitleLine,
@@ -124,6 +127,7 @@ class BackgroundTaskService {
       fileUrl: options.fileUrl || null,
       publish: options.publish || (() => {}),
       now: options.now || Date.now,
+      sendSystemNotice: options.sendSystemNotice,
       // Runtimes verified for background work; a deployment may narrow it.
       runtimes: options.runtimes || BACKGROUND_TASK_RUNTIMES,
       setTimer: options.setTimeout || setTimeout,
@@ -445,6 +449,32 @@ class BackgroundTaskService {
       );
     }
     return header + history.content;
+  }
+
+  // The suspended turn already has the dispatch receipt, but won't receive
+  // published-notices until the next turn. Only attest to actual publications.
+  inputReportMetadata(run, requestId) {
+    const session = this.#sourceFromRun(run);
+    const read = (id) => this.transcripts.getEvent(session.profileId, session.id, id);
+    const question = read(transcriptEventId("chat-request", requestId));
+    if (question?.kind !== "input" || question.runId !== run.id) return;
+    const reports = [];
+    for (const record of this.store.list({
+      profileId: session.profileId,
+      sourceSessionKey: session.sessionKey,
+    })) {
+      if (record.selection || record.sourceRunId !== run.id) continue;
+      const gen = currentGeneration(record);
+      if (gen.report.state !== "delivered" || !gen.terminal) continue;
+      const event = read(gen.report.eventId);
+      if (!isBackgroundTaskReportEvent(event) || event.contextExcluded || event.seq <= question.seq)
+        continue;
+      const { taskId, generation, status } = event.content.backgroundTaskReport;
+      if (taskId === record.id && generation === gen.n && status === gen.terminal.status) {
+        reports.push({ taskId, generation, status });
+      }
+    }
+    if (reports.length) return { [INPUT_REPORT_META]: reports.slice(-MAX_INPUT_REPORTS) };
   }
 
   get(run, { taskId, fileId, offset = 0 } = {}) {
@@ -1043,7 +1073,7 @@ class BackgroundTaskService {
         this.#publish(record);
         if (record.generations[gen.n - 1].report.state === "withheld") continue;
       }
-      record = this.#publishReport(record, gen.n);
+      record = this.#publishReport(record, gen.n, run);
     }
     const next = currentGeneration(record);
     if (next.terminal) this.watched.delete(taskId);
@@ -1051,7 +1081,7 @@ class BackgroundTaskService {
     else this.#watch(taskId);
   }
 
-  #publishReport(record, n) {
+  #publishReport(record, n, run) {
     const gen = record.generations[n - 1];
     const source = this.sessions.getSession(record.sourceSessionKey);
     const setReport = (state) => {
@@ -1102,7 +1132,52 @@ class BackgroundTaskService {
         Math.max(gen.terminal.finishedAt, source.updatedAt ?? 0),
       );
     } catch {}
-    return setReport("delivered");
+    const delivered = setReport("delivered");
+    // Only new, durably published reports qualify. Recovery of an existing chat
+    // event must not produce a second alert or replay an uncertain submission.
+    if (!existing && this.sendSystemNotice) {
+      const current = () =>
+        !this.closed &&
+        this.#sourceSession(source.sessionKey, record.profileId)?.id === source.id &&
+        this.store.get(record.id)?.generations[n - 1]?.report.eventId === eventId;
+      void Promise.resolve()
+        .then(
+          () =>
+            current() &&
+            this.sendSystemNotice({
+              noticeId: eventId,
+              category: "task",
+              title: "Shoggoth",
+              body: "后台任务有新的报告。",
+              coordination: {
+                source: "background_task",
+                introduced: true,
+                isCurrent: current,
+                target: {
+                  kind: "chat",
+                  profileId: record.profileId,
+                  sessionKey: source.sessionKey,
+                  sessionId: source.id,
+                },
+                fact: (run &&
+                  run.id === gen.runId &&
+                  run.status === gen.terminal.status &&
+                  run.source === "chat" &&
+                  run.sourceId === record.childSessionKey &&
+                  failedRunFact(run, record.profileId)) || {
+                  accountId: record.profileId,
+                  resource: record.id,
+                  version: String(n),
+                  change: gen.terminal.status,
+                },
+              },
+            }),
+        )
+        .catch(() => {
+          /* OS notification failures cannot invalidate the chat receipt. */
+        });
+    }
+    return delivered;
   }
 
   #childRunEvents(record, child, runId) {

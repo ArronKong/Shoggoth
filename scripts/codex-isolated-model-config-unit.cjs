@@ -16,6 +16,11 @@ async function fixture({
   threadInventory = [],
   extraThreadFeatures = [],
   runtimeVersion,
+  resolvedModel = runtimeVersion === "0.177.4"
+    ? "gpt-6.3-astra"
+    : runtimeVersion === "0.177.0"
+      ? "gpt-6.2-sol"
+      : "fixture-model",
 } = {}) {
   const starts = [],
     unloaded = [],
@@ -49,7 +54,7 @@ async function fixture({
       starts.push(params);
       return {
         thread: { id: "isolated-thread" },
-        model: "fixture-model",
+        model: resolvedModel,
         modelProvider: "fixture",
         sandbox: { type: "readOnly", networkAccess: false },
         approvalPolicy: "never",
@@ -184,22 +189,103 @@ test("isolated model discovery never waits on global MCP startup and still verif
   assert.deepEqual(f.unloaded, ["isolated-thread"]);
 });
 
+test("Codex adapter accepts a checked screenshot on a regular persistent chat turn", async () => {
+  const f = await fixture();
+  const permissionPolicy = { approvalPolicy: "on-request", sandbox: "workspace-write" };
+  const started = await f.handle.sessionStart({ persistent: true, permissionPolicy });
+  const schema = new CodexSchemaContract();
+  let sent;
+  f.host.turnStart = async (value) => {
+    schema.validateParams("turnStart", value);
+    sent = value;
+    return { turn: { id: "answer" } };
+  };
+  await f.handle.turnStart({
+    sessionId: started.session.id,
+    operationId: "companion-1",
+    prompt: "Here?",
+    permissionPolicy,
+    attachments: [{ mimeType: "image/jpeg", inlineData: "aGVsbG8=" }],
+  });
+  assert.deepEqual(sent.input[1], { type: "image", url: "data:image/jpeg;base64,aGVsbG8=" });
+  assert.notEqual(f.starts[0].ephemeral, true);
+  assert.notEqual(f.starts[0].config?.web_search, "disabled");
+  assert.equal(sent.approvalPolicy, "on-request");
+});
+
 test("Codex retired worktrees and realtime markers do not block isolated generation", async () => {
-  for (const runtimeVersion of ["0.167.1", "0.170.0"]) {
-    const f = await fixture({
-      runtimeVersion,
-      extraThreadFeatures: ["worktrees", "realtime_conversation"].map((name) => ({
-        name,
-        enabled: true,
-        stage: "removed",
-      })),
-    });
+  for (const runtimeVersion of ["0.167.1", "0.170.0", "0.177.0", "0.177.4"]) {
+    const extraThreadFeatures = ["worktrees", "realtime_conversation"].map((name) => ({
+      name,
+      enabled: true,
+      stage: "removed",
+    }));
+    if (["0.177.0", "0.177.4"].includes(runtimeVersion))
+      extraThreadFeatures.push({ name: "daemon_updates", stage: "stable", enabled: true });
+    const f = await fixture({ runtimeVersion, extraThreadFeatures });
     const started = await f.handle.sessionStart({
       isolatedGeneration: true,
       persistent: false,
       permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
     });
     await f.handle.releaseModelOnlySession({ sessionId: started.session.id });
+    assert.deepEqual(f.unloaded, ["isolated-thread"]);
+  }
+});
+
+test("Codex model-specific natively exposed tools and late model overrides fail closed", async () => {
+  const input = {
+    isolatedGeneration: true,
+    persistent: false,
+    permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
+  };
+  for (const [runtimeVersion, resolvedModel] of [
+    ["0.170.0", "gpt-5.4"],
+    ["0.177.0", "gpt-5.4"],
+    ["0.177.0", "unknown"],
+    ["0.177.0", "gpt-6.3-astra"],
+    ["0.177.4", "gpt-5.4"],
+    ["0.177.4", "gpt-5.5"],
+    ["0.177.4", "unknown"],
+  ]) {
+    const f = await fixture({ runtimeVersion, resolvedModel });
+    await assert.rejects(f.handle.sessionStart(input), { code: "RUNTIME_ISOLATION_UNVERIFIED" });
+    assert.deepEqual(f.unloaded, ["isolated-thread"]);
+  }
+  for (const runtimeVersion of ["0.177.0", "0.177.4"]) {
+    const f = await fixture({ runtimeVersion });
+    const { session } = await f.handle.sessionStart(input);
+    await assert.rejects(f.handle.turnStart({ sessionId: session.id, model: "gpt-5.4" }), {
+      code: "RUNTIME_ISOLATION_UNVERIFIED",
+    });
+    await f.handle.releaseModelOnlySession({ sessionId: session.id });
+  }
+});
+
+test("daemon update marker is scoped to its verified version and stage", async () => {
+  for (const [runtimeVersion, name, stage] of [
+    ["0.170.0", "daemon_updates", "stable"],
+    ["0.177.0", "daemon_updates", "experimental"],
+    ["0.177.0", "worktrees", "stable"],
+    ["0.177.0", "unknown_tool", "stable"],
+    ["0.177.0", "shell_tool", "stable"],
+    ["0.177.4", "daemon_updates", "experimental"],
+    ["0.177.4", "unknown_tool", "removed"],
+    ["0.177.4", "shell_tool", "stable"],
+    ["0.177.4", "worktrees", "stable"],
+  ]) {
+    const f = await fixture({
+      runtimeVersion,
+      extraThreadFeatures: [{ name, stage, enabled: true }],
+    });
+    await assert.rejects(
+      f.handle.sessionStart({
+        isolatedGeneration: true,
+        persistent: false,
+        permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" },
+      }),
+      { code: "RUNTIME_ISOLATION_UNVERIFIED" },
+    );
     assert.deepEqual(f.unloaded, ["isolated-thread"]);
   }
 });
@@ -307,6 +393,10 @@ test("a Binding's observed CLI version decides summary eligibility before any su
     registry.canGenerateModelOnly("codex", { purpose: "conversation_compaction", binding }),
     false,
   );
+  assert.equal(
+    registry.canGenerateModelOnly("codex", { purpose: "screen_companion", binding }),
+    false,
+  );
   version = "0.168.0";
   await adapter.acquire(binding);
   assert.equal(
@@ -318,6 +408,12 @@ test("a Binding's observed CLI version decides summary eligibility before any su
     registry.canGenerateModelOnly("codex", { purpose: "conversation_compaction", binding }),
     true,
   );
+  assert.equal(
+    registry.canGenerateModelOnly("codex", { purpose: "screen_companion", binding }),
+    false,
+  );
+  assert.equal(registry.canSendScreenImage("codex"), true);
+  assert.equal(registry.canGenerateModelOnly("codex", { purpose: "memory_text", binding }), false);
 });
 
 test("isolated generation releases only its owned ephemeral thread and confirms the native acknowledgement", async () => {

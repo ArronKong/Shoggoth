@@ -73,9 +73,9 @@ function acceptedUpgrade(url, origin) {
 }
 
 const targetRequests = [];
-const targetServer = http.createServer((_req, res) => {
-  targetRequests.push({ kind: "http" });
-  res.writeHead(404).end();
+const targetServer = http.createServer((req, res) => {
+  targetRequests.push({ kind: "http", origin: req.headers.origin });
+  res.writeHead(204).end();
 });
 const targetWss = new WebSocketServer({ noServer: true });
 targetServer.on("upgrade", (req, socket, head) => {
@@ -92,10 +92,14 @@ let vite;
 try {
   const targetPort = await listen(targetServer);
   const target = `http://127.0.0.1:${targetPort}`;
-  const configuredProxy = viteConfig.server?.proxy;
+  const configuredProxy = (await viteConfig({ mode: "development", command: "serve" })).server
+    ?.proxy;
   assert.ok(configuredProxy, "vite proxy config must exist");
 
-  const proxy = {};
+  const proxy = {
+    "/__api": { ...configuredProxy["/__api"], target },
+    "/avatar": { ...configuredProxy["/avatar"], target },
+  };
   for (const path of paths) {
     const options = configuredProxy[path];
     assert.equal(options.target, "http://127.0.0.1:18799", `${path} production target`);
@@ -145,6 +149,33 @@ try {
     { origin: `${browserOrigin}/path` },
     { origin: browserOrigin, headers: { Host: `127.0.0.1:${vitePort + 1}` } },
   ];
+  const apiUrl = browserOrigin + "/__api/status";
+  const avatarUrl = browserOrigin + "/avatar/test";
+  const upload = (origin) =>
+    fetch(avatarUrl, {
+      method: "PUT",
+      headers: { origin, "Content-Type": "image/png" },
+      body: new Uint8Array([1, 2]),
+    });
+  assert.equal((await upload(browserOrigin)).status, 204);
+  assert.deepEqual(targetRequests.pop(), { kind: "http", origin: target });
+  const beforeUpload = targetRequests.length;
+  assert.ok((await upload(target)).status >= 400);
+  assert.equal(targetRequests.length, beforeUpload);
+  for (const origin of [browserOrigin, undefined]) {
+    const res = await fetch(apiUrl, { method: "POST", headers: origin ? { origin } : {} });
+    assert.equal(res.status, 204);
+    assert.deepEqual(targetRequests.pop(), { kind: "http", origin: origin ? target : undefined });
+  }
+  for (const headers of [
+    { origin: target },
+    { origin: "null" },
+    { "Sec-Fetch-Site": "same-site" },
+  ]) {
+    const before = targetRequests.length;
+    assert.ok((await fetch(apiUrl, { method: "POST", headers })).status >= 400);
+    assert.equal(targetRequests.length, before, "untrusted HTTP request did not reach desktop");
+  }
   for (const path of paths) {
     for (const options of rejected) {
       const before = targetRequests.length;

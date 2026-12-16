@@ -31,6 +31,13 @@ async function startInspirationFixture(options = {}) {
   const root = fs.realpathSync(
     fs.mkdtempSync(path.join(options.tempDir || os.tmpdir(), "shg-insp-")),
   );
+  const { service, paths, safeStorage, responsesPath } = createInspirationService(root, options);
+  return startDesktopFixture({ root, service, paths, safeStorage, responsesPath }, options);
+}
+
+// Reuse the same controlled Codex child for Service-only cold starts. The
+// caller owns its temporary root and the Service's start/stop lifecycle.
+function createInspirationService(root, options = {}) {
   const paths = resolveServicePaths({
     homeDir: options.isolatedHome ? root : undefined,
     trustedRoot: root,
@@ -145,6 +152,10 @@ async function startInspirationFixture(options = {}) {
     version: "inspiration-l2",
     ...options.serviceOptions,
   });
+  return { service, paths, safeStorage, responsesPath };
+}
+
+async function startDesktopFixture({ root, service, paths, safeStorage, responsesPath }, options) {
   await service.start();
   if (options.permissionMode) {
     const createSession = service.chatSessionStore.createSession.bind(service.chatSessionStore);
@@ -238,6 +249,7 @@ async function startInspirationFixture(options = {}) {
   const desktopHost = createFederationHostServer({
     paths,
     registry,
+    checkFollowUpApproval: options.checkFollowUpApproval,
     ...(options.groupRunner ? { groupRunner: options.groupRunner(registry) } : {}),
     ...(options.groupToolCapability ? { groupToolCapability: options.groupToolCapability } : {}),
   });
@@ -422,7 +434,7 @@ async function startInspirationFixture(options = {}) {
     url: staticServer.url,
   };
 }
-module.exports = { startInspirationFixture };
+module.exports = { startInspirationFixture, createInspirationService };
 
 if (require.main === module) {
   startInspirationFixture({

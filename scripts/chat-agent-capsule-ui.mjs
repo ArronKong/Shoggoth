@@ -16,13 +16,16 @@ const requireFromUi = createRequire(path.join(uiRoot, "package.json"));
 const { build } = requireFromUi("esbuild");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-agent-capsule-"));
 const avatarPreview = process.argv.includes("--avatar-preview");
+const taskReceipts = process.argv.includes("--task-receipts");
+const followUps = taskReceipts || process.argv.includes("--follow-ups");
 let serving = false;
 let server;
 let assetServer;
 try {
-  await build({
+  const bundle = await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-agent-capsule.tsx")],
     bundle: true,
+    write: false,
     format: "esm",
     external: ["/fonts/*"],
     define: { "process.env.NODE_ENV": '"production"' },
@@ -93,13 +96,16 @@ try {
       "Content-Type",
       file.endsWith("js") ? "text/javascript" : file.endsWith("css") ? "text/css" : "text/html",
     );
-    res.end(fs.readFileSync(path.join(temp, file)));
+    res.end(
+      bundle.outputFiles.find((output) => path.basename(output.path) === file)?.contents ??
+        fs.readFileSync(path.join(temp, file)),
+    );
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
-  const url = `http://127.0.0.1:${server.address().port}/${avatarPreview ? "?avatar-preview" : ""}#/chat`;
+  const url = `http://127.0.0.1:${server.address().port}/${avatarPreview ? "?avatar-preview" : taskReceipts ? "?follow-ups&task-receipts" : followUps ? "?follow-ups" : ""}#/chat`;
   if (process.argv.includes("--serve") || avatarPreview) {
     serving = true;
     console.log(`PREVIEW ${url}`);
@@ -121,6 +127,7 @@ try {
       `const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs");
 app.setPath("userData", ${JSON.stringify(path.join(temp, "profile"))});
+if (${followUps}) app.commandLine.appendSwitch("disable-http-cache");
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: false, width: 1360, height: 950, webPreferences: { backgroundThrottling: false } });
   window.webContents.on("console-message", (_event, ...details) => console.error("Renderer:", ...details));
@@ -130,6 +137,32 @@ app.whenReady().then(async () => {
     // The offscreen window needs document focus for Chromium to apply :focus styles.
     window.webContents.debugger.attach("1.3");
     await window.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+    if (${taskReceipts}) {
+      for (const immersive of [false, true]) {
+        window.setSize(immersive ? 820 : 1140, 720);
+        if (immersive) await window.loadURL(${JSON.stringify(url.replace("#", "&immersive&lang=en#"))});
+        const expected = immersive ? ["A scheduled task was saved", "A schedule and a follow-up were saved"] :
+          ["定时任务已保存", "定时任务和跟进均有保存记录"];
+        let matched = false;
+        for (let attempt = 0; attempt < 100; attempt++) {
+          const body = await window.webContents.executeJavaScript("document.body.innerText", true);
+          if (expected.every(text => body.includes(text)) && !body.includes("_SAVED_REPLY_INTERRUPTED")) { matched = true; break; }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        if (!matched) throw Error("Saved receipt missing from the live chat timeline");
+        await new Promise(resolve => setTimeout(resolve, 400));
+        fs.writeFileSync(${JSON.stringify(reviewDir)} + (immersive ? "/task-receipts-en.png" : "/task-receipts.png"), (await window.webContents.capturePage()).toPNG());
+        console.log(JSON.stringify({ passed: true, immersive }));
+      }
+      passed = true;
+      return;
+    }
+    if (${followUps}) {
+      const { runFollowUps } = await import(${JSON.stringify(new URL("./follow-up-ui-regression.mjs", import.meta.url).href)});
+      await runFollowUps(window, ${JSON.stringify(reviewDir)}, ${JSON.stringify(url)});
+      passed = true;
+      return;
+    }
     console.log(JSON.stringify(await window.webContents.executeJavaScript("window.runCapsuleFixture()", true)));
     // Establish real keyboard modality before testing :focus-visible. Programmatic
     // focus alone retains the preceding pointer modality in Chromium.
@@ -194,12 +227,12 @@ app.whenReady().then(async () => {
       childProcess.stderr.on("data", (value) => {
         stderr += value;
       });
-      const timeout = setTimeout(() => childProcess.kill("SIGTERM"), 60_000);
+      const timeout = setTimeout(() => childProcess.kill("SIGTERM"), followUps ? 120_000 : 60_000);
       childProcess.on("error", (error) => {
         clearTimeout(timeout);
         resolve({ status: null, stdout, stderr: String(error) });
       });
-      childProcess.on("exit", (status, signal) => {
+      childProcess.on("close", (status, signal) => {
         clearTimeout(timeout);
         resolve({ status, signal, stdout, stderr });
       });
@@ -210,6 +243,18 @@ app.whenReady().then(async () => {
     if (result.status !== 0) process.stderr.write(result.stderr);
     assert.equal(result.status, 0, "Agent capsule UI fixture must exit naturally with success");
     assert.match(result.stdout, /"passed":true/);
+    if (followUps) {
+      assert.match(
+        result.stdout,
+        /"passed":true,"immersive":false/,
+        "Standard follow-up regression must finish",
+      );
+      assert.match(
+        result.stdout,
+        /"passed":true,"immersive":true/,
+        "Immersive follow-up regression must finish",
+      );
+    }
   }
 } finally {
   if (!serving) {

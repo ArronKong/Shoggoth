@@ -917,6 +917,10 @@ function validateListedSession(value) {
     return validateNextRuntimeSelection(value, validateListedSession);
   if (Object.hasOwn(value || {}, "modelProviderRef"))
     return validateModelProviderField(value, validateListedSession);
+  if (value?.source === "companion") {
+    const { source, ...session } = value;
+    return { ...validateListedSession(session), source };
+  }
   if (value?.source === "codex-desktop") {
     const { source, codexDesktopWriter, ...session } = value;
     let writer;

@@ -56,6 +56,8 @@ test("manual compact shares global and session admission, and cancel settles sib
       flags: { ...config.flags, runtimeAdmissionV1: true },
     });
     const profile = service.productStore.listAgentProfiles()[0];
+    // Both sessions share the Agent workspace. Use read-only turns so that
+    // the writer lock cannot mask the capacity and session gates under test.
     const sessions = ["first", "second"].map((name) => {
       const workspace = path.join(root, name);
       fs.mkdirSync(workspace);
@@ -63,6 +65,7 @@ test("manual compact shares global and session admission, and cancel settles sib
         operationId: `compact-${name}`,
         profileId: profile.id,
         workspace,
+        permissionMode: "read-only",
         createdAt: Date.now(),
       });
     });

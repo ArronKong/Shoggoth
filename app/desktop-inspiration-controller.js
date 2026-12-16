@@ -37,6 +37,7 @@ function createDesktopInspirationController({
   getLocale,
   stopBackend,
   quit,
+  openCompanion,
 }) {
   let window = null,
     tray = null,
@@ -332,6 +333,9 @@ function createDesktopInspirationController({
     tray.popUpContextMenu(
       Menu.buildFromTemplate([
         { label: zh ? "记录灵感" : "Capture a thought", click: toggle },
+        ...(openCompanion && configStore.read().companion?.enabled
+          ? [{ label: zh ? "陪伴模式" : "Companion", click: openCompanion }]
+          : []),
         { label: zh ? "打开 Shoggoth" : "Open Shoggoth", click: openMainWindow },
         { type: "separator" },
         {

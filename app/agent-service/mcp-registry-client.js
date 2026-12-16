@@ -300,21 +300,30 @@ class McpRegistryClient {
     this.cache = new Map();
     this.seenCursors = new Map();
   }
+  // Registry discovery may still be reading a response when the desktop
+  // closes. A stopped Service must not wait for the full network timeout.
+  #reads = new Set();
+  cancelPendingReads() {
+    for (const controller of this.#reads) controller.abort();
+  }
   async _fetch(url) {
     const controller = new AbortController();
+    this.#reads.add(controller);
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      return await readJson(
-        await this.fetch(url, {
-          signal: controller.signal,
-          redirect: "error",
-          headers: { accept: "application/json" },
-        }),
-      );
-    } catch (e) {
-      if (typeof e?.code === "string" && e.code.startsWith("MCP_")) throw e;
+      const response = await this.fetch(url, {
+        signal: controller.signal,
+        redirect: "error",
+        headers: { accept: "application/json" },
+      });
+      const data = await readJson(response);
+      controller.signal.throwIfAborted();
+      return data;
+    } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("MCP_")) throw error;
       fail("MCP_REGISTRY_UNAVAILABLE");
     } finally {
+      this.#reads.delete(controller);
       clearTimeout(timer);
     }
   }

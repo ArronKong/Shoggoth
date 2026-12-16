@@ -742,11 +742,20 @@ function validateConnectorResult(method, value) {
             "expiresAt",
           ]) &&
           id(a.requestId) &&
-          ["openclaw", "hermes"].includes(a.backendId) &&
           id(a.agentId) &&
           text(a.sessionId, 4096) &&
-          (/^mcp_server_[a-z_]+$/u.test(a.toolName) ||
-            Object.hasOwn(require("./apple-device-contract").TOOL_OPERATIONS, a.toolName)) &&
+          (a.backendId === "shoggoth"
+            ? /^deferred-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+                a.requestId,
+              ) &&
+              a.toolName === "Write" &&
+              ["pi", "opencode"].includes(a.serverId) &&
+              a.sessionId.length > 0 &&
+              a.expiresAt !== null
+            : ["openclaw", "hermes"].includes(a.backendId) &&
+              !a.requestId.startsWith("deferred-") &&
+              (/^mcp_server_[a-z_]+$/u.test(a.toolName) ||
+                Object.hasOwn(require("./apple-device-contract").TOOL_OPERATIONS, a.toolName))) &&
           (a.serverId === null || id(a.serverId)) &&
           text(a.argumentsPreview, 12002) &&
           /^[a-f0-9]{64}$/u.test(a.argumentDigest) &&
@@ -769,11 +778,23 @@ function validateConnectorResult(method, value) {
   if (!valid) invalid();
   return r;
 }
+function deferredWriteApprovalKey(params) {
+  const { requestId, argumentDigest, approved } = validateConnectorParams(
+    "connector.mcp.approvals.resolve",
+    params,
+  );
+  if (!requestId.startsWith("deferred-")) invalid();
+  return require("node:crypto")
+    .createHash("sha256")
+    .update(JSON.stringify(["pi-deferred-write-v1", requestId, argumentDigest, approved]))
+    .digest("hex");
+}
 module.exports = {
   CONNECTOR_METHODS: METHODS,
   RETIRED_CONNECTOR_METHODS: RETIRED,
   validateConnectorParams,
   validateConnectorResult,
+  deferredWriteApprovalKey,
   connectorId: id,
   connectorService: id,
   connectorText: text,

@@ -42,6 +42,7 @@ function parse(args) {
         "--memory-codex-bin",
         "--memory-codex-auth",
         "--memory-model",
+        "--case",
       ].includes(key) ||
       values.has(key) ||
       !value ||
@@ -53,7 +54,14 @@ function parse(args) {
   const mode = values.get("--mode") || "plan";
   if (!["plan", "live"].includes(mode)) throw failure("MEMORY_LIVE_ARGS_INVALID");
   const suite = values.get("--suite") || "default";
-  if (!["default", "repair", "parity", "continuity"].includes(suite))
+  if (!["default", "repair", "parity", "continuity", "next"].includes(suite))
+    throw failure("MEMORY_LIVE_ARGS_INVALID");
+  const testCase = values.get("--case");
+  if (
+    suite === "next"
+      ? !require("./shoggoth-memory-next-live-steps.cjs").cases.includes(testCase)
+      : testCase !== undefined
+  )
     throw failure("MEMORY_LIVE_ARGS_INVALID");
   const runtime = values.get("--runtime") || "codex";
   if (
@@ -105,6 +113,7 @@ function parse(args) {
   return {
     mode,
     suite,
+    ...(testCase ? { testCase } : {}),
     runtime,
     runtimeSocketDirectory: values.get("--runtime-socket-directory"),
     runtimeBin: values.get("--runtime-bin"),
@@ -133,43 +142,45 @@ async function execute(options) {
       providerCalls: 0,
       isolation: "Disposable HOME and Profile; source auth copied, not modified.",
       intendedSteps:
-        options.suite === "continuity"
-          ? require("./shoggoth-memory-continuity-live-steps.cjs").CONTINUITY_SCENARIOS
-          : options.suite === "parity"
-            ? require("./shoggoth-memory-parity-live-steps.cjs").PARITY_SCENARIOS
-            : options.suite === "repair"
-              ? [
-                  "save-new-session",
-                  "chinese-recall",
-                  "correct-restart",
-                  "borrow-revoke",
-                  "distinct-question-signals",
-                  "forget-no-revival",
-                  "diagnostics",
-                  "source-downgrade",
-                ]
-              : options.suite === "p4"
+        options.suite === "next"
+          ? [options.testCase]
+          : options.suite === "continuity"
+            ? require("./shoggoth-memory-continuity-live-steps.cjs").CONTINUITY_SCENARIOS
+            : options.suite === "parity"
+              ? require("./shoggoth-memory-parity-live-steps.cjs").PARITY_SCENARIOS
+              : options.suite === "repair"
                 ? [
-                    "e5-save",
-                    "e5-save-other",
-                    "e5-bilingual",
-                    "e5-forget",
-                    "e5-after-forget",
-                    "e5-unknown",
+                    "save-new-session",
+                    "chinese-recall",
+                    "correct-restart",
+                    "borrow-revoke",
+                    "distinct-question-signals",
+                    "forget-no-revival",
+                    "diagnostics",
+                    "source-downgrade",
                   ]
-                : [
-                    "chat-save",
-                    "chat-new-session-original-search",
-                    "chat-correct",
-                    "chat-forget",
-                    "chat-new-session-after-forget-search",
-                    "inspiration-chat-save",
-                    "inspiration-chat-new-session-original-search",
-                    "inspiration-chat-correct",
-                    "inspiration-chat-forget",
-                    "inspiration-chat-new-session-after-forget-search",
-                    "model-only-candidate",
-                  ],
+                : options.suite === "p4"
+                  ? [
+                      "e5-save",
+                      "e5-save-other",
+                      "e5-bilingual",
+                      "e5-forget",
+                      "e5-after-forget",
+                      "e5-unknown",
+                    ]
+                  : [
+                      "chat-save",
+                      "chat-new-session-original-search",
+                      "chat-correct",
+                      "chat-forget",
+                      "chat-new-session-after-forget-search",
+                      "inspiration-chat-save",
+                      "inspiration-chat-new-session-original-search",
+                      "inspiration-chat-correct",
+                      "inspiration-chat-forget",
+                      "inspiration-chat-new-session-after-forget-search",
+                      "model-only-candidate",
+                    ],
     };
   if (process.platform !== "darwin") throw failure("MEMORY_LIVE_MACOS_REQUIRED");
   if (fs.existsSync(options.output)) throw failure("MEMORY_LIVE_OUTPUT_EXISTS");
@@ -214,7 +225,7 @@ async function execute(options) {
         `cli_auth_credentials_store = "file"\nmodel = ${JSON.stringify(options.model)}\n` +
           // This scenario exercises Shoggoth's explicitly configured MCP only.
           // Avoid downloading unrelated account plugins into each disposable home.
-          (options.suite === "continuity"
+          (["continuity", "next"].includes(options.suite)
             ? "[features]\napps = false\nplugins = false\nremote_plugin = false\n"
             : ""),
         { mode: 0o600 },
@@ -262,16 +273,18 @@ async function execute(options) {
         ...(options.suite === "repair"
           ? { suite: "repair", rollbackSource: options.rollbackSource }
           : {}),
+        ...(options.suite === "next" ? { suite: "next", testCase: options.testCase } : {}),
         ...(["parity", "continuity"].includes(options.suite) ? { suite: options.suite } : {}),
       }),
       { mode: 0o600 },
     );
+    const repairWorker = ["repair", "parity", "continuity", "next"].includes(options.suite);
     child = spawn(
       process.execPath,
       [
         path.join(
           __dirname,
-          ["repair", "parity", "continuity"].includes(options.suite)
+          repairWorker
             ? "shoggoth-memory-repair-live-worker.cjs"
             : "shoggoth-memory-live-worker.cjs",
         ),
@@ -312,8 +325,7 @@ async function execute(options) {
         pending = pending.slice(newline + 1);
         if (
           stagePattern.test(line) ||
-          (["repair", "parity", "continuity"].includes(options.suite) &&
-            /^MEMORY_LIVE_STAGE repair-[a-z0-9-]{1,64}$/u.test(line))
+          (repairWorker && /^MEMORY_LIVE_STAGE repair-[a-z0-9-]{1,64}$/u.test(line))
         )
           process.stdout.write(`${line}\n`);
       }

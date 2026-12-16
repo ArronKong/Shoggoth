@@ -143,6 +143,9 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
         HeartbeatEvidence: recordAuthority({
           authority: ["revision", "content", "scratch", "web"],
         }),
+        NativeNotificationHistory: recordAuthority({
+          derived: ["receipt", "fact", "source", "mode", "submitted", "proposed", "observedAt"],
+        }),
       }),
       recovery:
         "User rules stay separate from monitor state and working notes; completed reviews save scratch with CAS only while the frozen file remains current; authority backup restores both file and database",
@@ -482,6 +485,18 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
       recovery:
         "The Cron writer records decisions first and only exact durable WorkRuns expose them",
     }),
+    nativeExtensions: Object.freeze({
+      owner: "shoggoth",
+      schemaVersion: 1,
+      backupRequired: true,
+      pathRules: Object.freeze(["stateDir/native-extensions-v1/registry.json"]),
+      records: Object.freeze({
+        NativeToolCatalog: recordAuthority({ authority: ["revision", "items"] }),
+        NativeToolPackage: recordAuthority({ authority: ["current", "previous", "grants"] }),
+      }),
+      recovery:
+        "Restore the current and previous packages with all grants cleared. Worker files and run snapshots are ephemeral.",
+    }),
     runtimeExtensions: Object.freeze({
       owner: "shoggoth",
       schemaVersion: 1,
@@ -796,6 +811,21 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
       recovery:
         "New App projection requires a matching Transcript prefix and separate Memory revision/expiry anchor; any revocation blocks unprovenanced compaction",
     }),
+    deferredApprovals: Object.freeze({
+      owner: "shoggoth",
+      schemaVersion: 1,
+      backupRequired: false,
+      pathRules: Object.freeze(["stateDir/deferred-approvals/<sha256-intent>.pending"]),
+      records: Object.freeze({
+        DeferredApproval: recordAuthority({
+          authority: ["version", "adapter", "intent", "fingerprint", "createdAt", "expiresAt"],
+          runtimeCache: ["requestId", "argumentDigest"],
+        }),
+      }),
+      encryption: "Private Service crypto broker. Each sealed intent expires within 24 hours.",
+      recovery:
+        "A completed source Run can prompt for fresh desktop approval after restart. No callback, permission, or reusable approval is stored. Remove and sync the pending intent before dispatch. No automatic retries.",
+    }),
     runExecution: Object.freeze({
       owner: "shoggoth",
       schemaVersion: 3,
@@ -824,7 +854,7 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
     }),
     conditionWatch: Object.freeze({
       owner: "shoggoth",
-      schemaVersion: 1,
+      schemaVersion: 6,
       backupRequired: true,
       pathRules: Object.freeze([
         "stateDir/condition-watches.sqlite",
@@ -846,6 +876,8 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
             "binding",
             "checkpoint",
             "failure",
+            "budget",
+            "hints",
           ],
         }),
         WatchCheck: recordAuthority({
@@ -866,9 +898,79 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
         ConnectorEventReceipt: recordAuthority({
           authority: ["watchId", "eventKey", "occurredAt"],
         }),
+        FollowUp: recordAuthority({
+          authority: [
+            "id",
+            "target",
+            "definition",
+            "followUp",
+            "sequence",
+            "source",
+            "binding",
+            "fact",
+            "epoch",
+            "version",
+            "revision",
+            "state",
+            "reason",
+            "nextDueAt",
+            "lastVerifiedAt",
+            "stepId",
+            "resumeState",
+            "refs",
+            "force",
+            "failures",
+            "usage",
+            "backlog",
+            "draft",
+            "action",
+            "sendFingerprint",
+            "outbox",
+            "createdAt",
+            "updatedAt",
+            "restored",
+            "restoredScope",
+          ],
+        }),
+        FollowUpEvent: recordAuthority({
+          authority: ["followId", "epoch", "eventKey", "receivedAt", "stepId"],
+        }),
+        FollowUpStep: recordAuthority({
+          authority: [
+            "id",
+            "followId",
+            "epoch",
+            "version",
+            "kind",
+            "startedAt",
+            "finishedAt",
+            "outcome",
+            "reason",
+            "inputTokens",
+            "outputTokens",
+          ],
+        }),
+        FollowUpAction: recordAuthority({
+          authority: [
+            "id",
+            "followId",
+            "version",
+            "draftVersion",
+            "digest",
+            "state",
+            "submittedAt",
+          ],
+        }),
+        FollowUpOutbox: recordAuthority({
+          authority: ["id", "followId", "eventId", "publishedAt"],
+          derived: ["systemState", "systemReason", "recordedAt"],
+        }),
+        FollowUpOperation: recordAuthority({
+          authority: ["id", "followId", "fingerprint", "createdAt"],
+        }),
       }),
       recovery:
-        "Single Service writer. Ordinary restart reconciles pending events by destination receipt; restore pauses and revokes read and delivery authority.",
+        "Single Service writer. Restart resumes interrupted reads and reconciles chat receipts. Unknown model or send outcomes require verification. Restore pauses active follow-ups and revokes subscriptions, pending delivery and old approval authority. Drafts are sealed. Resolved diagnostic history expires after 30 days or 2000 entries per follow-up. Profile purge removes follow-ups and their receipts.",
     }),
     groupChat: Object.freeze({
       owner: "shoggoth",

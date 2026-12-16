@@ -21,12 +21,13 @@ const scenario = options.get("scenario") || "mixed";
 const sharedUnread = scenario === "unread-shared";
 const realFetch = window.fetch.bind(window);
 const cronResults = scenario.startsWith("cron-results-");
+const liveCron = scenario.startsWith("cron-live");
 const alphaBackend = cronResults ? scenario.split("-")[2] : "openclaw";
 const queued = scenario.startsWith("queued-");
 const steering = scenario.startsWith("steering-");
 const nativeSessionMenu = scenario.startsWith("native-session-menu");
 const creatingTopic = scenario === "native-session-menu-create";
-const nativeMain = nativeSessionMenu || scenario.startsWith("sending-shoggoth-main");
+const nativeMain = nativeSessionMenu || liveCron || scenario.startsWith("sending-shoggoth-main");
 const sending = scenario.startsWith("sending-") || steering;
 const backgroundApprovalFixture = scenario === "background-approval";
 const betaBackend =
@@ -49,6 +50,19 @@ const betaKey =
   ":" +
   (nativeMain || backgroundApprovalFixture ? "11111111-1111-4111-8111-111111111111" : "main");
 const betaAppKey = "agent:" + beta + ":22222222-2222-4222-8222-222222222222";
+const taskTitle = "今日热门产品榜单";
+const liveRun = {
+  id: "live",
+  runId: "live",
+  kind: "cron",
+  agentId: beta,
+  title: taskTitle,
+  chatVisible: true,
+  backendId: betaBackend,
+  status: "running",
+  startedAt: now - 92000,
+};
+let finished = false;
 const approvalTaskId = `bgt-${"1".repeat(48)}`;
 const approvalTask = { sessionKey: betaKey, taskId: approvalTaskId };
 let approvals = backgroundApprovalFixture ? [approvalTask] : [];
@@ -73,6 +87,14 @@ const sessions = [
 if (queued) sessions.push(session(betaKey + "-other", beta, "Beta", 25));
 if ((nativeMain && !nativeSessionMenu) || backgroundApprovalFixture)
   sessions.push(session(betaAppKey, beta, "Beta", 10));
+if (liveCron)
+  sessions.splice(
+    0,
+    sessions.length,
+    session(mainKey, alpha, "Alpha", 5),
+    session(betaKey, beta, "Beta", 20, "direct"),
+    session(betaAppKey, beta, "Beta", 0, "cron"),
+  );
 const agents = [alpha, beta, "order-internal"].map((id) => ({
   id,
   name: id === alpha ? "Alpha" : id === beta ? "Beta" : "Internal member",
@@ -91,6 +113,7 @@ const histories = new Map<string, any[]>(
     ],
   ]),
 );
+if (liveCron) histories.set(betaAppKey, []);
 if (cronResults) {
   sessions.splice(
     0,
@@ -304,6 +327,29 @@ state.fetch = async (input: unknown, init: RequestInit = {}) => {
   }
   let payload: unknown = {};
   if (url.pathname === "/__api/group-chats") payload = { groups, enabled };
+  else if (url.pathname === "/__api/dashboard/live" && liveCron) {
+    check(
+      url.searchParams.get("scope") === "chat-cron",
+      "Chat may only request private task activity",
+    );
+    payload = {
+      generatedAt: Date.now(),
+      approvals: [],
+      running: [
+        {
+          backend: betaBackend,
+          supported: true,
+          items: [
+            { ...liveRun, agentId: alpha, title: "Wrong backend" },
+            { ...liveRun, chatVisible: false, title: "Private group" },
+            { ...liveRun, status: "queued", title: "Not started" },
+            ...(finished ? [] : [liveRun]),
+          ],
+        },
+      ],
+    };
+  } else if (url.pathname === "/__api/dashboard/runs/live" && liveCron)
+    payload = { ...liveRun, source: "cron", events: [], artifacts: [] };
   else if (url.pathname === "/__api/group-chats/detail")
     payload = groups.find((g) => g.group.id === url.searchParams.get("id"));
   else if (url.pathname === "/__api/group-chats/messages")
@@ -431,7 +477,8 @@ localStorage.setItem(
   "shoggoth.chat.activity.v2",
   JSON.stringify(Object.fromEntries(sessions.map((s) => [s.key, s.updatedAt]))),
 );
-const initialKey = scenario === "restored" || cronResults || nativeSessionMenu ? betaKey : mainKey;
+const initialKey =
+  scenario === "restored" || cronResults || nativeSessionMenu || liveCron ? betaKey : mainKey;
 if (cronResults)
   localStorage.setItem(
     "shoggoth.chat.sessionUnread.v2",
@@ -503,6 +550,69 @@ createRoot(document.getElementById("root")!).render(
   </HashRouter>,
 );
 state.runSidebarOrderFixture = async () => {
+  if (liveCron) {
+    const row = () => rows().find((button) => button.title === beta);
+    const hint = () =>
+      document.querySelector<HTMLButtonElement>(
+        immersive ? '[data-chat-cron="immersive"]' : '[data-chat-cron="header"]',
+      );
+    await wait(() => hint()?.textContent?.includes(taskTitle), "live Cron before first result");
+    check(hint()?.textContent?.includes(i18n.t("turnLab.running")), "localized running label");
+    check(
+      !document.querySelector(".chat-stop") && !row()?.querySelector(".chat-agent__unread-dot"),
+      "no composer or unread changes",
+    );
+    check(
+      !document.body.innerText.includes("Private group") &&
+        !document.body.innerText.includes("Wrong backend"),
+      "only this backend and private tasks",
+    );
+    if (!immersive) {
+      expectOrder(directOrder, "Cron activity does not reorder messages");
+      check(
+        row()?.querySelector('[data-chat-cron="sidebar"]')?.textContent?.includes(taskTitle),
+        "sidebar task name",
+      );
+      check(
+        hint()!.getBoundingClientRect().right <=
+          document.querySelector(".chat-header__tools")!.getBoundingClientRect().left,
+        "header overflow",
+      );
+      hint()!.click();
+      await wait(
+        () => document.querySelector('[role="dialog"]')?.textContent?.includes(taskTitle),
+        "open run detail",
+      );
+      document
+        .querySelector<HTMLButtonElement>(
+          '[role="dialog"] button[aria-label="' + i18n.t("common.close") + '"]',
+        )!
+        .click();
+      await wait(() => !document.querySelector('[role="dialog"]'), "close detail");
+      rows()
+        .find((button) => button.title === alpha)!
+        .click();
+      await wait(
+        () => !hint() && row()?.querySelector("[data-chat-cron]"),
+        "other agent header stays clear",
+      );
+      row()!.click();
+      await wait(
+        () =>
+          hint() &&
+          document.querySelector(".chat-thread")?.textContent?.includes("History for " + betaKey),
+        "open actual main conversation",
+      );
+    }
+    finished = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait(() => !document.querySelector("[data-chat-cron]"), "finished work clears status");
+    check(
+      localStorage.getItem("shoggoth.chat.lastActive.v1") === betaKey && !writes,
+      "no task navigation or writes",
+    );
+    return { scenario, language, writes, passed: true };
+  }
   if (backgroundApprovalFixture) {
     const row = (agent: string) => rows().find((button) => button.title === agent);
     const attention = () =>

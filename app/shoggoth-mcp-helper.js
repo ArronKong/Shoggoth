@@ -46,6 +46,13 @@ const {
 } = require("./agent-service/mcp-helper-diagnostics");
 const { encodeInputChoicesDescription } = require("./core/shoggoth-interaction-contract");
 const {
+  INPUT_REPORT_META,
+  MAX_INPUT_REPORTS,
+  MAX_GENERATIONS,
+  TASK_ID_PATTERN,
+  TERMINAL_RUN_STATUSES,
+} = require("./agent-service/background-task-protocol");
+const {
   SERVICE_PROTOCOL_VERSION: MCP_SERVICE_PROTOCOL_VERSION,
 } = require("./agent-service/service-protocol-version");
 const {
@@ -930,6 +937,30 @@ function normalizeElicitationResult(value, questions, allowFreeText = false) {
       throw helperError("MCP_HELPER_ELICITATION_INVALID", "mcp_helper_elicitation_invalid");
     }
     answers[question.id] = { answers: [answer] };
+  }
+  const reports = value._meta?.[INPUT_REPORT_META];
+  if (
+    allowFreeText &&
+    !Object.hasOwn(answers, "confirm_product_action") &&
+    Array.isArray(reports) &&
+    reports.length &&
+    reports.length <= MAX_INPUT_REPORTS &&
+    reports.every(
+      (item) =>
+        exactObject(item, ["taskId", "generation", "status"]) &&
+        typeof item.taskId === "string" &&
+        TASK_ID_PATTERN.test(item.taskId) &&
+        Number.isSafeInteger(item.generation) &&
+        item.generation >= 1 &&
+        item.generation <= MAX_GENERATIONS &&
+        TERMINAL_RUN_STATUSES.has(item.status),
+    )
+  ) {
+    return {
+      answers,
+      deliveredBackgroundReports: reports,
+      note: "These background reports were already delivered in this conversation while awaiting input. Use their updated status in your reply.",
+    };
   }
   return { answers };
 }

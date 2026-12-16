@@ -145,6 +145,7 @@ async function requestPublic(
     acceptNotModified = false,
     captureRetryAfter = false,
     beforeRequest,
+    captureGithubQuota = false,
     providerRequest = false,
     lookup = dns.lookup,
     request = (url, options, callback) =>
@@ -248,6 +249,14 @@ async function requestPublic(
       url = redirectTarget ? redirectTarget(url, next) : next;
       continue;
     }
+    if (
+      captureGithubQuota &&
+      !providerRequest &&
+      method === "GET" &&
+      url.origin === "https://api.github.com" &&
+      [403, 429].includes(response.status)
+    )
+      return response;
     if (
       (captureRetryAfter && response.status === 429) ||
       (acceptNotModified && response.status === 304)

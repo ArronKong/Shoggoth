@@ -85,7 +85,16 @@ async function run() {
         headers: { Origin: server.url, "Content-Type": "application/json" },
         body: JSON.stringify({ expectedRevision: file.revision, name }),
       });
-    const edit = await rename(meta, file, "交付结果.txt");
+    // The action follows the saved file, including mode changes and subsequent renames.
+    fs.chmodSync(entry, 0o700);
+    assert.equal((await (await request(meta)).json()).revealOnly, true);
+    fs.chmodSync(entry, 0o600);
+    const asScript = await rename(meta, file, "交付结果.command");
+    assert.equal(asScript.status, 200);
+    const script = (await asScript.json()).file;
+    assert.equal((await (await request(meta)).json()).revealOnly, true);
+    const edit = await rename(meta, script, "交付结果.txt");
+    assert.equal((await (await request(meta)).json()).revealOnly, undefined);
     const renamed = (await edit.json()).file;
     assert.equal(edit.status, 200);
     assert.equal(renamed.fileId, file.fileId);

@@ -764,6 +764,14 @@ test("invalid provider vectors fall back to lexical results and never poison reu
   );
   index.embedding.encode = async () => [1, 0];
   await index.sync();
+  assert.equal(
+    index.hasMissingVectors(),
+    false,
+    "ordinary sync repairs a completely lexical generation",
+  );
+  const healthy = () =>
+    index.db.prepare("SELECT id,embedding FROM memory_index_chunks WHERE path='MEMORY.md'").get();
+  const previous = healthy();
   fs.writeFileSync(
     path.join(host.workspaceDir, "memory/2026-10-07.md"),
     "Amber telescope location has changed.",
@@ -774,6 +782,7 @@ test("invalid provider vectors fall back to lexical results and never poison reu
   assert.ok(fallback.length);
   assert.equal(index.embeddingFailure, "MEMORY_EMBEDDING_INVALID");
   assert.equal(index.db.prepare("SELECT count(*) AS n FROM memory_embedding_cache").get().n, 0);
+  assert.deepEqual(healthy(), previous, "a dimension failure cannot erase existing semantic rows");
   assert.equal(
     index.db
       .prepare("SELECT count(*) AS n FROM memory_index_chunks WHERE length(embedding)=24")

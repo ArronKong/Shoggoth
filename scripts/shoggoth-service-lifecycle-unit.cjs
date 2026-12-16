@@ -1276,6 +1276,39 @@ test("运行端点不依赖可丢弃 cache，运行中清空 cache 后 Service �
   }
 });
 
+test("正常冷启动只在打开 Store 时取得写锁，孤立候选仍需校验", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sg-lease-start-")));
+  const paths = resolveServicePaths({
+    stateRoot: path.join(root, "state"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
+  });
+  const service = createAgentService({ paths, version: "cold-start" });
+  const fixed = path.join(paths.stateDir, "chat-sessions.writer.lock");
+  const link = fs.linkSync;
+  let claims = 0;
+  try {
+    fs.linkSync = (from, to) => {
+      if (to === fixed) claims++;
+      return link(from, to);
+    };
+    await service.start();
+    assert.equal(claims, 1);
+    assert.equal(fs.existsSync(fixed), true);
+    await service.stop({ notify: false });
+    assert.equal(fs.existsSync(fixed), false);
+    const orphan = fixed + ".candidate-123-" + "a".repeat(64);
+    fs.writeFileSync(orphan, "{}", { mode: 0o600 });
+    const contender = createAgentService({ paths, version: "cold-start" });
+    await assert.rejects(contender.start(), { code: "WRITER_LEASE_CORRUPT" });
+    assert.equal(fs.existsSync(orphan), true);
+  } finally {
+    fs.linkSync = link;
+    await service.stop({ notify: false });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("旧 cache 锁与新稳定锁并存时 writer lease 阻止跨版本双写", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sg-upgrade-lock-"));
   const paths = resolveServicePaths({
@@ -1472,7 +1505,7 @@ test("Service start 将 lock acquisition 纳入清理边界且失败不残留 ow
 });
 
 test("Service 生命周期初始化/关闭 ProductStore，hello/status 与默认 profile 不回归", async () => {
-  assert.equal(PROTOCOL_VERSION, 38);
+  assert.equal(PROTOCOL_VERSION, 44);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-store-lifecycle-"));
   const paths = resolveServicePaths({
     stateRoot: path.join(root, "state"),
@@ -2130,7 +2163,7 @@ test("Provider IPC 严格分派 list/save/delete/secret set-clear/protocol valid
       return {
         providerId: provider.id,
         validationStatus: "protocol_valid",
-        parsedBy: "codex-0.170.0",
+        parsedBy: "codex-0.177.4",
       };
     },
   };
@@ -2212,7 +2245,7 @@ test("Provider IPC 严格分派 list/save/delete/secret set-clear/protocol valid
       {
         providerId: provider.id,
         validationStatus: "protocol_valid",
-        parsedBy: "codex-0.170.0",
+        parsedBy: "codex-0.177.4",
       },
     );
     const response = await rawJsonRequest(paths.socketPath, {
@@ -3690,12 +3723,30 @@ test("Computer Use 随 Service 生命周期启停，锁屏与睡眠只暂停且�
     computerUseController,
     version: "computer-lifecycle-fixture",
   });
+  let resumeCalls = 0;
+  const originalResume = service.nativeCronScheduler.resume.bind(service.nativeCronScheduler);
+  const mailResumes = [];
+  const originalMailResume = service.conditionWatchService.resumeMail.bind(
+    service.conditionWatchService,
+  );
+  service.conditionWatchService.resumeMail = (options) => {
+    mailResumes.push(options);
+    return originalMailResume(options);
+  };
+  service.nativeCronScheduler.resume = () => {
+    resumeCalls += 1;
+    return originalResume();
+  };
   try {
     assert.deepEqual(lifecycle, ["open"]);
     powerMonitor.emit("lock-screen");
     powerMonitor.emit("unlock-screen");
     powerMonitor.emit("suspend");
+    powerMonitor.emit("resume");
+    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(lifecycle, ["open", "pause:screen_locked", "pause:system_suspended"]);
+    assert.equal(resumeCalls, 1);
+    assert.deepEqual(mailResumes, [{ immediate: true }]);
   } finally {
     await service.stop({ notify: false });
   }
@@ -3703,6 +3754,10 @@ test("Computer Use 随 Service 生命周期启停，锁屏与睡眠只暂停且�
   assert.equal(powerMonitor.listenerCount("lock-screen"), 0);
   assert.equal(powerMonitor.listenerCount("unlock-screen"), 0);
   assert.equal(powerMonitor.listenerCount("suspend"), 0);
+  assert.equal(powerMonitor.listenerCount("resume"), 0);
+  powerMonitor.emit("resume");
+  assert.equal(resumeCalls, 1);
+  assert.equal(mailResumes.length, 1);
 });
 
 test("后台 Service 收到 macOS activate 时单飞拉起独立 UI，停止后解除监听", async () => {
@@ -5368,7 +5423,7 @@ test("真实 Electron bootstrap 可有界启动 Service role 且不创建 Browse
   }
 });
 
-function launchFixture(overrides = {}) {
+function launchFixture(overrides = {}, createController = createLaunchAgentController) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-launch-"));
   const homeDir = path.join(root, "home");
   const applicationsRoot = path.join(root, "Applications");
@@ -5433,7 +5488,7 @@ function launchFixture(overrides = {}) {
     }
     return { code: 0 };
   };
-  const controller = createLaunchAgentController({
+  const controller = createController({
     platform: "darwin",
     homeDir,
     uid: 501,
@@ -6747,6 +6802,86 @@ test("MCP 清理挂起时未认证空闲连接不能阻塞 Service stop", async 
     await stopPromise;
   }
   assert.equal(stoppedInTime, true, "stop 必须先断开 accepted sockets 再等待 server.close");
+});
+
+test("LaunchAgent 冷启动复用默认系统代理并在缓存到期后重新对账", async () => {
+  // Exercise the production defaults without invoking macOS utilities or changing globals.
+  const filename = require.resolve("../app/agent-service/launch-agent");
+  const localRequire = require("node:module").createRequire(filename);
+  const isolated = { exports: {} };
+  let now = 10_000,
+    port = 7897;
+  const probes = [];
+  const load = require("node:vm").compileFunction(
+    fs.readFileSync(filename, "utf8"),
+    ["module", "require", "process", "Date"],
+    { filename },
+  );
+  load(
+    isolated,
+    (id) =>
+      id === "node:child_process"
+        ? {
+            execFileSync(command, args) {
+              probes.push([command, ...args]);
+              return `HTTPSEnable : 1\nHTTPSPort : ${port}\nHTTPSProxy : 127.0.0.1\n`;
+            },
+          }
+        : localRequire(id),
+    { platform: "darwin", env: {} },
+    { now: () => now },
+  );
+  const { controller, root, calls } = launchFixture(
+    {
+      platform: undefined,
+      resolveProxyEnvironment: undefined,
+      clearExtendedAttributes() {},
+    },
+    isolated.exports.createLaunchAgentController,
+  );
+  try {
+    await controller.install();
+    now += 2_000;
+    probes.length = 0;
+    assert.equal((await controller.status()).loaded, false);
+    await controller.start();
+    assert.equal((await controller.status()).needsRepair, false);
+    assert.deepEqual(probes, [["/usr/sbin/scutil", "--proxy"]]);
+    assert.deepEqual(
+      launchMutations(calls).map((args) => args[0]),
+      ["enable", "bootstrap"],
+    );
+
+    port = 7898;
+    now += 1_999;
+    assert.equal((await controller.status()).needsRepair, false);
+    assert.equal(probes.length, 1);
+    now += 1;
+    assert.equal((await controller.status()).needsRepair, true);
+    assert.equal(probes.length, 2);
+    assert.equal((await controller.repair()).repaired, true);
+    assert.equal((await controller.status()).needsRepair, false);
+    assert.match(fs.readFileSync(controller.paths.plistPath, "utf8"), /127\.0\.0\.1:7898/);
+    assert.equal(probes.length, 2);
+
+    port = 7899;
+    const explicit = isolated.exports.readMacSystemProxyEnvironment({ platform: "darwin" });
+    assert.equal(explicit.HTTPS_PROXY, "http://127.0.0.1:7899");
+    assert.equal(
+      (await controller.status()).needsRepair,
+      false,
+      "injected reads must not replace the cache",
+    );
+    now -= 1;
+    assert.equal(
+      (await controller.status()).needsRepair,
+      true,
+      "clock rollback must expire the cache",
+    );
+    assert.equal(probes.length, 4);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 (async () => {

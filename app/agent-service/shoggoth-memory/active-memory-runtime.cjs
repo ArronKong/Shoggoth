@@ -48,6 +48,21 @@ function modelToolResult(value) {
     ),
   };
 }
+
+// Compare only evidence the model has actually seen. A new source, revised
+// snippet or a different line range still needs interpretation. Score and
+// ordering changes alone do not expose any new evidence to the model.
+function noNewEvidence(transcript) {
+  const latest = modelToolResult(transcript.at(-1)?.result)?.results;
+  if (!Array.isArray(latest)) return false;
+  const previous = new Set();
+  for (const item of transcript.slice(0, -1)) {
+    if (item.tool !== "memory_search") continue;
+    for (const hit of modelToolResult(item.result)?.results || [])
+      previous.add(JSON.stringify(hit));
+  }
+  return latest.every((hit) => previous.has(JSON.stringify(hit)));
+}
 const deny = () => serviceError("MEMORY_ACTIVE_SCOPE_INVALID", "自动召回临时会话归属无效");
 
 // The original recall runner owns creation, evidence extraction and cleanup.
@@ -686,6 +701,8 @@ class ActiveMemoryRuntime {
         check();
       };
       const sessionsOnly = request.conversationRecall?.corpus === "sessions";
+      const canStopIfUnchanged =
+        transcript.length > 0 && !transcript.some((item) => item.checkpoint);
       const readTools = sessionsOnly
         ? '{"tool":"memory_search","arguments":{"query":"..."}}'
         : '{"tool":"memory_search","arguments":{"query":"..."}} or {"tool":"memory_get","arguments":{"path":"MEMORY.md","from":1,"lines":40}}';
@@ -700,6 +717,9 @@ class ActiveMemoryRuntime {
         "Check each requested aspect against the retrieved evidence, including dates, owners, constraints and superseded decisions.",
         "If a requested aspect is missing or a snippet is incomplete, make a focused additional search or bounded read; do not stop merely because one useful fact was found.",
         "Do not repeat a completed lookup. Stop as soon as the requested facts are covered or further distinct searches are unlikely to help.",
+        canStopIfUnchanged
+          ? 'If nothing so far is relevant and one focused search could help, include "ifNoNewEvidence":"NONE" beside tool and arguments on that memory_search. This finishes with NONE only if the search returns no new evidence. Omit it if you need further searches even in that case, or have a checkpoint.'
+          : "",
         "Return only supported facts, distinguish old and revised records, and explicitly identify important gaps without guessing.",
         `Before a follow-up tool call, include an optional checkpoint string in that tool JSON with the useful facts already supported by earlier results, under ${this.config.maxSummaryChars} characters. This preserves grounded progress if a later call times out.`,
         step === 5
@@ -756,7 +776,14 @@ class ActiveMemoryRuntime {
       await writeSummary(null);
       if (
         !action ||
-        Object.keys(action).some((key) => !["tool", "arguments", "checkpoint"].includes(key)) ||
+        Object.keys(action).some(
+          (key) => !["tool", "arguments", "checkpoint", "ifNoNewEvidence"].includes(key),
+        ) ||
+        (action.ifNoNewEvidence !== undefined &&
+          (action.ifNoNewEvidence !== "NONE" ||
+            action.tool !== "memory_search" ||
+            action.checkpoint !== undefined ||
+            !canStopIfUnchanged)) ||
         (action.checkpoint !== undefined && typeof action.checkpoint !== "string") ||
         !request.toolsAllow.includes(action.tool) ||
         !action.arguments ||
@@ -775,6 +802,11 @@ class ActiveMemoryRuntime {
         await writeSummary(core.truncateSummary(action.checkpoint, this.config.maxSummaryChars));
       }
       await invoke(action);
+      if (action.ifNoNewEvidence === "NONE" && noNewEvidence(transcript)) {
+        check();
+        await writeSummary("NONE");
+        return { payloads: [{ text: "NONE" }], meta: {} };
+      }
     }
     throw serviceError("MEMORY_ACTIVE_STEP_LIMIT", "自动召回未能在步骤预算内完成");
   }

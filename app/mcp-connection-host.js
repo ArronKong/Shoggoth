@@ -102,6 +102,29 @@ function sendFixedConfirmation({
   });
 }
 
+const MAX_ACK_RECEIPTS = 1024;
+// Both Service connection requests and grouped setup requests expire in 24h.
+// Start that window at confirmation, which is never earlier than issuance.
+const ACK_REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function makeAckRoom(receipts, limit, now, inFlight) {
+  const entries = Object.entries(receipts);
+  const needed = entries.length - limit;
+  if (needed <= 0) return receipts;
+  const safe = entries.filter(
+    ([id, r]) =>
+      r.status === "accepted" && now - r.updatedAt >= ACK_REPLAY_WINDOW_MS && !inFlight?.has(id),
+  );
+  if (safe.length < needed) throw error("MCP_CONNECTION_ACK_CAPACITY");
+  safe.sort(
+    ([a, x], [b, y]) =>
+      x.updatedAt - y.updatedAt || x.createdAt - y.createdAt || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  const next = { ...receipts };
+  for (let i = 0; i < needed; i++) delete next[safe[i][0]];
+  return next;
+}
+
 function validateAckReceipts(value) {
   if (
     !value ||
@@ -109,8 +132,7 @@ function validateAckReceipts(value) {
     Object.keys(value).sort().join(",") !== "receipts,schemaVersion" ||
     value.schemaVersion !== 1 ||
     !value.receipts ||
-    Object.getPrototypeOf(value.receipts) !== Object.prototype ||
-    Object.keys(value.receipts).length > 1024
+    Object.getPrototypeOf(value.receipts) !== Object.prototype
   )
     throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
   for (const [id, r] of Object.entries(value.receipts))
@@ -198,7 +220,7 @@ function acquireMcpConnectionAckLease({ paths }) {
     },
   };
 }
-function prepareMcpConnectionAckRestore({ paths, stagedStateDir }) {
+function prepareMcpConnectionAckRestore({ paths, stagedStateDir, now = Date.now }) {
   ensurePrivateDirectoryTree(stagedStateDir, paths.trustedRoot);
   if (
     path.resolve(paths.stateDir) === path.resolve(stagedStateDir) ||
@@ -228,8 +250,10 @@ function prepareMcpConnectionAckRestore({ paths, stagedStateDir }) {
         status: receipt.status === "pending" ? "unknown" : receipt.status,
       };
     }
-    if (Object.keys(merged).length > 1024) throw error("MCP_CONNECTION_ACK_CAPACITY");
-    const value = { schemaVersion: 1, receipts: merged };
+    // Reject identity conflicts before discarding anything. A backup and the
+    // live ledger may each fit while their union exceeds the limit.
+    const receipts = makeAckRoom(merged, MAX_ACK_RECEIPTS, now());
+    const value = { schemaVersion: 1, receipts };
     validateAckReceipts(value);
     if (source || staged) {
       ensurePrivateDirectoryTree(stagedStateDir, paths.trustedRoot);
@@ -249,7 +273,7 @@ function prepareMcpConnectionAckRestore({ paths, stagedStateDir }) {
       return true;
     };
     return {
-      restoredCount: Object.keys(merged).length,
+      restoredCount: Object.keys(receipts).length,
       verifySourceUnchanged,
       verify: () => lease.verify(),
       release() {
@@ -303,11 +327,13 @@ class McpConnectionHost {
     }
   }
   _persist() {
+    const receipts = this.receipts;
+    if (Object.keys(receipts).length > MAX_ACK_RECEIPTS) throw error("MCP_CONNECTION_ACK_CAPACITY");
     this.writerLease.verify();
     ensurePrivateDirectoryTree(this.paths.stateDir, this.paths.trustedRoot);
     atomicWritePrivateFile(
       this.receiptPath,
-      `${JSON.stringify({ schemaVersion: 1, receipts: this.receipts })}\n`,
+      `${JSON.stringify({ schemaVersion: 1, receipts })}\n`,
       { trustedRoot: this.paths.trustedRoot },
     );
   }
@@ -349,22 +375,27 @@ class McpConnectionHost {
         status: old.status === "accepted" ? "accepted" : "unknown",
         sessionKey: old.sessionKey,
       };
-    if (Object.keys(this.receipts).length >= 1024) throw error("MCP_CONNECTION_ACK_CAPACITY");
     const record = { fingerprint: digest, promise: null };
     record.promise = (async () => {
       const { owner } = await this.owner(params);
       if (this.closed) throw error("MCP_CONNECTION_HOST_UNAVAILABLE");
+      // owner() can yield the last slot to a sibling. Reserve synchronously
+      // after it returns, atomically persisting any cleanup with this intent.
+      const now = this.now();
+      const retained = makeAckRoom(this.receipts, MAX_ACK_RECEIPTS - 1, now, this.inFlight);
       const receipt = {
         fingerprint: digest,
         sessionKey: owner.sessionKey,
         status: "pending",
-        createdAt: this.now(),
-        updatedAt: this.now(),
+        createdAt: now,
+        updatedAt: now,
       };
-      this.receipts[params.requestId] = receipt;
+      retained[params.requestId] = receipt;
+      this.receipts = retained;
       try {
         this._persist();
       } catch {
+        // Retain the reservation in memory too. A sibling may still be sending.
         receipt.status = "unknown";
         return { requestId: params.requestId, status: "unknown", sessionKey: owner.sessionKey };
       }
@@ -377,11 +408,11 @@ class McpConnectionHost {
           sockets: this.sockets,
         });
         receipt.status = "accepted";
-        receipt.updatedAt = this.now();
+        receipt.updatedAt = Math.max(now, this.now());
         this._persist();
       } catch {
         receipt.status = "unknown";
-        receipt.updatedAt = this.now();
+        receipt.updatedAt = Math.max(now, this.now());
         try {
           this._persist();
         } catch {}

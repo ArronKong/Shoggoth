@@ -90,12 +90,11 @@ test("native execution projections omit Harness defaults without changing the st
   assert.equal(harness.defaultModel, "harness-only");
   assert.equal(f.store.getAgentProfile(f.profile.id).providerRef, f.provider.id);
   const { ShoggothBackend } = require("../app/core/shoggoth-backend");
-  const facade = { _bindingsByProfile: new Map([[f.profile.id, [f.native, f.bundled]]]) };
-  const nativeSessionProfile = ShoggothBackend.prototype._profileForSession.call(
-    facade,
-    f.profile,
-    { runtimeBindingId: f.native.id },
-  );
+  const facade = Object.create(ShoggothBackend.prototype);
+  facade._bindingsByProfile = new Map([[f.profile.id, [f.native, f.bundled]]]);
+  const nativeSessionProfile = facade._profileForSession(f.profile, {
+    runtimeBindingId: f.native.id,
+  });
   assert.equal(nativeSessionProfile.providerRef, null);
   assert.equal(
     nativeSessionProfile.defaultModel,

@@ -15,7 +15,7 @@ const {
 const {
   CODEX_SECURITY_NATIVE_ENV_INVENTORY,
 } = require("../app/agent-service/codex-security-native-host-plan");
-const EXPECTED_BINARY_SHA = "9248cfeebec9b4cc3034d5114caab10fbf426cbfa79dba410c5fa1b72762abd6";
+const EXPECTED_BINARY_SHA = "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53";
 const SOURCES = [
   "app/agent-service/codex-security-native-host-plan.js",
   "app/agent-service/codex-security-native-job-store.js",
@@ -43,9 +43,9 @@ const SOURCES = [
   "resources/bundled-plugins/packages/codex-security/.codex-plugin/plugin.json",
   "resources/bundled-plugins/packages/codex-security/scripts/launch_codex_security_mcp",
   "resources/bundled-plugins/packages/codex-security/mcp/server.mjs",
-  "schemas/codex-app-server/0.170.0/schema-manifest.json",
-  "schemas/codex-app-server/0.170.0/json/codex_app_server_protocol.schemas.json",
-  "schemas/codex-app-server/0.170.0/json/codex_app_server_protocol.v2.schemas.json",
+  "schemas/codex-app-server/0.177.4/schema-manifest.json",
+  "schemas/codex-app-server/0.177.4/json/codex_app_server_protocol.schemas.json",
+  "schemas/codex-app-server/0.177.4/json/codex_app_server_protocol.v2.schemas.json",
 ];
 const sha = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const hashes = () =>
@@ -245,7 +245,7 @@ async function main() {
     assert.equal(started.state, "native_ready");
     assert.equal(started.hasNativeThread, true);
     assert.equal(nativeChildren.length, 1);
-    assert.equal(host.runtimeVersion, "0.170.0");
+    assert.equal(host.runtimeVersion, "0.177.4");
     assert.deepEqual(await host.accountRead({ refreshToken: false }), {
       account: null,
       requiresOpenaiAuth: true,
@@ -411,7 +411,7 @@ async function main() {
     const result = {
       version: 1,
       verified: true,
-      scope: "Service factory -> pinned0.170.0 -> unchanged original0.1.24 stdio metadata only",
+      scope: "Service factory -> pinned0.177.4 -> unchanged original0.1.24 stdio metadata only",
       checks,
       count: checks.length,
       codeHashesBefore: before,

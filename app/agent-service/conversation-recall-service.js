@@ -5,6 +5,7 @@ const { ConversationRecallIndex, hashText, lexicalTerms } = require("./conversat
 const { HistoricalMemoryAnnotations } = require("./historical-memory-annotations");
 const { hasSecret } = require("./memory-engine");
 const { isHistoricalChatSession, isMemorySourceSession } = require("./historical-chat-session");
+const { chatProgress } = require("./watch-notice-progress");
 const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
 const { findProfileSession, listProfileSessions } = require("./chat-session-lookup");
 const { serviceError } = require("./security");
@@ -176,6 +177,13 @@ function semanticSnippet(text, range) {
   return `${range.start > 0 ? "…" : ""}${excerpt}${range.start + excerpt.length < text.length ? "…" : ""}`;
 }
 
+// Re-read the snapshot from the visible publication, never from a search
+// index, snippet or embedding. All lookup paths return the same fields.
+function noticeProgressFields(event) {
+  const watchProgress = chatProgress(event);
+  return watchProgress ? { watchProgress } : {};
+}
+
 // The caller run is authenticated by the MCP controller. This service also
 // verifies the current user event and every target event against durable stores.
 class ConversationRecallService {
@@ -330,6 +338,7 @@ class ConversationRecallService {
         !item ||
         item.event.kind !== row.kind ||
         item.event.occurredAt !== row.occurredAt ||
+        !isDeepStrictEqual(row.watchProgress, chatProgress(item.event)) ||
         snippet === null ||
         snippet !== row.snippet ||
         !isDeepStrictEqual(
@@ -1252,6 +1261,7 @@ class ConversationRecallService {
             score: 1,
             scoreBasis: "notice-metadata",
             source: "untrusted-transcript",
+            ...noticeProgressFields(event),
           });
         }
       }
@@ -1329,6 +1339,7 @@ class ConversationRecallService {
         score,
         scoreBasis: row.rank === 0 ? "single-character-literal" : "fts5-bigram-unicode61",
         source: "untrusted-transcript",
+        ...noticeProgressFields(item.event),
         ...(outdatedMemories ? { outdatedMemories } : {}),
         ...(historicalRunNotice ? { historicalRunNotice } : {}),
       });
@@ -1443,6 +1454,7 @@ class ConversationRecallService {
         semanticScore: row.score,
         semanticEvidence: evidence,
         source: "untrusted-transcript",
+        ...noticeProgressFields(item.event),
         ...(outdatedMemories ? { outdatedMemories } : {}),
         ...(historicalRunNotice ? { historicalRunNotice } : {}),
       });
@@ -1527,6 +1539,7 @@ class ConversationRecallService {
         occurredAt: event.occurredAt,
         text: bounded.text,
         truncated: bounded.truncated,
+        ...noticeProgressFields(event),
         source: "untrusted-transcript",
         ...(outdatedMemories ? { outdatedMemories } : {}),
         ...(historicalRunNotice ? { historicalRunNotice } : {}),

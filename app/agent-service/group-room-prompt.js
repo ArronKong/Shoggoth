@@ -1,5 +1,6 @@
 "use strict";
 
+const { groupProgress, progressContext } = require("./watch-notice-progress");
 const { LOCAL_FILE_READ_INSTRUCTIONS } = require("./chat-local-file");
 
 // 成员每次发言收到的输入（群聊单一机制，见 docs/architecture/group-room-single-mechanism-2026-10-17.md）：
@@ -81,7 +82,7 @@ function messageLine(message, nameOf, selfId) {
   const body = cut(message.body ?? "", MAX_LINE_CHARS)
     .split(/\r?\n/u)
     .join("\n  ");
-  return `${speaker}${quoted}: ${body}${files}`;
+  return `${speaker}${quoted}: ${body}${files}${progressContext(groupProgress(message))}`;
 }
 
 const STATUS_TEXT = {
@@ -181,7 +182,7 @@ function renderRoomPrompt({
       "Briefly state your intent, share material findings, then give results; do not promise to work later. With nothing new or nothing addressed to you, reply only (pass). " +
       "To share a file, end with a separate line: Attachment: file path.",
     readHistory
-      ? "When the user asks for an ongoing check on a verified public source with a machine-checkable condition, use watch_create now with an exact quote from the current user message. If details are missing, use watch_prepare to keep the current user's request for this member. Resume its setupId with the user's short follow-up and discard it if canceled. The Service previews and enables the resolved watch and sends eligible hits to this group. The owning Agent reviews every hit. Copy any additional criteria verbatim into reviewInstruction. Use the watch tools in this group to read history and apply requested changes. Workspace files are available only in direct chat. When each check requires research or judgment, use cron_create with sourceQuote from the current user request. Set watch=true for changes-only reporting. Use the returned state and destination in your reply."
+      ? "Combine immediate work and future requests as appropriate. Here watch_create tracks supported public conditions. Use agent_review for hits needing judgment and copy extra criteria verbatim into reviewInstruction. Workspace and mail watches belong in direct chat. cron_create schedules Agent work, including research on every run. Set watch=true for changes-only scheduled reports. Quote the current user's request in sourceQuote. Save incomplete watches with watch_prepare for this member, resume the same setupId and discard it on cancellation. Check this group's existing tasks before changes. Report each task's actual state and destination from its receipt."
       : "",
   ];
   if (attachmentPath) {

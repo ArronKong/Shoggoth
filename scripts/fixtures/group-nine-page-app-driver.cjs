@@ -527,7 +527,8 @@ async function run() {
       await until(
         () =>
           js(`(()=>{const model=document.querySelector(${JSON.stringify(trigger)});
-        return model?.getAttribute("aria-expanded")==="false"&&model.textContent.includes("fake-model");})()`),
+        return model?.getAttribute("aria-expanded")==="false"&&model.textContent.trim()==="Fixture model"
+          &&model.title.endsWith(" / fake-model");})()`),
         "inherited model appears before opening picker",
       );
       assert.deepEqual(
@@ -536,8 +537,16 @@ async function run() {
       );
       await js(`document.querySelector(${JSON.stringify(trigger)}).click();void 0`);
       const selectedOption = '[role="option"][title="fake-model"][aria-selected="true"]';
+      // The inherited option appears immediately while the full catalog loads.
       await until(
-        () => js(`!!document.querySelector(${JSON.stringify(selectedOption)})`),
+        () =>
+          modelRequests().some(
+            (request) =>
+              request.method === "GET" && request.scope === null && request.statusCode === 200,
+          ) &&
+          js(
+            `!!document.querySelector(${JSON.stringify(selectedOption)}) && !document.querySelector('.model-menu__provisional')`,
+          ),
         "full picker includes the inherited model",
       );
       assert.deepEqual(

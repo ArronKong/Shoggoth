@@ -1817,13 +1817,13 @@ test("review quota survives restart and deletion, and upgrading the original wat
   const definition = normalizeDefinition(stock(CHAT_URL));
   const legacyId = `watch-${"0".repeat(64)}`;
   store.operation("legacy", legacyId, definition, () => store.create(legacyId, definition, target));
-  store.db.exec(
-    "DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1",
-  );
+  store.db.exec(`DROP TABLE follow_up_operations; DROP TABLE follow_up_events; DROP TABLE follow_up_steps;
+    DROP TABLE follow_up_actions; DROP TABLE follow_up_outbox; DROP TABLE follow_ups;
+    DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1`);
   store.close();
   store.open();
   assert.deepEqual(store.get(legacyId).definition, definition);
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 6);
   const route = {
     bindingId: "binding",
     runtime: "codex",

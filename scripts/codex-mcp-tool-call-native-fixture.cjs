@@ -18,7 +18,7 @@ const {
 } = require("../app/agent-service/runtime-account-resolver");
 const { resolveServicePaths } = require("../app/agent-service/paths");
 const REPO = path.resolve(__dirname, "..");
-const EXPECTED_BINARY_SHA = "9248cfeebec9b4cc3034d5114caab10fbf426cbfa79dba410c5fa1b72762abd6";
+const EXPECTED_BINARY_SHA = "6d04966587a2a8e4673cb93d1e2ea42c750b272b30abfa03c69e70a32012dd53";
 const SOURCE_FILES = [
   "app/agent-service/codex-schema-contract.js",
   "app/agent-service/codex-runtime-host.js",
@@ -34,9 +34,9 @@ const SOURCE_FILES = [
   "app/agent-service/paths.js",
   "scripts/codex-mcp-tool-call-native-fixture.cjs",
   "scripts/fixtures/codex-mcp-thread-echo.cjs",
-  "schemas/codex-app-server/0.170.0/schema-manifest.json",
-  "schemas/codex-app-server/0.170.0/json/codex_app_server_protocol.schemas.json",
-  "schemas/codex-app-server/0.170.0/json/codex_app_server_protocol.v2.schemas.json",
+  "schemas/codex-app-server/0.177.4/schema-manifest.json",
+  "schemas/codex-app-server/0.177.4/json/codex_app_server_protocol.schemas.json",
+  "schemas/codex-app-server/0.177.4/json/codex_app_server_protocol.v2.schemas.json",
 ];
 const hash = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const hashes = () =>
@@ -107,7 +107,7 @@ async function main() {
   });
   assert.equal(version.status, 0);
   assert.equal(version.signal, null);
-  assert.equal(version.stdout.trim(), "codex-cli 0.170.0");
+  assert.equal(version.stdout.trim(), "codex-cli 0.177.4");
   checks.push({ name: "pinned binary and two empty isolated homes", passed: true });
   let host, child, exitReceipt, closingPromise;
   const outgoing = [],
@@ -161,7 +161,7 @@ async function main() {
       },
     });
     await host.initialize();
-    assert.equal(host.runtimeVersion, "0.170.0");
+    assert.equal(host.runtimeVersion, "0.177.4");
     assert.deepEqual(await host.accountRead({ refreshToken: false }), {
       account: null,
       requiresOpenaiAuth: true,
@@ -393,7 +393,7 @@ async function main() {
     verified: success && frozen && removed,
     scope: {
       productionNodeHost: true,
-      pinnedCodexVersion: "0.170.0",
+      pinnedCodexVersion: "0.177.4",
       binarySha256: EXPECTED_BINARY_SHA,
       realNativeThread: true,
       realLocalMcpTool: true,

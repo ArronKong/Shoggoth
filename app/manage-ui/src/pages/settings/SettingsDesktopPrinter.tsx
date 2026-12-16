@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { SettingsIcon } from "./SettingsIcons";
 import { desktopInspirationBridge, type DesktopShortcutState } from "../../lib/desktop-inspiration";
 
+const DEFAULT_SHORTCUT = "Alt+S";
+
 export function shortcutFromKeyboard(
   event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
 ): string | null {
@@ -35,9 +37,10 @@ export default function SettingsDesktopPrinter({ disabled }: { disabled: boolean
   const { t } = useTranslation();
   const host = desktopInspirationBridge();
   const [state, setState] = useState<DesktopShortcutState>({
-    accelerator: "Alt+S",
+    accelerator: DEFAULT_SHORTCUT,
     registered: false,
   });
+  const shortcutButton = useRef<HTMLButtonElement>(null);
   const [capturing, setCapturing] = useState(false),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
@@ -132,7 +135,21 @@ export default function SettingsDesktopPrinter({ disabled }: { disabled: boolean
         )}
       </div>
       <div className="settings-shortcut-row">
+        {state.accelerator !== DEFAULT_SHORTCUT && (
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={disabled || busy || !host?.setShortcut}
+            onClick={() => {
+              shortcutButton.current?.focus({ preventScroll: true });
+              void apply(DEFAULT_SHORTCUT);
+            }}
+          >
+            {t("settings.desktopPrinter.reset")}
+          </button>
+        )}
         <button
+          ref={shortcutButton}
           type="button"
           className="btn-secondary btn-sm settings-shortcut"
           disabled={disabled || !host?.setShortcut}
@@ -165,16 +182,6 @@ export default function SettingsDesktopPrinter({ disabled }: { disabled: boolean
           ) : (
             <kbd>{displayShortcut(state.accelerator)}</kbd>
           )}
-        </button>
-        <button
-          type="button"
-          className="btn-secondary btn-sm"
-          disabled={disabled || busy || !host?.setShortcut || state.accelerator === "Alt+S"}
-          onClick={() => {
-            void apply("Alt+S");
-          }}
-        >
-          {t("settings.desktopPrinter.reset")}
         </button>
       </div>
     </div>

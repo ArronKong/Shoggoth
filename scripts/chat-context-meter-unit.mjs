@@ -144,6 +144,7 @@ assert.equal(resident.catalog, null);
 assert.equal(resident.parts.find((part) => part.key === "tools").tokens, 21000);
 assert.equal(resident.parts.find((part) => part.key === "history").tokens, 1000);
 for (const result of [
+  contextParts(composition, null),
   contextParts(composition, usage),
   contextParts(composition, usage, { ...context, usedTokens: 84000 }),
   contextParts(composition, usage, { ...context, quality: "estimated" }),

@@ -65,7 +65,7 @@ const ENTRY_TOOL_DEFINITIONS = Object.freeze([
   Object.freeze({
     name: PRODUCT_TOOL_SEARCH,
     description:
-      "Find Shoggoth product tools that are not loaded directly. Search by keyword or domain, for example kanban, cron, inspiration, connector, mcp, hook, heartbeat, federation, group, computer or notification; an empty query lists every tool name by domain. Each match returns its exact name, full description (including its workflow and rules) and input schema. Call a match with product_tool_call.",
+      "Find Shoggoth tools by exact name (e.g. watch_prepare or cron_create), keyword, or domain such as watch, cron, kanban, inspiration, connector, mcp, hook, heartbeat, federation, group, computer or notification. An empty query lists nonresident tools by domain. Each match returns its exact name, full guidance and input schema for product_tool_call.",
     inputSchema: Object.freeze({
       type: "object",
       additionalProperties: false,
@@ -163,6 +163,7 @@ function searchProductTools(definitions, { query, limit = 5 }) {
         .filter((term) => term.length >= 2),
     ),
   ];
+  const phrase = terms.length > 1 ? " " + terms.join(" ") + " " : null;
   if (terms.length === 0) {
     const index = {};
     for (const definition of candidates) {
@@ -178,6 +179,11 @@ function searchProductTools(definitions, { query, limit = 5 }) {
         domain = (DOMAIN_BY_TOOL.get(definition.name) || "").toLowerCase();
       const description = String(definition.description || "").toLowerCase();
       let score = 0;
+      // A complete phrase beats accidental substrings such as "up" in
+      // "group". Exact tool names still receive the highest weight.
+      if (phrase && name === terms.join("_")) score += 10;
+      else if (phrase && (" " + description.replace(/[^a-z0-9]+/gu, " ") + " ").includes(phrase))
+        score += 6;
       for (const term of terms) {
         if (name.split("_").includes(term)) score += 6;
         else if (name.includes(term)) score += 4;
@@ -199,7 +205,7 @@ function searchProductTools(definitions, { query, limit = 5 }) {
 }
 
 const RESIDENT_TOOL_INSTRUCTION =
-  "Only core Shoggoth product tools are loaded directly. Find any other Shoggoth tool with product_tool_search (by keyword or domain) and call it with product_tool_call using its exact name.";
+  "Only core Shoggoth tools are loaded directly. Use product_tool_search with the exact tool name when known, or a keyword or domain. Pass the returned name and matching arguments to product_tool_call.";
 
 module.exports = {
   RESIDENT_TOOL_RUNTIMES,

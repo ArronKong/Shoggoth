@@ -1,5 +1,5 @@
 import { legacyWatchHeader } from "./groupReply";
-import type { GroupChatMessage, WatchMessageDetails } from "../types";
+import { watchCardKinds, type GroupChatMessage, type WatchMessageDetails } from "../types";
 
 export function watchSourceHref(value?: string) {
   if (!value) return undefined;
@@ -44,7 +44,15 @@ export function watchMessage(text: string, notice?: Partial<WatchMessageDetails>
         typeof source.label === "string" &&
         (!source.detail || typeof source.detail === "string"),
     );
-    return { text, details: { title: name, sources } };
+    const { cardKind, watchId } = notice;
+    const card =
+      cardKind &&
+      watchCardKinds.includes(cardKind) &&
+      typeof watchId === "string" &&
+      /^watch-[a-f0-9]{64}$/.test(watchId)
+        ? { cardKind, watchId }
+        : {};
+    return { text, details: { title: name, sources, ...card } };
   }
   const title = name || legacyWatchHeader.exec(text)?.[1].replace(/\\([^\s])/gu, "$1") || "";
   const sources: WatchMessageDetails["sources"] = [];

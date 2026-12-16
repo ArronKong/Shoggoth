@@ -101,6 +101,8 @@ try {
               "native-session-menu",
               "native-session-menu-immersive",
               "native-session-menu-create",
+              "cron-live",
+              "cron-live-immersive",
               "cron-results-openclaw",
               "cron-results-hermes",
               "cron-results-shoggoth",

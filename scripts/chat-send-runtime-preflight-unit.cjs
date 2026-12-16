@@ -41,7 +41,22 @@ function fixture() {
   const calls = [],
     probes = [];
   const controller = createSessionRuntimeController({
-    productStore: { getAgentProfile: () => profile, getAgentRuntimeBindings: () => bindings },
+    productStore: {
+      getAgentProfile: () => profile,
+      getAgentRuntimeBindings: () => bindings,
+      resolveAgentRuntimeProfile(profileId, bindingId) {
+        assert.equal(profileId, profile.id);
+        const selected = bindings.bindings.find((item) => item.id === bindingId);
+        assert.ok(selected);
+        return {
+          ...profile,
+          runtime: selected.runtime,
+          runtimeProfileId: selected.runtimeProfileId,
+          runtimeAccountId: selected.runtimeAccountId,
+          bindingId,
+        };
+      },
+    },
     chatSessionStore: { getSession: () => session, getBinding: () => null },
     coordinator: { getRuntimeContext: () => null },
     facts: {

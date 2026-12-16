@@ -382,7 +382,9 @@ const textModel = (value) => {
     invalid();
   return result;
 };
-const memory = object({ search, textModel });
+const memoryFields = { search, textModel, temporal: bool, relations: bool };
+const memory = object(memoryFields);
+const agentMemory = object({ ...memoryFields, quickCapture: bool, preferences: bool });
 // Alias collisions use upstream's insertion order (last wins). Unlike Profile
 // maps, sorting these keys would change the user's model selection semantics.
 const models = (value) => {
@@ -508,7 +510,7 @@ const entries = (value) => {
       ["__proto__", "prototype", "constructor"].includes(key)
     )
       invalid();
-    shape[key] = object({ memory, models });
+    shape[key] = object({ memory: agentMemory, models });
   }
   return record(
     value,

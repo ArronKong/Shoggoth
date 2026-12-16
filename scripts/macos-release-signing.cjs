@@ -120,7 +120,7 @@ function verifyMacAppSigning(
   return marker;
 }
 
-module.exports = { macSigningPolicy, resolveMacSigning, verifyMacAppSigning };
+module.exports = { macSigningPolicy, resolveMacSigning, verifyMacAppSigning, UPGRADE_REQUIREMENT };
 module.exports.default = function checkMacSigningBeforePack(context) {
   if (context.electronPlatformName === "darwin") resolveMacSigning();
 };

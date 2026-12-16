@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { execute } = require("./shoggoth-memory-live-acceptance.cjs");
+const { execute, parse } = require("./shoggoth-memory-live-acceptance.cjs");
 const { assertInspirationChatOrigin, requiredTool } = require("./shoggoth-memory-live-worker.cjs");
 const {
   hasColorAnswer,
@@ -269,6 +269,7 @@ test("live recall shape evidence cannot retain arbitrary model text or keys", ()
     summary: privateText,
     [privateText]: privateText,
     tool: privateText,
+    ifNoNewEvidence: privateText,
     arguments: {
       path: privateText,
       query: privateText,
@@ -277,6 +278,7 @@ test("live recall shape evidence cannot retain arbitrary model text or keys", ()
     },
   };
   const shape = recallResponseShape({ text: JSON.stringify(response) });
+  assert.ok(shape.knownKeys.includes("ifNoNewEvidence"));
   assert.equal(shape.validJson, true);
   assert.equal(shape.unknownKeyCount, 1);
   assert.equal(shape.tool, "other");
@@ -397,6 +399,50 @@ test("plan mode lists both real-provider chains without touching credentials", a
   assert.equal(result.credentialFilesRead, false);
   assert.equal(result.providerCalls, 0);
   assert.ok(result.intendedSteps.includes("inspiration-chat-new-session-after-forget-search"));
+});
+
+test("paired first text excludes both warm-ups and reports the 5% target independently of transport", () => {
+  const { ordinaryTiming } = require("./shoggoth-memory-next-live-steps.cjs");
+  const rows = Array.from({ length: 21 }, (_, i) =>
+    [false, true].map((enabled) => ({
+      name: `paired-${enabled ? "on" : "off"}-${i}`,
+      enabled,
+      firstVisibleMs: !i ? 30000 : i === 20 ? 15000 : i === 19 ? (enabled ? 1050 : 1000) : 500 + i,
+    })),
+  )
+    .flat()
+    .reverse();
+  assert.deepEqual(ordinaryTiming(rows), {
+    off: { n: 20, p50Ms: 510, p95Ms: 1000 },
+    on: { n: 20, p50Ms: 510, p95Ms: 1050 },
+    p95DeltaMs: 50,
+    limitPercent: 5,
+    meetsGoal: true,
+  });
+  rows.find((row) => row.name === "paired-on-19").firstVisibleMs++;
+  assert.equal(ordinaryTiming(rows).meetsGoal, false);
+  assert.throws(() => ordinaryTiming(rows.slice(1)), /INCOMPLETE_ORDINARY_PAIRS/u);
+  assert.throws(() => ordinaryTiming([rows[1], ...rows.slice(1)]), /INCOMPLETE_ORDINARY_PAIRS/u);
+});
+
+test("next memory cases require explicit selection and default to an offline plan", async () => {
+  const suite = ["--suite", "next"],
+    args = [...suite, "--case", "dates-off"];
+  const result = await execute(parse(args));
+  assert.deepEqual(result.intendedSteps, ["dates-off"]);
+  assert.equal(result.credentialFilesRead, false);
+  assert.equal(result.providerCalls, 0);
+  for (const invalid of [
+    suite,
+    [...suite, "--case", "unknown"],
+    ["--case", "dates"],
+    [...args, "--mode", "live"],
+  ]) {
+    assert.throws(() => parse(invalid), { code: "MEMORY_LIVE_ARGS_INVALID" });
+  }
+  assert.throws(() => parse([...args, "--runtime", "opencode"]), {
+    code: "MEMORY_LIVE_RUNTIME_UNSUPPORTED",
+  });
 });
 
 test("Inspiration acceptance requires the product's direct chat-origin execution and user event", () => {

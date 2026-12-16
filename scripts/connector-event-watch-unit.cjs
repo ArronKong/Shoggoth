@@ -837,6 +837,127 @@ test("filesystem and Obsidian restrict change notifications to the approved dire
   assert.ok(events.every((e) => e.name === "wanted.md" && !Object.hasOwn(e, "text")));
 });
 
+// Simulate delayed or missing FSEvents deterministically. Leave the real
+// watcher test above intact, including its write inside ready().
+function directoryStream(t) {
+  const { EventEmitter } = require("node:events");
+  const { watchDirectory } = require("../app/agent-service/connector-watch-directory");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "watch-startup-")));
+  const root = path.join(dir, "notes");
+  fs.mkdirSync(root);
+  const st = fs.lstatSync(root, { bigint: true });
+  const row = { provider: "obsidian", resource: root, dirIdentity: st.dev + ":" + st.ino };
+  const signal = new AbortController(),
+    native = new EventEmitter(),
+    events = [];
+  const ready = Promise.withResolvers();
+  native.close = () => native.emit("close");
+  t.mock.method(fs, "watch", (target, options) => {
+    assert.equal(target, root);
+    options.signal.addEventListener("abort", native.close, { once: true });
+    return native;
+  });
+  t.after(() => {
+    signal.abort();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const start = () =>
+    watchDirectory(row, signal.signal, ready.resolve, (event) => events.push(event.data));
+  const put = (name, text = "private text") => fs.writeFileSync(path.join(root, name), text);
+  return { root, dir, row, signal, native, ready: ready.promise, events, start, put };
+}
+
+test("startup reconciles lost file events without duplicate alerts, hidden files, links or contents", {
+  skip: process.platform !== "darwin",
+  timeout: 5000,
+}, async (t) => {
+  const h = directoryStream(t);
+  for (const name of ["existing.md", "removed.md", "stable.md"]) h.put(name);
+  const watching = h.start();
+  await h.ready;
+  h.put("existing.md", "new private text");
+  h.put("native.md");
+  h.native.emit("change", "rename", "native.md");
+  h.put("lost.md");
+  h.put("quiet.txt");
+  h.put(".hidden.md");
+  fs.unlinkSync(path.join(h.root, "removed.md"));
+  fs.symlinkSync(path.join(h.root, "stable.md"), path.join(h.root, "link.md"));
+  await new Promise((resolve) => setTimeout(resolve, 420));
+  h.native.emit("change", "rename", "lost.md");
+  assert.deepEqual(
+    h.events.toSorted((a, b) => a.name.localeCompare(b.name)),
+    [
+      { name: "existing.md", change: "change" },
+      { name: "lost.md", change: "rename" },
+      { name: "native.md", change: "rename" },
+      { name: "removed.md", change: "rename" },
+    ],
+  );
+  h.put("lost.md", "genuinely newer content");
+  h.native.emit("change", "change", "lost.md");
+  assert.equal(h.events.length, 5);
+  h.signal.abort();
+  await watching;
+  h.native.emit("change", "change", "late.md");
+  assert.equal(h.events.length, 5);
+});
+
+test("live directory events during startup remain distinct from a missing file", {
+  skip: process.platform !== "darwin",
+  timeout: 5000,
+}, async (t) => {
+  const h = directoryStream(t);
+  h.row.provider = "filesystem";
+  h.put("item");
+  const watching = h.start();
+  await h.ready;
+  fs.unlinkSync(path.join(h.root, "item"));
+  h.native.emit("change", "rename", "item");
+  fs.mkdirSync(path.join(h.root, "item"));
+  h.native.emit("change", "rename", "item");
+  h.native.emit("change", "change", "item");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(h.events, [
+    { name: "item", change: "rename" },
+    { name: "item", change: "rename" },
+    { name: "item", change: "change" },
+  ]);
+  h.signal.abort();
+  await watching;
+});
+
+test("startup drops a replaced directory and cannot notify after cancellation", {
+  skip: process.platform !== "darwin",
+  timeout: 5000,
+}, async (t) => {
+  const h = directoryStream(t);
+  const watching = h.start();
+  await h.ready;
+  fs.renameSync(h.root, path.join(h.dir, "previous"));
+  fs.mkdirSync(h.root);
+  h.put("foreign.md");
+  await assert.rejects(watching, { code: "WATCH_SOURCE_DENIED" });
+  assert.deepEqual(h.events, []);
+});
+
+test("a partial startup listing never invents changes and live filesystem events still flow", {
+  skip: process.platform !== "darwin",
+  timeout: 5000,
+}, async (t) => {
+  const h = directoryStream(t);
+  h.row.provider = "filesystem";
+  for (let i = 0; i < 513; i++) h.put("existing-" + i);
+  const watching = h.start();
+  await h.ready;
+  h.put("real.txt");
+  h.native.emit("change", "rename", "real.txt");
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.deepEqual(h.events, [{ name: "real.txt", change: "rename" }]);
+  h.signal.abort();
+  await watching;
+});
+
 test("real NDJSON stream only forwards complete records and releases the producer on cancellation", async (t) => {
   const { streamLines } = require("../app/agent-service/connector-watch-streams");
   const controller = new AbortController(),

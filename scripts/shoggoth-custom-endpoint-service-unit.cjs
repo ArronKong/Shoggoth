@@ -43,7 +43,7 @@ function fixture() {
   const providerService = new ProviderService({
     productStore,
     secretStore,
-    protocolValidator: async () => ({ parsedBy: "codex-0.170.0" }),
+    protocolValidator: async () => ({ parsedBy: "codex-0.177.4" }),
     runtimePool: { stop: async () => {} },
   });
   const profileServiceController = createProfileServiceController({

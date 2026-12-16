@@ -21,6 +21,64 @@ const writeJson = (file, value) => {
 (async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-release-checks-"));
   try {
+    const backgrounds = require("./package-immersive-backgrounds.cjs");
+    const ui = "app/manage-ui/dist";
+    const projectDir = path.join(scratch, "videos");
+    const output = path.join(projectDir, ui);
+    fs.mkdirSync(path.join(output, "immersive"), { recursive: true });
+    fs.writeFileSync(path.join(output, "glass-bg.mp4"), "base");
+    for (const phase of [
+      "offline",
+      "starting",
+      "idle",
+      "waiting",
+      "thinking",
+      "tool",
+      "responding",
+      "error",
+    ]) {
+      fs.writeFileSync(
+        path.join(output, "immersive", `${phase}.mp4`),
+        phase === "thinking" ? "real" : "base",
+      );
+    }
+    const files = [{ filter: ["app/**/*"] }];
+    const packager = {
+      projectDir,
+      config: { files },
+      info: {
+        tempDirManager: {
+          createTempDir: () => fs.mkdtempSync(path.join(scratch, "video-stage-")),
+        },
+      },
+    };
+    await backgrounds.default({ packager });
+    await backgrounds.default({ packager });
+    assert.equal(files.length, 2, "two architectures sharing a config must reuse one alias tree");
+    assert.ok(files[0].filter.includes(`!${ui}/immersive/idle.mp4`));
+    assert.ok(
+      !files[0].filter.includes(`!${ui}/immersive/thinking.mp4`),
+      "preserve a distinct same-size clip",
+    );
+    assert.ok(
+      fs.lstatSync(path.join(output, "immersive/idle.mp4")).isFile(),
+      "Vite output stays unchanged",
+    );
+    const videoStage = path.join(scratch, "video-archive");
+    fs.cpSync(files[1].from, path.join(videoStage, files[1].to), {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
+    fs.copyFileSync(
+      path.join(output, "immersive/thinking.mp4"),
+      path.join(videoStage, ui, "immersive/thinking.mp4"),
+    );
+    const videoArchive = path.join(scratch, "videos.asar");
+    await asar.createPackage(videoStage, videoArchive);
+    backgrounds.verifyPackagedBackgrounds(videoArchive);
+    assert.equal(asar.extractFile(videoArchive, `${ui}/immersive/idle.mp4`).toString(), "base");
+    assert.equal(asar.extractFile(videoArchive, `${ui}/immersive/thinking.mp4`).toString(), "real");
+
     const repo = path.join(scratch, "repo");
     writeJson(path.join(repo, "package-lock.json"), {
       packages: {

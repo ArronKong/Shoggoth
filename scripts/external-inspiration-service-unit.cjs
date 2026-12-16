@@ -94,7 +94,7 @@ function fixture(t, options = {}) {
     store,
     client,
     prompt: (execution) => service.buildPrompt(execution, true),
-    pollMs: 60000,
+    pollMs: options.pollMs ?? 60000,
     sanitizeSummary: (value) => (value?.includes("SECRET") ? null : value),
   });
   const dispatcher = {
@@ -679,6 +679,79 @@ test("lost dispatch receipt and replacement App reconcile without repeating the 
   });
   await f.call("cancel", { id: idea.id, runId, operationId: id() });
   assert.equal(f.service.view(idea.id).status, "canceled");
+});
+
+test("unknown runs keep polling past five minutes without replaying the prompt", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, { uncertainStart: true, pollMs: 1500 }),
+    idea = await f.create();
+  const { runId } = (await f.call("start", f.params(idea))).idea.latestExecution;
+  await f.settle(runId);
+  f.snapshots.set(runId, { status: "unknown", errorCode: "EXTERNAL_EXECUTION_UNCONFIRMED" });
+  await f.restart();
+  const gets = () => f.calls.filter((call) => call.method.endsWith(".get")).length;
+  assert.equal(gets(), 1);
+  for (const seconds of [5, 10, 20, 40, 60, 60, 60]) {
+    const before = gets();
+    t.mock.timers.tick(seconds * 1000 - 1);
+    await flush();
+    assert.equal(gets(), before);
+    t.mock.timers.tick(1);
+    await f.settle(runId);
+    assert.equal(gets(), before + 1);
+  }
+  t.mock.timers.tick(45_000); // 300 seconds since recovery began.
+  await flush();
+  assert.equal(gets(), 8);
+  f.snapshots.set(runId, { status: "completed", resultSummary: "完成", finishedAt: Date.now() });
+  t.mock.timers.tick(15_000);
+  await f.settle(runId);
+  assert.equal(f.service.view(idea.id).status, "completed");
+  t.mock.timers.tick(120_000);
+  await flush();
+  assert.equal(gets(), 9);
+  assert.equal(f.calls.filter((call) => call.method.endsWith(".start")).length, 1);
+});
+
+test("polling resets per run on recovery and restart, and cancellation clears pending checks", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = fixture(t, { uncertainStart: true, pollMs: 1500 });
+  const unknown = { status: "unknown", errorCode: "EXTERNAL_EXECUTION_UNCONFIRMED" };
+  const start = async (agentId) => {
+    const idea = await f.create();
+    const { runId } = (await f.call("start", { ...f.params(idea), agentId })).idea.latestExecution;
+    await f.settle(runId);
+    f.snapshots.set(runId, unknown);
+    return { id: idea.id, runId };
+  };
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    await flush();
+  };
+  const gets = (run) =>
+    f.calls.filter((call) => call.params.runId === run.runId && call.method.endsWith(".get"))
+      .length;
+  const a = await start("main");
+  await tick(5000);
+  const b = await start("another-agent");
+  await tick(5000);
+  assert.deepEqual([gets(a), gets(b)], [1, 1]);
+  f.snapshots.set(a.runId, { status: "running" });
+  await f.reconcile(a.runId);
+  f.snapshots.set(a.runId, unknown);
+  await tick(1500);
+  assert.equal(gets(a), 3);
+  await tick(5000);
+  assert.deepEqual([gets(a), gets(b)], [4, 1]);
+  await f.call("cancel", { ...b, operationId: id() });
+  assert.equal(f.service.view(b.id).status, "canceled");
+  await f.restart();
+  await tick(5000);
+  assert.deepEqual([gets(a), gets(b)], [6, 2]);
+  f.service.close();
+  await tick(120_000);
+  assert.deepEqual([gets(a), gets(b)], [6, 2]);
+  assert.equal(f.calls.filter((call) => call.method.endsWith(".start")).length, 2);
 });
 
 test("cancel during preparation is durable and never starts a model", async (t) => {

@@ -331,6 +331,125 @@ function hostFor(f, run) {
   ).host;
 }
 
+test("a report delivered during an input wait reaches the same suspended turn, separate from user answers", {
+  timeout: 60_000,
+}, async (t) => {
+  const {
+    createMcpStdioHandler,
+    MCP_STDIO_PROTOCOL_VERSION,
+  } = require("../app/shoggoth-mcp-helper");
+  const f = await open(t);
+  const session = f.createSession();
+  const parent = await f.send(
+    session.sessionKey,
+    "op-input-report",
+    "Research and schedule updates.",
+  );
+  const { task: job } = await callTool(f, parent, "background_task_start", {
+    brief: "Private brief: check releases.",
+  });
+  const bg = await childRun(f, job.taskId);
+  const ref = f.service.workRunCoordinator.getRun(parent.id).runtimeTurnRef;
+  const handler = createMcpStdioHandler({
+    runtimeProfileId: ref.runtimeProfileId,
+    runtimeAccountId: ref.runtimeAccountId,
+    sessionToken: crypto.randomBytes(32).toString("base64url"),
+    requestService: async () => assert.fail("no polling"),
+  });
+  t.after(() => handler.close());
+  await handler({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: MCP_STDIO_PROTOCOL_VERSION,
+      capabilities: { elicitation: {} },
+      clientInfo: { name: "fixture", version: "1.0" },
+    },
+  });
+  const ask = (id) =>
+    handler(
+      {
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: {
+          name: "request_user_input",
+          arguments: {
+            questions: [{ header: "Frequency", question: "How often?", id: "frequency" }],
+          },
+        },
+      },
+      {
+        requestClient: (_, params) =>
+          hostFor(f, parent).request(
+            "mcpServer/elicitation/request",
+            {
+              ...params,
+              serverName: "shoggoth",
+              mode: "form",
+              threadId: ref.sessionId,
+              turnId: ref.turnId,
+            },
+            id,
+          ),
+      },
+    );
+  const wait = async () => {
+    const current = () => f.service.workRunCoordinator.getRun(parent.id);
+    await waitUntil(
+      () => current().status === "waiting_input",
+      "parent waiting for input",
+      TIMEOUT,
+    );
+    return current().waitingRequestId;
+  };
+  const answer = (requestId) =>
+    rpc(f, "run.input.respond", {
+      runId: parent.id,
+      requestId,
+      operationId: crypto.randomUUID(),
+      createdAt: Date.now(),
+      action: "submit",
+      answers: { frequency: "每3天检查一次" },
+    });
+  const first = ask(2);
+  const requestId = await wait();
+  await f.complete(bg, "Private report text");
+  await delivered(f, session);
+  await answer(requestId);
+  const result = (await first).result;
+  const answers = { frequency: { answers: ["每3天检查一次"] } };
+  assert.deepEqual(result.structuredContent.answers, answers);
+  assert.deepEqual(result.structuredContent.deliveredBackgroundReports, [
+    { taskId: job.taskId, generation: 1, status: "completed" },
+  ]);
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  assert.doesNotMatch(JSON.stringify(result), /Private|workspace|sessionKey/u);
+  const history = await rpc(f, "chat.history", {
+    sessionKey: session.sessionKey,
+    cursor: null,
+    limit: 20,
+  });
+  const rows = history.messages
+    .filter((item) => item.type === "text")
+    .slice(-3)
+    .map((item) => item.payload.message);
+  assert.equal(rows[0].shoggoth.promptRequestId, requestId);
+  assert.equal(rows[1].shoggoth.backgroundTaskReport.taskId, job.taskId);
+  assert.equal(rows[2].shoggoth.promptRequestId, requestId);
+  assert.equal(rows[2].content[0].text, "每3天检查一次");
+  const second = ask(3);
+  await answer(await wait());
+  assert.deepEqual(
+    (await second).result.structuredContent,
+    { answers },
+    "previous reports do not recur",
+  );
+  await f.complete(parent, "Done.");
+  assert.equal(reports(f, session).length, 1);
+});
+
 async function interrupt(f, run) {
   const current = f.service.workRunCoordinator.getRun(run.id);
   const raw = hostFor(f, run);
@@ -710,19 +829,20 @@ test("cross runtime: each supported binding reports back to the same Agent's ori
     "opencode",
     "pi",
   ]);
+  // The registry keeps disabled bindings for saved history. Only the bindings
+  // enabled by this release are eligible to receive a new dispatch.
+  const available = [...BACKGROUND_TASK_RUNTIMES].filter(isRuntimeAvailable).sort();
+  assert.ok(available.includes("codex"));
   const source = ownSession(f);
   let reportCount = 0;
-  for (const runtime of BACKGROUND_TASK_RUNTIMES) {
+  for (const runtime of available) {
     const parent = await f.send(
       source.sessionKey,
       `ask-${runtime}`,
       `Use ${runtime} for the research.`,
     );
     const listed = await callTool(f, parent, "background_task_get", {});
-    assert.deepEqual(
-      listed.bindings.map((b) => b.runtime).sort(),
-      [...BACKGROUND_TASK_RUNTIMES].sort(),
-    );
+    assert.deepEqual(listed.bindings.map((b) => b.runtime).sort(), available);
     const binding = f.binding(runtime);
     const { task: started } = await callTool(f, parent, "background_task_start", {
       brief: "Research",
@@ -785,6 +905,16 @@ test("cross runtime: each supported binding reports back to the same Agent's ori
   const otherBinding = service.productStore.getAgentRuntimeBindings(other.id).bindings[0];
   const before = service.backgroundTaskStore.list({}).length;
   const asker = await f.send(source.sessionKey, "op-cross-refuse", "Try other runtimes.");
+  for (const runtime of BACKGROUND_TASK_RUNTIMES)
+    if (!isRuntimeAvailable(runtime)) {
+      await expectCode(
+        callTool(f, asker, "background_task_start", {
+          brief: "disabled runtime",
+          bindingRef: runtime,
+        }),
+        "BACKGROUND_TASK_BINDING_UNAVAILABLE",
+      );
+    }
   await expectCode(
     callTool(f, asker, "background_task_start", { brief: "foreign", bindingRef: otherBinding.id }),
     "BACKGROUND_TASK_BINDING_UNAVAILABLE",

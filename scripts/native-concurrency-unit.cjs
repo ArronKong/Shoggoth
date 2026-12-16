@@ -108,6 +108,7 @@ async function fixture(t, options = {}) {
       dispatcher,
       chatSessionStore: sessions,
       inbox,
+      contextCompiler: options.contextCompiler,
       getNativeRuntimeConfig,
       startupGate,
       runExecutionStore: options.runExecutionStore,
@@ -377,6 +378,73 @@ test("backend budget stays four across Profiles even with a higher account limit
   f.host.complete(a.run);
   await until(() => f.coordinator.getRun(fifth.run.id).status === "running");
   assert.equal(f.host.turnStarts, 5);
+});
+
+test("Cron retry ticks keep provisional snapshots off disk until a writable slot is available", async (t) => {
+  const { ContextSnapshotStore } = require("../app/agent-service/context-snapshot-store");
+  let store,
+    attempts = 0;
+  const f = await fixture(t, {
+    contextCompiler: {
+      compile(input) {
+        return store.create(
+          {
+            schemaVersion: 1,
+            runId: input.run.id,
+            profileId: input.profile.id,
+            createdAt: ++attempts,
+            revisions: {},
+            blocks: [],
+            developerInstructions: "safe",
+            dynamicContext: "attempt " + attempts,
+          },
+          input.stageSnapshotWrite,
+        );
+      },
+    },
+  });
+  store = new ContextSnapshotStore({ paths: f.paths });
+  store.open();
+  const workspace = fs.mkdtempSync(path.join(f.root, "cron-"));
+  const active = await f.send(await f.session(f.profile, workspace));
+  const run = f.dispatcher.enqueue({
+    id: randomUUID(),
+    source: "cron",
+    sourceId: randomUUID(),
+    idempotencyKey: randomUUID(),
+    profileId: f.profile.id,
+    workspace,
+    retryOf: null,
+  });
+  const ack = await f.coordinator.executeDomainRun({
+    runId: run.id,
+    operationId: domainOperationId(run),
+    threadSource: domainThreadSource(run, "new"),
+    threadId: null,
+    prompt: "wait",
+  });
+  assert.equal(ack.reason, "WORKSPACE_WRITE_BUSY");
+  const files = () =>
+    fs.readdirSync(path.join(f.paths.agentsDir, f.profile.id, "context-snapshots"));
+  assert.equal(attempts, 2);
+  assert.equal(files().length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal(attempts, 2, "timer retry parked behind writer");
+  await f.coordinator.capacityChanged();
+  assert.equal(attempts, 3, "explicit wake-up rechecks sources");
+  assert.equal(files().length, 1);
+  f.host.complete(active.run);
+  await until(() => f.dispatcher.getRun(run.id).status === "running");
+  assert.equal(files().length, 2);
+  const admitted = f.dispatcher.getRun(run.id);
+  assert.equal(
+    store.get(run.profileId, admitted.contextSnapshotId).dynamicContext,
+    "attempt " + attempts,
+  );
+  assert.equal(f.host.turnStarts, 2);
+  f.host.complete(admitted);
+  await until(() => f.dispatcher.getRun(run.id).status === "completed");
+  store.close();
 });
 
 test("same session and explicit writable workspace remain exclusive across accounts", async (t) => {

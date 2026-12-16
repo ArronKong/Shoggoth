@@ -114,6 +114,8 @@ class CodexAutomationWorkRunStore {
           ["source", "sourceId", "profileId", "workspace", "status", "retryOf"].every(
             (key) => query[key] === undefined || run[key] === query[key],
           ) &&
+          (query.activeOnly !== true || ACTIVE.has(run.status)) &&
+          (query.liveOnly !== true || live(run)) &&
           (query.runtimeSessionId === undefined ||
             run.runtimeSessionRef?.sessionId === query.runtimeSessionId),
       )
@@ -169,7 +171,7 @@ class CodexAutomationWorkRunStore {
     if (
       ACTIVE.has(run.status) &&
       run.runtimeSessionRef &&
-      [...this.runs.values(), ...this.productStore.listWorkRuns()].some(
+      [...this.runs.values(), ...this.productStore.listWorkRuns({ activeOnly: true })].some(
         (prior) =>
           prior.id !== run.id &&
           ACTIVE.has(prior.status) &&

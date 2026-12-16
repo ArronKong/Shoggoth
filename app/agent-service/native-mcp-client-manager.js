@@ -1,5 +1,6 @@
 "use strict";
 
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const {
@@ -9,6 +10,8 @@ const {
   UnsupportedProtocolVersionError,
   ProtocolErrorCode,
   SdkHttpError,
+  SdkError,
+  SdkErrorCode,
 } = require("@modelcontextprotocol/client");
 const {
   endpointOf,
@@ -37,21 +40,86 @@ const {
 } = require("./flightaware-mcp-launch");
 const { GoogleWorkspaceCliClient, isGoogleWorkspaceCommand } = require("./google-workspace-cli");
 const { isGeminiNotebookOAuth } = require("./gemini-notebook-oauth");
-// The SDK requires a finite response timer. Progress renews this idle window;
-// there is no maximum total duration. Cancellation still uses the owning signal.
-const MCP_PROGRESS_IDLE_TIMEOUT_MS = 60 * 60_000;
 
 const PROTOCOL_VERSION = "2024-11-05";
 // This revision is supported by the bundled SDK's explicit negotiation mode.
 // Keep legacy servers on their existing handshake unless the peer rejects it.
 const MODERN_PROTOCOL_VERSION = "2026-07-28";
 const START_TIMEOUT_MS = 90_000;
+// Only time spent waiting for a tool reply counts. Approvals happen outside
+// these transports. A progressing call has no total wall-clock deadline.
 const CALL_TIMEOUT_MS = 120_000;
+const CONSECUTIVE_TIMEOUT_THRESHOLD = 3;
+const callFailures = new WeakMap();
+function callFailure(error, kind = "request") {
+  callFailures.set(error, kind);
+  return error;
+}
+function idleTimeout(sent) {
+  return callFailure(
+    sent
+      ? clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用超时，结果未知，未自动重发")
+      : clientError("MCP_SERVER_TIMEOUT", "MCP Server 调用超时"),
+    "timeout",
+  );
+}
 const MAX_STDOUT_BYTES = 1024 * 1024;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_TOOLS = 256;
+const MAX_STARTUP_PREAMBLE_LINES = 64;
+const MAX_STARTUP_PREAMBLE_BYTES = 16 * 1024;
+const MAX_STDERR_BYTES = 8 * 1024;
+const STDERR_FLUSH_WAIT_MS = 50;
+const DOCKER_DAEMON_UNAVAILABLE_PATTERN =
+  /(?:cannot connect to the docker daemon|is the docker daemon running|docker daemon is not running|failed to connect to the docker api|error during connect:.*(?:docker\.sock|dockerdesktoplinuxengine|docker_engine))/iu;
+const DOCKER_IMAGE_UNAVAILABLE_PATTERN =
+  /(?:pull access denied|manifest (?:for .+ not found|unknown)|repository does not exist or may require 'docker login')/iu;
 const OFFICIAL_SESSION_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+class BoundedUtf8RingBuffer {
+  constructor(maxBytes = MAX_STDERR_BYTES) {
+    this.maxBytes = maxBytes;
+    this.chunks = [];
+    this.bytes = 0;
+    this.truncated = false;
+  }
+  push(chunk) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    if (!buf.length) return;
+    if (buf.length >= this.maxBytes) {
+      this.chunks = [Buffer.from(buf.subarray(buf.length - this.maxBytes))];
+      this.bytes = this.maxBytes;
+      this.truncated = true;
+      return;
+    }
+    this.chunks.push(buf);
+    this.bytes += buf.length;
+    while (this.bytes > this.maxBytes && this.chunks.length > 0) {
+      const overflow = this.bytes - this.maxBytes;
+      const head = this.chunks[0];
+      if (head.length <= overflow) {
+        this.chunks.shift();
+        this.bytes -= head.length;
+      } else {
+        this.chunks[0] = head.subarray(overflow);
+        this.bytes -= overflow;
+      }
+      this.truncated = true;
+    }
+  }
+  toString() {
+    if (!this.chunks.length) return "";
+    let combined =
+      this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.bytes);
+    if (this.truncated) {
+      let start = 0;
+      while (start < combined.length && (combined[start] & 0xc0) === 0x80) start += 1;
+      if (start > 0) combined = combined.subarray(start);
+    }
+    return combined.toString("utf8");
+  }
+}
 
 function clientError(code, message) {
   return serviceError(code, message);
@@ -148,6 +216,9 @@ function boundedJson(value) {
 class StdioMcpClient {
   constructor(spec, options = {}) {
     this.spec = spec;
+    this.connectorSpec = options.connectorSpec || null;
+    this.secretValues = options.secretValues || null;
+    this.logger = options.logger || console;
     this.spawn = options.spawn || spawn;
     this.env = options.env || process.env;
     this.secretEnv = options.secretEnv || {};
@@ -156,6 +227,7 @@ class StdioMcpClient {
     this.trustedTicketmasterBridge = options.trustedTicketmasterBridge === true;
     this.trustedFlightawareBridge = options.trustedFlightawareBridge === true;
     this.timeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
+    this.callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
     this.child = null;
     this.exitPromise = null;
     this.buffer = "";
@@ -163,6 +235,78 @@ class StdioMcpClient {
     this.pending = new Map();
     this.ready = null;
     this.closed = false;
+    this.initialized = false;
+    this.startupPreamble = [];
+    this.startupPreambleLines = 0;
+    this.startupPreambleBytes = 0;
+    this.stderrBuffer = new BoundedUtf8RingBuffer(options.maxStderrBytes || MAX_STDERR_BYTES);
+    this.stderrEnded = false;
+    this.exitHandled = false;
+  }
+  _scrub(value) {
+    const envelopes = [];
+    if (this.secretValues) envelopes.push(this.secretValues);
+    if (this.secretEnv && Object.keys(this.secretEnv).length)
+      envelopes.push({ env: this.secretEnv });
+    return scrub(value, this.connectorSpec || this.spec, ...envelopes);
+  }
+  scrubbedStderr() {
+    return this._scrub(this.stderrBuffer.toString());
+  }
+  scrubbedStartupPreamble() {
+    return this._scrub(this.startupPreamble.join("\n"));
+  }
+  _diagnostics() {
+    const stderr = this.scrubbedStderr();
+    const startupPreamble = this.scrubbedStartupPreamble();
+    if (!stderr && !startupPreamble) return null;
+    return { stderr, startupPreamble };
+  }
+  _error(code, message, diagnostics = null) {
+    const error = clientError(code, message);
+    if (diagnostics && (diagnostics.stderr || diagnostics.startupPreamble))
+      error.diagnostics = diagnostics;
+    return error;
+  }
+  _classifyStartupFailure(defaultCode, defaultMessage) {
+    if (!this.initialized) {
+      const stderr = this.scrubbedStderr();
+      if (DOCKER_DAEMON_UNAVAILABLE_PATTERN.test(stderr)) {
+        return {
+          code: "MCP_DOCKER_DAEMON_UNAVAILABLE",
+          message: CONNECTOR_PUBLIC_MESSAGES.MCP_DOCKER_DAEMON_UNAVAILABLE,
+        };
+      }
+      if (DOCKER_IMAGE_UNAVAILABLE_PATTERN.test(stderr)) {
+        return {
+          code: "MCP_PACKAGE_IMAGE_UNAVAILABLE",
+          message: CONNECTOR_PUBLIC_MESSAGES.MCP_PACKAGE_IMAGE_UNAVAILABLE,
+        };
+      }
+    }
+    return { code: defaultCode, message: defaultMessage };
+  }
+  _logDiagnostics(code, { exitCode = null, signal = null, reason = null } = {}) {
+    if (this.closed) return;
+    const diagnostics = this._diagnostics();
+    const stderr = diagnostics?.stderr?.trim() || "";
+    const preamble = diagnostics?.startupPreamble?.trim() || "";
+    if (!stderr && !preamble) return;
+    const meta = [code];
+    if (reason) meta.push(`reason=${reason}`);
+    if (exitCode !== null && exitCode !== undefined) meta.push(`exitCode=${exitCode}`);
+    if (signal) meta.push(`signal=${signal}`);
+    const parts = [`[mcp-stdio] ${meta.join(" ")}`];
+    if (stderr) parts.push(`stderr=${stderr}`);
+    if (preamble) parts.push(`preamble=${preamble}`);
+    this.logger?.warn?.(parts.join(" | "));
+  }
+  _handleExit(exitCode, signal) {
+    if (this.exitHandled || this.closed) return;
+    this.exitHandled = true;
+    const classified = this._classifyStartupFailure("MCP_SERVER_EXITED", "MCP Server 已退出");
+    this._logDiagnostics(classified.code, { exitCode, signal });
+    this._failAll(classified.code, classified.message, this._diagnostics());
   }
   start() {
     if (this.ready) return this.ready;
@@ -187,11 +331,41 @@ class StdioMcpClient {
       this.child.once("exit", resolve);
       this.child.once("error", resolve);
     });
+    this.child.stdin?.on("error", () => {});
     this.child.stdout.setEncoding("utf8");
     this.child.stdout.on("data", (chunk) => this._consume(chunk));
-    this.child.stderr?.resume();
-    this.child.on("error", () => this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败"));
-    this.child.on("exit", () => this._failAll("MCP_SERVER_EXITED", "MCP Server 已退出"));
+    if (this.child.stderr) {
+      this.child.stderr.on("data", (chunk) => this.stderrBuffer.push(chunk));
+      this.child.stderr.once("end", () => {
+        this.stderrEnded = true;
+      });
+    } else {
+      this.stderrEnded = true;
+    }
+    this.child.on("error", () => {
+      this._logDiagnostics("MCP_SERVER_START_FAILED", { reason: "spawn-error" });
+      this._failAll("MCP_SERVER_START_FAILED", "MCP Server 启动失败", this._diagnostics());
+    });
+    this.child.on("exit", (exitCode, signal) => {
+      if (this.closed) return;
+      if (this.stderrEnded) {
+        this._handleExit(exitCode, signal);
+        return;
+      }
+      let settled = false;
+      const finishExit = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(flushTimer);
+        this.child?.stderr?.removeListener("end", finishExit);
+        this.child?.removeListener("close", finishExit);
+        this._handleExit(exitCode, signal);
+      };
+      const flushTimer = setTimeout(finishExit, STDERR_FLUSH_WAIT_MS);
+      flushTimer.unref?.();
+      this.child.stderr?.once("end", finishExit);
+      this.child.once("close", finishExit);
+    });
     const initialized = await this.request(
       "initialize",
       {
@@ -210,6 +384,7 @@ class StdioMcpClient {
     ) {
       throw clientError("MCP_SERVER_RESPONSE_INVALID", "MCP Server 初始化响应无效");
     }
+    this.initialized = true;
     this.supportsResourceRead = !!initialized.capabilities?.resources;
     this.supportsResourceWatch = initialized.capabilities?.resources?.subscribe === true;
     this.notify("notifications/initialized", {});
@@ -219,7 +394,12 @@ class StdioMcpClient {
     if (this.closed) return;
     this.buffer += chunk;
     if (Buffer.byteLength(this.buffer, "utf8") > MAX_STDOUT_BYTES) {
-      this._failAll("MCP_SERVER_RESPONSE_TOO_LARGE", "MCP Server 输出超过容量上限");
+      this._logDiagnostics("MCP_SERVER_RESPONSE_TOO_LARGE", { reason: "stdout-limit" });
+      this._failAll(
+        "MCP_SERVER_RESPONSE_TOO_LARGE",
+        "MCP Server 输出超过容量上限",
+        this._diagnostics(),
+      );
       void this.close();
       return;
     }
@@ -230,20 +410,42 @@ class StdioMcpClient {
       this.buffer = this.buffer.slice(newline + 1);
       if (!line) continue;
       let message;
+      let validJsonRpc = true;
       try {
         message = JSON.parse(line);
       } catch {
-        this._failAll("MCP_SERVER_RESPONSE_INVALID", "MCP Server 输出不是 JSON-RPC");
-        void this.close();
-        return;
+        validJsonRpc = false;
       }
       if (
-        !message ||
-        typeof message !== "object" ||
-        Array.isArray(message) ||
-        message.jsonrpc !== "2.0"
+        validJsonRpc &&
+        (!message ||
+          typeof message !== "object" ||
+          Array.isArray(message) ||
+          message.jsonrpc !== "2.0")
       ) {
-        this._failAll("MCP_SERVER_RESPONSE_INVALID", "MCP Server 输出不是 JSON-RPC 消息");
+        validJsonRpc = false;
+      }
+      if (!validJsonRpc) {
+        if (!this.initialized) {
+          const lineBytes = Buffer.byteLength(line, "utf8");
+          if (
+            this.startupPreambleLines + 1 <= MAX_STARTUP_PREAMBLE_LINES &&
+            this.startupPreambleBytes + lineBytes <= MAX_STARTUP_PREAMBLE_BYTES
+          ) {
+            this.startupPreambleLines += 1;
+            this.startupPreambleBytes += lineBytes;
+            this.startupPreamble.push(line);
+            continue;
+          }
+        }
+        this._logDiagnostics("MCP_SERVER_RESPONSE_INVALID", {
+          reason: this.initialized ? "invalid-jsonrpc" : "preamble-limit-exceeded",
+        });
+        this._failAll(
+          "MCP_SERVER_RESPONSE_INVALID",
+          "MCP Server 输出不是 JSON-RPC",
+          this._diagnostics(),
+        );
         void this.close();
         return;
       }
@@ -256,6 +458,20 @@ class StdioMcpClient {
         continue;
       }
       if (!Object.hasOwn(message, "id")) {
+        if (message.method === "notifications/progress") {
+          const { progressToken, progress, total } = message.params ?? {};
+          const request = this.pending.get(String(progressToken));
+          if (
+            request?.method === "tools/call" &&
+            request.id === progressToken &&
+            Number.isFinite(progress) &&
+            progress > request.lastProgress &&
+            (total === undefined || (Number.isFinite(total) && total >= progress))
+          ) {
+            request.lastProgress = progress;
+            request.renew();
+          }
+        }
         if (message.method === "notifications/resources/updated")
           this.onResourceUpdate?.(message.params?.uri);
         continue;
@@ -263,10 +479,13 @@ class StdioMcpClient {
       const pending = this.pending.get(String(message.id));
       if (!pending) continue;
       this.pending.delete(String(message.id));
-      clearTimeout(pending.timer);
+      // A reply belongs to one request. A broken frame or a dead process
+      // still fails the transport through _failAll, above.
+      const rejectReply = (error) =>
+        pending.reject(pending.method === "tools/call" ? callFailure(error) : error);
       if (message.error) {
         if (pending.method === "tools/call" && isInvalidParamsReply(message, pending.id)) {
-          pending.reject(createMcpRemoteArgumentRejection());
+          rejectReply(createMcpRemoteArgumentRejection());
           continue;
         }
         // Only our validated bridge can report this private runtime condition.
@@ -285,7 +504,7 @@ class StdioMcpClient {
           trustedBusinessError &&
           message.error.message === "OFFICIAL_SKILL_OPERATION_UNCERTAIN"
         ) {
-          pending.reject(
+          rejectReply(
             clientError(
               "MCP_SERVER_RESULT_UNKNOWN",
               "MCP 调用结果未知，请先在服务商应用核实，未自动重发",
@@ -294,24 +513,24 @@ class StdioMcpClient {
         } else if (officialCode && pending.officialAccountCall) {
           // The account controller consumes official DTO codes. Business-tool
           // aliases such as MCP_AUTH_REQUIRED would erase the provider's cause.
-          pending.reject(clientError(officialCode, OFFICIAL_SKILL_PUBLIC_MESSAGES[officialCode]));
+          rejectReply(clientError(officialCode, OFFICIAL_SKILL_PUBLIC_MESSAGES[officialCode]));
         } else if (
           trustedBusinessError &&
           message.error.message === "OFFICIAL_SKILL_AUTH_REQUIRED"
         ) {
-          pending.reject(
+          rejectReply(
             clientError("MCP_AUTH_REQUIRED", "请先在 Shopify 连接器中连接个人 Shop 账号"),
           );
         } else if (
           trustedBusinessError &&
           message.error.message === "OFFICIAL_SKILL_DOORDASH_AUTH_REQUIRED"
         ) {
-          pending.reject(clientError("MCP_AUTH_REQUIRED", "请先在 DoorDash 连接器中授权个人账号"));
+          rejectReply(clientError("MCP_AUTH_REQUIRED", "请先在 DoorDash 连接器中授权个人账号"));
         } else if (
           trustedBusinessError &&
           message.error.message === "OFFICIAL_SKILL_APPROVAL_REQUIRED"
         ) {
-          pending.reject(
+          rejectReply(
             clientError(
               "MCP_CONNECTOR_NOT_READY",
               "DoorDash 尚未允许此账号使用当前功能，请在连接器中核对使用资格或功能权限",
@@ -321,7 +540,7 @@ class StdioMcpClient {
           trustedBusinessError &&
           message.error.message === "OFFICIAL_SKILL_PURCHASE_REVIEW_REQUIRED"
         ) {
-          pending.reject(
+          rejectReply(
             clientError(
               "MCP_SERVER_REQUEST_INVALID",
               "订单需要重新预览并确认，或在官方结账页面完成",
@@ -331,14 +550,14 @@ class StdioMcpClient {
           trustedBusinessError &&
           message.error.message === "OFFICIAL_SKILL_SESSION_REQUIRED"
         ) {
-          pending.reject(
+          rejectReply(
             clientError(
               "OFFICIAL_SKILL_SESSION_REQUIRED",
               "支付需要有效的当前会话，请从助理会话重新发起",
             ),
           );
         } else if (officialCode) {
-          pending.reject(clientError(officialCode, OFFICIAL_SKILL_PUBLIC_MESSAGES[officialCode]));
+          rejectReply(clientError(officialCode, OFFICIAL_SKILL_PUBLIC_MESSAGES[officialCode]));
         } else if (
           this.trustedTicketmasterBridge &&
           pending.method === "tools/list" &&
@@ -353,7 +572,7 @@ class StdioMcpClient {
             "MCP_SERVER_TIMEOUT",
           ].includes(message.error.message)
         ) {
-          pending.reject(clientError(message.error.message, message.error.message));
+          rejectReply(clientError(message.error.message, message.error.message));
         } else if (
           this.trustedFlightawareBridge &&
           pending.method === "tools/list" &&
@@ -369,13 +588,23 @@ class StdioMcpClient {
             "MCP_SERVER_TIMEOUT",
           ].includes(message.error.message)
         ) {
-          pending.reject(clientError(message.error.message, message.error.message));
-        } else pending.reject(clientError("MCP_SERVER_CALL_FAILED", "MCP Server 调用失败"));
+          rejectReply(clientError(message.error.message, message.error.message));
+        } else rejectReply(clientError("MCP_SERVER_CALL_FAILED", "MCP Server 调用失败"));
       } else {
         try {
-          pending.resolve(boundedJson(message.result));
+          const result = boundedJson(message.result);
+          if (
+            pending.method === "initialize" &&
+            result &&
+            typeof result === "object" &&
+            !Array.isArray(result) &&
+            typeof result.protocolVersion === "string"
+          ) {
+            this.initialized = true;
+          }
+          pending.resolve(result);
         } catch (error) {
-          pending.reject(error);
+          rejectReply(error);
         }
       }
     }
@@ -388,11 +617,15 @@ class StdioMcpClient {
   }
   request(method, params, timeoutMs = CALL_TIMEOUT_MS, duringStart = false, signal = null) {
     if (signal?.aborted)
-      return Promise.reject(clientError("MCP_SERVER_CALL_FAILED", "MCP 调用已取消，未派发"));
+      return Promise.reject(
+        callFailure(clientError("MCP_SERVER_CALL_FAILED", "MCP 调用已取消，未派发")),
+      );
     if (this.closed) return Promise.reject(clientError("MCP_SERVER_EXITED", "MCP Server 已退出"));
     if (!duringStart && !this.ready)
       return Promise.reject(clientError("MCP_SERVER_START_FAILED", "MCP Server 尚未启动"));
     const id = this.nextId++;
+    const tool = method === "tools/call";
+    if (tool) params = { ...params, _meta: { ...params._meta, progressToken: id } };
     return new Promise((resolve, reject) => {
       let timer = null;
       const finish = (error, result) => {
@@ -407,22 +640,40 @@ class StdioMcpClient {
           this.notify("notifications/cancelled", { requestId: id });
         } catch {}
         finish(
-          clientError(
-            "MCP_SERVER_RESULT_UNKNOWN",
-            "MCP 调用已取消，需核实已派发操作的结果，未自动重发",
+          callFailure(
+            clientError(
+              "MCP_SERVER_RESULT_UNKNOWN",
+              "MCP 调用已取消，需核实已派发操作的结果，未自动重发",
+            ),
           ),
         );
       };
-      if (timeoutMs !== null)
-        timer = setTimeout(() => {
-          this.pending.delete(String(id));
-          finish(clientError("MCP_SERVER_TIMEOUT", "MCP Server 调用超时"));
-          void this.close();
-        }, timeoutMs);
-      timer?.unref?.();
+      const onTimeout = () => {
+        if (!this.pending.delete(String(id))) return;
+        if (tool) {
+          try {
+            this.notify("notifications/cancelled", { requestId: id, reason: "Request timed out" });
+          } catch {}
+          finish(idleTimeout(true));
+          return;
+        }
+        const diagnostics = this._diagnostics();
+        if (!this.initialized)
+          this._logDiagnostics("MCP_SERVER_TIMEOUT", { reason: "startup-timeout" });
+        finish(this._error("MCP_SERVER_TIMEOUT", "MCP Server 调用超时", diagnostics));
+        void this.close();
+      };
+      const renew = () => {
+        clearTimeout(timer);
+        timer = setTimeout(onTimeout, timeoutMs);
+        timer.unref?.();
+      };
+      if (timeoutMs !== null) renew();
       this.pending.set(String(id), {
         id,
         method,
+        lastProgress: -1,
+        renew,
         officialAccountCall:
           method === "tools/call" &&
           ["account_start", "account_status", "account_bind", "account_logout"].includes(
@@ -430,7 +681,6 @@ class StdioMcpClient {
           ),
         resolve: (result) => finish(null, result),
         reject: (error) => finish(error),
-        timer,
       });
       signal?.addEventListener("abort", onAbort, { once: true });
       if (signal?.aborted) {
@@ -448,11 +698,10 @@ class StdioMcpClient {
   notify(method, params) {
     this._write({ jsonrpc: "2.0", method, params });
   }
-  _failAll(code, message) {
+  _failAll(code, message, diagnostics = null) {
     this.onResourceClose?.();
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(clientError(code, message));
+      pending.reject(this._error(code, message, diagnostics));
     }
     this.pending.clear();
   }
@@ -509,7 +758,9 @@ class StdioMcpClient {
       params._meta = { ...params._meta, "shoggoth/official-account-action": true };
     }
     try {
-      return boundedJson(await this.request("tools/call", params, null, false, signal));
+      return boundedJson(
+        await this.request("tools/call", params, this.callTimeoutMs, false, signal),
+      );
     } catch (error) {
       if (["MCP_SERVER_TIMEOUT", "MCP_SERVER_EXITED"].includes(error?.code))
         throw clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用结果未知，未自动重发");
@@ -677,14 +928,18 @@ class RemoteMcpClient {
     this.query = validatedQueryCredentials(spec.transport, options.query);
     this.oauth = options.oauth;
     this.timeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
+    this.callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
     this.client = null;
     this.transport = null;
     this.ready = null;
     this.closed = false;
-    this.activeCall = null;
-    this.queue = Promise.resolve();
+    // The SDK assigns the wire ID inside callTool. Bind its outgoing POST to
+    // the caller, then use the ID for replies (including the shared SSE stream).
+    this.callContext = new AsyncLocalStorage();
+    this.inFlightCalls = new Map();
   }
   start() {
+    if (this.closed) return Promise.reject(clientError("MCP_SERVER_EXITED", "MCP 连接已关闭"));
     if (!this.ready) this.ready = this._start();
     return this.ready;
   }
@@ -710,7 +965,7 @@ class RemoteMcpClient {
         throw clientError("MCP_SERVER_REQUEST_INVALID", "MCP 批量派发未开放");
     }
     const business = message?.method === "tools/call";
-    const call = business ? this.activeCall : null;
+    const call = business ? this.callContext.getStore() : null;
     const checkingAccount = call?.checkAccount === true;
     const headers = new Headers(init.headers);
     for (const [key, value] of Object.entries(this.headers)) headers.set(key, value);
@@ -720,16 +975,22 @@ class RemoteMcpClient {
         headers.set(key, value);
     }
     if (business) {
+      // Authorization can finish after the SDK has canceled or timed out.
       if (
         !call ||
-        this.activeCall !== call ||
+        call.settled ||
+        call.signal?.aborted ||
+        this.closed ||
         call.sent ||
+        message.id == null ||
+        this.inFlightCalls.has(message.id) ||
         message.params?.name !== call.name ||
         JSON.stringify(message.params?.arguments || {}) !== call.args
       )
         throw clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用没有可重放的派发凭证");
       call.assertCurrent?.();
       call.requestId = message.id;
+      this.inFlightCalls.set(message.id, call);
       call.sent = true;
     }
     let response;
@@ -808,7 +1069,7 @@ class RemoteMcpClient {
         ? clientError("MCP_SERVER_RESULT_UNKNOWN", "MCP 调用结果未知，未自动重发")
         : clientError("MCP_AUTH_REQUIRED", "MCP 连接需要重新登录或更新凭据");
     }
-    if (call && this.activeCall === call && response.status === 400) {
+    if (call && !call.settled && response.status === 400) {
       call.jsonBadRequest =
         (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase() ===
         "application/json";
@@ -845,12 +1106,11 @@ class RemoteMcpClient {
     // Connect preserves the transport's existing message observer. An SDK
     // exception with the same numeric code is insufficient evidence of a reply.
     transport.onmessage = (message) => {
-      const call = this.activeCall;
+      if (this.transport !== transport || !message || !Object.hasOwn(message, "id")) return;
+      const call = this.inFlightCalls.get(message.id);
       if (
-        this.transport !== transport ||
-        !call?.sent ||
+        !call ||
         call.responseObserved ||
-        message.id !== call.requestId ||
         Object.hasOwn(message, "method") ||
         (!Object.hasOwn(message, "error") && !Object.hasOwn(message, "result"))
       )
@@ -932,25 +1192,28 @@ class RemoteMcpClient {
     } while (cursor);
     return boundedJson(tools);
   }
-  callTool(name, args, { assertCurrent, signal, checkAccount = false } = {}) {
-    const run = async () => {
-      await this.start();
-      assertCurrent?.();
-      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
-      const call = (this.activeCall = {
-        name,
-        args: JSON.stringify(args || {}),
-        assertCurrent,
-        sent: false,
-        checkAccount,
-      });
+  async callTool(name, args, { assertCurrent, signal, checkAccount = false } = {}) {
+    await this.start();
+    if (this.closed) throw clientError("MCP_SERVER_EXITED", "MCP 连接已关闭");
+    if (signal?.aborted)
+      throw callFailure(clientError("MCP_SERVER_CALL_FAILED", "MCP 调用已取消，未派发"));
+    assertCurrent?.();
+    const call = {
+      name,
+      args: JSON.stringify(args || {}),
+      assertCurrent,
+      signal,
+      sent: false,
+      checkAccount,
+    };
+    return this.callContext.run(call, async () => {
       try {
         return boundedJson(
           await this.client.callTool(
             { name, arguments: args },
             {
               signal,
-              timeout: MCP_PROGRESS_IDLE_TIMEOUT_MS,
+              timeout: this.callTimeoutMs,
               resetTimeoutOnProgress: true,
               onprogress: () => {},
             },
@@ -973,6 +1236,17 @@ class RemoteMcpClient {
           } catch {}
         }
         if (rejected) throw createMcpRemoteArgumentRejection();
+        if (signal?.aborted)
+          throw callFailure(
+            call.sent
+              ? clientError(
+                  "MCP_SERVER_RESULT_UNKNOWN",
+                  "MCP 调用已取消，需核实已派发操作的结果，未自动重发",
+                )
+              : clientError("MCP_SERVER_CALL_FAILED", "MCP 调用已取消，未派发"),
+          );
+        if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout)
+          throw idleTimeout(call.sent);
         throw (
           innerError(error) ||
           clientError(
@@ -981,15 +1255,14 @@ class RemoteMcpClient {
           )
         );
       } finally {
-        this.activeCall = null;
+        call.settled = true;
+        if (call.sent) this.inFlightCalls.delete(call.requestId);
       }
-    };
-    const result = this.queue.then(run, run);
-    this.queue = result.catch(() => {});
-    return result;
+    });
   }
   async close() {
     this.closed = true;
+    this.callContext.disable();
     await this.client?.close().catch(() => {});
   }
 }
@@ -1006,11 +1279,15 @@ class NativeMcpClientManager {
     this.fetch = options.fetch || require("./mcp-http-fetch").getMcpFetch();
     this.googleDesktopClient = options.googleDesktopClient;
     this.readinessTimeoutMs = options.readinessTimeoutMs || START_TIMEOUT_MS;
+    this.callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    this.logger = options.logger || console;
     this.clients = new Map();
     this.closed = false;
+    this.drainingClients = new Set();
+    this.orderedCalls = new Map();
   }
   open() {
-    if (this.clients.size)
+    if (this.clients.size || this.drainingClients.size || this.orderedCalls.size)
       throw clientError("MCP_SERVER_STOP_UNCONFIRMED", "MCP 子进程退出尚未确认");
     this.closed = false;
     return this;
@@ -1046,6 +1323,7 @@ class NativeMcpClientManager {
         query: secret.query,
         oauth: this.oauth,
         readinessTimeoutMs: this.readinessTimeoutMs,
+        callTimeoutMs: this.callTimeoutMs,
       });
     else if (isGoogleWorkspaceCommand(spec.transport?.command, spec.transport?.args)) {
       if (spec.secretRef || spec.auth?.kind !== "none")
@@ -1067,7 +1345,7 @@ class NativeMcpClientManager {
           throw clientError("MCP_PACKAGE_RUNTIME_MISSING", "MCP 包运行时不可用");
         launch = await this.packageLauncher.prepare(
           withChromeBrowserProfile(spec, this.store.paths),
-          { env: { ...safeEnvironment(this.env), ...(secret.env || {}) } },
+          { runtimeEnv: safeEnvironment(this.env), env: secret.env || {} },
         );
       }
       const env = secret.env || {};
@@ -1096,10 +1374,14 @@ class NativeMcpClientManager {
           env: this.env,
           secretEnv: env,
           trustedEnv: { ...officialEnv, ...ticketmasterEnv, ...flightawareEnv },
+          connectorSpec: spec,
+          secretValues: secret,
+          logger: this.logger,
           trustedOfficialBridge: officialEnv.ELECTRON_RUN_AS_NODE === "1",
           trustedTicketmasterBridge: ticketmasterEnv.ELECTRON_RUN_AS_NODE === "1",
           trustedFlightawareBridge: flightawareEnv.ELECTRON_RUN_AS_NODE === "1",
           readinessTimeoutMs: this.readinessTimeoutMs,
+          callTimeoutMs: this.callTimeoutMs,
         },
       );
     }
@@ -1113,14 +1395,25 @@ class NativeMcpClientManager {
       throw clientError("MCP_SERVER_NOT_FOUND", "MCP Server 不存在或未启用");
     const signature = this._signature(spec);
     const existing = this.clients.get(id);
+    if (existing?.closing) {
+      await existing.closing;
+      return this._clientFor(id);
+    }
     if (existing?.signature === signature) return existing.promise;
-    if (existing) await existing.promise.then((client) => client.close());
-    const promise = this._create(spec);
-    this.clients.set(id, { signature, promise });
+    if (existing) {
+      await this.closeServer(id);
+      return this._clientFor(id);
+    }
+    const record = { id, signature, users: 0, timeouts: 0 };
+    record.promise = this._create(spec).then((client) => {
+      record.client = client;
+      return client;
+    });
+    this.clients.set(id, record);
     try {
-      return await promise;
+      return await record.promise;
     } catch (error) {
-      if (this.clients.get(id)?.promise === promise) this.clients.delete(id);
+      if (this.clients.get(id) === record) this.clients.delete(id);
       throw error;
     }
   }
@@ -1170,10 +1463,16 @@ class NativeMcpClientManager {
   }
   async _use(id, action, { localResult = false, onResultSecrets = null } = {}) {
     const client = await this._clientFor(id);
-    const initialSpec = this.store.getPrivate?.(id) ?? this.store.get(id);
-    const initialSecrets = onResultSecrets ? await this._currentSecrets(initialSpec) : null;
+    const record = this.clients.get(id);
+    if (this.closed) throw clientError("MCP_REGISTRY_CLOSED", "MCP 客户端管理器已关闭");
+    if (!record || record.client !== client || record.closing)
+      throw clientError("MCP_SERVER_EXITED", "MCP 连接已关闭");
+    record.users++;
     try {
+      const initialSpec = this.store.getPrivate?.(id) ?? this.store.get(id);
+      const initialSecrets = onResultSecrets ? await this._currentSecrets(initialSpec) : null;
       const result = await action(client);
+      record.timeouts = 0;
       const spec = this.store.getPrivate?.(id) ?? this.store.get(id);
       // The endpoint has returned a definitive result. A concurrent credential
       // rotation/read failure must not erase that execution fact. The caller
@@ -1202,31 +1501,78 @@ class NativeMcpClientManager {
       if (localResult) return result;
       return scrub(result, spec, client.secretValues, currentSecrets);
     } catch (error) {
-      if (isMcpRemoteArgumentRejection(error)) throw error;
+      const kind = callFailures.get(error);
+      if (kind === "timeout") {
+        if (++record.timeouts >= CONSECUTIVE_TIMEOUT_THRESHOLD) record.retire = true;
+        throw error;
+      }
+      if (kind === "request" || isMcpRemoteArgumentRejection(error)) {
+        record.timeouts = 0;
+        throw error;
+      }
       // Google CLI calls use independent child processes. A declined or invalid
       // call must not interrupt an unrelated action waiting for user approval.
       if (client instanceof GoogleWorkspaceCliClient && error.code !== "MCP_SERVER_PATH_INVALID")
         throw error;
-      const record = this.clients.get(id);
-      const existing = record ? await record.promise.catch(() => null) : null;
-      try {
-        await client.close();
-        if (existing === client) this.clients.delete(id);
-      } catch (stopError) {
-        if (record && existing === client) this.clients.set(id, record);
-        throw stopError;
-      }
+      if (client instanceof RemoteMcpClient && !record.closing) {
+        // Stop admitting calls on a broken transport. Outstanding calls still
+        // own their responses and must not be closed by the first failure.
+        if (this.clients.get(id) === record) this.clients.delete(id);
+        this.drainingClients.add(record);
+      } else if (this.clients.get(id) === record) await this.closeServer(id);
       throw error;
+    } finally {
+      // Even a repeatedly silent connector may have another conversation
+      // making progress. Do not kill a sibling or retry the uncertain call.
+      if (--record.users === 0 && (record.retire || this.drainingClients.has(record))) {
+        await this._closeRecord(record).catch(() => {});
+      }
     }
   }
   async listTools(id, options) {
     return this._use(id, (client) => this._readiness(client, options));
   }
   async callTool(id, name, args, options) {
-    return this._use(id, (client) => client.callTool(name, args, options), {
-      localResult: options?.localResult === true,
-      onResultSecrets: options?.onResultSecrets,
-    });
+    const invoke = () =>
+      this._use(id, (client) => client.callTool(name, args, options), {
+        localResult: options?.localResult === true,
+        onResultSecrets: options?.onResultSecrets,
+      });
+    if (this.closed) throw clientError("MCP_REGISTRY_CLOSED", "MCP 客户端管理器已关闭");
+    if (!options?.orderKey) return invoke();
+
+    // Keep dependent operations ordered across reconnects. Canceling a waiter
+    // must neither dispatch it nor let the next waiter overtake the active call.
+    const key = JSON.stringify([id, options.orderKey]);
+    const { signal } = options;
+    const canceled = () => clientError("MCP_SERVER_CALL_FAILED", "MCP 调用已取消，未派发");
+    if (signal?.aborted) throw canceled();
+    const previous = this.orderedCalls.get(key);
+    const queue = previous || new Set();
+    if (previous) {
+      await new Promise((resolve, reject) => {
+        const resume = () => {
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        };
+        const abort = () => {
+          queue.delete(resume);
+          reject(canceled());
+        };
+        queue.add(resume);
+        signal?.addEventListener("abort", abort, { once: true });
+      });
+    } else this.orderedCalls.set(key, queue);
+    try {
+      if (signal?.aborted) throw canceled();
+      return await invoke();
+    } finally {
+      const next = queue.values().next().value;
+      if (next) {
+        queue.delete(next);
+        next();
+      } else this.orderedCalls.delete(key);
+    }
   }
   // Resource notifications require a retained MCP session. Keep this session independent
   // of normal tool calls, whose errors or idle closure can recycle the tool client.
@@ -1353,22 +1699,28 @@ class NativeMcpClientManager {
       resolved?.();
     }
   }
+  _closeRecord(entry) {
+    const { id } = entry;
+    // Publish the transition before awaiting shutdown. A failed stop keeps
+    // the old record, so we never launch a duplicate process.
+    entry.closing ??= entry.promise
+      .then((client) => client.close())
+      .then(() => {
+        if (this.clients.get(id) === entry) this.clients.delete(id);
+        this.drainingClients.delete(entry);
+      });
+    return entry.closing;
+  }
   async closeServer(id) {
-    const entry = this.clients.get(id);
-    if (entry) {
-      await entry.promise.then((client) => client.close());
-      if (this.clients.get(id) === entry) this.clients.delete(id);
-    }
+    const entries = [...this.drainingClients].filter((entry) => entry.id === id);
+    const active = this.clients.get(id);
+    if (active) entries.push(active);
+    await Promise.all(entries.map((entry) => this._closeRecord(entry)));
   }
   async close() {
     this.closed = true;
-    const entries = [...this.clients.entries()];
-    const results = await Promise.allSettled(
-      entries.map(async ([id, entry]) => {
-        await entry.promise.then((client) => client.close());
-        if (this.clients.get(id) === entry) this.clients.delete(id);
-      }),
-    );
+    const entries = [...this.clients.values(), ...this.drainingClients];
+    const results = await Promise.allSettled(entries.map((entry) => this._closeRecord(entry)));
     const failed = results.find((result) => result.status === "rejected");
     if (failed) throw failed.reason;
   }

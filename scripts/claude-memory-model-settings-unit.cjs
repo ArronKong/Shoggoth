@@ -233,6 +233,15 @@ function assertClosed(f) {
   });
 }
 
+test("Claude memory cannot import desktop images through the retired companion parameter", async () => {
+  const f = fixture();
+  await f.generate(undefined, { companionImage: { mimeType: "image/jpeg", data: "aGVsbG8=" } });
+  assert.deepEqual(f.prompts[0].message.content, [{ type: "text", text: input.prompt }]);
+  assert.equal(f.request.options.persistSession, false);
+  assert.deepEqual(f.request.options.tools, []);
+  assertClosed(f);
+});
+
 test("Claude verifies control receipts before releasing one tool-free memory prompt", async () => {
   const f = fixture();
   let progress = 0;

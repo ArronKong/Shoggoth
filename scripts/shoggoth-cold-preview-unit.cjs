@@ -112,6 +112,13 @@ async function seedAuthoritativeState(paths) {
       mentionMemberIds: [],
     });
 
+    const companion = service.chatSessionStore.createSession({
+      operationId: "screen-companion-cold-start",
+      profileId: profile.id,
+      permissionMode: "default",
+      workspace: paths.defaultWorkspaceDir,
+      createdAt: baseTs + 80_000,
+    });
     // Also create a background-task child session and confirm cold preview hides it
     const childSession = service.chatSessionStore.createSession({
       operationId: "op-bg-child-session-1",
@@ -135,6 +142,7 @@ async function seedAuthoritativeState(paths) {
       profile,
       session,
       bgChildGatewayKey: `agent:${profile.agentId}:${childSession.sessionKey}`,
+      companionKey: `agent:${profile.agentId}:${companion.sessionKey}`,
       gatewayKey: `agent:${profile.agentId}:${session.sessionKey}`,
       groupId,
     };
@@ -193,6 +201,10 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
     assert.deepEqual(agentSnap.incompleteBackends, ["shoggoth"]);
 
     const sessionSnap = registry.aggregateSessionSnapshot();
+    assert.equal(
+      sessionSnap.rows.find((row) => row.key === seeded.companionKey)?.source,
+      "companion",
+    );
     assert.equal(
       sessionSnap.rows.some((r) => r.key === seeded.gatewayKey),
       true,
@@ -262,6 +274,11 @@ test("ShoggothBackend coldPreview serves agents, sessions, paginated history, an
     );
     assert.equal(backend.ownsAgentId(seeded.profile.agentId), true);
     assert.equal(backend.getChatCacheScope(seeded.gatewayKey)?.memoryOnly, true);
+    assert.equal(
+      registry.aggregateSessionSnapshot().rows.find((row) => row.key === seeded.companionKey)
+        ?.source,
+      "companion",
+    );
 
     // Live history replaces cold preview with non-provisional authoritative page & distinct sourceId
     const liveFirst = await registry.getChatHistoryPage(seeded.gatewayKey, { limit: 25 });

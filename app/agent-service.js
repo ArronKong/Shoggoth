@@ -60,6 +60,11 @@ function loadComputerDriverConfiguration(options) {
   try {
     return {
       binaryPath,
+      companionAXPath: path.join(
+        packaged ? options.resourcesPath : path.join(__dirname, "..", ".vendor"),
+        "companion-ax",
+        "companion-ax.node",
+      ),
       manifest: JSON.parse(fs.readFileSync(manifestPath, "utf8")),
     };
   } catch {
@@ -140,14 +145,34 @@ async function startAgentService(options, paths, detachFailureHandler) {
       ? (url) => electronApp.resolveProxy(url)
       : undefined);
 
-  const notificationConfig = createConfigStore(path.join(paths.userDataRoot, "config.json"));
+  const desktopConfig = createConfigStore(path.join(paths.userDataRoot, "config.json"));
   const notificationHost = new FederationHostClient({ paths });
+  // C04 internal builds pin one permit in the signed app. No release or
+  // development build can enable a write by changing local configuration.
+  const acceptancePin = null;
+  const followUpAcceptance =
+    acceptancePin && electronApp?.isPackaged === true && !options.paths
+      ? require("./agent-service/follow-up-acceptance").loadAcceptance({
+          stateDir: paths.stateDir,
+          pin: acceptancePin,
+        })
+      : null;
+  const configuredFollowUpStage = followUpAcceptance ? "C" : desktopConfig.read().followUpStage;
+  const notificationCoordinationSources =
+    require("./agent-service/notification-policy").coordinationSources(
+      options.notificationCoordinationSources ?? process.env.SHOGGOTH_NOTIFICATION_COORDINATION,
+      configuredFollowUpStage,
+      process.env.SHOGGOTH_FOLLOW_UP_STAGE,
+    );
   const notificationSender =
     options.notificationSender ||
     (ElectronNotification
       ? createNativeNotificationSender({
           Notification: ElectronNotification,
-          readConfig: () => notificationConfig.read(),
+          readConfig: () => desktopConfig.read(),
+          getStore: () => service.proactiveStore,
+          enabledSources: notificationCoordinationSources,
+          onComparison: options.onNotificationComparison,
           isFocused: async () => {
             try {
               return (await notificationHost.request("notification.context", {})).focused;
@@ -156,8 +181,7 @@ async function startAgentService(options, paths, detachFailureHandler) {
             }
           },
           openTarget: async (input) => {
-            if (input.noticeId?.startsWith("condition-watch-")) await openUiApp?.();
-            else if (input.noticeId) await openUiApp?.(input.noticeId);
+            if (input.noticeId) await openUiApp?.(input.noticeId);
           },
         })
       : undefined);
@@ -218,7 +242,8 @@ async function startAgentService(options, paths, detachFailureHandler) {
               [
                 "-n",
                 appPath,
-                ...(typeof noticeId === "string" && /^notice-[a-f0-9]{64}$/u.test(noticeId)
+                ...(typeof noticeId === "string" &&
+                /^(?:notice|condition-watch)-[a-f0-9]{64}$/u.test(noticeId)
                   ? ["--args", `--shoggoth-open-notice=${noticeId}`]
                   : []),
               ],
@@ -300,6 +325,9 @@ async function startAgentService(options, paths, detachFailureHandler) {
     });
   const service = createAgentService({
     paths,
+    followUpStage: configuredFollowUpStage,
+    followUpAcceptance,
+    notificationCoordinationSources,
     version: packageVersion,
     ...(CHAT_RELIABILITY_COMPATIBILITY_BUILD
       ? { pendingCommandWorkerWrites: false, chatPreparationConcurrency: 1 }
@@ -324,6 +352,7 @@ async function startAgentService(options, paths, detachFailureHandler) {
     computerUseController: options.computerUseController,
     computerDriverPath: computerDriverConfiguration?.binaryPath,
     computerDriverManifest: computerDriverConfiguration?.manifest,
+    companionAXPath: computerDriverConfiguration?.companionAXPath,
     computerHostBundleId: "ai.shoggoth.desktop",
     computerSdkLoader:
       options.computerSdkLoader ||
@@ -397,6 +426,18 @@ async function startAgentService(options, paths, detachFailureHandler) {
       service.computerUseController?.pauseAll(reason);
     } catch {}
   };
+  const resumeSchedulers = () => {
+    try {
+      Promise.resolve(service.nativeCronScheduler?.resume?.()).catch(() => {});
+    } catch {}
+    // Sleeping can leave an armed monotonic timer far behind wall time.
+    // Reconcile the mailbox and re-arm the existing shared watch clock.
+    try {
+      service.conditionWatchService?.resumeMail({ immediate: true });
+    } catch {
+      console.error("[agent-service] watch resume failed: WATCH_UNAVAILABLE");
+    }
+  };
   addPowerHandler("lock-screen", () => {
     screenLocked = true;
     pauseComputer("screen_locked");
@@ -405,6 +446,7 @@ async function startAgentService(options, paths, detachFailureHandler) {
     screenLocked = false;
   });
   addPowerHandler("suspend", () => pauseComputer("system_suspended"));
+  addPowerHandler("resume", resumeSchedulers);
   const detachPowerHandlers = () => {
     for (const [event, handler] of powerHandlers.splice(0)) {
       if (typeof ElectronPowerMonitor?.off === "function") ElectronPowerMonitor.off(event, handler);

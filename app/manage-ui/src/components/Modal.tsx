@@ -31,7 +31,7 @@ export default function Modal({
   open: boolean;
   title?: ReactNode;
   subtitle?: ReactNode;
-  onClose: () => void;
+  onClose: (reason: Dialog.Root.ChangeEventReason) => void;
   // Base UI 在入场/退场过渡结束后调用；页面可据此延后重内容加载或状态清理。
   onOpenChangeComplete?: (open: boolean) => void;
   initialFocus?: boolean;
@@ -45,7 +45,7 @@ export default function Modal({
   nestedBackdrop?: boolean;
   className?: string;
   // report = 运行结果弹窗（设计稿 246:1193）：渐变底、24px 标题、右上角图标按钮。
-  variant?: "connector" | "report" | "activity" | "reader";
+  variant?: "connector" | "report" | "activity" | "reader" | "settings";
   // 标题行关闭键左侧的图标按钮。
   actions?: ReactNode;
   // report 变体出错时的红色渐变（设计稿 426:1071）。
@@ -96,8 +96,8 @@ export default function Modal({
     <Dialog.Root
       open={open}
       modal={isReader ? "trap-focus" : true}
-      onOpenChange={(next) => {
-        if (!next && dismissible) onClose();
+      onOpenChange={(next, event) => {
+        if (!next && dismissible) onClose(event.reason);
       }}
       onOpenChangeComplete={handleOpenChangeComplete}
     >
@@ -141,7 +141,7 @@ export default function Modal({
               title={isReader ? t("common.close") : undefined}
               disabled={!dismissible}
             >
-              {variant === "report" || isReader ? (
+              {variant === "report" || variant === "settings" || isReader ? (
                 // 设计稿的细线 X，与同一行的图标按钮同一描边。
                 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
                   <path

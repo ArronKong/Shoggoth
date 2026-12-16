@@ -4,8 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-// The two approved Figma background exports are artwork, without the draggable
-// files. Finder renders the actual App and Applications link over this artwork.
+// Finder draws the localized installer icon. No drag target bypasses shutdown.
 const layout = Object.freeze({
   width: 640,
   height: 400,
@@ -13,6 +12,7 @@ const layout = Object.freeze({
   iconSize: 128,
   textSize: 13,
 });
+const guideName = "Double-click to install.localized";
 
 function assertDmgBackgrounds(resources) {
   for (const [name, scale] of [
@@ -31,12 +31,15 @@ function assertDmgBackgrounds(resources) {
   }
 }
 
-function dmgBuildSettings({ root, app, arch }) {
+function dmgBuildSettings({ resources, installer, arch, version }) {
   assert.ok(["arm64", "x64"].includes(arch), "Unsupported DMG architecture");
-  const resources = path.join(root, "build", "dmg");
+  assert.equal(path.basename(installer), "Install Shoggoth.app");
+  assert.match(version, /^\d+\.\d+\.\d+$/u);
   assertDmgBackgrounds(resources);
   return {
-    title: `Shoggoth ${arch}`,
+    // Finder can resolve the background alias against an older mounted DMG
+    // with the same volume name, showing its baked-in instructions.
+    title: `Shoggoth ${version} ${arch}`,
     format: "UDZO",
     filesystem: "HFS+",
     background: path.join(resources, "background.png"),
@@ -50,10 +53,15 @@ function dmgBuildSettings({ root, app, arch }) {
     "icon-size": layout.iconSize,
     "text-size": layout.textSize,
     contents: [
-      { x: 160, y: 238, type: "file", path: app, name: "Shoggoth.app" },
-      { x: 480, y: 238, type: "link", path: "/Applications", name: "Applications" },
+      // Finder places the caption beneath each icon. The guide's clear icon
+      // leaves the background logo visible and its own text on a separate row.
+      { x: 320, y: 82, type: "file", path: path.join(resources, guideName), name: guideName },
+      { x: 320, y: 264, type: "file", path: installer, name: "Install Shoggoth.app" },
+      // Keep Finder's own background resource away from the instructions
+      // even for users who have enabled Show Hidden Files.
+      { x: 820, y: 223, type: "position", path: ".background.tiff" },
     ],
   };
 }
 
-module.exports = { layout, assertDmgBackgrounds, dmgBuildSettings };
+module.exports = { layout, guideName, assertDmgBackgrounds, dmgBuildSettings };

@@ -1,10 +1,5 @@
 "use strict";
 
-const {
-  startAuthorization,
-  exchangeAuthorization,
-  refreshAuthorization,
-} = require("@modelcontextprotocol/client");
 const { serviceError } = require("./security");
 const { validOAuthToken } = require("./mcp-transport-utils");
 
@@ -30,6 +25,9 @@ function isGeminiNotebookOAuth(record) {
 }
 
 async function startGeminiNotebookAuthorization(client, redirectUri, state) {
+  // The desktop server also imports this module for provider matching. Load
+  // the SDK only on an actual authorization, code exchange or token refresh.
+  const { startAuthorization } = require("@modelcontextprotocol/client");
   const result = await startAuthorization(GOOGLE_ISSUER, {
     metadata,
     clientInformation: client,
@@ -60,6 +58,7 @@ async function exchangeGeminiNotebookCode(
   client,
   { code, iss, redirectUri, codeVerifier, fetchFn },
 ) {
+  const { exchangeAuthorization } = require("@modelcontextprotocol/client");
   return validateTokens(
     await exchangeAuthorization(GOOGLE_ISSUER, {
       metadata,
@@ -74,6 +73,7 @@ async function exchangeGeminiNotebookCode(
 }
 
 async function refreshGeminiNotebookTokens(client, refreshToken, fetchFn) {
+  const { refreshAuthorization } = require("@modelcontextprotocol/client");
   return validateTokens(
     await refreshAuthorization(GOOGLE_ISSUER, {
       metadata,

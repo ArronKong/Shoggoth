@@ -208,6 +208,7 @@ class OwnerMemoryReader {
             signal: input.signal,
             record: false,
             sources: ["memory"],
+            recallPlan: input.recallPlan,
           }),
       ),
     );

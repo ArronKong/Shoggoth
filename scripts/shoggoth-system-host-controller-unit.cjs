@@ -85,6 +85,50 @@ function fixture() {
   };
 }
 
+test("陪伴应用列表仅包含可唯一定位的应用名称和包标识", () => {
+  const value = fixture();
+  try {
+    appBundle(value.systemApplications, "Safari.app", "com.apple.Safari", "Safari");
+    appBundle(value.userApplications, "Other.app", "com.example.Duplicate", "Other");
+    appBundle(value.systemApplications, "Test.app", "com.example.Duplicate", "Test");
+    appBundle(value.userApplications, "Shoggoth.app", "ai.shoggoth.desktop", "Shoggoth");
+    assert.deepEqual(value.controller.companionApplications(), [
+      { id: "com.apple.Safari", name: "Safari" },
+    ]);
+    assert.deepEqual(value.calls, []);
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("陪伴模式只接受完整且唯一的本地化应用名", () => {
+  const value = fixture();
+  try {
+    const quark = appBundle(value.userApplications, "Quark.app", "com.quark.desktop", "Quark");
+    localizedAppName(quark, "zh_CN", "夸克浏览器");
+    localizedAppName(quark, "ja", "重名");
+    const other = appBundle(value.systemApplications, "Other.app", "com.example.Other", "Other");
+    localizedAppName(other, "zh_CN", "重名");
+    const notes = appBundle(value.systemApplications, "Notes.app", "com.apple.Notes", "Notes");
+    const resources = path.join(notes, "Contents", "Resources");
+    fs.mkdirSync(resources);
+    fs.writeFileSync(
+      path.join(resources, "InfoPlist.loctable"),
+      JSON.stringify({
+        zh_CN: { CFBundleDisplayName: "备忘录", NSMicrophoneUsageDescription: "录音" },
+      }),
+    );
+    assert.equal(value.controller.companionAlias("备忘录"), "com.apple.Notes");
+    assert.equal(value.controller.companionAlias("录音"), null);
+    assert.equal(value.controller.companionAlias("夸克浏览器"), "com.quark.desktop");
+    assert.equal(value.controller.companionAlias("夸克"), null);
+    assert.equal(value.controller.companionAlias("重名"), null);
+    assert.deepEqual(value.calls, []);
+  } finally {
+    value.cleanup();
+  }
+});
+
 test("应用搜索只返回受信任根中的规范 bundle，并稳定排序", () => {
   const value = fixture();
   try {
@@ -157,6 +201,9 @@ test("应用搜索不跟随本地化资源 symlink 或读取 hardlink", () => {
     fs.mkdirSync(linkedLocale, { recursive: true, mode: 0o700 });
     fs.mkdirSync(hardlinkedLocale, { recursive: true, mode: 0o700 });
     fs.symlinkSync(outside, path.join(linkedLocale, "InfoPlist.strings"));
+    const table = path.join(value.root, "outside.loctable");
+    fs.writeFileSync(table, JSON.stringify({ zh_CN: { CFBundleDisplayName: "伪夸克" } }));
+    fs.symlinkSync(table, path.join(quark, "Contents", "Resources", "InfoPlist.loctable"));
     fs.linkSync(outside, path.join(hardlinkedLocale, "InfoPlist.strings"));
     assert.deepEqual(value.controller.search({ query: "伪夸克", limit: 10 }), { applications: [] });
     assert.equal(value.controller.search({ query: "Quark", limit: 10 }).applications.length, 1);

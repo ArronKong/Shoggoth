@@ -34,6 +34,7 @@ function planConversationCompaction({
   transportBytes = contextTransportLimits().contextBytes,
   advisory = false,
   restorePolicy = null,
+  resumePartial = true,
 }) {
   // A checkpoint carries statements without event-level provenance. After a
   // forget or UI deletion, summarize only the messages the recall policy still
@@ -99,9 +100,6 @@ function planConversationCompaction({
           JSON.stringify(event.content).length) + 64
       : 0;
   const pendingTokens = pending.reduce((sum, event) => sum + tokens(event), 0);
-  if (previous?.partial) targetThroughSeq = Math.max(targetThroughSeq ?? 0, previous.partial.seq);
-  const continuing =
-    Number.isSafeInteger(targetThroughSeq) && targetThroughSeq > (previous?.coveredThroughSeq ?? 0);
   // A native meter includes system/tools/history that the product transcript
   // cannot reconstruct. Account for messages appended since that observation.
   const used =
@@ -130,6 +128,10 @@ function planConversationCompaction({
   // conversations before that budget requires it. Continuing a committed
   // target below the trigger stays advisory.
   const required = force || projectionOverflow || used >= trigger;
+  if (previous?.partial && (required || resumePartial))
+    targetThroughSeq = Math.max(targetThroughSeq ?? 0, previous.partial.seq);
+  const continuing =
+    Number.isSafeInteger(targetThroughSeq) && targetThroughSeq > (previous?.coveredThroughSeq ?? 0);
   if (!required && !continuing) return null;
   // A native session can include much more tool/system context than its
   // display transcript. Still summarize a useful prefix in that case.

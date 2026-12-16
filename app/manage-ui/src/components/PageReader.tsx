@@ -9,26 +9,15 @@ import {
   recordChecklistChange,
 } from "../lib/pageChecklistProgress";
 import { postTheme, renderPage, usePageFrame, usePageMetadata } from "../lib/pageArtifactPreview";
-import { useRegisterPageLoading, useRegisterPageRefresh } from "../lib/page-refresh";
 import {
-  type PageMetadata,
-  pinnedPagePath,
-  setPagePinned,
-  usePinnedPages,
-} from "../lib/pinnedPages";
-import { IconPin } from "../pages/ChatMessageActions";
-import Modal from "./Modal";
-import { useToast } from "./ui";
+  PageReaderLayout,
+  PagePinButton,
+  PinnedReaderRefresh,
+  type ReaderDialog,
+} from "./PageReaderLayout";
 import styles from "./ChatPageArtifact.module.css";
 
 type ExportFormat = "html" | "jpg";
-type ReaderDialog = {
-  open: boolean;
-  nestedBackdrop?: boolean;
-  onClose: () => void;
-  onOpenChangeComplete: (open: boolean) => void;
-};
-
 function requestPageJpg(frameWindow: Window, signal: AbortSignal): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const { port1, port2 } = new MessageChannel();
@@ -64,48 +53,6 @@ function requestPageJpg(frameWindow: Window, signal: AbortSignal): Promise<Blob>
       fail();
     }
   });
-}
-
-function PagePinButton({ page, available }: { page: PageMetadata; available: boolean }) {
-  const { t } = useTranslation();
-  const toast = useToast();
-  const pinned = usePinnedPages().some((pin) => pin.id === page.id);
-  const label = t(pinned ? "chat.pageArtifact.unpin" : "chat.pageArtifact.pin");
-  const toggle = () => {
-    try {
-      setPagePinned(page, !pinned);
-    } catch {
-      toast.error(t("chat.pageArtifact.pinFailed"));
-    }
-  };
-  return (
-    <button
-      type="button"
-      className={styles.exportButton}
-      aria-pressed={pinned}
-      disabled={!pinned && !available}
-      title={label}
-      aria-label={label}
-      onClick={toggle}
-    >
-      <IconPin />
-    </button>
-  );
-}
-
-function PinnedReaderRefresh({
-  id,
-  loading,
-  refresh,
-}: {
-  id: string;
-  loading: boolean;
-  refresh: () => Promise<unknown>;
-}) {
-  const path = pinnedPagePath(id);
-  useRegisterPageRefresh(path, refresh);
-  useRegisterPageLoading(path, loading);
-  return null;
 }
 
 function PageVersionMenu({
@@ -473,34 +420,24 @@ export default function PageReader({
     </>
   );
 
-  if (dialog) {
-    return (
-      <Modal
-        {...dialog}
-        variant="reader"
-        title={heading}
-        bodyClassName={styles.readerBody}
-        actions={actions}
-      >
-        {body}
-      </Modal>
-    );
-  }
   return (
-    <section className={styles.pinnedReader} aria-label={title}>
-      <PinnedReaderRefresh
-        id={pageId}
-        loading={!frame}
-        refresh={async () => {
-          if (live.current) await Promise.all([metadata.refresh(), live.current.refresh()]);
-          else await Promise.all([metadata.refresh(), refresh()]);
-        }}
-      />
-      <header className={styles.pinnedHeader}>
-        <h1>{heading}</h1>
-        <div className={styles.readerActions}>{actions}</div>
-      </header>
+    <PageReaderLayout
+      dialog={dialog}
+      title={title}
+      heading={heading}
+      actions={actions}
+      refreshControl={
+        <PinnedReaderRefresh
+          id={pageId}
+          loading={!frame}
+          refresh={async () => {
+            if (live.current) await Promise.all([metadata.refresh(), live.current.refresh()]);
+            else await Promise.all([metadata.refresh(), refresh()]);
+          }}
+        />
+      }
+    >
       {body}
-    </section>
+    </PageReaderLayout>
   );
 }

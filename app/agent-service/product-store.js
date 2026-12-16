@@ -1117,6 +1117,9 @@ class ProductStore {
   lookupMcpToolCall() {
     throw storeError("STORE_NOT_IMPLEMENTED", "ProductStore.lookupMcpToolCall 未实现");
   }
+  chatScheduleReceipts() {
+    return [];
+  }
   beginMcpToolCall() {
     throw storeError("STORE_NOT_IMPLEMENTED", "ProductStore.beginMcpToolCall 未实现");
   }
@@ -1225,8 +1228,44 @@ class JsonlProductStore extends ProductStore {
     this.workRunsBySourceAndId = new Map();
     this.workRunsBySource = new Map();
     this.workRunsByProfile = new Map();
+    this.liveWorkRuns = new Map();
+    this.activeThreadOwners = new Map();
     this.workRunReadOnlyCache = new Map();
     this.runNoteCountByRun = new Map();
+  }
+
+  #activeThreadKey(run) {
+    if (!run || !ACTIVE_WORK_RUN_STATUSES.has(run.status)) return null;
+    const owned = run.runtimeSessionRef ?? run.runtimeAttemptRef;
+    if (!owned) return null;
+    return JSON.stringify([
+      owned.runtime,
+      owned.runtimeProfileId,
+      owned.runtimeAccountId,
+      owned.sessionId,
+    ]);
+  }
+
+  #syncLiveWorkRunIndexes(previous, next) {
+    const oldKey = this.#activeThreadKey(previous);
+    if (oldKey !== null && this.activeThreadOwners.get(oldKey) === previous.id) {
+      this.activeThreadOwners.delete(oldKey);
+    }
+    const key = this.#activeThreadKey(next);
+    if (key !== null) this.activeThreadOwners.set(key, next.id);
+
+    // Admission reads this order to find older messages in the same session.
+    // Replacing a Map value in place preserves FIFO even when starting -> queued.
+    if (next && (next.status === "queued" || ACTIVE_WORK_RUN_STATUSES.has(next.status))) {
+      this.liveWorkRuns.set(next.id, next);
+    } else if (previous) {
+      this.liveWorkRuns.delete(previous.id);
+    }
+  }
+
+  #clearLiveWorkRunIndexes() {
+    this.liveWorkRuns.clear();
+    this.activeThreadOwners.clear();
   }
 
   #bumpWorkRunsVersion(mutatedId = null) {
@@ -1275,6 +1314,7 @@ class JsonlProductStore extends ProductStore {
     this.runtimeAccounts.clear();
     this.runtimeAccountTombstones.clear();
     this.workRuns.clear();
+    this.#clearLiveWorkRunIndexes();
     this.workRunIdempotency.clear();
     this.runNotes.clear();
     this.runNoteCountByRun.clear();
@@ -1300,6 +1340,7 @@ class JsonlProductStore extends ProductStore {
     this.runtimeAccounts.clear();
     this.runtimeAccountTombstones.clear();
     this.workRuns.clear();
+    this.#clearLiveWorkRunIndexes();
     this.workRunIdempotency.clear();
     this.runNotes.clear();
     this.runNoteCountByRun.clear();
@@ -1392,8 +1433,10 @@ class JsonlProductStore extends ProductStore {
     }
     this.agentProfiles.delete(profileId);
     for (const id of runs) {
-      this.workRunIdempotency.delete(this.workRuns.get(id).idempotencyKey);
+      const removed = this.workRuns.get(id);
+      this.workRunIdempotency.delete(removed.idempotencyKey);
       this.workRuns.delete(id);
+      this.#syncLiveWorkRunIndexes(removed, null);
     }
     if (runs.size) this.#bumpWorkRunsVersion();
     for (const [id, note] of this.runNotes) {
@@ -1772,15 +1815,14 @@ class JsonlProductStore extends ProductStore {
   }
 
   #bindingInUse(profileId, binding) {
-    return [...this.workRuns.values()].some(
-      (run) =>
-        run.profileId === profileId &&
-        (run.status === "queued" || ACTIVE_WORK_RUN_STATUSES.has(run.status)) &&
-        (run.runtimeSessionRef === null ||
-          (run.runtimeSessionRef.runtime === binding.runtime &&
-            run.runtimeSessionRef.runtimeProfileId === binding.runtimeProfileId &&
-            run.runtimeSessionRef.runtimeAccountId === binding.runtimeAccountId)),
-    );
+    const matches = (run) =>
+      run.profileId === profileId &&
+      (run.runtimeSessionRef === null ||
+        (run.runtimeSessionRef.runtime === binding.runtime &&
+          run.runtimeSessionRef.runtimeProfileId === binding.runtimeProfileId &&
+          run.runtimeSessionRef.runtimeAccountId === binding.runtimeAccountId));
+    for (const run of this.liveWorkRuns.values()) if (matches(run)) return true;
+    return false;
   }
 
   #commitProfileBindings(previous, state, selected) {
@@ -1926,7 +1968,14 @@ class JsonlProductStore extends ProductStore {
   listWorkRuns(query = {}) {
     this.#assertOpen();
     let base;
-    if (query.source !== undefined && query.sourceId !== undefined) {
+    if (
+      query.liveOnly === true ||
+      query.activeOnly === true ||
+      query.status === "queued" ||
+      ACTIVE_WORK_RUN_STATUSES.has(query.status)
+    ) {
+      base = this.liveWorkRuns.values();
+    } else if (query.source !== undefined && query.sourceId !== undefined) {
       this.#ensureWorkRunsIndex();
       base = this.workRunsBySourceAndId.get(`${query.source}\0${query.sourceId}`) || [];
     } else if (query.source !== undefined) {
@@ -2119,6 +2168,32 @@ class JsonlProductStore extends ProductStore {
         left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     );
     return calls.map(clone);
+  }
+
+  // Reuse the existing durable MCP ledger. Do not clone prompts, tool
+  // arguments, or the results of unrelated calls to resolve one chat turn.
+  chatScheduleReceipts(profileId, runId) {
+    this.#assertOpen();
+    const rows = [];
+    for (const call of this.mcpToolCalls.values()) {
+      const binding = call.binding;
+      // A tool response can fail after the scheduler has already committed.
+      // Keep the operation identity for reconciliation. Only the scheduler's
+      // own creation record and current job can establish success.
+      if (
+        call.name !== "cron_create" ||
+        call.profileId !== profileId ||
+        binding?.kind !== "chatSchedule" ||
+        binding.runId !== runId
+      )
+        continue;
+      rows.push({
+        key: binding.key,
+        operationId: binding.original?.operationId ?? call.operationId,
+        createdAt: binding.original?.createdAt ?? call.createdAt,
+      });
+    }
+    return rows;
   }
 
   getMcpToolCall(id) {
@@ -2338,6 +2413,7 @@ class JsonlProductStore extends ProductStore {
     this.#assertActiveThreadUnique(run, "THREAD_ACTIVE_TURN_CONFLICT");
     this.#append("work_run.put", run.id, { run });
     this.workRuns.set(run.id, run);
+    this.#syncLiveWorkRunIndexes(existing, run);
     this.workRunIdempotency.set(run.idempotencyKey, run.id);
     this.#bumpWorkRunsVersion(run.id);
     return workRunView(run);
@@ -2398,6 +2474,7 @@ class JsonlProductStore extends ProductStore {
     this.#assertActiveThreadUnique(run, "THREAD_ACTIVE_TURN_CONFLICT");
     this.#append("work_run.put", run.id, { run }, false);
     this.workRuns.set(run.id, run);
+    this.#syncLiveWorkRunIndexes(existing, run);
     this.#bumpWorkRunsVersion(run.id);
     return workRunView(run);
   }
@@ -2819,6 +2896,7 @@ class JsonlProductStore extends ProductStore {
     }
     this.#assertActiveThreadUnique(run, corruptCode);
     this.workRuns.set(run.id, run);
+    this.#syncLiveWorkRunIndexes(existing, run);
     this.workRunIdempotency.set(run.idempotencyKey, run.id);
     this.#bumpWorkRunsVersion(run.id);
   }
@@ -3188,21 +3266,12 @@ class JsonlProductStore extends ProductStore {
   }
 
   #assertActiveThreadUnique(candidate, code) {
-    const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
-    if (!ACTIVE_WORK_RUN_STATUSES.has(candidate.status) || owned === null) return;
-    const conflict = [...this.workRuns.values()].find((run) => {
-      const other = run.runtimeSessionRef ?? run.runtimeAttemptRef;
-      return (
-        run.id !== candidate.id &&
-        ACTIVE_WORK_RUN_STATUSES.has(run.status) &&
-        other !== null &&
-        ["runtime", "runtimeProfileId", "runtimeAccountId", "sessionId"].every(
-          (key) => owned[key] === other[key],
-        )
-      );
-    });
-    if (conflict) {
-      throw storeError(code, `Runtime session ${owned.sessionId} 已绑定 active Run ${conflict.id}`);
+    const key = this.#activeThreadKey(candidate);
+    if (key === null) return;
+    const ownerId = this.activeThreadOwners.get(key);
+    if (ownerId && ownerId !== candidate.id) {
+      const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
+      throw storeError(code, `Runtime session ${owned.sessionId} 已绑定 active Run ${ownerId}`);
     }
   }
 

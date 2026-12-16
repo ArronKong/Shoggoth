@@ -26,8 +26,8 @@ function load(file, stubs = {}, globals = {}) {
       module,
       require: (name) =>
         stubs[name] ||
-        (name === "../productToolLabels"
-          ? load("app/manage-ui/src/i18n/productToolLabels.ts")
+        (name === "../productToolLabels" || name === "../gatewayErrors.en"
+          ? load(path.join(path.dirname(file), name + ".ts"))
           : require(name)),
       ...globals,
     },

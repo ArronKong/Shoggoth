@@ -32,7 +32,7 @@ function supports({ binding, facts, requirements = {} }) {
   if (facts?.installed === false) return unsupported("RUNTIME_NOT_INSTALLED");
   if (facts?.installed !== true) return unsupported("RUNTIME_FACTS_UNKNOWN");
   if (
-    facts.capabilityEvidence &&
+    (facts.capabilityEvidence || requirements.operation === "approvalRecovery") &&
     !runtimeOperationSupport(facts.capabilityEvidence, requirements.operation ?? "chat").supported
   )
     return unsupported("RUNTIME_CAPABILITY_UNSUPPORTED");

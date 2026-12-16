@@ -70,7 +70,7 @@ export default function CronAgentPicker({
 }: {
   value: Assistant;
   onChange: (value: Assistant) => void;
-  backends: BackendDescriptor[];
+  backends: Pick<BackendDescriptor, "id" | "name">[];
   agents: Record<string, UnifiedAgent[]>;
   loading: boolean;
   failedBackends: string[];

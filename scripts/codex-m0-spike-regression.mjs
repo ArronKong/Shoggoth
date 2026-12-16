@@ -892,7 +892,7 @@ async function runFakeAppServer(behavior, scratchPath) {
           writeJsonLine({ id: 1.5, method: "item/commandExecution/requestApproval", params: {} });
           continue;
         }
-        writeJsonLine({ id: request.id, result: { userAgent: "codex-m0-fake/0.170.0" } });
+        writeJsonLine({ id: request.id, result: { userAgent: "codex-m0-fake/0.177.4" } });
       } else if (request.method === "initialized") {
         if (Object.hasOwn(request, "id")) throw new Error("initialized must be a notification");
       } else if (request.method === "thread/start") {
@@ -1293,8 +1293,8 @@ async function runtimeForCurrentPlatform(scratchPath) {
   const manifest = JSON.parse(await readFile(MANIFEST_PATH, "utf8"));
   assert.equal(
     manifest.runtime?.version,
-    "0.170.0",
-    "M0 real smoke must stay pinned to Codex 0.170.0",
+    "0.177.4",
+    "M0 real smoke must stay pinned to Codex 0.177.4",
   );
   const platform =
     process.platform === "darwin"

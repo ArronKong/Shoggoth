@@ -103,7 +103,10 @@ const contextBoundary = (m: ContextMessage) =>
   m.notice === "modelSwitch" ||
   m.notice === "contextCompacted" ||
   m.notice === "contextRenewed" ||
-  m.notice === "runInterrupted";
+  m.notice === "runInterrupted" ||
+  m.notice === "followUpCreated" ||
+  m.notice === "scheduleSaved" ||
+  m.notice === "tasksSaved";
 const incompleteContext = (m: ContextMessage) =>
   m.pending ||
   m.settledPending ||
@@ -147,7 +150,7 @@ export function contextRepliesSinceBoundary(
 
 export function contextParts(
   c: ContextComposition,
-  meter: ContextMeter,
+  meter: ContextMeter | null,
   replyContext?: ChatResponseMetadata["context"],
 ) {
   const parts = [
@@ -161,6 +164,7 @@ export function contextParts(
   ].filter((p) => p.tokens > 0);
   const sum = parts.reduce((total, part) => total + part.tokens, 0);
   const sameObservation =
+    meter !== null &&
     replyContext?.usedTokens === meter.usedTokens &&
     replyContext.windowTokens === meter.contextWindow &&
     (replyContext.quality === "estimated") === meter.estimated;

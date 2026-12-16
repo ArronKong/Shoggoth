@@ -215,7 +215,7 @@ async function fixture({
       default: ({ iconId, identity }) =>
         React.createElement("i", { "data-icon": iconId || identity }),
     },
-    "./McpConnectorIcon": {
+    "./ChatConnectorIcon": {
       __esModule: true,
       default: ({ iconId, identity }) =>
         React.createElement("i", { "data-icon": iconId || identity }),

@@ -921,10 +921,11 @@ test("Antigravity: /compact renews the thread instead of sending the command to 
   }
 });
 
-test("Codex offers tool-free generation only for conversation summaries", () => {
+test("Codex limits isolated generation to summaries and supports inline images in chat", () => {
   const { CodexRuntimeAdapter } = require("../app/agent-service/codex-runtime-adapter");
   const adapter = new CodexRuntimeAdapter({ runtimePool: { get: async () => ({}) } });
   assert.equal(adapter.modelOnly, true);
+  assert.equal(adapter.chatInlineImages, true);
   assert.deepEqual(adapter.modelOnlyPurposes, ["conversation_compaction"]);
 });
 
@@ -1045,7 +1046,7 @@ function authorizedSummary(
   const policy = coordinator.runtimeSelectionPolicyStore.get(f.profile.id);
   coordinator.runtimeSelectionPolicyStore.set(f.profile.id, {
     ...policy,
-    compactionBindingId: f.binding(summaryRuntime).id,
+    compactionBindingId: f.binding("pi").id,
   });
   const manager = coordinator.runtimeManager,
     acquire = manager.acquire.bind(manager);
@@ -1112,7 +1113,8 @@ for (const [runtime, manual] of [
         .filter(Boolean);
     try {
       const old = await workingHistory(f, coordinator, session, "summary-timeout");
-      // Foreground compaction uses the conversation's selected runtime.
+      // A foreground chat summarizes on its selected binding, even when
+      // another runtime is configured for background summaries.
       const calls = authorizedSummary(
         f,
         coordinator,

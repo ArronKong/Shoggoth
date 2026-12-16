@@ -12,6 +12,8 @@ const MAX_MESSAGE_BYTES = 16 * 1024;
 const MAX_TITLE_CHARS = 80;
 const MAX_TASK_TITLE_BYTES = 512;
 const MAX_GENERATIONS = 16;
+const INPUT_REPORT_META = "ai.shoggoth/deliveredBackgroundReports";
+const MAX_INPUT_REPORTS = 8;
 const TERMINAL_RUN_STATUSES = new Set([
   "completed",
   "failed",
@@ -196,6 +198,8 @@ function deriveTitle(brief) {
 }
 
 module.exports = {
+  INPUT_REPORT_META,
+  MAX_INPUT_REPORTS,
   BACKGROUND_TASK_RUNTIMES,
   MAX_BRIEF_BYTES,
   MAX_GENERATIONS,

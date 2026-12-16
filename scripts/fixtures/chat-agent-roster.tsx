@@ -33,6 +33,12 @@ let mode = "hold",
   rosterReads = 0,
   writes = 0;
 let held: (() => void)[] = [];
+let sockets = 0,
+  statusReads = 0;
+let releaseCatalog!: () => void;
+const catalogGate = new Promise<void>((resolve) => {
+  releaseCatalog = resolve;
+});
 state.fetch = async (url: unknown, init: RequestInit = {}) => {
   if (init.method && init.method !== "GET") {
     writes++;
@@ -40,17 +46,26 @@ state.fetch = async (url: unknown, init: RequestInit = {}) => {
   }
   const pathname = String(url);
   let payload: unknown = {};
-  if (pathname.includes("/__api/status"))
+  if (pathname.includes("/__api/status")) {
+    const first = ++statusReads === 1;
     payload = {
-      backends: live.map((row) => ({
-        id: row.backendId,
-        connected: true,
-        info: { readyAgentIds: [row.id] },
-      })),
+      backends: live.map((row) =>
+        first && row.backendId === "shoggoth"
+          ? { id: row.backendId, connected: false, info: { starting: true, readyAgentIds: [] } }
+          : { id: row.backendId, connected: true, info: { readyAgentIds: [row.id] } },
+      ),
     };
-  else if (pathname.includes("/__api/group-chats")) payload = { groups: [], enabled: false };
-  else if (pathname.includes("/__api/backends")) payload = { backends: [] };
-  else if (pathname.includes("/archive")) payload = { archive: { supported: true, segments: [] } };
+  } else if (pathname.includes("/__api/group-chats")) payload = { groups: [], enabled: false };
+  else if (
+    pathname.includes("/__api/connectors/mcp/requests") ||
+    pathname.includes("/__api/connectors/mcp/watch-connect")
+  )
+    payload = { items: [] };
+  else if (pathname.includes("/__api/backends")) {
+    await catalogGate;
+    payload = { backends: [] };
+  } else if (pathname.includes("/archive"))
+    payload = { archive: { supported: true, segments: [] } };
   else if (pathname.includes("runtime-models"))
     payload = {
       selection: { canSwitch: false, candidates: [] },
@@ -67,6 +82,7 @@ class FixtureSocket {
   onmessage: any;
   onclose: any;
   constructor() {
+    sockets++;
     state.socket = this;
     setTimeout(() => this.onopen?.(), 0);
   }
@@ -87,6 +103,9 @@ class FixtureSocket {
     if (request.method === "chat.history")
       payload = {
         messages: [{ role: "user", content: "Retained history: QA_PDF_TOKEN_913", timestamp: now }],
+        hasMore: false,
+        nextCursor: null,
+        sourceId: request.params.sessionKey,
       };
     if (request.method === "agents.list") {
       rosterReads++;
@@ -169,6 +188,14 @@ state.runRosterFixture = async () => {
     "cached history must load before roster",
   );
   check(sameIds([...live, ghost].map((row) => row.id)), "Unknown roster preserves cached entries");
+  releaseCatalog();
+  // No agents.changed broadcast. A starting backend must get the short
+  // status retry while the first socket is still waiting for its roster.
+  await wait(() => statusReads >= 2, "starting backend did not receive a fast retry");
+  check(
+    sockets === 1 && rosterReads === 1,
+    "Resolving backend descriptors preserves the original socket and roster read",
+  );
   mode = "full";
   held.splice(0).forEach((reply) => {
     reply();
@@ -221,7 +248,15 @@ state.runRosterFixture = async () => {
     "Old session remains in history cache",
   );
   check(writes === 0, "Zero Agent/session mutations or model sends");
-  return { language, passed: true, checks: results, currentAgents: ids(), rosterReads, writes };
+  return {
+    language,
+    passed: true,
+    checks: results,
+    currentAgents: ids(),
+    sockets,
+    rosterReads,
+    writes,
+  };
 };
 document.getElementById("run")!.onclick = async () => {
   const output = document.getElementById("result")!;

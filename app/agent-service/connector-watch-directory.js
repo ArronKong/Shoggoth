@@ -58,32 +58,140 @@ async function authorizedDirectory(row, manager, paths, signal) {
   if (!approved) fail("WATCH_SOURCE_DENIED");
   return identity(root);
 }
-function watchDirectory(row, signal, ready, deliver) {
+function allowedName(row, name) {
+  return (
+    typeof name === "string" &&
+    name &&
+    !path.isAbsolute(name) &&
+    name.split(path.sep).every((part) => part && !part.startsWith(".")) &&
+    (row.provider !== "obsidian" || name.toLowerCase().endsWith(".md"))
+  );
+}
+function checkRoot(row) {
+  if (identity(row.resource) !== row.dirIdentity) fail("WATCH_SOURCE_DENIED");
+}
+
+// macOS can omit changes immediately after fs.watch returns. Compare two
+// bounded sets of direct children only during startup. Never open a file,
+// follow a link, or infer additions/deletions from an incomplete listing.
+const STARTUP_LIMIT = 512;
+const version = (stat) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+async function startupFiles(row, signal) {
+  checkRoot(row);
+  const files = new Map();
+  let count = 0;
+  try {
+    const before = await fs.promises.lstat(row.resource, { bigint: true });
+    if (!before.isDirectory() || before.dev + ":" + before.ino !== row.dirIdentity) return null;
+    const dir = await fs.promises.opendir(row.resource);
+    for await (const entry of dir) {
+      if (signal.aborted || ++count > STARTUP_LIMIT) return null;
+      if (!entry.isFile() || !allowedName(row, entry.name)) continue;
+      checkRoot(row);
+      const stat = await fs.promises.lstat(path.join(row.resource, entry.name), { bigint: true });
+      if (!stat.isFile()) return null;
+      files.set(entry.name, version(stat));
+    }
+    if (version(await fs.promises.lstat(row.resource, { bigint: true })) !== version(before))
+      return null;
+  } catch {
+    return null;
+  }
+  checkRoot(row);
+  return files;
+}
+
+async function watchDirectory(row, signal, ready, deliver) {
+  signal.throwIfAborted();
+  const baseline = process.platform === "darwin" ? await startupFiles(row, signal) : null;
+  if (signal.aborted) return;
+  checkRoot(row);
   return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    if (identity(row.resource) !== row.dirIdentity) fail("WATCH_SOURCE_DENIED");
     const watcher = fs.watch(row.resource, { recursive: true, signal });
-    watcher.on("error", reject);
-    watcher.on("close", resolve);
+    let stopped = false,
+      timer,
+      starting = !!baseline;
+    const seen = new Map();
+    const finishStartup = () => {
+      starting = false;
+      seen.clear();
+      baseline?.clear();
+    };
+    const stop = (error) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      finishStartup();
+      if (error) {
+        watcher.close();
+        reject(error);
+      } else resolve();
+    };
+    function emit(change, name, expected) {
+      if (
+        stopped ||
+        signal.aborted ||
+        (expected !== undefined && !starting) ||
+        !allowedName(row, name)
+      )
+        return;
+      checkRoot(row);
+      const parent = path.dirname(path.join(row.resource, name));
+      if (!fs.existsSync(parent) || fs.realpathSync(parent) !== parent) return;
+      if (starting && parent === row.resource) {
+        const stat = fs.lstatSync(path.join(parent, name), { bigint: true, throwIfNoEntry: false });
+        if (stat && !stat.isFile()) {
+          // Directory events have no file version. Forward native changes
+          // separately and never mistake an existing directory for a deletion.
+          if (expected !== undefined) return;
+          seen.delete(name);
+        } else {
+          const current = stat ? version(stat) : null;
+          if (expected !== undefined && expected !== current) return;
+          if (seen.get(name) === current) return;
+          if (seen.size < STARTUP_LIMIT || seen.has(name)) seen.set(name, current);
+          else finishStartup();
+        }
+      }
+      deliver({ id: randomUUID(), data: { name, change } });
+    }
+    watcher.on("error", stop);
+    watcher.on("close", () => stop());
     watcher.on("change", (change, name) => {
       try {
-        if (
-          !name ||
-          path.isAbsolute(name) ||
-          name.split(path.sep).some((s) => !s || s.startsWith("."))
-        )
-          return;
-        if (identity(row.resource) !== row.dirIdentity) fail("WATCH_SOURCE_DENIED");
-        const parent = path.dirname(path.join(row.resource, name));
-        if (!fs.existsSync(parent) || fs.realpathSync(parent) !== parent) return;
-        if (row.provider === "obsidian" && !name.toLowerCase().endsWith(".md")) return;
-        deliver({ id: randomUUID(), data: { name, change } });
-      } catch (e) {
-        watcher.close();
-        reject(e);
+        emit(change, name);
+      } catch (error) {
+        stop(error);
       }
     });
-    ready();
+    async function reconcile() {
+      const files = await startupFiles(row, signal);
+      if (stopped || signal.aborted || !starting) return;
+      checkRoot(row);
+      if (files) {
+        for (const [name, stamp] of files) {
+          if (baseline.get(name) !== stamp)
+            emit(baseline.has(name) ? "change" : "rename", name, stamp);
+        }
+        for (const name of baseline.keys()) if (!files.has(name)) emit("rename", name, null);
+      }
+      baseline.clear();
+      if (!stopped && starting) timer = setTimeout(finishStartup, 500);
+    }
+    const announce = () => {
+      if (stopped || signal.aborted) return;
+      try {
+        checkRoot(row);
+        ready();
+        if (!stopped && starting) timer = setTimeout(() => reconcile().catch(stop), 250);
+      } catch (error) {
+        stop(error);
+      }
+    };
+    // A synchronous ready callback can run before the native FSEvents
+    // stream is active. Keep listening while it starts, including on abort.
+    if (process.platform === "darwin") timer = setTimeout(announce, 75);
+    else announce();
   });
 }
 module.exports = { authorizedDirectory, watchDirectory };

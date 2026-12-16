@@ -16,7 +16,7 @@ vm.runInNewContext(
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     },
   ).outputText,
-  { exports },
+  { exports, TextEncoder, performance, setTimeout, clearTimeout },
 );
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const copy = (value) => JSON.parse(JSON.stringify(value));
@@ -26,6 +26,7 @@ for (const backend of ["hermes", "openclaw", "shoggoth"]) {
   let visible = [],
     running = false,
     canonical = [{ id: "user" }];
+  const observed = [];
   const controller = exports.createChatHistoryController({
     backendOfSession: () => backend,
     agentOfSession: () => "a",
@@ -39,6 +40,7 @@ for (const backend of ["hermes", "openclaw", "shoggoth"]) {
     commitOpen: (_, rows) => {
       visible = copy(rows);
     },
+    observeLiveHistory: (k, rows) => observed.push([k, copy(rows)]),
     commitCanonical: (_, rows) => {
       visible = copy(rows);
     },
@@ -61,9 +63,15 @@ for (const backend of ["hermes", "openclaw", "shoggoth"]) {
     { id: "sealed-2" },
     { id: "approval" },
   ]);
+  canonical = [{ id: "user" }, { id: "question" }, { id: "report" }];
   for (let repeat = 0; repeat < 3; repeat++) {
     await controller.open(key);
     await tick();
+    assert.deepEqual(
+      observed.at(-1),
+      [key, canonical],
+      "published history reaches the view without replacing live input",
+    );
     assert.deepEqual(
       visible.map((row) => row.id),
       ["user", "sealed-1", "sealed-2", "approval"],
@@ -102,6 +110,11 @@ for (const backend of ["hermes", "openclaw", "shoggoth"]) {
   await controller.open(other);
   await tick();
   assert.deepEqual(visible, [{ id: "other" }]);
+  assert.equal(
+    observed.length,
+    3,
+    "only the current live snapshot observes independent publications",
+  );
 }
 console.log(
   "PASS live snapshots: three backends, background segments, repeated switches, terminal history, deletion and foreign-run fences",

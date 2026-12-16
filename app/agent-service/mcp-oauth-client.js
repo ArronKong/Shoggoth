@@ -8,7 +8,14 @@ const {
 } = require("@modelcontextprotocol/client");
 const { serviceError } = require("./security");
 const { McpOAuthCallback, DEFAULT_CALLBACK_PORT } = require("./mcp-oauth-callback");
-const { endpointOf, boundedHttpResponse, validOAuthToken } = require("./mcp-transport-utils");
+const {
+  endpointOf,
+  boundedHttpResponse,
+  validOAuthToken,
+  assertSafeOAuthUrl,
+  resolveOAuthEndpoint,
+  createPinnedDispatcher,
+} = require("./mcp-transport-utils");
 const { McpDeviceAuthorization, deviceProfile } = require("./mcp-device-authorization");
 const {
   GOOGLE_ISSUER,
@@ -33,6 +40,7 @@ class McpOAuthClient {
     now = Date.now,
     onChange = null,
     deviceSleep,
+    lookup,
   } = {}) {
     if (!store || !secrets || typeof fetchImpl !== "function")
       throw new TypeError("McpOAuthClient requires store and encrypted secrets");
@@ -42,6 +50,7 @@ class McpOAuthClient {
     this.fetch = fetchImpl;
     this.now = now;
     this.onChange = onChange;
+    this.lookup = lookup;
     const configuredPort =
       callbackPort ?? Number(process.env.SHOGGOTH_MCP_OAUTH_CALLBACK_PORT || DEFAULT_CALLBACK_PORT);
     this.callback = callback || new McpOAuthCallback({ port: configuredPort, now });
@@ -92,16 +101,50 @@ class McpOAuthClient {
       this.now() < session.expiresAt
     );
   }
-  async _oauthFetch(input, init = {}, preserveTransient = false) {
-    const url = endpointOf(input instanceof URL ? input.href : input.url || input);
+  _oauthFetchFor({ serverUrl, customServer }, { preserveTransient = false } = {}) {
+    return (input, init) =>
+      this._oauthFetch(input, init, { preserveTransient, serverUrl, customServer });
+  }
+  async _oauthFetch(input, init = {}, options = false) {
+    const {
+      preserveTransient = false,
+      serverUrl = null,
+      customServer = false,
+    } = typeof options === "boolean" ? { preserveTransient: options } : options || {};
+    const rawUrl = input instanceof URL ? input.href : input.url || input;
+    const { url, loopback } = assertSafeOAuthUrl(rawUrl, serverUrl, customServer);
+    let pinnedDispatcher = null;
+    if (!loopback) {
+      const proxied = Boolean(this.fetch.usesProxyFor?.(url));
+      const shouldPinDns =
+        Boolean(this.lookup) ||
+        typeof this.fetch.usesProxyFor === "function" ||
+        this.fetch === globalThis.fetch;
+      if (!proxied && shouldPinDns) {
+        const { addresses } = await resolveOAuthEndpoint(url, {
+          serverUrl,
+          customServer,
+          lookup: this.lookup,
+        });
+        pinnedDispatcher = createPinnedDispatcher(url.hostname, addresses);
+      }
+    }
     const signal = init.signal
       ? AbortSignal.any([init.signal, AbortSignal.timeout(90000)])
       : AbortSignal.timeout(90000);
     let raw;
     try {
-      raw = await this.fetch(url, { ...init, redirect: "manual", signal });
-    } catch {
+      raw = await this.fetch(url, {
+        ...init,
+        dispatcher: pinnedDispatcher || undefined,
+        redirect: "manual",
+        signal,
+      });
+    } catch (error) {
+      if (error?.code === "MCP_SERVER_URL_INVALID") throw error;
       throw oauthError("MCP_SERVER_CONNECTION_FAILED");
+    } finally {
+      if (pinnedDispatcher) void pinnedDispatcher.close().catch(() => {});
     }
     if (raw.status >= 300 && raw.status < 400) {
       void raw.body?.cancel().catch(() => {});
@@ -182,7 +225,11 @@ class McpOAuthClient {
         };
       },
       redirectToAuthorization: (value) => {
-        session.authorizationUrl = endpointOf(value.href).href;
+        session.authorizationUrl = assertSafeOAuthUrl(
+          value.href,
+          session.serverUrl,
+          session.customServer,
+        ).url.href;
       },
       saveCodeVerifier: (value) => {
         session.verifier = value;
@@ -277,6 +324,7 @@ class McpOAuthClient {
       // Bind discovery to this exact server URL. Saved discovery is only reused for a refresh.
       discovery: undefined,
       serverUrl: record.transport.url,
+      customServer: record.source?.kind === "custom",
       verifier: undefined,
       tokens: undefined,
     };
@@ -305,7 +353,7 @@ class McpOAuthClient {
         const result = await auth(this._provider(session), {
           serverUrl: session.serverUrl,
           forceReauthorization: true,
-          fetchFn: this._oauthFetch.bind(this),
+          fetchFn: this._oauthFetchFor(session),
           ...this.challenges.get(id),
         });
         if (result !== "REDIRECT") throw oauthError();
@@ -325,6 +373,8 @@ class McpOAuthClient {
         "MCP_OAUTH_CALLBACK_UNAVAILABLE",
         "MCP_OAUTH_CLIENT_REQUIRED",
         "MCP_SERVER_CONNECTION_FAILED",
+        "MCP_SERVER_URL_INVALID",
+        "MCP_OAUTH_REDIRECT_REJECTED",
       ].includes(error?.code)
         ? error.code
         : error instanceof RegistrationRejectedError && [400, 401, 403].includes(error.status)
@@ -471,7 +521,7 @@ class McpOAuthClient {
           iss,
           redirectUri: session.redirectUri,
           codeVerifier: session.verifier,
-          fetchFn: (input, init) => this._oauthFetch(input, init, true),
+          fetchFn: this._oauthFetchFor(session, { preserveTransient: true }),
         });
         if (this._active(session))
           session.tokens = { ...tokens, expiresAt: this.now() + tokens.expires_in * 1000 };
@@ -480,7 +530,7 @@ class McpOAuthClient {
           serverUrl: session.serverUrl,
           authorizationCode: code,
           iss,
-          fetchFn: this._oauthFetch.bind(this),
+          fetchFn: this._oauthFetchFor(session),
         });
         if (result !== "AUTHORIZED") throw oauthError();
       }
@@ -542,6 +592,7 @@ class McpOAuthClient {
         "MCP_SERVER_RESPONSE_INVALID",
         "MCP_SERVER_RESPONSE_TOO_LARGE",
         "MCP_OAUTH_REDIRECT_REJECTED",
+        "MCP_SERVER_URL_INVALID",
       ].includes(error?.code)
         ? error.code
         : "MCP_OAUTH_FAILED";
@@ -684,6 +735,10 @@ class McpOAuthClient {
     )
       throw oauthError();
     try {
+      const target = {
+        serverUrl: record.transport.url,
+        customServer: record.source?.kind === "custom",
+      };
       const resource = discovery.resourceMetadata?.resource || record.transport.url;
       const client = { ...saved.oauthClient };
       delete client.redirectUri;
@@ -700,7 +755,7 @@ class McpOAuthClient {
         tokens = await refreshGeminiNotebookTokens(
           client,
           saved.oauthToken.refresh_token,
-          (input, init) => this._oauthFetch(input, init, true),
+          this._oauthFetchFor(target, { preserveTransient: true }),
         );
       } else if (profile) tokens = await this.device.refresh(profile, saved.oauthToken);
       else
@@ -709,7 +764,7 @@ class McpOAuthClient {
           clientInformation: client,
           refreshToken: saved.oauthToken.refresh_token,
           resource,
-          fetchFn: this._oauthFetch.bind(this),
+          fetchFn: this._oauthFetchFor(target),
         });
       // Readiness checks update status/timestamps without changing credentials.
       // Fence the actual resource/client configuration and token generation.

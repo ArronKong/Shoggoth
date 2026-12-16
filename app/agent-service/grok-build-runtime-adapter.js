@@ -132,6 +132,7 @@ class GrokBuildRuntimeAdapter {
     this.modelOnly = true;
     this.modelOnlyPurposes = Object.freeze([
       "memory_review",
+      "memory_dreaming",
       "condition_watch_review",
       "conversation_compaction",
     ]);

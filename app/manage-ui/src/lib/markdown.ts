@@ -630,18 +630,48 @@ function renderCodeChrome(text: string, lang: string): string {
 }
 // A ```html fence renders as a live, sandboxed preview (upgraded client-side by
 // lib/htmlArtifacts.ts). Until that upgrader runs — or on any surface that never
-// installs it — data-view="source" shows the fallback code block below, so the
+// installs it — the fallback code block stays visible, so the
 // HTML is never silently swallowed. The raw source is URI-encoded into data-html:
 // encodeURIComponent output is attribute-safe and survives DOMPurify as data-*.
 export type HtmlArtifactPolicy = "source" | { mode: "legacy-preview"; scope: string };
 function renderHtmlArtifact(text: string, scope: string): string {
-  return `<div class="chat-html-artifact" data-html-scope="${escapeHtml(scope)}" data-view="source" data-html="${encodeURIComponent(text)}">${renderCodeChrome(text, "html")}</div>`;
+  return `<div class="chat-html-artifact" data-html-scope="${escapeHtml(scope)}" data-html="${encodeURIComponent(text)}">${renderCodeChrome(text, "html")}</div>`;
 }
 // A ```html block becomes a live preview ONLY when it's a self-contained,
 // runnable document — it has a doctype / <html>, or brings its own <script> or
 // <style>. Plain HTML snippets (documentation markup an agent is *showing*, not
 // demoing) stay a normal highlighted code block, so previews don't mis-fire.
 const RUNNABLE_HTML_RE = /<!doctype\s|<html[\s>]|<script[\s>]|<style[\s>]/i;
+function isRunnableHtml(lang: string, body: string): boolean {
+  return lang.toLowerCase() === "html" && RUNNABLE_HTML_RE.test(body);
+}
+
+// Use the Markdown parser's line ranges so quoted examples and longer outer
+// fences keep their literal meaning. Keep the transcript itself intact.
+export function separateChatHtmlCards(
+  markdown: string,
+): { prose: string; cards: { html: string }[] } | null {
+  if (markdown.length > MARKDOWN_PARSE_LIMIT || !/(?:`{3,}|~{3,})\s*html\b/i.test(markdown))
+    return null;
+  const input = markdown.trim().replace(/\r\n?/g, "\n");
+  const tokens = md.parse(input, {});
+  const lines = input.split("\n");
+  const prose: string[] = [],
+    cards: { html: string }[] = [];
+  let start = 0;
+  for (const token of tokens) {
+    if (
+      token.type !== "fence" ||
+      !token.map ||
+      !isRunnableHtml(token.info.trim().split(/\s+/)[0], token.content)
+    )
+      continue;
+    prose.push(...lines.slice(start, token.map[0]), "");
+    cards.push({ html: token.content });
+    start = token.map[1];
+  }
+  return cards.length ? { prose: prose.concat(lines.slice(start)).join("\n").trim(), cards } : null;
+}
 md.renderer.rules.fence = (tokens, idx, _options, env) => {
   const token = tokens[idx];
   const lang = token.info.trim().split(/\s+/)[0] || "";
@@ -651,9 +681,7 @@ md.renderer.rules.fence = (tokens, idx, _options, env) => {
     policy !== "source" &&
     policy.mode === "legacy-preview" &&
     policy.scope &&
-    lang.toLowerCase() === "html" &&
-    body.trim() &&
-    RUNNABLE_HTML_RE.test(body)
+    isRunnableHtml(lang, body)
   )
     return renderHtmlArtifact(body, policy.scope);
   return renderCodeChrome(body, lang);

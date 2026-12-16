@@ -114,6 +114,35 @@ const toggle = (renderer, id) =>
   row(renderer, id)
     .findAllByType("button")
     .find((node) => ["settings.disconnect", "settings.reconnect"].includes(node.children.join("")));
+// Unlike a historical failed run, a required repair or review still needs attention.
+{
+  const renderer = await render([], {
+    onUpdate() {},
+    updates: [
+      {
+        id: "hermes",
+        supported: true,
+        actions: ["repair"],
+        status: { running: false, ok: false, phase: "repair_required" },
+      },
+      {
+        id: "openclaw",
+        supported: true,
+        status: { running: false, ok: false, phase: "capability_review_required" },
+      },
+    ],
+  });
+  for (const [id, key] of [
+    ["hermes", "updateRepairRequired"],
+    ["openclaw", "capabilityReviewRequired"],
+  ]) {
+    assert.equal(
+      row(renderer, id).findByProps({ role: "status" }).children.join(""),
+      "settings." + key,
+    );
+  }
+  await act(async () => renderer.unmount());
+}
 // The guard follows the enabled count supplied by Settings, including for the
 // built-in Shoggoth service, which can be disconnected like the others.
 {
@@ -263,6 +292,8 @@ const context = vm.createContext({
   configApplyQueue: Promise.resolve(),
   managedOpenClawProductHost: null,
   managedHermesProductHost: null,
+  appFederationMcpRegistrar: null,
+  appExternalPluginAdapterRegistrar: null,
   openClawEndpointGeneration: 0,
   gatewayProxy: null,
   appBackendRegistry: {

@@ -1,7 +1,5 @@
 import type zh from "../../../agent-service/chat-error-messages.json";
-import en from "./locales/en";
-
-const { gwErrors } = en.chat;
+import { gwErrors } from "./gatewayErrors.en";
 
 // The backend's original public copy is also the exact-match catalog for
 // history and live errors that carry text without a structured code.
@@ -154,6 +152,12 @@ export default {
       "The CLI’s final result could not be read and Shoggoth stopped waiting. The task was not retried automatically. Check the native session history to avoid running it twice.",
     RUNTIME_TURN_INTERRUPTED:
       "The agent’s task was interrupted and its full result is unconfirmed. Check the session history before retrying.",
+    FOLLOW_UP_CREATED_REPLY_INTERRUPTED:
+      "Follow-up created. No need to confirm again. The reply was interrupted. Check progress under “Following up”.",
+    SCHEDULE_SAVED_REPLY_INTERRUPTED:
+      "A scheduled task was saved. The reply was interrupted. Check the other steps before retrying.",
+    TASKS_SAVED_REPLY_INTERRUPTED:
+      "A schedule and a follow-up were saved. The reply was interrupted. Check any remaining steps before retrying.",
     EXECUTION_BINDING_UNAVAILABLE:
       "The task’s recovery record could not be saved safely. The task was not sent. Check local storage and try again.",
     EXECUTION_CONTRACT_LOST:

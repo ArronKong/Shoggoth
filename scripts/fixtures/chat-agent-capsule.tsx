@@ -4,6 +4,7 @@ import { HashRouter, Route, Routes } from "react-router-dom";
 import AgentsPage from "../../app/manage-ui/src/pages/AgentsPage";
 import { NavigationGuardProvider } from "../../app/manage-ui/src/lib/navigation-guard";
 import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
+import McpApprovalInbox from "../../app/manage-ui/src/components/McpApprovalInbox";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import { FALLBACK_BACKEND_DESCRIPTORS } from "../../app/manage-ui/src/lib/backends";
@@ -16,20 +17,36 @@ import "../../app/manage-ui/src/manage-skin.css";
 const state = window as any;
 const previewParams = new URLSearchParams(location.search);
 const avatarPreview = previewParams.has("avatar-preview");
+const followUps = previewParams.has("follow-ups");
+const taskReceipts = previewParams.has("task-receipts");
 const alpha = {
   id: "capsule-shrimp",
   name: avatarPreview ? "Shoggoth" : "虾长老",
-  backendId: avatarPreview ? "shoggoth" : "openclaw",
+  backendId: avatarPreview || followUps ? "shoggoth" : "openclaw",
 };
-const beta = { id: "hermes-lotus", name: "莲叶", backendId: "hermes" };
+const beta = {
+  id: followUps ? "capsule-lotus" : "hermes-lotus",
+  name: "莲叶",
+  backendId: followUps ? "shoggoth" : "hermes",
+};
 const agents = [alpha, beta];
 const sessions = [alpha, beta].map((agent, index) => ({
   key: `agent:${agent.id}:main`,
+  ...(followUps ? { sessionId: `00000000-0000-4000-8000-00000000001${index}` } : {}),
   agentId: agent.id,
   agentName: agent.name,
   backendId: agent.backendId,
   updatedAt: Date.now() - index * 60_000,
 }));
+if (followUps)
+  sessions.push({
+    ...sessions[0],
+    sessionId: "00000000-0000-4000-8000-000000000001",
+    key: `agent:${alpha.id}:00000000-0000-4000-8000-000000000001`,
+    label: "供应商沟通",
+    updatedAt: Date.now() - 120_000,
+  });
+const historyRequests: string[] = [];
 const requests: string[] = [];
 const writes: string[] = [];
 const creationCount = () => writes.filter((write) => write === "POST /__api/agents").length;
@@ -78,7 +95,10 @@ state.writes = writes;
 if (!avatarPreview) localStorage.clear();
 localStorage.setItem("shoggoth.chat.sessions.v1", JSON.stringify(sessions));
 localStorage.setItem("shoggoth.chat.lastActive.v1", sessions[0].key);
-localStorage.setItem("shoggoth.chat.immersive.v1", "0");
+localStorage.setItem(
+  "shoggoth.chat.immersive.v1",
+  followUps && previewParams.has("immersive") ? "1" : "0",
+);
 document.documentElement.dataset.theme = previewParams.get("theme") === "dark" ? "dark" : "light";
 void i18n.changeLanguage(previewParams.get("lang") === "en" ? "en" : "zh-CN");
 class FixtureSocket {
@@ -103,6 +123,8 @@ class FixtureSocket {
     }
     const current =
       sessions.find((session) => session.key === request.params?.sessionKey) || sessions[0];
+    if (request.method === "chat.history") historyRequests.push(current.key);
+    const original = followUps && current.key === sessions[2].key;
     const payload =
       request.method === "sessions.list"
         ? { sessions, hasMore: false }
@@ -110,20 +132,78 @@ class FixtureSocket {
           ? { agents }
           : request.method === "chat.history"
             ? {
-                messages: [
-                  {
-                    id: "user",
-                    role: "user",
-                    content: "整理一下今天的想法。",
-                    timestamp: Date.now() - 60_000,
-                  },
-                  {
-                    id: "assistant",
-                    role: "assistant",
-                    content: `${current.agentName}：原有笔记都整理好了。点击顶部胶囊，可以查看我的资料、Cron 任务和灵感便签。`,
-                    timestamp: Date.now(),
-                  },
-                ],
+                messages: taskReceipts
+                  ? [
+                      {
+                        id: "u1",
+                        role: "user",
+                        content: "每月一号上午九点整理一份库存报告。",
+                        timestamp: Date.now() - 240_000,
+                      },
+                      {
+                        id: "r1",
+                        role: "system",
+                        notice: "scheduleSaved",
+                        errorCode: "SCHEDULE_SAVED_REPLY_INTERRUPTED",
+                        content: i18n.t("chatErrors:runtime.SCHEDULE_SAVED_REPLY_INTERRUPTED"),
+                        timestamp: Date.now() - 236_000,
+                      },
+                      {
+                        id: "u2",
+                        role: "user",
+                        content: "再帮我盯着这款镜头，有货就提醒。另外每周一给我一份价格对比。",
+                        timestamp: Date.now() - 120_000,
+                      },
+                      {
+                        id: "r2",
+                        role: "system",
+                        notice: "tasksSaved",
+                        errorCode: "TASKS_SAVED_REPLY_INTERRUPTED",
+                        content: i18n.t("chatErrors:runtime.TASKS_SAVED_REPLY_INTERRUPTED"),
+                        timestamp: Date.now() - 116_000,
+                      },
+                    ]
+                  : [
+                      {
+                        id: "user",
+                        role: "user",
+                        content: original
+                          ? "帮我等供应商确认样品交付时间。到期没回复就拟封催信，等我确认再发。"
+                          : "整理一下今天的想法。",
+                        timestamp: Date.now() - (original ? 3_600_000 : 60_000),
+                      },
+                      {
+                        id: "assistant",
+                        role: "assistant",
+                        content: original
+                          ? "我会跟进「样品交付时间」这封邮件，到期没回复就拟一封草稿。请确认是否启用。"
+                          : `${current.agentName}：原有笔记都整理好了。点击顶部胶囊，可以查看我的资料、Cron 任务和灵感便签。`,
+                        timestamp: Date.now() - (original ? 3_590_000 : 0),
+                      },
+                      ...(original
+                        ? [
+                            {
+                              id: "confirmation",
+                              role: "user",
+                              content: "确认",
+                              timestamp: Date.now() - 3_580_000,
+                            },
+                            {
+                              id: "activation",
+                              role: "system",
+                              notice: "followUpCreated",
+                              errorCode: "FOLLOW_UP_CREATED_REPLY_INTERRUPTED",
+                              content: i18n.t(
+                                "chatErrors:runtime.FOLLOW_UP_CREATED_REPLY_INTERRUPTED",
+                              ),
+                              timestamp: Date.now() - 3_570_000,
+                            },
+                          ]
+                        : []),
+                      ...(followUps ? (state.trackingMessages?.[current.key] ?? []) : []),
+                      ...(original ? (state.watchSamples ?? []) : []),
+                      ...(original && state.approvalNotice ? [state.approvalNotice] : []),
+                    ],
                 hasMore: false,
                 nextCursor: null,
                 sourceId: `capsule-${current.key}`,
@@ -160,7 +240,12 @@ window.fetch = async (input, init) => {
   if (!url.pathname.startsWith("/__api")) return realFetch(input, init);
   requests.push(url.pathname + url.search);
   if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url.pathname}`);
+  if (followUps && url.pathname.startsWith("/__api/follow-ups"))
+    return state.followUpFetch(url, init);
   let payload: unknown = {};
+  if (followUps && url.pathname === "/__api/connectors/mcp/approvals") {
+    payload = { items: state.deferredApproval ? [state.deferredApproval] : [], generation: 1 };
+  }
   if (url.pathname === "/__api/status")
     payload = {
       backends: FALLBACK_BACKEND_DESCRIPTORS.map(({ id }) => ({
@@ -178,7 +263,11 @@ window.fetch = async (input, init) => {
       models: [{ id: "fixture-model", name: "Fixture model", provider: "fixture" }],
       runtimes: [],
     };
-  if (url.pathname === "/__api/connectors/mcp/requests") payload = { items: [] };
+  if (
+    url.pathname === "/__api/connectors/mcp/requests" ||
+    url.pathname === "/__api/connectors/mcp/watch-connect"
+  )
+    payload = { items: [] };
   if (url.pathname === "/__api/agents")
     payload = {
       agents: url.searchParams.has("backend")
@@ -266,7 +355,8 @@ window.fetch = async (input, init) => {
       };
     } else payload = { agent: { ...agent, files: [{ name: "SOUL.md" }] } };
   }
-  if (url.pathname === "/__api/cron/models") payload = { models: [] };
+  if (url.pathname === "/__api/cron/models")
+    payload = (followUps && state.followUpModels) || { models: [] };
   if (url.pathname === "/__api/cron/jobs") {
     if (state.failCron)
       return new Response(JSON.stringify({ error: "Cron fixture unavailable" }), { status: 503 });
@@ -305,7 +395,7 @@ window.fetch = async (input, init) => {
       },
       {
         id: "foreign-backend",
-        backendId: beta.backendId,
+        backendId: followUps ? "hermes" : beta.backendId,
         agentId: alpha.id,
         name: "其他后端的同名 Agent 任务",
         enabled: true,
@@ -364,7 +454,10 @@ window.fetch = async (input, init) => {
   if (url.pathname.endsWith("/archive")) payload = { archive: { supported: false, segments: [] } };
   if (url.pathname === "/__api/chat/capabilities") payload = { slash: false, attachments: {} };
   if (url.pathname === "/__api/chat/cache-scope")
-    payload = { backendId: url.searchParams.get("backend"), cacheScope: "capsule-fixture" };
+    payload = {
+      backendId: url.searchParams.get("backend"),
+      cacheScope: previewParams.has("immersive") ? "capsule-fixture-immersive" : "capsule-fixture",
+    };
   return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
 };
 window.addEventListener("error", (event) => {
@@ -412,14 +505,35 @@ const closePanel = async () => {
     await wait(() => header().dataset.agentPanel === "profile", "avatar picker returns to profile");
   }
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  await wait(() => region().getAttribute("aria-hidden") === "true", "panel closed");
+  // After returning from Agent details the lazy panel has not mounted yet.
+  await wait(
+    () =>
+      !header().dataset.agentPanel &&
+      (!region() || region().getAttribute("aria-hidden") === "true"),
+    "panel closed",
+  );
   await settle();
 };
+if (followUps)
+  state.followUpFixture = {
+    alpha,
+    beta,
+    sessions,
+    historyRequests,
+    header,
+    clickPanel,
+    switchAgent,
+    i18n,
+    wait,
+    settle,
+    check,
+  };
 createRoot(document.getElementById("root")!).render(
   <HashRouter>
     <UiProvider>
       <NavigationGuardProvider>
         <ScrollbarProvider />
+        {followUps && <McpApprovalInbox />}
         <Routes>
           <Route path="/agents" element={<AgentsPage />} />
           <Route path="*" element={<ChatPage />} />
@@ -1103,7 +1217,7 @@ state.runCapsuleFixture = async () => {
   const collapsedHeight = header().getBoundingClientRect().height;
   state.unsafeSoul = true;
   clickPanel("profile");
-  await wait(() => region().textContent?.includes("我的工作方式"), "SOUL loaded");
+  await wait(() => region()?.textContent?.includes("我的工作方式"), "SOUL loaded");
   await wait(
     () => header().getBoundingClientRect().height > collapsedHeight + 100,
     "capsule expansion layout settled",
@@ -1170,10 +1284,15 @@ state.runCapsuleFixture = async () => {
   check(!region().textContent?.includes("其他"), "other Agent/backend jobs are excluded");
   check(region().textContent?.includes("下次"), "next scheduled time is shown");
   check(
-    region().querySelector("h2")?.textContent === "定时任务" &&
+    !region().querySelector("h2") &&
+      region().querySelector('[role="tab"][aria-selected="true"]')?.textContent ===
+        i18n.t("chat.agentPanelCron") &&
+      region().querySelector('[role="tab"][aria-selected="false"]')?.textContent ===
+        i18n.t("chat.followUp.tab") &&
+      !requests.some((url) => url.startsWith("/__api/follow-ups")) &&
       region().textContent?.includes(i18n.t("cron.enabled")) &&
       region().textContent?.includes(i18n.t("cron.disabled")),
-    "scheduled tasks show their title and enabled/disabled state",
+    "the default scheduled tab replaces the old title and shows job state without reading follow-ups",
   );
   check(
     !region().textContent?.includes("Fixture previous run failed") &&

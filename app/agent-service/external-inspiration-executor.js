@@ -45,6 +45,7 @@ class ExternalInspirationExecutor {
     this.generation = 0;
     this.pending = new Map();
     this.timers = new Map();
+    this.unknownDelays = new Map();
   }
 
   open() {
@@ -61,6 +62,7 @@ class ExternalInspirationExecutor {
     this.generation += 1;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.unknownDelays.clear();
     this.pending.clear();
   }
 
@@ -87,11 +89,27 @@ class ExternalInspirationExecutor {
   }
 
   #later(runId, generation) {
-    if (!this.#alive(generation) || this.timers.has(runId)) return;
+    if (!this.#alive(generation)) return;
     const execution = this.store.executionForRun(runId);
-    if (!execution || this.terminal(execution)) return;
-    const delay =
-      execution.external.status === "unknown" ? Math.max(this.pollMs, 5000) : this.pollMs;
+    const active = execution && !this.terminal(execution);
+    const unknown = active && execution.external.status === "unknown";
+    const previous = this.unknownDelays.get(runId);
+    if (!unknown) this.unknownDelays.delete(runId);
+
+    // A cancel or reply can change the status while a poll is pending.
+    if (this.timers.has(runId)) {
+      if (active && unknown === (previous !== undefined)) return;
+      clearTimeout(this.timers.get(runId));
+      this.timers.delete(runId);
+    }
+    if (!active) return;
+
+    let delay = this.pollMs;
+    if (unknown) {
+      // Keep checking indefinitely: the original host may recover much later.
+      delay = Math.max(this.pollMs, previous === undefined ? 5000 : Math.min(previous * 2, 60_000));
+      this.unknownDelays.set(runId, delay);
+    }
     const timer = setTimeout(() => {
       this.timers.delete(runId);
       this.schedule(execution, true);

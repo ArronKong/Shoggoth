@@ -14,6 +14,7 @@ vm.runInNewContext(outputFiles[0].text, { module, exports: module.exports });
 const { consumeCronNotification: consume } = module.exports;
 const state = new Map(),
   job = { id: "a", backendId: "any", lastRunAt: 100, lastStatus: "ok" };
+const watermark = () => state.get(JSON.stringify([job.backendId, job.id]));
 assert.equal(consume(state, job, false), false);
 assert.equal(
   consume(
@@ -23,9 +24,9 @@ assert.equal(
   ),
   false,
 );
-assert.equal(state.get("a"), 100, "pending must preserve the last completed watermark");
+assert.equal(watermark(), 100, "pending must preserve the last completed watermark");
 assert.equal(consume(state, { ...job, lastRunAt: 200, outputDisposition: "silent" }, true), false);
-assert.equal(state.get("a"), 200, "silence consumes the occurrence exactly once");
+assert.equal(watermark(), 200, "silence consumes the occurrence exactly once");
 assert.equal(consume(state, { ...job, lastRunAt: 200, outputDisposition: "silent" }, true), false);
 assert.equal(
   consume(
@@ -64,7 +65,7 @@ assert.equal(
   false,
 );
 assert.equal(
-  state.get("a"),
+  watermark(),
   700,
   "group delivery consumes the occurrence without a second notification",
 );
@@ -72,5 +73,18 @@ assert.equal(
   consume(state, { ...job, lastRunAt: 800, deliver: "group" }, true),
   true,
   "external modes retain notifications",
+);
+assert.equal(consume(state, { ...job, lastRunAt: 600 }, true), false);
+assert.equal(
+  consume(state, { ...job, lastRunAt: 800 }, true),
+  false,
+  "stale snapshots cannot rearm completed alerts",
+);
+assert.equal(consume(state, { ...job, backendId: "other", lastRunAt: 900 }, true), false);
+assert.equal(consume(state, { ...job, backendId: "other", lastRunAt: 1000 }, true), true);
+assert.equal(
+  consume(state, { ...job, lastRunAt: 900 }, true),
+  true,
+  "equal job IDs on distinct backends are independent",
 );
 console.log("cron notifications: PASS (pending, silence, delivery, failure, dedup, legacy, group)");

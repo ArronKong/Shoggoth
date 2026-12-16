@@ -259,6 +259,7 @@ function closure(name, environment) {
   return vm.runInNewContext(compile(`const result = ${expression}; result;`), environment);
 }
 const calls = [];
+let durableStop = true;
 const state = { key: "session-a", messages: [] };
 const environment = {
   crypto: globalThis.crypto,
@@ -291,6 +292,11 @@ const environment = {
   setMessages: (value) => {
     state.messages = typeof value === "function" ? value(state.messages) : value;
   },
+  sessionSupportsDurableStop: () => durableStop,
+  abortSession: async (key) => {
+    calls.push(["durable-stop", key]);
+    return "requested";
+  },
   markInFlight() {},
   setSending() {},
   setToast() {},
@@ -304,6 +310,12 @@ const environment = {
   ensureSessionRow() {},
   openSession: (key) => calls.push(["open", key]),
 };
+environment.createChatSession = closure("createChatSession", {
+  ...environment,
+  creatingSessionKeys: { current: new Set() },
+  sessionOpenIntentRef: { current: 0 },
+  activeGroupIdRef: { current: null },
+});
 const dispatch = closure("dispatchSlash", environment);
 assert.equal(
   await dispatch(command("stop", { execution: "cli", source: "Codex CLI" }), "", "/stop"),
@@ -323,10 +335,21 @@ assert.equal(
   ),
   true,
 );
+assert.deepEqual(
+  calls.filter(([method]) => method === "durable-stop"),
+  [["durable-stop", "session-a"]],
+);
 assert.equal(
   calls.some(([method]) => method === "chat.abort"),
-  true,
+  false,
 );
+durableStop = false;
+await dispatch(
+  command("shoggoth:stop", { execution: "client", source: "Shoggoth" }),
+  "",
+  "/shoggoth:stop",
+);
+assert.equal(calls.filter(([method]) => method === "chat.abort").length, 1);
 await dispatch(command("clear", { execution: "client", source: "Codex CLI" }), "", "/clear");
 assert.equal(
   calls.find(([method]) => method === "sessions.create")[1].parentSessionKey,
@@ -377,6 +400,8 @@ let ready = true;
 const submit = closure("submit", {
   ...environment,
   attachments: [],
+  draftExcerpts: [],
+  runtimeModels: { getPendingWrite: () => null },
   input: "",
   slashPool: () => [memoryCommand, { ...memoryCommand, name: "compact", allowWhileRunning: false }],
   sendController: {

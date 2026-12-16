@@ -8,10 +8,12 @@ import styles from "./ImmersiveOverlay.module.css";
 // backdrop-filter 毛玻璃兜底。
 export default function ImmersiveOverlay({
   title,
+  heading,
   onClose,
   children,
 }: {
   title: string;
+  heading?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -22,7 +24,7 @@ export default function ImmersiveOverlay({
       <div className={styles.backdrop} onMouseDown={onClose} />
       <div className={styles.panel} data-glass-panel role="dialog" aria-label={title}>
         <div className={styles.head}>
-          <div className={styles.title}>{title}</div>
+          {heading ?? <div className={styles.title}>{title}</div>}
           <button
             type="button"
             className={styles.close}
@@ -32,7 +34,7 @@ export default function ImmersiveOverlay({
             ×
           </button>
         </div>
-        <div className={styles.body}>{children}</div>
+        <div className={heading ? `${styles.body} ${styles.tabbed}` : styles.body}>{children}</div>
       </div>
     </>
   );

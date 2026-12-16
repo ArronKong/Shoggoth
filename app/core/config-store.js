@@ -35,6 +35,8 @@
 //                  this is 0 AND token is empty (pre-existing installs skip it).
 //   windowBounds   { width, height } of the desktop window, persisted on resize so
 //                  the next launch reopens at the size the user left it.
+//   companion.panelSize   Optional user-selected width and height of the expanded panel.
+//   companionVoice        Desktop-only audio profile and sealed credential, excluded from read().
 //   nativeConcurrency { maxActive: 1..100, startupConcurrency: 1..16, revision }
 //   runtimeFrameworkFlags four explicit booleans; new installs enable the shipped framework, revisioned with
 //                  nativeConcurrency and projected to the Service over IPC.
@@ -366,6 +368,20 @@ function sanitizeWindowBounds(raw) {
   };
 }
 
+// Omit the height until the first vertical drag so an empty panel can
+// still grow automatically when the first message arrives.
+const MIN_COMPANION_SIZE = Object.freeze({ width: 280, height: 108 });
+function companionPanelSize(size) {
+  if (!Number.isSafeInteger(size?.width) || size.width < MIN_COMPANION_SIZE.width) return {};
+  const { width, height } = size;
+  return {
+    panelSize:
+      Number.isSafeInteger(height) && height >= MIN_COMPANION_SIZE.height
+        ? { width, height }
+        : { width },
+  };
+}
+
 // Normalize any parsed object to the full, defaulted schema. Never throws.
 function normalizeGroupRuntimeHosts(value) {
   try {
@@ -400,6 +416,11 @@ function normalizeConfig(parsed) {
   const localeRaw = typeof p.locale === "string" ? p.locale : "";
   const native = normalizeNativeRuntimeConfig(p);
   return {
+    // Optional operator rollout, read when the Service starts. No persisted
+    // setting can authorize remote delivery or override its desktop approval.
+    ...(Object.hasOwn(p, "followUpStage") && {
+      followUpStage: ["A", "B"].includes(p.followUpStage) ? p.followUpStage : "off",
+    }),
     gatewayUrl: typeof p.gatewayUrl === "string" ? p.gatewayUrl : "",
     gatewayAutoDiscover:
       typeof p.gatewayAutoDiscover === "boolean"
@@ -430,6 +451,18 @@ function normalizeConfig(parsed) {
     windowBounds: sanitizeWindowBounds(p.windowBounds),
     inspirationShortcut:
       normalizeInspirationShortcut(p.inspirationShortcut) || DEFAULT_INSPIRATION_SHORTCUT,
+    companion: {
+      enabled: p.companion?.enabled === true,
+      ...(require("./companion-actions").validOptions(p.companion?.direct) && {
+        direct: p.companion.direct,
+      }),
+      ...companionPanelSize(p.companion?.panelSize),
+      saveScreenshots: p.companion?.saveScreenshots !== false,
+      agent:
+        typeof p.companion?.agent === "string" && p.companion.agent.length <= 512
+          ? p.companion.agent
+          : "",
+    },
     nativeConcurrency: {
       maxActive: native.maxActive,
       startupConcurrency: native.startupConcurrency,
@@ -475,7 +508,12 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
     try {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-      return { config: normalizeConfig(parsed), telemetry: parsed.telemetry, corrupt: false };
+      return {
+        config: normalizeConfig(parsed),
+        telemetry: parsed.telemetry,
+        corrupt: false,
+        companionVoice: parsed.companionVoice,
+      };
     } catch {
       return {
         config: normalizeConfig({
@@ -577,10 +615,15 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
   }
 
   // Partial update: provided fields override current, everything else persists.
-  function write(patch, { discoveredGateway = false } = {}) {
+  function write(patch, { discoveredGateway = false, companionVoice } = {}) {
     if (patch && Object.hasOwn(patch, "groupRuntimeHosts"))
       require("../group-runtime-host-protocol").normalizePeers(patch.groupRuntimeHosts);
-    const { config: current, telemetry: storedTelemetry, corrupt } = readParsed();
+    const {
+      config: current,
+      telemetry: storedTelemetry,
+      corrupt,
+      companionVoice: storedVoice,
+    } = readParsed();
     if (corrupt) {
       // The values may still be recoverable by hand; discarding a user's operator
       // token because one byte got truncated is worse than an orphaned backup.
@@ -602,7 +645,8 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
     next.gatewayAutoDiscover = Object.hasOwn(patch || {}, "gatewayUrl")
       ? discoveredGateway
       : current.gatewayAutoDiscover;
-    persist(telemetry === undefined ? next : { ...next, telemetry });
+    const voice = companionVoice === undefined ? storedVoice : companionVoice;
+    persist({ ...next, telemetry, ...(voice ? { companionVoice: voice } : {}) });
     return next;
   }
 
@@ -740,6 +784,19 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
     writeNativeRuntimeConfig,
     writeNativeMemoryConfig,
     writeNativeMemorySharingConfig,
+    // Check companion consent and the selected provider in one file revision.
+    readCompanionAccess() {
+      const { config, companionVoice } = readParsed();
+      const live = companionVoice?.realtime;
+      const provider = require("../desktop-companion-providers").findModel(live?.model)?.provider;
+      return {
+        ...config.companion,
+        realtime: live?.enabled === true ? live.model : null,
+        share: !!provider && live?.providers?.[provider]?.agentContext === true,
+      };
+    },
+    readCompanionVoice: () => readParsed().companionVoice,
+    writeCompanionVoice: (value) => write({}, { companionVoice: value }),
     ensure,
     getReadStatus,
     getTelemetryPreferences,
@@ -757,6 +814,7 @@ module.exports = {
   sanitizeNotifications,
   sanitizeDisabledBackends,
   sanitizeWindowBounds,
+  MIN_COMPANION_SIZE,
   SUPPORTED_LOCALES,
   APP_ICON_IDS,
   DEFAULT_APP_ICON,

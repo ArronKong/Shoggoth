@@ -230,6 +230,7 @@ class GroupChatDriver {
           groupId: binding.groupId,
           memberId: binding.memberId,
           sessionKey,
+          opportunityId: opportunity.id,
           fence: opportunity.fence,
         });
       }
@@ -803,12 +804,19 @@ class GroupChatDriver {
   }
 
   async abortAll(opportunities) {
+    const groupsToWake = new Set();
     for (const opportunity of opportunities) {
       this.#cancelTimer(`idle:${opportunity.id}`);
       this.#cancelTimer(`release:${opportunity.id}`);
-      if (opportunity.releasedReason === "stopped") this.drafts?.forget(opportunity.id);
+      if (opportunity.releasedReason === "stopped") {
+        this.drafts?.forget(opportunity.id);
+        if (opportunity.groupId) groupsToWake.add(opportunity.groupId);
+      }
       if (opportunity.runId) void this.#abort(opportunity);
       else this.#armAbortGrace(opportunity, this.abortGraceMs);
+    }
+    for (const groupId of groupsToWake) {
+      if (this.store.groupLifecycle(groupId) === "active") this.wake(groupId);
     }
   }
 
@@ -925,14 +933,15 @@ class GroupChatDriver {
     const opportunity = this.store.getOpportunity(opportunityId);
     if (!opportunity || !["running", "waiting"].includes(opportunity.state)) return;
     if (opportunity.runKind === "external") return this.externalExecutor?.reconcile(opportunity);
+    const sessionKey =
+      opportunity.sessionKey ??
+      this.store.getDiscussionBinding?.(opportunity.groupId, opportunity.memberId)?.sessionKey ??
+      null;
     let run;
     try {
       run = opportunity.runId
         ? this.executor.getRun(opportunity.runId)
-        : this.executor.findRun({
-            operationId: opportunity.operationId,
-            sessionKey: opportunity.sessionKey,
-          });
+        : this.executor.findRun({ operationId: opportunity.operationId, sessionKey });
     } catch (error) {
       this.onError(error);
     }
@@ -972,7 +981,7 @@ class GroupChatDriver {
         }
         if (this.fence !== fence) return;
       }
-      await this.#track(opportunity.id, run, opportunity.sessionKey ?? run.sourceId);
+      await this.#track(opportunity.id, run, sessionKey ?? run.sourceId);
       return;
     }
     this.#pending(
@@ -1082,14 +1091,15 @@ class GroupChatDriver {
         } else this.store.requeue({ opportunityId: adopted.id });
         continue;
       }
+      const sessionKey =
+        adopted.sessionKey ??
+        this.store.getDiscussionBinding?.(adopted.groupId, adopted.memberId)?.sessionKey ??
+        null;
       let run = null;
       try {
         run = adopted.runId
           ? this.executor.getRun(adopted.runId)
-          : this.executor.findRun({
-              operationId: adopted.operationId,
-              sessionKey: adopted.sessionKey,
-            });
+          : this.executor.findRun({ operationId: adopted.operationId, sessionKey });
       } catch (error) {
         this.onError(error);
       }
@@ -1099,7 +1109,10 @@ class GroupChatDriver {
         continue;
       }
       this.#armInactivity(adopted);
-      await this.#track(adopted.id, run, adopted.sessionKey ?? run.sourceId);
+      await this.#track(adopted.id, run, sessionKey ?? run.sourceId);
+    }
+    for (const groupId of this.store.cancelOrphanedQueuedTurns?.() ?? []) {
+      if (this.store.groupLifecycle(groupId) === "active") this.onChanged(groupId);
     }
     for (const groupId of this.store.groupsWithQueuedTurns()) this.wake(groupId);
   }

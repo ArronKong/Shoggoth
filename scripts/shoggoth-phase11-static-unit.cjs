@@ -114,8 +114,8 @@ async function request(base, path, options = {}) {
     listBackendDescriptors() {
       return descriptors;
     },
-    async getDashboardLiveWork() {
-      calls.push(["dashboard.live"]);
+    async getDashboardLiveWork(options) {
+      calls.push(["dashboard.live", options]);
       return {
         generatedAt: 42,
         running: [
@@ -378,6 +378,10 @@ async function request(base, path, options = {}) {
     assert.equal(result.status, 200);
     assert.equal(result.body.running[0].items[0].kind, "inspiration");
     assert.equal(result.body.generatedAt, 42);
+    assert.deepEqual(calls.at(-1), ["dashboard.live", { chatCronOnly: false }]);
+    result = await request(server.url, "/__api/dashboard/live?scope=chat-cron", { headers });
+    assert.equal(result.status, 200);
+    assert.deepEqual(calls.at(-1), ["dashboard.live", { chatCronOnly: true }]);
     result = await request(server.url, "/__api/dashboard/live", { method: "POST", headers });
     assert.equal(result.status, 405);
     for (const section of ["activity", "usage", "artifacts"]) {

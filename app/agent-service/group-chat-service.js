@@ -1,6 +1,7 @@
 "use strict";
 
 const { fail } = require("./group-chat-protocol");
+const { groupProgress } = require("./watch-notice-progress");
 const { resultPage, sha256 } = require("../group-result-content");
 const { groupRunTarget, isGroupChatRun } = require("./group-chat-run");
 const { serviceError } = require("./security");
@@ -22,6 +23,7 @@ function publicMessage(message, preview = false) {
     requestedMentions: _requestedMentions,
     requestedTaskId: _requestedTaskId,
     localAttachmentReaders: _localAttachmentReaders,
+    watchProgress: _watchProgress,
     ...rest
   } = message;
   if (message.author.kind !== "system") {
@@ -509,7 +511,7 @@ class GroupChatService {
       if (params.attachments.length) {
         // 附件必须已经完整存进媒体库，名称、类型与大小要和上传时一致。
         try {
-          media.assertAvailable(params.attachments);
+          media.assertAvailable(params.attachments, { retain: true });
         } catch {
           fail("GROUP_CHAT_ATTACHMENT_INVALID");
         }
@@ -737,13 +739,18 @@ class GroupChatService {
           message.author.kind === "system"
             ? (systemText(message, nameOf) ?? "群状态更新")
             : resultPage(message.body).text;
-        bytes += Buffer.byteLength(body, "utf8") + 64;
+        const watchProgress = groupProgress(message);
+        bytes +=
+          Buffer.byteLength(body, "utf8") +
+          64 +
+          (watchProgress ? Buffer.byteLength(JSON.stringify(watchProgress)) : 0);
         if (messages.length > 0 && bytes > MAX_TOOL_MESSAGES_BYTES) break;
         messages.push({
           seq: message.seq,
           author,
           body,
           createdAt: message.createdAt,
+          ...(watchProgress && { watchProgress }),
           ...(message.fullResult ? { fullResult: message.fullResult } : {}),
           ...(body !== message.body && message.author.kind !== "system" ? { excerpt: true } : {}),
           ...(message.replyTo ? { replyToSeq: message.replyTo.seq } : {}),

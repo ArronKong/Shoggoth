@@ -8,6 +8,7 @@ const { EventEmitter } = require("node:events");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const native = require("../app/agent-service/native-notification-sender");
+const { createDesktopCronNotification } = require("../app/desktop-cron-notification");
 
 const entry = fs.readFileSync(path.join(__dirname, "../app/ui-entry.js"), "utf8");
 const start = entry.indexOf("// Desktop notifications. The renderer-side Notifier");
@@ -36,8 +37,9 @@ function desktopFixture() {
     static isSupported() {
       return true;
     }
-    constructor() {
+    constructor(options) {
       super();
+      this.options = options;
       weak.push(new WeakRef(this));
     }
     show() {}
@@ -71,11 +73,31 @@ function desktopFixture() {
     };
     return window;
   }
+  const backend = {
+    id: "shoggoth",
+    getCronJob: async (id) => ({
+      id,
+      backendId: "shoggoth",
+      name: "Trusted job",
+      lastRunAt: 100,
+      lastStatus: "ok",
+    }),
+  };
   const context = vm.createContext({
+    appBackendRegistry: {
+      getBackend: (id) => id === backend.id && backend,
+      claimDesktopCron: async () => ({ accepted: true }),
+    },
+    notifyDesktopCron: createDesktopCronNotification(),
+    resolveLocale: () => "en",
+    nativeT: (_locale, _key, params) => params?.name || "Ran once",
     ipcMain,
     Notification,
     process: { argv: [] },
     mainWindow: windowFixture(),
+    appIsQuitting: false,
+    serverOrigin: origin,
+    trustedRenderer: require("../app/desktop-model-operation-recovery-ipc").trustedRenderer,
     boardWidgetNavigation: { isBoardFrame: () => false },
     desktopSystemIssues: null,
     desktopBoardWidgetIpc: { revokeOwner() {} },
@@ -113,8 +135,21 @@ function desktopFixture() {
     sent,
     ipcMain,
     windowFixture,
-    notify(value = payload()) {
-      assert.equal(handlers.get("openclaw:notify")({}, value), true);
+    handlers,
+    backend,
+    notify(value = payload(), event = {}) {
+      const trustedEvent = {
+        sender: context.mainWindow.webContents,
+        senderFrame: context.mainWindow.webContents.mainFrame,
+        ...event,
+      };
+      const emitted = handlers.get("openclaw:notify")(trustedEvent, value);
+      if (value.category === "cron")
+        return emitted.then((result) => {
+          assert.equal(result, true);
+          return weak.at(-1);
+        });
+      assert.equal(emitted, true);
       return weak.at(-1);
     },
     ready(window = context.mainWindow, event = {}) {
@@ -197,7 +232,7 @@ async function gcFixture() {
 
   const closed = f.notify();
   const failed = f.notify();
-  const remaining = f.notify(
+  const remaining = await f.notify(
     payload("cron", { kind: "cron", backendId: "shoggoth", jobId: "job-1" }),
   );
   closed.deref().emit("close");
@@ -237,7 +272,47 @@ if (process.argv.includes("--gc-fixture")) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);
   });
 
-  test("every category restores the main window and delivers its original target exactly once", () => {
+  test("only foreground Chat suppresses desktop and Service notifications", () => {
+    const f = desktopFixture();
+    const win = f.context.mainWindow,
+      sender = win.webContents;
+    const notify = (category) =>
+      f.handlers.get("openclaw:notify")(
+        { sender, senderFrame: sender.mainFrame },
+        payload(category),
+      );
+    win.isFocused = () => true;
+    for (const hash of ["", "#/", "#/chat", "#/chat/?agent=demo", "#/chat?session=demo#last"]) {
+      sender.mainFrame.url = origin + "/" + hash;
+      assert.equal(f.context.isChatInForeground(), true, hash);
+      assert.equal(notify("chat"), false);
+      assert.equal(notify("task"), false);
+      assert.equal(notify("proactive"), false);
+    }
+    win.minimized = true;
+    assert.equal(notify("chat"), true);
+    win.minimized = false;
+    win.isFocused = () => false;
+    assert.equal(notify("chat"), true);
+    win.isFocused = () => true;
+    for (const hash of [
+      "#/settings?section=about",
+      "#/agents",
+      "#/cron",
+      "#/inspiration",
+      "#/dashboard",
+    ]) {
+      sender.mainFrame.url = origin + "/" + hash;
+      assert.equal(f.context.isChatInForeground(), false, hash);
+      assert.equal(notify("chat"), true);
+      assert.equal(notify("task"), true);
+      assert.equal(notify("proactive"), true);
+    }
+    f.context.readConfig = () => ({ notifications: { chat: false } });
+    assert.equal(notify("chat"), false);
+  });
+
+  test("every category restores the main window and delivers its original target exactly once", async () => {
     const f = desktopFixture();
     f.ready();
     for (const value of [
@@ -252,7 +327,7 @@ if (process.argv.includes("--gc-fixture")) {
       }),
     ]) {
       f.context.mainWindow.minimized = true;
-      f.notify(value).deref().emit("click");
+      (await f.notify(value)).deref().emit("click");
       assert.equal(f.context.mainWindow.minimized, false);
       assert.deepEqual(JSON.parse(JSON.stringify(f.sent.at(-1).args)), [
         "openclaw:open-target",
@@ -262,6 +337,132 @@ if (process.argv.includes("--gc-fixture")) {
     assert.equal(f.sent.length, 4);
     assert.equal(f.context.mainWindow.shown, 4);
     assert.equal(f.context.mainWindow.focused, 4);
+  });
+
+  test("follow-up notification clicks resolve only a published chat through the private Service method", async () => {
+    const f = desktopFixture();
+    f.ready();
+    const id = "f".repeat(64);
+    const arg = "--shoggoth-open-notice=condition-watch-" + id;
+    const target = {
+      kind: "chat",
+      backendId: "shoggoth",
+      agentId: "fixture",
+      sessionKey: "agent:fixture:original",
+    };
+    const calls = [];
+    f.context.registry = {
+      async watchNoticeTarget(value) {
+        calls.push(value);
+        return target;
+      },
+    };
+    vm.runInContext("proactiveUiRegistry = registry", f.context);
+    for (const input of [
+      arg + "&approve",
+      arg.slice(0, -1),
+      arg + "a",
+      arg.replace("condition-watch", "action"),
+    ])
+      assert.equal(f.context.proactiveNoticeArgument([input]), null);
+    await f.context.openProactiveNotice(f.context.proactiveNoticeArgument([arg]));
+    assert.deepEqual(calls, [id]);
+    assert.deepEqual(JSON.parse(JSON.stringify(f.sent[0].args)), [
+      "openclaw:open-target",
+      { category: "proactive", target },
+    ]);
+    f.context.registry.watchNoticeTarget = async () => {
+      throw Error("no longer available");
+    };
+    await assert.rejects(
+      f.context.openProactiveNotice("condition-watch-" + id),
+      /no longer available/,
+    );
+    assert.equal(f.sent.length, 1);
+  });
+
+  test("Cron re-reads the owning backend and ignores renderer wording, extra target fields and injected facts", async () => {
+    const f = desktopFixture();
+    f.context.mainWindow.isFocused = () => true;
+    const sender = f.context.mainWindow.webContents;
+    const event = { sender, senderFrame: sender.mainFrame };
+    const target = { kind: "cron", backendId: "shoggoth", jobId: "job&1" };
+    const input = {
+      ...payload("cron", { ...target, owner: "fake" }),
+      lastRunAt: 100,
+      coordination: { source: "heartbeat" },
+    };
+    const notify = (value = input) => f.handlers.get("openclaw:notify")(event, value);
+    const claims = [];
+    f.context.appBackendRegistry.claimDesktopCron = async (receipt) => {
+      claims.push(receipt);
+      return { accepted: true };
+    };
+    const get = f.backend.getCronJob;
+    for (const patch of [
+      { id: "other" },
+      { backendId: "other" },
+      { lastRunAt: 101 },
+      { lastStatus: "running" },
+      { outputDisposition: "pending" },
+      { outputDisposition: "silent" },
+      { deliveryTarget: "group" },
+    ]) {
+      f.backend.getCronJob = async (id) => ({ ...(await get(id)), ...patch });
+      assert.equal(await notify(), false);
+    }
+    assert.equal(claims.length, 0);
+    f.backend.getCronJob = get;
+    assert.deepEqual(await Promise.all([notify(), notify()]), [true, false]);
+    assert.equal(claims.length, 1);
+    assert.match(claims[0], /^[a-f0-9]{64}$/u);
+    const note = f.weak.at(-1).deref();
+    assert.equal(note.options.title, "Trusted job");
+    assert.equal(note.options.body, "Ran once · ok");
+    f.ready();
+    note.emit("click");
+    assert.deepEqual(JSON.parse(JSON.stringify(f.sent[0].args[1])), { category: "cron", target });
+    f.backend.getCronJob = async (id) => ({ ...(await get(id)), lastRunAt: 200 });
+    f.context.appBackendRegistry.claimDesktopCron = async () => {
+      sender.mainFrame.url = `${origin}/#/chat`;
+      return { accepted: true };
+    };
+    assert.equal(await notify({ ...input, lastRunAt: 200 }), false);
+    assert.equal(f.weak.length, 1);
+  });
+
+  test("legacy Cron inventories remain scoped and locally deduplicated if the writer is unavailable", async () => {
+    const submit = createDesktopCronNotification(),
+      shown = [];
+    const target = { kind: "cron", backendId: "hermes", jobId: "hermes-main:1" };
+    const job = {
+      id: target.jobId,
+      backendId: target.backendId,
+      lastRunAt: 500,
+      name: "Job",
+      deliver: "group",
+    };
+    let rows = [job, job];
+    const backend = { id: target.backendId, getCronJobs: async () => rows };
+    const registry = {
+      getBackend: () => backend,
+      claimDesktopCron: async () => {
+        throw Error("older Service");
+      },
+    };
+    const run = () =>
+      submit({
+        registry,
+        target,
+        lastRunAt: 500,
+        current: () => true,
+        show: (destination, name) => shown.push({ destination, name }),
+      });
+    assert.equal(await run(), false, "ambiguous ownership");
+    rows = [job];
+    assert.equal(await run(), true);
+    assert.equal(await run(), false);
+    assert.deepEqual(shown, [{ destination: target, name: "Job" }]);
   });
 
   test("a click recreates a closed window and waits for the renderer subscription", () => {

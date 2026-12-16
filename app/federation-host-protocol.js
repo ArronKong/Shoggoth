@@ -50,6 +50,7 @@ const FEDERATION_METHODS = Object.freeze([
   "backend.require",
   "app.state.read",
   "app.manage",
+  "followUp.approval",
   "notification.context",
   "model.projection.owner",
   "mcp.connection.owner",
@@ -314,6 +315,13 @@ function validCronJob(value, backendId) {
 
 function validateFederationParams(method, params) {
   if (!FEDERATION_METHOD_SET.has(method)) return false;
+  if (method === "followUp.approval")
+    return (
+      exactObject(params, ["key", "consume"]) &&
+      typeof params.key === "string" &&
+      /^[a-f0-9]{64}$/u.test(params.key) &&
+      typeof params.consume === "boolean"
+    );
   if (method === "apple.device.invoke") {
     try {
       require("./core/apple-device-contract").validateAppleDeviceInvokeParams(params);
@@ -551,6 +559,8 @@ function safeJsonValue(value, state = { nodes: 0 }, depth = 0) {
 }
 
 function validateFederationResult(method, result, params) {
+  if (method === "followUp.approval")
+    return exactObject(result, ["approved"]) && typeof result.approved === "boolean";
   if (method === "apple.device.invoke") {
     try {
       require("./core/apple-device-contract").validateAppleDeviceInvokeResult(

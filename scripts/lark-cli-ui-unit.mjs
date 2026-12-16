@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
-import { loadConnectorAddButton, loadConnectorDetails } from "./fixtures/connector-details-ui.mjs";
+import {
+  connectorTelemetryStub,
+  loadConnectorAddButton,
+  loadConnectorDetails,
+} from "./fixtures/connector-details-ui.mjs";
 const require = createRequire(new URL("../app/manage-ui/package.json", import.meta.url));
 const React = require("react"),
   Renderer = require("react-test-renderer"),
@@ -164,6 +168,7 @@ for (const language of ["zh-CN", "en"]) {
   assert.equal(api.larkCliErrorKey({ code: "toString" }), "failed");
   const cache = load("../app/manage-ui/src/lib/usePageCache.ts", {}, { window: events, document });
   const componentImports = {
+    "../lib/productTelemetry": connectorTelemetryStub,
     "react-i18next": { useTranslation: () => ({ t, i18n: translator }) },
     "../api/larkCliConnector": api,
     "../components/ConnectorDetails": loadConnectorDetails(t),
@@ -201,6 +206,7 @@ for (const language of ["zh-CN", "en"]) {
   const page = load(
     "../app/manage-ui/src/pages/ConnectorsPage.tsx",
     {
+      "../../../core/data/product-telemetry-catalog.json": require("../core/data/product-telemetry-catalog.json"),
       ...componentImports,
       "react-router-dom": { useLocation: () => ({ search: "" }) },
       "./LarkCliConnector": lark,

@@ -38,8 +38,23 @@ const OPTIONAL_FLUSH_MODEL_ERRORS = new Set([
   "MEMORY_IMPORT_TIMEOUT",
   "MEMORY_IMPORT_OUTPUT_INVALID",
   "MODEL_ONLY_OUTPUT_INVALID",
+  "MODEL_ONLY_OUTPUT_EMPTY",
+  "MODEL_ONLY_OUTPUT_TOOL_CALL",
+  "MODEL_ONLY_OUTPUT_TOO_LARGE",
+  "MODEL_ONLY_FAILED",
 ]);
 const FLUSH_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,95}$/u;
+const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
+const codeOf = (code) => (code ? diagnosticCode({ code }) : null);
+const REVIEW_STATES = new Set([
+  "nothing-new",
+  "nothing-saved",
+  "saved",
+  "busy",
+  "error",
+  "canceled",
+  "disabled",
+]);
 const RETRYABLE_DREAM_ERRORS = new Set([
   "EAGAIN",
   "EBUSY",
@@ -50,6 +65,16 @@ const RETRYABLE_DREAM_ERRORS = new Set([
   "ECONNREFUSED",
   "EAI_AGAIN",
   "TIMEOUT",
+]);
+// Only skip errors scoped to this Profile's provider reference or schedule.
+// Storage, lifecycle and unexpected failures must still reach the scheduler.
+const PROFILE_SCHEDULE_ERRORS = new Set([
+  "MEMORY_OWNER_CREDENTIAL_CHANGED",
+  "MEMORY_OWNER_CREDENTIAL_MISSING",
+  "MEMORY_OWNER_INVALID",
+  "MEMORY_OWNER_FORBIDDEN",
+  "CRON_SCHEDULE_INVALID",
+  "MEMORY_SCHEDULE_INVALID",
 ]);
 
 // The model returns its durable notes as a Markdown list. Each top-level item
@@ -202,6 +227,7 @@ class MemoryMaintenance {
         attempts: "INTEGER NOT NULL DEFAULT 0",
         write_started: "INTEGER NOT NULL DEFAULT 1",
         publication: "TEXT",
+        phases: "TEXT",
       })) {
         if (!columns.has(name))
           db.exec(`ALTER TABLE memory_dream_schedule ADD COLUMN ${name} ${type}`);
@@ -215,15 +241,72 @@ class MemoryMaintenance {
     await Promise.allSettled([...this.pending.values()]);
     this.pending.clear();
   }
+  // Owner-requested status only. Read aggregate counts in the current profile,
+  // without loading a model, scheduling a sweep or disclosing stored text.
+  statusLines(profileId) {
+    const host = this.service.host(profileId),
+      cfg = this.service.config(profileId);
+    const { resolved } = host.searchIndex.resolveSettings();
+    const { pending, total } = host.searchIndex.vectorCoverage();
+    const lines = [
+      !resolved
+        ? "记忆检索已关闭"
+        : resolved.provider === "none"
+          ? "已选择仅关键词检索"
+          : `语义索引已覆盖 ${total - pending}/${total} 个片段，待补 ${pending} 个`,
+    ];
+    const row = this.service.database.db
+      .prepare("SELECT phases FROM memory_dream_schedule WHERE profile_id=?")
+      .get(profileId);
+    if (row?.phases) {
+      const { capture, review, dream } = JSON.parse(row.phases);
+      const issue = (phase) => (phase.code ? `（${codeOf(phase.code)}）` : "");
+      if (capture) lines.push(`最近一次夜间摘录写入 ${count(capture.written)} 条${issue(capture)}`);
+      if (review) {
+        const message = {
+          "nothing-new": "没有新内容",
+          "nothing-saved": "没有新增记忆",
+          saved: `保存了 ${count(review.applied)} 条`,
+          canceled: "已取消",
+          busy: "正在处理其他批次",
+          error: "失败",
+          disabled: "已按设置关闭",
+        };
+        lines.push(
+          `私聊复盘${REVIEW_STATES.has(review.state) ? message[review.state] : "状态未知"}${issue(review)}`,
+        );
+      }
+      if (dream)
+        lines.push(
+          `夜间整理选出 ${count(dream.candidates)} 条，转入长期记忆 ${count(dream.applied)} 条${issue(dream)}`,
+        );
+    }
+    const prefix = core.memoryCoreWorkspaceStateKey(host.workspaceDir);
+    const config = core.resolveMemoryDeepDreamingConfig({
+      cfg,
+      pluginConfig: core.resolveMemoryDreamingPluginConfig(cfg),
+    });
+    const stats = host.database.db
+      .prepare(`SELECT count(*) AS entries,
+      max(json_array_length(value,'$.value.userQueryHashes')) AS peak
+      FROM memory_state WHERE namespace=? AND key>=? AND key<? AND value IS NOT NULL
+      AND (expires_at IS NULL OR expires_at>?) AND json_extract(value,'$.value.promotedAt') IS NULL`)
+      .get(core.SHORT_TERM_RECALL_NAMESPACE, `${prefix}:`, `${prefix};`, this.service.now());
+    if (stats.entries)
+      lines.push(
+        `当前短期材料中，单条最多被 ${count(stats.peak)} 个不同问题召回，晋升至少需要 ${config.minUniqueQueries} 个不同问题`,
+      );
+    return lines;
+  }
   schedule(profile) {
+    if (profile.enabled === false || this.service.blockedProfiles.has(profile.id)) return null;
     const service = this.service,
       cfg = service.config(profile.id);
     const config = core.resolveMemoryDreamingConfig({
       cfg,
       pluginConfig: core.resolveMemoryDreamingPluginConfig(cfg),
     });
-    if (!config.enabled || profile.enabled === false || service.blockedProfiles.has(profile.id))
-      return null;
+    if (!config.enabled) return null;
     const schedule = {
       kind: "cron",
       expr: config.frequency,
@@ -237,7 +320,7 @@ class MemoryMaintenance {
       if (next === null) throw serviceError("MEMORY_SCHEDULE_INVALID", "记忆整理时间无效");
       db.prepare(`INSERT INTO memory_dream_schedule (profile_id,config,next_at,state) VALUES (?,?,?,'waiting')
         ON CONFLICT(profile_id) DO UPDATE SET config=excluded.config,next_at=excluded.next_at,state='waiting',
-        last_error=NULL,due_at=NULL,retry_at=NULL,attempts=0,write_started=0,publication=NULL`).run(
+        last_error=NULL,due_at=NULL,retry_at=NULL,attempts=0,write_started=0,publication=NULL,phases=NULL`).run(
         profile.id,
         signature,
         next,
@@ -246,13 +329,25 @@ class MemoryMaintenance {
     }
     return { ...row, schedule };
   }
+  scheduleOrSkip(profile) {
+    try {
+      return this.schedule(profile);
+    } catch (error) {
+      const code = diagnosticCode(error);
+      if (!PROFILE_SCHEDULE_ERRORS.has(code)) throw error;
+      this.service.logger?.warn?.(
+        `memory: dreaming schedule skipped [profile=${profile.id},code=${code}]`,
+      );
+      return null;
+    }
+  }
   nextDueAt() {
     if (!this.service.opened || this.controller?.signal.aborted) return null;
     return (
       this.service
         .profiles()
         .map((profile) => {
-          const row = this.schedule(profile);
+          const row = this.scheduleOrSkip(profile);
           if (!row) return null;
           if (this.service.jobs.has(profile.id) || this.pending.has(`dream:${profile.id}`)) {
             return row.next_at > this.service.now() ? row.next_at : null;
@@ -296,7 +391,7 @@ class MemoryMaintenance {
   tick(now = this.service.now()) {
     if (!this.service.opened || this.controller?.signal.aborted) return;
     for (const profile of this.service.profiles()) {
-      const row = this.schedule(profile);
+      const row = this.scheduleOrSkip(profile);
       const key = `dream:${profile.id}`;
       if (!row || this.service.jobs.has(profile.id) || this.pending.has(key)) continue;
       const db = this.service.database.db;
@@ -322,12 +417,12 @@ class MemoryMaintenance {
         attempts > DREAM_RETRY_DELAYS.length + 1
       ) {
         db.prepare(
-          "UPDATE memory_dream_schedule SET next_at=?,state='missed',retry_at=NULL,last_error=NULL WHERE profile_id=? AND config=?",
+          "UPDATE memory_dream_schedule SET next_at=?,state='missed',retry_at=NULL,last_error=NULL,phases=NULL WHERE profile_id=? AND config=?",
         ).run(next, profile.id, row.config);
         continue;
       }
       db.prepare(`UPDATE memory_dream_schedule SET next_at=?,due_at=?,attempts=?,state='running',
-        retry_at=NULL,last_error=NULL,write_started=0,publication=NULL WHERE profile_id=? AND config=?`).run(
+        retry_at=NULL,last_error=NULL,write_started=0,publication=NULL,phases=NULL WHERE profile_id=? AND config=?`).run(
         next,
         due,
         attempts,
@@ -350,26 +445,65 @@ class MemoryMaintenance {
   // Nightly order: finish the day's session excerpts, then the daily review
   // (the Service's beforeNightlyDream), then Dreaming reads the result. Both
   // are best effort: only a Service stop interrupts Dreaming itself.
-  async beforeDream(profileId, signal) {
+  async beforeDream(profileId, signal, phases = {}) {
     const service = this.service;
-    try {
-      await service.sessionCapture?.captureProfile(profileId, {
-        reason: "nightly",
-        idleMs: 0,
-        signal,
-      });
-    } catch (error) {
-      if (signal.aborted) throw error;
-      service.logger?.warn?.(`memory: nightly session excerpt skipped: ${diagnosticCode(error)}`);
+    signal.throwIfAborted();
+    if (service.sessionCapture) {
+      try {
+        const result = await service.sessionCapture.captureProfile(profileId, {
+          reason: "nightly",
+          idleMs: 0,
+          signal,
+        });
+        phases.capture = {
+          written: count(result?.written),
+          failed: count(result?.failed),
+          code: codeOf(result?.errorCode),
+        };
+      } catch (error) {
+        signal.throwIfAborted();
+        phases.capture = { code: diagnosticCode(error) };
+        service.logger?.warn?.(`memory: nightly session excerpt skipped: ${phases.capture.code}`);
+      }
+    }
+    signal.throwIfAborted();
+    if (service.insights) {
+      try {
+        const count = await service.insights.nightly(profileId, signal);
+        if (Number.isSafeInteger(count)) phases.preferences = { count };
+      } catch (error) {
+        signal.throwIfAborted();
+        service.logger?.warn?.(`memory: nightly preference scan skipped: ${diagnosticCode(error)}`);
+      }
     }
     if (typeof service.beforeNightlyDream !== "function") return;
+    const budget = AbortSignal.timeout(NIGHTLY_REVIEW_BUDGET_MS);
     try {
-      await service.beforeNightlyDream(profileId, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(NIGHTLY_REVIEW_BUDGET_MS)]),
+      const result = await service.beforeNightlyDream(profileId, {
+        signal: AbortSignal.any([signal, budget]),
       });
+      signal.throwIfAborted();
+      if (!budget.aborted && result?.errorCode === "MEMORY_TEXT_MODEL_DISABLED") {
+        phases.review = { state: "disabled", code: null };
+        return;
+      }
+      const state = REVIEW_STATES.has(result?.reason) ? result.reason : "unknown";
+      const code = budget.aborted
+        ? "TIMEOUT"
+        : codeOf(result?.errorCode) ||
+          (["busy", "canceled", "error", "unknown"].includes(state)
+            ? `MEMORY_REVIEW_${state.toUpperCase()}`
+            : null);
+      phases.review = {
+        state,
+        chunks: count(result?.chunks),
+        applied: count(result?.applied),
+        code,
+      };
     } catch (error) {
-      if (signal.aborted) throw error;
-      service.logger?.warn?.(`memory: nightly review skipped: ${diagnosticCode(error)}`);
+      signal.throwIfAborted();
+      phases.review = { state: "error", code: diagnosticCode(error) };
+      service.logger?.warn?.(`memory: nightly review skipped: ${phases.review.code}`);
     }
   }
   async runDream(profileId, config, due, attempt, next) {
@@ -400,8 +534,16 @@ class MemoryMaintenance {
     let state,
       error = null,
       retryAt = null;
+    const phases = {};
     try {
-      await this.beforeDream(profileId, signal);
+      await this.beforeDream(profileId, signal, phases);
+      signal.throwIfAborted();
+      if (
+        !db
+          .prepare(`UPDATE memory_dream_schedule SET phases=? WHERE ${where}`)
+          .run(JSON.stringify(phases), ...identity).changes
+      )
+        return;
       const { outcome } = (await this.service.dream(profileId, { signal, beforeWrite })) || {};
       state = outcome?.failed
         ? "failed"
@@ -412,7 +554,21 @@ class MemoryMaintenance {
             : outcome.candidates === 0
               ? "empty"
               : "completed";
-      if (state === "failed") error = outcome.errorCode || "MEMORY_DREAM_FAILED";
+      if (state === "failed") error = codeOf(outcome.errorCode) || "MEMORY_DREAM_FAILED";
+      if (state === "degraded")
+        error = codeOf(outcome.errorCode) || "MEMORY_DREAM_NARRATIVE_DEGRADED";
+      phases.dream = {
+        state,
+        candidates: count(outcome?.candidates),
+        applied: count(outcome?.applied),
+        degraded: count(outcome?.degraded),
+        code: error,
+      };
+      // An optional phase must never trigger a replay after successful writes.
+      if (!error && (phases.review?.code || phases.capture?.code)) {
+        state = "degraded";
+        error = phases.review?.code || phases.capture.code;
+      }
     } catch (cause) {
       state = signal.aborted ? "recovering" : "failed";
       error = diagnosticCode(cause);
@@ -422,6 +578,7 @@ class MemoryMaintenance {
         if (sqliteCode === 6) error = "SQLITE_LOCKED";
       }
     }
+    phases.dream ??= { state, code: error };
     if (state === "failed" && !writeStarted && RETRYABLE_DREAM_ERRORS.has(error)) {
       const candidate = this.service.now() + (DREAM_RETRY_DELAYS[attempt - 1] ?? Infinity);
       if (candidate < next && candidate - due <= MAX_DREAM_LATE_MS) {
@@ -441,8 +598,8 @@ class MemoryMaintenance {
     }
     if (this.service.opened)
       db.prepare(
-        `UPDATE memory_dream_schedule SET state=?,last_error=?,retry_at=? WHERE ${where}`,
-      ).run(state, error, retryAt, ...identity);
+        `UPDATE memory_dream_schedule SET state=?,last_error=?,retry_at=?,phases=? WHERE ${where}`,
+      ).run(state, error, retryAt, JSON.stringify(phases), ...identity);
   }
   flush(input) {
     const key = `flush:${input.profileId}:${input.sessionId}`;

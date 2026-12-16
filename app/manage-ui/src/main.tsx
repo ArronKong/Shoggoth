@@ -21,6 +21,7 @@ const DesktopInspiration = lazy(async () => {
   return page;
 });
 const desktopInspiration = window.location.hash.split("?")[0] === "#/desktop-inspiration";
+const desktopCompanion = window.location.hash.split("?")[0] === "#/desktop-companion";
 if (desktopInspiration) document.documentElement.setAttribute("data-desktop-inspiration", "");
 
 function getDesktopStartupAppearance() {
@@ -43,6 +44,21 @@ function getDesktopStartupAppearance() {
 // Apply the cached theme before first render (index.html already seeded the
 // attribute pre-paint); then re-sync from config — the source of truth.
 async function bootstrap() {
+  if (desktopCompanion) {
+    document.documentElement.setAttribute("data-desktop-companion", "");
+    const { default: DesktopCompanion } = await import("./pages/DesktopCompanion");
+    ReactDOM.createRoot(document.getElementById("root")!).render(
+      <HashRouter>
+        <NavigationGuardProvider>
+          <UiProvider>
+            <LocalFileLinks />
+            <DesktopCompanion />
+          </UiProvider>
+        </NavigationGuardProvider>
+      </HashRouter>,
+    );
+    return;
+  }
   initThemeFromCache();
   const localePreload = ensureLocaleLoaded(resolveInitialLng());
   if (!desktopInspiration) preloadNavigationPage(window.location.hash.slice(1));

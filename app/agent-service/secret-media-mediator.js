@@ -418,6 +418,21 @@ class SecretMediaMediator {
     );
     raw += inspection.transcript;
     if (Buffer.byteLength(raw) > MAX_TEXT) fail("SECRET_MEDIA_CAPACITY");
+    // Keep OCR and credentials out of the durable text conversation.
+    if (scope.sessionId?.startsWith("screen_companion:")) {
+      const detection = require("./secret-detector").detectSecrets(raw);
+      if (
+        detection.matches.length ||
+        detection.ambiguous.length ||
+        this.secrets.projectText(scope, raw) !== raw ||
+        inspection.pages.some((page) =>
+          page.some((block) => this.secrets.projectText(scope, block.text) !== block.text),
+        )
+      ) {
+        throw serviceError("COMPANION_SENSITIVE", "画面可能包含凭据，请遮挡后重试");
+      }
+      return { text: raw, masks: inspection.pages.map(() => []) };
+    }
     const prepared = (await this.secrets.prepare({ scope, operationId, text: raw })).text;
     const projected = this.secrets.projectText(scope, prepared);
     const ranges = replacedRanges(raw, projected);

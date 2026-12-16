@@ -67,7 +67,7 @@ const checks = [];
       encoding: "utf8",
       env: { HOME: root, PATH: "/usr/bin:/bin", TMPDIR: root },
     }).trim();
-    assert.equal(runtimeVersion, "codex-cli 0.170.0");
+    assert.equal(runtimeVersion, "codex-cli 0.177.4");
     productStore = new JsonlProductStore({ paths });
     productStore.open();
     const firstProfile = productStore.listAgentProfiles()[0];
@@ -355,7 +355,7 @@ const checks = [];
     );
     assert.deepEqual(await controller.inspect({ operationId: "own-a" }, leaseA), receipt);
     checks.push(
-      "actual 0.170.0 thread/start and thread/read; empty turns; account=null; persisted owning Agent",
+      "actual 0.177.4 thread/start and thread/read; empty turns; account=null; persisted owning Agent",
     );
 
     const rpcBefore = rpcMethods.length;

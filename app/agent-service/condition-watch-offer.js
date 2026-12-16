@@ -36,6 +36,7 @@ function offerSource(source) {
         "confirmedOnly",
         "jsonFields",
         "amountUnit",
+        "compareHistory",
       ],
     ) ||
     !validText(source.sku, 120) ||
@@ -47,8 +48,11 @@ function offerSource(source) {
       !["regular", "member", "coupon", "trade_in"].includes(source.priceBasis)) ||
     (source.priceBasis && source.priceBasis !== "regular" && !validText(source.eligibility, 120)) ||
     (source.eligibility !== undefined && (!source.priceBasis || source.priceBasis === "regular")) ||
-    (source.shippingCountry !== undefined && !/^[A-Z]{2}$/u.test(source.shippingCountry)) ||
-    ["requireInStock", "confirmedOnly"].some(
+    (source.shippingCountry !== undefined &&
+      (typeof source.shippingCountry !== "string" ||
+        !/^[A-Z]{2}$/u.test(source.shippingCountry))) ||
+    (source.compareHistory === true && (!source.seller || !source.condition)) ||
+    ["requireInStock", "confirmedOnly", "compareHistory"].some(
       (key) => key in source && typeof source[key] !== "boolean",
     )
   )
@@ -57,6 +61,12 @@ function offerSource(source) {
     const map = source.jsonFields;
     if (
       !fields(map, ["rows", "sku", "price", "currency"], jsonKeys.slice(4)) ||
+      (source.compareHistory &&
+        (!map.seller ||
+          !map.condition ||
+          (source.shippingCountry && !map.shippingDetails) ||
+          (source.requireInStock && !map.availability) ||
+          (source.eligibility && (!map.priceBasis || !map.eligibility)))) ||
       Object.entries(map).some(
         ([key, path]) =>
           !Array.isArray(path) ||
@@ -75,7 +85,9 @@ function offerSource(source) {
     (!source.jsonFields || !["major", "minor"].includes(source.amountUnit))
   )
     fail();
-  return { ...source, url: watchUrl(source.url).href };
+  const normalized = { ...source, url: watchUrl(source.url).href };
+  if (normalized.compareHistory === false) delete normalized.compareHistory;
+  return normalized;
 }
 
 function money(value, currency) {
@@ -109,7 +121,13 @@ function mappedOffers(root, source) {
   const rows = Array.isArray(value) ? value : [value];
   if (rows.length > 1000) fail("WATCH_SOURCE_INVALID");
   return rows
-    .filter((row) => String(read(row, map.sku) ?? "") === source.sku)
+    .filter((row) => {
+      const sku = read(row, map.sku);
+      return (
+        (!source.compareHistory || typeof sku === "string" || Number.isSafeInteger(sku)) &&
+        String(sku ?? "") === source.sku
+      );
+    })
     .map((row) => {
       const get = (field) => read(row, map[field]);
       const availability = get("availability");
@@ -174,6 +192,12 @@ function selectOffer(roots, source, predicate, url, now) {
     for (const ref of list(product.offers)) {
       const offer = resolve(ref);
       if (
+        source.compareHistory &&
+        typeof (offer?.sku ?? product.sku) !== "string" &&
+        !Number.isSafeInteger(offer?.sku ?? product.sku)
+      )
+        continue;
+      if (
         !typed(offer, "Offer") ||
         String(offer.sku ?? product.sku ?? product.gtin ?? "") !== source.sku ||
         (product.sku && offer.sku && String(product.sku) !== String(offer.sku))
@@ -223,6 +247,9 @@ function selectOffer(roots, source, predicate, url, now) {
           qualifier !== basis ||
           (basis !== "regular" &&
             (tier?.name ?? tier ?? spec.eligibility ?? offer.eligibility) !== source.eligibility) ||
+          (source.compareHistory &&
+            basis === "regular" &&
+            (tier || spec.eligibility || offer.eligibility)) ||
           (spec.priceType && !["SalePrice", "RegularPrice"].includes(term(spec.priceType))) ||
           spec.eligibleQuantity ||
           offer.eligibleQuantity ||
@@ -234,11 +261,14 @@ function selectOffer(roots, source, predicate, url, now) {
         if (amount === null) continue;
         let shipping = null;
         if (source.shippingCountry) {
-          const rates = list(offer.shippingDetails)
+          const destinations = list(offer.shippingDetails)
             .map(resolve)
             .filter(
+              (detail) => detail?.shippingDestination?.addressCountry === source.shippingCountry,
+            );
+          const rates = destinations
+            .filter(
               (detail) =>
-                detail?.shippingDestination?.addressCountry === source.shippingCountry &&
                 Object.keys(detail.shippingDestination).every((key) =>
                   ["@type", "addressCountry"].includes(key),
                 ) &&
@@ -248,7 +278,12 @@ function selectOffer(roots, source, predicate, url, now) {
             .map((detail) => detail.shippingRate)
             .filter((rate) => rate?.currency === source.currency)
             .map((rate) => money(rate.value, source.currency));
-          if (!rates.length || rates.some((rate) => rate === null || rate !== rates[0])) continue;
+          if (
+            !rates.length ||
+            (source.compareHistory && rates.length !== destinations.length) ||
+            rates.some((rate) => rate === null || rate !== rates[0])
+          )
+            continue;
           shipping = rates[0];
           amount += shipping;
           if (!Number.isSafeInteger(amount)) continue;

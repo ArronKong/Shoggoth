@@ -54,7 +54,15 @@ async function handle(message) {
       Buffer.byteLength(args.text) > 64 * 1024
     )
       throw embeddingError("E5_INPUT_INVALID");
-    return encoder.encode(args.text, method === "encode-query" ? "query" : "passage");
+    return encoder.encodeMemory(
+      args.text,
+      method === "encode-query" ? "query" : "passage",
+      async () => {
+        if (method === "encode-passage")
+          while (!closing && high.length) await respond(high.shift());
+        if (closing) throw embeddingError("E5_WORKER_CLOSED");
+      },
+    );
   }
   if (method === "encode-inspiration") {
     if (

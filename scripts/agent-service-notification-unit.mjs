@@ -248,6 +248,7 @@ const localRequire = (name) => {
   if (name.endsWith("/components/ui")) return { useToast: () => toast };
   if (name.endsWith("/api/client"))
     return {
+      getConfig: async () => ({ setupCompletedAt: 1 }),
       getShoggothProductStatus: async (signal) => {
         calls++;
         assert.ok(signal instanceof AbortSignal, "Status probes must carry a timeout signal");

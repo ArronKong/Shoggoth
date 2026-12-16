@@ -19,7 +19,11 @@ function retainFailedSources<T>(
   );
 }
 
-export function useDashboardLiveWork(fallback?: DashboardLiveWork | null, backendScopeKey = "") {
+export function useDashboardLiveWork(
+  fallback?: DashboardLiveWork | null,
+  backendScopeKey = "",
+  scope: "dashboard" | "chat-cron" | null = "dashboard",
+) {
   const responseRevision = useSyncExternalStore(
     subscribeDashboardPromptResponses,
     dashboardPromptResponseRevision,
@@ -41,9 +45,10 @@ export function useDashboardLiveWork(fallback?: DashboardLiveWork | null, backen
     [fallback],
   );
   const [work, setWork] = useState<DashboardLiveWork>();
-  const [previousScopeKey, setPreviousScopeKey] = useState(backendScopeKey);
-  if (previousScopeKey !== backendScopeKey) {
-    setPreviousScopeKey(backendScopeKey);
+  const scopeKey = JSON.stringify([scope, backendScopeKey]);
+  const [previousScopeKey, setPreviousScopeKey] = useState(scopeKey);
+  if (previousScopeKey !== scopeKey) {
+    setPreviousScopeKey(scopeKey);
     setWork(undefined);
   }
   const fallbackRef = useRef(summaryFallback);
@@ -53,10 +58,14 @@ export function useDashboardLiveWork(fallback?: DashboardLiveWork | null, backen
   const pending = useRef<Promise<void> | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   const refresh = useCallback(async () => {
+    if (!scope) return;
     const request = ++generation.current;
-    const task = getDashboardLiveWork()
+    const task = getDashboardLiveWork(scope)
       .then((next) => {
         if (!mounted.current || request !== generation.current) return;
+        if (!Array.isArray(next?.running) || !Array.isArray(next?.approvals)) return;
+        // A chat hint replaces the last message preview only while verified live.
+        if (scope === "chat-cron") return setWork(next);
         setWork((previous) => ({
           ...next,
           running: retainFailedSources(
@@ -67,14 +76,16 @@ export function useDashboardLiveWork(fallback?: DashboardLiveWork | null, backen
         }));
       })
       .catch(() => {
-        /* Keep the last snapshot on a transient transport failure. */
+        if (scope === "chat-cron" && mounted.current && request === generation.current)
+          setWork(undefined);
       });
     pending.current = task;
     await task;
     if (pending.current === task) pending.current = null;
-  }, [backendScopeKey]);
+  }, [backendScopeKey, scope]);
 
   useEffect(() => {
+    if (!scope) return;
     mounted.current = true;
     const tick = () => {
       if (document.visibilityState === "visible" && !pending.current) void refresh();
@@ -89,7 +100,7 @@ export function useDashboardLiveWork(fallback?: DashboardLiveWork | null, backen
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh]);
+  }, [refresh, scope]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   const currentWork = useMemo(() => {

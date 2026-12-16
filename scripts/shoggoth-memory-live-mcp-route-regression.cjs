@@ -78,8 +78,12 @@ function peer(child) {
   };
 }
 
-for (const protectedHome of [false, true])
-  test(`memory acceptance uses the actual consumed gate relay with ${protectedHome ? "protected Runtime" : "original"} HOME`, {
+for (const [suite, protectedHome] of [
+  ["repair", false],
+  ["repair", true],
+  ["next", true],
+])
+  test(`${suite} memory acceptance uses the actual consumed gate relay with ${protectedHome ? "protected Runtime" : "original"} HOME`, {
     timeout: 30000,
   }, async () => {
     const root = fs.realpathSync(fs.mkdtempSync("/tmp/sgmemlive-"));
@@ -87,7 +91,7 @@ for (const protectedHome of [false, true])
     const paths = resolveCanonicalServicePaths({ userInfo: () => ({ homedir: root }) });
     const executable = fs.realpathSync(process.execPath),
       helper = path.join(__dirname, "shoggoth-memory-live-mcp-helper.cjs");
-    fs.writeFileSync(path.join(root, "worker.json"), JSON.stringify({ root, suite: "repair" }), {
+    fs.writeFileSync(path.join(root, "worker.json"), JSON.stringify({ root, suite }), {
       mode: 0o600,
     });
     fs.writeFileSync(path.join(root, "mcp-key.bin"), crypto.randomBytes(32), { mode: 0o600 });

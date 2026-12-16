@@ -11,10 +11,13 @@ import {
 } from "../api/mcpConnectors";
 import {
   canResolveMcpApproval,
+  isDeferredWrite,
   mcpApprovalDisplay,
   mcpApprovalMatchesConversation,
   mcpApprovalPrompt,
 } from "../lib/mcpConnectorUi";
+import { CardShell } from "../pages/WatchMessageCard";
+import cardStyles from "../pages/WatchMessageCard.module.css";
 import ChatApprovalCard from "../pages/ChatApprovalCard";
 import { useMcpApprovalTarget } from "./McpApprovalTarget";
 import Modal from "./Modal";
@@ -22,13 +25,46 @@ import "../pages/ChatPromptCard.css";
 import s from "../pages/ConnectorsPage.module.css";
 import styles from "./McpApprovalInbox.module.css";
 
+interface DeferredWriteBridge {
+  resolve(input: {
+    requestId: string;
+    argumentDigest: string;
+    approved: boolean;
+  }): Promise<{ ok: true } | { ok: false; code: string }>;
+}
+
+function desktopWriteBridge() {
+  type Host = { deferredWrite?: DeferredWriteBridge };
+  const host = window as Window & { openclawDesktop?: Host; companionPanel?: Host };
+  return host.openclawDesktop?.deferredWrite ?? host.companionPanel?.deferredWrite;
+}
+
+function filePreview(approval: McpApproval): { file_path: string; content: string } | null {
+  try {
+    const args: unknown = JSON.parse(approval.argumentsPreview);
+    if (!args || typeof args !== "object" || !("file_path" in args) || !("content" in args))
+      return null;
+    if (
+      isDeferredWrite(approval) &&
+      Object.keys(args).sort().join(",") === "content,file_path" &&
+      typeof args.file_path === "string" &&
+      typeof args.content === "string"
+    )
+      return { file_path: args.file_path, content: args.content };
+  } catch {
+    /* A malformed or incomplete preview cannot be approved. */
+  }
+  return null;
+}
+
 export default function McpApprovalInbox({ embedded = false }: { embedded?: boolean }) {
   const { t } = useTranslation();
   const location = useLocation();
   const tr = (key: string) => t(`mcpConnectors.${key}`);
+  const companion = location.pathname === "/desktop-companion";
   const enabled = embedded || location.pathname !== "/connectors";
   const destination = useMcpApprovalTarget();
-  const target = !embedded && location.pathname === "/chat" ? destination : null;
+  const target = !embedded && (companion || location.pathname === "/chat") ? destination : null;
   const [items, setItems] = useState<McpApproval[]>([]),
     [selected, setSelected] = useState<McpApproval | null>(null);
   const [busy, setBusy] = useState<string | null>(null),
@@ -85,7 +121,21 @@ export default function McpApprovalInbox({ embedded = false }: { embedded?: bool
     setBusy(id);
     setError(null);
     try {
-      await resolveMcpApproval(approval.requestId, approval.argumentDigest, choice === "once");
+      if (isDeferredWrite(approval)) {
+        const bridge = desktopWriteBridge();
+        if (!bridge || !belongsHere(approval)) throw { code: "MCP_EXTERNAL_APPROVAL_UNAVAILABLE" };
+        const result = await bridge.resolve({
+          requestId: approval.requestId,
+          argumentDigest: approval.argumentDigest,
+          approved: choice === "once",
+        });
+        if (!result.ok) {
+          if (result.code === "USER_CANCELED") return;
+          throw result;
+        }
+      } else {
+        await resolveMcpApproval(approval.requestId, approval.argumentDigest, choice === "once");
+      }
       if (mounted.current) {
         // Fence a list read that began before this exact request was resolved.
         sequence.current++;
@@ -104,11 +154,79 @@ export default function McpApprovalInbox({ embedded = false }: { embedded?: bool
   const belongsHere = (item: McpApproval) =>
     !!target && mcpApprovalMatchesConversation(item, target.conversation);
   const inline = pending.filter(belongsHere),
-    other = pending.filter((item) => !belongsHere(item));
+    other = companion ? [] : pending.filter((item) => !belongsHere(item));
   const selectedCurrent =
     selected && other.find((item) => canResolveMcpApproval(selected, item, now));
   const card = (approval: McpApproval, agentName?: string) => {
     const entry = mcpApprovalPrompt(approval, t);
+    if (isDeferredWrite(approval)) {
+      if (!belongsHere(approval)) return <p key={entry.id}>{tr("fileOriginal")}</p>;
+      const file = filePreview(approval);
+      return (
+        <div
+          key={entry.id}
+          data-mcp-approval={approval.requestId}
+          className={styles.file}
+          data-deferred-approval={approval.requestId}
+          data-deferred-session={approval.sessionId}
+          data-deferred-agent={approval.agentId}
+        >
+          <CardShell
+            kind="file"
+            title={tr("createFile")}
+            immersive={!!target?.immersive && belongsHere(approval)}
+          >
+            {file ? (
+              <>
+                <dl className={cardStyles.envelope}>
+                  <dt>{tr("filePath")}</dt>
+                  <dd dir="ltr">{file.file_path}</dd>
+                </dl>
+                {/* biome-ignore lint/a11y/noNoninteractiveTabindex: preserve baseline focus management */}
+                {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute */}
+                <pre aria-label={tr("fileContent")} tabIndex={0} className={cardStyles.body}>
+                  {file.content}
+                </pre>
+                <p>{tr("fileHint")}</p>
+              </>
+            ) : (
+              <p role="alert">{tr("approvalExpired")}</p>
+            )}
+            {!desktopWriteBridge() && <p role="status">{tr("fileDesktop")}</p>}
+            {error?.id === entry.id && <p role="alert">{error.message}</p>}
+            <footer className={cardStyles.actions}>
+              {approval.expiresAt !== null && (
+                <span className={cardStyles.notes}>
+                  {t("mcpConnectors.expires", {
+                    time: new Date(approval.expiresAt).toLocaleString(),
+                  })}
+                </span>
+              )}
+              <span className={cardStyles.spacer} />
+              <button
+                type="button"
+                disabled={!!busy || !desktopWriteBridge()}
+                onClick={(event) => {
+                  if (event.isTrusted) void decide(approval, "deny");
+                }}
+              >
+                {tr("fileDeny")}
+              </button>
+              <button
+                type="button"
+                className={cardStyles.primary}
+                disabled={!file || !!busy || !desktopWriteBridge()}
+                onClick={(event) => {
+                  if (event.isTrusted) void decide(approval, "once");
+                }}
+              >
+                {tr("fileAllow")}
+              </button>
+            </footer>
+          </CardShell>
+        </div>
+      );
+    }
     return (
       <div key={entry.id} data-mcp-approval={approval.requestId}>
         <ChatApprovalCard
@@ -137,8 +255,8 @@ export default function McpApprovalInbox({ embedded = false }: { embedded?: bool
       {target &&
         inline.length > 0 &&
         createPortal(
-          <div className="chat-group is-assistant">
-            <div className="chat-group__stack">
+          <div className={target.immersive ? styles.immersive : "chat-group is-assistant"}>
+            <div className={target.immersive ? undefined : "chat-group__stack"}>
               {inline.map((item) => card(item, target.agentName))}
             </div>
           </div>,

@@ -41,13 +41,22 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
       for (const guard of dirtyGuards) guard.onDiscard();
       if (typeof target === "string") {
         bypassPathRef.current = target;
-        navigate(target);
+        const opensSettings = /^\/settings(?:[?#]|$)/u.test(target);
+        const alreadyInSettings = location.pathname === "/settings";
+        if (opensSettings) {
+          navigate(target, {
+            replace: alreadyInSettings,
+            state: alreadyInSettings ? location.state : { settingsBackground: location },
+          });
+        } else {
+          navigate(target);
+        }
       } else {
         target();
       }
       return true;
     },
-    [navigate, t],
+    [location, navigate, t],
   );
 
   // 捕获浏览器 back/forward 这类未经过 requestNavigation 的 hash 跳转。

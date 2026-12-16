@@ -39,7 +39,6 @@ const path = require("node:path");
 const { execFile, spawnSync } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { WebSocket } = require("ws");
-const { pinyin } = require("pinyin-pro");
 const {
   AgentBackend,
   dirCreatedAtMs,
@@ -495,7 +494,7 @@ function normalizeOpenClawAgentId(name) {
   const trimmed = String(name || "").trim();
   if (!trimmed) return "";
   const latin = /[\u4e00-\u9fff]/.test(trimmed)
-    ? pinyin(trimmed, {
+    ? require("pinyin-pro").pinyin(trimmed, {
         toneType: "none",
         type: "string",
         separator: "",
@@ -1418,6 +1417,71 @@ class OpenClawBackend extends AgentBackend {
     } catch {
       return unsupportedSessionBoardResult("error", methods, capabilities);
     }
+  }
+
+  async readChatHtmlAttachment(agentId, sessionKey, artifactId) {
+    if (
+      !normalizeSessionBoardAgentId(agentId) ||
+      !normalizeSessionBoardSessionKey(sessionKey) ||
+      agentIdFromSessionKey(sessionKey) !== agentId ||
+      typeof artifactId !== "string" ||
+      !/^artifact_managed_media_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(artifactId)
+    ) {
+      throw Object.assign(new Error("Invalid HTML attachment"), { statusCode: 400 });
+    }
+    await this._connect();
+    const binding = this._endpointGuard.capture();
+    const socket = this._ws;
+    const current = () => socket === this._ws && this._endpointGuard.isCurrent(binding);
+    const origin = binding && gatewayHttpOrigin(binding.url);
+    if (!origin || !current()) throw new Error("Gateway changed");
+    const result = await this.request("artifacts.download", {
+      sessionKey,
+      artifactId,
+      messageRole: "assistant",
+    });
+    const artifact = result?.artifact;
+    if (
+      !current() ||
+      artifact?.id !== artifactId ||
+      artifact.sessionKey !== sessionKey ||
+      artifact.type !== "file" ||
+      artifact.mimeType?.split(";")[0].trim().toLowerCase() !== "text/html" ||
+      !Number.isSafeInteger(artifact.sizeBytes) ||
+      artifact.sizeBytes <= 0
+    )
+      throw new Error("HTML attachment unavailable");
+    if (artifact.sizeBytes > WIDGET_RESOURCE_MAX_BYTES)
+      throw Object.assign(new Error("HTML attachment too large"), { statusCode: 413 });
+
+    // Only the exact Gateway-issued resource ticket may leave the RPC connection.
+    const id = artifactId.slice("artifact_managed_media_".length);
+    const pathname =
+      "/api/chat/media/outgoing/" + encodeURIComponent(sessionKey) + "/" + id + "/full";
+    if (typeof result.url !== "string" || !result.url.startsWith(pathname + "?"))
+      throw new Error("Invalid attachment ticket");
+    const target = new URL(result.url, origin);
+    if (
+      target.pathname !== pathname ||
+      target.hash ||
+      target.searchParams.size !== 1 ||
+      !target.searchParams.get("mediaTicket")
+    ) {
+      throw new Error("Invalid attachment ticket");
+    }
+    const response = await fetch(target, {
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(WIDGET_RESOURCE_TIMEOUT_MS),
+    });
+    if (response.status !== 200 || !current()) {
+      await response.body?.cancel();
+      throw new Error("HTML attachment unavailable");
+    }
+    const bytes = await readWidgetResourceBody(response);
+    if (!current() || !bytes || bytes.length !== artifact.sizeBytes)
+      throw new Error("Incomplete HTML attachment");
+    return { html: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
   }
 
   async fetchSessionBoardHtmlWidget(agentId, sessionKey, spec) {

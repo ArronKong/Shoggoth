@@ -33,7 +33,7 @@ const MIMO_RESPONSES_HOSTS = new Set([
 // https://mimo.mi.com/docs/en-US/tokenplan/integration/codex-configuration
 // Keep Codex's direct tools and apply only local metadata on the provider's own host.
 const MIMO_MODELS = ["mimo-v2.6-flash", "mimo-v2.6-pro", "mimo-v2.6-pro-ultraspeed"];
-const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0"]);
+const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0", "0.177.4"]);
 const CUSTOM_PROVIDER_KINDS = new Set([
   "openai-api-key",
   "openrouter",

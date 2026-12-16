@@ -201,6 +201,20 @@ function createManagedHermesProductHost({
           releaseSuspendedClient();
           return status();
         }
+        if (client && client.getStatus()?.state === "needs_verification") {
+          const poisoned = client;
+          await poisoned.close({ operationId, timeoutMs: 60000 });
+          if (poisoned.getStatus()?.state !== "closed")
+            throw fail("MANAGED_HOST_OWNED_STOP_UNVERIFIED");
+          if (client === poisoned) client = null;
+          if (kind === "stop") {
+            state = "stopped";
+            releaseSuspendedClient();
+            return status();
+          }
+          if (closing) throw fail("MANAGED_HOST_CLOSING");
+          assertAvailable(kind);
+        }
         const owned = ensureClient();
         await owned.ready;
         if (closing) throw fail("MANAGED_HOST_CLOSING");

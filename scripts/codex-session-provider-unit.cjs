@@ -720,6 +720,37 @@ test("a conversation's source travels with its model choice, survives restart an
       revision: current.revision,
     });
     assert.equal(current.nextRuntimeSelection.modelProviderRef, "custom-two");
+    const queue = (changes) =>
+      sessions.queueRuntimeSelection(key, {
+        ...current.nextRuntimeSelection,
+        revision: current.revision,
+        ...changes,
+      });
+    const storedRevision = sessions.getRevision();
+    assert.deepEqual(queue({ modelSettings: { serviceTier: null, thinkingLevel: null } }), current);
+    assert.equal(
+      sessions.getRevision(),
+      storedRevision,
+      "reselecting the queued model cannot invalidate a pending handoff",
+    );
+    assert.throws(() => queue({ revision: current.revision - 1 }), {
+      code: "CHAT_SESSION_REVISION_CONFLICT",
+    });
+    for (const change of [
+      { modelProviderRef: "custom-one" },
+      { model: "one-a" },
+      { permissionMode: "full" },
+      { modelSettings: { thinkingLevel: "high", serviceTier: null } },
+      { modelSettings: { thinkingLevel: "high", serviceTier: "priority" } },
+    ]) {
+      const updated = queue(change);
+      assert.equal(updated.revision, current.revision + 1);
+      assert.deepEqual(updated.nextRuntimeSelection, {
+        ...current.nextRuntimeSelection,
+        ...change,
+      });
+      current = updated;
+    }
     sessions.close();
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

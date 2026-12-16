@@ -6,13 +6,19 @@ import styles from "./WatchMessageAttribution.module.css";
 export default function WatchMessageAttribution({
   details,
   sourcesOnly,
+  immersive,
 }: {
   details: WatchMessageDetails;
   sourcesOnly?: boolean;
+  immersive?: boolean;
 }) {
   const { t } = useTranslation();
   return (
-    <dl className={styles.attribution} data-watch-attribution="">
+    <dl
+      className={styles.attribution}
+      data-watch-attribution=""
+      data-immersive={immersive || undefined}
+    >
       {!sourcesOnly && (
         <>
           <dt>{t("dashboard.watchHit")}</dt>

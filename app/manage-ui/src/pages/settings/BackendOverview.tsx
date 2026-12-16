@@ -109,7 +109,7 @@ function BackendRow({
       ? t("settings.capabilityReviewRequired")
       : repair
         ? t("settings.updateRepairRequired")
-        : updateFailed || run?.ok === false
+        : updateFailed
           ? t("settings.updateFailed", {
               name: card.name,
               msg: run?.postUpdateError || run?.error || t("common.retry"),
@@ -163,9 +163,6 @@ function BackendRow({
         <p className="settings-backend-notice status-error" role="status">
           {issue}
         </p>
-      )}
-      {b?.disabled && (
-        <p className="settings-backend-notice">{t("settings.backendDisabledNote")}</p>
       )}
       {visibleStatus?.info.error && (
         <p className="settings-backend-notice status-error" role="status">

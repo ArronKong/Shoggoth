@@ -75,7 +75,6 @@ import AgentDefaultModel from "./agents/AgentDefaultModel";
 import { useAgentModelSettings } from "./agents/useAgentModelSettings";
 import AgentMainModelField from "./agents/AgentMainModelField";
 import AgentModelCards from "./agents/AgentModelCards";
-import AgentMemoryEditor from "./agents/AgentMemoryEditor";
 import { codexScheduleLabel } from "../lib/codexAutomationSchedule";
 import s from "./AgentsPage.module.css";
 
@@ -1948,16 +1947,6 @@ export default function AgentsPage() {
                       </div>
                     </div>
                   )}
-              </div>
-            )}
-
-            {detail && tab === "memory" && (
-              <div className={s.tabPane}>
-                <AgentMemoryEditor
-                  key={`${backend}:${detail.id}`}
-                  backendId={backend}
-                  agentId={detail.id}
-                />
               </div>
             )}
 

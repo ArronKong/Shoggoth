@@ -3,6 +3,7 @@
 const { spawnSync } = require("node:child_process");
 const tempDirectory = require("node:fs").realpathSync(require("node:os").tmpdir());
 const suites = [
+  "mcp-remote-concurrency-unit.cjs",
   "official-skill-compatibility-unit.cjs",
   "flightaware-connector-unit.cjs",
   "flightaware-connector-ui-unit.mjs",
@@ -13,7 +14,9 @@ const suites = [
   "mcp-connector-foundation-unit.cjs",
   "shoggoth-n8n-terminal-recovery-unit.cjs",
   "mcp-connector-runtime-unit.cjs",
+  "mcp-bounded-timeouts-lifecycle-unit.cjs",
   "mcp-device-oauth-unit.cjs",
+  "mcp-oauth-ssrf-unit.cjs",
   "mcp-http-fetch-unit.cjs",
   "mcp-connector-controller-unit.cjs",
   "google-workspace-connector-unit.cjs",

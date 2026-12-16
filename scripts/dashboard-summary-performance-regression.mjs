@@ -227,6 +227,28 @@ liveRegistry.register({
 const partialLive = await liveRegistry.getDashboardLiveWork();
 assert.equal(partialLive.running.find((section) => section.backend === "failing").reason, "error");
 assert.equal(partialLive.running.find((section) => section.backend === "live").items.length, 1);
+liveCalls.length = 0;
+liveRegistry.register({
+  ...backend,
+  id: "private-chat",
+  getBackendDescriptor: () => ({ surfaces: { dashboardRuns: true } }),
+  getRunningWork: async () => ({
+    supported: true,
+    items: [
+      { id: "private", kind: "cron", chatVisible: true },
+      { id: "group", kind: "cron" },
+      { id: "other", kind: "inspiration" },
+    ],
+  }),
+  getPendingApprovals: () => liveCalls.push("approvals"),
+});
+const chat = await liveRegistry.getDashboardLiveWork({ chatCronOnly: true });
+assert.deepEqual(
+  chat.running.flatMap((section) => section.items.map((item) => item.id)),
+  ["private"],
+);
+assert.deepEqual(chat.approvals, []);
+assert.deepEqual(liveCalls, [], "Chat does not poll other task ledgers or approvals");
 console.log(
   "PASS dashboard summary, independent sections, activity freshness, usage trends and live-state isolation",
 );

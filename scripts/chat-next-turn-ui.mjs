@@ -15,6 +15,10 @@ try {
   await requireUi("esbuild").build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-next-turn.tsx")],
     bundle: true,
+    alias: {
+      react: path.dirname(requireUi.resolve("react/package.json")),
+      "react-dom": path.dirname(requireUi.resolve("react-dom/package.json")),
+    },
     format: "esm",
     jsx: "automatic",
     plugins: [viteArtworkFixturePlugin(root)],

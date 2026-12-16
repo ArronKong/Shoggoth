@@ -74,6 +74,52 @@ if (helper) {
     "complete snapshot removes stale cached agents",
     !complete.some((row) => row.key === "agent:hermes-owl:main"),
   );
+
+  const ownerOf = (row) => JSON.stringify([row.backendId, row.key.split(":")[1]]);
+  const cached = [
+    { key: "agent:coder:main", backendId: "hermes", updatedAt: 20, label: "Cached main" },
+    { key: "agent:coder:extra", backendId: "hermes", updatedAt: 30 },
+    { key: "agent:coder:external", backendId: "other", updatedAt: 60 },
+    { key: "agent:removed:main", backendId: "hermes", updatedAt: 50 },
+    { key: "agent:ready:old", backendId: "hermes", updatedAt: 40 },
+  ].map((row) => Object.freeze(row));
+  const ready = { key: "agent:ready:main", backendId: "hermes", updatedAt: 35 };
+  const offline = [{ key: "agent:coder:main", backendId: "hermes", agentOffline: true }, ready];
+  const retained = helper.retainOfflineAgentSessions(cached, offline, ownerOf);
+  check(
+    "offline placeholder retains only its own backend and Agent in activity order",
+    retained.map((row) => row.key).join(",") ===
+      "agent:ready:main,agent:coder:extra,agent:coder:main",
+  );
+  check(
+    "main placeholder preserves cached title and time",
+    retained[2]?.label === "Cached main" && retained[2]?.updatedAt === 20,
+  );
+  check(
+    "both main and additional retained sessions are marked offline",
+    retained[1]?.agentOffline === true &&
+      retained[2]?.agentOffline === true &&
+      !retained[0]?.agentOffline,
+  );
+  const repeated = helper.retainOfflineAgentSessions(retained, offline, ownerOf);
+  check(
+    "repeated offline snapshots remain stable and deduplicated",
+    JSON.stringify(repeated) === JSON.stringify(retained),
+  );
+  const removed = helper.retainOfflineAgentSessions(retained, [ready], ownerOf);
+  check(
+    "confirmed removal retires all cached sessions for the offline Agent",
+    removed.length === 1 && removed[0].key === ready.key,
+  );
+  const real = { key: "agent:coder:real", backendId: "hermes", updatedAt: 45 };
+  const recovered = helper.retainOfflineAgentSessions(retained, [real, ready], ownerOf);
+  check(
+    "successful reconnect replaces the placeholder and stale sessions with authoritative rows",
+    recovered.length === 2 &&
+      recovered[0].key === real.key &&
+      !recovered[0].agentOffline &&
+      recovered[1].key === ready.key,
+  );
 }
 
 const chat = fs.readFileSync(chatPath, "utf8");

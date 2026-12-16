@@ -2437,6 +2437,81 @@ test("a rate-limit retry scheduled beyond two minutes is stopped instead of held
   }
 });
 
+test("OpenCode abort after watch creation preserves the interruption without retrying or inventing a timeout", async () => {
+  const fixture = openCodeFixture("shoggoth-opencode-followup-");
+  const sessionId = "ses_followup12345";
+  const ledger = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
+  ledger.update((data) =>
+    data.sessions.push({
+      id: sessionId,
+      source: "test",
+      cwd: fixture.workspace,
+      title: null,
+      archived: false,
+      created: true,
+      createdAt: 1,
+      updatedAt: 1,
+      turns: [],
+    }),
+  );
+  const client = stoppingClient(sessionId, () => ({ type: "idle" }), {
+    name: "MessageAbortedError",
+    data: { message: "Aborted" },
+  });
+  const host = fixture.host(ledger, async (method, route, body) => {
+    if (method === "GET" && route.startsWith(`/session/${sessionId}/message?`)) {
+      client.aborted = true;
+      const response = await client.request(method, route, body);
+      response.data[1].parts = [
+        {
+          type: "tool",
+          id: "prt_watch12345",
+          callID: "call_watch12345",
+          tool: "shoggoth_product_tool_call",
+          state: {
+            status: "completed",
+            input: { name: "watch_create" },
+            output: "follow-up created",
+          },
+        },
+        {
+          type: "tool",
+          id: "prt_memory12345",
+          callID: "call_memory12345",
+          tool: "shoggoth_memory_search",
+          state: { status: "error", input: { query: "follow-up" }, error: "aborted" },
+        },
+      ];
+      return response;
+    }
+    return client.request(method, route, body);
+  });
+  try {
+    const { settled } = completion(host);
+    await host.turnStart({
+      sessionId,
+      operationId: "confirm-once",
+      prompt: "确认",
+      cwd: fixture.workspace,
+      permissionPolicy: POLICY,
+    });
+    assert.equal((await settled).status, "interrupted");
+    const [turn] = ledger.snapshot().sessions[0].turns;
+    assert.deepEqual(
+      [turn.status, turn.errorCode, turn.assistantMessages],
+      ["interrupted", null, []],
+    );
+    assert.equal(client.routes.filter((route) => route.endsWith("/prompt_async")).length, 1);
+    assert.equal(
+      client.routes.some((route) => route.endsWith("/abort")),
+      false,
+    );
+  } finally {
+    host.state = "stopped";
+    fixture.cleanup();
+  }
+});
+
 test("a turn past its deadline is aborted natively and settled as interrupted with partial output", async () => {
   const fixture = openCodeFixture("shoggoth-opencode-deadline-");
   const sessionId = "ses_deadline12345";

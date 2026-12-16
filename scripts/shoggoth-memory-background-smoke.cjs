@@ -167,6 +167,111 @@ function fixture(t, options = {}) {
   return f;
 }
 
+test("E5 repairs an unchanged session only while it is still admitted and retains other vectors", async (t) => {
+  let fail = false;
+  const f = fixture(t, { embedding: async () => (fail ? [NaN] : [1, 0]) });
+  f.index.backgroundSync = false;
+  f.put("alpha", "User: Amber telescope.");
+  await f.index.sync();
+  fail = true;
+  f.put("beta", "User: Blue pencil.");
+  f.put("gamma", "User: Withdraw this note.");
+  await f.index.sync();
+  assert.equal(f.index.semanticStatus().status, "fallback");
+  f.sessions.delete("gamma");
+  fail = false;
+  f.encodes.length = 0;
+  await f.index.sync();
+  assert.equal(f.index.semanticStatus().status, "ready");
+  assert.equal(f.source("gamma"), undefined);
+  assert.equal(f.encodes.length, 1);
+  assert.match(f.encodes[0], /Blue pencil/u);
+  assert.deepEqual(
+    f.database.db
+      .prepare("SELECT model FROM memory_index_chunks")
+      .all()
+      .map((row) => row.model),
+    ["fixture-background-e5-v1", "fixture-background-e5-v1"],
+  );
+  await f.index.sync();
+  assert.equal(f.encodes.length, 1);
+});
+
+test("failed backfill backs off and an admitted search preempts optional work without losing the keyword hit", async (t) => {
+  const entered = deferred(),
+    gate = deferred();
+  let mode = "ok";
+  const f = fixture(t, {
+    embedding: async (text) => {
+      if (mode === "blocked" && text.includes("pencil")) {
+        entered.resolve();
+        await gate.promise;
+      }
+      return mode === "fail" ? [NaN] : [1, 0];
+    },
+  });
+  f.index.backgroundSync = false;
+  f.put("alpha", "User: Amber telescope.");
+  await f.index.sync();
+  mode = "fail";
+  f.put("beta", "User: Blue pencil.");
+  await f.index.sync();
+  await f.index.sync();
+  assert.ok(f.index.repairAfter > f.database.now());
+  const count = f.encodes.length;
+  await f.index.sync();
+  assert.equal(f.encodes.length, count);
+  assert.equal(f.index.vectorCoverage().pending, 1);
+  mode = "blocked";
+  f.index.repairAfter = 0;
+  f.index.backgroundSync = true;
+  const repair = f.index.sync();
+  try {
+    await entered.promise;
+    const controller = f.index.backgroundRepair;
+    const read = f.index.search("pencil", { lexicalOnly: true, minScore: 0, record: false });
+    assert.equal(controller.signal.aborted, true);
+    gate.resolve();
+    await repair;
+    assert.ok((await read).some((row) => row.snippet.includes("pencil")));
+    assert.equal(f.index.vectorCoverage().pending, 1);
+    mode = "ok";
+    await until(
+      () => !f.index.hasMissingVectors(),
+      "the next scheduled repair must drain the queue",
+    );
+    assert.equal(f.index.semanticStatus().status, "ready");
+  } finally {
+    gate.resolve();
+  }
+});
+
+test("a permanently failing input cannot starve later sources and is retried after recovery", async (t) => {
+  let mode = "ok";
+  const f = fixture(t, {
+    embedding: async (text) =>
+      mode === "fail" || (mode === "partial" && text.includes("pencil")) ? [NaN] : [1, 0],
+  });
+  f.index.backgroundSync = false;
+  f.put("alpha", "User: Amber telescope.");
+  await f.index.sync();
+  mode = "fail";
+  f.put("beta", "User: Blue pencil.");
+  f.put("gamma", "User: Violet filter.");
+  await f.index.sync();
+  assert.equal(f.index.vectorCoverage().pending, 2);
+  mode = "partial";
+  await f.index.sync();
+  assert.ok(f.index.repairAfter > 0);
+  f.index.repairAfter = 0;
+  await f.index.sync();
+  assert.equal(f.index.vectorCoverage().pending, 1);
+  assert.equal(f.sourceText("beta"), "User: Blue pencil.");
+  mode = "ok";
+  await f.index.sync();
+  assert.equal(f.index.vectorCoverage().pending, 0);
+});
+
 test("native background startup is Profile-bound and retains one observer owner", async (t) => {
   const f = fixture(t);
   f.put("alpha", "User: Amber telescope.");

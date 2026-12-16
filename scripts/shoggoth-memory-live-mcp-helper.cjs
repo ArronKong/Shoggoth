@@ -43,7 +43,7 @@ const safeStorage = {
 };
 const config = JSON.parse(fs.readFileSync(path.join(root, "worker.json"), "utf8"));
 if (config.root !== root) throw new Error("MCP_HELPER_FIXTURE_CONFIG_INVALID");
-const paths = ["repair", "parity", "continuity"].includes(config.suite)
+const paths = ["repair", "parity", "continuity", "next"].includes(config.suite)
   ? resolveCanonicalServicePaths({ userInfo: () => ({ homedir: root }) })
   : resolveServicePaths({
       trustedRoot: root,

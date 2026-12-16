@@ -1188,7 +1188,7 @@ class InspirationStore extends EventEmitter {
     }
     return this.#operate("create", input, (candidate) => {
       this.#safe({ body: input.body });
-      if (input.attachments) this.media.assertAvailable(input.attachments);
+      if (input.attachments) this.media.assertAvailable(input.attachments, { retain: true });
       const id = this.randomUUID();
       const at = this.#at();
       if (this.#record("ideas", id)) fail("INSPIRATION_OPERATION_CONFLICT", "灵感 ID 冲突");
@@ -1256,7 +1256,8 @@ class InspirationStore extends EventEmitter {
         fail("INSPIRATION_REVISION_CONFLICT", "灵感已在另一处更新，请先查看最新内容");
       canUpdate(clone(idea));
       this.#safe(input.patch);
-      if (input.patch.attachments) this.media.assertAvailable(input.patch.attachments);
+      if (input.patch.attachments)
+        this.media.assertAvailable(input.patch.attachments, { retain: true });
       if (
         !(input.patch.body ?? idea.body).trim() &&
         !(input.patch.attachments ?? idea.attachments)?.length
@@ -1362,7 +1363,8 @@ class InspirationStore extends EventEmitter {
       fail("INSPIRATION_INVALID", "灵感执行参数无效");
     }
     return this.#operate("start", { ...input, sessionKey }, (candidate) => {
-      if (input.turnAttachments?.length) this.media.assertAvailable(input.turnAttachments);
+      if (input.turnAttachments?.length)
+        this.media.assertAvailable(input.turnAttachments, { retain: true });
       const idea = candidate.ideas[input.id];
       if (!idea || idea.deletedAt !== null) fail("INSPIRATION_NOT_FOUND", "灵感不存在");
       if (idea.revision !== input.expectedRevision)

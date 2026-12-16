@@ -24,6 +24,7 @@ import type {
   AgentTranscriptEventPage,
 } from "../../types";
 import AgentSharedMemoryList from "./AgentSharedMemoryList";
+import PreferenceSuggestions from "./PreferenceSuggestions";
 import s from "./AgentMemoryEditor.module.css";
 import CodexMemoryImportReportDialog from "./CodexMemoryImportReportDialog";
 
@@ -37,9 +38,11 @@ const awaitsConfirmation = (item: AgentMemoryItem) =>
 export default function AgentMemoryEditor({
   backendId,
   agentId,
+  preferences,
 }: {
   backendId: string;
   agentId: string;
+  preferences?: boolean;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -128,7 +131,7 @@ export default function AgentMemoryEditor({
   };
 
   const loadCandidates = async (append = false, status: "pending" | "all" = candidateStatus) => {
-    if (backendId !== "shoggoth" || candidateInFlight.current) return;
+    if (preferences || backendId !== "shoggoth" || candidateInFlight.current) return;
     sourceGeneration.current++;
     setSourceLoading(null);
     candidateInFlight.current = true;
@@ -523,6 +526,14 @@ export default function AgentMemoryEditor({
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
     <div className={s.editor} aria-label={t("agents.memoryEditor")}>
       <p className={s.hint}>{t("agents.memoryExplain")}</p>
+      {preferences && !auditMode && (
+        <PreferenceSuggestions
+          backend={backendId}
+          agent={agentId}
+          revision={page?.revision}
+          onSaved={() => void load()}
+        />
+      )}
       {importStatus?.supported &&
         importStatus.applicable &&
         importStatus.state &&
@@ -632,7 +643,7 @@ export default function AgentMemoryEditor({
               </div>
             </form>
           )}
-          {!auditMode && backendId === "shoggoth" && (
+          {!auditMode && !preferences && backendId === "shoggoth" && (
             <section className={s.candidates} aria-label={t("agents.memoryCandidatesTitle")}>
               <div className={s.candidateHeading}>
                 <div>

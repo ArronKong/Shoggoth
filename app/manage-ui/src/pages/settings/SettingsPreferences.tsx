@@ -4,7 +4,6 @@ import { Field, Option, Select, Switch } from "../../components/Field";
 import ThemePicker from "./ThemePicker";
 import AppIconPicker from "./AppIconPicker";
 import SettingsDesktopPrinter from "./SettingsDesktopPrinter";
-import SettingsAppUpdate from "./SettingsAppUpdate";
 import { SettingsIcon } from "./SettingsIcons";
 
 // Keep the theme preference and picker implementation available for a later
@@ -32,9 +31,8 @@ export default function SettingsPreferences({
       >
         <header className="settings-section-head">
           <h3 className="settings-h" id="settings-general-title">
-            {t("settings.category.general")}
+            {t("settings.workspace.personalization")}
           </h3>
-          <p className="settings-sech">{t("settings.generalDesc")}</p>
         </header>
         <div className="settings-card settings-list-card">
           <div className="settings-list-row settings-list-row--icon" id="settings-appearance">
@@ -49,6 +47,7 @@ export default function SettingsPreferences({
               )}
               <Field label={t("settings.langLabel")} hint={t("settings.langHint")}>
                 <Select
+                  popupClassName="ui-floating-surface"
                   disabled={disabled}
                   value={cfg.locale}
                   onChange={(v) => onChange({ locale: v })}
@@ -66,7 +65,6 @@ export default function SettingsPreferences({
             onChange={(appIcon) => onChange({ appIcon })}
           />
           <SettingsDesktopPrinter disabled={disabled} />
-          <SettingsAppUpdate />
         </div>
       </section>
 
@@ -74,7 +72,6 @@ export default function SettingsPreferences({
       <section className="settings-section" id="settings-notif">
         <header className="settings-section-head">
           <h3 className="settings-h">{t("settings.notifSection")}</h3>
-          <p className="settings-sech">{t("settings.notifSectionDesc")}</p>
         </header>
         <div className="settings-card">
           <div className="settings-switch-list">
@@ -112,9 +109,6 @@ export default function SettingsPreferences({
                 }
               />
             </div>
-          </div>
-          <div className="settings-notification-footer">
-            <p className="ui-hint">{t("settings.notifHint")}</p>
           </div>
         </div>
       </section>

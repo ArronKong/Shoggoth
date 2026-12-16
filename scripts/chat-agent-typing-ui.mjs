@@ -18,6 +18,10 @@ try {
     format: "esm",
     jsx: "automatic",
     nodePaths: [path.join(ui, "node_modules")],
+    alias: {
+      react: path.dirname(require.resolve("react/package.json")),
+      "react-dom": path.dirname(require.resolve("react-dom/package.json")),
+    },
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [viteArtworkFixturePlugin(root)],
     loader: {

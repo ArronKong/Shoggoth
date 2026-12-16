@@ -47,7 +47,7 @@ const env = {
 const version = spawnSync(binary, ["--version"], { cwd, env, encoding: "utf8", timeout: 10000 });
 try {
   if (version.status !== 0) throw Error("version failed: " + version.stderr);
-  assert.equal(version.stdout.trim(), "codex-cli 0.170.0", "This audit is pinned to 0.170.0");
+  assert.equal(version.stdout.trim(), "codex-cli 0.177.4", "This audit is pinned to 0.177.4");
 } catch (error) {
   fs.rmSync(root, { recursive: true, force: true });
   throw error;
@@ -132,11 +132,18 @@ function request(method, params) {
     assert.equal(thread.activePermissionProfile?.id, "audit_read_only");
     assert.equal(m?.threadId, thread.thread.id, "Native host must inject its real thread ID");
     assert.equal(m?.auditClientMarker, "local-only");
-    assert.equal(
-      Object.hasOwn(m, "codex/sandbox-state-meta"),
-      false,
-      "Pinned direct API does not inject sandbox metadata",
-    );
+    const sandbox = m["codex/sandbox-state-meta"];
+    assert.deepEqual(sandbox, m["codex/sandbox-state"]);
+    assert.equal(sandbox.sandboxCwd, require("node:url").pathToFileURL(cwd).href);
+    assert.deepEqual(sandbox.permissionProfile, {
+      type: "managed",
+      network: "restricted",
+      file_system: {
+        type: "restricted",
+        entries: [{ path: { type: "special", value: { kind: "root" } }, access: "read" }],
+      },
+    });
+    assert.equal(m["codex/sandbox-launcher"].codexExecutable, fs.realpathSync(binary));
     assert.equal(Object.hasOwn(m, "x-codex-turn-metadata"), false);
     let unavailableServerRejected = false;
     try {
@@ -154,7 +161,7 @@ function request(method, params) {
     assert.equal(fs.existsSync(path.join(home, "auth.json")), false);
     const output = {
       schemaVersion: 1,
-      codexSourceCommit: "758ef40f50c1a458425c7cfbf1eb12cbc07af0b0",
+      codexSourceCommit: "50c90d2e9294930c2a5ee77eb106498f1e2a096e",
       binaryPath: binary,
       binarySha256: crypto.createHash("sha256").update(fs.readFileSync(binary)).digest("hex"),
       version: version.stdout.trim(),

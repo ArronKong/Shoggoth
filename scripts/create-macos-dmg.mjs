@@ -19,12 +19,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runStapler } from "./release-stapler.cjs";
-import { assertDmgBackgrounds, dmgBuildSettings } from "./macos-dmg-layout.cjs";
+import { dmgBuildSettings } from "./macos-dmg-layout.cjs";
+import { buildInstaller } from "./macos-dmg-installer.cjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const { downloadBuilderToolset } = require("app-builder-lib/out/util/electronGet");
-const { macSigningPolicy, verifyMacAppSigning } = require("./macos-release-signing.cjs");
+const { resolveMacSigning, verifyMacAppSigning } = require("./macos-release-signing.cjs");
 const usage =
   "Usage: node scripts/create-macos-dmg.mjs --arch arm64|x64 --distribution internal|official [--dist path]";
 
@@ -52,7 +53,6 @@ if (
 
 const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
 assert.match(packageJson.version, /^\d+\.\d+\.\d+$/u);
-assertDmgBackgrounds(path.join(root, "build", "dmg"));
 const dist = distOption ? path.resolve(distOption) : path.join(root, "dist");
 const app = path.join(dist, arch === "arm64" ? "mac-arm64" : "mac", "Shoggoth.app");
 const executable = path.join(app, "Contents", "MacOS", "Shoggoth");
@@ -63,8 +63,13 @@ const version = execFileSync(
 ).trim();
 assert.equal(version, packageJson.version, "App version differs from package.json");
 
-const { mode } = macSigningPolicy();
-const marker = verifyMacAppSigning(app, { mode, distribution });
+const signing = resolveMacSigning();
+assert.equal(
+  signing.distribution,
+  distribution,
+  "DMG signing distribution differs from the requested distribution",
+);
+const marker = verifyMacAppSigning(app, { mode: signing.mode, distribution });
 assert.equal(marker.version, version, "release marker version differs from App");
 
 const expectedArch = arch === "x64" ? "x86_64" : "arm64";
@@ -95,25 +100,18 @@ const toolDirectory = await downloadBuilderToolset({
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), "shoggoth-dmg-"));
 try {
-  const payload = path.join(scratch, "payload");
-  mkdirSync(payload);
-  const payloadApp = path.join(payload, "Shoggoth.app");
-  // On APFS, clone the signed bundle without allocating a second full App.
-  // Preserve permissions, symlinks and extended attributes, then verify the
-  // copied signature and ticket before using it as the DMG input.
-  execFileSync("/bin/cp", ["-cRp", app, payloadApp], {
-    stdio: "inherit",
-    timeout: 15 * 60_000,
-  });
-  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", payloadApp], {
-    stdio: "inherit",
-    timeout: 180_000,
+  const { installer, payload } = buildInstaller({
+    scratch,
+    app,
+    version,
+    arch: expectedArch,
+    signing,
   });
   if (distribution === "official") {
-    runStapler("validate", payloadApp);
+    runStapler("validate", payload);
   }
   const temporaryDmg = path.join(scratch, dmgName);
-  const settings = dmgBuildSettings({ root, app: payloadApp, arch });
+  const settings = dmgBuildSettings({ resources: scratch, installer, arch, version });
   const configFile = path.join(scratch, "dmg-settings.json");
   writeFileSync(configFile, `${JSON.stringify(settings, null, 2)}\n`);
   // The locked headless dmgbuild tool writes Finder layout metadata without
@@ -129,7 +127,7 @@ try {
       env: { ...process.env, PYTHONIOENCODING: "utf8" },
     },
   );
-  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", payloadApp], {
+  execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", installer], {
     stdio: "inherit",
     timeout: 180_000,
   });

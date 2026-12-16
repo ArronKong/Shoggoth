@@ -292,6 +292,11 @@ class GroupChatStore {
       this.db.exec(
         "CREATE INDEX IF NOT EXISTS messages_revision ON messages(group_id,json_extract(data,'$.revision'))",
       );
+      this.db.exec(`CREATE INDEX IF NOT EXISTS messages_member_artifacts
+        ON messages(group_id, json_extract(data,'$.createdAt'))
+        WHERE json_extract(data,'$.author.kind')='member'
+          AND json_type(data,'$.attachments')='array'
+          AND json_array_length(data,'$.attachments')>0`);
       this.tables = new Set(
         this.db
           .prepare("SELECT name FROM sqlite_master WHERE type='table'")
@@ -955,24 +960,49 @@ class GroupChatStore {
     };
   }
 
-  #groupView(group) {
-    const cards = this.#cards(group.id);
-    const owner = this.#owner(group);
-    const active = this.#turns("group_id=? AND state IN ('running','waiting')", group.id);
-    const queued = this.#turns("group_id=? AND state='queued'", group.id);
-    const round = this.#rounds(group.id, ["running"])[0] ?? null;
-    // 宿主明确排队的外部回合：同一 Agent / 工作区 / 宿主上另有一次执行还没确认结束（可能在别的群），标出排队原因。
-    const blocked = active.some((turn) => turn.observation?.dispatchState === "queued")
-      ? this.#turns("state IN ('running','waiting')").filter(
-          (turn) =>
-            turn.external &&
-            turn.observation?.dispatchState !== "queued" &&
-            (turn.recovery?.type === "execution" || turn.observation?.status === "unknown"),
-        )
-      : [];
+  #turnsByIds(turnIds) {
+    const uniqueIds = [...new Set(turnIds)];
+    const turns = new Map();
+    for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+      const chunk = uniqueIds.slice(offset, offset + 500);
+      const placeholders = chunk.map(() => "?").join(",");
+      for (const row of this.db
+        .prepare(`SELECT data FROM opportunities WHERE id IN (${placeholders})`)
+        .all(...chunk)) {
+        const turn = parse(row);
+        turns.set(turn.id, turn);
+      }
+    }
+    return turns;
+  }
+
+  #blockedExternalTurns() {
+    return this.#turns("state IN ('running','waiting')").filter(
+      (turn) =>
+        turn.external &&
+        turn.observation?.dispatchState !== "queued" &&
+        (turn.recovery?.type === "execution" || turn.observation?.status === "unknown"),
+    );
+  }
+
+  #assembleGroupView(
+    group,
+    {
+      ownerScope,
+      members,
+      cards,
+      activeTurns,
+      queuedTurns,
+      runningRound,
+      roundTurns,
+      blockedExternalTurns,
+      internalSessionKeys,
+    },
+  ) {
+    const owner = currentOwner(group, members, cards);
     const queueReason = (turn) =>
       turn.observation?.dispatchState === "queued" &&
-      blocked.some(
+      blockedExternalTurns.some(
         (other) =>
           other.runId !== turn.runId &&
           ["backendId", "agentId", "workspace"].every(
@@ -983,22 +1013,19 @@ class GroupChatStore {
         ? "execution_unconfirmed"
         : null;
     return {
-      ownerScope: this.getOwnerScope(),
+      ownerScope,
       group: {
         ...group,
         directoryRevision: group.directoryRevision ?? 0,
         ownerMemberId: group.ownerMemberId ?? null,
       },
       currentOwnerId: owner?.id ?? null,
-      members: this.#members(group.id).map((member) => ({
-        ...member,
-        card: cards.get(member.id) ?? null,
-      })),
-      round: round && {
-        id: round.id,
-        causeMessageId: round.causeMessageId,
-        order: round.order.map((id) => {
-          const turn = this.#turn(id);
+      members: members.map((member) => ({ ...member, card: cards.get(member.id) ?? null })),
+      round: runningRound && {
+        id: runningRound.id,
+        causeMessageId: runningRound.causeMessageId,
+        order: runningRound.order.map((id) => {
+          const turn = roundTurns.get(id);
           return {
             opportunityId: id,
             memberId: turn.memberId,
@@ -1010,7 +1037,7 @@ class GroupChatStore {
         }),
       },
       // 正在发言（持有发言位）与在后台干活的成员。
-      activeTurns: active.map((turn) => ({
+      activeTurns: activeTurns.map((turn) => ({
         opportunityId: turn.id,
         memberId: turn.memberId,
         discussionId: turn.discussionId,
@@ -1025,7 +1052,7 @@ class GroupChatStore {
         stopping: Boolean(turn.abortReason),
       })),
       // 等待用户审批 / 补充输入的回合：让出发言位，交互卡在群里显示。
-      pendingInteractions: active
+      pendingInteractions: activeTurns
         .filter(
           (turn) =>
             turn.state === "waiting" && turn.interaction?.status === "pending" && !turn.abortReason,
@@ -1039,9 +1066,47 @@ class GroupChatStore {
           occurredAt: turn.interaction.occurredAt,
         })),
       // 成员在群里用的内部会话（网关形式的会话 key）；页面据此把它们从普通会话列表与通知中排除。
-      internalSessionKeys: this.listInternalSessions(group.id).map((session) => session.key),
-      queuedMemberIds: [...new Set(queued.map((turn) => turn.memberId))],
+      internalSessionKeys,
+      queuedMemberIds: [...new Set(queuedTurns.map((turn) => turn.memberId))],
     };
+  }
+
+  #groupView(group) {
+    const members = this.#members(group.id);
+    const cards = this.#cards(group.id);
+    const activeTurns = this.#turns("group_id=? AND state IN ('running','waiting')", group.id);
+    const queuedTurns = this.#turns("group_id=? AND state='queued'", group.id);
+    const runningRound = this.#rounds(group.id, ["running"])[0] ?? null;
+    const roundTurns = runningRound?.order.length
+      ? this.#turnsByIds(runningRound.order)
+      : new Map();
+    // 宿主明确排队的外部回合：同一 Agent / 工作区 / 宿主上另有一次执行还没确认结束（可能在别的群），标出排队原因。
+    const blockedExternalTurns = activeTurns.some(
+      (turn) => turn.observation?.dispatchState === "queued",
+    )
+      ? this.#blockedExternalTurns()
+      : [];
+    return this.#assembleGroupView(group, {
+      ownerScope: this.getOwnerScope(),
+      members,
+      cards,
+      activeTurns,
+      queuedTurns,
+      runningRound,
+      roundTurns,
+      blockedExternalTurns,
+      internalSessionKeys: this.listInternalSessions(group.id).map((session) => session.key),
+    });
+  }
+
+  #collectInternalSessions(sessions, member, sessionKey, external) {
+    for (const key of [sessionKey, ...retiredSessions(external)].filter(Boolean)) {
+      const session = {
+        backendId: member.backendId,
+        key: member.profileId ? `agent:${member.agentId}:${key}` : key,
+      };
+      sessions.set(`${session.backendId}\0${session.key}`, session);
+    }
   }
 
   // 搜索过滤用完整绑定目录，不能受列表 500 个群的显示上限或归档筛选影响。
@@ -1053,14 +1118,7 @@ class GroupChatStore {
       .all(...(groupId ? [groupId] : []));
     const sessions = new Map();
     for (const row of rows) {
-      const member = JSON.parse(row.member);
-      for (const key of [row.key, ...retiredSessions(row.external)].filter(Boolean)) {
-        const session = {
-          backendId: member.backendId,
-          key: member.profileId ? `agent:${member.agentId}:${key}` : key,
-        };
-        sessions.set(`${session.backendId}\0${session.key}`, session);
-      }
+      this.#collectInternalSessions(sessions, JSON.parse(row.member), row.key, row.external);
     }
     return [...sessions.values()];
   }
@@ -1072,13 +1130,118 @@ class GroupChatStore {
       ORDER BY updated_at DESC, id LIMIT 500`)
       .all()
       .map(parse);
+    if (!groups.length) return [];
+
+    const groupIds = groups.map((group) => group.id);
+    const placeholders = groupIds.map(() => "?").join(",");
+    const ownerScope = this.getOwnerScope();
+
+    const membersByGroup = new Map();
+    const memberById = new Map();
+    for (const row of this.db
+      .prepare(
+        `SELECT group_id, data FROM members WHERE group_id IN (${placeholders}) ORDER BY group_id, position`,
+      )
+      .all(...groupIds)) {
+      const member = parse(row);
+      memberById.set(member.id, member);
+      let list = membersByGroup.get(row.group_id);
+      if (!list) {
+        list = [];
+        membersByGroup.set(row.group_id, list);
+      }
+      list.push(member);
+    }
+
+    const cardsByGroup = new Map();
+    for (const row of this.db
+      .prepare(
+        `SELECT group_id, member_id, data FROM member_cards WHERE group_id IN (${placeholders})`,
+      )
+      .all(...groupIds)) {
+      let cards = cardsByGroup.get(row.group_id);
+      if (!cards) {
+        cards = new Map();
+        cardsByGroup.set(row.group_id, cards);
+      }
+      cards.set(row.member_id, parse(row));
+    }
+
+    const activeByGroup = new Map();
+    const queuedByGroup = new Map();
+    let hasQueuedDispatch = false;
+    for (const row of this.db
+      .prepare(`SELECT group_id, state, data FROM opportunities
+      WHERE group_id IN (${placeholders}) AND state IN ('running','waiting','queued') ORDER BY group_id, ordinal`)
+      .all(...groupIds)) {
+      const turn = parse(row);
+      const target = row.state === "queued" ? queuedByGroup : activeByGroup;
+      let list = target.get(row.group_id);
+      if (!list) {
+        list = [];
+        target.set(row.group_id, list);
+      }
+      list.push(turn);
+      if (row.state !== "queued" && turn.observation?.dispatchState === "queued")
+        hasQueuedDispatch = true;
+    }
+
+    const roundByGroup = new Map();
+    for (const row of this.db
+      .prepare(`SELECT group_id, data FROM discussions
+      WHERE group_id IN (${placeholders}) AND status='running' ORDER BY group_id, created_at, rowid`)
+      .all(...groupIds)) {
+      if (!roundByGroup.has(row.group_id)) roundByGroup.set(row.group_id, parse(row));
+    }
+
+    const sessionsByGroup = new Map();
+    for (const row of this.db
+      .prepare(`SELECT group_id, session_key, external, member_id FROM session_bindings
+      WHERE group_id IN (${placeholders})`)
+      .all(...groupIds)) {
+      const member = memberById.get(row.member_id);
+      if (!member) continue;
+      let sessions = sessionsByGroup.get(row.group_id);
+      if (!sessions) {
+        sessions = new Map();
+        sessionsByGroup.set(row.group_id, sessions);
+      }
+      this.#collectInternalSessions(sessions, member, row.session_key, row.external);
+    }
+
+    // 每个群沿 (group_id, seq) 索引取末条，避免 MAX(seq) 分组扫描全部聊天历史。
+    const lastMessageByGroup = new Map();
+    for (const row of this.db
+      .prepare(`SELECT m.group_id, m.data FROM groups g JOIN messages m
+      ON m.rowid=(SELECT x.rowid FROM messages x WHERE x.group_id=g.id ORDER BY x.seq DESC LIMIT 1)
+      WHERE g.id IN (${placeholders})`)
+      .all(...groupIds)) {
+      lastMessageByGroup.set(row.group_id, parse(row));
+    }
+
+    const roundTurnIds = [];
+    for (const round of roundByGroup.values()) {
+      for (const id of round.order) roundTurnIds.push(id);
+    }
+    const roundTurns = roundTurnIds.length ? this.#turnsByIds(roundTurnIds) : new Map();
+    const blockedExternalTurns = hasQueuedDispatch ? this.#blockedExternalTurns() : [];
+
     return groups.map((group) => ({
-      ...this.#groupView(group),
-      lastMessage: parse(
-        this.db
-          .prepare("SELECT data FROM messages WHERE group_id=? ORDER BY seq DESC LIMIT 1")
-          .get(group.id),
-      ),
+      ...this.#assembleGroupView(group, {
+        ownerScope,
+        members: membersByGroup.get(group.id) ?? [],
+        cards: cardsByGroup.get(group.id) ?? new Map(),
+        activeTurns: activeByGroup.get(group.id) ?? [],
+        queuedTurns: queuedByGroup.get(group.id) ?? [],
+        runningRound: roundByGroup.get(group.id) ?? null,
+        roundTurns,
+        blockedExternalTurns,
+        internalSessionKeys: Array.from(
+          sessionsByGroup.get(group.id)?.values() ?? [],
+          (session) => session.key,
+        ),
+      }),
+      lastMessage: lastMessageByGroup.get(group.id) ?? null,
     }));
   }
 
@@ -1099,6 +1262,8 @@ class GroupChatStore {
       JOIN members m ON m.group_id=g.id AND m.id=json_extract(msg.data,'$.author.memberId')
       JOIN json_each(msg.data,'$.attachments') a
       WHERE g.status='active' AND json_extract(msg.data,'$.author.kind')='member'
+        AND json_type(msg.data,'$.attachments')='array'
+        AND json_array_length(msg.data,'$.attachments')>0
         AND json_extract(msg.data,'$.createdAt')>=?
         AND json_extract(m.data,'$.backendId') IN (${backendIds.map(() => "?").join(",")})
     ) SELECT attachment,groupId,groupName,messageSeq,backendId,agentId,agentName,createdAt
@@ -1349,7 +1514,7 @@ class GroupChatStore {
     return row ? { messageId: row.id, kind: "group" } : null;
   }
 
-  publishWatchReply({ target, watchId, eventId, text, watchDetails }) {
+  publishWatchReply({ target, watchId, eventId, text, watchDetails, watchProgress }) {
     return this.#write(() => {
       const existing = this.getWatchReceipt(target.groupId, watchId, eventId);
       if (existing) return { ...existing, created: false };
@@ -1365,6 +1530,7 @@ class GroupChatStore {
         mentions: { memberIds: [], broadcast: false, unresolved: [] },
         origin: { watchId, watchEventId: eventId },
         ...(watchDetails && { watchDetails }),
+        ...(watchProgress && { watchProgress }),
       });
       this.db
         .prepare("INSERT INTO message_results VALUES(?,?,?,?)")
@@ -1704,7 +1870,7 @@ class GroupChatStore {
       fail("GROUP_CHAT_MEMBER_NOT_FOUND");
     if (this.#members(groupId, { activeOnly: true }).length <= minimum)
       fail("GROUP_CHAT_MEMBER_LIMIT");
-    const aborts = this.#stopMemberTurns(groupId, memberId, "GROUP_MEMBER_REMOVED");
+    const aborts = this.#stopMemberTurns(groupId, memberId, "GROUP_MEMBER_REMOVED", group);
     Object.assign(member, { state: "removed", leftSeq: group.lastSeq });
     this.#putMember(member);
     this.#systemMessage(group, { eventType: "member_removed", memberId });
@@ -1916,9 +2082,10 @@ class GroupChatStore {
       .map((row) => row.id);
   }
 
-  #stopMemberTurns(groupId, memberId, reason) {
+  #stopMemberTurns(groupId, memberId, reason, existingGroup = null) {
     const aborts = [];
-    const group = reason === "GROUP_MEMBER_STOPPED" ? this.#group(groupId) : null;
+    const group = existingGroup ?? (USER_STOPS.has(reason) ? this.#group(groupId) : null);
+    let groupDirty = false;
     for (const turn of this.#turns(
       "group_id=? AND member_id=? AND state IN ('queued','running','waiting')",
       groupId,
@@ -1930,26 +2097,30 @@ class GroupChatStore {
       }
       if (!turn.abortReason) turn.abortReason = reason;
       if (turn.interaction?.status === "pending") turn.interaction.status = "cancelled";
-      if (group) {
+      if (group && (USER_STOPS.has(reason) || USER_STOPS.has(turn.abortReason))) {
         this.#freezeVisibleReplies(group, turn);
-        if (turn.abortReason === "GROUP_MEMBER_STOPPED") this.#releaseStoppedSpeech(group, turn);
+        this.#releaseStoppedSpeech(group, turn);
+        groupDirty = true;
       }
       this.#putTurn(turn);
       aborts.push(clone(turn));
     }
-    if (group) this.#putGroup(group);
+    if (group && groupDirty && !existingGroup) this.#putGroup(group);
     return aborts;
   }
 
   // 用户结束的是本次发言；底层是否退出仍按原身份核对，同成员忙锁不因此解除。
   #releaseStoppedSpeech(group, turn) {
+    const announce =
+      turn.abortReason === "GROUP_MEMBER_STOPPED" ||
+      (turn.abortReason === "GROUP_DISCUSSION_STOPPED" && holdsFloor(turn));
     if (turn.releasedReason !== "stopped")
       Object.assign(turn, {
         released: true,
         releasedReason: "stopped",
         releasedAt: this.now(),
       });
-    if (group.status !== "active" || turn.stopMessageId) return;
+    if (!announce || group?.status !== "active" || turn.stopMessageId) return;
     const prior = parse(
       this.db
         .prepare("SELECT data FROM messages WHERE group_id=? AND origin_key=?")
@@ -1980,13 +2151,14 @@ class GroupChatStore {
   }
 
   #stopGroup(groupId, reason) {
-    this.#requireGroup(groupId);
+    const group = this.#requireGroup(groupId);
     const rounds = this.#rounds(groupId, ["queued", "running"]);
     for (const round of rounds) {
       Object.assign(round, { status: "cancelled", updatedAt: this.now() });
       this.#putRound(round);
     }
     const aborts = [];
+    let groupDirty = false;
     for (const turn of this.#turns(
       "group_id=? AND state IN ('queued','running','waiting')",
       groupId,
@@ -1997,9 +2169,15 @@ class GroupChatStore {
       }
       if (!turn.abortReason) turn.abortReason = reason;
       if (turn.interaction?.status === "pending") turn.interaction.status = "cancelled";
+      if (USER_STOPS.has(reason) || USER_STOPS.has(turn.abortReason)) {
+        this.#freezeVisibleReplies(group, turn);
+        this.#releaseStoppedSpeech(group, turn);
+        groupDirty = true;
+      }
       this.#putTurn(turn);
       aborts.push(clone(turn));
     }
+    if (groupDirty) this.#putGroup(group);
     return { groupId, stopped: rounds.length > 0 || aborts.length > 0, aborts };
   }
 
@@ -2601,7 +2779,14 @@ class GroupChatStore {
     return binding ? this.#publicBinding(binding) : null;
   }
 
-  bindSession({ groupId, memberId, sessionKey, external = undefined, fence = undefined }) {
+  bindSession({
+    groupId,
+    memberId,
+    sessionKey,
+    external = undefined,
+    fence = undefined,
+    opportunityId = null,
+  }) {
     return this.#write(() => {
       if (fence !== undefined && fence !== this.getDriverFence()) return null;
       const binding = this.#binding(groupId, memberId);
@@ -2619,6 +2804,20 @@ class GroupChatStore {
           MAIN_THREAD,
           DISCUSSION_PURPOSE,
         );
+      if (opportunityId) {
+        const turn = this.#turn(opportunityId);
+        if (
+          turn &&
+          turn.groupId === groupId &&
+          turn.memberId === memberId &&
+          ACTIVE_TURN.includes(turn.state) &&
+          (fence === undefined || turn.fence === fence) &&
+          !turn.sessionKey
+        ) {
+          turn.sessionKey = sessionKey;
+          this.#putTurn(turn);
+        }
+      }
       this.internalSessionKeys.add(sessionKey);
       return this.#publicBinding(this.#binding(groupId, memberId));
     });
@@ -2764,11 +2963,13 @@ class GroupChatStore {
         turn.activeSince = this.now();
       }
       if (turn.interaction?.status === "pending") turn.interaction.status = "cancelled";
-      if (turn.abortReason === "GROUP_MEMBER_STOPPED") {
+      if (USER_STOPS.has(reason) || USER_STOPS.has(turn.abortReason)) {
         const group = this.#group(turn.groupId);
-        this.#freezeVisibleReplies(group, turn);
-        this.#releaseStoppedSpeech(group, turn);
-        this.#putGroup(group);
+        if (group) {
+          this.#freezeVisibleReplies(group, turn);
+          this.#releaseStoppedSpeech(group, turn);
+          this.#putGroup(group);
+        }
       }
       this.#putTurn(turn);
       return clone(turn);
@@ -2780,11 +2981,13 @@ class GroupChatStore {
       const turn = this.#turn(opportunityId);
       if (!turn || !ACTIVE_TURN.includes(turn.state)) return null;
       turn.fence = fence;
-      if (turn.abortReason === "GROUP_MEMBER_STOPPED") {
+      if (USER_STOPS.has(turn.abortReason)) {
         const group = this.#group(turn.groupId);
-        this.#freezeVisibleReplies(group, turn);
-        this.#releaseStoppedSpeech(group, turn);
-        this.#putGroup(group);
+        if (group) {
+          this.#freezeVisibleReplies(group, turn);
+          this.#releaseStoppedSpeech(group, turn);
+          this.#putGroup(group);
+        }
       }
       this.#putTurn(turn);
       return clone(turn);
@@ -3232,6 +3435,20 @@ class GroupChatStore {
         this.#cancelTurn(turn, turn.abortReason ?? "GROUP_DELETED");
         return null;
       }
+      const member = this.#member(turn.memberId);
+      const round = this.#round(turn.discussionId);
+      if (
+        turn.abortReason ||
+        member?.state !== "active" ||
+        !round ||
+        !["queued", "running"].includes(round.status)
+      ) {
+        const reason =
+          turn.abortReason ??
+          (member?.state !== "active" ? "GROUP_MEMBER_REMOVED" : "GROUP_DISCUSSION_STOPPED");
+        this.#cancelTurn(turn, reason);
+        return null;
+      }
       Object.assign(turn, {
         state: "queued",
         fence: null,
@@ -3240,12 +3457,27 @@ class GroupChatStore {
         floor: false,
       });
       this.#putTurn(turn);
-      const round = this.#round(turn.discussionId);
-      if (round && round.turnCount > 0 && !turn.released) {
+      if (round.turnCount > 0 && !turn.released) {
         round.turnCount -= 1;
         this.#putRound(round);
       }
       return clone(turn);
+    });
+  }
+
+  /** 启动恢复时清理已结束 / 已取消轮次中遗留的未让位排队回合，避免旧卡死状态持续锁住输入栏。 */
+  cancelOrphanedQueuedTurns() {
+    return this.#write(() => {
+      const affected = new Set();
+      for (const turn of this.#turns("state='queued'")) {
+        if (turn.released) continue;
+        const round = this.#round(turn.discussionId);
+        if (!round || ["cancelled", "done"].includes(round.status)) {
+          this.#cancelTurn(turn, turn.abortReason ?? "GROUP_DISCUSSION_STOPPED");
+          affected.add(turn.groupId);
+        }
+      }
+      return [...affected];
     });
   }
 
@@ -3484,7 +3716,7 @@ class GroupChatStore {
         finish("cancelled", { errorCode: turn.abortReason ?? "GROUP_DISCUSSION_STOPPED" });
         // 停止后的快照可能带上新的段落或增量；只保留点击前已经发布的正文。
         this.#freezeVisibleReplies(group, turn);
-        if (turn.abortReason === "GROUP_MEMBER_STOPPED" && group.status === "active") {
+        if (USER_STOPS.has(turn.abortReason)) {
           this.#releaseStoppedSpeech(group, turn);
         }
       } else if (turn.abortReason || status !== "completed") {
@@ -3559,7 +3791,7 @@ class GroupChatStore {
           }
         }
       }
-      if (["replied", "passed"].includes(turn.state)) turn.recovery = null;
+      if (["replied", "passed", "failed", "cancelled"].includes(turn.state)) turn.recovery = null;
       if (turn.state === "passed" && turn.postedText && validResponseMetadata(responseMetadata)) {
         const prior = parse(
           this.db

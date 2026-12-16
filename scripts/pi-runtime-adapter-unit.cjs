@@ -2263,6 +2263,43 @@ test("Pi explicit discovery passes the requested route to its worker and returns
   }
 });
 
+test("Companion uses one inline image on a regular Pi chat turn", async () => {
+  const value = rpcFixture();
+  try {
+    const permissionPolicy = { approvalPolicy: "on-request", sandbox: "workspace-write" };
+    const worker = await value.adapter.acquire(PI_BINDING, {
+      workspace: value.workspace,
+      permissionPolicy,
+    });
+    const options = { model: "openai/gpt-5.6", cwd: value.workspace, permissionPolicy };
+    const { session } = await worker.sessionStart({ ...options, source: "chat:companion" });
+    await worker.turnStart({
+      ...options,
+      sessionId: session.id,
+      prompt: "Here?",
+      operationId: "companion",
+      attachments: [{ mimeType: "image/jpeg", inlineData: "aGVsbG8=" }],
+    });
+    const prompts = value.spawns
+      .flatMap((entry) =>
+        entry.child.input
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)),
+      )
+      .filter((row) => row.type === "prompt");
+    assert.deepEqual(
+      prompts.map((row) => row.images),
+      [[{ type: "image", mimeType: "image/jpeg", data: "aGVsbG8=" }]],
+    );
+    assert.equal(worker.host.controlProcesses.size, 0);
+    await value.adapter.stopAll();
+  } finally {
+    value.cleanup();
+  }
+});
+
 test("authenticated tool-free worker preserves provider failure classification and completes normally", async () => {
   for (const [assistantError, code] of [
     [undefined, null],

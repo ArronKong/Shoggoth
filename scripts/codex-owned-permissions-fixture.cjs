@@ -4,7 +4,7 @@
 // provider/model selection, account authority and registered secrets intact.
 const fs = require("node:fs"),
   path = require("node:path");
-const { isCodexRetiredFeatureMarker } = require("../app/agent-service/codex-runtime-adapter");
+const { isCodexNonToolFeature } = require("../app/agent-service/codex-runtime-adapter");
 const { CODEX_VERSION } = require("../app/agent-service/codex-schema-contract");
 function fixtureError(code) {
   return Object.assign(new Error(code), { code });
@@ -16,15 +16,6 @@ const DISABLED_NATIVE_DELEGATION = Object.freeze({
   enabled: false,
   max_concurrent_threads_per_session: 1,
 });
-// The pinned Runtime forces these stable presentation/routing flags on. They
-// do not add model tools; the production adapter has the same exact list.
-const PRESENTATION_FEATURES = Object.freeze([
-  "item_ids",
-  "terminal_resize_reflow",
-  "resize_all_images",
-  "tool_search_always_defer_mcp_tools",
-  "tui_app_server",
-]);
 // Verified names from the pinned 0.159.2 feature inventory. The complete
 // inventory is closed again for each thread before any model turn is allowed.
 const EXTERNAL_OR_UNBOUNDED_FEATURES = Object.freeze([
@@ -211,8 +202,7 @@ function assertOwnedFeatureInventory(
   if (
     features.some(
       (feature) =>
-        !PRESENTATION_FEATURES.includes(feature.name) &&
-        !isCodexRetiredFeatureMarker(feature, runtimeVersion) &&
+        !isCodexNonToolFeature(feature, runtimeVersion) &&
         !(allowShell === false && feature.name === "unified_exec") &&
         feature.enabled !==
           (feature.name === "code_mode_host"

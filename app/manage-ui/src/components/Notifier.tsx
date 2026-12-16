@@ -36,19 +36,16 @@ import {
   type TaskNotificationTarget,
 } from "../lib/notify";
 
-// App-level, always-mounted notification driver. Lives OUTSIDE the router so it
-// survives page switches (ChatPage — the only other /__chatws consumer —
-// unmounts and drops its socket when you navigate away). This is the SINGLE
-// source of desktop notifications; ChatPage never fires them.
+// App-level notification driver. ChatPage stays mounted across route changes,
+// so a live chat socket alone does not mean the user is looking at Chat.
 //
 //  - chat  → realtime: its own /__chatws subscription, on each `chat` final from
 //            a UI-driven session.
 //  - cron  → polled: listCronJobs(), notify when a job's lastRunAt advances.
 //  - task  → polled: backend boards and Inspiration, notify on new items / state changes.
 //
-// All categories default on; cron/task share one toggle. Suppression (don't
-// notify while the window is focused) + the authoritative toggle check live in
-// the Electron main process; the Web fallback re-checks focus itself.
+// Cron/task share one toggle. Electron checks preferences and whether Chat
+// is in the foreground. The Web fallback checks focus and the same route.
 
 const POLL_MS = 30000;
 const PENDING_CHAT_KEY = "openclaw.pendingChatSession";
@@ -399,6 +396,7 @@ export default function Notifier() {
             fireNotification(
               {
                 category: "cron",
+                lastRunAt: j.lastRunAt ?? undefined,
                 title: tRef.current("notif.cronTitle", { name: j.name || j.id }),
                 body: `${tRef.current("notif.cronRan")}${status}`,
                 target,

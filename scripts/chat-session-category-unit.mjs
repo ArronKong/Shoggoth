@@ -79,6 +79,14 @@ assert.deepEqual(
 );
 assert.equal(isVisibleSession({ key: `agent:native:${uuid}`, kind: "subagent" }), false);
 assert.equal(
+  isVisibleSession({ key: `agent:native:${uuid}`, source: "companion", title: "Design review" }),
+  false,
+);
+assert.equal(
+  isVisibleSession({ key: `agent:native:${uuid}`, kind: "direct", title: "陪伴" }),
+  true,
+);
+assert.equal(
   isVisibleSession({ key: "agent:main:subagent:new-unlisted" }),
   false,
   "cold child links cannot create a visible placeholder",

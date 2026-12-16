@@ -74,7 +74,7 @@ function openExistingPrivateFile(target, flags, fileSystem = fs) {
   }
 }
 
-function readPrivateFile(target, options = {}) {
+function openPrivateRead(target, options) {
   const fileSystem = options.fs || fs;
   const maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
   const fd = openExistingPrivateFile(target, fileSystem.constants.O_RDONLY, fileSystem);
@@ -83,7 +83,32 @@ function readPrivateFile(target, options = {}) {
     if (!Number.isSafeInteger(stat.size) || stat.size < 0 || stat.size > maxBytes) {
       throw serviceError("PRIVATE_FILE_TOO_LARGE", "私有文件超过容量限制");
     }
+    return fd;
+  } catch (error) {
+    fileSystem.closeSync(fd);
+    throw error;
+  }
+}
+
+function readPrivateFile(target, options = {}) {
+  const fileSystem = options.fs || fs;
+  const fd = openPrivateRead(target, options);
+  try {
     return fileSystem.readFileSync(fd);
+  } finally {
+    fileSystem.closeSync(fd);
+  }
+}
+
+// Pin and validate the same descriptor as the synchronous reader. Only the
+// large payload read yields, never the private-file commit / recovery window.
+async function readPrivateFileAsync(target, options = {}) {
+  const fileSystem = options.fs || fs;
+  const fd = openPrivateRead(target, options);
+  try {
+    return await new Promise((resolve, reject) =>
+      fileSystem.readFile(fd, (error, bytes) => (error ? reject(error) : resolve(bytes))),
+    );
   } finally {
     fileSystem.closeSync(fd);
   }
@@ -365,6 +390,7 @@ module.exports = {
   openExistingPrivateFile,
   preparePrivateParent,
   readPrivateFile,
+  readPrivateFileAsync,
   recoverInterruptedPrivateFile,
   statIfExists,
   validateDirectoryStat,

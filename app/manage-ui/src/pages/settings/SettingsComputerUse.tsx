@@ -10,7 +10,6 @@ import {
   requestDesktopComputerPermissions,
 } from "../../api/client";
 import s from "./SettingsComputerUse.module.css";
-import { SettingsIcon } from "./SettingsIcons";
 
 // Session diagnostics remain available in code but are hidden in Settings.
 const SHOW_SESSION_DETAILS = false;
@@ -141,21 +140,15 @@ export default function SettingsComputerUse({
     <section
       className={`settings-section ${s.section}`}
       id="settings-computer-use"
-      aria-labelledby="settings-computer-title"
       aria-busy={busy !== null}
+      aria-label={t("settings.computerUse.title")}
+      aria-description={t("settings.computerUse.description")}
     >
-      <header className="settings-section-head">
-        <h3 className="settings-h" id="settings-computer-title">
-          {t("settings.computerUse.title")}
-        </h3>
-        <p className="settings-sech">{t("settings.computerUse.description")}</p>
-      </header>
       <div className={`settings-card settings-list-card ${s.card}`}>
         {(["accessibility", "screenRecording"] as const).map((kind) => {
           const value = state?.permissions[kind] ?? null;
           return (
             <div className={`settings-list-row ${s.permission}`} key={kind}>
-              <SettingsIcon name={kind === "accessibility" ? "accessibility" : "screen"} />
               <div className="settings-list-copy">
                 <h4>{t(`settings.computerUse.${kind}`)}</h4>
                 <p>{t(`settings.computerUse.${kind}Hint`)}</p>
@@ -187,15 +180,20 @@ export default function SettingsComputerUse({
           <div className={s.actions}>
             {button("grant", "grant", true)}
             {button("refresh", "refresh")}
-            {button("reload", "reload")}
           </div>
-          <p className={`ui-hint ${s.reloadHint}`}>{t("settings.computerUse.reloadHint")}</p>
-          {state?.available && (
-            <span className={s.version}>
-              {t("settings.computerUse.driver", { version: state.driverVersion || "—" })}
-            </span>
-          )}
         </div>
+        <div className={s.footer}>
+          <div className="settings-list-copy">
+            <h4>{t("settings.computerUse.reloadTitle")}</h4>
+            <p>{t("settings.computerUse.reloadHint")}</p>
+          </div>
+          {button("reload", "reload")}
+        </div>
+        {state?.available && (
+          <span className={s.version}>
+            {t("settings.computerUse.driver", { version: state.driverVersion || "—" })}
+          </span>
+        )}
         {SHOW_SESSION_DETAILS && state && (
           <details className={s.sessions}>
             <summary>

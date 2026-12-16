@@ -21,3 +21,30 @@ export function mergeIncompleteSessionRows<T extends SessionListRow>(
   if (!kept.length) return next;
   return [...next, ...kept].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
+
+// A backend may list only a main placeholder for one offline Agent while
+// returning a complete inventory for every other Agent, before status arrives.
+export function retainOfflineAgentSessions<T extends SessionListRow & { agentOffline?: boolean }>(
+  previous: T[],
+  next: T[],
+  ownerOf: (row: T) => string,
+): T[] {
+  const offline = new Set(next.filter((row) => row.agentOffline).map(ownerOf));
+  if (!offline.size) return next;
+  const cached = new Map(
+    previous.filter((row) => offline.has(ownerOf(row))).map((row) => [row.key, row]),
+  );
+  const rows = next.map((row) => {
+    const old = cached.get(row.key);
+    cached.delete(row.key);
+    if (!old || !row.agentOffline || ownerOf(old) !== ownerOf(row)) return row;
+    return {
+      ...row,
+      ...old,
+      agentOffline: true,
+      updatedAt: Math.max(old.updatedAt ?? 0, row.updatedAt ?? 0),
+    };
+  });
+  for (const row of cached.values()) rows.push({ ...row, agentOffline: true });
+  return rows.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}

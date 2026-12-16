@@ -320,7 +320,7 @@ if (!process.versions.electron) {
         },
       });
       ipcMain.on("openclaw:get-config", (event) => {
-        event.returnValue = config;
+        event.returnValue = { ...config, setupCompleted: config.setupCompletedAt > 0 };
       });
       ipcMain.handle("shoggoth:app-update:get-state", () => null);
       if (!verifyTelemetryRecovery)
@@ -383,6 +383,23 @@ if (!process.versions.electron) {
           || (${waiting} && !!document.querySelector(${JSON.stringify(waitingBubble)})))`),
           `${mode} chat and current turn state`,
         );
+        if (verifyModelSelection || verifyAccountModelSwitch) {
+          const scripts = await js(
+            "performance.getEntriesByType('resource').map(r => new URL(r.name).pathname)",
+          );
+          const dictionaries = scripts.flatMap(
+            (file) => /^\/assets\/(zh-CN|en)-[\w-]+\.js$/u.exec(file)?.[1] ?? [],
+          );
+          assert.deepEqual(
+            [...new Set(dictionaries)],
+            [locale],
+            "Chat loads only the configured language",
+          );
+          assert.ok(
+            !scripts.some((file) => file.startsWith("/assets/SetupOverlay-")),
+            "an existing setup skips the onboarding bundle",
+          );
+        }
       };
       const assertContinuationReferenceHidden = async function assertContinuationReferenceHidden(
         selector,

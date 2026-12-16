@@ -101,6 +101,74 @@ test("encrypted execution survives a new store instance; generation is not reuse
   assert.equal(await reopened.get(f.run), null);
 });
 
+test("startup cleanup checks an empty private directory once for a thousand terminal runs", async (t) => {
+  const f = fixture(t);
+  let reads = 0;
+  const store = new RunExecutionStore({
+    paths: f.paths,
+    cryptoBroker: f.cryptoBroker,
+    fs: {
+      ...fs,
+      readdirSync(directory) {
+        reads++;
+        return fs.readdirSync(directory);
+      },
+    },
+  });
+  const remove = store.createStartupRemover();
+  for (let i = 0; i < 1000; i++) remove({ id: `terminal-${i}`, status: "completed" });
+  assert.equal(reads, 1);
+  assert.throws(() => remove({ id: "../invalid" }), { code: "EXECUTION_BINDING_INVALID" });
+  await store.put(f.run, f.contract, f.command);
+  store.createStartupRemover()(f.run);
+  assert.equal(store.has(f.run), false, "an empty snapshot cannot outlive its startup pass");
+});
+
+test("startup cleanup recovers interrupted writes and leaves unrelated descriptors intact", async (t) => {
+  const f = fixture(t);
+  await f.store.put(f.run, f.contract, f.command);
+  const directory = path.join(f.root, "run-executions");
+  const file = path.join(directory, fs.readdirSync(directory)[0]);
+  const active = { ...f.run, id: "still-active" };
+  await f.store.put(
+    active,
+    { ...f.contract, runId: active.id },
+    { ...f.command, runId: active.id },
+  );
+  fs.linkSync(file, `${file}.backup-123-1234567890abcdef`);
+  fs.writeFileSync(`${file}.tmp`, "uncommitted", { mode: 0o600 });
+  const remove = f.store.createStartupRemover();
+  remove({ id: "already-clean" });
+  remove(f.run);
+  assert.equal(fs.readdirSync(directory).length, 1);
+  assert.equal(f.store.has(active), true);
+  fs.writeFileSync(`${file}.backup-invalid`, "", { mode: 0o600 });
+  assert.throws(() => f.store.createStartupRemover()(f.run), {
+    code: "PRIVATE_FILE_RECOVERY_AMBIGUOUS",
+  });
+});
+
+test("startup cleanup rejects an empty symlink directory and propagates read errors", (t) => {
+  const f = fixture(t);
+  const directory = path.join(f.root, "run-executions");
+  const elsewhere = path.join(f.root, "elsewhere");
+  fs.mkdirSync(elsewhere, { mode: 0o700 });
+  fs.symlinkSync(elsewhere, directory);
+  assert.throws(() => f.store.createStartupRemover()(f.run), { code: "UNSAFE_SYMLINK" });
+  fs.unlinkSync(directory);
+  const store = new RunExecutionStore({
+    paths: f.paths,
+    cryptoBroker: f.cryptoBroker,
+    fs: {
+      ...fs,
+      readdirSync() {
+        throw Object.assign(Error("read failed"), { code: "EIO" });
+      },
+    },
+  });
+  assert.throws(() => store.createStartupRemover()(f.run), { code: "EIO" });
+});
+
 test("wrong profile/account binding, tampering and symlinks fail closed", async (t) => {
   const f = fixture(t);
   await f.store.put(f.run, f.contract, f.command);

@@ -138,6 +138,9 @@ function portablePath(relativePath) {
 function minimalAuthorityPathDisposition(relativePath) {
   const parts = relativePath.split(path.sep);
   const [root] = parts;
+  // Discardable receipts and uncommitted copies can be rebuilt from the
+  // original snapshot paths after restore, including on a different volume.
+  if (root === ".storage-optimization-v1") return "exclude";
   if (root === "temporary-secrets") return "exclude";
   if (
     root === "agents" &&
@@ -1419,6 +1422,10 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
       nativeMcpRestore = quarantineNativeMcpRegistryForRestore({ paths: restoredPaths });
       fsyncFile(restoredPaths.nativeMcpRegistryPath);
     }
+    if (verified.manifest.entries.some((entry) => entry.path === "native-extensions-v1")) {
+      const { NativeExtensionService } = require("./native-extension-service");
+      new NativeExtensionService({ paths: { ...paths, stateDir: staging } }).revokeRestoredGrants();
+    }
     if (
       verified.manifest.entries.some(
         (entry) => entry.type === "file" && entry.path === "apple-device-policy.json",
@@ -1434,7 +1441,10 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
     if (
       verified.manifest.entries.some((entry) => entry.type === "file" && entry.path === WATCH_DB)
     ) {
-      const watches = new ConditionWatchStore({ paths: { ...paths, stateDir: staging } }).open();
+      const watches = new ConditionWatchStore({
+        paths: { ...paths, stateDir: staging },
+        upgradeFollowUps: false,
+      }).open();
       try {
         watches.recover({ restore: true });
       } finally {

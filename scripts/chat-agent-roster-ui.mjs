@@ -5,6 +5,7 @@ import path from "node:path";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { viteArtworkFixturePlugin } from "./fixtures/vite-artwork-esbuild.cjs";
 const option = (name) =>
   process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);
 const sourceRoot = path.resolve(import.meta.dirname, "..");
@@ -27,6 +28,11 @@ try {
     bundle: true,
     format: "esm",
     jsx: "automatic",
+    alias: {
+      react: path.dirname(require.resolve("react/package.json")),
+      "react-dom": path.dirname(require.resolve("react-dom/package.json")),
+    },
+    plugins: [viteArtworkFixturePlugin(root)],
     nodePaths: [path.join(root, "app/manage-ui/node_modules")],
     define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },

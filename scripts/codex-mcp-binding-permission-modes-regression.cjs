@@ -26,6 +26,7 @@ const { createAgentService } = require("../app/agent-service/server");
 const { resolveServicePaths } = require("../app/agent-service/paths");
 const { CodexRuntimeHost } = require("../app/agent-service/codex-runtime-host");
 const { CodexRuntimePool } = require("../app/agent-service/codex-runtime-pool");
+const { providerConfigAlias } = require("../app/agent-service/codex-runtime-config");
 const {
   resolveCodexRuntimeLayout,
   CODEX_APP_SERVER_ARGS,
@@ -408,7 +409,26 @@ const fixtureFailure = (record) => JSON.stringify(service.workDispatcher.getRun(
     version: "codex-permission-modes-fixture",
   });
   await service.start();
-  const profile = service.productStore.listAgentProfiles().find((item) => item.enabled);
+  // Match the execution host to the session's explicit, synthetic provider.
+  const endpoint = service.productStore.putModelProvider({
+    id: "permission-modes",
+    kind: "custom-responses",
+    name: "Local fixture",
+    baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
+    model: "gpt-4.1",
+    models: ["gpt-4.1"],
+    credentialRef: null,
+    headers: null,
+    awsRegion: null,
+    awsProfile: null,
+    validationStatus: "protocol_valid",
+  });
+  const alias = providerConfigAlias(endpoint);
+  const profile = service.productStore.putAgentProfile({
+    ...service.productStore.listAgentProfiles().find((item) => item.enabled),
+    providerRef: endpoint.id,
+    defaultModel: endpoint.model,
+  });
 
   const helper = path.join(root, "helper.cjs");
   fs.writeFileSync(
@@ -447,11 +467,11 @@ tool_timeout_sec = 20
   ).join("\n");
   fs.writeFileSync(
     path.join(home, "config.toml"),
-    `model = "gpt-4.1"
-model_provider = "fixture"
-[model_providers.fixture]
+    `model = "${endpoint.model}"
+model_provider = "${alias}"
+[model_providers.${alias}]
 name = "Local fixture"
-base_url = "http://127.0.0.1:${provider.address().port}/v1"
+base_url = "${endpoint.baseUrl}"
 wire_api = "responses"
 supports_websockets = false
 [mcp_servers.shoggoth]

@@ -2,7 +2,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { getCronModels } from "../../api/client";
 import { usePageCache } from "../../lib/usePageCache";
-import type { BackendCronKind, CronModelChoice, UnifiedModel } from "../../types";
+import type { BackendCronKind, CronModelChoice, CronModels, UnifiedModel } from "../../types";
 import ChatModelMenu, { type ModelMenuChoice } from "../ChatModelMenu";
 
 export function openClawModelReference(id: string, provider?: string): string {
@@ -61,25 +61,38 @@ export function CronTaskModelField({
   defaultModelHint,
   onChange,
   disabled,
+  allowedBindingIds,
+  catalog,
+  label,
 }: {
   backendId: string;
   agentId: string;
   kind?: BackendCronKind;
   value: CronModelChoice | null;
   defaultModelHint?: string;
+  /** A background follow-up can only use bindings with tool-free generation. */
+  allowedBindingIds?: string[];
+  /** Session-scoped callers provide their own catalog instead of reading task defaults. */
+  catalog?: { data: CronModels; error: boolean; refresh: () => void };
+  label?: string;
   onChange: (value: CronModelChoice | null) => void;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const labelId = useId();
   const ready = Boolean(backendId && agentId && kind);
-  const { data, loading, error, refresh } = usePageCache(
+  const cache = usePageCache(
     `cron-models:${JSON.stringify([backendId, agentId])}`,
     () => getCronModels(backendId, agentId),
-    { enabled: ready, staleTime: 15_000, loadingOnEmptyRefresh: true },
+    { enabled: ready && !catalog, staleTime: 15_000, loadingOnEmptyRefresh: true },
   );
+  const data = catalog ? catalog.data : cache.data;
+  const loading = !catalog && cache.loading;
+  const allowed = (id?: string) => !allowedBindingIds || (!!id && allowedBindingIds.includes(id));
   const models: ModelMenuChoice[] = ready
-    ? (data?.models.map((model) => ({ ...model, provider: model.provider ?? undefined })) ?? [])
+    ? (data?.models
+        .filter((model) => allowed("bindingId" in model ? model.bindingId : undefined))
+        .map((model) => ({ ...model, provider: model.provider ?? undefined })) ?? [])
     : [];
   const inherited = ready ? data?.defaultSelection : undefined;
   const inheritedModel = findInheritedModel(models, inherited, kind);
@@ -97,7 +110,7 @@ export function CronTaskModelField({
   return (
     <div className="field">
       <span className="field-label" id={labelId}>
-        {t("cronForm.taskModelLabel")}
+        {label ?? t("cronForm.taskModelLabel")}
       </span>
       <div className="cron-model-picker">
         <ChatModelMenu
@@ -107,15 +120,23 @@ export function CronTaskModelField({
           activeProvider={provider}
           activeBindingId={native?.bindingId ?? current?.bindingId}
           activeModelProviderRef={native?.modelProviderRef ?? current?.modelProviderRef}
-          runtimeGroups={ready ? data?.runtimes : undefined}
+          runtimeGroups={
+            ready ? data?.runtimes?.filter((group) => allowed(group.bindingId)) : undefined
+          }
           labelledBy={labelId}
           triggerLabel={!ready ? t("cronForm.modelSelectAgent") : !value ? defaultLabel : undefined}
+          emptyLabel={
+            allowedBindingIds && value ? t("chat.followUp.tracking.inheritModel") : undefined
+          }
           disabled={disabled || !ready}
           loading={ready && loading}
-          loadError={Boolean(error)}
-          onRefresh={() => {
-            if (!loading) void refresh().catch(() => {});
-          }}
+          loadError={catalog ? catalog.error : Boolean(cache.error)}
+          onRefresh={
+            catalog?.refresh ??
+            (() => {
+              if (!loading) void cache.refresh().catch(() => {});
+            })
+          }
           onSelect={(model, source, bindingId, modelProviderRef) => {
             const usesDefault =
               inheritedModel?.id === model &&

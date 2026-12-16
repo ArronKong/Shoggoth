@@ -30,6 +30,12 @@ export function resolveInitialLng(): SupportedLocale {
 
 const loadedLocales = new Set<SupportedLocale>();
 const pendingLocales = new Map<SupportedLocale, Promise<void>>();
+// Separate import sites keep Vite's dependency preloads scoped to one locale.
+// A conditional inside Promise.all can preload English even on a Chinese launch.
+const loadDictionary = {
+  "zh-CN": () => import("./locales/zh-CN"),
+  en: () => import("./locales/en"),
+};
 
 export async function ensureLocaleLoaded(rawLocale?: string | null): Promise<void> {
   const lng: SupportedLocale =
@@ -39,7 +45,7 @@ export async function ensureLocaleLoaded(rawLocale?: string | null): Promise<voi
   if (inflight) return inflight;
   const load = (async () => {
     const [baseMod, mcpMod, larkMod] = await Promise.all([
-      lng === "zh-CN" ? import("./locales/zh-CN") : import("./locales/en"),
+      loadDictionary[lng](),
       import("./mcpConnectorResources"),
       import("./larkCliResources"),
     ]);

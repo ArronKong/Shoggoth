@@ -40,9 +40,12 @@ import {
   shouldRecoverShoggothStartup,
 } from "../lib/shoggothStartupRecovery";
 import { setDebugEnabled, SHOW_UI_TOOLS, useDebugEnabled } from "../components/debug/store";
-import { PageHead } from "../components/PageHead";
 import Modal from "../components/Modal";
 import SettingsPreferences from "./settings/SettingsPreferences";
+import SettingsWorkspace from "./settings/SettingsWorkspace";
+import SettingsCompanion from "./settings/SettingsCompanion";
+import SettingsStorage, { StorageUsage } from "./settings/SettingsStorage";
+import SettingsAppUpdate from "./settings/SettingsAppUpdate";
 import SettingsTelemetry from "./settings/SettingsTelemetry";
 import SettingsProject from "./settings/SettingsProject";
 import SettingsComputerUse from "./settings/SettingsComputerUse";
@@ -142,7 +145,15 @@ export function validateRemoteProfilesForSave(
   return null;
 }
 
-export default function SettingsPage() {
+export default function SettingsPage({
+  open = true,
+  onClose,
+  onOpenChangeComplete,
+}: {
+  open?: boolean;
+  onClose?: () => void;
+  onOpenChangeComplete?: (open: boolean) => void;
+}) {
   const { t, i18n } = useTranslation();
   const backendCatalog = useBackendCatalog();
   const backendDescriptors = useMemo(
@@ -165,7 +176,7 @@ export default function SettingsPage() {
     (backendId === "openclaw" || backendId === "hermes") && managedModesRef.current[backendId];
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
-  const backendUpdates = useBackendUpdates();
+  const backendUpdates = useBackendUpdates(open);
   const { versions, refresh: refreshVersions } = backendUpdates;
   const [manageId, setManageId] = useState<string | null>(null);
   const [standingGrants, setStandingGrants] = useState<Record<string, StandingGrantList>>({});
@@ -1234,9 +1245,24 @@ export default function SettingsPage() {
     );
   };
   const openManage = manageId ? manageEntry(manageId) : null;
-  const closeManage = () => {
+  const [showStorage, setShowStorage] = useState(false);
+  const closeDetail = () => {
     flushConnectionChanges();
     setManageId(null);
+    setShowStorage(false);
+  };
+  const detail = showStorage
+    ? { title: t("settings.storage.title"), body: <StorageUsage /> }
+    : openManage
+      ? {
+          title:
+            openManage.label === t("settings.localRuntimes") ? openManage.label : openManage.title,
+          body: openManage.body,
+        }
+      : null;
+  const closeSettings = () => {
+    flushConnectionChanges();
+    onClose?.();
   };
 
   // Keep the editors available when their backends do not report status.
@@ -1249,191 +1275,217 @@ export default function SettingsPage() {
   ];
 
   return (
-    <div className="page management-page management-page--scroll-card settings-page">
-      <PageHead
-        title={t("settings.pageTitle")}
-        subtitle={
-          <span className="settings-sub">
-            <span>{t("settings.pageSubtitle")}</span>
-          </span>
-        }
-      />
-
-      {configFailed ? (
-        <div className="error">{t("settings.copy.loadFailed")}</div>
-      ) : (
-        error && <div className="error">{t("settings.copy.error", { msg: error })}</div>
-      )}
-
-      <div className="settings-workspace">
-        <div className="settings-stack management-page__scroll-card">
-          <div className="settings-group" id="settings-connections">
-            <BackendOverview
-              backends={backends}
-              descriptors={backendDescriptors}
-              fallbackBackends={fallbackBackends}
-              statusState={connectionStatus}
-              versions={new Map([...versionsById].filter(([id]) => !isManagedPluginHost(id)))}
-              loading={loading || saving || togglingBackend}
-              updates={backendUpdates.updates.filter((row) => !isManagedPluginHost(row.id))}
-              updatePending={backendUpdates.pending}
-              updateFailed={backendUpdates.failed}
-              onUpdate={backendUpdates.start}
-              renderManage={renderManage}
-              isDisconnectable={isDisconnectable}
-              enabledCount={enabledCount}
-              configFailed={configFailed}
-              onToggle={(b) => void toggleBackendConnection(b)}
-            />
-
-            {backendCatalog
-              .filter((descriptor) => descriptor.aliases?.length)
-              .flatMap((descriptor) =>
-                [descriptor.id, ...(descriptor.surfaces.runtimeStatus ? [] : descriptor.aliases!)]
-                  .filter((id) => cfg.disabledBackends.includes(id))
-                  .map((id) => (
-                    <div className="settings-inline-state" key={`legacy-disabled:${id}`}>
-                      <div>
-                        <strong>{t("settings.legacyRuntimeDisabled", { name: id })}</strong>
-                        <p>{t("settings.legacyRuntimeDisabledHint")}</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        disabled={loading || saving || togglingBackend || configFailed}
-                        onClick={() => void applyBackendConnection({ id, name: id }, false)}
-                      >
-                        {t("settings.reconnect")}
-                      </button>
-                    </div>
-                  )),
-              )}
-
-            <section className="settings-section" id="settings-service">
-              <header className="settings-section-head">
-                <h3 className="settings-h">{t("settings.serviceSubsection")}</h3>
-                <p className="settings-sech">{t("settings.serviceSharedDesc")}</p>
-              </header>
-              <ServiceSettings
-                status={shoggothStatus}
-                error={shoggothError}
-                busy={shoggothBusy}
-                onRetry={shoggothRetry}
-                onAction={(action) => void runShoggothAction(action)}
-                dependents={dependentChips}
-                quitSetting={
-                  (shoggothStatus?.background.supported || cfg.stopBackendOnQuit) && (
-                    <div className="settings-service-quit">
-                      <Switch
-                        checked={cfg.stopBackendOnQuit === true}
-                        disabled={loading || configFailed || saving}
-                        onChange={(enabled) => void changeStopBackendOnQuit(enabled)}
-                        ariaLabel={t("settings.stopBackendOnQuit")}
-                        label={
-                          <span className="settings-switch-copy">
-                            <span>{t("settings.stopBackendOnQuit")}</span>
-                            <small>{t("settings.stopBackendOnQuitHint")}</small>
-                          </span>
-                        }
-                      />
-                    </div>
-                  )
-                }
-              />
-            </section>
-          </div>
-
-          <SettingsPreferences
-            cfg={cfg}
-            onChange={changeSettings}
-            disabled={loading || configFailed}
-            themeLoaded={themeLoaded}
-          />
-          <SettingsTelemetry />
-
-          <div className="settings-tools-grid" id="settings-tools">
-            <SettingsComputerUse onServiceRestarted={shoggothRetry} />
-            <SettingsBrowserUse
-              cfg={cfg}
-              onChange={changeSettings}
-              disabled={loading || configFailed}
-            />
-          </div>
-          {SHOW_WEB_SETTINGS && <SettingsWeb />}
-          <SettingsProject />
-          {SHOW_UI_TOOLS && (
-            <div className="settings-advanced-group">
-              <details className="settings-advanced" id="settings-debug">
-                <summary className="settings-advanced-summary">
-                  <div>
-                    <h3 className="settings-h">{t("settings.copy.debug.section")}</h3>
-                    <p className="settings-sech">{t("settings.debugSectionDesc")}</p>
-                  </div>
-                  <span className="settings-count">{t("settings.immediateEffect")}</span>
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    aria-hidden="true"
-                  >
-                    <path d="m5 6 3 3 3-3" />
-                  </svg>
-                </summary>
-                <div className="settings-card settings-debug-card">
-                  <div className="settings-heading-row">
-                    <div>
-                      <h4 id="settings-debug-label">{t("settings.copy.debug.toggleLabel")}</h4>
-                      <p>{t("settings.debugPurpose")}</p>
-                    </div>
-                    <Switch
-                      checked={debugOn}
-                      onChange={setDebugEnabled}
-                      ariaLabelledBy="settings-debug-label"
-                    />
-                  </div>
-                  <div className="settings-debug-guide">
-                    <p>
-                      {t("settings.debugInstructions")} <kbd>Shift</kbd> +{" "}
-                      {t("settings.debugClick")}
-                    </p>
-                  </div>
-                  {debugOn && (
-                    <p className="ui-hint" role="status">
-                      {t("settings.copy.debug.toggleHint")}
-                    </p>
-                  )}
+    <Modal
+      open={open}
+      title={t("settings.pageTitle")}
+      width={944}
+      variant="settings"
+      onOpenChangeComplete={onOpenChangeComplete}
+      onClose={(reason) => {
+        if (reason === "escape-key" && detail) closeDetail();
+        else closeSettings();
+      }}
+    >
+      <div className="management-page settings-page settings-workspace">
+        <SettingsWorkspace
+          detail={detail}
+          closeDetail={closeDetail}
+          status={shoggothStatus}
+          statusError={shoggothError}
+          error={
+            configFailed ? (
+              <div className="error" role="alert">
+                {t("settings.copy.loadFailed")}
+              </div>
+            ) : (
+              error && (
+                <div className="error" role="alert">
+                  {t("settings.copy.error", { msg: error })}
                 </div>
-              </details>
-            </div>
-          )}
-        </div>
-      </div>
+              )
+            )
+          }
+          sections={{
+            general: (
+              <SettingsPreferences
+                cfg={cfg}
+                onChange={changeSettings}
+                disabled={loading || configFailed}
+                themeLoaded={themeLoaded}
+              />
+            ),
+            companion: <SettingsCompanion disabled={loading || configFailed} />,
+            computer: <SettingsComputerUse onServiceRestarted={shoggothRetry} />,
+            browser: (
+              <>
+                <SettingsBrowserUse
+                  cfg={cfg}
+                  onChange={changeSettings}
+                  disabled={loading || configFailed}
+                />
+                {SHOW_WEB_SETTINGS && <SettingsWeb />}
+              </>
+            ),
+            data: (
+              <>
+                <SettingsStorage onInspect={() => setShowStorage(true)} />
+                <SettingsTelemetry />
+              </>
+            ),
+            connections: (
+              <div className="settings-group" id="settings-connections">
+                <BackendOverview
+                  backends={backends}
+                  descriptors={backendDescriptors}
+                  fallbackBackends={fallbackBackends}
+                  statusState={connectionStatus}
+                  versions={new Map([...versionsById].filter(([id]) => !isManagedPluginHost(id)))}
+                  loading={loading || saving || togglingBackend}
+                  updates={backendUpdates.updates.filter((row) => !isManagedPluginHost(row.id))}
+                  updatePending={backendUpdates.pending}
+                  updateFailed={backendUpdates.failed}
+                  onUpdate={backendUpdates.start}
+                  renderManage={renderManage}
+                  isDisconnectable={isDisconnectable}
+                  enabledCount={enabledCount}
+                  configFailed={configFailed}
+                  onToggle={(b) => void toggleBackendConnection(b)}
+                />
 
-      <Modal
-        open={!!openManage}
-        title={openManage?.title}
-        onClose={closeManage}
-        width={640}
-        className="settings-manage-modal"
-      >
-        {openManage?.body}
-      </Modal>
+                {backendCatalog
+                  .filter((descriptor) => descriptor.aliases?.length)
+                  .flatMap((descriptor) =>
+                    [
+                      descriptor.id,
+                      ...(descriptor.surfaces.runtimeStatus ? [] : descriptor.aliases!),
+                    ]
+                      .filter((id) => cfg.disabledBackends.includes(id))
+                      .map((id) => (
+                        <div className="settings-inline-state" key={`legacy-disabled:${id}`}>
+                          <div>
+                            <strong>{t("settings.legacyRuntimeDisabled", { name: id })}</strong>
+                            <p>{t("settings.legacyRuntimeDisabledHint")}</p>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            disabled={loading || saving || togglingBackend || configFailed}
+                            onClick={() => void applyBackendConnection({ id, name: id }, false)}
+                          >
+                            {t("settings.reconnect")}
+                          </button>
+                        </div>
+                      )),
+                  )}
 
-      {stopDialogOpen && (
-        <BackgroundStopDialog
-          onCancel={() => setStopDialogOpen(false)}
-          onStopped={(status) => {
-            serviceRetrySequence.current += 1;
-            setShoggothStatus(status);
-            setShoggothError(false);
-            setStopDialogOpen(false);
-            toast.success(t("settings.shoggothActionDone"));
+                <section className="settings-section" id="settings-service" tabIndex={-1}>
+                  <header className="settings-section-head">
+                    <h3 className="settings-h">{t("settings.serviceSubsection")}</h3>
+                    <p className="settings-sech">{t("settings.serviceSharedDesc")}</p>
+                  </header>
+                  <ServiceSettings
+                    status={shoggothStatus}
+                    error={shoggothError}
+                    busy={shoggothBusy}
+                    onRetry={shoggothRetry}
+                    onAction={(action) => void runShoggothAction(action)}
+                    dependents={dependentChips}
+                    quitSetting={
+                      (shoggothStatus?.background.supported || cfg.stopBackendOnQuit) && (
+                        <div className="settings-service-quit">
+                          <Switch
+                            checked={cfg.stopBackendOnQuit === true}
+                            disabled={loading || configFailed || saving}
+                            onChange={(enabled) => void changeStopBackendOnQuit(enabled)}
+                            ariaLabel={t("settings.stopBackendOnQuit")}
+                            label={
+                              <span className="settings-switch-copy">
+                                <span>{t("settings.stopBackendOnQuit")}</span>
+                                <small>{t("settings.stopBackendOnQuitHint")}</small>
+                              </span>
+                            }
+                          />
+                        </div>
+                      )
+                    }
+                  />
+                </section>
+              </div>
+            ),
+            about: (
+              <>
+                <div className="settings-card settings-list-card">
+                  <SettingsAppUpdate appIcon={cfg.appIcon} />
+                </div>
+                <SettingsProject />
+                {SHOW_UI_TOOLS && (
+                  <div className="settings-advanced-group">
+                    <details className="settings-advanced" id="settings-debug">
+                      <summary className="settings-advanced-summary">
+                        <div>
+                          <h3 className="settings-h">{t("settings.copy.debug.section")}</h3>
+                          <p className="settings-sech">{t("settings.debugSectionDesc")}</p>
+                        </div>
+                        <span className="settings-count">{t("settings.immediateEffect")}</span>
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          aria-hidden="true"
+                        >
+                          <path d="m5 6 3 3 3-3" />
+                        </svg>
+                      </summary>
+                      <div className="settings-card settings-debug-card">
+                        <div className="settings-heading-row">
+                          <div>
+                            <h4 id="settings-debug-label">
+                              {t("settings.copy.debug.toggleLabel")}
+                            </h4>
+                            <p>{t("settings.debugPurpose")}</p>
+                          </div>
+                          <Switch
+                            checked={debugOn}
+                            onChange={setDebugEnabled}
+                            ariaLabelledBy="settings-debug-label"
+                          />
+                        </div>
+                        <div className="settings-debug-guide">
+                          <p>
+                            {t("settings.debugInstructions")} <kbd>Shift</kbd> +{" "}
+                            {t("settings.debugClick")}
+                          </p>
+                        </div>
+                        {debugOn && (
+                          <p className="ui-hint" role="status">
+                            {t("settings.copy.debug.toggleHint")}
+                          </p>
+                        )}
+                      </div>
+                    </details>
+                  </div>
+                )}
+              </>
+            ),
           }}
         />
-      )}
-    </div>
+
+        {stopDialogOpen && (
+          <BackgroundStopDialog
+            onCancel={() => setStopDialogOpen(false)}
+            onStopped={(status) => {
+              serviceRetrySequence.current += 1;
+              setShoggothStatus(status);
+              setShoggothError(false);
+              setStopDialogOpen(false);
+              toast.success(t("settings.shoggothActionDone"));
+            }}
+          />
+        )}
+      </div>
+    </Modal>
   );
 }

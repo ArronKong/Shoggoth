@@ -157,6 +157,7 @@ class PiRuntimeAdapter {
     this.runtimePool = options.runtimePool;
     this.secretGateway = options.secretGateway || null;
     this.modelOnly = true;
+    this.chatInlineImages = true;
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }

@@ -29,11 +29,7 @@ let fetchPage = async () => empty;
 let savedKindFilter;
 let translate = (key) => key;
 const host = (type) => (props) => React.createElement(type, props, props.children);
-const watchModal = {
-  __esModule: true,
-  default: host("watch-dialog"),
-  watchActivityPreview: (text) => text,
-};
+const watchModal = { __esModule: true, default: host("watch-dialog") };
 const stubs = {
   "react-i18next": { useTranslation: () => ({ t: translate }) },
   "../../lib/gatewayErrors": uiFixture.load("lib/gatewayErrors.ts"),
@@ -84,6 +80,13 @@ function loadView(relative, dependencies = {}, globals = {}) {
   );
   return mod.exports.default;
 }
+const preview = loadView("dashboard/activityPreview.ts", {
+  "../../lib/markdown": {
+    md: new (require("markdown-it"))({ html: true, breaks: true, linkify: true }),
+  },
+  "../../lib/groupReply": uiFixture.load("lib/groupReply.ts"),
+});
+stubs["./activityPreview"] = stubs["../dashboard/activityPreview"] = preview;
 const Feed = loadView("dashboard/ActivityFeed.tsx");
 const inspiration = {
   id: "inspiration:run",
@@ -175,6 +178,21 @@ const settle = async (fn) =>
   });
 
 let renderer;
+const report = {
+  ...cron,
+  summary:
+    "📄 [日报文件](/__api/agents/demo/managed-files/report/content)\n\n# 全球 AI 新闻深度日报\n\n**今日重点**",
+};
+await settle(() => {
+  renderer = create(
+    React.createElement(Feed, { ...props, firstPage: { ...empty, items: [report] } }),
+  );
+});
+assert.equal(
+  textOf(renderer.root.findByProps({ className: "dash-run-summary" })),
+  "📄 日报文件 全球 AI 新闻深度日报 今日重点",
+);
+await settle(() => renderer.unmount());
 // Reproduce the screenshot: two executions of the same monitor, only one report.
 const silentCron = {
   ...cron,

@@ -1,5 +1,6 @@
 "use strict";
 const { digest, fail } = require("./proactive-service-protocol");
+const { failedRunFact } = require("./notification-coordination");
 const { notificationPolicy } = require("./notification-policy");
 const { initialRuntimePermissionMode } = require("./runtime-permission-modes");
 const { createHash } = require("node:crypto");
@@ -58,6 +59,7 @@ class NoticeDeliveryController {
     onPublished = () => {},
     resolveWorkspace = () => null,
     resolveRunSession = () => null,
+    getRun = () => null,
     now = Date.now,
   }) {
     this.store = store;
@@ -71,6 +73,7 @@ class NoticeDeliveryController {
     this.onPublished = onPublished;
     this.resolveWorkspace = resolveWorkspace;
     this.resolveRunSession = resolveRunSession;
+    this.getRun = getRun;
     this.now = now;
     this.tails = new Map();
     this.closed = false;
@@ -274,10 +277,47 @@ class NoticeDeliveryController {
     notice = this.store.beginSystemSubmission(notice.id, this.now());
     if (!notice) return this.store.getNotice(noticeId);
     try {
+      const session = this.sessions.getSession(notice.sessionKey);
+      let shared = null;
+      const only = notice.kind === "heartbeat" && notice.items.length === 1 && notice.items[0];
+      if (only?.runId && only.reason === "execution_failed") {
+        try {
+          shared = failedRunFact(this.getRun(only.runId), notice.profileId, only);
+        } catch {
+          /* A missing run cannot establish a cross-source match. */
+        }
+      }
+      const coordination =
+        notice.kind === "heartbeat" && session?.profileId === notice.profileId
+          ? {
+              source: "heartbeat",
+              target: {
+                kind: "chat",
+                profileId: notice.profileId,
+                sessionKey: notice.sessionKey,
+                sessionId: session.id,
+              },
+              // Do not let one covered item hide a second, newly actionable item.
+              fact: shared ?? {
+                accountId: notice.profileId,
+                resource: digest(notice.items.map((item) => item.eventKey).sort()),
+                version: digest(
+                  notice.items.map((item) => [item.eventKey, item.evidenceVersion]).sort(),
+                ),
+                change: digest(notice.items.map((item) => [item.eventKey, item.reason]).sort()),
+              },
+              approval: notice.items.some(
+                (item) =>
+                  item.requestId || ["waiting_input", "waiting_approval"].includes(item.reason),
+              ),
+              repeat: notice.items.some((item) => item.group === "check"),
+            }
+          : null;
       const receipt = await this.sendSystemNotice({
         noticeId: notice.id,
         category: "proactive",
         title: notice.title,
+        ...(coordination && { coordination }),
         body:
           notice.items
             .map((item) => item.title)

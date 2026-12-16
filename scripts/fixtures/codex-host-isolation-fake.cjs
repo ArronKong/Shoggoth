@@ -20,7 +20,7 @@ const makeThread = (id, source = null) => {
       ephemeral: true,
       turns: [],
       cwd: process.cwd(),
-      cliVersion: "0.170.0",
+      cliVersion: "0.177.4",
       source: "appServer",
       sessionId: `session-${id}`,
       projectId: null,
@@ -59,7 +59,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     send({
       id,
       result: {
-        userAgent: "codex/0.170.0",
+        userAgent: "codex/0.177.4",
         codexHome: process.env.CODEX_HOME,
         platformFamily: "unix",
         platformOs: "macos",

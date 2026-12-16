@@ -15,6 +15,7 @@ const state = window as any,
   runId = "input-run",
   key = "agent:shoggoth-default:input-fixture";
 const immersive = new URLSearchParams(location.search).get("immersive") === "1";
+const background = new URLSearchParams(location.search).has("background");
 const sessions = [
   {
     key,
@@ -67,6 +68,51 @@ notes.forEach((_, index) => {
 });
 const finalMessage = { id: "answer", role: "assistant", content: answer, timestamp: now + 100 };
 canonical.push(finalMessage);
+const start = new Date("2026-12-13T16:01:11+08:00").valueOf();
+if (background) {
+  const clock = Date.now;
+  Date.now = () => start + (clock() - now);
+}
+const task = {
+  taskId: "bgt-" + "a".repeat(48),
+  sourceRunId: runId,
+  title: "研究 Cursor 近期发展",
+  status: "running",
+  report: "none",
+  generation: 1,
+  createdAt: start + 61000,
+  runtime: "codex",
+};
+const question = { ...receipts[2][0], timestamp: start + 256000 };
+const supplement = { ...receipts[2][1], timestamp: start + 876000 };
+const progress = {
+  ...rawNote(0),
+  timestamp: start + 24000,
+  content: "我会先安排近期研究，再设置版本跟踪和月底报告。",
+};
+const follow = {
+  ...rawNote(1),
+  timestamp: start + 128000,
+  content: "近期研究已在后台运行，月底报告也已排好。",
+};
+const report = {
+  id: "report",
+  role: "assistant",
+  timestamp: start + 583000,
+  content: "**Cursor 近期发展研究已完成。**\n\n已整理近 90 天的主要更新、产品变化和竞品对照。",
+  shoggoth: { backgroundTaskReport: { taskId: task.taskId, status: "completed", generation: 1 } },
+};
+const confirmation = {
+  ...rawNote(3),
+  timestamp: start + 991000,
+  content: "已设好**每 3 天检查一次**，发现新版本才发分析。近期研究报告已发在上方。",
+};
+const discovery = {
+  ...user,
+  timestamp: start,
+  content: "帮我研究一下 Cursor 最近的发展，发布新版本时分析，每月底给我一份竞争分析报告。",
+};
+const backgroundHistory: any[] = [];
 localStorage.clear();
 localStorage.setItem("shoggoth.chat.sessions.v1", JSON.stringify(sessions));
 localStorage.setItem("shoggoth.chat.lastActive.v1", key);
@@ -120,7 +166,12 @@ const chat = (status: string, extra: any = {}) =>
   state.socket.emit({
     type: "event",
     event: "chat",
-    payload: { sessionKey: key, runId, state: status, ...extra },
+    payload: {
+      sessionKey: key,
+      runId: state.operationId ?? runId,
+      state: status,
+      ...extra,
+    },
   });
 const tool = (index: number, phase: "start" | "result") =>
   state.socket.emit({
@@ -158,17 +209,23 @@ class Socket {
     const req = JSON.parse(raw);
     if (req.method === "chat.send") {
       state.sent = req.params.message;
-      setTimeout(
-        () =>
-          this.emit({ type: "res", id: req.id, ok: true, payload: { status: "started", runId } }),
-        0,
-      );
+      state.operationId = req.params.idempotencyKey;
+      Object.assign(discovery, { idempotencyKey: state.operationId + ":user" });
+      setTimeout(() => {
+        this.emit({
+          type: "res",
+          id: req.id,
+          ok: true,
+          payload: { status: "started", runId: state.operationId },
+        });
+        chat("accepted");
+      }, 0);
       return;
     }
     if (req.method === "chat.respond") {
       const index = prompts.findIndex((prompt) => prompt.requestId === req.params.requestId);
       check(
-        req.params.answers.answer === (index === 0 ? "门店 A" : "确认下单"),
+        req.params.answers.answer === receipts[index][1].content[0].text,
         "the original field answer is submitted once",
       );
       state.replies = (state.replies || 0) + 1;
@@ -188,7 +245,7 @@ class Socket {
               state: "responded",
               run: { id: runId, status: "running" },
               requestId: req.params.requestId,
-              messages: receipts[index],
+              messages: background ? [question, supplement] : receipts[index],
             },
           }),
         50,
@@ -196,18 +253,29 @@ class Socket {
       return;
     }
     const payload =
-      req.method === "sessions.list"
-        ? { sessions, hasMore: false }
-        : req.method === "agents.list"
-          ? { agents: [{ id: "shoggoth-default", name: "Shoggoth", backendId: "shoggoth" }] }
-          : req.method === "chat.history"
-            ? {
-                messages: state.completed ? canonical : [user],
-                hasMore: false,
-                nextCursor: null,
-                sourceId: key,
-              }
-            : {};
+      req.method === "chat.operation.get" && req.params.idempotencyKey === state.operationId
+        ? {
+            status: "found",
+            stateAuthority: "native-service",
+            admissionAccepted: true,
+            run: { id: runId, status: state.completed ? "completed" : "running" },
+          }
+        : req.method === "sessions.list"
+          ? { sessions, hasMore: false }
+          : req.method === "agents.list"
+            ? { agents: [{ id: "shoggoth-default", name: "Shoggoth", backendId: "shoggoth" }] }
+            : req.method === "chat.history"
+              ? {
+                  messages: background
+                    ? [...backgroundHistory]
+                    : state.completed
+                      ? canonical
+                      : [user],
+                  hasMore: false,
+                  nextCursor: null,
+                  sourceId: key,
+                }
+              : {};
     if (req.method === "chat.history" && state.completed) state.historyReloaded = true;
     setTimeout(() => this.emit({ type: "res", id: req.id, ok: true, payload }), 0);
   }
@@ -220,24 +288,34 @@ state.fetch = async (url: unknown, init?: RequestInit) => {
   const name = String(url);
   if (name.includes("/__api/chat/secrets/prepare"))
     return Response.json({ text: JSON.parse(String(init?.body)).text, references: [], version: 1 });
-  const payload = name.includes("/__api/status")
-    ? {
-        backends: [
-          { id: "shoggoth", connected: true, info: { readyAgentIds: ["shoggoth-default"] } },
-        ],
-      }
-    : name.includes("/__api/backends")
-      ? { backends: [{ id: "shoggoth", surfaces: { agentHarness: true, chat: true } }] }
-      : name.includes("runtime-models")
-        ? {
-            selection: { bindingId: "fixture", runtime: "codex", canSwitch: false, candidates: [] },
-            capabilities: { attachments: {}, slash: false, steer: false },
-            models: [],
-            runtimes: [],
-          }
-        : name.includes("/archive")
-          ? { archive: { supported: true, segments: [] } }
-          : { items: [], servers: [] };
+  const payload =
+    background && name.includes("/__api/chat/capabilities")
+      ? { attachments: {}, backgroundTasks: true }
+      : background && name.includes("/__api/background-tasks?")
+        ? { supported: true, tasks: state.dispatched ? [task] : [] }
+        : name.includes("/__api/status")
+          ? {
+              backends: [
+                { id: "shoggoth", connected: true, info: { readyAgentIds: ["shoggoth-default"] } },
+              ],
+            }
+          : name.includes("/__api/backends")
+            ? { backends: [{ id: "shoggoth", surfaces: { agentHarness: true, chat: true } }] }
+            : name.includes("runtime-models")
+              ? {
+                  selection: {
+                    bindingId: "fixture",
+                    runtime: "codex",
+                    canSwitch: false,
+                    candidates: [],
+                  },
+                  capabilities: { attachments: {}, slash: false, steer: false },
+                  models: [],
+                  runtimes: [],
+                }
+              : name.includes("/archive")
+                ? { archive: { supported: true, segments: [] } }
+                : { items: [], servers: [] };
   return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
 };
 createRoot(document.getElementById("root")!).render(
@@ -247,6 +325,146 @@ createRoot(document.getElementById("root")!).render(
     </UiProvider>
   </HashRouter>,
 );
+
+const bubble = (text: string) => bodies().find((el) => el.textContent?.includes(text));
+const card = () => thread().querySelector<HTMLElement>("[data-chat-background-cards] button");
+const quote = () => thread().querySelector<HTMLButtonElement>(".chat-quote-ref");
+const live = () => thread().querySelector<HTMLTextAreaElement>(".chat-prompt__input");
+const order = (...nodes: (HTMLElement | undefined | null)[]) =>
+  nodes.every((node, i) => node && (!i || precedes(nodes[i - 1]!, node)));
+state.runWaitingFixture = async () => {
+  const type = (input: HTMLTextAreaElement, text: string) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>("[data-chat-composer] textarea:enabled");
+  await wait(
+    () => field() && !document.querySelector('[data-testid="chat-history-loading"]'),
+    "composer and history ready",
+  );
+  type(field()!, discovery.content);
+  const sendButton = () =>
+    document.querySelector<HTMLButtonElement>(
+      `[data-send-entry="${immersive ? "immersiveButton" : "composerButton"}"]:enabled`,
+    );
+  await wait(sendButton, "send control ready");
+  sendButton()!.click();
+  await wait(() => state.sent === discovery.content, "the composer starts a live turn");
+  const changed = () =>
+    state.socket.emit({
+      type: "event",
+      event: "background.tasks.changed",
+      payload: { sessionKey: key },
+    });
+  chat("interim", { message: progress });
+  backgroundHistory.push(discovery, progress);
+  state.dispatched = true;
+  changed();
+  await wait(card, "the card appears under the dispatch");
+  chat("interim", { message: follow });
+  chat("prompt", { prompt: prompts[2] });
+  await wait(live, "the question appears");
+  type(live()!, "每3天检查一次");
+  backgroundHistory.push(follow, question, report);
+  task.report = "delivered";
+  task.status = "completed";
+  changed();
+  await wait(
+    () => card()?.dataset.tone === "done" && bubble("近 90 天"),
+    "a report can arrive during a live form",
+  );
+  check(
+    order(bubble(progress.content), card(), bubble(follow.content), live(), bubble("近 90 天")),
+    "report follows the original prompt",
+  );
+  check(live()?.value === "每3天检查一次", "report refresh preserves the typed answer");
+  thread().scrollTop = thread().scrollHeight;
+  await pause(300);
+};
+state.resumeInput = async () => {
+  let reportLost = false;
+  const observer = new MutationObserver(() => {
+    if (!bubble("近 90 天")) reportLost = true;
+  });
+  observer.observe(thread(), { childList: true, subtree: true });
+  thread().querySelector<HTMLButtonElement>(".chat-prompt__actions .is-primary")!.click();
+  await wait(() => quote() && bubble("每3天检查一次"), "accepted input references its question");
+  observer.disconnect();
+  check(!reportLost, "the report remains visible between prompt expiry and receipt");
+  const verify = () => {
+    check(
+      order(
+        bubble(progress.content),
+        card(),
+        bubble(follow.content),
+        bubble(prompts[2].message),
+        bubble("近 90 天"),
+        quote(),
+        bubble("每3天检查一次"),
+      ),
+      "stable order before and after history handover",
+    );
+    check(
+      quote()?.textContent?.trim() === prompts[2].message,
+      "preview contains only the original question",
+    );
+    check(
+      thread().querySelectorAll("[data-chat-background-cards] button").length === 1 &&
+        sequence().filter((s) => s.includes("近 90 天")).length === 1,
+      "one card and one report",
+    );
+  };
+  verify();
+  backgroundHistory.push(supplement, confirmation);
+  state.completed = true;
+  chat("final", { message: confirmation });
+  await wait(
+    () =>
+      state.historyReloaded &&
+      thread().querySelector('[data-excerpt-event="note-3"]') &&
+      bubble("发现新版本"),
+    "canonical history refresh",
+  );
+  await pause(200);
+  check(!document.querySelector(".chat-verification-banner"), "the native send is acknowledged");
+  verify();
+  check(
+    precedes(bubble("每3天检查一次")!, bubble("发现新版本")!),
+    "confirmation follows the user answer",
+  );
+  const target = thread().querySelector<HTMLElement>(`[data-excerpt-event="${question.id}"]`)!;
+  check(target, "the question has a stable event target");
+  let jumped = false;
+  const scroll = target.scrollIntoView.bind(target);
+  target.scrollIntoView = (options) => {
+    jumped = true;
+    scroll(options);
+  };
+  quote()!.click();
+  check(
+    jumped && state.replies === 1,
+    "the quote navigates to this event without submitting again",
+  );
+  await pause(450);
+  for (const el of [quote(), bubble("每3天检查一次")]) {
+    const rect = el!.getBoundingClientRect(),
+      bounds = thread().getBoundingClientRect();
+    check(
+      rect.left >= Math.max(0, bounds.left) - 1 &&
+        rect.right <= Math.min(innerWidth, bounds.right) + 1,
+      "the full width of the quote and the answer fits in the thread",
+    );
+  }
+  check(document.documentElement.scrollWidth <= innerWidth, "no page overflow");
+  return {
+    scenario: "interleaved-report",
+    immersive,
+    width: innerWidth,
+    jumped,
+    replies: state.replies,
+  };
+};
 
 state.runFixture = async () => {
   await wait(() => sequence().includes(user.content), "initial conversation");
@@ -342,6 +560,10 @@ state.runFixture = async () => {
   await wait(() => state.historyReloaded, "canonical history refresh");
   await pause(150);
   const after = sequence();
+  check(
+    !thread().querySelector(".chat-quote-ref"),
+    "adjacent form answers do not repeat the question",
+  );
   check(
     JSON.stringify(before) === JSON.stringify(after),
     `completion preserves every body and its order: ${JSON.stringify({ before, after })}`,

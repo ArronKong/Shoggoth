@@ -1424,3 +1424,65 @@ test("an obsolete external driver cannot renew authority, cancel or change the a
   old.stop();
   current.stop();
 });
+
+test("removing an external member or stopping a group while cancel hangs frees the floor and keeps member busy", async (t) => {
+  const f = fixture(t);
+  f.client.reply = () => ({ status: "running" });
+  const originalRequest = f.client.request.bind(f.client);
+  f.client.request = (method, params) => {
+    if (method === "group.external.cancel") return new Promise(() => {});
+    return originalRequest(method, params);
+  };
+  const driver = f.make();
+  await driver.start();
+  t.after(() => driver.stop());
+  const [helper, main] = f.store.getGroup(f.groupId).members;
+  // Add a third member so removing helper is allowed (min 2 active members).
+  f.store.addMember({
+    groupId: f.groupId,
+    expectedRosterRevision: f.store.getGroup(f.groupId).group.rosterRevision,
+    member: {
+      backendId: "shoggoth",
+      agentId: "native-spare",
+      profileId: "p-spare",
+      displayName: "Native Spare",
+    },
+  });
+  f.send(`@${helper.handle} @${main.handle} 依次处理`);
+  driver.wake(f.groupId);
+  await f.settle();
+  const helperTurn = f.store.runningOpportunities()[0];
+  assert.equal(helperTurn.memberId, helper.id);
+  const removed = f.store.removeMember({
+    groupId: f.groupId,
+    memberId: helper.id,
+    expectedRosterRevision: f.store.getGroup(f.groupId).group.rosterRevision,
+  });
+  await driver.abortAll(removed.aborts);
+  await f.settle();
+  assert.equal(f.store.getOpportunity(helperTurn.id).released, true);
+  assert.equal(f.store.getOpportunity(helperTurn.id).releasedReason, "stopped");
+  const mainTurn = f.store.runningOpportunities().find((turn) => turn.memberId === main.id);
+  assert.ok(mainTurn, "healthy external member claims the floor immediately after removal");
+  const stopped = f.store.stopDiscussion({ groupId: f.groupId });
+  await driver.abortAll(stopped.aborts);
+  await f.settle();
+  assert.equal(f.store.getOpportunity(mainTurn.id).released, true);
+  assert.equal(f.store.getOpportunity(mainTurn.id).releasedReason, "stopped");
+  // Next user message schedules Native Spare immediately while main remains busy.
+  const spare = f.store.getGroup(f.groupId).members.find((m) => m.agentId === "native-spare");
+  f.send(`@${spare.handle} @${main.handle} 继续`);
+  driver.wake(f.groupId);
+  await f.settle();
+  assert.equal(
+    f.nativeStarts.length,
+    1,
+    "healthy member answers next message while stopped external run hangs",
+  );
+  assert.equal(
+    f.client.calls.filter((c) => c.method === "group.external.start" && c.params.agentId === "main")
+      .length,
+    1,
+    "stopped external member stays busy until hung run finishes",
+  );
+});

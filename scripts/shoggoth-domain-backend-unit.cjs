@@ -1705,11 +1705,22 @@ test("dashboard running work includes active Cron, Kanban and Inspiration, exclu
   );
   assert.equal(result.items[2].status, "waiting_approval");
   assert.equal(result.items[2].waitingRequestId, "inspiration-request");
+  assert.deepEqual(
+    result.items.filter((item) => item.chatVisible).map((item) => item.runId),
+    [cronRunId],
+  );
+  for (const metadata of [{ deliveryTarget: "group" }, { systemManaged: true }]) {
+    job = cronJob(metadata);
+    const item = (await fixture.backend.getRunningWork()).items[0];
+    assert.equal(item.title, job.name);
+    assert.equal(item.chatVisible, undefined);
+  }
 
   for (const unavailableJob of [cronJob({ profileId: OTHER_PROFILE_ID }), null]) {
     job = unavailableJob;
     const fallback = await fixture.backend.getRunningWork();
     assert.equal(fallback.items[0].runId, cronRunId);
+    assert.equal(fallback.items[0].chatVisible, undefined);
     assert.equal(
       fallback.items[0].title,
       undefined,

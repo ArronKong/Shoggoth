@@ -17,6 +17,7 @@ import { usePrompt, useToast } from "../components/ui";
 import { measureTelemetry } from "../lib/productTelemetry";
 import { usePageCache } from "../lib/usePageCache";
 import ChatAvatarPicker from "./ChatAvatarPicker";
+import ChatAgentTasks from "./ChatAgentTasks";
 import styles from "./ChatAgentPanel.module.css";
 
 const AgentInspirationPanel = lazy(() => import("./ChatAgentNotes"));
@@ -280,10 +281,14 @@ function Cron({ backendId, agentId }: { backendId: string; agentId: string }) {
 export default function ChatAgentPanel({
   kind,
   children,
+  onClose,
+  followUpsConnected,
   ...profile
 }: ProfileProps & {
   kind: ChatAgentPanelKind | null;
   children?: ReactNode;
+  onClose: () => void;
+  followUpsConnected: boolean;
 }) {
   const { t } = useTranslation();
   const { backendId, agentId } = profile;
@@ -311,6 +316,17 @@ export default function ChatAgentPanel({
       <div className={styles.clip}>
         {kind === "profile" || kind === "avatar" ? (
           <Profile {...profile} editingAvatar={kind === "avatar"} />
+        ) : kind === "cron" ? (
+          <div className={`${styles.body} ${styles.tasks}`}>
+            <ChatAgentTasks
+              backendId={backendId}
+              agentId={agentId}
+              connected={followUpsConnected}
+              onClose={onClose}
+            >
+              <Cron backendId={backendId} agentId={agentId} />
+            </ChatAgentTasks>
+          </div>
         ) : (
           kind && (
             <div key={kind} className={styles.body}>
@@ -321,8 +337,6 @@ export default function ChatAgentPanel({
               )}
               {kind === "artifacts" ? (
                 children
-              ) : kind === "cron" ? (
-                <Cron backendId={backendId} agentId={agentId} />
               ) : (
                 <Suspense
                   fallback={

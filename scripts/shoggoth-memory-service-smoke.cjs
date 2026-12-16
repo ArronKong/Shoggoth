@@ -316,6 +316,29 @@ test("real E5 worker vectors satisfy native file-memory search without lexical f
   assert.deepEqual(providerVector, Array.from(workerVector));
   assert.equal(providerVector.length, 384);
   assert.ok(providerVector.every(Number.isFinite));
+  // The native chunker estimates by characters. This fits one nominal chunk
+  // but exceeds the real prefixed E5 limit with mixed Unicode.
+  const longText = "紫色望远镜需要日常校准。🐹".repeat(75);
+  const { E5Encoder } = require("../app/agent-service/e5-encoder");
+  const encoder = new E5Encoder();
+  try {
+    await assert.rejects(encoder.encode(longText), { code: "E5_INPUT_TOO_LONG" });
+    const ranges = encoder.splitText(longText);
+    assert.ok(ranges.length > 1);
+    const vector = await owner.embedding.encode(longText, "passage");
+    assert.equal(vector.length, 384);
+    assert.ok(Math.abs(Math.hypot(...vector) - 1) < 1e-6);
+    const changedEnd = longText.slice(0, ranges[0].end) + "珊瑚岛上的灯塔与海水。".repeat(70);
+    assert.notDeepEqual(
+      await owner.embedding.encode(changedEnd, "passage"),
+      vector,
+      "content beyond the first window contributes",
+    );
+    const queryVector = await owner.embedding.encode(longText, "query");
+    assert.ok(Math.abs(Math.hypot(...queryVector) - 1) < 1e-6);
+  } finally {
+    await encoder.close();
+  }
   const host = owner.host(f.profileId);
   await host.searchIndex.sync();
   const found = await owner.searchMemory({
@@ -336,6 +359,63 @@ test("real E5 worker vectors satisfy native file-memory search without lexical f
       .prepare("SELECT count(*) AS n FROM memory_index_chunks WHERE model <> 'fts-only'")
       .get().n > 0,
   );
+});
+
+test("E5 repairs unchanged lexical notes after restart without editing files or replacing healthy vectors", {
+  timeout: 60_000,
+}, async (t) => {
+  const f = await serviceFixture(t),
+    profileId = f.profileId;
+  const options = {
+    memoryCoreConfig: {
+      memory: { search: { provider: "shoggoth-e5", rememberAcrossConversations: false } },
+    },
+  };
+  const owner = (await f.open(true, options)).memoryEngine,
+    index = owner.host(profileId).searchIndex;
+  const root = owner.store.workspace(profileId),
+    file = path.join(root, "memory", "2026-12-12.md");
+  fs.writeFileSync(path.join(root, "MEMORY.md"), "# Memory\n\n- 桌上有一只蓝色的水杯。\n", {
+    mode: 0o600,
+  });
+  await owner.semanticService.embedding.start();
+  await index.sync();
+  const healthy = (db) =>
+    db
+      .prepare(
+        "SELECT id,hash,embedding FROM memory_index_chunks WHERE path='MEMORY.md' ORDER BY id",
+      )
+      .all();
+  const before = healthy(index.db);
+  const original = owner.embedding.encode.bind(owner.embedding);
+  owner.embedding.encode = async (text, mode, settings) =>
+    mode === "passage" ? [NaN] : original(text, mode, settings);
+  const note = "# Diary\n\n- 我养的仓鼠叫松子。\n";
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, note, { mode: 0o600 });
+  await index.sync();
+  assert.equal(index.hasMissingVectors(), true);
+  const search = (engine, query) =>
+    engine.searchMemory({ profileId, query, minScore: 0, maxResults: 5, record: false });
+  const lexical = await search(owner, "仓鼠叫松子");
+  assert.equal(lexical.semantic.status, "fallback");
+  assert.ok(lexical.results.some((row) => row.snippet.includes("松子")));
+  await f.close();
+  const next = (await f.open(true, options)).memoryEngine;
+  const reopened = next.host(profileId).searchIndex;
+  await next.semanticService.embedding.start();
+  const deadline = Date.now() + 15_000;
+  while ((!reopened.db || reopened.hasMissingVectors()) && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(
+    reopened.db && !reopened.hasMissingVectors(),
+    "startup schedules repair without a user search",
+  );
+  const found = await search(next, "What is my hamster called?");
+  assert.equal(found.semantic.status, "ready");
+  assert.ok(found.results.some((row) => row.snippet.includes("松子")));
+  assert.deepEqual(healthy(reopened.db), before);
+  assert.equal(fs.readFileSync(file, "utf8"), note);
 });
 
 test("explicit reauthorization recalls only the new fact while old copies, imports and raw sources stay hidden", async (t) => {
@@ -3776,9 +3856,19 @@ test("Product sessions feed upstream Dreaming, and excluded source events cannot
     if (fingerprintRead.getStore()) fingerprintWalks++;
     return stamp(...args);
   });
-  service.memoryEngine.complete = async () => ({ text: "The observatory notes were reviewed." });
+  let narratives = 0;
+  service.workRunCoordinator.generateMemoryText = async () =>
+    assert.fail("Dreaming must not use the general recall route");
+  service.workRunCoordinator.generateMemoryDreamingText = async (input) => {
+    input.assertCurrent();
+    assert.equal(input.profileId, profileId);
+    narratives++;
+    return { text: "The observatory notes were reviewed." };
+  };
   const result = await service.memoryEngine.dream(profileId);
   assert.equal(result.handled, true);
+  assert.ok(narratives > 0, "the dedicated Dreaming purpose reaches the Coordinator");
+  assert.equal(result.outcome.degraded, 0);
   assert.ok(fingerprints > 0, "Dreaming went through Product's fingerprint reader");
   assert.equal(
     fingerprintWalks,

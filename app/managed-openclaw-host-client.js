@@ -7,6 +7,31 @@ const fs = require("node:fs");
 const { Worker, MessageChannel } = require("node:worker_threads");
 const HASH = /^[a-f0-9]{64}$/;
 const OP = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const MAX_COMMAND_TIMEOUT_MS = 3600000;
+const DEADLINE_SKEW_MS = 1000;
+const SHORT_COMMAND_TIMEOUT_MS = 61000;
+const DEFAULT_COMMAND_TIMEOUTS = Object.freeze({
+  inspectSource: 120000,
+  prepareCandidate: 1800000,
+  activateCandidate: 180000,
+  getCandidate: 120000,
+  getActive: 120000,
+  observe: 15000,
+  recover: 15000,
+  stopOwned: 60000,
+  request: 60000,
+  modelSupported: 15000,
+  modelAcquire: 60000,
+  modelAction: 180000,
+  modelTerminalRecover: 90000,
+});
+function maxDeadlineMsFor(command) {
+  return (
+    (command === "stopOwned" || command === "request"
+      ? SHORT_COMMAND_TIMEOUT_MS
+      : MAX_COMMAND_TIMEOUT_MS) + DEADLINE_SKEW_MS
+  );
+}
 const AUTH = new WeakSet();
 const modelPolicy = require("./managed-openclaw-model-policy");
 const credentialPolicy = require("./managed-openclaw-provider-credential");
@@ -407,7 +432,7 @@ function createManagedOpenClawHostClient(options = {}) {
     options.commandTimeoutMs !== undefined &&
     (!Number.isSafeInteger(options.commandTimeoutMs) ||
       options.commandTimeoutMs < 25 ||
-      options.commandTimeoutMs > 3600000)
+      options.commandTimeoutMs > MAX_COMMAND_TIMEOUT_MS)
   )
     throw failure("MANAGED_WORKER_TIMEOUT_INVALID");
   let worker,
@@ -593,21 +618,7 @@ function createManagedOpenClawHostClient(options = {}) {
     clearTimeout(readyTimer);
     if (!closed) clear("MANAGED_WORKER_EXITED");
   });
-  const timeouts = {
-    inspectSource: 120000,
-    prepareCandidate: 1800000,
-    activateCandidate: 180000,
-    getCandidate: 120000,
-    getActive: 120000,
-    observe: 15000,
-    recover: 15000,
-    stopOwned: 60000,
-    request: 60000,
-    modelSupported: 15000,
-    modelAcquire: 60000,
-    modelAction: 180000,
-    modelTerminalRecover: 90000,
-  };
+  const timeouts = DEFAULT_COMMAND_TIMEOUTS;
   async function command(kind, args = {}, cleanupDeadlineAt = null, signal = null) {
     argsFor(kind, args);
     signal?.throwIfAborted();
@@ -642,7 +653,7 @@ function createManagedOpenClawHostClient(options = {}) {
     const timeoutMs =
       cleanupDeadlineAt === null
         ? kind === "stopOwned" || kind === "request"
-          ? args.timeoutMs + 1000
+          ? args.timeoutMs + DEADLINE_SKEW_MS
           : options.commandTimeoutMs || timeouts[kind]
         : cleanupDeadlineAt - Date.now();
     if (timeoutMs <= 0) throw failure("MANAGED_WORKER_CLOSE_NEEDS_VERIFICATION");
@@ -1116,7 +1127,7 @@ function createManagedOpenClawHostClient(options = {}) {
 }
 module.exports = {
   createManagedOpenClawHostClient,
-  _protocol: {
+  _protocol: Object.freeze({
     plain,
     exact,
     data,
@@ -1127,5 +1138,8 @@ module.exports = {
     requestParams,
     validateSnapshot,
     serviceRootFor,
-  },
+    MAX_COMMAND_TIMEOUT_MS,
+    DEADLINE_SKEW_MS,
+    maxDeadlineMsFor,
+  }),
 };

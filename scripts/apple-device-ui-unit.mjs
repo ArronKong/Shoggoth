@@ -27,6 +27,7 @@ function load(relative, stubs = {}, globals = {}) {
     exports: module.exports,
     require: (name) => {
       if (name in stubs) return stubs[name];
+      if (name === "../gatewayErrors.en") return load("app/manage-ui/src/i18n/gatewayErrors.en.ts");
       if (name === "../productToolLabels")
         return load("app/manage-ui/src/i18n/productToolLabels.ts");
       return require(name);

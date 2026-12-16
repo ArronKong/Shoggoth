@@ -3,6 +3,7 @@
 const { types } = require("node:util");
 
 const BINDING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const validRuntimeBindingId = (value) => typeof value === "string" && BINDING_ID.test(value);
 
 function validRuntimeModelSelection(value) {
   if (
@@ -27,8 +28,7 @@ function validRuntimeModelSelection(value) {
   )
     return false;
   return (
-    typeof value.bindingId === "string" &&
-    BINDING_ID.test(value.bindingId) &&
+    validRuntimeBindingId(value.bindingId) &&
     typeof value.model === "string" &&
     value.model.trim() === value.model &&
     value.model.length > 0 &&
@@ -65,6 +65,7 @@ function matchesRuntimeModel(runtime, model, row) {
 }
 
 module.exports = {
+  validRuntimeBindingId,
   validRuntimeModelSelection,
   runtimeModelIdentity,
   sameRuntimeModel,

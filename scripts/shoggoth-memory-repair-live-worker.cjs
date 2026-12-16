@@ -81,7 +81,7 @@ function recallResponseShape(response) {
   }
   shape.object = value !== null && typeof value === "object" && !Array.isArray(value);
   if (!shape.object) return shape;
-  const keys = ["summary", "tool", "arguments", "checkpoint"];
+  const keys = ["summary", "tool", "arguments", "checkpoint", "ifNoNewEvidence"];
   shape.knownKeys = keys.filter((key) => Object.hasOwn(value, key));
   shape.unknownKeyCount = Object.keys(value).filter((key) => !keys.includes(key)).length;
   shape.summaryNone = value.summary === "NONE";
@@ -716,6 +716,8 @@ async function main() {
     plugins: { entries: { "active-memory": { enabled: true, config: { mode: "escalate" } } } },
     agents: { defaults: { compaction: { memoryFlush: { enabled: false } } } },
   };
+  const next = config.suite === "next" ? require("./shoggoth-memory-next-live-steps.cjs") : null;
+  if (next) next.configure(memoryCoreConfig, config.testCase);
   const serviceOptions = {
     paths,
     parentEnv: { ...process.env },
@@ -868,7 +870,13 @@ async function main() {
       const record = (outcome) => {
         if (
           !runId ||
-          !["memory_search", "memory_get", "memory_save", "memory_forget"].includes(name)
+          ![
+            "memory_search",
+            "memory_get",
+            "memory_save",
+            "memory_forget",
+            "conversation_search",
+          ].includes(name)
         )
           return;
         const entry = { runId, callId: authority.callId, name, ...outcome };
@@ -882,6 +890,9 @@ async function main() {
         const value = await handle(name, args, authority, executionScope);
         record({
           status: "completed",
+          ...(name === "conversation_search"
+            ? { hits: value?.results?.length, ready: value?.status === "ready" }
+            : {}),
           ...(name === "memory_search"
             ? {
                 returnedSources: (value?.results || []).map((item) => ({
@@ -1103,6 +1114,24 @@ async function main() {
       chosen.id === config.model ? "requested-model-in-live-catalog" : "live-catalog-default";
     if (config.preflightOnly === true) {
       result.preflightOnly = true;
+      result.status = "passed";
+      return;
+    }
+    if (next) {
+      check(result.model === config.model, "UNEXPECTED_MODEL");
+      await next.run({
+        service,
+        profile,
+        result,
+        send,
+        stage,
+        session,
+        check,
+        productCall,
+        memoryCoreConfig,
+        testCase: config.testCase,
+        redact: (value) => redactDiagnostic(value, secrets),
+      });
       result.status = "passed";
       return;
     }

@@ -277,7 +277,9 @@ class SessionCapture {
   ) {
     const since = await this.baseline(profileId),
       transcripts = this.service.transcriptStore;
-    let written = 0;
+    let written = 0,
+      failed = 0,
+      errorCode;
     for (const session of this.sessions(profileId)) {
       signal?.throwIfAborted();
       if (session.id === exceptSessionId) continue;
@@ -299,10 +301,12 @@ class SessionCapture {
         written += (await this.capture(profileId, session.id, { reason, idleMs, signal })).written;
       } catch (error) {
         if (signal?.aborted) throw error;
+        failed++;
+        errorCode ??= diagnosticCode(error);
         this.service.logger?.warn?.(`memory: session excerpt skipped: ${diagnosticCode(error)}`);
       }
     }
-    return { written };
+    return { written, ...(failed ? { failed, errorCode } : {}) };
   }
 
   async sweep({ reason = "idle", idleMs = IDLE_MS, signal } = {}) {

@@ -98,11 +98,11 @@ async function checkCreationModels(server, store, sessions, endpoint) {
 }
 
 async function run() {
-  let clockOffset = 0;
+  let fixedNow;
   const f = await openHandoffFixture({
     builtinCliProfiles: true,
     catalogs: { codex: ["fixture-model", "codex-only"], pi: ["fixture-model", "pi-only"] },
-    serviceOptions: { now: () => Date.now() + clockOffset },
+    serviceOptions: { now: () => fixedNow ?? Date.now() },
   });
   let server;
   try {
@@ -437,10 +437,61 @@ async function run() {
     assert.equal(f.transport.hosts.get("pi").lastTurnStartParams.model, "pi-only");
     const cronSession = coordinator.getRunSessionKey(first);
     const busy = await cronRequest("PUT", { modelSelection: null }, task.id);
+    assert.equal(busy.status, 409, JSON.stringify(busy.body));
     assert.equal(busy.body.code, "CRON_MODEL_UPDATE_BUSY");
     assert.deepEqual(f.service.nativeCronStore.getJob(jobId).modelSelection, piModel);
+
+    const busyPrompt = await cronRequest("PUT", { prompt: "Mutated while running" }, task.id);
+    assert.equal(busyPrompt.status, 409, JSON.stringify(busyPrompt.body));
+    assert.equal(busyPrompt.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).prompt, "Fixture only");
+
+    const busyWorkspace = await cronRequest("PUT", { workspace: null }, task.id);
+    assert.equal(busyWorkspace.status, 409, JSON.stringify(busyWorkspace.body));
+    assert.equal(busyWorkspace.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).workspace, f.workspace);
+
+    const busyThreadPolicy = await cronRequest("PUT", { threadPolicy: "new" }, task.id);
+    assert.equal(busyThreadPolicy.status, 409, JSON.stringify(busyThreadPolicy.body));
+    assert.equal(busyThreadPolicy.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).threadPolicy, "continue");
+
+    const busyCombined = await cronRequest(
+      "PUT",
+      { prompt: "Mutated with model", modelSelection: null },
+      task.id,
+    );
+    assert.equal(busyCombined.status, 409, JSON.stringify(busyCombined.body));
+    assert.equal(busyCombined.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(f.service.nativeCronStore.getJob(jobId).prompt, "Fixture only");
+    assert.deepEqual(f.service.nativeCronStore.getJob(jobId).modelSelection, piModel);
+    assert.notEqual(f.service.nativeCronScheduler.state, "poisoned");
+
+    const allowedMetadata = await cronRequest(
+      "PUT",
+      {
+        name: "Cron model fixture renamed",
+        prompt: "Fixture only",
+        workspace: f.workspace,
+        threadPolicy: "continue",
+        modelSelection: piModel,
+      },
+      task.id,
+    );
+    assert.equal(allowedMetadata.status, 200, JSON.stringify(allowedMetadata.body));
+    assert.equal(f.service.nativeCronStore.getJob(jobId).name, "Cron model fixture renamed");
+    assert.notEqual(f.service.nativeCronScheduler.state, "poisoned");
+
     await f.complete(first);
     await f.service.nativeCronScheduler.waitForIdle(first.id);
+
+    const editedPromptAfterIdle = await cronRequest(
+      "PUT",
+      { prompt: "Fixture updated after idle" },
+      task.id,
+    );
+    assert.equal(editedPromptAfterIdle.status, 200, JSON.stringify(editedPromptAfterIdle.body));
+    assert.equal(f.service.nativeCronStore.getJob(jobId).prompt, "Fixture updated after idle");
 
     const endpointModel = {
       bindingId: harness.id,
@@ -529,16 +580,60 @@ async function run() {
     cronStore.open();
     await scheduler.open();
     assert.deepEqual(cronStore.getJob(chatJob.id).modelSelection, endpointModel);
-    clockOffset = 60_000;
-    await scheduler.tick();
-    const [scheduled] = workDispatcher.listRuns({ source: "cron", sourceId: chatJob.id });
+    const occurrences = () => workDispatcher.listRuns({ source: "cron", sourceId: chatJob.id });
+    const runtimeStarts = () =>
+      [...f.transport.handles.values()].reduce(
+        (count, handle) => count + handle.host.turnStartCalls,
+        0,
+      );
+    const startsBefore = runtimeStarts();
+    const dueAt = cronStore.getJob(chatJob.id).nextRunAt;
+    fixedNow = dueAt;
+    const wake = () => Promise.all([scheduler.tick(), scheduler.resume(), scheduler.resume()]);
+    await wake();
+    assert.equal(occurrences().length, 1);
+    const [scheduled] = occurrences();
+    const assertSingleDispatch = () => {
+      assert.deepEqual(
+        occurrences().map((run) => [run.id, run.idempotencyKey]),
+        [[scheduled.id, scheduled.idempotencyKey]],
+      );
+      assert.equal(cronStore.getJob(chatJob.id).nextRunAt, dueAt + 60_000);
+      assert.equal(
+        runtimeStarts(),
+        startsBefore + 1,
+        "one actual Runtime turn for the due occurrence",
+      );
+    };
     const chatRun = await waitForTaskTurn(scheduled.id);
     assert.equal(
       coordinator.runExecutionContracts.get(chatRun.id).provider.providerRef,
       endpoint.id,
     );
     assert.equal(sessions.getSession(assistantChat.sessionKey).modelOverride, null);
+    const activeEdit = await cronRequest(
+      "PUT",
+      { prompt: "Edit during wake" },
+      `shoggoth:${chatJob.id}`,
+    );
+    assert.equal(activeEdit.status, 409, JSON.stringify(activeEdit.body));
+    assert.equal(activeEdit.body.code, "CRON_UPDATE_BUSY");
+    assert.equal(cronStore.getJob(chatJob.id).prompt, createFromChat.prompt);
+    await wake();
+    assertSingleDispatch();
     await f.complete(chatRun);
+    await scheduler.waitForIdle(chatRun.id);
+    await wake();
+    assertSingleDispatch();
+    await scheduler.close();
+    cronStore.close();
+    cronStore.open();
+    await scheduler.open();
+    await wake();
+    assertSingleDispatch();
+    console.log(
+      "PASS Cron edit during concurrent tick/resume, repeated wake and store reopen: one occurrence and one Runtime turn.",
+    );
     await checkCreationModels(server, store, sessions, endpoint);
     console.log(
       "PASS Agent and Cron model REST/MCP: scoped catalogs, exact source, busy edits, default inheritance, manual and scheduled dispatch after reload.",
