@@ -16,6 +16,7 @@ const { MAX_EXTERNAL_PROMPT_BYTES } = require("../external-inspiration-protocol"
 
 const TERMINAL = new Set(["completed", "failed", "canceled", "interrupted", "skipped"]);
 const ACTIVE = new Set(["queued", "starting", "running", "waiting_input", "waiting_approval"]);
+const UNCONFIRMED_EXTERNAL_ERROR = /UNKNOWN|UNCONFIRMED|UNCERTAIN|ABANDONED/u;
 const fail = (code, message) => { throw serviceError(code, message); };
 const promptBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
 const OMITTED_HISTORY = "\n[Some earlier context was omitted to fit the prompt.]";
@@ -151,8 +152,11 @@ class InspirationService {
     if (!prior) return "";
     const sameOwner = prior.backendId === target.backendId && prior.agentId === target.agentId
       && (target.workspace === null || prior.workspace === target.workspace);
-    const sessionReady = prior.sessionKey && (prior.external || this.chatSessionStore.getSession(prior.sessionKey)?.status === "ready");
-    if (sameOwner && sessionReady && (!prior.handoffContext || this.#executionView(prior).status === "completed")) return "";
+    const priorView = this.#executionView(prior);
+    const sessionReady = prior.sessionKey && (prior.external
+      ? !UNCONFIRMED_EXTERNAL_ERROR.test(priorView.errorCode || "") && target.sessionKey !== null
+      : this.chatSessionStore.getSession(prior.sessionKey)?.status === "ready");
+    if (sameOwner && sessionReady && (!prior.handoffContext || priorView.status === "completed")) return "";
 
     const rounds = [];
     for (const execution of previous) {
@@ -419,10 +423,11 @@ class InspirationService {
         const previous = this.store.executions(input.id).find(execution => execution.external
           && this.#terminal(execution) && execution.sessionKey && execution.backendId === input.backendId
           && execution.agentId === input.agentId && (input.workspace === null || execution.workspace === input.workspace));
-        sessionKey = previous?.sessionKey ?? null;
+        sessionKey = previous && !UNCONFIRMED_EXTERNAL_ERROR.test(this.#executionView(previous).errorCode || "")
+          ? previous.sessionKey : null;
       }
       const execution = this.store.prepareExternalExecution(input, previous => this.#terminal(previous), sessionKey,
-        (previous, idea) => this.#handoff(previous, idea, input));
+        (previous, idea) => this.#handoff(previous, idea, { ...input, sessionKey }));
       this.#launch(execution, false);
       return this.view(input.id);
     }
@@ -623,6 +628,11 @@ class InspirationService {
       }
       result = { execution: this.#executionView(execution), prompt: this.buildPrompt(execution) };
     } else if (method === "inspiration.get") {
+      if (!this.store.get(input.id)) fail("INSPIRATION_NOT_FOUND", "灵感不存在");
+      if (input.recheck === true && this.externalExecutor) {
+        const latest = this.store.latestExecution(input.id);
+        if (latest?.external && !this.#terminal(latest)) await this.externalExecutor.recheck(latest);
+      }
       const idea = this.view(input.id);
       const acceptedExecution = idea.acceptedRunId !== idea.latestExecution?.runId
         ? this.#completedReply(idea.id, idea.acceptedRunId) : null;
@@ -658,6 +668,13 @@ class InspirationService {
     else {
       const execution = this.store.executionForRun(input.runId);
       if (!execution || execution.ideaId !== input.id) fail("INSPIRATION_BINDING_INVALID", "运行不属于这条灵感");
+      if (method === "inspiration.abandon") {
+        if (!execution.external) fail("INSPIRATION_UNSUPPORTED", "只能放弃状态未确认的外部执行");
+        this.store.abandonExternalExecution(execution.id, input);
+        this.externalExecutor?.stopPolling(execution.runId);
+        this.growth.wake();
+        return validateInspirationServiceResult(method, { idea: this.view(input.id) });
+      }
       if (execution.external) {
         if (!this.externalExecutor) fail("INSPIRATION_UNAVAILABLE", "外部灵感执行暂不可用");
         if (method === "inspiration.cancel") await this.externalExecutor.cancel(execution, input.operationId);

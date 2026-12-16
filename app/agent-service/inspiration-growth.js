@@ -10,7 +10,7 @@ const exact = (value, keys) => value && typeof value === "object" && !Array.isAr
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const TERMINAL = new Set(["completed", "failed", "canceled", "interrupted", "skipped"]);
 const RETRYABLE = new Set(["failed", "interrupted", "skipped"]);
-const uncertain = code => /UNKNOWN|UNCONFIRMED|UNCERTAIN/u.test(code || "");
+const uncertain = code => /UNKNOWN|UNCONFIRMED|UNCERTAIN|ABANDONED/u.test(code || "");
 
 function validExecutors(values) {
   return Array.isArray(values) && values.length <= 32

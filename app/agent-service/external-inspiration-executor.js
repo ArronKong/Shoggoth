@@ -59,6 +59,19 @@ class ExternalInspirationExecutor {
     return promise;
   }
 
+  #clearTimer(runId) {
+    const timer = this.timers.get(runId);
+    if (timer) {
+      clearTimeout(timer);
+      this.timers.delete(runId);
+    }
+  }
+
+  stopPolling(runId) {
+    this.#clearTimer(runId);
+    this.unknownDelays.delete(runId);
+  }
+
   #later(runId, generation) {
     if (!this.#alive(generation)) return;
     const execution = this.store.executionForRun(runId);
@@ -70,8 +83,7 @@ class ExternalInspirationExecutor {
     // A cancel or reply can change the status while a poll is pending.
     if (this.timers.has(runId)) {
       if (active && unknown === (previous !== undefined)) return;
-      clearTimeout(this.timers.get(runId));
-      this.timers.delete(runId);
+      this.#clearTimer(runId);
     }
     if (!active) return;
 
@@ -175,8 +187,15 @@ class ExternalInspirationExecutor {
     if (this.#alive(generation)) this.#save(execution, "cancel", result);
   }
 
+  recheck(execution) {
+    if (this.terminal(execution)) return Promise.resolve();
+    this.stopPolling(execution.runId);
+    return this.schedule(this.store.executionForRun(execution.runId) || execution, true);
+  }
+
   cancel(execution, operationId) {
     if (this.terminal(execution)) return Promise.resolve();
+    this.stopPolling(execution.runId);
     this.store.setExternalCancel(execution.id, operationId);
     return this.schedule(this.store.executionForRun(execution.runId), true);
   }

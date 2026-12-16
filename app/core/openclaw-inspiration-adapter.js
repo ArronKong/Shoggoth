@@ -764,6 +764,10 @@ class OpenClawInspirationAdapter {
       && Array.isArray(abort.runIds) && abort.runIds.length === 0) {
       try { if (await this._inactive(target, { allowAbsent: groupDeleted, requireArchived: !groupDeleted })) return snapshot("canceled"); } catch {}
     }
+    if (this.sessionPurpose !== "group" && !task && abort?.ok === true && abort?.aborted === false
+      && Array.isArray(abort.runIds) && abort.runIds.length === 0) {
+      try { if (await this._inactive(target)) return snapshot("interrupted", "OPENCLAW_RUN_UNCONFIRMED_STOPPED"); } catch {}
+    }
     return { ...state, errorCode: "OPENCLAW_STOP_UNCONFIRMED" };
   }
 }

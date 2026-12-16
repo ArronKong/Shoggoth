@@ -11,7 +11,7 @@ const {
   validateInteractiveResponseV1,
 } = require("./shoggoth-interaction-contract");
 
-const TERMINAL = new Set(["completed", "failed", "canceled"]);
+const TERMINAL = new Set(["completed", "failed", "canceled", "interrupted"]);
 const MODES = new Set(["gateway", "acp"]);
 // Only this audited release's lazy+omit_messages branch is known to return
 // before agent construction and auto-continue. Unknown releases may ignore the
@@ -393,7 +393,7 @@ class HermesInspirationAdapter {
       try {
         const verified = run.mode === "gateway" ? await this.#cancelGatewaySession(run, groupDeleted)
           : snapshot("unknown", "HERMES_CANCELLATION_UNCONFIRMED");
-        if (verified.status === "canceled") this.#finish(run, verified);
+        if (TERMINAL.has(verified.status)) this.#finish(run, verified);
         return verified;
       } finally { run.controlPending = false; }
     }
@@ -602,6 +602,10 @@ class HermesInspirationAdapter {
       const before = await list();
       if (groupDeleted && this.sessionPurpose === "group" && before
         && (before.length === 0 || before.length === 1 && before[0].status === "idle")) return snapshot("canceled");
+      if (this.sessionPurpose !== "group" && before
+        && (before.length === 0 || (before.length === 1 && before[0].status === "idle"))) {
+        return snapshot("interrupted", "HERMES_RUN_UNCONFIRMED_STOPPED");
+      }
       if (!before || before.length !== 1) return unknown;
       if (before[0].status === "idle") return unknown;
       const result = await socket.request("session.interrupt", { session_id: before[0].id });
