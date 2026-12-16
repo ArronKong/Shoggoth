@@ -158,7 +158,8 @@ function githubClient(repository, token, runtime = {}) {
       try {
         if (destination) temporary = fs.mkdtempSync(`${destination}.part-`);
         const response = await singleRead.request(route, {
-          headers: { Accept: "application/octet-stream" }, signal: abort.signal,
+          headers: buildArtifact ? undefined : { Accept: "application/octet-stream" },
+          signal: abort.signal,
         });
         if (!response.body || response.headers.get("content-type")?.includes("json")) {
           await response.body?.cancel();

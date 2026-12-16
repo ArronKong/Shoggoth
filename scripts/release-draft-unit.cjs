@@ -108,8 +108,9 @@ test("a truncated Intel archive retries Intel only and both receipts reach draft
       digest: `sha256:${await fileDigest(archive)}` });
   }
   const client = githubClient("ArronKong/Shoggoth", "test-only", {
-    fetch: async input => {
+    fetch: async (input, options) => {
       const url = new URL(input);
+      assert.equal(options.headers.Accept, "application/vnd.github+json");
       if (url.pathname.endsWith(`/actions/runs/${runId}/artifacts`)) {
         return Response.json({ total_count: artifacts.length, artifacts });
       }
