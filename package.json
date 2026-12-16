@@ -23,6 +23,8 @@
     "test:plugins": "npm run test:connectors",
     "test:opencode-model-only": "node --test scripts/opencode-model-only-regression.cjs",
     "test:core": "node scripts/core-tests.cjs",
+    "test:ci-manifest": "node scripts/run-ci-test-suites.cjs",
+    "test:ci-manifest:guard": "node --test scripts/ci-test-suites-drift-unit.cjs",
     "test:runtime-baseline": "node scripts/runtime-framework-v2-baseline-unit.cjs",
     "test:hooks": "node --test --test-concurrency=1 scripts/agent-hooks-unit.cjs scripts/connector-retirement-unit.cjs scripts/agent-hooks-recovery-security-fixture.cjs scripts/agent-hooks-runtime-bridge-unit.cjs scripts/agent-hooks-mcp-service-fixture.cjs scripts/agent-hooks-packaged-smoke.cjs",
     "test:hooks:pi": "node --test scripts/agent-hooks-pi-runtime-fixture.mjs",

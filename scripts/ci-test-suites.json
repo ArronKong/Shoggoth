@@ -1,0 +1,836 @@
+{
+  "version": 1,
+  "ciWorkflowScripts": {
+    "test:memory-core": {
+      "job": "isolated-checks"
+    },
+    "test:core": {
+      "job": "isolated-checks"
+    },
+    "test:hooks": {
+      "job": "macos-hook-checks"
+    },
+    "test:hooks:pi": {
+      "job": "macos-hook-checks"
+    },
+    "test:mcp-connectors": {
+      "job": "isolated-checks"
+    },
+    "test:mcp-connectors:unit": {
+      "job": "isolated-checks",
+      "aliasOf": "test:mcp-connectors"
+    },
+    "test:mcp-connectors:history": {
+      "job": "isolated-checks"
+    },
+    "test:apple-device": {
+      "job": "macos-hook-checks"
+    },
+    "test:ci-manifest": {
+      "job": "isolated-checks"
+    },
+    "test:ci-manifest:guard": {
+      "job": "isolated-checks"
+    }
+  },
+  "domains": [
+    {
+      "name": "chat-secrets",
+      "description": "Offline chat secret mediation, disclosure, projection, gateway, and Hermes turn checks",
+      "coversScripts": [
+        "test:chat-secrets",
+        "test:chat-secrets:unit",
+        "test:chat-secrets:managed-models"
+      ],
+      "entries": [
+        {
+          "script": "chat-secret-mediation-e2e.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "chat-secret-mediation-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "chat-secret-disclosure-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "chat-secret-desktop-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "chat-secret-media-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "model-secret-projection-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "model-secret-gateway-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "model-secret-transport-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "model-secret-provenance-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "model-projection-owner-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "desktop-secret-boundary-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shoggoth-memory-model-only-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "chat-secret-hermes-turn-unit.py",
+          "runner": "python3"
+        }
+      ]
+    },
+    {
+      "name": "managed-hosts",
+      "description": "Managed OpenClaw/Hermes host lifecycle, UI, model, transport, service-root, credentials, and recovery checks",
+      "coversScripts": [
+        "test:plugins:host-runtime",
+        "test:plugins:host:ui",
+        "test:plugins:host:model",
+        "test:plugins:host:transport",
+        "test:plugins:host:service-root",
+        "test:plugins:host:credentials",
+        "test:plugins:model-recovery"
+      ],
+      "entries": [
+        {
+          "script": "plugin-managed-openclaw-supervisor-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-product-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-auth-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-http-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-hermes-supervisor-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-hermes-product-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-hosts-http-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-host-quit-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-host-panel-boundary-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-host-panel-ui.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-hosts-panel-ui.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-host-settings-ui.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-config-source-ledger-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-model-policy-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-model-read-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-model-ttl-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-model-client-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-product-model-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "managed-openclaw-model-apply-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-model-composition-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-owned-exit-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-openclaw-backend-generation-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-hermes-managed-backend-scope-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "hermes-gateway-retirement-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-hermes-kanban-ownership-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-hermes-slash-owner-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-openclaw-service-root-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-hermes-managed-service-root-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-hermes-managed-service-root-unit.py",
+          "runner": "python3"
+        },
+        {
+          "script": "external-provider-credential-controller-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "external-provider-credential-previous-phase-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "external-provider-credential-observe-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "external-provider-credential-rpc-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "external-provider-credential-service-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-schema-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-channel-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-policy-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-client-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-finish-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "plugin-managed-openclaw-provider-credential-broker-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "managed-openclaw-model-credential-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "model-operation-recovery-store-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "desktop-model-operation-recovery-ipc-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "model-operation-recovery-electron-restart-fixture.cjs",
+          "runner": "node"
+        }
+      ]
+    },
+    {
+      "name": "mcp-connectors",
+      "description": "MCP connector foundation, runtime, agent setup, shared, chat, UI, and skills UI checks",
+      "coversScripts": [
+        "test:plugins:ui",
+        "test:mcp-connectors:foundation",
+        "test:mcp-connectors:runtime",
+        "test:mcp-connectors:agent-setup",
+        "test:mcp-connectors:shared",
+        "test:mcp-connectors:chat",
+        "test:mcp-connectors:ui"
+      ],
+      "entries": [
+        {
+          "script": "mcp-connector-foundation-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "mcp-connector-runtime-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "mcp-agent-setup-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "mcp-agent-setup-e2e.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-skill-management-query-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "runtime-mcp-call-binding-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "chat-send-recovery-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "mcp-connectors-ui-regression.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "mcp-connector-dialog-update-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "mcp-service-groups-ui-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "connector-setup-flow-ui-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "connector-tool-previews-ui-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "mcp-connection-request-card-unit.mjs",
+          "runner": "node"
+        }
+      ]
+    },
+    {
+      "name": "official-skill-connectors",
+      "description": "Official skill connectors (Lark CLI, FlightAware, Ticketmaster, Shop, DoorDash, Quark, RollingGo, Baidu Map, Obsidian)",
+      "coversScripts": [
+        "test:lark-cli",
+        "test:lark-cli:setup",
+        "test:flightaware",
+        "test:ticketmaster",
+        "test:shop-skill",
+        "test:doordash",
+        "test:quark",
+        "test:rollinggo",
+        "test:baidu-map",
+        "test:obsidian",
+        "test:official-connectors"
+      ],
+      "entries": [
+        {
+          "script": "lark-cli-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "lark-cli-setup-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "lark-cli-service-e2e.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "lark-cli-setup-e2e.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "flightaware-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "flightaware-connector-ui-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "flightaware-connector-service-e2e.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "ticketmaster-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "ticketmaster-connector-ui-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "ticketmaster-connector-service-e2e.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "official-skill-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "official-skill-runtime-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "official-skill-mcp-launch-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "official-skill-connectors-ui-unit.mjs",
+          "runner": "node"
+        },
+        {
+          "script": "doordash-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "quark-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "rollinggo-connector-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "baidu-map-skill-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "obsidian-skill-unit.cjs",
+          "runner": "node-test"
+        }
+      ]
+    },
+    {
+      "name": "standalone-regressions",
+      "description": "Standalone offline runtime and fixture regressions",
+      "coversScripts": [
+        "test:antigravity-mcp-timeout",
+        "test:crud-fixtures"
+      ],
+      "entries": [
+        {
+          "script": "antigravity-acp-runtime-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "inspiration-fixture-startup-unit.cjs",
+          "runner": "node-test"
+        }
+      ]
+    },
+    {
+      "name": "runtime-baseline",
+      "description": "Deduplicated Linux-runnable sub-suites from scripts/runtime-framework-v2-baseline-unit.cjs",
+      "coversScripts": [
+        "test:runtime-baseline"
+      ],
+      "entries": [
+        {
+          "script": "fresh-install-baseline-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "inspiration-native-identity-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-framework-v2-foundation-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-framework-rollback-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "native-runtime-config-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "native-runtime-service-config-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-host-capacity-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-crypto-capacity-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-account-product-store-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "agent-runtime-bindings-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "agent-runtime-binding-protocol-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "agent-runtime-bindings-rest.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "session-runtime-models-rest.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-context-namespace-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-shared-ledger-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-host-isolation-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-context-usage-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "context-breakdown-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-manual-compaction-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "chat-runtime-binding-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-conversation-handoff-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-token-usage-store-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "token-usage-v2-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "codex-rpc-client-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-runtime-stage-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-run-execution-store-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "deepseek-harness-runtime-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "codex-chat-history-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-runtime-switch-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-account-pool-routing-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-session-ownership-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-account-admission-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "work-dispatcher-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "native-concurrency-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-context-budget-regression.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-cron-scheduler-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "runtime-cron-binding-rollback-unit.cjs",
+          "runner": "node"
+        },
+        {
+          "script": "shoggoth-inspiration-unit.cjs",
+          "runner": "node"
+        }
+      ]
+    }
+  ],
+  "excludedScripts": {
+    "test:connectors": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:accounts": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:app": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:catalog": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:chat": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:external": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:history": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:host:hermes": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:package": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:runtime": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:service": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:shared": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:tools": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:connectors:ui": {
+      "category": "legacy-alias",
+      "reason": "Retired OpenConnector alias routed via scripts/mcp-connector-legacy-test-alias.cjs"
+    },
+    "test:plugins": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:apps": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:authoring": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:authoring:ui": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:bundled": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:catalog": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:catalog:restore": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:catalog:ui": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:chat": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:codex": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:codex-security:service": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:external": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:external:host": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:performance": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:selection:bridge": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:selection:readiness": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:selection:resources": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:selection:service": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:skills:business": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:plugins:startup": {
+      "category": "legacy-alias",
+      "reason": "Retired plugin alias delegating to retired test:connectors* alias"
+    },
+    "test:hooks:probe": {
+      "category": "live-or-probe",
+      "reason": "Interactive runtime probe requiring local hook environment"
+    },
+    "test:lark-cli:live": {
+      "category": "live-or-probe",
+      "reason": "Live Lark CLI integration test requiring external credentials and network"
+    },
+    "test:chat-secrets:package": {
+      "category": "packaged-app",
+      "reason": "Requires packaged macOS application bundle"
+    },
+    "test:mcp-connectors:package": {
+      "category": "packaged-app",
+      "reason": "Packaged app check (underlying scripts/release-package-checks-unit.cjs already runs in isolated-checks)"
+    },
+    "test:mcp-connectors:app": {
+      "category": "packaged-app",
+      "reason": "Packaged runtime smoke test requiring built app candidate"
+    },
+    "test:opencode-model-only": {
+      "category": "requires-host-cli",
+      "reason": "Spawns real installed opencode CLI binary unavailable on ubuntu-latest CI runners"
+    },
+    "test:chat-secrets:native-models": {
+      "category": "requires-host-cli",
+      "reason": "Spawns real darwin Codex, Pi, OpenCode, DeepSeek Harness, and Grok CLIs unavailable on ubuntu-latest CI runners"
+    }
+  },
+  "knownLinuxBlockers": {
+    "chat-secret-native-runtime-e2e.cjs": "requires darwin-only .vendor/codex binary",
+    "chat-secret-execution-e2e.cjs": "pre-existing failure on main: secret-execution-broker error",
+    "chat-secret-media-e2e.cjs": "requires uncommitted local artifact .artifacts/chat-secret-continuation-20261029/local-media/fixture.png",
+    "chat-secret-external-egress-unit.cjs": "subtest 4 requires installed Python module hermes_cli",
+    "chat-secret-openclaw-egress-e2e.cjs": "requires host-installed /opt/homebrew/lib/node_modules/openclaw",
+    "chat-secret-hermes-egress-e2e.cjs": "requires host-installed Hermes runtime",
+    "plugin-managed-host-runtime-unit.cjs": "requires Node >=24.16.0 (CI runs Node 22.22.3)",
+    "plugin-managed-host-runtime-clone-unit.cjs": "requires Node >=24.16.0 (CI runs Node 22.22.3)",
+    "plugin-managed-openclaw-worker-unit.cjs": "pre-existing Linux failure: MANAGED_WORKER_FAILED",
+    "plugin-managed-hermes-worker-unit.cjs": "pre-existing Linux failure: MANAGED_WORKER_FAILED",
+    "plugin-hermes-managed-client-als-unit.cjs": "pre-existing Linux failure: MANAGED_WORKER_CLOSE_NEEDS_VERIFICATION",
+    "plugin-managed-openclaw-product-review-fixture.cjs": "pre-existing Linux failure on main",
+    "plugin-managed-openclaw-config-revision-unit.cjs": "requires host-installed /opt/homebrew/lib/node_modules/openclaw",
+    "plugin-hermes-managed-profile-parent-unit.cjs": "pre-existing Linux assertion failure on main",
+    "external-provider-credential-writer-unit.cjs": "pre-existing Linux failure: EXTERNAL_PROVIDER_WRITER_SOCKET_UNVERIFIED",
+    "skills-scale-ui-regression.mjs": "pre-existing timeout (>90s) on Linux Electron",
+    "shoggoth-standalone-mcp-rebind-unit.cjs": "pre-existing assertion failure on main",
+    "service-maintenance-unit.cjs": "pre-existing assertion failure on main",
+    "chat-send-recovery-ui.mjs": "pre-existing assertion failure on main",
+    "mcp-connector-entry-consistency-unit.mjs": "pre-existing failure: missing ./ChatConnectorIcon mock in test VM",
+    "lark-cli-ui-unit.mjs": "pre-existing failure: missing ../lib/productTelemetry mock in test VM",
+    "shop-skill-connector-unit.cjs": "pre-existing Linux failure: /tmp ownership check",
+    "mcp-expansion-dialog-unit.mjs": "pre-existing failure: unexpected import ../lib/productTelemetry in test VM",
+    "shoggoth-authority-boundary-unit.cjs": "pre-existing failure on main: undefined schemaVersion",
+    "product-store-unit.cjs": "pre-existing assertion failure on main",
+    "provider-execution-contract-unit.cjs": "pre-existing assertion failures on main",
+    "runtime-manual-compaction-service-unit.cjs": "pre-existing assertion failure on main",
+    "runtime-idle-integration.cjs": "pre-existing assertion failure on main",
+    "runtime-account-resolver-unit.cjs": "requires darwin Codex runtime manifest",
+    "shoggoth-service-chat-unit.cjs": "pre-existing failure on main",
+    "native-cron-chat-unit.cjs": "pre-existing timeout (>120s) on Linux"
+  }
+}
