@@ -26,7 +26,9 @@ function load(file, stubs = {}, globals = {}) {
     module: mod,
     require: (name) => {
       if (name in stubs) return stubs[name];
-      if (name === "../productToolLabels") return load("app/manage-ui/src/i18n/productToolLabels.ts");
+      if (name === "../productToolLabels" || name === "../gatewayErrors.en") {
+        return load(path.join(path.dirname(file), `${name}.ts`));
+      }
       if (name.endsWith(".css")) return new Proxy({}, { get: (_, prop) => String(prop) });
       return require(name);
     },
@@ -110,11 +112,31 @@ for (const language of ["en", "zh-CN"]) {
 
   const ModalStub = ({ open, title, onClose, footer, children }) => open
     ? React.createElement("div", { role: "dialog", "aria-label": String(title || "") },
-      React.createElement("button", { type: "button", "data-modal-close": "true", onClick: onClose }, "X"),
+      React.createElement("button", { type: "button", "data-modal-close": "true", onClick: () => onClose?.("escape-key") }, "X"),
       React.createElement("div", { className: "modal-body" }, children),
       footer ? React.createElement("footer", { className: "modal-footer" }, footer) : null,
     )
     : null;
+
+  const SettingsWorkspaceStub = ({ sections, detail, closeDetail, error }) => React.createElement(
+    "div",
+    { className: "settings-workspace-stub" },
+    error,
+    detail
+      ? React.createElement(
+          "div",
+          { className: "settings-detail-pane", "data-detail-title": detail.title },
+          React.createElement("button", { type: "button", "data-detail-back": "true", onClick: closeDetail }, "Back"),
+          detail.body,
+        )
+      : null,
+    React.createElement(
+      "div",
+      { className: "settings-sections-stub" },
+      Object.entries(sections).map(([key, node]) =>
+        React.createElement("div", { key, "data-topic": key }, node)),
+    ),
+  );
 
   const stableBackendUpdates = { versions: [], updates: [], pending: [], failed: [], refresh() {}, start() {} };
   const stableBackendCatalog = [];
@@ -138,8 +160,15 @@ for (const language of ["en", "zh-CN"]) {
     "../lib/connectionOptions": load("app/manage-ui/src/lib/connectionOptions.ts", {}, { URL }),
     "../lib/shoggothStartupRecovery": { shouldRecoverShoggothStartup: () => false, recoverShoggothStartup: async () => {} },
     "../components/debug/store": { SHOW_UI_TOOLS: false, useDebugEnabled: () => false, setDebugEnabled() {} },
-    "../components/PageHead": { PageHead: ({ title }) => React.createElement("header", null, React.createElement("h1", null, title)) },
     "../components/Modal": { __esModule: true, default: ModalStub },
+    "./settings/SettingsWorkspace": { __esModule: true, default: SettingsWorkspaceStub },
+    "./settings/SettingsCompanion": { __esModule: true, default: () => React.createElement("section", { id: "settings-companion" }) },
+    "./settings/SettingsStorage": {
+      __esModule: true,
+      default: () => React.createElement("section", { id: "settings-storage" }),
+      StorageUsage: () => React.createElement("section", { id: "settings-storage-usage" }),
+    },
+    "./settings/SettingsAppUpdate": { __esModule: true, default: () => React.createElement("section", { id: "settings-app-update" }) },
     "./settings/SettingsPreferences": {
       __esModule: true,
       default: ({ cfg, onChange }) => React.createElement("div", { id: "settings-preferences-stub" },
@@ -189,18 +218,15 @@ for (const language of ["en", "zh-CN"]) {
     renderer = create(React.createElement(SettingsPage));
   });
 
-  // 1. General tab is active by default with #settings-general and #settings-notif.
-  const tablist = renderer.root.findByProps({ role: "tablist" });
-  const tabs = tablist.findAllByProps({ role: "tab" });
-  assert.equal(tabs.length, 4, "renders 4 Settings tabs");
-  assert.equal(tabs[0].props.id, "settings-tab-general");
-  assert.equal(tabs[0].props["aria-selected"], true, "General tab is active by default");
+  // 1. SettingsWorkspace receives all expected sections.
   assert.ok(renderer.root.findByProps({ id: "settings-general" }));
   assert.ok(renderer.root.findByProps({ id: "settings-notif" }));
-
-  // Connections tab shows attention dot when service needs repair.
-  assert.equal(tabs[1].findAllByProps({ className: "settings-tab-dot" }).length, 1,
-    "Connections tab displays attention indicator when service needs repair");
+  assert.ok(renderer.root.findByProps({ id: "settings-connections" }));
+  assert.ok(renderer.root.findByProps({ id: "settings-service" }));
+  assert.ok(renderer.root.findByProps({ id: "settings-computer-use" }));
+  assert.ok(renderer.root.findByProps({ id: "settings-browser-use" }));
+  assert.ok(renderer.root.findByProps({ id: "settings-telemetry" }));
+  assert.ok(renderer.root.findByProps({ id: "settings-project" }));
 
   // 2. Non-modal preferences still instant auto-save.
   await act(async () => {
@@ -209,86 +235,63 @@ for (const language of ["en", "zh-CN"]) {
   assert.equal(writes.length, 1);
   assert.equal(writes[0].notifications.chat, false);
 
-  // 3. Keyboard navigation (ArrowRight, End, Home, ArrowLeft).
-  let prevented = 0;
-  const keyEvent = (key) => ({ key, preventDefault: () => { prevented += 1; } });
-  await act(async () => { tabs[0].props.onKeyDown(keyEvent("ArrowRight")); });
-  assert.equal(renderer.root.findByProps({ id: "settings-tab-connections" }).props["aria-selected"], true);
-  assert.ok(renderer.root.findByProps({ id: "settings-connections" }));
-  assert.ok(renderer.root.findByProps({ id: "settings-service" }));
-
-  await act(async () => { renderer.root.findByProps({ id: "settings-tab-connections" }).props.onKeyDown(keyEvent("ArrowRight")); });
-  assert.equal(renderer.root.findByProps({ id: "settings-tab-tools" }).props["aria-selected"], true);
-  assert.ok(renderer.root.findByProps({ id: "settings-computer-use" }));
-  assert.ok(renderer.root.findByProps({ id: "settings-browser-use" }));
-
-  await act(async () => { renderer.root.findByProps({ id: "settings-tab-tools" }).props.onKeyDown(keyEvent("End")); });
-  assert.equal(renderer.root.findByProps({ id: "settings-tab-advanced" }).props["aria-selected"], true);
-  assert.ok(renderer.root.findByProps({ id: "settings-telemetry" }));
-  assert.ok(renderer.root.findByProps({ id: "settings-project" }));
-
-  await act(async () => { renderer.root.findByProps({ id: "settings-tab-advanced" }).props.onKeyDown(keyEvent("Home")); });
-  assert.equal(renderer.root.findByProps({ id: "settings-tab-general" }).props["aria-selected"], true);
-  assert.equal(prevented, 4);
-
-  // 4. Open OpenClaw connection modal and verify explicit Save / Cancel + validation + unsaved close guard.
-  await act(async () => { renderer.root.findByProps({ id: "settings-tab-connections" }).props.onClick(); });
+  // 3. Open OpenClaw connection detail and verify explicit Save / Cancel + validation + unsaved close guard.
   await act(async () => { renderer.root.findByProps({ "data-manage": "openclaw" }).props.onClick(); });
 
-  const dialog = () => renderer.root.findAllByProps({ role: "dialog" })[0];
-  assert.ok(dialog(), "OpenClaw modal opens");
-  const footerButtons = () => dialog().findByProps({ className: "modal-footer" }).findAllByType("button");
+  const detailPane = () => renderer.root.findAllByProps({ className: "settings-detail-pane" })[0];
+  assert.ok(detailPane(), "OpenClaw connection detail opens");
+  const footerButtons = () => detailPane().findByProps({ className: "settings-modal-footer" }).findAllByType("button");
   const cancelBtn = () => footerButtons().find((b) => b.children.join("") === translator.t("common.cancel"));
   const saveBtn = () => footerButtons().find((b) => b.children.join("") === translator.t("common.save"));
-  assert.ok(cancelBtn() && saveBtn(), "modal footer renders explicit Cancel and Save buttons");
+  assert.ok(cancelBtn() && saveBtn(), "connection detail footer renders explicit Cancel and Save buttons");
 
-  // Invalid gateway URL -> Save keeps modal open with inline error and does NOT write.
+  // Invalid gateway URL -> Save keeps detail open with inline error and does NOT write.
   const writesBeforeModal = writes.length;
   await act(async () => {
-    dialog().findByProps({ id: "settings-gateway-url" }).props.onChange({ target: { value: "https://remote.example.com" } });
+    detailPane().findByProps({ id: "settings-gateway-url" }).props.onChange({ target: { value: "https://remote.example.com" } });
   });
   await act(async () => { saveBtn().props.onClick(); });
-  assert.ok(dialog(), "modal stays open on invalid gateway URL");
-  assert.equal(dialog().findByProps({ id: "settings-gateway-url-error" }).children.join(""),
+  assert.ok(detailPane(), "connection detail stays open on invalid gateway URL");
+  assert.equal(detailPane().findByProps({ id: "settings-gateway-url-error" }).children.join(""),
     translator.t("settings.localGatewayUrlRequired"));
   assert.equal(writes.length, writesBeforeModal, "invalid gateway URL is never saved");
 
-  // Attempting to close with unsaved invalid edit prompts confirmation; cancelling keeps modal open.
+  // Attempting to close with unsaved invalid edit prompts confirmation; cancelling keeps detail open.
   nextConfirmResult = false;
   await act(async () => { cancelBtn().props.onClick(); });
   assert.equal(confirmCalls.length, 1, "closing with unsaved invalid edits prompts confirmation");
-  assert.ok(dialog(), "declining discard keeps modal open");
+  assert.ok(detailPane(), "declining discard keeps connection detail open");
 
-  // Confirming discard closes modal without writing.
+  // Confirming discard via back/Escape closes detail without writing.
   nextConfirmResult = true;
-  await act(async () => { dialog().findByProps({ "data-modal-close": "true" }).props.onClick(); });
+  await act(async () => { detailPane().findByProps({ "data-detail-back": "true" }).props.onClick(); });
   assert.equal(confirmCalls.length, 2);
-  assert.equal(dialog(), undefined, "confirming discard closes modal");
+  assert.equal(detailPane(), undefined, "confirming discard closes connection detail");
   assert.equal(writes.length, writesBeforeModal, "discarded edits are not saved");
 
   // Reopen, enter valid local gateway URL, and save explicitly.
   await act(async () => { renderer.root.findByProps({ "data-manage": "openclaw" }).props.onClick(); });
-  assert.equal(dialog().findByProps({ id: "settings-gateway-url" }).props.value, "ws://127.0.0.1:18789",
-    "reopening modal restores persisted gateway URL");
+  assert.equal(detailPane().findByProps({ id: "settings-gateway-url" }).props.value, "ws://127.0.0.1:18789",
+    "reopening detail restores persisted gateway URL");
   await act(async () => {
-    dialog().findByProps({ id: "settings-gateway-url" }).props.onChange({ target: { value: "ws://127.0.0.1:18799" } });
+    detailPane().findByProps({ id: "settings-gateway-url" }).props.onChange({ target: { value: "ws://127.0.0.1:18799" } });
   });
   // Closing with unsaved valid edit also prompts confirmation.
   nextConfirmResult = false;
   await act(async () => { cancelBtn().props.onClick(); });
   assert.equal(confirmCalls.length, 3, "closing with unsaved valid edits prompts confirmation");
-  assert.ok(dialog());
+  assert.ok(detailPane());
 
-  // Clicking Save persists and closes modal.
+  // Clicking Save persists and closes detail.
   await act(async () => {
     saveBtn().props.onClick();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   assert.equal(writes.length, writesBeforeModal + 1);
   assert.equal(writes[writes.length - 1].gatewayUrl, "ws://127.0.0.1:18799");
-  assert.equal(dialog(), undefined, "modal closes after successful Save");
+  assert.equal(detailPane(), undefined, "connection detail closes after successful Save");
 
   await act(async () => { renderer.unmount(); });
 }
 
-console.log("Settings tabs & explicit modal save UI: PASS (en + zh-CN, tabs, keyboard nav, attention indicator, validation, confirm discard, explicit save)");
+console.log("Settings workspace & explicit connection save UI: PASS (en + zh-CN, sections, validation, confirm discard, explicit save)");

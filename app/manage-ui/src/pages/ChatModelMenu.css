@@ -75,7 +75,7 @@
   background: light-dark(rgba(255, 255, 255, 0.8), rgba(31, 31, 35, 0.94));
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
-  box-shadow: 0 25px 50px -12px light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.4));
+  box-shadow: var(--ui-floating-surface-shadow);
 }
 
 /* Shared layout for the model catalog and session history (Figma 336:1089). */

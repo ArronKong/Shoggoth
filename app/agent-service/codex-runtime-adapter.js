@@ -67,13 +67,28 @@ function adapterError(code, message) {
 // a model tool; MCP inventories are checked separately.
 const PRESENTATION_FEATURES = Object.freeze(["item_ids", "terminal_resize_reflow",
   "resize_all_images", "tool_search_always_defer_mcp_tools", "tui_app_server"]);
+// These builds leave removed markers enabled. The 0.177 builds also force
+// daemon_updates on. Extend only after checking the actual Responses tools.
+const ISOLATION_PROFILES = new Map([
+  ["0.167.1", {}],
+  ["0.170.0", { blockedModels: ["gpt-5.4"] }],
+  ["0.177.0", { daemonUpdates: true, models: ["gpt-6.1-sol", "gpt-6.2-sol"] }],
+  ["0.177.4", { daemonUpdates: true, models: [
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
+    "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+  ] }],
+]);
 
 function isCodexRetiredFeatureMarker(feature, runtimeVersion) {
-  // These versions report removed flags as enabled regardless of overrides.
-  // The local Responses regression verifies the isolated model tool list.
-  return (runtimeVersion === "0.167.1" || runtimeVersion === "0.170.0")
+  return ISOLATION_PROFILES.has(runtimeVersion)
     && feature.stage === "removed"
     && ["worktrees", "realtime_conversation"].includes(feature.name);
+}
+
+function isCodexNonToolFeature(feature, runtimeVersion) {
+  return PRESENTATION_FEATURES.includes(feature.name) || isCodexRetiredFeatureMarker(feature, runtimeVersion)
+    || (feature.name === "daemon_updates" && feature.stage === "stable"
+      && ISOLATION_PROFILES.get(runtimeVersion)?.daemonUpdates === true);
 }
 
 function hasIsolatedFeatures(features, runtimeVersion) {
@@ -81,7 +96,7 @@ function hasIsolatedFeatures(features, runtimeVersion) {
   // disabled, Codex does not expose the execution tools.
   return features.some(feature => feature.name === "shell_tool" && feature.enabled === false)
     && !features.some(feature => feature.enabled && feature.name !== "unified_exec"
-      && !PRESENTATION_FEATURES.includes(feature.name) && !isCodexRetiredFeatureMarker(feature, runtimeVersion));
+      && !isCodexNonToolFeature(feature, runtimeVersion));
 }
 
 // Codex 0.159.2 advertises its native request_user_input tool even when the
@@ -174,7 +189,7 @@ class CodexRuntimeHandle {
     // Provider kind each native thread was started or resumed on.
     this.threadProviders = new Map();
     this.workspacePolicies = new Map();
-    this.modelOnlySessions = new Set();
+    this.modelOnlySessions = new Map();
     this.compactionCycles = new Map();
     this.promptLedger = new (require("./native-instruction-delivery").PromptBlockLedger)({
       store: promptLedgerStore, scope: "codex" });
@@ -315,8 +330,16 @@ class CodexRuntimeHandle {
       this.promptLedger.record(response.thread.id, APPLIED_INSTRUCTIONS_KEY, input.developerInstructions);
     }
     if (input.isolatedGeneration) {
-      this.modelOnlySessions.add(response.thread.id);
-      try { await this.assertIsolatedGeneration(response); }
+      this.modelOnlySessions.set(response.thread.id, response.model);
+      try {
+        // Feature and MCP inventories alone miss native tools such as
+        // message_user on 5.4 and apply_patch on 5.5 in Codex 0.177.4.
+        const profile = ISOLATION_PROFILES.get(this.host.runtimeVersion);
+        if ((profile?.models && !profile.models.includes(response.model)) || profile?.blockedModels?.includes(response.model)) {
+          throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Codex model has no verified tool-free inventory");
+        }
+        await this.assertIsolatedGeneration(response);
+      }
       catch (error) { await this.releaseModelOnlySession({ sessionId: response.thread.id }); throw error; }
     }
     return mapThreadEnvelope(response);
@@ -586,6 +609,10 @@ class CodexRuntimeHandle {
   sessionDelete(input) { return this.host.threadDelete({ threadId: input.sessionId }); }
 
   async turnStart(input) {
+    if (this.modelOnlySessions.has(input.sessionId) && input.model !== undefined
+      && this.modelOnlySessions.get(input.sessionId) !== input.model) {
+      throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "The isolated thread model changed");
+    }
     let sandboxPolicy;
     if (input.readOnlyReview) sandboxPolicy = { type: "readOnly", networkAccess: false };
     else if (needsWorkspaceGrant(input)) {
@@ -672,9 +699,11 @@ class CodexRuntimeHandle {
     const started = await this.host.turnStart({ ...definedProperties({
       threadId: input.sessionId,
       clientUserMessageId: input.operationId,
-      input: [{ type: "text", text: input.prompt, text_elements: [] }, ...(input.attachments || [])
-        .filter(item => !item.local && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.mimeType))
-        .map(item => ({ type: "localImage", path: item.path }))],
+      input: [{ type: "text", text: input.prompt, text_elements: [] },
+        ...(input.attachments || [])
+          .filter(item => !item.local && ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(item.mimeType))
+          .map(item => item.inlineData ? { type: "image", url: `data:${item.mimeType};base64,${item.inlineData}` }
+            : { type: "localImage", path: item.path })],
       model: input.model,
       effort,
       cwd: input.cwd,
@@ -868,9 +897,9 @@ class CodexRuntimeAdapter {
     this.runtimePool = options.runtimePool;
     this.secretGateway = options.secretGateway || null;
     this.promptLedgerStore = options.promptLedgerStore || null;
-    // Tool-free generation through an isolated ephemeral thread, approved only
-    // for conversation summaries (memory review uses its own Codex path).
+    // Tool-free generation through an isolated ephemeral thread.
     this.modelOnly = true;
+    this.chatInlineImages = true;
     this.modelOnlyPurposes = Object.freeze(["conversation_compaction"]);
     // The CLI version each Binding actually runs, as its Hosts report it. A
     // Binding on a version without verified isolation cannot summarize, so the
@@ -970,5 +999,6 @@ class CodexRuntimeAdapter {
 module.exports = {
   CODEX_CAPABILITIES,
   CodexRuntimeAdapter,
+  isCodexNonToolFeature,
   isCodexRetiredFeatureMarker,
 };

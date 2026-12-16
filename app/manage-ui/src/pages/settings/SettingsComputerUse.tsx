@@ -7,7 +7,6 @@ import {
   requestDesktopComputerPermissions,
 } from "../../api/client";
 import s from "./SettingsComputerUse.module.css";
-import { SettingsIcon } from "./SettingsIcons";
 
 // Session diagnostics remain available in code but are hidden in Settings.
 const SHOW_SESSION_DETAILS = false;
@@ -116,16 +115,12 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
     {busy === action ? t("settings.serviceWorking") : t(`settings.computerUse.${key}`)}
   </button>;
 
-  return <section className={`settings-section ${s.section}`} id="settings-computer-use" aria-labelledby="settings-computer-title" aria-busy={busy !== null}>
-    <header className="settings-section-head">
-      <h3 className="settings-h" id="settings-computer-title">{t("settings.computerUse.title")}</h3>
-      <p className="settings-sech">{t("settings.computerUse.description")}</p>
-    </header>
+  return <section className={`settings-section ${s.section}`} id="settings-computer-use" aria-busy={busy !== null}
+    aria-label={t("settings.computerUse.title")} aria-description={t("settings.computerUse.description")}>
     <div className={`settings-card settings-list-card ${s.card}`}>
       {(["accessibility", "screenRecording"] as const).map(kind => {
         const value = state?.permissions[kind] ?? null;
         return <div className={`settings-list-row ${s.permission}`} key={kind}>
-          <SettingsIcon name={kind === "accessibility" ? "accessibility" : "screen"} />
           <div className="settings-list-copy"><h4>{t(`settings.computerUse.${kind}`)}</h4><p>{t(`settings.computerUse.${kind}Hint`)}</p></div>
           <span className={`${s.status} ${value === true ? s.granted : ""}`} data-permission={kind} data-state={value === null ? "unknown" : String(value)}>
             <i aria-hidden="true" />{label(value)}
@@ -142,8 +137,8 @@ export default function SettingsComputerUse({ onServiceRestarted }: { onServiceR
           {button(footerAction, footerAction, true)}
         </div>
         {footerAction === "reload" && <p className={`ui-hint ${s.reloadHint}`}>{t("settings.computerUse.reloadHint")}</p>}
-        {state?.available && <span className={s.version}>{t("settings.computerUse.driver", { version: state.driverVersion || "—" })}</span>}
       </div>
+      {state?.available && <span className={s.version}>{t("settings.computerUse.driver", { version: state.driverVersion || "—" })}</span>}
       {SHOW_SESSION_DETAILS && state && <details className={s.sessions}>
         <summary>{t("settings.computerUse.sessions", { count: state.sessions.length })}</summary>
         {state.sessions.length === 0 ? <p className="ui-hint">{t("settings.computerUse.sessionsEmpty")}</p>

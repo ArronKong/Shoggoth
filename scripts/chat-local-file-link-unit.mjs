@@ -202,20 +202,30 @@ try {
   assert.match(linkHandlerSource, /a\[data-session-file\]/);
   assert.match(chatSource, /chat-artifacts-panel/);
   assert.match(chatSource, /onClick=\{event => toggleAgentHeaderPanel\("artifacts", event.currentTarget, event.detail === 0\)\}/);
-  assert.match(chatSource, /const agentArtifactItems = activeAgentArtifactResult\?\.items \?\? \[\]/);
+  assert.match(chatSource, /function ChatAgentArtifacts[\s\S]*?listAgentArtifacts\(backend, agentId\)[\s\S]*?const items = data\?\.items \?\? \[\]/);
   assert.doesNotMatch(chatSource, /extractLocalFilePaths|mergeSessionArtifacts|messageReferenced/);
-  assert.match(chatSource, /<ChatFileCard[\s\S]*?revealLocalFile\(artifact\.path, artifact\.fileId\)/);
+  assert.match(chatSource, /<ChatFileCard[\s\S]*?onClick=\{\(\) => \{ void reveal\(artifact\); \}\}/);
+  assert.match(chatSource, /if \(file\.fileId\) await revealManagedAgentFile\(backend, agentId, file\.fileId\);\s*else await revealPath\(file\.path\)/);
   assert.match(clientSource, /export async function revealPath[\s\S]*\/__api\/host\/reveal-path/);
   assert.match(clientSource, /export function locateSessionFile[\s\S]*\/__api\/sessions\/locate-file/);
 
+  const home = fs.realpathSync(outDir);
+  const desktop = path.join(home, "Desktop");
+  const external = path.join(home, "custom-workspace");
+  fs.mkdirSync(desktop);
+  fs.mkdirSync(external);
+  const report = path.join(desktop, "报告.pdf");
+  const html = path.join(external, "index.html");
+  const failed = path.join(external, "open-failed.txt");
+  for (const file of [report, html, failed]) fs.writeFileSync(file, "fixture", { mode: 0o600 });
   const revealCalls = [];
   const openCalls = [];
   const { startStaticServer } = createRequire(import.meta.url)(path.join(root, "app/static-server.js"));
   server = await startStaticServer(0, {
-    registry: {},
+    registry: {}, homeDir: home,
     hostOps: {
       reveal: (target) => { revealCalls.push(target); return true; },
-      openPath: async (target) => { openCalls.push(target); return target === "/tmp/missing.txt" ? "File not found" : ""; },
+      openPath: async (target) => { openCalls.push(target); return target === failed ? "File not found" : ""; },
     },
   });
   const missing = await fetch(`${server.url}/__api/host/reveal-path`, {
@@ -233,9 +243,10 @@ try {
   assert.deepEqual(await revealed.json(), { ok: true });
   assert.deepEqual(revealCalls, [expected]);
   for (const [target, status, body] of [
-    [expected, 200, { ok: true }],
+    [html, 200, { ok: true }],
     ["~/Desktop/报告.pdf", 200, { ok: true }],
-    ["/tmp/missing.txt", 500, { ok: false, error: "File not found" }],
+    ["~/custom-workspace", 200, { ok: true }],
+    [failed, 500, { ok: false, error: "File not found" }],
   ]) {
     const opened = await fetch(`${server.url}/__api/host/open-path`, {
       method: "POST",
@@ -245,7 +256,32 @@ try {
     assert.equal(opened.status, status);
     assert.deepEqual(await opened.json(), body);
   }
-  assert.deepEqual(openCalls, [expected, "~/Desktop/报告.pdf", "/tmp/missing.txt"]);
+  assert.deepEqual(openCalls, [html, report, external, failed]);
+
+  const blocked = ["relative.txt", path.join(home, "missing.txt"), html + "\0", null, 42];
+  for (const name of ["setup.DMG", "setup.pkg", "run.sh", "launch.CoMmAnD", "link.webloc", "app.workflow", "program.txt"]) {
+    const file = path.join(external, name);
+    fs.writeFileSync(file, "fixture", { mode: name === "program.txt" ? 0o700 : 0o600 });
+    blocked.push(file);
+  }
+  const bundle = path.join(external, "Example.App");
+  fs.mkdirSync(bundle);
+  const nested = path.join(bundle, "document.txt");
+  fs.writeFileSync(nested, "fixture");
+  blocked.push(bundle, nested);
+  for (const [name, destination] of [["alias.txt", bundle], ["note.txt", path.join(external, "run.sh")], ["alias.command", report]]) {
+    const link = path.join(desktop, name);
+    fs.symlinkSync(destination, link);
+    blocked.push(link);
+  }
+  for (const target of blocked) {
+    const result = await fetch(server.url + "/__api/host/open-path", {
+      method: "POST", headers: { Origin: server.url, "Content-Type": "application/json" },
+      body: JSON.stringify({ path: target }),
+    });
+    assert.equal(result.status, 400, JSON.stringify(target));
+  }
+  assert.deepEqual(openCalls, [html, report, external, failed], "blocked files never reach the OS open handler");
 
   console.log("✓ chat-local-file-link-unit: all cases passed");
 } finally {

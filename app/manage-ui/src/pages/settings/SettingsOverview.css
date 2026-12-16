@@ -16,10 +16,10 @@
 .management-page.settings-page .settings-section-head { padding-inline: 4px; gap: 4px; }
 .management-page.settings-page .settings-sech { color: var(--settings-muted-canvas); line-height: 20px; font-weight: 400; }
 .management-page.settings-page .settings-list-row { padding-block: 16px; }
-.management-page.settings-page .settings-list-copy h4 { font-weight: 500; }
+.management-page.settings-page .settings-list-copy h4,
+.management-page.settings-page .settings-preferences .settings-prefs-row .field-label { font-weight: 500; }
 .management-page.settings-page .settings-list-card { padding: 4px 24px; }
 .management-page.settings-page .settings-preferences .settings-prefs-row > .field { gap: 4px 16px; }
-.management-page.settings-page .settings-preferences .settings-prefs-row .field-label { font-weight: 500; }
 .management-page.settings-page #settings-notif > .settings-card { gap: 12px; padding-block: 4px 16px; }
 .management-page.settings-page #settings-notif .settings-switch-row {
   display: flex;
@@ -28,7 +28,6 @@
   min-height: 64px;
   padding-block: 12px;
 }
-.management-page.settings-page #settings-notif .settings-notification-footer { margin: 0; padding-top: 12px; }
 
 .management-page.settings-page .settings-update-heading { display: flex; align-items: center; gap: 16px; }
 .management-page.settings-page .settings-app-update-status {
