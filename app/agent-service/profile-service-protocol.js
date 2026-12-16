@@ -6,6 +6,15 @@ const { validQuotaScope } = require("../core/oauth-account-quota");
 const {
   validateChatServiceResult,
 } = require("./chat-service-protocol");
+const {
+  cloneShallowOwnData: cloneParams,
+  createProtocolErrorFactory,
+  createPublicErrorMapper,
+  exactObject,
+  ownDataObject,
+  validOpaqueId,
+  validString,
+} = require("./service-protocol-common");
 
 const PROFILE_SERVICE_METHODS = Object.freeze([
   "profile.models.list", "profile.binding.models.list", "profile.auth.read", "profile.binding.auth.read",
@@ -13,7 +22,6 @@ const PROFILE_SERVICE_METHODS = Object.freeze([
   "profile.bind", "profile.configure", "profile.clear",
 ]);
 const PROFILE_SERVICE_METHOD_SET = new Set(PROFILE_SERVICE_METHODS);
-const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const PUBLIC_MESSAGES = Object.freeze({
   RUNTIME_INCOMPATIBLE: "当前 CLI 未满足必需协议，请更新 CLI 或应用后重新检查",
   RUNTIME_EXECUTABLE_CHANGED: "CLI 安装已变化，请等待当前任务结束后重新检查",
@@ -41,49 +49,10 @@ const PUBLIC_MESSAGES = Object.freeze({
   INTERNAL_ERROR: "Service 内部请求处理失败",
 });
 
-function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
-  const error = new Error(PUBLIC_MESSAGES[safeCode]);
-  error.code = safeCode;
-  return error;
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
-
-function validString(value, maxBytes, nullable = false) {
-  if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
-}
+const protocolError = createProtocolErrorFactory(PUBLIC_MESSAGES);
 
 function validText(value, maxBytes) {
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
-}
-
-function validOpaqueId(value, nullable = false) {
-  return validString(value, 128, nullable) && (value === null || OPAQUE_ID_PATTERN.test(value));
-}
-
-function cloneParams(value) {
-  return Object.fromEntries(Object.keys(value).map((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return [key, descriptor.value];
-  }));
+  return validString(value, maxBytes, { allowEmpty: true });
 }
 
 function validateProfileServiceParams(method, params) {
@@ -217,17 +186,7 @@ function validateProfileServiceResult(method, result) {
   }
 }
 
-function mapProfileServiceError(error) {
-  let code = null;
-  try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && typeof descriptor.value === "string") code = descriptor.value;
-  } catch {}
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
-  return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });
-}
+const mapProfileServiceError = createPublicErrorMapper(PUBLIC_MESSAGES);
 
 module.exports = {
   PROFILE_SERVICE_METHODS,
