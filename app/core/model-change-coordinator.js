@@ -180,7 +180,7 @@ function blockedResult(blockers, fallbackCode = "blocked") {
 function publicModelSnapshot(model, providerKey, backendId) {
   const result = { id: model.id };
   for (const field of ["name", "contextWindow", "maxTokens", "reasoning"]) {
-    if (Object.prototype.hasOwnProperty.call(model, field)) result[field] = model[field];
+    if (Object.hasOwn(model, field)) result[field] = model[field];
   }
   result.provider = providerKey;
   result.backendId = backendId;

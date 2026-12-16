@@ -536,7 +536,7 @@ function safeShoggothProfileCode(error, fallback) {
   try {
     const descriptor = error && (typeof error === "object" || typeof error === "function")
       ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    const code = descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    const code = descriptor && Object.hasOwn(descriptor, "value")
       ? descriptor.value : null;
     return SHOGGOTH_PROFILE_PUBLIC_CODES.has(code) ? code : fallback;
   } catch {
@@ -548,7 +548,7 @@ function safeShoggothRuntimeAccountCode(error, fallback) {
   try {
     const descriptor = error && (typeof error === "object" || typeof error === "function")
       ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    const code = descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    const code = descriptor && Object.hasOwn(descriptor, "value")
       ? descriptor.value : null;
     return SHOGGOTH_RUNTIME_ACCOUNT_PUBLIC_CODES.has(code) ? code : fallback;
   } catch {
@@ -560,7 +560,7 @@ function exactJsonObject(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function sendJson(res, status, obj) {

@@ -50,7 +50,7 @@ function ownDataObject(value) {
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
+      && Object.hasOwn(descriptor, "value")
       && descriptor.value !== undefined;
   });
 }
@@ -62,7 +62,7 @@ function probeOwnDataValue(value, key) {
     }
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor) return { ok: true, found: false, value: undefined };
-    if (!Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+    if (!Object.hasOwn(descriptor, "value")) {
       return { ok: false, found: false, value: undefined };
     }
     return { ok: true, found: true, value: descriptor.value };

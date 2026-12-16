@@ -60,7 +60,7 @@ const PUBLIC_MESSAGES = Object.freeze({
 });
 
 function protocolError(code) {
-  const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
+  const safeCode = Object.hasOwn(PUBLIC_MESSAGES, code)
     ? code : "INTERNAL_ERROR";
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
@@ -74,13 +74,13 @@ function ownDataObject(value) {
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value");
+      && Object.hasOwn(descriptor, "value");
   });
 }
 
 function exactObject(value, fields) {
   return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function validString(value, maxBytes, nullable = false) {
@@ -432,10 +432,10 @@ function mapRuntimeAccountServiceError(error) {
   try {
     const descriptor = error && (typeof error === "object" || typeof error === "function")
       ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    if (descriptor && Object.hasOwn(descriptor, "value")
       && typeof descriptor.value === "string") code = descriptor.value;
   } catch {}
-  if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
+  if (!Object.hasOwn(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
   return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });
 }
 

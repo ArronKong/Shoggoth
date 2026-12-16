@@ -21,7 +21,7 @@ function ownDataObject(value) {
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
+      && Object.hasOwn(descriptor, "value")
       && descriptor.value !== undefined;
   });
 }

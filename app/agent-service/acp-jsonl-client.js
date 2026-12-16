@@ -427,8 +427,8 @@ class AcpJsonlClient {
       this._fail(acpError(`${this.naming.codePrefix}_INVALID_MESSAGE`, `${this.naming.protocolLabel} envelope is invalid`));
       return;
     }
-    const hasId = Object.prototype.hasOwnProperty.call(message, "id");
-    const hasMethod = Object.prototype.hasOwnProperty.call(message, "method");
+    const hasId = Object.hasOwn(message, "id");
+    const hasMethod = Object.hasOwn(message, "method");
     if (hasId && !hasMethod) {
       this._handleResponse(message);
       return;
@@ -455,8 +455,8 @@ class AcpJsonlClient {
       this._fail(acpError(`${this.naming.codePrefix}_UNKNOWN_RESPONSE_ID`, `${this.naming.protocolLabel} response id is unknown`));
       return;
     }
-    const hasResult = Object.prototype.hasOwnProperty.call(message, "result");
-    const hasError = Object.prototype.hasOwnProperty.call(message, "error");
+    const hasResult = Object.hasOwn(message, "result");
+    const hasError = Object.hasOwn(message, "error");
     if (hasResult === hasError || (hasError && !isPlainObject(message.error))) {
       this._fail(acpError(`${this.naming.codePrefix}_RESPONSE_INVALID`, `${this.naming.protocolLabel} response is invalid`));
       return;

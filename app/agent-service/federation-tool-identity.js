@@ -174,7 +174,7 @@ function federationTaskResultFromOutput(toolName, rawOutput) {
       if (projected) return projected;
       if (depth >= MAX_OUTPUT_DEPTH) continue;
       for (const key of OUTPUT_WRAPPER_KEYS) {
-        if (Object.prototype.hasOwnProperty.call(value, key)) {
+        if (Object.hasOwn(value, key)) {
           queue.push({ value: value[key], depth: depth + 1 });
         }
       }
