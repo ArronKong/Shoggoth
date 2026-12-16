@@ -155,7 +155,8 @@ class GroupChatDriver {
       if (!sessionKey) {
         sessionKey = await this.executor.ensureSession(binding);
         if (this.fence === null || this.fence !== opportunity.fence || this.fence !== this.store.getDriverFence()) return;
-        this.store.bindSession({ groupId: binding.groupId, memberId: binding.memberId, sessionKey, fence: opportunity.fence });
+        this.store.bindSession({ groupId: binding.groupId, memberId: binding.memberId, sessionKey,
+          opportunityId: opportunity.id, fence: opportunity.fence });
       }
       if (this.fence === null || this.fence !== this.store.getDriverFence()) return;
       const current = this.store.getOpportunity(opportunity.id);
@@ -475,12 +476,19 @@ class GroupChatDriver {
   }
 
   async abortAll(opportunities) {
+    const groupsToWake = new Set();
     for (const opportunity of opportunities) {
       this.#cancelTimer(`idle:${opportunity.id}`);
       this.#cancelTimer(`release:${opportunity.id}`);
-      if (opportunity.releasedReason === "stopped") this.drafts?.forget(opportunity.id);
+      if (opportunity.releasedReason === "stopped") {
+        this.drafts?.forget(opportunity.id);
+        if (opportunity.groupId) groupsToWake.add(opportunity.groupId);
+      }
       if (opportunity.runId) void this.#abort(opportunity);
       else this.#armAbortGrace(opportunity, this.abortGraceMs);
+    }
+    for (const groupId of groupsToWake) {
+      if (this.store.groupLifecycle(groupId) === "active") this.wake(groupId);
     }
   }
 
@@ -557,9 +565,12 @@ class GroupChatDriver {
     const opportunity = this.store.getOpportunity(opportunityId);
     if (!opportunity || !["running", "waiting"].includes(opportunity.state)) return;
     if (opportunity.runKind === "external") return this.externalExecutor?.reconcile(opportunity);
+    const sessionKey = opportunity.sessionKey
+      ?? this.store.getDiscussionBinding?.(opportunity.groupId, opportunity.memberId)?.sessionKey
+      ?? null;
     let run;
     try { run = opportunity.runId ? this.executor.getRun(opportunity.runId)
-      : this.executor.findRun({ operationId: opportunity.operationId, sessionKey: opportunity.sessionKey }); } catch (error) { this.onError(error); }
+      : this.executor.findRun({ operationId: opportunity.operationId, sessionKey }); } catch (error) { this.onError(error); }
     if (run) {
       if (run.status === "completed" && opportunity.recovery?.type === "result" && !opportunity.abortReason
         && this.executor.recoverFinalText) {
@@ -577,7 +588,7 @@ class GroupChatDriver {
         catch (error) { this.onError(error); }
         if (this.fence !== fence) return;
       }
-      await this.#track(opportunity.id, run, opportunity.sessionKey ?? run.sourceId); return;
+      await this.#track(opportunity.id, run, sessionKey ?? run.sourceId); return;
     }
     this.#pending(opportunity, "execution", opportunity.abortReason || "GROUP_TURN_EXECUTION_UNCONFIRMED");
   }
@@ -654,10 +665,13 @@ class GroupChatDriver {
         } else this.store.requeue({ opportunityId: adopted.id });
         continue;
       }
+      const sessionKey = adopted.sessionKey
+        ?? this.store.getDiscussionBinding?.(adopted.groupId, adopted.memberId)?.sessionKey
+        ?? null;
       let run = null;
       try {
         run = adopted.runId ? this.executor.getRun(adopted.runId)
-          : this.executor.findRun({ operationId: adopted.operationId, sessionKey: adopted.sessionKey });
+          : this.executor.findRun({ operationId: adopted.operationId, sessionKey });
       } catch (error) { this.onError(error); }
       if (!run) {
         if (adopted.runId) this.#pending(adopted, "execution", "GROUP_TURN_EXECUTION_UNCONFIRMED");
@@ -665,7 +679,10 @@ class GroupChatDriver {
         continue;
       }
       this.#armInactivity(adopted);
-      await this.#track(adopted.id, run, adopted.sessionKey ?? run.sourceId);
+      await this.#track(adopted.id, run, sessionKey ?? run.sourceId);
+    }
+    for (const groupId of this.store.cancelOrphanedQueuedTurns?.() ?? []) {
+      if (this.store.groupLifecycle(groupId) === "active") this.onChanged(groupId);
     }
     for (const groupId of this.store.groupsWithQueuedTurns()) this.wake(groupId);
   }

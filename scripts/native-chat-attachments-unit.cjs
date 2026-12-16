@@ -496,6 +496,41 @@ test("prepareChatAttachmentsAsync preserves edits, rejects symlinks, restores ta
   assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
 
+test("cancel during attachment admission never dispatches a late turn", async t => {
+  let f, inbox;
+  t.after(async () => { await f?.coordinator.close(); await inbox?.close(); });
+  f = await fixture(t);
+  inbox = await new PendingCommandInbox({ paths: f.paths, cryptoBroker }).open();
+  f.coordinator.inbox = inbox;
+  const { sessionKey } = f.sessions.createSession({ operationId: id(), profileId: f.profile.id,
+    workspace: f.root, createdAt: Date.now() });
+  const attachments = await upload(f, [file("cancel.txt", Buffer.from("cancel me"), "text/plain")]);
+  const read = f.store.media.materializeWithDataAsync.bind(f.store.media);
+  const release = Promise.withResolvers();
+  let waiting = false, started = 0;
+  f.store.media.materializeWithDataAsync = async attachment => {
+    if (f.coordinator.listSessionRuns(sessionKey, { status: "queued" }).length) {
+      waiting = true;
+      await release.promise;
+    }
+    return read(attachment);
+  };
+  const start = f.host.turnStart.bind(f.host);
+  f.host.turnStart = params => { started++; return start(params); };
+  const send = f.coordinator.send({ operationId: id(), sessionKey, prompt: "read", attachments });
+  const settled = Promise.allSettled([send]);
+  let run;
+  try {
+    await until(() => waiting);
+    [run] = f.coordinator.listSessionRuns(sessionKey, { status: "queued" });
+    await f.coordinator.abort({ operationId: id(), sessionKey, runId: run.id });
+  } finally { release.resolve(); }
+  await settled;
+  await f.coordinator.waitForIdle(run.id);
+  assert.equal(f.dispatcher.getRun(run.id).status, "canceled");
+  assert.equal(started, 0);
+});
+
 test("deliverInboundFileAsync keeps the event loop responsive for 8 x 10 MB attachments", async t => {
   const f = await fixture(t);
   const rawWorkspace = path.join(f.paths.defaultWorkspaceDir, f.profile.id);

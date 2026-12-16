@@ -46,6 +46,23 @@ test("unknown capacity uses the requested 500K budget, and native current pressu
     estimateContextTokens(mixed), "the per-character estimate is the same estimate");
 });
 
+test("a fragment superseded by a recent-history seed resumes at its exact cursor only when needed", () => {
+  const events = history(4);
+  const first = plan(events, { force: true, maxSourceBytes: 2048 });
+  assert.ok(first.partial);
+  const checkpoint = { id: "fragment", coveredThroughSeq: first.throughSeq, partial: first.partial };
+  const options = { checkpointStore: { compatible: () => checkpoint }, maxSourceBytes: 2048 };
+  assert.ok(plan(events, options), "an ordinary unfinished summary still continues");
+  options.resumePartial = false;
+  assert.equal(plan(events, options), null);
+  for (const trigger of [{ force: true }, { usage: { usedTokens: 450000, observedAt: 101 } }]) {
+    const next = plan(events, { ...options, ...trigger });
+    assert.equal(next.previousId, checkpoint.id);
+    assert.equal(next.partial.seq, first.partial.seq);
+    assert.ok(next.partial.offset > first.partial.offset);
+  }
+});
+
 test("Gemini's documented input limit is not its 64k output limit or a fabricated runtime observation", () => {
   const capacity = documentedModelWindow("antigravity", "gemini-3.8-flash-medium");
   assert.equal(capacity, 1_048_576);

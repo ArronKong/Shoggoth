@@ -2,13 +2,9 @@
 
 const path = require("node:path");
 const fs = require("node:fs");
+const { randomUUID } = require("node:crypto");
 const { transaction } = require("./inspiration-database");
-const {
-  atomicWritePrivateFile,
-  atomicWritePrivateFileAsync,
-  readPrivateFile,
-  readPrivateFileAsync,
-} = require("./private-file");
+const { atomicWritePrivateFile, readPrivateFile, readPrivateFileAsync } = require("./private-file");
 const { serviceError } = require("./security");
 const { PAGE_QUOTE_MIME_TYPE } = require("./page-contract");
 const { captureLocalFile, localFileError, readLocalFile } = require("./chat-local-file");
@@ -90,6 +86,82 @@ const ATTACHMENT_FILES_DIRECTORY = "attachment-files";
 class InspirationMediaStore {
   constructor(db, paths) { this.db = db; this.paths = paths; this.previewTasks = new Map(); this.previewQueue = Promise.resolve(); }
 
+  // Only a checked desktop capture can create one of these handles. The
+  // Inbox receives a normal attachment descriptor, never pixels or a path.
+  #screens = new Map();
+
+  stageScreen({ sessionKey, operationId, pointer, saveScreenshots, check }, { data, mimeType }) {
+    const name = "Companion-" + Date.now() + (mimeType === "image/png" ? ".png" : ".jpg");
+    const attachment = { id: randomUUID(), name, mimeType, size: data?.length };
+    if (!mediaId(sessionKey) || !Buffer.isBuffer(data) || !validAttachment(attachment)
+      || !["image/jpeg", "image/png"].includes(mimeType) || !matchesMediaType(data, mimeType)) fail();
+    const frame = { attachment, sessionKey, operationId, pointer, data, check, saveScreenshots, saved: false };
+    this.#screens.set(attachment.id, frame);
+    return frame;
+  }
+
+  releaseScreen(id) { this.#screens.delete(id); }
+
+  screenInput(attachments, sessionKey, operationId, { projecting = false } = {}) {
+    if (!operationId || attachments?.length !== 1) return null;
+    const [item] = attachments;
+    let frame = this.#screens.get(item.id);
+    if (!frame && item.name.startsWith("Companion-")) {
+      // An accepted chat may resume after a Service restart. A screenshot
+      // explicitly reused in another operation is an ordinary attachment.
+      let record;
+      try { record = this.#record(item.id); }
+      catch (error) {
+        // A stop or restart can drop a transient frame between acceptance
+        // and projection. Keep the user text, never a broken image link.
+        // Dispatch still fails closed if the bytes are gone.
+        if (projecting && error.code === "INSPIRATION_NOT_FOUND") return { saved: false, saveScreenshots: false };
+        throw error;
+      }
+      if (record.companionOperationId !== operationId) return null;
+      frame = { attachment: record.attachment, sessionKey: record.companionSessionKey, operationId,
+        pointer: null, saved: true, saveScreenshots: true };
+    }
+    if (!frame) return null;
+    if (frame.sessionKey !== sessionKey || frame.operationId !== operationId
+      || !require("node:util").isDeepStrictEqual(item, frame.attachment)) fail();
+    return frame;
+  }
+
+  screenBytes(frame) {
+    return frame.data || Buffer.concat(this.db.prepare("SELECT data FROM inspiration_media_chunks WHERE media_id=? ORDER BY offset")
+      .all(frame.attachment.id).map(row => row.data));
+  }
+
+  // Persist at the same time as the ordinary user message. Failure to save
+  // the preview does not require another capture or model invocation.
+  commitScreen(frame) {
+    if (frame.saved || !frame.saveScreenshots) return;
+    const { attachment, data, sessionKey, operationId } = frame;
+    try {
+      transaction(this.db, () => {
+        this.db.prepare("INSERT INTO inspiration_media VALUES (?,?,?)")
+          .run(attachment.id, JSON.stringify({ ...attachment, companionSessionKey: sessionKey, companionOperationId: operationId }), attachment.size);
+        const insert = this.db.prepare("INSERT INTO inspiration_media_chunks VALUES (?,?,?)");
+        for (let offset = 0; offset < data.length; offset += CHUNK_BYTES) {
+          insert.run(attachment.id, offset, data.subarray(offset, offset + CHUNK_BYTES));
+        }
+      });
+      frame.saved = true;
+    } catch { frame.saveScreenshots = false; }
+  }
+
+  discardCompanionImages(sessionKey, imageId = null) {
+    if (!mediaId(sessionKey) || (imageId !== null && !mediaId(imageId))) fail();
+    transaction(this.db, () => {
+      const owned = this.db.prepare("SELECT id FROM inspiration_media WHERE json_extract(metadata, '$.companionSessionKey')=? AND (? IS NULL OR id=?)")
+        .all(sessionKey, imageId, imageId);
+      const chunks = this.db.prepare("DELETE FROM inspiration_media_chunks WHERE media_id=?");
+      const metadata = this.db.prepare("DELETE FROM inspiration_media WHERE id=?");
+      for (const { id } of owned) { chunks.run(id); metadata.run(id); }
+    });
+  }
+
   write({ attachment, offset, content }) {
     if (!validAttachment(attachment) || attachment.local || !Number.isSafeInteger(offset) || offset < 0 || offset % CHUNK_BYTES || offset >= attachment.size) fail();
     const data = decodeChunk(content);
@@ -132,19 +204,26 @@ class InspirationMediaStore {
     if (!mediaId(id)) fail();
     const row = this.db.prepare("SELECT metadata,received FROM inspiration_media WHERE id=?").get(id);
     if (!row) fail("INSPIRATION_NOT_FOUND");
-    const { source, ...attachment } = JSON.parse(row.metadata);
+    const { source, companionSessionKey, companionOperationId, ...attachment } = JSON.parse(row.metadata);
     if (!validAttachment(attachment) || row.received !== attachment.size
       || Boolean(source) !== (attachment.local === true)) fail("INSPIRATION_NOT_FOUND");
-    return { attachment, source };
+    return { attachment, source, companionSessionKey, companionOperationId };
   }
 
   descriptor(id) { return this.#record(id).attachment; }
 
-  assertAvailable(attachments) {
+  assertAvailable(attachments, { retain = false } = {}) {
     if (!validAttachments(attachments)) fail();
+    const reused = [];
     for (const attachment of attachments) {
-      const saved = this.descriptor(attachment.id);
+      const { attachment: saved, companionSessionKey } = this.#record(attachment.id);
       if (saved.local !== attachment.local || Object.keys(saved).some(key => saved[key] !== attachment[key])) fail();
+      if (retain && companionSessionKey) reused.push(saved);
+    }
+    // An explicitly reused screenshot follows the normal shared attachment
+    // lifetime. Viewing history or opening a preview never transfers ownership.
+    for (const saved of reused) {
+      this.db.prepare("UPDATE inspiration_media SET metadata=? WHERE id=?").run(JSON.stringify(saved), saved.id);
     }
   }
 
@@ -203,12 +282,17 @@ class InspirationMediaStore {
     return path.join(this.paths.stateDir, ATTACHMENT_FILES_DIRECTORY, `${attachment.id}.${MIME_EXTENSIONS[attachment.mimeType]}`);
   }
 
-  materialize(attachment) {
+  #materialization(attachment) {
     if (attachment.local) throw localFileError();
     this.assertAvailable([attachment]);
     const file = this.filePath(attachment);
     const data = Buffer.concat(this.db.prepare("SELECT data FROM inspiration_media_chunks WHERE media_id=? ORDER BY offset")
-      .all(attachment.id).map(row => Buffer.from(row.data)));
+      .all(attachment.id).map(row => row.data));
+    return { file, data };
+  }
+
+  materialize(attachment) {
+    const { file, data } = this.#materialization(attachment);
     // Runtime tools receive only a file generated from the saved bytes, never a user-supplied path.
     let previous;
     try { previous = readPrivateFile(file, { maxBytes: MAX_VIDEO_BYTES }); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -217,21 +301,13 @@ class InspirationMediaStore {
   }
 
   async materializeWithDataAsync(attachment) {
-    if (attachment.local) throw localFileError();
-    this.assertAvailable([attachment]);
-    const file = this.filePath(attachment);
-    const data = Buffer.concat(this.db.prepare("SELECT data FROM inspiration_media_chunks WHERE media_id=? ORDER BY offset")
-      .all(attachment.id).map(row => Buffer.from(row.data)));
-    // Runtime tools receive only a file generated from the saved bytes, never a user-supplied path.
+    const { file, data } = this.#materialization(attachment);
     let previous;
-    try { previous = await readPrivateFileAsync(file, { maxBytes: MAX_VIDEO_BYTES }); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    if (!previous?.equals(data)) await atomicWritePrivateFileAsync(file, data, { trustedRoot: this.paths.trustedRoot });
+    try { previous = await readPrivateFileAsync(file, { maxBytes: MAX_VIDEO_BYTES }); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    this.assertAvailable([attachment]);
+    if (!previous?.equals(data)) atomicWritePrivateFile(file, data, { trustedRoot: this.paths.trustedRoot });
     return { file, data };
-  }
-
-  async materializeAsync(attachment) {
-    const { file } = await this.materializeWithDataAsync(attachment);
-    return file;
   }
 }
 

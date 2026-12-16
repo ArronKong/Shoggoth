@@ -71,7 +71,8 @@ export function groupNativeUiHistory(raw: any[]): any[] {
   const output: any[] = [];
   for (const message of raw) {
     const runId = message?.shoggoth?.runId;
-    const eligible = pageRuns.has(runId) && ["assistant", "toolResult"].includes(message.role);
+    // A question needs its own event ID for a later, non-adjacent answer.
+    const eligible = pageRuns.has(runId) && !message.shoggoth?.promptRequestId && ["assistant", "toolResult"].includes(message.role);
     if (!eligible) { output.push(message); continue; }
     const sourceEventId = message.role === "assistant" ? canonicalId(message.shoggoth?.sourceEventId) : undefined;
     const content = message.content.map((part: any) => part?.type === "text"
