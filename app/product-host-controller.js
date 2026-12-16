@@ -12,6 +12,8 @@ const { validStopImpact } = require("./agent-service/stop-impact");
 const {
   SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
 } = require("./agent-service/runtime-account");
+const { ownDataObject, exactObject: isExactObject } = require("./core/object-json-helpers");
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true });
 
 const PROVIDER_KINDS = new Set([
   "openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses",
@@ -38,21 +40,6 @@ const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 
 function hostError(code, message) {
   return serviceError(code, message);
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function data(value, key) {

@@ -6,6 +6,8 @@ const { validQuotaScope } = require("../core/oauth-account-quota");
 const {
   validateChatServiceResult,
 } = require("./chat-service-protocol");
+const { exactObject: isExactObject } = require("../core/object-json-helpers");
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true });
 
 const PROFILE_SERVICE_METHODS = Object.freeze([
   "profile.models.list", "profile.binding.models.list", "profile.auth.read", "profile.binding.auth.read",
@@ -47,21 +49,6 @@ function protocolError(code) {
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
   return error;
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validString(value, maxBytes, nullable = false) {

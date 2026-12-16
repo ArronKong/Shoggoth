@@ -1,5 +1,8 @@
 "use strict";
 
+const { ownDataObject: isOwnDataObject } = require("./core/object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectUndefined: true });
+
 const CHANNELS = Object.freeze({
   mint: "shoggoth:board-widget:mint",
   ready: "shoggoth:board-widget:ready",
@@ -11,18 +14,6 @@ const WIDGET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
 const TICKET = /^[A-Za-z0-9_-]{43}$/u;
 const NONCE = /^[A-Za-z0-9_-]{32}$/u;
 const MAX_ACTIVE_LEASES = 128;
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
-  });
-}
 
 function closedObject(value, required) {
   return ownDataObject(value)

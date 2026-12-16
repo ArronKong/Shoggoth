@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { serviceError } = require("./security");
 const { MCP_AUTH_STORAGE_CODES } = require("./mcp-helper-diagnostics");
+const { exactObject } = require("../core/object-json-helpers");
 
 const MCP_CRYPTO_PROTOCOL_VERSION = 1;
 const MCP_CRYPTO_GATE_BYTES = 32;
@@ -21,13 +22,6 @@ const MCP_CRYPTO_CALLER_ROLES = new Set(["agent-service", "mcp"]);
 
 function cryptoError(code = "MCP_CRYPTO_UNAVAILABLE") {
   return serviceError(code, "mcp_crypto_unavailable");
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function decodeBase64Url(value, bytes) {

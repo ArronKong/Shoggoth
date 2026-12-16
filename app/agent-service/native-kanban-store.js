@@ -12,6 +12,7 @@ const {
 } = require("./private-file");
 const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const { serviceError } = require("./security");
+const { exactObject, stableJson: canonicalJson } = require("../core/object-json-helpers");
 
 const NATIVE_KANBAN_STORE_VERSION = 4;
 const MAX_NATIVE_KANBAN_STORE_BYTES = 64 * 1024 * 1024;
@@ -115,13 +116,6 @@ function own(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => own(value, field));
-}
-
 function validOpaqueId(value, maxLength = 128) {
   return typeof value === "string" && value.length > 0 && value.length <= maxLength
     && OPAQUE_ID_PATTERN.test(value);
@@ -145,14 +139,6 @@ function validStorageKey(value) {
   if (!validText(value, 4096) || path.isAbsolute(value) || value.includes("\\")) return false;
   const segments = value.split("/");
   return segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
-}
-
-function canonicalJson(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(value).sort().map((key) => (
-    `${JSON.stringify(key)}:${canonicalJson(value[key])}`
-  )).join(",")}}`;
 }
 
 function fingerprintOperation(kind, input) {

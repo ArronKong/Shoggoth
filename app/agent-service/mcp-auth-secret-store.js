@@ -12,6 +12,7 @@ const {
   statIfExists,
 } = require("./private-file");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const MCP_AUTH_STORE_VERSION = 1;
 const MCP_AUTH_SECRET_BYTES = 32;
@@ -23,13 +24,6 @@ function mcpAuthError(code, message) {
 
 function lockedError() {
   return mcpAuthError("credentials_locked", "credentials_locked");
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function decodeCanonicalBase64(value) {

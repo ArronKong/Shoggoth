@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const { assertRuntimeProfileId } = require("./codex-runtime-paths");
 const { runtimeBinding } = require("./runtime-adapter");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const ACTIVE_STATUSES = new Set(["starting", "waiting", "canceling"]);
 const TERMINAL_STATUSES = new Set([
@@ -17,13 +18,6 @@ const RUNTIME_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
 function authError(code, message) {
   return serviceError(code, message);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function assertProfile(runtimeProfileId) {

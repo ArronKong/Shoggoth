@@ -28,6 +28,11 @@ test("actual " + (packagedApp ? "packaged Shoggoth" : "Electron") + " loads Hook
     for (const file of ["runtime-availability.js", "release-policy.json"]) {
       fs.copyFileSync(path.join(repoRoot, "app", file), path.join(source, "app", file));
     }
+    fs.mkdirSync(path.join(source, "app", "core"), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "app", "core", "object-json-helpers.js"),
+      path.join(source, "app", "core", "object-json-helpers.js"),
+    );
     fs.copyFileSync(path.join(repoRoot, "package.json"), path.join(source, "package.json"));
     fs.mkdirSync(path.join(root, "pi"));
     fs.copyFileSync(path.join(repoRoot, "resources/pi/shoggoth-pi-extension.mjs"), path.join(root, "pi/shoggoth-pi-extension.mjs"));

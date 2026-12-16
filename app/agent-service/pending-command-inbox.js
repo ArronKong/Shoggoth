@@ -20,6 +20,7 @@ const { serviceError } = require("./security");
 const { validAttachments, attachmentFields } = require("./inspiration-media");
 const { normalizeLegacyPluginSelection: normalizePluginSelection,
   validLegacyPluginSelection: validPluginSelection } = require("../core/legacy-plugin-selection");
+const { exactObject } = require("../core/object-json-helpers");
 // Read-only parser for historical encrypted inbox fingerprints. It grants no authority.
 function normalizeLegacyConnectorSelection(value) {
   if(value===undefined)return null;
@@ -67,13 +68,6 @@ function inboxError(code, message) {
 
 function lockedError() {
   return inboxError("pending_commands_locked", "pending_commands_locked");
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validOpaqueId(value) {

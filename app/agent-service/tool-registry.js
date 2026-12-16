@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { VIEW_HEADERS } = require("./agent-definition-defaults");
+const { stableJson: canonicalJson } = require("../core/object-json-helpers");
 
 const MAX_TOOLS_MARKDOWN_BYTES = 32 * 1024;
 function descriptionExcerpt(value, maxBytes) {
@@ -10,14 +11,6 @@ function descriptionExcerpt(value, maxBytes) {
   let end = maxBytes;
   while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
   return `${bytes.subarray(0, end).toString("utf8")}…`;
-}
-
-function canonicalJson(value) {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  return `{${Object.keys(value).sort().map((key) => (
-    `${JSON.stringify(key)}:${canonicalJson(value[key])}`
-  )).join(",")}}`;
 }
 
 function clone(value) { return structuredClone(value); }

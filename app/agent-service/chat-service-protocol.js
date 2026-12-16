@@ -8,6 +8,8 @@ const { PUBLIC_MESSAGES: INSPIRATION_PUBLIC_MESSAGES } = require("./inspiration-
 const { validAttachments, attachmentFields } = require("./inspiration-media");
 const { validModelSettings, validModelSettingsPatch } = require("./chat-model-settings");
 const { validateRuntimeContextUsage, validateRuntimeContextCapabilities } = require("./runtime-context-usage");
+const { ownDataObject, exactObject: isExactObject } = require("../core/object-json-helpers");
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true });
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_ITEM_BYTES = 48 * 1024;
@@ -196,22 +198,6 @@ function failParams() {
 
 function failResponse(code = "CHAT_RESPONSE_INVALID") {
   throw protocolError(code);
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value)
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validString(value, maxBytes, nullable = false) {

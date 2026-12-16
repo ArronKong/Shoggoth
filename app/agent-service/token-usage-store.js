@@ -13,6 +13,7 @@ const {
 } = require("./private-file");
 const { validateTokenUsageSummary, validateUsageRange } = require("./token-usage-protocol");
 const { resolveUsageCost, validUsd } = require("../core/usage-cost");
+const { exactObject } = require("../core/object-json-helpers");
 
 const STORE_VERSION = 2;
 const DEFAULT_MAX_RECORDS = 200_000;
@@ -39,13 +40,6 @@ function usageError(code, message) {
   const error = new Error(message);
   error.code = code;
   return error;
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function safeString(value, field, maxBytes = 512, nullable = false) {

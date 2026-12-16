@@ -10,6 +10,7 @@ const {
   writeFully,
 } = require("./private-file");
 const { ensurePrivateDirectoryTree, lstatIfExists, serviceError } = require("./security");
+const { stableJson } = require("../core/object-json-helpers");
 
 const MEMORY_SCHEMA_VERSION = 1;
 const MEMORY_SCOPES = Object.freeze(["user", "agent", "project", "workspace"]);
@@ -28,13 +29,6 @@ const MAX_LOG_BYTES = 256 * 1024 * 1024;
 
 function memoryError(code, message) { return serviceError(code, message); }
 function sha256(value) { return crypto.createHash("sha256").update(value).digest("hex"); }
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 function exactKeys(value, fields) {
   return value && typeof value === "object" && !Array.isArray(value)
     && Object.getPrototypeOf(value) === Object.prototype

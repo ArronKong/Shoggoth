@@ -13,6 +13,7 @@ const { APP_STATE_HOST_SECTIONS, validAppStateArguments, validateAppStateHostRes
 
 const { validHostManageArguments, APP_MANAGE_OPERATIONS } = require("./agent-service/app-manage-contract");
 const { validFederationTaskTimeout } = require("./federation-task-timeout");
+const { exactObject } = require("./core/object-json-helpers");
 
 const FEDERATION_PROTOCOL_VERSION = 1;
 const FEDERATION_MAX_FRAME_BYTES = 64 * 1024;
@@ -62,13 +63,6 @@ function isPublicExternalInspirationError(code) {
   return typeof code === "string" && (/^INSPIRATION_[A-Z0-9_]{1,112}$/u.test(code)
     || /^GROUP_HOST_[A-Z_]{1,112}$/u.test(code) || EXTERNAL_ERROR_CODES.has(code)
     || require("./group-member-model").isModelError(code));
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function boundedString(value, maxBytes, options = {}) {
