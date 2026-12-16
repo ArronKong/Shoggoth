@@ -45,6 +45,7 @@ const LINK_ID = "88888888-8888-4888-8888-888888888888";
 const JOB_ID = "99999999-9999-4999-8999-999999999999";
 const OTHER_CARD_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OTHER_JOB_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const PREVIEW_SESSION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const RUN_ID = "run-1";
 const PRIOR_RUN_ID = "run-prior";
 
@@ -769,6 +770,33 @@ test("cron.run.list returns bounded provider detail only for a requested failed 
     { ...item.failure, upstreamCode: "denied response" },
   ]) {
     expectCode(() => validateDomainServiceResult(method, page({ ...item, failure }), params), "DOMAIN_RESPONSE_INVALID");
+  }
+});
+
+test("cron.run.list limits previews to requested, delivered private replies missing a summary", () => {
+  const method = "cron.run.list";
+  const legacy = { ...VALID_PARAMS.get(method), status: null };
+  const params = { ...legacy, previewSinceMs: 114 };
+  const item = cronRunListItem({
+    run: workRun({ source: "cron", sourceId: JOB_ID, status: "completed", startedAt: 113, finishedAt: 114 }),
+    sessionKey: PREVIEW_SESSION_ID,
+    cronOutput: { version: 1, disposition: "deliver", reason: null }, replyPreview: "今日动态",
+  });
+  const page = run => ({ runs: [run], nextCursor: null, hasMore: false });
+  assert.deepEqual(validateDomainServiceParams(method, params), params);
+  assert.deepEqual(validateDomainServiceResult(method, page(item), params), page(item));
+  expectCode(() => validateDomainServiceParams(method, { ...params, previewSinceMs: -1 }), "INVALID_PARAMS");
+  expectCode(() => validateDomainServiceResult(method, page(item), legacy), "DOMAIN_RESPONSE_INVALID");
+  expectCode(() => validateDomainServiceResult(method, page(item), { ...params, previewSinceMs: 115 }), "DOMAIN_RESPONSE_INVALID");
+  const { sessionKey, ...unbound } = item;
+  const { cronOutput, ...unconfirmed } = item;
+  for (const invalid of [
+    unbound, unconfirmed, { ...item, deliveryTarget: "group" },
+    { ...item, run: { ...item.run, resultSummary: "已有摘要" } },
+    { ...item, cronOutput: { version: 1, disposition: "silent", reason: "duplicate" } },
+    { ...item, replyPreview: "例".repeat(342) },
+  ]) {
+    expectCode(() => validateDomainServiceResult(method, page(invalid), params), "DOMAIN_RESPONSE_INVALID");
   }
 });
 

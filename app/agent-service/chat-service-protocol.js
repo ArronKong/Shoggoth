@@ -618,6 +618,10 @@ function validateListedSession(value) {
   if (Object.hasOwn(value || {}, "modelProviderRef")) return validateModelProviderField(value, validateListedSession);
   if (Object.hasOwn(value || {}, "parentSessionKey")) return validateParentSessionKeyField(value, validateListedSession);
   if (Object.hasOwn(value || {}, "forkSource")) return validateForkSourceField(value, validateListedSession);
+  if (value?.source === "companion") {
+    const { source, ...session } = value;
+    return { ...validateListedSession(session), source };
+  }
   if (value?.source === "codex-desktop") {
     const { source, codexDesktopWriter, ...session } = value;
     let writer;

@@ -80,12 +80,18 @@ function createAgentRuntimeBindingController({ productStore, chatSessionStore, g
         result = productStore.getAgentRuntimeBindings(profile.id);
       }
       else if (method === "agent.binding.add") {
+        if (!isRuntimeAvailable(params.spec.runtime)) throw serviceError("AGENT_BINDING_DISABLED", "Runtime is unavailable");
         if (!enabled && state.bindings.length >= 1) {
           throw serviceError("AGENT_BINDING_FEATURE_DISABLED", "多 Runtime Binding 尚未启用");
         }
         result = productStore.addAgentRuntimeBinding(params.profileId, params.spec,
           { operationId: params.operationId, revision: params.revision });
       } else if (method === "agent.binding.update") {
+        const target = state.bindings.find(binding => binding.id === params.bindingId);
+        if (target && !isRuntimeAvailable(target.runtime)
+          && (params.patch.enabled === true || Object.hasOwn(params.patch, "runtimeAccountId"))) {
+          throw serviceError("AGENT_BINDING_DISABLED", "Runtime is unavailable");
+        }
         if (params.patch.enabled === false) assertUnused(params.profileId, params.bindingId, { disabling: true });
         if (Object.hasOwn(params.patch, "runtimeAccountId")) assertUnused(params.profileId, params.bindingId);
         result = productStore.updateAgentRuntimeBinding(params.profileId, params.bindingId, params.patch,
@@ -94,6 +100,8 @@ function createAgentRuntimeBindingController({ productStore, chatSessionStore, g
         assertUnused(params.profileId, params.bindingId);
         result = productStore.removeAgentRuntimeBinding(params.profileId, params.bindingId, { revision: params.revision });
       } else {
+        const target = state.bindings.find(binding => binding.id === params.bindingId);
+        if (target && !isRuntimeAvailable(target.runtime)) throw serviceError("AGENT_BINDING_DISABLED", "Runtime is unavailable");
         result = productStore.setAgentDefaultBinding(params.profileId, params.bindingId, { revision: params.revision });
       }
       return finish(result);

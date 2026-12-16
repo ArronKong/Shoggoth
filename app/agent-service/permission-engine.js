@@ -102,7 +102,8 @@ class PermissionEngine {
     return {
       registryRevision: this.toolRegistry.revision,
       revision: this.revision,
-      tools: this.toolRegistry.list().filter((tool) => tool.modelVisible !== false).map((tool) => ({
+      tools: (this.toolRegistry.permissionMetadata?.() ?? this.toolRegistry.list())
+        .filter((tool) => tool.modelVisible !== false).map((tool) => ({
         name: tool.tool,
         domain: tool.domain,
         description: tool.description,
