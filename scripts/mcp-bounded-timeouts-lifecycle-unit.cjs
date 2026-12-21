@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { NativeMcpClientManager, StdioMcpClient, RemoteMcpClient } = require("../app/agent-service/native-mcp-client-manager");
+const { McpProductToolController } = require("../app/agent-service/mcp-product-tool-controller");
 
 const STDIO_MULTI_BEHAVIOR_SERVER = `
 const readline = require("node:readline");
@@ -226,4 +227,98 @@ test("remote SDK renews progress without retrying a silent call or imposing a to
   assert.equal(calls, 2);
   await manager.close();
   await assert.rejects(client.callTool("op", {}), { code: "MCP_SERVER_EXITED" });
+});
+
+test("McpProductToolController bounds non-approval mcp_server_call while exempting interactive user approvals", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "sgh-mcp-ctrl-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const profile = { id: "profile-a", enabled: true, runtime: "codex", permissionPolicy: { approvalPolicy: "never" } };
+  const run = { id: "run-a", profileId: "profile-a" };
+  let capturedSignal = null;
+  let approvalInvoked = false;
+  const spec = {
+    id: "srv-a",
+    name: "srv-a",
+    enabled: true,
+    secretRef: null,
+    transport: { kind: "remote", protocol: "streamable-http", url: "https://example.test/mcp" },
+    auth: { kind: "none" },
+    updatedAt: 1,
+  };
+  const nativeMcpStore = {
+    revision: 1,
+    list: () => [spec],
+    get: id => (id === spec.id ? spec : null),
+    getPrivate: id => (id === spec.id ? spec : null),
+    prepare: s => s,
+    register: () => ({}),
+    remove: () => ({}),
+  };
+  const nativeMcpClientManager = {
+    probe: async () => [],
+    closeServer: async () => {},
+    listTools: async () => [{ name: "slow_tool", inputSchema: { type: "object" } }],
+    callTool: async (_id, toolName, _args, opts) => {
+      capturedSignal = opts.signal;
+      if (toolName === "approval_tool") {
+        approvalInvoked = true;
+        const approved = await opts.requestApproval("Confirm action?", opts.signal);
+        assert.equal(approved, true);
+        return { content: [{ type: "text", text: "approved-and-done" }] };
+      }
+      return new Promise((_resolve, reject) => {
+        const activeIo = setTimeout(() => {}, 5000);
+        opts.signal?.addEventListener("abort", () => {
+          clearTimeout(activeIo);
+          reject(new Error("aborted"));
+        }, { once: true });
+      });
+    },
+  };
+  const controller = new McpProductToolController({
+    productStore: {
+      getAgentProfile: () => profile,
+      listAgentProfiles: () => [profile],
+      addRunNote: () => {},
+      lookupMcpToolCall: () => null,
+      beginMcpToolCall: () => {},
+      completeMcpToolCall: () => {},
+    },
+    domainController: { handle: async () => ({}) },
+    kanbanStore: {
+      getBoard: () => null, getCard: () => null, listCardRunLinks: () => [],
+      getCardRunLinkByRunId: () => null, addComment: () => {}, addArtifact: () => {}, listArtifacts: () => [],
+    },
+    kanbanRunService: { requestCompletionFromAgent: async () => ({}) },
+    cronStore: { getJob: () => null },
+    workDispatcher: { getRun: () => run },
+    toolRegistry: { get: () => ({ name: "mcp_server_call", risk: "write" }), publicProjection: () => ({ tools: [] }) },
+    permissionEngine: { authorize: () => true, profileProjection: () => ({ tools: [] }) },
+    notificationSender: async () => {},
+    isSensitiveValue: () => false,
+    artifactRoot: root,
+    nativeMcpStore,
+    nativeMcpClientManager,
+    mcpServerCallTimeoutMs: 70,
+    requestGoogleWorkspaceApproval: async () => {
+      await new Promise(r => setTimeout(r, 150));
+      return { approved: true };
+    },
+  });
+  const authority = { profileId: "profile-a", callId: "00000000-0000-4000-8000-000000000001", confirmation: true };
+  const scope = { runId: "run-a", assertCurrent: () => {} };
+
+  await assert.rejects(
+    controller.executionContext.run(scope, () => controller.handle("mcp_server_call", {
+      serverId: "srv-a", toolName: "slow_tool", arguments: {},
+    }, authority)),
+    { code: "MCP_SERVER_TIMEOUT" },
+  );
+  assert.equal(capturedSignal.aborted, true);
+
+  const approvedResult = await controller.executionContext.run(scope, () => controller.handle("mcp_server_call", {
+    serverId: "srv-a", toolName: "approval_tool", arguments: { service: "gmail", action: "send", parameters: {} },
+  }, { ...authority, callId: "00000000-0000-4000-8000-000000000002" }));
+  assert.equal(approvalInvoked, true);
+  assert.equal(approvedResult.result.content[0].text, "approved-and-done");
 });
