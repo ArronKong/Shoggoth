@@ -163,6 +163,11 @@ test("启动历史分页须携带已核对的 Profile 和 Binding，审计请求
   assert.deepEqual(validateChatServiceParams("chat.history", page), page);
   expectCode(() => validateChatServiceParams("chat.history", { ...page, startup }), "INVALID_PARAMS");
   expectCode(() => validateChatServiceParams("chat.history", { ...page, auditRunId: "run" }), "INVALID_PARAMS");
+  const report = { sessionKey: SESSION_KEY, cursor: null, limit: 10, cronReportRunId: "run" };
+  assert.deepEqual(validateChatServiceParams("chat.history", report), report);
+  for (const invalid of [{ ...report, auditRunId: "run" }, { ...report, startup: page.startup }, { ...report, cronReportRunId: "" }]) {
+    expectCode(() => validateChatServiceParams("chat.history", invalid), "INVALID_PARAMS");
+  }
   expectCode(() => validateChatServiceParams("chat.history.target", { ...target, startup: { ...startup, instanceNonce: "" } }), "INVALID_PARAMS");
   expectCode(() => validateChatServiceResult("chat.history.target", { ...binding, runtimeBindingId: "unverified" }), "CHAT_RESPONSE_INVALID");
 });

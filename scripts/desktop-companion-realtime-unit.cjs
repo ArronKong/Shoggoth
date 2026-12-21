@@ -10,7 +10,7 @@ const { createCompanionVoice } = require("../app/desktop-companion-voice");
 const { createVoiceContext } = require("../app/desktop-companion-context");
 const { findModel } = require("../app/desktop-companion-providers");
 const { safeStorage } = require("./desktop-companion-voice-fixture.cjs");
-const live = "gpt-live-1.1", realtime = "gpt-realtime-2.1";
+const live = "gpt-live-1.2", realtime = "gpt-realtime-2.1";
 const qwen = "qwen3.8-omni-flash-realtime", gemini = "gemini-4-live";
 const key = "private-openai-fixture";
 const sample = Buffer.alloc(9600, 1);
@@ -82,6 +82,7 @@ test("a fixed Live sample buffers audio until session.started, sends bounded OCR
   turn.push(sample);
   turn.screen({ screenText, data: "never-forward-this-jpeg" });
   assert.deepEqual(events.map(ev => ev.type), ["session.start"]);
+  assert.equal(events[0].session.model, live);
   assert.equal(events[0].session.store, false);
   assert.equal(events[0].session.delegation.type, "client");
   emit("session.started");
@@ -202,6 +203,8 @@ test("Realtime commits one checked image before responding and drains native aud
   start();
   turn.push(sample, true);
   assert.equal(events[0].session.audio.input.turn_detection, null);
+  assert.equal(events[0].session.model, realtime);
+  assert.equal(events[0].session.audio.input.transcription.model, "gpt-transcribe");
   assert.deepEqual(events.map(ev => ev.type), ["session.update", "input_audio_buffer.append"]);
   turn.screen({ data: "aaaa" });
   turn.screen({ data: "bbbb" });
@@ -247,11 +250,12 @@ test("close and status errors reject once, without forwarding provider payloads 
 
 test("legacy OpenAI keys stay usable, providers keep separate opt-ins and keys are bound to the Beijing workspace", async () => {
   const sealed = await safeStorage.encryptStringAsync(JSON.stringify({ destination: "wss://api.openai.com/v1", apiKey: key }));
-  let record = { realtime: { model: live, voice: "cedar", enabled: true, sealed: sealed.toString("base64") } };
+  let record = { realtime: { model: "gpt-live-1.1", voice: "cedar", enabled: true, sealed: sealed.toString("base64") } };
   const voice = createCompanionVoice({ safeStorage,
     configStore: { readCompanionVoice: () => record, writeCompanionVoice: value => { record = value; } } });
   assert.equal((await voice.loadRealtime()).apiKey, key);
   assert.ok(!voice.realtime().agentContext);
+  assert.deepEqual(voice.realtime(), { model: live, voice: "cedar", enabled: true });
   const google = { model: gemini, voice: "Puck", agentContext: true };
   const ali = { model: qwen, voice: "Tina", workspaceId: "ws-id", agentContext: false };
   await assert.rejects(voice.saveRealtime(google), { code: "VOICE_KEY" });
@@ -361,6 +365,37 @@ test("disabled sharing rejects even a stale snapshot and never exposes a recall 
 });
 
 const delivery = { pace: "slow", style: "gentle", emotion: "expressive", length: "detailed", custom: "重点前停顿。" };
+test("saved Live 1.1 resolves to 1.2 without writing, changing consent or borrowing the Realtime preset", async t => {
+  const fs = require("node:fs"), path = require("node:path");
+  const tmp = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "sg-openai-upgrade-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const configStore = require("../app/core/config-store").createConfigStore(path.join(tmp, "config.json"));
+  const voice = createCompanionVoice({ safeStorage, configStore });
+  const old = "gpt-live-1.1";
+  const sealed = (await safeStorage.encryptStringAsync(JSON.stringify({ destination: "wss://api.openai.com/v1", apiKey: key }))).toString("base64");
+  const preset = { voice: "meridian", expression: delivery };
+  const openai = { model: old, voice: preset.voice, sealed, agentContext: true,
+    presets: { [old]: preset, [realtime]: { voice: "cedar" } } };
+  const original = { realtime: { model: old, enabled: true, providers: { openai } } };
+  configStore.writeCompanionVoice(original);
+  assert.equal(configStore.readCompanionAccess().realtime, live);
+  assert.equal(configStore.readCompanionAccess().share, true);
+  assert.deepEqual(await voice.loadRealtime(), { model: live, ...preset, enabled: true, apiKey: key, agentContext: true });
+  const models = voice.realtimeModels().filter(item => item.provider === "openai");
+  assert.deepEqual(models.map(item => item.model).sort(), [live, realtime]);
+  assert.equal(models.find(item => item.model === realtime).saved.voice, "cedar");
+  assert.equal((await voice.previewProfile({ model: old, voice: preset.voice })).model, live);
+  for (const name of ["bailin", "tanyang"]) {
+    assert.equal((await voice.previewProfile({ model: live, voice: name })).voice, name);
+    await assert.rejects(voice.previewProfile({ model: realtime, voice: name }), { code: "VOICE_MODEL" });
+  }
+  assert.deepEqual(configStore.readCompanionVoice(), original);
+  await voice.saveRealtime({ model: live, voice: "bossa", agentContext: false });
+  assert.deepEqual(voice.realtime(), { model: live, voice: "bossa", enabled: true, agentContext: false });
+  assert.equal(configStore.readCompanionVoice().realtime.providers.openai.sealed, sealed);
+  assert.equal(configStore.readCompanionAccess().share, false);
+});
+
 test("delivery belongs to the individual model, with no implicit consent or persistence from an audition", async () => {
   let record;
   const voice = createCompanionVoice({ safeStorage, configStore: {

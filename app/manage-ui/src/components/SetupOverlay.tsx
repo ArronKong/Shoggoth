@@ -45,7 +45,7 @@ import {
   matchEndpointPreset,
   type ShoggothEndpointApi,
 } from "../lib/endpointPresets";
-import { providerOperationId } from "../lib/shoggothProvider";
+import { endpointDefaults, providerOperationId } from "../lib/shoggothProvider";
 import styles from "./SetupOverlay.module.css";
 
 const SPLASH_MS = 1200; // Logo 页至少停留
@@ -146,7 +146,9 @@ function CustomEndpointForm({ profileId, onConfigured }: {
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [fetched, setFetched] = useState<string[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelected] = useState<string[] | null>(null);
+  const [suggested, setSuggested] = useState<string[]>([]);
+  const selected = selection ?? suggested;
   const [modelQuery, setModelQuery] = useState("");
   const [manual, setManual] = useState("");
   const chipsRef = useRef<HTMLDivElement>(null);
@@ -162,9 +164,11 @@ function CustomEndpointForm({ profileId, onConfigured }: {
   const typed = manual.trim();
   const activePresetId = matchEndpointPreset(baseUrl, api);
 
-  // 与模型页端点弹窗一致：输入停顿 700ms 再拉取；改 URL / Key / 协议作废上一次的结果（已选的保留）。
+  // URL、Key 或协议变化时，不能把之前账号或协议的模型带入新端点。
+  useEffect(() => { setSelected(null); }, [url, key, api]);
   useEffect(() => {
     setFetched([]);
+    setSuggested([]);
     setFetchNote(null);
     setFetching(false);
     if (!fetchableUrl(url)) return;
@@ -179,7 +183,7 @@ function CustomEndpointForm({ profileId, onConfigured }: {
         if (abort.signal.aborted) return;
         const found = result.models ?? [];
         setFetched(found);
-        if (found.length === 1) setSelected((current) => current.length > 0 ? current : found);
+        if (result.ok) setSuggested(result.suggestedModels ?? (found.length === 1 ? found : []));
         setFetchNote(!result.ok
           ? t(result.code === "authentication_failed"
             ? "models.settings.endpoints.fetchAuthFailed" : "models.settings.endpoints.fetchFailed")
@@ -202,13 +206,13 @@ function CustomEndpointForm({ profileId, onConfigured }: {
   const visibleChips = normalizedQuery
     ? chips.filter((id) => id.toLowerCase().includes(normalizedQuery))
     : chips;
-  const toggle = (id: string) => setSelected((current) =>
-    current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
+  const toggle = (id: string) => setSelected(
+    selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id]);
   const addManual = () => {
     if (!typed) return;
     revealRef.current = typed;
     setRevealTick((n) => n + 1);
-    setSelected((current) => current.includes(typed) ? current : [...current, typed]);
+    setSelected(selected.includes(typed) ? selected : [...selected, typed]);
     setManual("");
   };
   // 模型多时标签区会滚动，手动添加的不滑动看不到：渲染后把它滚进可见范围。
@@ -238,16 +242,17 @@ function CustomEndpointForm({ profileId, onConfigured }: {
       // 同一地址已有端点（比如上次保存后校验没通过）就沿用它并保留原有模型；
       // 否则按域名生成不重复的 Provider ID。
       const { endpoints } = await listCustomEndpoints("shoggoth", profileId ?? undefined, { refreshAuth: false });
-      const bare = (value: string) => value.trim().replace(/\/+$/, "");
+      const bare = (value: string) => {
+        const root = new URL(value.trim()).href.replace(/\/+$/, "");
+        return root === "https://api.openai.com" ? root + "/v1" : root;
+      };
       const existing = endpoints.find((entry) => bare(entry.baseUrl) === bare(url));
-      const host = new URL(url).hostname;
-      const base = host.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase() || "custom-endpoint";
-      let id = existing?.id ?? base;
-      for (let n = 2; !existing && endpoints.some((entry) => entry.id === id); n += 1) id = `${base}-${n}`;
+      const { id, name } = existing ?? endpointDefaults(url, endpoints);
       await measureTelemetry("model_save", "shoggoth", async () => {
         await saveCustomEndpoint("shoggoth", profileId ?? undefined, {
           id,
-          name: host || id,
+          name,
+          ...(!existing ? { creationId: providerOperationId("endpoint-create") } : {}),
           baseUrl: url,
           api,
           model: selected[0],

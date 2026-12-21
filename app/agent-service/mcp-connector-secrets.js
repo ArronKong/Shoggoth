@@ -55,11 +55,15 @@ class McpConnectorSecrets {
     try { await this.secretStore.put(ref, JSON.stringify(verified), { kind: "mcp-oauth" }); } catch { fail("MCP_CREDENTIALS_LOCKED"); }
     return ref;
   }
-  async write(id, patch) {
+  async write(id, patch, { expectedOAuthToken } = {}) {
     const ref = normalizeRef(id), verified = validateSecrets(patch);
     const previous = this.queues.get(ref) || Promise.resolve();
     const operation = previous.catch(() => {}).then(async () => {
       const current = await this.get(ref) || {};
+      // Compare under the same queue that commits interactive sign-ins. A
+      // refresh finishing late must not overwrite or clear a newer grant.
+      if (expectedOAuthToken && (current.oauthToken?.access_token !== expectedOAuthToken.access_token
+        || current.oauthToken?.refresh_token !== expectedOAuthToken.refresh_token)) fail("MCP_OAUTH_CANCELLED");
       const next = { ...current, ...verified };
       for (const map of ["env", "headers", "query"]) if (verified[map] && current[map]) next[map] = { ...current[map], ...verified[map] };
       for (const key of Object.keys(next)) if (next[key] === null) delete next[key];

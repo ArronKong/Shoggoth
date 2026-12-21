@@ -78,6 +78,7 @@ async function fixture({ language = 'zh-CN', target = { registryName }, initialS
   };
   const Dialog = load('../app/manage-ui/src/pages/McpConnectorDialog.tsx', common, globals).default;
   const Requests = load('../app/manage-ui/src/components/McpConnectionRequests.tsx', { ...common,
+    './ActionIcons': load('../app/manage-ui/src/components/ActionIcons.tsx'),
     '../lib/useStickyState': sticky, '../lib/usePendingConnectors': pending,
     '../pages/McpConnectorDialog': { __esModule: true, default: Dialog },
   }, globals).default;

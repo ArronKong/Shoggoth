@@ -1,3 +1,4 @@
+import { IconClose } from "../components/ActionIcons";
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { revealAttachment } from '../api/client';
@@ -248,7 +249,7 @@ function AttachmentPreview({ item, motion, compact, disabled, onRemove, onOpen }
     </button> : <><MediaFilename name={item.name} onOpen={onOpen} />
       {audio ? <AudioAttachment item={item} /> : <VisualAttachment key={`${item.id}:${motion?.id || ''}`} item={item} motion={motion} compact={compact} onOpen={onOpen} onAudioOnly={() => setAudioOnly(true)} />}</>}
     {onRemove && <button type="button" className={styles.remove} disabled={disabled} aria-label={t('inspiration.media.remove', { name: item.name })}
-      onClick={() => onRemove([item.id, ...(motion ? [motion.id] : [])])}><span aria-hidden="true">×</span></button>}
+      onClick={() => onRemove([item.id, ...(motion ? [motion.id] : [])])}><IconClose /></button>}
   </div>;
 }
 
