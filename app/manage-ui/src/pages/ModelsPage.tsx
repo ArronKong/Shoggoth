@@ -1326,7 +1326,7 @@ export default function ModelsPage() {
   };
 
   return (
-    <div className="page management-page models-page">
+    <div className="page management-page models-page" data-page-scroll="">
       {/* 统计进副标题、搜索进页头右槽（规范 §2）。凭证层形态下这一页讲的是端点与
           provider 的规模，不讲主模型——那是 per-agent 的事，归「代理」页概览。 */}
       <PageHead

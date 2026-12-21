@@ -63,12 +63,25 @@
 .captureError { width: min(var(--typewriter-paper-width), 486px); margin: 18px auto 0; }
 .wall { flex: 1; padding-top: 64px; min-width: 0; }
 .toolbar, .cardFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.toolbarAnchor { height: 1px; margin-bottom: -1px; }
+.toolbarAnchor {
+  height: 1px;
+  margin-bottom: -1px;
+  view-timeline: --notes-start block;
+  view-timeline-inset: var(--wall-sticky-top) 0;
+}
 .filterGroup { display: flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
 .growthNoticeSlot { display: flex; flex: none; }
 .growthNoticeSlot:empty { display: none; }
 .toolbar { position: sticky; top: var(--wall-sticky-top); z-index: 10; flex-wrap: wrap; margin-bottom: 19px; background: var(--studio-wall); }
-.toolbar[data-stuck]::before { content: ''; position: absolute; z-index: -1; inset: calc(-1 * var(--wall-sticky-top)) calc(-1 * var(--studio-inset)) -16px 0; background: var(--studio-wall); pointer-events: none; }
+.toolbar[data-stuck]::before {
+  content: '';
+  anchor-name: --notes-header;
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--wall-sticky-top)) calc(-1 * var(--studio-inset)) -16px 0;
+  background: var(--studio-wall);
+  pointer-events: none;
+}
 .wallControls { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-left: auto; }
 .page .filterTabs { --ui-text-1: light-dark(#000, #fff); --ft-color: light-dark(#000, #fff); --ui-surface-1: light-dark(#fff, #000); flex-wrap: nowrap; flex-shrink: 0; padding: 7px; gap: 0; }
 .filterTabs [role=tab] { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-height: 32px; padding: 8px; }

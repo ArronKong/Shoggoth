@@ -6,7 +6,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { resolveGoogleWorkspaceCli, signedIn } = require("./agent-service/google-workspace-cli");
+const { resolveGoogleWorkspaceCli, googleAccountStatus } = require("./agent-service/google-workspace-cli");
 const { validateDesktopPreset } = require("./agent-service/mcp-desktop-presets");
 const { readGoogleWorkspaceClient, sameGoogleDesktopClient } = require("./agent-service/google-desktop-client");
 const { serviceError } = require("./agent-service/security");
@@ -30,7 +30,7 @@ async function googleWorkspaceStatus({ resolve = verifiedCommand, run = runFile 
   try { command = resolve(); }
   catch (error) { if (error.code === "MCP_PACKAGE_RUNTIME_MISSING") return { state: "missing" }; throw error; }
   const { stdout } = await run(command, ["auth", "status"], { timeout: 12000, maxBuffer: OUTPUT_LIMIT, encoding: "utf8" });
-  return { state: signedIn(stdout) ? "signedIn" : "signedOut" };
+  return googleAccountStatus(stdout);
 }
 
 async function installGoogleWorkspaceCli({ homeDir, signal, arch = process.arch, run = runFile }) {
@@ -170,7 +170,7 @@ class GoogleWorkspaceSetup {
     const configured = workspaceNeedsSetup || status.state === "signedIn" || status.state !== "missing"
       && await fs.stat(path.join(this.homeDir, "Library", "Application Support", "gwscli", "client_credentials.json")).then(s => s.isFile(), () => false);
     this.lastAccount = { state: status.state === "signedIn" && workspaceNeedsSetup ? "signedOut" : status.state, configured,
-      ...(workspaceNeedsSetup ? { workspaceNeedsSetup } : {}) };
+      ...(workspaceNeedsSetup ? { workspaceNeedsSetup } : status.gmailSendMissing ? { gmailSendMissing: true } : {}) };
     return this.lastAccount;
   }
 

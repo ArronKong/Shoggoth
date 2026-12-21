@@ -1,15 +1,33 @@
 "use strict";
 const test = require("node:test"), assert = require("node:assert/strict"), fs=require("node:fs"),os=require("node:os"),path=require("node:path");
-const {HeartbeatDocumentStore,parseHeartbeat,DEFAULT_HEARTBEAT,EMPTY_REVISION}=require("../app/agent-service/heartbeat-document");
+const {HeartbeatDocumentStore,parseHeartbeat,EMPTY_REVISION}=require("../app/agent-service/heartbeat-document");
 const {ProactiveStore}=require("../app/agent-service/proactive-store");
 const {resolveServicePaths}=require("../app/agent-service/paths");
 const {validateParams,validateResult,validateResponse}=require("../app/agent-service/proactive-service-protocol");
 test("empty templates skip; explicit web declarations are bounded and validated",()=>{
- assert.equal(parseHeartbeat(DEFAULT_HEARTBEAT).empty,true);
+ assert.equal(parseHeartbeat(require("./fixtures/shoggoth-defaults-v6.json").HEARTBEAT).empty,true);
  assert.equal(parseHeartbeat("# Review\n<!-- notes -->\n- [ ]\n").empty,true);
  const value=parseHeartbeat("---\nweb:\n  - kind: fetch\n    url: https://example.com\n  - kind: search\n    query: new releases\n---\nNotify only if a new release is published.");
  assert.equal(value.web.length,2);assert.equal(value.empty,false);
  for(const source of ["---\nweb: !!js/function 'oops'\n---\n", "---\nweb:\n - kind: fetch\n   url: file:///etc/passwd\n---\n", "---\nweb:\n - kind: shell\n   command: rm\n---\n"])assert.throws(()=>parseHeartbeat(source));
+});
+test("localized defaults remove only the v7 Spark Notes section and leave no active checks", () => {
+ const { HEARTBEAT } = require("../app/agent-service/data/agent-document-templates.json");
+ for (const [locale, lines] of Object.entries(require("../app/agent-service/data/heartbeat-v7.json"))) {
+  const template = lines.join("\n");
+  const heading = locale === "zh-CN" ? "## 灵感便签状态检查" : "## Spark Notes status check";
+  const start = lines.indexOf(heading), end = lines.indexOf("<!--");
+  assert.ok(start > 0 && end > start && lines.indexOf("-->") > end, locale);
+  assert.deepEqual(lines.slice(start + 1, end).filter(Boolean), locale === "zh-CN"
+   ? ["检查我的灵感便签，有执行失败或需要我确认的任务时提醒我。", "没有变化时保持安静。"]
+   : ["Check my Spark Notes and let me know if a task has failed or needs my confirmation.", "Stay quiet if nothing has changed."]);
+  assert.doesNotMatch(template, /inspiration:|^web:|^---$/mu);
+  assert.deepEqual(parseHeartbeat(template), { body: template, empty: false, inspiration: true, web: [] });
+  const remaining = [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+  assert.equal(HEARTBEAT[locale].join("\n"), remaining);
+  assert.deepEqual(parseHeartbeat(remaining), { body: remaining, empty: true, inspiration: false, web: [] });
+  assert.equal(parseHeartbeat(template.replace(heading, "")).inspiration, false, locale);
+ }
 });
 test("only a declared Spark Notes status source is collected", () => {
  const section = "## 灵感便签状态检查与合并汇报\n检查未归档便签。";
@@ -25,7 +43,7 @@ test("documents are per-Agent, optimistic and do not initialize files on read",t
  const root=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),"sg-heartbeat-doc-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const paths=resolveServicePaths({trustedRoot:root,stateRoot:path.join(root,"state"),profileRoot:path.join(root,"profile"),cacheRoot:path.join(root,"cache")});
  const docs=new HeartbeatDocumentStore({paths,productStore:{getAgentProfile:id=>["a","b"].includes(id)?{id}:null}});
- const initial=docs.read("a");assert.equal(initial.revision,EMPTY_REVISION);assert.equal(fs.existsSync(path.join(paths.agentsDir,"a","HEARTBEAT.md")),false);
+ const initial=docs.read("a");assert.equal(initial.revision,EMPTY_REVISION);assert.equal(parseHeartbeat(initial.content).empty,true);assert.equal(fs.existsSync(path.join(paths.agentsDir,"a","HEARTBEAT.md")),false);
  const next=docs.write("a","# Checks\nRead project status.",initial.revision);assert.equal(next.missing,false);assert.equal(docs.read("b").missing,true);
  assert.throws(()=>docs.write("a","Lost edit",initial.revision),{code:"PROACTIVE_REVISION_CONFLICT"});
  fs.writeFileSync(path.join(paths.agentsDir,"a","HEARTBEAT.md"),"External editor changed rules.");

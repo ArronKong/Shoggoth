@@ -439,7 +439,7 @@ class ConditionWatchStore {
     const total = this.db.prepare("SELECT count(*) AS count FROM watches").get().count;
     const owned = this.db.prepare("SELECT count(*) AS count FROM watches WHERE profile_id=? AND state!='completed'").get(target.profileId).count;
     if (total >= 128 || owned >= 100) fail("WATCH_CAPACITY");
-    return this.#put({ id, target, definition, ...(isGmail(definition.source) && { mailDelivery: definition.stopAfterDelivery ? "immediate" : definition.source.mail?.delivery ?? "digest" }), state: "draft", revision: 1, version: 1, epoch: 1,
+    return this.#put({ id, target, definition, ...(isGmail(definition.source) && { mailDelivery: definition.stopAfterDelivery || definition.action === "agent_run" ? "immediate" : definition.source.mail?.delivery ?? "digest" }), state: "draft", revision: 1, version: 1, epoch: 1,
       nextDueAt: null, anchorAt: null, test: null, binding: null, checkpoint: null, failure: null,
       reason: null, createdAt: this.now(), updatedAt: this.now() });
   }
@@ -526,7 +526,12 @@ class ConditionWatchStore {
       // Dependent plans refer to the previous epoch. Do not leave their
       // steps waiting for facts which that epoch can never publish again.
       if (this.hasFollowUps && live.state === "enabled") this.followUps.updateSequencesInTransaction(live);
-      this.#revoke(live,"definition_changed");
+      // An ingress receipt already owns each event ID. A delivery edit must
+      // not strand an unclaimed hit behind its own duplicate protection.
+      const carry = prior.action === "agent_run" && isEventSource(prior.source)
+        && prior.delivery?.every && definition.delivery?.every
+        && keys.every(k => ["delivery", "name", "reviewFirst"].includes(k));
+      this.#revoke(live, "definition_changed", carry ? { definition, target } : null);
       let checkpoint = live.checkpoint;
       if (moved && daily) checkpoint = dailyRescheduleCheckpoint(live, definition, now);
       else if (moved && !activity) {
@@ -555,7 +560,7 @@ class ConditionWatchStore {
       return this.#put({ ...live, target, definition, binding, checkpoint, nextDueAt, ...dailyTiming,
         anchorAt: moved || changed("intervalMs") ? now : live.anchorAt,
         ...((moved || pageChange) && !live.failure && { reason: null }),
-        ...(isGmail(definition.source) && { mailDelivery: definition.stopAfterDelivery ? "immediate" : definition.source.mail?.delivery ?? "digest" }),
+        ...(isGmail(definition.source) && { mailDelivery: definition.stopAfterDelivery || definition.action === "agent_run" ? "immediate" : definition.source.mail?.delivery ?? "digest" }),
         revision: live.revision + 1, version: live.version + 1, epoch: live.epoch + 1,
         test: null, updatedAt: now }, keys);
     });
@@ -574,7 +579,7 @@ class ConditionWatchStore {
     const changed = definitionKey(definition) !== definitionKey(watch.definition);
     const intervalChanged = definition.intervalMs !== watch.definition.intervalMs;
     const now = this.now();
-    const mailDelivery = isGmail(definition.source) ? definition.stopAfterDelivery ? "immediate"
+    const mailDelivery = isGmail(definition.source) ? definition.stopAfterDelivery || definition.action === "agent_run" ? "immediate"
       : definition.source.mail?.delivery ?? (isGmail(watch.definition.source) ? watch.mailDelivery ?? "immediate" : "digest") : null;
     const patch = { definition, mailDelivery, revision: watch.revision + 1, updatedAt: now };
     if (updateMessageId && (changed || intervalChanged || definition.name !== watch.definition.name)) {
@@ -711,13 +716,24 @@ class ConditionWatchStore {
       .get(id, "setup:" + id, "enable:" + digest([id, runId]), start, finish ?? this.now(), id).n === 2;
   }
 
-  #revoke(watch, reason) {
+  #revoke(watch, reason, carry = null) {
     const now = this.now();
     const checks = this.db.prepare("SELECT data FROM checks WHERE watch_id=? AND state='reading'").all(watch.id);
     for (const row of checks) this.#settleCheck(parse(row), "canceled", reason, now);
     const events = this.db.prepare(`SELECT data FROM events WHERE watch_id=? AND state IN ${REVOCABLE}`).all(watch.id);
     for (const row of events) {
       const event = parse(row);
+      if (carry && event.epoch === watch.epoch && event.version === watch.version
+        && event.state === "review_queued" && !event.review && !event.execution && !event.supplementOf
+        && !event.reason && !event.attempts && !event.receipt) {
+        // An expanded grant is prospective. Let the original queue drain
+        // before accepting such a change, never widen a prior event's access.
+        if (["original", "attachments"].some(k => carry.definition.delivery[k] && !watch.definition.delivery[k]))
+          fail("WATCH_CONFLICT");
+        this.#putEvent({ ...event, epoch: watch.epoch + 1, version: watch.version + 1,
+          watchName: carry.definition.name, target: carry.target });
+        continue;
+      }
       const reconcile = ["writing", "needs_verification"].includes(event.state);
       this.#putEvent({ ...event, state: reconcile ? "needs_verification" : "canceled",
         reason, nextAt: reconcile ? now : null, reconcileOnly: reconcile,
@@ -785,6 +801,12 @@ class ConditionWatchStore {
       }
       for (const row of this.db.prepare("SELECT data FROM events WHERE state='reviewing'").all()) {
         const event = parse(row);
+        if (!restore && event.review?.mode === "agent_run") {
+          // Keep the operation key and its budget receipt. The dispatcher owns
+          // the terminal state even if the link back to this DB was interrupted.
+          this.#putEvent({ ...event, state: "review_queued", reason: "service_restarted", nextAt: now });
+          continue;
+        }
         if (!restore && event.review?.preparingMail === true) {
           this.db.prepare("DELETE FROM review_attempts WHERE operation_id=?").run(event.review.operationId);
           this.#putEvent({ ...event, state: "review_queued", reason: "service_restarted", nextAt: now });
@@ -838,12 +860,14 @@ class ConditionWatchStore {
       ORDER BY c.turn,c.next_at,c.id LIMIT ?`).all(now, limit).map(parse);
   }
 
-  nextWake() {
+  nextWake(dispatchAgentRuns = true) {
     this.#ready();
+    const paused = dispatchAgentRuns ? "" : `AND (state!='review_queued' OR watch_id NOT IN
+      (SELECT id FROM watches WHERE json_extract(data,'$.definition.action')='agent_run'))`;
     return this.db.prepare(`SELECT min(next_at) AS due FROM (
       SELECT min(next_at) AS next_at FROM watches WHERE state='enabled'
       UNION ALL SELECT min(json_extract(data,'$.mailSync.retryAt')) FROM watches WHERE state IN ('enabled','finishing')
-      UNION ALL SELECT min(next_at) FROM events WHERE state IN ('pending','writing','needs_verification','review_queued')
+      UNION ALL SELECT min(next_at) FROM events WHERE state IN ('pending','writing','needs_verification','review_queued') ${paused}
     )`).get().due;
   }
 
@@ -926,7 +950,8 @@ class ConditionWatchStore {
     if (incoming.occurredAt < watch.anchorAt || incoming.occurredAt < now - RETAIN_MS || (watch.definition.deadlineAt ?? Infinity) <= now) return;
     const deliveryKey = digest([watch.id, watch.binding.scope, incoming.triggerId, incoming.id]);
     const key = isGmail(watch.definition.source) && incoming.data.gmailId
-      ? digest([watch.id, watch.binding.scope, "gmail", incoming.data.gmailId]) : deliveryKey;
+      ? digest([watch.id, watch.binding.scope, "gmail", incoming.data.gmailId])
+      : evidence?.resource ? digest([watch.id, watch.binding.scope, evidence.resource.provider, evidence.resource.id]) : deliveryKey;
     return this.#write(() => {
       if (this.db.prepare("SELECT 1 FROM composio_receipts WHERE watch_id=? AND event_key IN (?,?)").get(watch.id, key, deliveryKey)) {
         if (key !== deliveryKey) this.db.prepare("INSERT OR IGNORE INTO composio_receipts VALUES(?,?,?)").run(watch.id, key, incoming.occurredAt);
@@ -1060,11 +1085,18 @@ class ConditionWatchStore {
 
   // Reserve before each external read or model submission. An interruption
   // can lose a reservation but cannot replay the same model request.
-  chargeInvestigation(watch, unit, evidence = null) {
+  chargeInvestigation(watch, unit, evidence = null, eventId = null) {
     return this.#write(() => {
       const saved = this.require(watch.id);
       if (saved.epoch !== watch.epoch || saved.version !== watch.version || !isInvestigation(saved.definition.source)
         || !["calls", "wakes", "reviews"].includes(unit)) fail("WATCH_CANCELED");
+      if (eventId) {
+        const event = this.event(eventId);
+        if (unit !== "reviews" || event?.state !== "reviewing" || event.watchId !== watch.id
+          || event.review.mode !== "agent_run" || event.evidence.version !== evidence.version) fail("WATCH_CANCELED");
+        if (event.investigationReserved) return;
+        this.#putEvent({ ...event, investigationReserved: true });
+      }
       const budget = { calls: 0, wakes: 0, reviews: 0, ...saved.budget };
       if (!Number.isSafeInteger(budget[unit]) || budget[unit] < 0 || ++budget[unit] > LIMITS[unit]) fail("WATCH_BUDGET_EXHAUSTED");
       let checkpoint = saved.checkpoint;
@@ -1178,13 +1210,13 @@ class ConditionWatchStore {
     if (!eventId) return null;
     const held = watch.state === "finishing";
     let batch = null;
-    if (evaluation.evidence.mail && watch.mailDelivery === "digest" && !watch.definition.stopAfterDelivery) {
+    if (watch.definition.action !== "agent_run" && evaluation.evidence.mail && watch.mailDelivery === "digest" && !watch.definition.stopAfterDelivery) {
       const open = parse(this.db.prepare("SELECT data FROM events WHERE watch_id=? AND state='review_queued' AND json_extract(data,'$.epoch')=? AND json_extract(data,'$.batch.until')>? ORDER BY seq DESC LIMIT 1")
         .get(watch.id, watch.epoch, now));
       batch = open?.batch ?? { id: eventId, until: now + 60000 };
     }
     const rule = !held && (watch.definition.action === "rule_notify"
-      || watch.definition.diagnosticLog && evaluation.evidence.stale === false);
+      || watch.definition.action !== "agent_run" && watch.definition.diagnosticLog && evaluation.evidence.stale === false);
     const event = { id: eventId, watchId: watch.id, watchName: watch.definition.name, epoch: watch.epoch, version: watch.version,
       state: held ? "waiting_for_prior_hit" : rule ? "pending" : "review_queued",
       ...(rule && { review: ruleReceipt(watch.definition, evaluation.evidence, now) }),
@@ -1228,6 +1260,14 @@ class ConditionWatchStore {
 
   trackingProblem(watch) {
     this.#ready();
+    if (watch.definition.action === "agent_run" && ["enabled", "finishing", "completed"].includes(watch.state)) {
+      const partial = parse(this.db.prepare(`SELECT data FROM events WHERE watch_id=? AND state='published' AND json_extract(data,'$.epoch')=?
+        AND json_array_length(data,'$.execution.missing')>0 AND json_extract(data,'$.supplementId') IS NULL ORDER BY seq LIMIT 1`).get(watch.id, watch.epoch));
+      const failed = parse(this.db.prepare(`SELECT data FROM events WHERE watch_id=? AND state='review_failed'
+        AND json_extract(data,'$.epoch')=? AND json_extract(data,'$.supplementOf') IS NOT NULL ORDER BY seq LIMIT 1`).get(watch.id, watch.epoch));
+      if (failed) return { reason: failed.reason ?? "WATCH_MAIL_EVIDENCE", retryEventId: failed.id };
+      if (partial) return { reason: "WATCH_MAIL_EVIDENCE", retryEventId: partial.id };
+    }
     if (!["enabled", "finishing"].includes(watch.state)) return null;
     let queries = this.#issueQueries.get(this.db);
     if (!queries) {
@@ -1269,6 +1309,8 @@ class ConditionWatchStore {
         || watch.checkpoint.submitted.length >= LIMITS.versions || (watch.budget?.reviews ?? 0) >= LIMITS.reviews
         || (watch.budget?.calls ?? 0) >= LIMITS.calls)) return false;
     const review = event.review;
+    if (watch.definition.action === "agent_run") return event.state === "blocked" && !!review?.decision
+      || event.state === "review_failed" && !event.execution?.runId;
     if (!at(review?.finishedAt)) return false;
     if (event.state === "blocked") {
       if (event.reason !== "WATCH_DELIVERY_UNAVAILABLE" || !(event.attempts >= 4)
@@ -1289,18 +1331,21 @@ class ConditionWatchStore {
       && (event.state === "blocked" || usage.pending < MAX_PENDING);
   }
 
-  #pendingEvents(now, limit, review) {
+  #pendingEvents(now, limit, review, dispatchAgentRuns = true) {
     this.#ready();
+    // Apply rollback before ranking so queued Agent runs cannot displace
+    // every eligible review on the same profile.
+    const eligible = dispatchAgentRuns ? "" : "AND json_extract(w.data,'$.definition.action') IS NOT 'agent_run'";
     const ready = review ? "e.state='review_queued'" : "e.state IN ('pending','writing','needs_verification')";
     return this.db.prepare(`WITH candidates AS (
       SELECT e.seq,e.next_at,row_number() OVER (PARTITION BY w.profile_id ORDER BY e.next_at,e.seq) AS turn
-      FROM events e JOIN watches w ON w.id=e.watch_id WHERE ${ready} AND e.next_at<=?)
+      FROM events e JOIN watches w ON w.id=e.watch_id WHERE ${ready} ${eligible} AND e.next_at<=?)
       SELECT e.data FROM candidates c JOIN events e ON e.seq=c.seq
       ORDER BY c.turn,c.next_at,c.seq LIMIT ?`).all(now, limit).map(parse);
   }
 
-  pendingReviews(now, limit) {
-    return this.#pendingEvents(now, limit, true);
+  pendingReviews(now, limit, dispatchAgentRuns = true) {
+    return this.#pendingEvents(now, limit, true, dispatchAgentRuns);
   }
 
   reviewGroup(event) {
@@ -1318,6 +1363,29 @@ class ConditionWatchStore {
     return group;
   }
 
+  latestExecution(watch) {
+    return parse(this.db.prepare("SELECT data FROM events WHERE watch_id=? AND json_extract(data,'$.version')=? AND json_extract(data,'$.epoch')=? ORDER BY seq DESC LIMIT 1")
+      .get(watch.id, watch.version, watch.epoch));
+  }
+
+  prepareExecutionRetry(eventId, operationId) {
+    this.#write(() => {
+      const row = this.event(eventId);
+      const failures = row?.evidenceFailures ?? 0;
+      const delay = [30000,120000,600000][failures];
+      if (delay && row?.state === "reviewing" && row.review.operationId === operationId && !row.execution?.runId)
+        this.#putEvent({ ...row, state: "review_queued", evidenceFailures: failures + 1, nextAt: this.now() + delay });
+    });
+  }
+
+  updateExecution(eventId, operationId, patch) {
+    return this.#write(() => {
+      const row = this.event(eventId);
+      if (row?.state !== "reviewing" || row.review.mode !== "agent_run" || row.review.operationId !== operationId) fail("WATCH_CANCELED");
+      return this.#putEvent({ ...row, execution: { ...row.execution, ...patch } });
+    });
+  }
+
   claimReview(eventId, route, unavailable = null, companions = []) {
     return this.#write(() => {
       const event = this.event(eventId);
@@ -1327,9 +1395,19 @@ class ConditionWatchStore {
         || row.epoch !== event.epoch || row.state !== "review_queued")) return null;
       const watch = this.get(event.watchId);
       if (!watch || watch.epoch !== event.epoch || watch.version !== event.version
-        || watch.definition.action !== "agent_review" || !["enabled", "finishing", "completed"].includes(watch.state)) {
+        || !["agent_run", "agent_review"].includes(watch.definition.action) || !["enabled", "finishing", "completed"].includes(watch.state)) {
         this.#putEvent({ ...event, state: "canceled", reason: "WATCH_CANCELED", nextAt: null });
         return null;
+      }
+      const full = watch.definition.action === "agent_run";
+      if (full && event.supplementOf && !unavailable) {
+        // A supplement resumes the original file import. It owns no model
+        // reservation and can retry after a one-shot watch has completed.
+        return this.#putEvent({ ...event, state: "reviewing", nextAt: null, reason: null,
+          review: { mode: "agent_run", operationId: "watch-event-" + event.id, startedAt: this.now(), decision: null, attempts: 0 } });
+      }
+      if (full && event.review?.mode === "agent_run" && !unavailable && route) {
+        return this.#putEvent({ ...event, state: "reviewing", nextAt: null, reason: null });
       }
       const now = this.now();
       const day = now - now % DAY_MS;
@@ -1348,13 +1426,13 @@ class ConditionWatchStore {
         return null;
       }
       const attempts = (event.review?.attempts ?? 0) + 1;
-      const operationId = `watch-review-${event.id}-${attempts}`;
+      const operationId = full ? "watch-event-" + event.id : `watch-review-${event.id}-${attempts}`;
       this.db.prepare("DELETE FROM review_attempts WHERE started_at<?").run(now - RETAIN_MS);
       this.db.prepare("INSERT INTO review_attempts(operation_id,watch_id,profile_id,started_at) VALUES(?,?,?,?)")
         .run(operationId, watch.id, profileId, now);
       const claimed = group.map(row => this.#putEvent({ ...row, state: "reviewing", reason: null, nextAt: null,
-        review: { operationId, fingerprint: route.fingerprint, bindingId: route.bindingId, runtime: route.runtime,
-          ...(isGmail(watch.definition.source) && { preparingMail: true }),
+        review: { ...(full && { mode: "agent_run" }), operationId, fingerprint: route.fingerprint, bindingId: route.bindingId, runtime: route.runtime,
+          ...(!full && isGmail(watch.definition.source) && { preparingMail: true }),
           requestedModel: route.model, model: null, attempts: (row.review?.attempts ?? 0) + 1, startedAt: now, finishedAt: null, usage: null, decision: null, note: null } }));
       return claimed[0];
     });
@@ -1538,7 +1616,9 @@ class ConditionWatchStore {
           this.#putEvent({ ...next, state: "review_queued", nextAt: now });
           return result;
         }
-        const expired = (watch.definition.deadlineAt ?? Infinity) <= now;
+        // A fixed window is already decided, even if the Agent elects to
+        // stay silent. Only open-ended one-shot subscriptions await a new hit.
+        const expired = (watch.definition.predicate.at ?? watch.definition.deadlineAt ?? Infinity) <= now;
         this.#put({ ...watch, state: expired ? "completed" : "enabled", reason: expired ? "deadline" : null,
           nextDueAt: expired ? null : nextSlot(watch, now), revision: watch.revision + 1, updatedAt: now });
       }
@@ -1570,6 +1650,25 @@ class ConditionWatchStore {
   }
 
   markWriting(event) { return this.#write(() => this.#putEvent({ ...event, state: "writing" })); }
+
+  // Only the unpublished answer has changed. Keep the exact execution,
+  // source imports and operation receipt, including across delivery retries.
+  revisePendingAnswer(event, { note, conversationHash, replyThroughSeq, files, usage }) {
+    return this.#write(() => {
+      const live = this.event(event.id);
+      const watch = this.get(event.watchId);
+      if (!live || live.state !== event.state || !["pending", "writing", "needs_verification"].includes(live.state)
+        || live.receipt || live.reconcileOnly || live.review?.mode !== "agent_run" || live.review.decision !== "report"
+        || live.review.operationId !== event.review.operationId || live.review.conversationHash !== event.review.conversationHash
+        || watch?.epoch !== live.epoch || watch.version !== live.version || live.execution?.replyVersion !== 1
+        || !Number.isSafeInteger(replyThroughSeq) || replyThroughSeq <= (live.execution.replyThroughSeq ?? live.execution.throughSeq)
+        || !note) fail("WATCH_CANCELED");
+      if (usage) this.db.prepare("UPDATE review_attempts SET input_tokens=?,output_tokens=? WHERE operation_id=?")
+        .run(usage.inputTokens, usage.outputTokens, live.review.operationId);
+      return this.#putEvent({ ...live, execution: { ...live.execution, files, replyThroughSeq },
+        review: { ...live.review, note, conversationHash, ...(usage && { usage }) } });
+    });
+  }
 
   settleDelivery(event, { receipt = null, proof, reason = null, uncertain = false, canceled = false, retryAt, budgetWait = false } = {}) {
     return this.#write(() => {
@@ -1610,7 +1709,7 @@ class ConditionWatchStore {
       }
       if (!receipt && canceled && watch?.epoch === current.epoch
         && ["WATCH_TARGET_INVALID","WATCH_SOURCE_DENIED"].includes(reason)) this.#block(watch, reason);
-      if (this.hasFollowUps && receipt?.kind === current.target.kind && watch && !current.leaderId && !current.reconcileOnly
+      if (this.hasFollowUps && !current.supplementOf && receipt?.kind === current.target.kind && watch && !current.leaderId && !current.reconcileOnly
         && current.review?.decision === "report" && current.target.sessionId === watch.target.sessionId
         && destinationKey(current.target) === destinationKey(watch.target)) {
         this.followUps.updateSequencesInTransaction(watch, { id: "notice-" + current.id,
@@ -1639,9 +1738,23 @@ class ConditionWatchStore {
     const event = this.event(eventId);
     if (!event || event.watchId !== watch.id) fail("WATCH_NOT_FOUND");
     if (event.dailyStats && event.batch.until > this.now()) fail("WATCH_CONFLICT");
+    if (watch.definition.action === "agent_run" && event.state === "published" && event.execution?.missing?.length
+      && !event.supplementId && watch.version === event.version && watch.epoch === event.epoch
+      && ["enabled","finishing","completed"].includes(watch.state)) {
+      const now = this.now(), id = digest(["supplement", event.id]);
+      const child = { id, watchId: event.watchId, watchName: event.watchName, epoch: event.epoch, version: event.version,
+        target: event.target, state: "review_queued", nextAt: now, attempts: 0, createdAt: now, receipt: null, reason: null,
+        evidence: event.evidence, supplementOf: event.supplementOf ?? event.id,
+        remaining: event.execution.missing, ownerRunId: event.execution.runId };
+      this.#putEvent({ ...event, supplementId: id });
+      this.db.prepare("INSERT INTO events(id,watch_id,created_at,state,next_at,data) VALUES(?,?,?,?,?,?)")
+        .run(id, child.watchId, now, child.state, now, JSON.stringify(child));
+      return child;
+    }
     if (REVIEW_RETRYABLE.includes(event.state)) {
+      if (watch.definition.action === "agent_run" && (event.state === "review_uncertain" || event.execution?.runId)) fail("WATCH_CONFLICT");
       if (isInvestigation(watch.definition.source) && watch.checkpoint?.submitted?.includes(event.evidence.version)) fail("WATCH_CONFLICT");
-      if (event.epoch !== watch.epoch || event.version !== watch.version || watch.definition.action !== "agent_review"
+      if (event.epoch !== watch.epoch || event.version !== watch.version || !["agent_review","agent_run"].includes(watch.definition.action)
         || !["enabled", "finishing", "completed"].includes(watch.state)) fail("WATCH_CONFLICT");
       if (this.#backlog(watch.id) >= MAX_PENDING) fail("WATCH_CAPACITY");
       return this.#putEvent({ ...event, state: "review_queued", nextAt: this.now(), reason: null });

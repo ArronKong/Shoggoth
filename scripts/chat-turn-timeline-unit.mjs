@@ -21,7 +21,7 @@ for (const file of ["chatBackgroundCards", "chatUiContent"]) {
 }
 const source = fs.readFileSync(new URL("../app/manage-ui/src/pages/ChatPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("ChatPage.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const functions = new Set(["absorbTurnTimelines", "normalize", "contentToText", "isToolResultBlock",
+const functions = new Set(["absorbTurnTimelines", "visibleTimelineSteps", "normalize", "contentToText", "isToolResultBlock",
   "toolResultBlockText", "toolResultBlockDuration", "toolResultBlockArgs", "planEntriesFromBlock", "groupMessages",
   "isContextMaintenanceNotice", "activityOwnerOf", "knownInputEstimate", "latestPageRevisions",
   "indexChatAnnotations", "isErrorTurn", "msgText", "projectInputReports", "inputReports", "publishedHtmlAttachment", "formatToolOutput"]);
@@ -33,7 +33,6 @@ assert.equal(helpers.length, functions.size + constants.size);
 // Exercise the actual history normalizer and folding code, including run identity.
 const context = { ...preambles, ...cards, parseChatAnnotations: () => null,
   turnElapsedMs: exports.turnElapsedMs, stepsFromParts: exports.stepsFromParts,
-  activityOnlyProgress: exports.activityOnlyProgress,
   mergeObservedTurnSteps: exports.mergeNativeTurnSteps, withoutPlanSteps: steps => steps.filter(s => s.kind !== "plan"),
   normalizeOpenClawMediaFacts: () => [], nativeChatMedia: () => ({ attachments: [], images: [], files: [] }),
   interruptedApprovalEntry: () => null, validPluginAppCallId: exports.validPluginAppCallId };
@@ -42,6 +41,27 @@ vm.runInNewContext(ts.transpileModule(helpers.map(node => node.getText(ast)).joi
 }).outputText, context);
 const { absorbTurnTimelines, normalize } = context;
 const timelines = messages => absorbTurnTimelines(messages).flatMap(m => m.parts).filter(p => p.type === "timeline");
+{
+  const { agentGreeting } = require("../agent-service/agent-greeting");
+  const { transcriptHistoryItem } = require("../agent-service/chat-service-controller");
+  const history = (id, text) => transcriptHistoryItem({ id, seq: 1, kind: "assistant", runId: null,
+    occurredAt: 1000, contextExcluded: false, content: { text } }).payload.message;
+  for (const usesDefaultName of [true, false]) {
+    const text = agentGreeting({ locale: "zh-CN", name: usesDefaultName ? "Pi" : "小绘", usesDefaultName });
+    const message = normalize(history("agent-greeting", text));
+    const [group] = context.groupMessages([message]);
+    assert.equal(group.msgs.length, 1);
+    assert.equal(group.msgs[0].id, "agent-greeting");
+    assert.equal(group.msgs[0].agentGreeting, true);
+    assert.deepEqual(Array.from(group.msgs[0].parts, p => p.text), text.split("\n\n"));
+  }
+  const regular = history("ordinary-reply", "one\n\ntwo");
+  assert.equal(normalize(regular).parts.length, 1, "ordinary paragraphs stay together");
+  assert.equal(normalize({ ...regular, id: "agent-greeting", shoggoth: undefined }).parts.length, 1,
+    "other backends sharing the same ID are unaffected");
+  assert.equal(normalize(history("agent-greeting", "Earlier welcome")).agentGreeting, undefined,
+    "keep existing single-bubble greetings unchanged");
+}
 {
   const make = (ts, extra) => ({ id: "event-" + ts, role: "assistant", nativeRunId: "parent", ts,
     parts: [{ type: "text", text: "body-" + ts }], ...extra });
@@ -77,6 +97,32 @@ const timelines = messages => absorbTurnTimelines(messages).flatMap(m => m.parts
   assert.ok(!saved.some(m => m.promptQuote || m.backgroundCards), "history remains unmodified");
 }
 {
+  const { backgroundReportEventId, backgroundTaskId } = require("../agent-service/background-task-protocol");
+  const { transcriptHistoryItem } = require("../agent-service/chat-service-controller");
+  const taskId = backgroundTaskId("profile", "dispatch");
+  const id = backgroundReportEventId(taskId, 1);
+  const page = { type: "page_artifact", schemaVersion: 1, pageId: "report", revision: 1,
+    sourceEventId: "child-page", segmentId: "seg", title: "报告", summary: "", width: "wide", lang: "zh" };
+  const history = transcriptHistoryItem({ id, seq: 2, kind: "assistant", runId: null, runtimeRef: null,
+    occurredAt: 10, contextExcluded: false, content: { text: "报告已完成", backgroundTaskReport: {
+      taskId, generation: 1, status: "completed", files: [],
+    } } }, undefined, () => [page]).payload.message;
+  const report = normalize(cards.groupNativeUiHistory([history])[0]);
+  assert.equal(report.canonicalSourceEventId, id);
+  assert.equal(report.parts[1].sourceEventId, page.sourceEventId);
+  const selected = { selection: { eventId: id, part: 1, start: 0, end: 2 }, createdAt: 20 };
+  const [restored] = context.groupMessages([report], undefined, [selected]);
+  assert.equal(restored.msgs[0].backgroundCards?.[0], selected, "a Page selection reopens on the parent report");
+  const aliases = { ...report, nativeRunId: "parent", sourceEventIds: ["child-text"] };
+  const unrelated = [{ sourceRunId: "parent", createdAt: 20 },
+    ...[page.sourceEventId, "child-text"].map(eventId => ({ selection: { ...selected.selection, eventId } }))];
+  assert.equal(cards.attachBackgroundCards([aliases], unrelated)[0].backgroundCards, undefined,
+    "reports never own ordinary dispatches or selections on child events");
+  for (const unavailable of [{ ...report, pending: true }, { ...report, canonicalSourceEventId: undefined }]) {
+    assert.equal(cards.attachBackgroundCards([unavailable], [selected])[0].backgroundCards, undefined);
+  }
+}
+{
   const page = (pageId, revision) => ({
     type: "page_artifact", pageArtifact: { pageId, revision, title: revision === 1 ? pageId : "报告的最终标题" },
   });
@@ -89,6 +135,12 @@ const timelines = messages => absorbTurnTimelines(messages).flatMap(m => m.parts
   const other = page("another-report", 2);
   assert.deepEqual(visiblePages([message("run-one", initial, revised)]), [revised.pageArtifact],
     "two revisions in a live snapshot display one updated card");
+  const resent = (revision) => ({ ...initial, pageArtifact: { ...initial.pageArtifact, revision,
+    segmentId: `page-send:report:v${revision}:abc` } });
+  const old = resent(1), latest = resent(2);
+  assert.deepEqual(visiblePages([message("compare", latest, old), message("compare", old)]),
+    [latest.pageArtifact, old.pageArtifact], "requested versions survive folding and history overlap");
+  assert.deepEqual(visiblePages([message("edit", initial, revised, old)]), [revised.pageArtifact, old.pageArtifact]);
   const messages = [
     message("run-one", initial, other),
     { role: "user", nativeRunId: "run-one", parts: [{ type: "text", text: "补充说明" }] },
@@ -284,26 +336,21 @@ console.log("PASS linked legacy tool results and process ownership for unread na
 }
 
 // Older Antigravity history can retain note ids but omit tool arguments and status.
-// The chat projection still bounds progress, preserves the input boundary and
-// keeps every moved note reachable by its original message id.
+// Every note keeps its own position and source, including repeated wording.
 {
   const runId = "rename-legacy";
   const notes = Array.from({ length: 53 }, (_, i) => ({ role: "assistant", id: `event-${i}`, nativeRunId: runId,
     parts: [{ type: "text", activity: true, segmentId: `note-${i}`, text: `进度 ${i}` }] }));
+  notes[1].parts[0].text = notes[0].parts[0].text;
   const raw = [...notes.slice(0, 51), { role: "user", nativeRunId: runId, promptResponse: true,
     parts: [{ type: "text", text: "确认" }] }, ...notes.slice(51),
   { role: "assistant", nativeRunId: runId, parts: [{ type: "text", text: "已更名" }] }];
   const saved = JSON.stringify(raw);
   const projected = absorbTurnTimelines(raw);
-  const messages = projected.flatMap(message => message.parts.filter(part => part.type === "text").map(part => part.text));
-  assert.deepEqual(Array.from(messages), ["进度 0", "进度 1", "进度 50", "确认", "进度 51", "已更名"]);
-  const detail = projected[0].parts.find(part => part.type === "timeline").steps;
-  assert.equal(detail.length, 49);
-  assert.equal(detail.at(-1).text, "进度 52");
-  assert.equal(projected[0].sourceEventIds.length, detail.length);
-  assert.ok(projected[0].sourceEventIds.includes("event-52"));
+  assert.equal(projected.length, raw.length, "all 53 notes, the user input and the final reply remain separate");
+  assert.deepEqual(Array.from(projected), raw, "notes keep their own IDs and create no activity card");
   assert.equal(JSON.stringify(raw), saved);
-  console.log("PASS long rename history folds 49 notes into the activity and retains the interaction and reply");
+  console.log("PASS long rename history keeps 53 progress bubbles, the interaction and the reply");
 }
 
 // Execute the actual footer/standalone selection as well as turn folding. A
@@ -326,7 +373,7 @@ console.log("PASS linked legacy tool results and process ownership for unread na
     context.groups = context.groupMessages(absorbTurnTimelines(messages));
     Object.assign(context, { activeKey: "failed-fixture", useCallback: fn => fn, liveTimelinesRef: { current: new Map() },
       observedRunBySessionRef: { current: new Map() }, subagentActivity: { project: (_key, steps) => steps },
-      liveStepsFor: () => [], visibleTimelineSteps: steps => steps });
+      liveStepsFor: () => [] });
     vm.runInNewContext(ts.transpileModule(`var activityState = (${activityMemo.getText(ast)})();`, {
       compilerOptions: { target: ts.ScriptTarget.ES2022 },
     }).outputText, context);
