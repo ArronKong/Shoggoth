@@ -86,6 +86,13 @@ npm run build:manage
 npm start
 ```
 
+Running `npm ci` at the repository root also executes `npm run prepare`, which
+configures `git config core.hooksPath scripts/hooks` inside a Git checkout so
+`scripts/hooks/pre-commit` runs automatically on commits. If you installed with
+`--ignore-scripts`, run `npm run prepare` to activate the hooks. Install
+`gitleaks` (for example, `brew install gitleaks`) for full local parity with
+the CI secret scan.
+
 `prepare:runtimes` obtains the pinned Codex, Cua and offline E5 resources,
 prepares SQLite binaries for both Mac architectures, and builds the local
 workspace, Apple-device and media helpers. Downloads and extracted binaries
@@ -163,8 +170,28 @@ original message ID without automatically resending it.
 
 ## Checks
 
+Activate or verify the local Git pre-commit hook:
+
+```sh
+npm run prepare
+scripts/hooks/pre-commit
+```
+
+Run the pre-commit checks individually (install `gitleaks`, e.g. `brew install gitleaks`,
+for full local parity with `.github/workflows/ci.yml`):
+
+```sh
+app/manage-ui/node_modules/.bin/tsc --noEmit --project app/manage-ui/tsconfig.json
+app/manage-ui/node_modules/.bin/tsc --noEmit --project app/page-kit/tsconfig.json
+node scripts/check-release-private-keys.cjs --staged
+gitleaks protect --staged --config .gitleaks.toml --redact --no-banner
+```
+
+Full local verification suite:
+
 ```sh
 npm --prefix app/manage-ui exec -- tsc --noEmit --project app/manage-ui/tsconfig.json
+npm --prefix app/manage-ui exec -- tsc --noEmit --project app/page-kit/tsconfig.json
 npm run build:manage
 npm run release:metadata
 npm run licenses:check
