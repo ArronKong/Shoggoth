@@ -831,6 +831,28 @@ test("a Host-sealed deleted group confirms only an absent or uniquely idle compl
   }
 });
 
+test("Spark Note gateway cancel retires absent or idle session as interrupted while active, partial, or ACP stay unknown", async () => {
+  for (const variant of ["absent", "idle", "partial", "duplicate", "working"]) {
+    const backend = fakeBackend("gateway"), adapter = new HermesInspirationAdapter({ backend });
+    const input = { agentId, sessionKey: `agent:${agentId}:stored`, runId: "old-spark-run", workspace: "/fixture", mode: "gateway" };
+    backend.activeRows = variant === "absent" || variant === "partial" ? []
+      : [{ id: "runtime", session_key: "stored", status: variant === "working" ? "working" : "idle" }];
+    if (variant === "duplicate") backend.activeRows.push({ ...backend.activeRows[0], id: "duplicate" });
+    if (variant === "partial") backend.listFlags = { truncated: true };
+    const result = await adapter.cancel(input);
+    if (["absent", "idle"].includes(variant)) {
+      assert.equal(result.status, "interrupted", variant);
+      assert.equal(result.errorCode, "HERMES_RUN_UNCONFIRMED_STOPPED", variant);
+    } else {
+      assert.equal(result.status, "unknown", variant);
+    }
+  }
+  const acpBackend = fakeBackend("acp"), acpAdapter = new HermesInspirationAdapter({ backend: acpBackend });
+  const acpResult = await acpAdapter.cancel({ agentId, sessionKey: `agent:${agentId}:stored`, runId: "old-acp-run", workspace: "/fixture", mode: "acp" });
+  assert.equal(acpResult.status, "unknown");
+  assert.equal(acpResult.errorCode, "HERMES_CANCELLATION_UNCONFIRMED");
+});
+
 test("Hermes response facts belong to its exact final callback, with absent usage staying unknown", async () => {
   const { adapter, backend, input } = await running();
   backend.finish(input.sessionKey, { text: "done", meta: { model: "actual-model",

@@ -76,6 +76,8 @@ let activity = null;
 const activityReads = [];
 const starts = [];
 const cancellations = [];
+const abandonments = [];
+const rechecks = [];
 const updates = [];
 const queueTimers = new Map();
 let queueTimer = 0;
@@ -128,9 +130,10 @@ const stubs = {
   '../lib/turnTimeline': { stepsFromParts: () => [], turnElapsedMs: () => undefined, formatTurnElapsed: () => '' },
   '../api/client': {
     ApiError: class ApiError extends Error {},
-    getInspiration: async () => ({ idea }),
+    getInspiration: async (id, opts) => { if (opts && !(opts instanceof AbortSignal) && opts.recheck) rechecks.push(id); return { idea }; },
     startInspiration: async (id, input) => { starts.push({ id, input }); },
     cancelInspiration: async (id, input) => { cancellations.push({ id, input }); },
+    abandonInspiration: async (id, input) => { abandonments.push({ id, input }); },
     updateInspiration: async (id, input) => { updates.push({ id, input }); Object.assign(idea, input.patch); idea.revision++; },
     respondInspiration: async () => {}, revealPath: async () => {},
   },
@@ -539,6 +542,40 @@ for (const backendId of ['openclaw', 'hermes']) {
   assert.equal(updates.at(-1).input.patch.title, null, 'Saving folds the legacy title into the text');
   assert.equal(idea.title, null);
   act(() => renderer.unmount());
+}
+{
+  // Unknown external run shows Check status again + Abandon run & release agent with inline confirmation.
+  const renderer = render('unknown');
+  idea.latestExecution.backendId = 'hermes';
+  idea.latestExecution.agentId = 'hermes-agent';
+  act(() => renderer.update(React.createElement(IdeaDetail, { id: 'idea', onClose() {}, onChange: refresh })));
+  const checkBtn = button(renderer, 'inspiration.checkStatus');
+  const abandonBtn = button(renderer, 'inspiration.abandonRun');
+  assert.ok(checkBtn, 'Check status again button is shown for unknown round');
+  assert.ok(abandonBtn, 'Abandon run button is shown for unknown external round');
+  const rechecksBefore = rechecks.length;
+  await click(checkBtn);
+  assert.equal(rechecks.length, rechecksBefore + 1, 'Check status again triggers getInspiration with recheck: true');
+  assert.equal(button(renderer, 'inspiration.abandonConfirmAction'), undefined, 'Confirmation callout is hidden before clicking Abandon');
+  await click(abandonBtn);
+  const confirmBtn = button(renderer, 'inspiration.abandonConfirmAction');
+  const cancelConfirmBtn = button(renderer, 'common.cancel');
+  assert.ok(confirmBtn && cancelConfirmBtn, 'Inline confirmation callout renders Cancel and Confirm & release');
+  await click(cancelConfirmBtn);
+  assert.equal(abandonments.length, 0, 'Canceling confirmation does not call abandonInspiration');
+  assert.equal(button(renderer, 'inspiration.abandonConfirmAction'), undefined);
+  await click(button(renderer, 'inspiration.abandonRun'));
+  await click(button(renderer, 'inspiration.abandonConfirmAction'));
+  assert.equal(abandonments.length, 1);
+  assert.equal(abandonments[0].id, 'idea');
+  assert.equal(abandonments[0].input.runId, idea.latestExecution.runId);
+  assert.ok(abandonments[0].input.operationId);
+  act(() => renderer.unmount());
+
+  // Native unknown run does NOT show the external-only Abandon button.
+  const nativeRenderer = render('unknown');
+  assert.equal(button(nativeRenderer, 'inspiration.abandonRun'), undefined, 'Native unknown round omits Abandon button');
+  act(() => nativeRenderer.unmount());
 }
 {
   // A cold deep link mounts the wall and detail together. Use the real cache:
