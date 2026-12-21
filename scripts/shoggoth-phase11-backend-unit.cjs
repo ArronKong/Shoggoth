@@ -274,8 +274,13 @@ async function testMalformedApprovalDetailsStayDenyOnly() {
 
 async function testRunDetailProjectsOnlySafeEventFields() {
   const completed = run("run-detail", "completed");
+  const counts = { inputTokens: 40, outputTokens: 9, cachedInputTokens: 19, cacheWriteInputTokens: 0, uncachedInputTokens: 21 };
+  const usageBreakdown = { ...counts, roundCount: 1, rounds: [{ ...counts, createdAt: 123 }] };
   const backend = backendWith(async (method, params) => {
-    if (method === "run.get") return { run: completed };
+    if (method === "run.get") {
+      assert.deepEqual(params, { runId: completed.id });
+      return { run: completed, usageBreakdown };
+    }
     if (method === "run.subscribe") {
       return eventsPage(completed.id, [
         event(completed.id, 1, "status", { status: "running", accessToken: "hidden" }),
@@ -293,6 +298,7 @@ async function testRunDetailProjectsOnlySafeEventFields() {
     throw new Error(`unexpected ${method} ${params?.runId}`);
   });
   const detail = await backend.getDashboardRunDetail(completed.id);
+  assert.equal(detail.usageBreakdown, undefined);
   assert.equal(detail.runId, completed.id);
   assert.equal(detail.agentId, AGENT_ID);
   assert.deepEqual(detail.events, [

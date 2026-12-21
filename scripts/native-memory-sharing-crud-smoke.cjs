@@ -31,6 +31,9 @@ async function run() {
     assert.deepEqual(context.data.agents.map(agent => agent.profileId), profiles.map(profile => profile.id));
     assert.equal(context.data.agents.every(agent => agent.participating), true); assert.equal(context.data.revision, 0);
     const excluded = profiles[1].id;
+    const cognition = `agents/${encodeURIComponent(profiles[0].agentId)}/user-cognition?backend=shoggoth`;
+    assert.deepEqual(await request(cognition), { status: 200, data: { supported: false } }, "Workspace sharing must not activate a user migration");
+    assert.equal((await request(cognition, { action: "add" }, null, "POST")).status, 403);
     const suggestions = `agents/${encodeURIComponent(profiles[0].agentId)}/memory-preferences?backend=shoggoth`;
     assert.deepEqual(await request(suggestions), { status: 200, data: { enabled: true, items: [] } });
     assert.equal((await request(suggestions, {}, null, "POST")).status, 403);

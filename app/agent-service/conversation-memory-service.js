@@ -9,7 +9,7 @@ const { bindConversationSource } = require("./conversation-source");
 const { isBorrowedMemoryDerived, isReferentialMemoryRequest } = require("./shoggoth-memory/borrowed-memory-provenance.cjs");
 const { memoryThreatPattern } = require("./memory-threat-scan");
 const PUBLIC_MEMORY_FIELDS = ["id", "profileId", "scope", "type", "content", "sourceRefs", "confidence", "sensitivity", "status", "validFrom", "validUntil", "supersedes", "createdAt", "updatedAt", "score", "citation"];
-const PUBLIC_SEARCH_FIELDS = ["path", "startLine", "endLine", "score", "snippet", "source", "citation", "id", "ownerProfileId", "ownerDisplayName", "documentKind", "canonicalRelativePath",
+const PUBLIC_SEARCH_FIELDS = ["path", "startLine", "endLine", "score", "snippet", "source", "citation", "memoryNature", "memoryPeriod", "id", "ownerProfileId", "ownerDisplayName", "documentKind", "canonicalRelativePath",
   "sourceHash", "sourceRevision", "sourceOriginHash", "policyRevision", "sourceRef", "borrowed", "persistPolicy", "borrowedMemoryRefs", "version", "requesterProfileId"];
 const projectFields = (value, fields) => Object.fromEntries(fields.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
 
@@ -29,13 +29,14 @@ function removalReason(args) { return args.mode === "memory_only" ? "memory_remo
 
 class ConversationMemoryService {
   constructor({ memoryEngine, memoryStore, transcriptStore, chatSessionStore, getRunSessionKey,
-    getInspirationOrigin = null, memoryProvenanceService = null, semanticSearch = null, isBackgroundTaskSession = null }) {
+    getInspirationOrigin = null, conversationRecallService = null, memoryProvenanceService = null, semanticSearch = null, isBackgroundTaskSession = null }) {
     this.engine = memoryEngine;
     this.store = memoryStore;
     this.transcripts = transcriptStore;
     this.sessions = chatSessionStore;
     this.getRunSessionKey = getRunSessionKey;
     this.getInspirationOrigin = getInspirationOrigin;
+    this.recall = conversationRecallService;
     this.isBackgroundTaskSession = isBackgroundTaskSession;
     this.provenance = memoryProvenanceService;
     this.semanticSearch = semanticSearch;
@@ -58,6 +59,13 @@ class ConversationMemoryService {
     if ((name === "memory_save" || name === "memory_forget")
       && run.source === "chat" && this.isBackgroundTaskSession?.(run.sourceId) === true) {
       throw serviceError("MCP_TOOL_FORBIDDEN", "该记忆操作需要当前用户对话");
+    }
+    if (run.source === "watch") {
+      if (name !== "memory_search" || !this.recall || args.source !== run.source || args.sourceId !== run.sourceId) {
+        throw serviceError("MCP_TOOL_FORBIDDEN", "该操作需要当前用户对话");
+      }
+      this.recall.assertCaller({ profileId: run.profileId, run });
+      return { workspace: run.workspace };
     }
     if (run.source === "inspiration") {
       let origin;
@@ -111,15 +119,16 @@ class ConversationMemoryService {
   }
   async searchWithSemantic(profileId, args, run, signal) {
     if (this.engine.owner === "shoggoth-memory-core") {
-      this.bind("memory_search", args, run);
+      const assertSearchCaller = () => this.bind("memory_search", args, run);
+      assertSearchCaller();
       let searchEvidence;
       const result = await this.engine.searchMemory({ profileId, query: args.query, workspace: run.workspace,
-        maxSensitivity: "private", maxResults: args.maxResults, minScore: args.minScore, run, signal, record: false,
+        maxSensitivity: "private", maxResults: args.maxResults, minScore: args.minScore, run, signal, record: false, assertSearchCaller,
         // Like OpenClaw, a search reads only this Agent's memory unless the
         // model asks for other Agents (memoryScope=all or a named source).
         memoryScope: args.memoryScope ?? (args.ownerProfileId === undefined ? "own" : "all"), ownerProfileId: args.ownerProfileId },
         (delivered, sourceIdentities) => { searchEvidence = { delivered, sourceIdentities }; });
-      this.bind("memory_search", args, run);
+      assertSearchCaller();
       // Upstream ranking records include optional undefined fields. Project the
       // public tool shape; the strict MCP serializer must remain fail-closed.
       const projected = { ...result, items: result.items.map(item => this._publicItem(item)),
@@ -144,6 +153,9 @@ class ConversationMemoryService {
     // Another Agent's shared fact is readable here but checked as its owner's.
     const shared = own ? null : this.engine.findSharedItem?.(profileId, id) ?? null;
     const home = shared ? shared.home : profileId, item = shared ? shared.item : own;
+    if (item?.sharedUser && !this.engine.cognition?.readable({ profileId, run, workspace: run.workspace, maxSensitivity: "private" }, id)) {
+      throw serviceError("MEMORY_NOT_FOUND", "请先在本轮检索适用的共享记忆");
+    }
     if (this.engine.owner === "shoggoth-memory-core" && !this.engine.visible(item, { workspace: run.workspace, maxSensitivity: "private" })) {
       throw serviceError("MEMORY_NOT_FOUND", "记忆来源已撤回或不属于当前工作区");
     }
@@ -171,6 +183,11 @@ class ConversationMemoryService {
     return { ...current, evidence: value.evidence };
   }
   write(name, profileId, args, call) {
+    if (name === "memory_forget" && args.removeText !== undefined) {
+      // Never fall back to deleting an entire entry on an older storage route.
+      if (!this.engine.cognition || args.mode !== "memory_only") throw serviceError("MEMORY_RESTRICTED", "当前资料不支持局部删减");
+      return this._trimShared(profileId, args, call);
+    }
     if (this.engine.owner === "shoggoth-memory-core") return this._writeShoggoth(name, profileId, args, call);
     this.engine.recallPolicy.assertReady(profileId);
     const binding = call.binding;
@@ -248,6 +265,26 @@ class ConversationMemoryService {
   _publicItem(item) {
     return this.engine.owner === "shoggoth-memory-core" ? projectFields(item, PUBLIC_MEMORY_FIELDS) : item;
   }
+  async _trimShared(profileId, args, call) {
+    const { binding, signal } = call;
+    const operation = memoryOperationId(profileId, call.operationId);
+    const prepared = await this.engine.withMemoryWritePreparation(profileId, signal, () => {
+      call.assertCurrent?.();
+      const previous = this.store.get(profileId, operation);
+      if (previous) return { replay: this.result(profileId, previous) };
+      const target = this.store.get(profileId, args.id);
+      if (!target?.sharedUser || target.status !== "active" || !this.engine.recallPolicy.isMemoryVisible(profileId, target)) {
+        throw serviceError("MEMORY_NOT_FOUND", "共享用户记忆已变化");
+      }
+      this.engine.cognition.checkRevision(profileId, args.expectedRevision);
+      return { target };
+    });
+    if (prepared.replay) return prepared.replay;
+    signal?.throwIfAborted();
+    call.assertCurrent?.();
+    this.engine.cognition.trimFromChat(profileId, args, binding, operation);
+    return this.engine.withCommittedMemoryReadView(profileId, () => this.result(profileId, this.store.get(profileId, operation)), signal);
+  }
   async _writeShoggoth(name, profileId, args, call) {
     call.assertCurrent?.();
     this.engine.recallPolicy.assertReady(profileId);
@@ -273,6 +310,13 @@ class ConversationMemoryService {
         if (isBorrowedMemoryDerived(sourceEvent) || (sharing?.borrowedRefsForRun(binding.runId).length
           && isReferentialMemoryRequest(sourceEvent?.content?.text))) throw serviceError("MEMORY_BORROWED_READ_ONLY", "借阅内容不能回存为当前助理记忆");
         this.engine.assertOwnedMemorySources({ ...args, profileId, sourceRefs: binding.sourceRefs });
+        // Keep the complete, bound question and confirmation. A paraphrased
+        // absolute date or inferred broader change must never enter the ledger.
+        if (args.scope === "user" && args.classification === "explicit" && this.engine.cognition
+          && args.sourceQuote === sourceEvent?.content?.text && !sharing?.borrowedRefsForRun(binding.runId).length) {
+          const match = this.engine.cognition.calendarException(profileId, sourceEvent, binding.workspace, args.supersedes);
+          if (match) args = { ...args, content: match.text };
+        }
       }
       const previous = this.store.get(profileId, name === "memory_save" ? id : args.id);
       const superseded = args.supersedes && this.store.get(profileId, args.supersedes);
