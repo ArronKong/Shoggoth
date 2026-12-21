@@ -50,7 +50,7 @@ export default function BackgroundTaskCard({ task, sourceSessionKey, onOpen }: {
   const status = t(`backgroundTask.status.${task.status}`);
   const showReport = !isSideChat && (task.report === "held" || (task.status === "completed" && task.report !== "none" && task.report !== "delivered"));
   const icon = tone === "done" ? completedIcon : tone === "error" ? failedIcon : null;
-  return <button ref={card} type="button" className={styles.card} data-tone={isSideChat ? "idle" : tone}
+  return <button ref={card} type="button" className={styles.card} data-tone={isSideChat && tone !== "attention" ? "idle" : tone}
     data-side-chat={isSideChat || undefined} onClick={event => {
     if (event.isTrusted && !isSideChat && task.status === "completed") recordCompletedBackgroundTaskOpened();
     onOpen();
@@ -66,7 +66,7 @@ export default function BackgroundTaskCard({ task, sourceSessionKey, onOpen }: {
           : icon ? <img className={styles.icon} src={icon} alt="" /> : <span className={styles.dot} aria-hidden="true" />}
         <span>{status}</span>
       </span>}
-      <span className={styles.label}>{label}</span>
+      <span className={styles.label}>{isSideChat && tone === "attention" ? `${label} · ${status}` : label}</span>
     </span>
     <span className={styles.title}>{task.title}</span>
     {showReport && <span className={styles.report}>{t(`backgroundTask.report.${task.report}`)}</span>}

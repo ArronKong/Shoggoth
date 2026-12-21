@@ -1,3 +1,4 @@
+import { IconChevronRight, IconRefresh } from "../../components/ActionIcons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { OAuthProvider } from "../../types";
@@ -59,14 +60,6 @@ const sortProviders = (providers: OAuthProvider[], backend: string) =>
   [...providers].sort((a, b) => orderOf(a, backend) - orderOf(b, backend) || a.name.localeCompare(b.name));
 
 // 图标：项目内联 SVG 的通用形制（16px、currentColor 描边），同 SearchCapsule。
-function IconChevron() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 3.5 10.5 8 6 12.5" />
-    </svg>
-  );
-}
 function IconTerminal() {
   return (
     <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
@@ -74,14 +67,6 @@ function IconTerminal() {
       <rect x={1.6} y={2.6} width={12.8} height={10.8} rx={2.4} />
       <path d="M4.6 6.4 6.8 8.4l-2.2 2" />
       <path d="M8.6 11h2.8" />
-    </svg>
-  );
-}
-function IconRefresh() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M13 4v3h-3M12.7 7A5 5 0 1 0 13 10" />
     </svg>
   );
 }
@@ -197,18 +182,18 @@ function OAuthRow({
 
       <div className={showActionLabels ? styles.oauthActions : styles.oauthIcons}>
         {!off && p.status.verification === "unverified" && (
-          <button type="button" className={styles.iconBtn} disabled={busy}
+          <button type="button" data-icon-button="" className={styles.iconBtn} disabled={busy}
             title={t("settings.retry")} aria-label={`${title} — ${t("settings.retry")}`} onClick={onRecheck}>
             <IconRefresh />
           </button>
         )}
-        <button className={showActionLabels ? "ui-cbtn ui-cbtn--sm" : styles.iconBtn} title={mainLabel} aria-label={`${title} — ${mainLabel}`}
+        <button data-icon-button={showActionLabels ? undefined : ""} className={showActionLabels ? "ui-cbtn ui-cbtn--sm" : styles.iconBtn} title={mainLabel} aria-label={`${title} — ${mainLabel}`}
           disabled={busy} onClick={main}>
-          {showActionLabels ? mainLabel : !off && isExternal && p.cliCommand ? <IconTerminal /> : <IconChevron />}
+          {showActionLabels ? mainLabel : !off && isExternal && p.cliCommand ? <IconTerminal /> : <IconChevronRight />}
         </button>
         {canDisconnect && (
           <button
-            className={p.connection ? styles.iconBtn : `${styles.iconBtn} ${styles.iconDanger}`}
+            data-icon-button="" className={p.connection ? styles.iconBtn : `${styles.iconBtn} ${styles.iconDanger}`}
             disabled={busy}
             title={disconnectLabel}
             aria-label={`${title} — ${disconnectLabel}`}

@@ -1,3 +1,4 @@
+import { IconClose } from "../components/ActionIcons";
 import AgentAvatarView from "../components/AgentAvatar";
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -108,7 +109,7 @@ export default function InspirationAgentChatter({ paused = false }: { paused?: b
       <p>{t(`inspiration.chatter.lines.${line}`)}</p>
       <button type="button" className={styles.close} aria-label={t('inspiration.chatter.dismiss')}
         title={t('inspiration.chatter.dismiss')} onClick={() => dismiss.current()}>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
+        <IconClose size={12} />
       </button>
     </div>
   </aside>, document.body);

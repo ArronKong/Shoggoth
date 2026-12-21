@@ -1,8 +1,10 @@
+import capacity from "../../../agent-service/runtime-capacity.json";
+
 // Reassemble complete native messages before any delta/final state mutation.
 // This store is per socket and carries no owner, renderer or action authority.
 export function createNativeChatFrameAssembler(now = Date.now) {
   const pending = new Map<string, { sha256: string; byteLength: number; count: number; chunks: Uint8Array[]; received: number; expiresAt: number }>();
-  const max = 8 * 1024 * 1024;
+  const max = capacity.largeResultMiB * 1024 * 1024;
   return {
     clear() { pending.clear(); },
     async accept(frame: any): Promise<any | null> {
@@ -13,7 +15,7 @@ export function createNativeChatFrameAssembler(now = Date.now) {
       if (!p || Object.keys(p).length !== keys.length || keys.some(key => !Object.hasOwn(p, key))
         || p.version !== 1 || !/^[a-f0-9-]{36}$/.test(p.transferId) || !/^[a-f0-9]{64}$/.test(p.sha256)
         || !Number.isSafeInteger(p.byteLength) || p.byteLength < 1 || p.byteLength > max
-        || !Number.isSafeInteger(p.count) || p.count < 2 || p.count > 256
+        || !Number.isSafeInteger(p.count) || p.count < 2 || p.count !== Math.ceil(p.byteLength / 32768)
         || !Number.isSafeInteger(p.index) || p.index < 0 || p.index >= p.count
         || typeof p.data !== "string" || p.data.length > 44000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(p.data)) throw new Error("交互消息分片无效");
       let record = pending.get(p.transferId);
@@ -25,9 +27,11 @@ export function createNativeChatFrameAssembler(now = Date.now) {
       if (record.sha256 !== p.sha256 || record.byteLength !== p.byteLength || record.count !== p.count || p.index !== record.chunks.length) {
         pending.delete(p.transferId); throw new Error("交互消息分片身份不一致");
       }
-      const decoded = Uint8Array.from(atob(p.data), char => char.charCodeAt(0));
+      const binary = atob(p.data);
+      const decoded = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) decoded[i] = binary.charCodeAt(i);
       record.received += decoded.byteLength;
-      if (decoded.byteLength > 32768 || record.received > record.byteLength) { pending.delete(p.transferId); throw new Error("交互消息分片超出容量"); }
+      if (decoded.byteLength !== Math.min(32768, record.byteLength - p.index * 32768) || record.received > record.byteLength) { pending.delete(p.transferId); throw new Error("交互消息分片超出容量"); }
       record.chunks.push(decoded);
       if (record.chunks.length < record.count) return null;
       pending.delete(p.transferId);

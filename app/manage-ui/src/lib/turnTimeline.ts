@@ -87,7 +87,7 @@ export interface TurnStep {
   diffText?: string;
   // 文本类步(user / thinking 段 / text 段 / final / error)
   text?: string;
-  activity?: boolean; // explicit public progress, shown inside the activity timeline
+  activity?: boolean; // explicit public progress, distinct from answer text
   // plan / prompt / status / final 元数据
   planEntries?: { content: string; status?: string }[];
   planVersion?: number;
@@ -1110,43 +1110,4 @@ export function deriveRelations(steps: TurnStep[]): Map<string, StepRelation> {
     latest.set(target.key, { step: cur, tool: target.tool });
   }
   return rel;
-}
-
-// Some runtimes cannot identify a milestone or retain tool arguments in
-// history. Bound ordinary notes per turn and keep user decisions in context.
-const INLINE_PROGRESS_LIMIT = 2;
-
-export function activityOnlyProgress(steps: TurnStep[], interactionProgress: ReadonlySet<string>): Set<string> {
-  const notes: { id: string; text: string; nextTool?: string; interaction: boolean }[] = [];
-  let nextTool: string | undefined;
-  let beforePrompt = false;
-  for (let i = steps.length - 1; i >= 0; i -= 1) {
-    const step = steps[i];
-    if (step.kind === "tool") {
-      nextTool = step.id;
-    } else if (step.kind === "prompt") {
-      beforePrompt = true;
-      nextTool = undefined;
-    } else if (step.kind === "text" && step.activity && step.id.startsWith("progress:") && step.text?.trim()) {
-      notes.push({ id: step.id, text: step.text.trim(), nextTool,
-        interaction: beforePrompt || interactionProgress.has(step.id) });
-      beforePrompt = false;
-    }
-  }
-  const folded = new Set<string>();
-  if (notes.length < 2) return folded;
-  const retries = deriveRelations(steps);
-  const inline = new Set<string>();
-  const seen = new Set<string>();
-  for (const note of notes.reverse()) {
-    if (seen.has(note.id)) continue;
-    seen.add(note.id);
-    if (note.interaction) continue;
-    const retry = note.nextTool !== undefined && retries.has(note.nextTool);
-    if (inline.size && (retry || inline.has(note.text) || inline.size >= INLINE_PROGRESS_LIMIT)) {
-      folded.add(note.id);
-    }
-    else inline.add(note.text);
-  }
-  return folded;
 }

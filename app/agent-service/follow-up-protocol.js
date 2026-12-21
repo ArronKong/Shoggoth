@@ -1,5 +1,7 @@
 "use strict";
 
+const { validRunUsageBreakdown } = require("./run-usage-breakdown");
+
 const plan = require("./follow-up-sequence");
 const { serviceError } = require("./security");
 const { createHash } = require("node:crypto");
@@ -94,7 +96,8 @@ function validateParams(method, input) {
       || Object.hasOwn(input, "cursor") && !listCursor(input.cursor)
       || Object.hasOwn(input, "limit") && (!revision(input.limit) || input.limit > LIST_LIMIT)) invalid();
   } else if (method === "followUp.detail") {
-    if (!fields(input, ["agentId","id"], ["sessionKey","readVersion"]) || !id(input.id) && !offerId(input.id)
+    if (!fields(input, ["agentId","id"], ["sessionKey","readVersion","includeUsage"]) || !id(input.id) && !offerId(input.id)
+      || Object.hasOwn(input, "includeUsage") && (input.includeUsage !== true || !offerId(input.id))
       || Object.hasOwn(input, "readVersion") && (!offerId(input.id) || !key(input.sessionKey) || !hash(input.readVersion))
       || Object.hasOwn(input, "sessionKey") && !key(input.sessionKey)) invalid();
   } else if (DESKTOP.has(method)) {
@@ -134,16 +137,24 @@ const summaryFields = ["agentId","id","revision","sessionKey","name","state","de
 const currencies = new Set(Intl.supportedValuesOf("currency"));
 const amount = value => Number.isSafeInteger(value) && value >= 0;
 
-function validHistory(history) {
-  if (!fields(history, ["count","firstAt","lastAt","minAmount","maxAmount","lastAmount"])) return false;
-  const { count, firstAt, lastAt, minAmount, maxAmount, lastAmount } = history;
+function validHistory(history, allowPoints = false) {
+  if (!fields(history, ["count","firstAt","lastAt","minAmount","maxAmount","lastAmount"], allowPoints ? ["points"] : [])) return false;
+  const { count, firstAt, lastAt, minAmount, maxAmount, lastAmount, points } = history;
+  if (Object.hasOwn(history, "points")) {
+    if (!Array.isArray(points) || points.length !== count || count > 60
+      || !points.every((point, index) => fields(point, ["observedAt","amount"]) && timestamp(point.observedAt)
+        && (!index || points[index - 1].observedAt < point.observedAt) && revision(point.amount))) return false;
+    const amounts = points.map(point => point.amount);
+    if (count && (points[0].observedAt !== firstAt || points.at(-1).observedAt !== lastAt
+      || amounts.at(-1) !== lastAmount || Math.min(...amounts) !== minAmount || Math.max(...amounts) !== maxAmount)) return false;
+  }
   if (!count) return count === 0 && [firstAt, lastAt, minAmount, maxAmount, lastAmount].every(v => v === null);
   return revision(count) && count <= 60 && timestamp(firstAt) && timestamp(lastAt) && firstAt <= lastAt
     && [minAmount, maxAmount, lastAmount].every(amount) && minAmount <= lastAmount && lastAmount <= maxAmount
     && (count !== 1 || firstAt === lastAt && minAmount === maxAmount);
 }
 
-function validOffer(offer) {
+function validOffer(offer, allowPoints) {
   return fields(offer, ["sku","seller","condition","priceBasis","eligibility","currency","shippingCountry","op","target","history"])
     && plain(offer.sku, 120) && plain(offer.seller, 120)
     && ["NewCondition","UsedCondition","RefurbishedCondition"].includes(offer.condition)
@@ -151,7 +162,7 @@ function validOffer(offer) {
     && (offer.priceBasis === "regular" ? offer.eligibility === null : plain(offer.eligibility, 120))
     && currencies.has(offer.currency)
     && (offer.shippingCountry === null || typeof offer.shippingCountry === "string" && /^[A-Z]{2}$/u.test(offer.shippingCountry))
-    && ["lt","lte"].includes(offer.op) && amount(offer.target) && validHistory(offer.history);
+    && ["lt","lte"].includes(offer.op) && amount(offer.target) && validHistory(offer.history, allowPoints);
 }
 
 function validProgress(progress) {
@@ -255,7 +266,9 @@ function validSequenceItem(item, detail) {
 }
 
 function validTrigger(trigger, item) {
-  if (!fields(trigger, ["op","intervalMs","confirmation"], ["target","currency"])
+  if (!fields(trigger, ["op","intervalMs","confirmation"], ["target","currency","provider"])
+    || Object.hasOwn(trigger, "provider") && (trigger.provider !== "agently-mail"
+      || item.kind !== "watch" || item.sourceKind !== "connector_event" || trigger.op !== "new_event")
     || !key(trigger.op) || ![1,2,3].includes(trigger.confirmation)
     || trigger.intervalMs !== null && (!Number.isSafeInteger(trigger.intervalMs)
       || trigger.intervalMs < 60000 || trigger.intervalMs > 604800000)) return false;
@@ -286,8 +299,21 @@ function validAdditionalPage(page) {
   catch { return false; }
 }
 
+function validExecution(run) {
+  return fields(run, ["state","triggeredAt"], ["model","usage","usageBreakdown","delivered","pending","reason","noticeId"])
+    && ["queued","running","waiting_approval","waiting_input","delivered","partial","silent","uncertain","failed","canceled"].includes(run.state)
+    && timestamp(run.triggeredAt) && (run.model === undefined || plain(run.model, 512))
+    && (run.noticeId === undefined || /^notice-[a-f0-9]{64}$/u.test(run.noticeId))
+    && (run.reason === undefined || key(run.reason))
+    && (run.usage === undefined || fields(run.usage, ["inputTokens","outputTokens"])
+      && Object.values(run.usage).every(n => n === null || amount(n)))
+    && (run.usageBreakdown === undefined || (run.usage || ["running","waiting_approval","waiting_input"].includes(run.state))
+      && validRunUsageBreakdown(run.usageBreakdown, run.usage))
+    && [run.delivered,run.pending].every(parts => parts === undefined || Array.isArray(parts) && parts.every(part => plain(part, 320)));
+}
+
 function validTracking(value, item, detail, {sessionKey, readVersion}) {
-  if (!fields(value, ["group","actions"], ["updated","anchorRunId","changes","condition","scheduleChange","additionalPage", ...(detail ? ["usage","timeline","instruction","access","dailyDigest","diagnosticLog","filePreview","modelSelection","modelBindingIds"] : ["trigger"])])
+  if (!fields(value, ["group","actions"], ["action","updated","anchorRunId","changes","condition","scheduleChange","additionalPage", ...(detail ? ["assignment","lastRun","usage","timeline","instruction","access","dailyDigest","diagnosticLog","filePreview","modelSelection","modelBindingIds"] : ["trigger"])])
     || Object.hasOwn(value, "additionalPage") && (item.kind !== "watch" || item.sourceKind !== "public_html"
       || (detail ? value.access !== "bound" : !sessionKey || sessionKey !== item.sessionKey || !value.anchorRunId)
       || !validAdditionalPage(value.additionalPage))
@@ -295,6 +321,11 @@ function validTracking(value, item, detail, {sessionKey, readVersion}) {
       || !value.updated || !value.anchorRunId || !validScheduleChange(value.scheduleChange, value.changes, item))
     || Object.hasOwn(value, "trigger") && (!sessionKey || sessionKey !== item.sessionKey || !value.anchorRunId
       || !offerId(item.id) || !validTrigger(value.trigger, item))
+    || value.action !== undefined && (value.action !== "agent_run" || !offerId(item.id))
+    || value.assignment !== undefined && (value.action !== "agent_run" || value.access !== "bound"
+      || !fields(value.assignment, ["text","messageId"], ["updates"]) || !key(value.assignment.messageId) || !plain(value.assignment.text, 1600)
+      || value.assignment.updates !== undefined && (!Array.isArray(value.assignment.updates) || !value.assignment.updates.every(text => plain(text,1600))))
+    || value.lastRun !== undefined && (value.action !== "agent_run" || !validExecution(value.lastRun))
     || value.group !== taskGroup(item) || !Array.isArray(value.actions)
     || new Set(value.actions).size !== value.actions.length || value.actions.some(action => !TASK_ACTIONS.has(action))
     || value.group === "history" && value.actions.some(action => action !== "view_report")
@@ -390,7 +421,7 @@ function validItem(item, params, detail) {
         && Number.isSafeInteger(item.intervalMs) && item.intervalMs>=60000 && item.intervalMs<=604800000)
       && ["waiting", "paused", "needs_attention", "processing", "completed"].includes(item.state)
       && (item.deadlineAt === null || timestamp(item.deadlineAt))
-      && (!detail || (price ? validOffer(item.offer) : validInvestigation(item.investigation, item.kind)));
+      && (!detail || (price ? validOffer(item.offer, params.sessionKey === item.sessionKey) : validInvestigation(item.investigation, item.kind)));
   }
   if (!fields(item, [...summaryFields, "timeZone","onReply","ifNoReply"], detail
       ? ["noticeId", "draft", "sendReview", "canReconcile", "progress"] : ["noticeId"])) return false;

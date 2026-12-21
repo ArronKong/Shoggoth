@@ -92,7 +92,8 @@ export function chatNotificationFor(message: unknown, sessionKey: string): Notif
   if (message && typeof message === "object" && "shoggoth" in message) {
     const meta = message.shoggoth as { source?: string; notificationCategory?: string; proactiveNotice?: unknown } | null;
     const source = meta?.source;
-    if (source === "cron" || source === "inspiration" || source === "proactive" || meta?.notificationCategory === "proactive" || meta?.proactiveNotice) return null;
+    if (source === "cron" || source === "inspiration" || source === "proactive" || source === "watch"
+      || meta?.notificationCategory === "proactive" || meta?.proactiveNotice) return null;
   }
   if (sessionTailKind(sessionKey) !== "chat") return null;
   const m = message as { stopReason?: string; isError?: boolean } | null;

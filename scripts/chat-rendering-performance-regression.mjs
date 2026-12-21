@@ -24,6 +24,7 @@ try {
   const bundle = path.join(temp, "fixture.js");
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-rendering-performance.tsx")],
+    alias: { react: path.join(uiRoot, "node_modules/react"), "react-dom": path.join(uiRoot, "node_modules/react-dom") },
     bundle: true, format: "esm", define: {
       "process.env.NODE_ENV": '"production"',
       __CHAT_PERF_WITH_TOOLS__: String(process.env.CHAT_PERF_WITH_TOOLS === "1"),

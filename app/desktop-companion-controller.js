@@ -7,14 +7,19 @@ const { CHAT_MAX_PROMPT_BYTES } = require("./agent-service/chat-attachments");
 const { shouldOpenExternalUrl } = require("./board-widget-navigation");
 const { MIN_COMPANION_SIZE } = require("./core/config-store");
 const { createCompanionVoice, createCompanionDictation, createProgressReader, spokenParts } = require("./desktop-companion-voice");
+const { retryDelay, transportFailure } = require("./desktop-companion-connection");
 const { createRealtimeTurn } = require("./desktop-companion-realtime");
 const { createGeminiSession, describeScreen } = require("./desktop-companion-gemini");
+const { createOpenAISession } = require("./desktop-companion-openai");
 const { checkedVoiceText } = require("./desktop-companion-context");
+const { similarIdleImage } = require("./desktop-companion-vision");
+const { createTaskReply, reportText } = require("./desktop-companion-task");
 const { previewRealtime } = require("./desktop-companion-preview");
-const { findModel } = require("./desktop-companion-providers");
+const { findModel, openAILive, canStreamScreen } = require("./desktop-companion-providers");
 const { createActions } = require("./desktop-companion-actions");
 const { createCompanionTrace } = require("./desktop-companion-trace");
-const { sameWindow } = require("./core/companion-intent");
+const { bidiGemini } = require("./core/companion-actions");
+const { sameWindow, instantPlan } = require("./core/companion-intent");
 
 const PREFIX = "shoggoth:companion:";
 const ROUTE = "#/desktop-companion";
@@ -78,7 +83,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
   powerMonitor, registry, configStore, safeStorage, getLocale, getMainWindow, getUiOrigin, openSettings,
   mediaBinary = path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, "..", ".vendor"),
     "local-media", "shoggoth-secret-media"),
-  dictation = createCompanionDictation(mediaBinary), socketFactory,
+  dictation = createCompanionDictation(mediaBinary), socketFactory, rtcFactory,
   capture = (input, signal) => requestFrame(mediaBinary, input, signal) }) {
   let panel = null, active = null, operation = null, disposed = false, opening = false, epoch = 0;
   let agents = [];
@@ -106,11 +111,12 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
     const display = screen.getDisplayMatching(bounds);
     return { id: "screen:" + display.id, name: zh() ? "当前屏幕" : "Current screen" };
   };
+  const sourceFor = (chat, bounds) => chat.windowSource || currentScreen(bounds);
   const selected = () => agents.find(row => agentKey(row) === (active ? agentKey(active.target) : prefs().agent)) || agents[0];
   const trace = createCompanionTrace(app.getPath("userData"));
   const actions = createActions({ BrowserWindow, configStore, registry, zh, trace,
     current: (chat, turn) => active === chat && turn === call && voiceVisible() && allowed()
-      && !opening && !chat.previewing && chat.source.id === currentScreen(panel.getBounds()).id,
+      && !opening && !chat.previewing && chat.source.id === sourceFor(chat, panel.getBounds()).id,
     notify: () => notify(),
   });
   async function state() {
@@ -129,11 +135,13 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
         backendName: registry.getBackend(row.backendId)?.getBackendDescriptor().name || row.backendId })) };
   }
   const panelState = () => active && ({ agentId: active.target.agentId, name: active.target.name, model: active.target.model || active.target.runtime,
-    source: active.source.name, paused: active.paused, saveScreenshots: active.saveScreenshots, motion: active.motion,
+    source: active.source.name, windowOnly: !!active.windowSource, paused: active.paused, saveScreenshots: active.saveScreenshots, motion: active.motion,
     hasHistory: !!active.history.length, canReadReply: !active.realtime && active.history.at(-1)?.role === "assistant",
+    reconnecting: active.reconnecting?.reason, retryAttempt: active.reconnecting?.attempt, resetInput: !!call?.resetInput,
     realtime: active.realtime, inputRate: findModel(active.realtime)?.rate, caption: active.caption,
-    executing: call?.executing, typedPending: !!call?.typed,
-    sharingScreen: !!active.listenId && !active.previewing && continuous(active),
+    backgroundTask: active.job?.id, executing: call?.executing, typedPending: !!call?.typed,
+    sharingScreen: !!active.listenId && !!active.micReady && !active.previewing && (continuous(active)
+      || (active.realtime === "gemini-live-duplex-1" && !!call?.capturing && !call.completed)),
     compact: active.compact, glass: active.glass,
     locale: active.locale, error: active.error, voiceConfigured: active.voiceConfigured, voiceActive: !!call,
     voiceEnabled: active.voiceEnabled, listenId: active.listenId, speechTurnId: active.realtime ? call?.id : undefined,
@@ -151,47 +159,126 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       && active.error !== "COMPANION_SENSITIVE" && panel.isVisible()) active.listenId = randomUUID();
     if (!active.compact && !active.motion && active.height !== panelHeight(active, operation)) fitPanel(false);
     panel.webContents.send(PREFIX + "state", panelState());
+    if (active.report?.audio && !playback && !active.previewing && !operation && !call?.busy
+      && !call?.capturing && !call?.speechPending && active.listenId && voiceVisible()) {
+      const { audio } = active.report;
+      active.report = null;
+      startPlayback([], null);
+      playback.realtime = { next: async () => ({ audio, pcm: false, more: false }) };
+      panel.webContents.send(PREFIX + "state", panelState());
+    }
   };
   const changed = () => {
     const main = getMainWindow();
     if (alive(main)) main.webContents.send(PREFIX + "changed");
   };
-  function closeGemini() {
-    active?.gemini?.close();
-    if (active) active.gemini = null;
+  function closeScreenSession() {
+    active?.screenSession?.close();
+    if (active) active.screenSession = null;
   }
   function continuous(chat) {
-    return chat.realtime === "gemini-4-live" && actions.options(chat.target, chat.realtime)?.enabled;
+    if (canStreamScreen(chat.realtime)) return chat.continuousScreen === true;
+    return bidiGemini(chat.realtime) && actions.options(chat.target, chat.realtime)?.enabled;
   }
   function releaseTurn() {
     clearTimeout(call?.screenTimer);
+    clearTimeout(call?.retryTimer);
     if (call?.realtime && active?.caption?.id === call.id && !call.completed) active.caption.interrupted = true;
     call?.saveReceipt?.();
     call?.abort.abort();
     call = null;
   }
+  // Narrate only the public final answer, through an isolated audio request
+  // with no desktop tools, history, screenshots or access to the microphone.
+  async function announce(chat, lease, text) {
+    if (!lease || chat !== active || lease !== chat.listenId || !voiceVisible() || !text) return;
+    chat.report?.abort.abort();
+    const ticket = chat.report = { abort: new AbortController() };
+    try {
+      const profile = await voice.loadRealtime();
+      const report = reportText(text, profile.apiKey);
+      if (!report || profile.model !== chat.realtime || ticket.abort.signal.aborted) return;
+      const audio = await previewRealtime({ profile, socketFactory, signal: ticket.abort.signal, report });
+      if (active !== chat || chat.report !== ticket || chat.listenId !== lease) return;
+      ticket.audio = audio;
+      notify();
+    } catch {
+      // A failed spoken update must not interrupt the live conversation.
+      if (chat === active && chat.report === ticket) {
+        chat.error = "VOICE_REPORT";
+        notify();
+      }
+    } finally {
+      if (chat.report === ticket && !ticket.audio) chat.report = null;
+    }
+  }
   function stopMic() {
+    active?.report?.abort.abort();
+    if (active) active.report = null;
     releaseTurn();
-    closeGemini();
-    if (active) { active.listenId = undefined; active.reconnecting = false; }
+    closeScreenSession();
+    if (active) { active.listenId = undefined; active.micReady = false; active.reconnecting = null; active.retries = 0; }
   }
   // Keep the same microphone lease. Rotate the utterance ID so late chunks,
   // captions and screen reads cannot cross into the next question.
-  function nextSpeechTurn(interruptedQuestion) {
+  function nextSpeechTurn(interruptedQuestion, { delay = 0, resetInput = false, refresh = false } = {}) {
+    if (!call) return;
     const frame = call.frame;
     releaseTurn();
-    call = { id: randomUUID(), frame, abort: new AbortController(), until: 0, interruptedQuestion };
-    if (active?.listenId && !active.previewing && continuous(active)) warmGemini(call);
+    // The RTC bridge dispatches close synchronously. Detach the old turn
+    // before intentionally replacing its transport after a context change.
+    if (refresh) closeScreenSession();
+    const next = call = { id: randomUUID(), frame, abort: new AbortController(), until: 0, interruptedQuestion, resetInput };
+    if (!active?.listenId || !active.micReady || active.previewing || !continuous(active)) return;
+    if (!delay) return warmScreenSession(next);
+    next.retryTimer = setTimeout(() => {
+      if (call === next && active?.listenId && voiceVisible() && !active.previewing && continuous(active)) warmScreenSession(next);
+    }, delay);
+  }
+  function recoverVoice(current, reason) {
+    const chat = active;
+    // A typed follow-up can share the same transport while the mic is on.
+    // Recover only the listening session, never the failed submission.
+    if (call !== current || !chat?.listenId || operation || chat.previewing || !voiceVisible()) return false;
+    const warm = continuous(chat);
+    const attempts = current.readyAt && performance.now() - current.readyAt >= 15000 ? 0 : (chat.retries || 0);
+    const delay = retryDelay(reason, attempts);
+    if (delay === undefined) return false;
+    // Never submit a second copy of audio or an action. Rotate the utterance,
+    // preserving only the microphone lease and the completed conversation.
+    if (playback && playback.realtime !== current.realtime) return false;
+    if (playback) stopPlayback();
+    const interrupted = !!(current.capturing || current.busy || current.speechPending || chat.reconnecting?.interrupted);
+    if (warm) {
+      chat.retries = attempts + 1;
+      chat.reconnecting = { reason, attempt: chat.retries, interrupted };
+      chat.error = "";
+      trace({ turnId: current.id, stage: "reconnect", status: "scheduled", attempt: chat.retries, delayMs: delay });
+    } else {
+      // Per-utterance providers open the next connection only on fresh speech.
+      chat.error = reason;
+    }
+    nextSpeechTurn(undefined, { delay, resetInput: true });
+    return true;
   }
   // This message can only advance the already authorized mic in the same
   // panel. The renderer cannot pick a turn, start a stream or submit text.
   function speechStart(event, id) {
     if (!id || id !== active.listenId || !call || call.frame !== event.senderFrame || (call.until == null && !call.typed)
       || !voiceVisible() || active.previewing || opening) fail("VOICE_STOPPED");
-    if (active.realtime === "gpt-live-1.1" && call.realtime && !call.completed) {
-      // Live decides whether an overlapping voice is an acknowledgment.
-      // Keep receiving audio even during a client delegation.
-      call.realtime.resumeSpeech();
+    // VAD fires before the first PCM chunk. During that gap a task result
+    // must neither start playback nor rotate this utterance's connection.
+    if (active.reconnecting || (active.realtime && !active.micReady)) fail("VOICE_STOPPED");
+    if (active.error === "VOICE_INTERRUPTED") { active.error = ""; notify(); }
+    if (active.realtime) call.speechPending = true;
+    if ((active.realtime === "gemini-live-duplex-1" || active.realtime === openAILive) && call.realtime && !call.completed) {
+      if (call.realtime.resumeSpeech()) return call.id;
+      // The old request already entered tool processing. Rotate the scope
+      // before accepting a correction; never reuse its pending action.
+      stopPlayback();
+      nextSpeechTurn();
+      call.speechPending = true;
+      notify();
       return call.id;
     }
     if (playback || operation || call.busy || call.typed || call.completed || active.directSend) {
@@ -205,10 +292,11 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       const old = operation;
       operation = null;
       old?.controller.abort();
-      call.realtime?.interrupt();
+      call.realtime?.interrupt?.();
       actions.clearMarker();
       dropContext();
       nextSpeechTurn(previous || undefined);
+      if (active.realtime) call.speechPending = true;
       notify();
     }
     return call.id;
@@ -216,12 +304,12 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
   function setPreview(value) {
     if (!active || !!active.previewing === value) return;
     active.previewing = value;
-    if (call && active.listenId && continuous(active) && !call.capturing && !call.busy && !playback) {
+    if (call && active.listenId && active.micReady && continuous(active) && !call.capturing && !call.speechPending && !call.busy && !playback) {
       if (value) {
         // Keep the microphone lease while the renderer disables its track.
         nextSpeechTurn();
-        closeGemini();
-      } else if (voiceVisible() && !call.connecting) warmGemini(call);
+        closeScreenSession();
+      } else if (voiceVisible() && !call.connecting) warmScreenSession(call);
     }
     notify();
   }
@@ -241,6 +329,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
   }
   function cancel() {
     stopVoice();
+    active?.job?.controller.abort();
     const current = operation;
     operation = null;
     current?.controller.abort();
@@ -266,6 +355,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
     const saved = voice.saved(), profile = voice.realtime();
     const realtime = profile?.enabled ? profile.model : undefined;
     return { realtime, agentContext: !!(realtime && profile.agentContext),
+      continuousScreen: !!(realtime && profile.continuousScreen),
       voiceConfigured: !!(realtime || saved), voiceEnabled: !!(realtime || saved?.enabled) };
   }
   function updateVoice() {
@@ -426,7 +516,6 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       else await dictation.authorize();
       check();
       current.until = Date.now() + 15_000;
-      if (continuous(active)) warmGemini(current);
       notify();
       return id;
     } catch (error) {
@@ -439,7 +528,18 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       throw error;
     }
   }
-  function warmGemini(current) {
+  // voiceStart grants getUserMedia for a short window. It does not imply
+  // the device opened successfully or the input worklet is already running.
+  function voiceReady(event, id) {
+    if (!active.realtime || !id || active.listenId !== id || call?.id !== id || call.frame !== event.senderFrame
+      || active.micReady || !voiceVisible() || active.previewing || !(call.until > Date.now())) fail("VOICE_STOPPED");
+    call.until = 0;
+    active.micReady = true;
+    if (continuous(active)) warmScreenSession(call);
+    notify();
+    return id;
+  }
+  function warmScreenSession(current) {
     // The mic has an active lease. Capture and the handshake overlap. Local
     // VAD still controls audio; ambient sound is never streamed while idle.
     current.connecting = connectRealtime(current);
@@ -447,18 +547,22 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
   }
   async function connectRealtime(current) {
     try {
-      if (active.error === "VOICE_NETWORK" || active.error === "VOICE_TIMEOUT" || active.error === "VOICE_HISTORY") {
+      if (retryDelay(active.error, 0) !== undefined || active.error === "VOICE_HISTORY") {
         active.error = "";
         notify();
       }
       const [profile, context] = await Promise.all([voice.loadRealtime(), takeContext(current.abort.signal)]);
       if (call !== current) return;
-      if (!voiceVisible() || profile.model !== active.realtime || !!profile.agentContext !== !!context) fail("VOICE_STOPPED");
+      if (!voiceVisible() || profile.model !== active.realtime || !!profile.agentContext !== !!context
+        || !!profile.continuousScreen !== !!active.continuousScreen) fail("VOICE_STOPPED");
       startRealtime(current, profile, context);
     } catch (error) {
       if (call !== current) return;
-      active.error = error.code || "VOICE_NETWORK";
-      stopVoice();
+      const reason = /^(?:VOICE_|COMPANION_)/.test(error.code) ? error.code : transportFailure(error);
+      if (!recoverVoice(current, reason)) {
+        active.error = reason;
+        stopVoice();
+      }
       notify();
     }
   }
@@ -495,42 +599,98 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       chat.caption = Object.assign(caption, { question, answer: receipt });
       record(question, receipt);
     };
-    const session = continuous(chat) ? (chat.gemini ??= createGeminiSession()) : null;
-    if (direct?.enabled) current.verifyFocus = async expected => {
-      const front = await capture({ action: "capture", id: chat.source.id, resolveTarget: true, metadataOnly: true,
-        panel: Number(panel.getMediaSourceId().split(":")[1]) }, signal);
-      return sameWindow(expected, front.focus);
-    };
-    if (session) {
+    const local = current.typed && direct?.enabled && !chat.job && checkedVoiceText(current.typed, profile.apiKey)
+      && instantPlan(current.typed);
+    const session = !local && continuous(chat) && (!chat.continuousScreen || (!current.typed && chat.listenId))
+      ? (chat.screenSession ??= chat.continuousScreen ? createOpenAISession(profile.model) : createGeminiSession()) : null;
+    if (direct?.enabled) {
+      const readTarget = locate => capture({ action: "capture", id: chat.source.id, resolveTarget: true, metadataOnly: true,
+        ...(locate && { locate, guide: true }), panel: Number(panel.getMediaSourceId().split(":")[1]) }, signal);
+      current.verifyFocus = async expected => sameWindow(expected, (await readTarget()).focus);
+      if (profile.model === openAILive) current.locateLabel = readTarget;
       current.refreshScreen = async (locate, evidence) => {
         // A post-action image must start after the action, never join an old read.
         current.refreshing = true;
         try {
-          await current.reading;
+          if (!local) await current.reading;
           signal.throwIfAborted();
           const next = await captureChecked(chat, current, locate, evidence);
           signal.throwIfAborted();
           next.context = describeScreen(next, profile.apiKey);
-          if (call !== current || !await session.update(next)) fail("VOICE_NETWORK");
+          if (call !== current) fail("VOICE_STOPPED");
+          if (session) {
+            const sent = await session.update(next);
+            if (sent === null) fail("VOICE_CONGESTED");
+            if (!sent) fail("VOICE_NETWORK");
+          }
           signal.throwIfAborted();
           current.captured = next;
+          current.skippedFrame = false;
           return next;
         } catch (error) {
           if (call === current && !signal.aborted) {
-            chat.error = error.code || "CAPTURE";
-            stopVoice();
+            const reason = error.code || "CAPTURE";
+            if (!recoverVoice(current, reason)) {
+              chat.error = reason;
+              stopVoice();
+            }
             notify();
           }
           throw error;
         } finally { current.refreshing = false; }
       };
     }
+    const perform = actions.bind(chat, current, direct);
+    if (local) {
+      closeScreenSession();
+      chat.caption = Object.assign(caption, { question: current.typed, answer: "" });
+      current.realtime = { async screen(frame) {
+        current.captured = frame;
+        trace({ turnId: current.id, stage: "shortcut", status: "typed" });
+        try {
+          await perform("desktop", local, current.typed, signal);
+          if (call !== current) return;
+          current.saveReceipt();
+          current.completed = true;
+          if (chat.listenId) nextSpeechTurn();
+          else releaseTurn();
+          notify();
+        } catch (error) {
+          if (call === current) {
+            chat.error = error.code || "VOICE_ACTION";
+            stopVoice();
+            notify();
+          }
+        }
+      } };
+      return;
+    }
     current.realtime = createRealtimeTurn({
-      session, onFrame(frame) { if (call === current) current.captured = frame; },
-      reference: chat.lastControl,
-      onDiagnostic: (stage, status) => trace({ turnId: current.id, stage, status }),
-      direct, perform: actions.bind(chat, current, direct), typed: current.typed,
-      profile, signal, socketFactory, history: agentContext ? [] : chat.voiceHistory, agentContext,
+      session, onFrame(frame) {
+        if (call !== current) return;
+        current.skippedFrame = !frame;
+        current.captured = frame;
+      },
+      reference: chat.lastControl, background: !!chat.job,
+      onDiagnostic: (stage, status, timing) => trace({ turnId: current.id, stage, status, ...timing }),
+      onRotate() {
+        if (call !== current || !chat.listenId || !voiceVisible() || chat.previewing || current.speechPending
+          || current.capturing || current.executing || current.busy || operation || playback || current.typed) return;
+        nextSpeechTurn();
+        notify();
+      },
+      onReady() {
+        if (call !== current) return;
+        current.readyAt = performance.now();
+        if (!chat.reconnecting) return;
+        const { interrupted, attempt } = chat.reconnecting;
+        chat.reconnecting = null;
+        trace({ turnId: current.id, stage: "reconnect", status: "ready", attempt });
+        if (interrupted && !chat.error) chat.error = "VOICE_INTERRUPTED";
+        notify();
+      },
+      direct, perform, typed: current.typed, locateLive: current.locateLabel,
+      profile, signal, socketFactory, rtcFactory, history: agentContext ? [] : chat.voiceHistory, agentContext,
       interruptedQuestion: current.interruptedQuestion, microphone: !current.typed,
       onCaption(question, answer) {
         if (call !== current) return;
@@ -545,25 +705,37 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       },
       async delegate(question) {
         if (call !== current || !current.captured) return;
+        if (chat.job) return "There is already a task running. No additional work was started.";
         current.delegated = true;
-        if (!await send(question, current) || call !== current) return;
+        clearTimeout(current.screenTimer);
+        session?.pauseVideo?.();
+        let answer;
+        if (current.typed) {
+          if (!await send(question, current) || call !== current) return;
+          answer = chat.history.at(-1)?.text;
+        } else {
+          const lease = chat.listenId;
+          const reply = createTaskReply({ signal: (current.taskAbort = new AbortController()).signal,
+            report: text => void announce(chat, lease, text) });
+          current.taskReply = reply;
+          void send(question, current).then(ok => reply.settle(ok ? current.taskText : undefined),
+            () => reply.settle());
+          answer = await reply.result;
+        }
+        if (call !== current) return;
         caption.startedAt = Date.now();
-        current.agentReply = chat.history.at(-1)?.text?.trim();
+        current.agentReply = answer?.trim();
         return current.agentReply;
       },
       onFinish(error, question, answer) {
         if (call !== current) return;
         current.completed = !error;
+        if (!error) chat.retries = 0;
         if (error) {
-          if (!chat.error) chat.error = error;
-          // A dropped reply after a complete question should not need a new
-          // click. Never retry the question or rearm in the middle of audio.
-          if (chat.listenId && !playback && !operation && voiceVisible()
-            && (error === "VOICE_TIMEOUT" || error === "VOICE_NETWORK")
-            && (current.busy || (session && !current.capturing && !chat.reconnecting))) {
-            chat.reconnecting = !current.busy;
-            nextSpeechTurn();
-          } else stopVoice();
+          if (!recoverVoice(current, error)) {
+            if (!chat.error || chat.error === "VOICE_INTERRUPTED") chat.error = error;
+            stopVoice();
+          }
         } else if (question.trim() && (answer.trim() || current.receipt)) {
           if (current.receipt && !current.delegated) {
             answer = displayAnswer(answer);
@@ -600,41 +772,47 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
     };
     check();
     const bounds = panel.getBounds(), point = screen.getCursorScreenPoint();
-    const source = currentScreen(bounds);
-    const readText = chat.realtime === "gpt-live-1.1";
+    const source = sourceFor(chat, bounds);
+    const sharing = !current.typed && !!chat.listenId && chat.continuousScreen;
+    const readText = chat.realtime === openAILive && !sharing;
     const direct = !!actions.options(chat.target, chat.realtime)?.enabled;
     const assertFresh = () => {
       check();
-      if (currentScreen(panel.getBounds()).id !== source.id) fail("SOURCE");
+      if (sourceFor(chat, panel.getBounds()).id !== source.id) fail("SOURCE");
+      if (sharing) {
+        const saved = voice.realtime();
+        if (!chat.listenId || !saved?.enabled || !saved.continuousScreen || saved.model !== chat.realtime) fail("COMPANION_STALE");
+      }
       if (direct !== !!actions.options(chat.target, chat.realtime)?.enabled) fail("COMPANION_STALE");
     };
+    const capturedAt = performance.now();
     const frame = await capture({ action: "capture", id: source.id, panel: Number(panel.getMediaSourceId().split(":")[1]),
-      resolveTarget: direct, readText, ...(locate && { locate }), ...evidence,
+      resolveTarget: direct, compareFrames: direct || sharing, readText, ...(locate && { locate }), ...evidence,
       compactJPEG: findModel(chat.realtime)?.provider === "qwen" }, signal);
     assertFresh();
     if (!frame.data || !Array.isArray(frame.frame) || frame.frame.length !== 4) fail("CAPTURE");
     const pointer = relativePoint(point, frame.frame, bounds);
-    const context = direct && chat.realtime === "gemini-4-live" ? describeScreen(frame) : undefined;
+    const context = direct && bidiGemini(chat.realtime) ? describeScreen(frame) : undefined;
     // An unchanged idle sample has no new bytes to share. Revalidate on
     // speech, on a fresh observation, or when the display or metadata changes.
     const prior = current.captured;
-    if (current.refreshScreen && !current.typed && !current.capturing && !current.busy && !current.refreshing
-      && chat.source.id === source.id && prior?.data === frame.data && JSON.stringify(prior.windows) === JSON.stringify(frame.windows)
+    if ((current.refreshScreen || sharing) && !current.typed && !current.capturing && !current.busy && !current.refreshing
+      && chat.source.id === source.id && prior && similarIdleImage(prior, frame) && JSON.stringify(prior.windows) === JSON.stringify(frame.windows)
       && JSON.stringify(prior.focus) === JSON.stringify(frame.focus) && JSON.stringify(prior.frame) === JSON.stringify(frame.frame)) return prior;
     const question = current.typed || "Check visual context for this spoken request.";
     if (!readText && !await registry.checkCompanionFrame({ ...chat.target, data: frame.data, sessionKey: chat.sessionKey,
       pointer, question: context ? question + "\n" + JSON.stringify(context) : question }, { signal })) fail("CAPTURE");
     assertFresh();
     chat.source = source;
-    return { ...frame, context, pointer, capturedAt: performance.now() };
+    return { ...frame, context, pointer, capturedAt };
   }
   async function prepareScreen(current) {
-    if (call !== current || current.abort.signal.aborted) return;
+    if (call !== current || current.abort.signal.aborted || current.delegated || current.completed) return;
     if (current.reading) return;
     clearTimeout(current.screenTimer);
     const chat = active;
     const watching = () => call === current && active === chat && !!chat.listenId
-      && !current.typed && !current.delegated && !current.completed && voiceVisible() && !chat.previewing && continuous(chat);
+      && !current.typed && !current.delegated && !current.completed && voiceVisible() && !chat.previewing && (continuous(chat) || chat.realtime === "gemini-live-duplex-1");
     const start = performance.now();
     current.reading = (async () => {
       if (!current.executing && !current.refreshing) {
@@ -643,17 +821,17 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
         if (!current.realtime) await current.connecting;
         current.abort.signal.throwIfAborted();
         if (call !== current || current.completed || current.delegated || current.executing || current.refreshing) return;
-        if (!current.refreshScreen) current.captured = next;
+        if ((current.typed && chat.continuousScreen) || (!continuous(chat) && chat.realtime !== "gemini-live-duplex-1")) current.captured = next;
         else {
           current.moving = !!current.captured && current.captured.data !== next.data;
-          if (current.captured === next) return;
+          if (current.captured === next && chat.realtime !== openAILive) return;
         }
         await current.realtime.screen(next);
       }
     })();
     try { await current.reading; }
     catch (error) {
-      if (call !== current || current.abort.signal.aborted) return;
+      if (call !== current || current.abort.signal.aborted || current.delegated || current.completed) return;
       chat.error = error.code || "CAPTURE";
       stopVoice();
       if (["SOURCE", "PERMISSION", "COMPANION_STALE"].includes(chat.error)) pause();
@@ -661,15 +839,15 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
     } finally {
       current.reading = null;
       if (watching()) {
-        const interval = current.capturing || current.moving ? 1050 : 3000;
+        const interval = Math.max(chat.screenSession?.interval || 0, current.capturing || current.moving ? 1050 : 3000);
         current.screenTimer = setTimeout(() => void prepareScreen(current), Math.max(100, interval - (performance.now() - start)));
       }
     }
   }
   async function realtimeChunk(event, value, last) {
     const current = call;
-    const duplex = active.realtime === "gpt-live-1.1";
-    if (!current || !active.realtime || current.id !== value?.id || current.frame !== event.senderFrame || current.until == null
+    const duplex = [openAILive, "gemini-live-duplex-1"].includes(active.realtime);
+    if (!current || !active.realtime || !active.micReady || current.id !== value?.id || current.frame !== event.senderFrame || current.until == null
       || !voiceVisible() || opening || active.previewing || current.typed
       || (!duplex && (current.busy || operation || playback))) fail("VOICE_STOPPED");
     if (duplex && current.completed) return true; // Tail samples awaiting playback drain.
@@ -680,22 +858,23 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       // Await the same promise in arrival order, including the end marker.
       current.connecting ??= connectRealtime(current);
       await current.connecting;
-      if (call !== current || !current.realtime) return false;
+      if (call !== current || !current.realtime) fail("VOICE_STOPPED");
     }
-    if (last && current.refreshScreen) {
+    if (last && continuous(active) && !duplex) {
       // Finish the visual read that overlaps the end of speech. Do not let an
       // older idle frame win a race against the user's window switch.
       try {
         if (current.reading) await current.reading;
-        else if (!current.captured || performance.now() - current.captured.capturedAt > 550) await prepareScreen(current);
-      } catch { return false; }
-      if (call !== current) return false;
+        if (!current.captured || performance.now() - current.captured.capturedAt > 550) await prepareScreen(current);
+      } catch { fail("VOICE_STOPPED"); }
+      if (call !== current) fail("VOICE_STOPPED");
     }
-    if (!current.realtime.push(value.pcm, last)) return false;
+    if (!current.realtime.push(value.pcm, last) || call !== current) fail("VOICE_STOPPED");
+    current.speechPending = false;
     if (current === call && !current.capturing) {
       current.capturing = true;
-      active.reconnecting = false;
-      if (!last || !current.refreshScreen) void prepareScreen(current);
+      if (duplex) notify();
+      if (!last || !continuous(active)) void prepareScreen(current);
     }
     return true;
   }
@@ -744,16 +923,15 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
   function observeChatSend(backendId, key, runId) {
     if (active?.realtime && active.target.backendId === backendId && active.key === key) {
       const chat = active;
-      if (!call) closeGemini();
+      if (!call) closeScreenSession();
       dropContext();
       return { progress() {}, finish() {
         if (active !== chat || !chat.agentContext) return;
         // The mic may have been armed while an attachment was processing.
         dropContext();
         if (chat.listenId && voiceVisible()) {
-          if (continuous(chat) && call && !call.capturing && !call.busy && !playback) {
-            closeGemini();
-            nextSpeechTurn();
+          if (chat.micReady && continuous(chat) && call && !call.capturing && !call.speechPending && !call.busy && !playback) {
+            nextSpeechTurn(undefined, { refresh: true });
             notify();
           } else primeContext();
         }
@@ -847,6 +1025,37 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       throw error;
     } finally { current.busy = false; }
   }
+  // Raw window identifiers and titles stay in this native menu. Only a
+  // selection made here can pin capture, never data supplied by a renderer.
+  async function chooseSource() {
+    const chat = active, view = panel;
+    const available = () => chat === active && panel === view && alive(view) && !chat.ending
+      && !chat.compact && !opening && !operation && !chat.job && !call?.busy && !call?.executing;
+    if (!available() || !allowed()) return;
+    const abort = new AbortController();
+    const { windows } = await capture({ action: "list", panel: Number(view.getMediaSourceId().split(":")[1]) }, abort.signal);
+    if (!available() || !Array.isArray(windows)) return;
+    const choose = source => {
+      if (!available() || chat.windowSource?.id === source?.id) return;
+      stopVoice();
+      chat.micMuted = true;
+      chat.windowSource = source;
+      chat.source = sourceFor(chat, view.getBounds());
+      if (chat.error === "SOURCE") chat.error = "";
+      notify();
+    };
+    const choices = windows.filter(w => /^window:\d+:\d+$/.test(w.id) && w.app).map(w => ({
+      type: "radio", checked: chat.windowSource?.id === w.id,
+      label: [w.app, w.title].filter(Boolean).join(" · ").replace(/[\x00-\x1f\u202a-\u202e]/gu, " ").slice(0, 100),
+      click: () => choose({ id: w.id, name: w.app }),
+    }));
+    Menu.buildFromTemplate([
+      { label: zh() ? "共享浮窗所在屏幕" : "Share this display", type: "radio", checked: !chat.windowSource, click: () => choose() },
+      { type: "separator" },
+      { label: zh() ? "只共享一个窗口 · 切换后需重新开麦" : "One window · Turn the mic back on after switching", enabled: false },
+      ...choices,
+    ]).popup({ window: view });
+  }
   async function launch(chat, source) {
     const display = screen.getAllDisplays().find(d => "screen:" + d.id === source.id)
       || screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -917,12 +1126,13 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
     if (typeof question !== "string" || !question.trim() || !question.isWellFormed()
       || question.includes("\0") || Buffer.byteLength(question) > CHAT_MAX_PROMPT_BYTES) fail("QUESTION");
     const chat = active;
-    if (!voiceTurn && senderFrame && question.length <= 8000 && ["gemini-4-live", "gpt-realtime-2.1"].includes(chat.realtime)
+    if (!voiceTurn && senderFrame && question.length <= 8000 && (bidiGemini(chat.realtime) || chat.realtime === "gpt-realtime-2.1")
       && actions.options(chat.target, chat.realtime)?.enabled) {
-      if (chat.previewing || audition || (chat.listenId && (!call || call.until == null))) fail("BUSY");
+      if (chat.previewing || audition || (chat.listenId && (!chat.micReady || !call || call.until == null))) fail("BUSY");
       if (!checkedVoiceText(question)) fail("VOICE_PRIVATE");
       stopPlayback();
       releaseTurn();
+      if (chat.continuousScreen) closeScreenSession();
       chat.error = "";
       const current = call = { id: randomUUID(), frame: senderFrame, typed: question.trim(), busy: true, abort: new AbortController() };
       notify();
@@ -937,10 +1147,11 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       if (call?.connecting) nextSpeechTurn();
       stopPlayback();
     }
+    if (chat.job) fail("COMPANION_BUSY");
     const narration = chat.realtime ? null : beginNarration(voiceTurn);
     // Resolve the pointer against the panel the user saw before the first question expands it.
     const point = screen.getCursorScreenPoint(), bounds = panel.getBounds();
-    const op = { id: randomUUID(), startedAt: Date.now(), question: question.trim(), controller: new AbortController() };
+    const op = { id: randomUUID(), startedAt: Date.now(), question: question.trim(), controller: voiceTurn?.taskAbort ?? new AbortController() };
     // The pending question, and then its canonical Chat row, take over from
     // this exact spoken turn. Never compare questions by text.
     if (voiceTurn?.realtime && chat.caption?.id === voiceTurn.id) {
@@ -956,7 +1167,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       if (!allowed()) fail("PERMISSION");
       const panelId = Number(panel.getMediaSourceId().split(":")[1]);
       // Follow the floating panel when it is dragged between displays.
-      if (!voiceTurn?.captured) chat.source = currentScreen(bounds);
+      if (!voiceTurn?.captured) chat.source = sourceFor(chat, bounds);
       const frame = voiceTurn?.captured || await capture({ action: "capture", id: chat.source.id, panel: panelId }, signal);
       signal.throwIfAborted();
       if (!allowed()) fail("PERMISSION");
@@ -978,17 +1189,23 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
         onAccepted() {
           if (operation !== op) return;
           op.accepted = true;
+          if (voiceTurn?.taskReply) {
+            chat.job = op;
+            operation = null;
+            voiceTurn.taskReply.accepted();
+          }
           notify();
         },
       });
       signal.throwIfAborted();
+      if (voiceTurn?.taskReply) voiceTurn.taskText = answer.text;
       if (answer.screenshotMissing) chat.error = "COMPANION_STORAGE";
       chat.history = [...chat.history.slice(-14), { role: "user", text: op.question },
         { role: "assistant", text: answer.text }];
       narration?.finish(answer.text);
       return true;
     } catch (error) {
-      if (operation === op) {
+      if (operation === op || (active === chat && chat.job === op && !signal.aborted)) {
         narration?.finish();
         chat.error = error?.code || "CAPTURE";
         if (chat.error === "COMPANION_SENSITIVE") stopVoice();
@@ -996,6 +1213,17 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       }
       return false;
     } finally {
+      if (chat.job === op) {
+        chat.job = null;
+        if (active === chat) {
+          dropContext();
+          if (chat.listenId && voiceVisible() && !chat.previewing && call && !call.capturing && !call.speechPending && !call.busy && !playback) {
+            if (chat.micReady && continuous(chat)) nextSpeechTurn(undefined, { refresh: true });
+            else primeContext();
+          }
+          notify();
+        }
+      }
       if (operation === op) {
         if (voiceTurn?.caption && !op.accepted && !op.userEventId) voiceTurn.caption.delegated = false;
         operation = null;
@@ -1039,7 +1267,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       try {
         if (action === "realtimeTest") {
           if (call?.connecting && active.listenId && continuous(active) && !active.previewing
-            && !call.capturing && !call.busy && !playback) {
+            && !call.capturing && !call.speechPending && !call.busy && !playback) {
             held = active;
             setPreview(true);
           }
@@ -1047,7 +1275,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
           audition = voiceEdit;
           const profile = await voice.previewProfile(value);
           check();
-          const sample = await previewRealtime({ profile, signal: audition.signal, socketFactory });
+          const sample = await previewRealtime({ profile, signal: audition.signal, socketFactory, locale: getLocale() });
           check();
           return { sample };
         }
@@ -1112,7 +1340,25 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
             notify();
           }
         }
-        configStore.write({ companion: { ...prefs(), enabled: !!active, agent: agentKey(agent), saveScreenshots: true } });
+        const companion = { ...prefs(), enabled: !!active, agent: agentKey(agent), saveScreenshots: true };
+        // Only an explicit off → on transition applies defaults. Agent changes
+        // also launch a panel, but must not grant control to another agent.
+        if (start && action === "enabled" && active.realtime) {
+          try {
+            ensureCurrent();
+            const stored = configStore.readCompanionVoice();
+            const realtime = stored?.realtime && voice.withContinuousScreen(stored.realtime);
+            const profile = realtime && voice.realtime(realtime);
+            if (!profile?.enabled || profile.model !== active.realtime) fail("COMPANION_STALE");
+            const direct = actions.options(agent, active.realtime);
+            if (direct) companion.direct = { ...direct, enabled: true };
+            configStore.write({ companion }, { companionVoice: { ...stored, realtime } });
+            active.continuousScreen = !!profile.continuousScreen;
+          } catch (error) {
+            end();
+            throw error;
+          }
+        } else configStore.write({ companion });
       } finally { opening = false; notify(); }
     } else fail("DENIED");
     const result = await state();
@@ -1154,6 +1400,7 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
         notify();
         break;
       case "voiceStart": return startVoice(event, value?.id);
+      case "voiceReady": return voiceReady(event, value?.id);
       case "voiceSpeechStart": return speechStart(event, value?.id);
       case "voiceChunk": return realtimeChunk(event, value, false);
       case "voiceTurn": return active.realtime ? realtimeChunk(event, value, true) : voiceTurn(event, value);
@@ -1192,6 +1439,10 @@ function createDesktopCompanionController({ app, BrowserWindow, Menu, ipcMain, s
       case "send": return send(value, null, event.senderFrame);
       case "pause": pause(); break;
       case "resume": ++epoch; active.paused = false; active.error = ""; primeContext(); notify(); changed(); break;
+      case "source": await chooseSource(); break;
+      case "stopTask":
+        if (active.job?.id && active.job.id === value) active.job.controller.abort();
+        break;
       case "stop": cancel(); notify(); break;
       case "retry":
         if (!active.paused && active.error === "COMPANION_SENSITIVE") { active.error = ""; notify(); }

@@ -1,3 +1,4 @@
+import actionIcons from "./helpers/load-action-icons.cjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,8 @@ const compile = file => ts.transpileModule(fs.readFileSync(path.join(root, 'app/
 }).outputText;
 const flush = () => new Promise(setImmediate);
 const icons = { exports: {} };
-vm.runInNewContext(compile('chatIcons.tsx'), { exports: icons.exports, require });
+vm.runInNewContext(compile('chatIcons.tsx'), { exports: icons.exports,
+  require: name => name === '../components/ActionIcons' ? actionIcons : require(name) });
 const contentCode = compile('inspiration-content.ts');
 const mediaCode = compile('inspiration-media.ts'), editorCode = compile('InspirationMedia.tsx'), previewCode = compile('InspirationMediaPreview.tsx');
 
@@ -69,6 +71,7 @@ async function fixture(options = {}) {
     : name === '../api/client' ? { revealAttachment: async (name, src) => { state.reveals.push({ name, src }); if (state.revealFailure) throw Error('Finder unavailable'); } }
     : name === '../components/ui' ? { useToast: () => ({ error: message => state.errors.push(message) }) }
     : name === './inspiration-content' ? content.exports : name.endsWith('.css') ? {} : name.endsWith('.svg') ? name
+    : name === '../components/ActionIcons' ? actionIcons
     : name === './chatIcons' ? icons.exports
     : name === './InspirationMediaPreview' ? preview.exports
     : name === './inspiration-media' ? media.exports : name === 'react-i18next' ? { useTranslation: () => ({ t: key => key }) } : require(name);

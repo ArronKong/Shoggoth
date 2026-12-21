@@ -17,6 +17,20 @@ function parseIpv4(ip) {
   const parts = ip.split(".").map(Number);
   return parts.length === 4 && parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255) ? parts : null;
 }
+function isProxyFakeIp(address) {
+  const bytes = parseIpv4(address);
+  return bytes?.[0] === 198 && (bytes[1] === 18 || bytes[1] === 19);
+}
+// A TUN resolver may give these HTTPS names a synthetic route. Bind that
+// exception to the exact MCP resource and the provider's OAuth endpoints.
+// The pinned connection still uses the original hostname for SNI and TLS.
+const COMPOSIO_OAUTH_ENDPOINTS = new Set([
+  "https://connect.composio.dev/.well-known/oauth-protected-resource/mcp",
+  "https://connect.composio.dev/.well-known/oauth-protected-resource",
+  "https://connect.composio.dev/.well-known/oauth-authorization-server",
+  "https://login.composio.dev/oauth2/register",
+  "https://login.composio.dev/oauth2/token",
+]);
 function isPublicIpv4Bytes(bytes) {
   const [a, b, c] = bytes;
   if (a === 0) return false; // 0.0.0.0/8 unspecified
@@ -131,12 +145,22 @@ async function resolveOAuthEndpoint(rawUrl, { serverUrl = null, customServer = f
   let resolved;
   try { resolved = await lookup(host, { all: true, verbatim: true }); }
   catch { throw serviceError("MCP_SERVER_CONNECTION_FAILED", "MCP OAuth 域名解析失败"); }
-  const list = (Array.isArray(resolved) ? resolved : [resolved])
+  const answers = Array.isArray(resolved) ? resolved : [resolved];
+  const list = answers
     .filter(entry => entry && typeof entry.address === "string")
     .map(entry => ({ address: stripBrackets(entry.address), family: entry.family || net.isIP(stripBrackets(entry.address)) }));
+  if (!list.length || list.length !== answers.length || list.some(entry => net.isIP(entry.address) !== entry.family)) {
+    throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 域名解析结果无效");
+  }
   const allPublic = list.every(entry => isPublicIpAddress(entry.address));
   const allPrivate = allowPrivate && list.every(entry => isEnterpriseAddress(entry.address));
-  if (!list.length || list.some(entry => net.isIP(entry.address) !== entry.family) || !(allPublic || allPrivate)) {
+  if (list.every(entry => isProxyFakeIp(entry.address))) {
+    const resource = serverUrl && endpointOf(serverUrl).href;
+    if ((resource !== "https://connect.composio.dev/mcp" && resource !== "https://connect.composio.dev/mcp/")
+      || !COMPOSIO_OAUTH_ENDPOINTS.has(url.href)) {
+      throw serviceError("MCP_OAUTH_DNS_BLOCKED", "授权域名解析到代理虚拟地址，请检查 DNS 或代理设置");
+    }
+  } else if (!(allPublic || allPrivate)) {
     throw serviceError("MCP_SERVER_URL_INVALID", "MCP OAuth 域名解析到非公网地址");
   }
   return { url, loopback: false, addresses: list };
