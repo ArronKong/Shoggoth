@@ -366,6 +366,38 @@ test("a concurrent read-only status check does not invalidate a successful token
     await f.oauth.close();
   }
 });
+test("device refresh without rotation retains the old refresh token and its original expiry", async () => {
+  const f = fixture([
+    {
+      access_token: ACCESS,
+      token_type: "bearer",
+      expires_in: 3600,
+      refresh_token: REFRESH,
+      refresh_token_expires_in: 7200,
+    },
+    { access_token: "updated", token_type: "bearer", expires_in: 3600 },
+    { access_token: "again", token_type: "bearer", expires_in: 3600 },
+  ]);
+  try {
+    await f.oauth.start("github");
+    await f.tick();
+    const original = (await f.secrets.read("github")).oauthToken;
+    assert.ok(original.refreshExpiresAt);
+    for (const next of ["updated", "again"]) {
+      assert.equal(
+        (await f.oauth.authorization("github", { forceRefresh: true })).Authorization,
+        "Bearer " + next,
+      );
+      assert.equal(f.requests.at(-1).body.refresh_token, REFRESH);
+      assert.equal(
+        (await f.secrets.read("github")).oauthToken.refreshExpiresAt,
+        original.refreshExpiresAt,
+      );
+    }
+  } finally {
+    await f.oauth.close();
+  }
+});
 test("transient refresh failures preserve encrypted credentials and never report a sign-out", async () => {
   for (const mode of ["network", "server", "throttled"]) {
     const f = fixture([

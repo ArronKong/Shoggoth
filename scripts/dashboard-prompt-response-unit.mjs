@@ -58,7 +58,8 @@ const rest = sourceNode(
 let backendId = "shoggoth",
   send,
   execRespond,
-  restSend;
+  restSend,
+  answeringInput;
 const sent = [],
   notices = [];
 const context = {
@@ -76,6 +77,9 @@ const context = {
     return send(...args);
   },
   pendingPromptsRef: { current: new Map() },
+  setAnsweringInput: (next) => {
+    answeringInput = typeof next === "function" ? next(answeringInput) : next;
+  },
   replacePendingPrompts() {},
   timelineFeed() {},
   renderLiveStateForSession() {},
@@ -179,7 +183,10 @@ for (const wrong of [
 }
 const input = { ...entry("chat-input"), kind: "user_input" };
 send = async () => receipt(input);
-await respondChat(input, { action: "submit", answers: { answer: "fixture" } });
+const inputResponse = respondChat(input, { action: "submit", answers: { answer: "fixture" } });
+assert.equal(answeringInput.pair, JSON.stringify([input.runId, input.requestId]));
+await inputResponse;
+assert.equal(answeringInput, null);
 assert.equal(
   remaining([pending(input)]).length,
   0,

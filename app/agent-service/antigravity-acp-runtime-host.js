@@ -25,6 +25,7 @@ const {
   isTransientAntigravitySessionError,
   recordAntigravitySessionDiagnostic,
 } = require("./antigravity-session-diagnostics");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { serviceError } = require("./security");
 const {
@@ -116,8 +117,10 @@ const ACP_MODES = Object.freeze({
 const CANCELLED_NOTICE = "The request was cancelled by the client.";
 const HIDDEN_COMMANDS = new Set(["logout"]);
 const CATALOG_SOURCE = "shoggoth-model-catalog";
-const MAX_ASSISTANT_TEXT_BYTES = 8 * 1024 * 1024;
-const MAX_PENDING_TOOL_RESULT_BYTES = 8 * 1024 * 1024;
+const {
+  MESSAGE_BYTES: MAX_ASSISTANT_TEXT_BYTES,
+  LARGE_RESULT_BYTES: MAX_PENDING_TOOL_RESULT_BYTES,
+} = require("./runtime-capacity");
 const STDERR_TAIL_LINES = 40;
 const STDERR_SETTLE_MS = 100;
 // Server log markers. Only in-process classification reads them; the raw text
@@ -1452,7 +1455,9 @@ class AntigravityAcpRuntimeHost {
         hostError("RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "Antigravity turn acceptance is unknown"),
       );
     }
-    return Promise.resolve({ session: this._projectSession(session, input.includeTurns === true) });
+    return Promise.resolve({
+      session: projectLedgerSession(this.ledger, session, input, this._projectSession.bind(this)),
+    });
   }
 
   sessionList(input = {}) {
@@ -1701,6 +1706,7 @@ class AntigravityAcpRuntimeHost {
       timedOut: false,
       timer: null,
       text: "",
+      textBytes: 0,
       failureCode: null,
       permissionMode,
       readOnly: this._readOnly(permissionMode),
@@ -2171,11 +2177,12 @@ class AntigravityAcpRuntimeHost {
         update.content?.type === "text" && typeof update.content.text === "string"
           ? update.content.text
           : "";
-      const combined = `${active.text}${text}`;
-      if (Buffer.byteLength(combined, "utf8") > MAX_ASSISTANT_TEXT_BYTES) {
+      const nextBytes = active.textBytes + Buffer.byteLength(text, "utf8");
+      if (nextBytes > MAX_ASSISTANT_TEXT_BYTES) {
         throw hostError("ANTIGRAVITY_TURN_OUTPUT_TOO_LARGE", "Antigravity response is too large");
       }
-      active.text = combined;
+      active.text += text;
+      active.textBytes = nextBytes;
       this._publish({
         ...common,
         type: "text_delta",

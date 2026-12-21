@@ -7,7 +7,7 @@ const revision = { type: "integer", minimum: 0 };
 const source = {
   source: {
     type: "string",
-    enum: ["chat", "inspiration", "proactive"],
+    enum: ["chat", "inspiration", "proactive", "watch"],
     description:
       "Copy currentWorkSource from the trusted current work source in your instructions.",
   },
@@ -105,7 +105,11 @@ const DEFINITIONS = [
       {
         ...source,
         expectedRevision: revision,
-        content: text(2048),
+        content: {
+          ...text(2048),
+          description:
+            "For scope=user copy sourceQuote verbatim. Preserve dates as spoken. For a confirmed single-date exception include the question identifying the subject and the confirmation together; keep the recurring default for other days.",
+        },
         scope: { type: "string", enum: ["user", "agent", "project", "workspace"] },
         classification: { type: "string", enum: ["explicit", "observed"] },
         sensitivity: { type: "string", enum: ["normal", "private"] },
@@ -127,6 +131,11 @@ const DEFINITIONS = [
         id,
         expectedRevision: revision,
         sourceQuote: text(2048),
+        removeText: {
+          ...text(2048),
+          description:
+            "Only for a shared user entry and mode=memory_only. To remove one part, give the exact unique complete sentence to remove, including punctuation, from the latest entry. The rest stays active. If unavailable, do not retry as a full deletion.",
+        },
         mode: {
           type: "string",
           enum: ["everywhere", "memory_only"],
@@ -202,6 +211,7 @@ function validateMemoryMcpArguments(name, args) {
       // Pending background suggestions are human-review only. Preserve callers
       // that explicitly send false, but never silently ignore a true request.
       (name !== "memory_search" || args.includeCandidates !== true) &&
+      (name !== "memory_forget" || args.removeText === undefined || args.mode === "memory_only") &&
       (name !== "memory_get" || Boolean(args.id) !== Boolean(args.path)) &&
       (name !== "memory_get" ||
         args.path ||

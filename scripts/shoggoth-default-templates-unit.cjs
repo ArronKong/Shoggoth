@@ -16,7 +16,22 @@ const {
 } = require("../app/agent-service/agent-definition-defaults");
 const { DEFAULT_TOOL_REGISTRY } = require("../app/agent-service/mcp-product-tool-controller");
 const NATIVE_PROFILES = [defaultAgentProfile(500), ...BUILTIN_CLI_AGENT_PROFILES];
-const { createLegacyV4Identity } = require("../app/agent-service/agent-definition-legacy-defaults");
+const {
+  createLegacyV4Identity,
+  createLegacyV6Identity,
+  matchesCreationSoul,
+  LEGACY_TEMPLATE_HASHES,
+} = require("../app/agent-service/agent-definition-legacy-defaults");
+
+const {
+  HeartbeatDocumentStore,
+  parseHeartbeat,
+} = require("../app/agent-service/heartbeat-document");
+const localized = require("../app/agent-service/data/agent-document-templates.json");
+const v7Heartbeat = require("../app/agent-service/data/heartbeat-v7.json");
+const { HEARTBEAT: v6Heartbeat, ...v6 } = require("./fixtures/shoggoth-defaults-v6.json");
+const fs = require("node:fs"),
+  path = require("node:path");
 
 function fixture(t) {
   const value = contextFixture();
@@ -41,6 +56,211 @@ function update(f, id, documents, actor = "user") {
     documents,
   });
 }
+
+function seedV6(f, profileId, name, changes) {
+  return f.definitions._commit({
+    profileId,
+    expectedRevision: 0,
+    actor: "bootstrap",
+    reason: "default-profile:v6",
+    documents: {
+      ...v6,
+      IDENTITY: createLegacyV6Identity(name),
+      USER: "preserved view",
+      ...changes,
+    },
+  });
+}
+function installation(f, locale) {
+  const heartbeat = new HeartbeatDocumentStore({
+    paths: f.paths,
+    productStore: { getAgentProfile: () => ({}) },
+  });
+  return {
+    selectLocale: () => locale,
+    installHeartbeat: (id, lang) => heartbeat.installDefault(id, lang),
+  };
+}
+
+test("upgrading v6 to v8 resets heartbeat independently of other document edits and pins the locale", (t) => {
+  const f = fixture(t);
+  const select = installation(f, "zh-CN");
+  const never = {
+    selectLocale: () => assert.fail("reselected language"),
+    installHeartbeat: () => assert.fail("reinstalled heartbeat"),
+  };
+  for (const mode of [
+    "stock",
+    "edited",
+    "external",
+    "initial",
+    "empty",
+    "undo",
+    "import",
+    "restore",
+  ]) {
+    const input = { profileId: "old-" + mode, profileName: "My $& " + mode };
+    const id = input.profileId;
+    const dir = path.join(f.paths.agentsDir, id);
+    const old = seedV6(
+      f,
+      id,
+      input.profileName,
+      mode === "initial" ? { SOUL: "Requested at creation" } : {},
+    );
+    if (mode === "edited" || mode === "undo") update(f, id, { SOUL: v6.SOUL + " " });
+    if (mode === "undo") update(f, id, { SOUL: v6.SOUL });
+    if (mode === "empty") update(f, id, { SOUL: "" });
+    if (mode === "external")
+      fs.writeFileSync(path.join(dir, "SOUL.md"), "\ufeff" + v6.SOUL.replaceAll("\n", "\r\n"));
+    if (mode === "import" || mode === "restore") update(f, id, old.documents, mode);
+    const previousSoul = fs.readFileSync(path.join(dir, "SOUL.md"), "utf8");
+    const task =
+      mode === "empty"
+        ? ""
+        : mode === "edited"
+          ? v6Heartbeat + "Watch the release page.\n"
+          : v6Heartbeat;
+    const heartbeatFile = path.join(dir, "HEARTBEAT.md");
+    fs.writeFileSync(heartbeatFile, task, { mode: 0o600 });
+    const heartbeat = localized.HEARTBEAT["zh-CN"].join("\n");
+    assert.equal(f.definitions.installProfile(input, select), "zh-CN");
+    const next = f.definitions.get(id);
+    assert.equal(
+      next.documents.SOUL,
+      mode === "stock" ? localized.SOUL["zh-CN"].join("\n") : previousSoul,
+    );
+    assert.equal(next.documents.USER, old.documents.USER);
+    const retained = mode === "import" || mode === "restore";
+    assert.equal(next.documents.AGENTS, retained ? v6.AGENTS : DEFAULT_DOCUMENTS.AGENTS);
+    assert.equal(
+      next.documents.IDENTITY,
+      retained ? old.documents.IDENTITY : createDefaultDocuments(input.profileName).IDENTITY,
+    );
+    assert.equal(fs.readFileSync(heartbeatFile, "utf8"), heartbeat);
+    assert.equal(parseHeartbeat(heartbeat).empty, true);
+    assert.equal(parseHeartbeat(heartbeat).inspiration, false);
+    assert.deepEqual(f.definitions.readRevision(id, 1).documents, old.documents);
+    f.definitions.close();
+    f.definitions.open();
+    assert.equal(f.definitions.installProfile(input, never), "zh-CN");
+    assert.deepEqual(f.definitions.get(id), next);
+    assert.equal(fs.readFileSync(heartbeatFile, "utf8"), heartbeat);
+  }
+});
+
+test("v7 to v8 replaces every heartbeat once, preserves the locale and leaves other documents alone", (t) => {
+  const f = fixture(t);
+  for (const locale of ["zh-CN", "en"]) {
+    for (const mode of ["stock", "edited", "empty", "missing"]) {
+      const id = "v7-" + locale + "-" + mode,
+        input = { profileId: id, profileName: "Reader" };
+      const dir = path.join(f.paths.agentsDir, id),
+        marker = path.join(dir, "definition", "templates.json");
+      const file = path.join(dir, "HEARTBEAT.md"),
+        daily = path.join(dir, "DAILY_REVIEW.md");
+      const before = f.definitions.ensureProfile({
+        ...input,
+        locale,
+        initialSoul: "Keep my style.",
+      });
+      const receipt = JSON.stringify({ version: 7, locale });
+      fs.writeFileSync(marker, receipt, { mode: 0o600 });
+      fs.writeFileSync(daily, "My daily review", { mode: 0o600 });
+      if (mode !== "missing")
+        fs.writeFileSync(
+          file,
+          mode === "stock"
+            ? v7Heartbeat[locale].join("\n")
+            : mode === "edited"
+              ? "Check my custom task."
+              : "",
+          { mode: 0o600 },
+        );
+      const options = installation(f, locale === "en" ? "zh-CN" : "en");
+      assert.equal(f.definitions.installProfile(input, options), locale);
+      assert.deepEqual(JSON.parse(fs.readFileSync(marker, "utf8")), { version: 8, locale });
+      assert.equal(fs.readFileSync(file, "utf8"), localized.HEARTBEAT[locale].join("\n"));
+      assert.equal(fs.readFileSync(daily, "utf8"), "My daily review");
+      assert.deepEqual(f.definitions.get(id), before);
+      // Simulate interruption after replacing the v7 marker, before backup cleanup.
+      const backup = marker + ".backup-123-0123456789abcdef";
+      fs.writeFileSync(backup, receipt, { mode: 0o600 });
+      fs.writeFileSync(file, "My new rule");
+      f.definitions.close();
+      f.definitions.open();
+      f.definitions.installProfile(input, options);
+      assert.equal(fs.existsSync(backup), false);
+      assert.equal(fs.readFileSync(file, "utf8"), "My new rule");
+    }
+  }
+});
+
+test("v8 retries a pending v6 creation without changing completed custom identity or SOUL", (t) => {
+  const f = fixture(t),
+    name = "Test\nAgent";
+  const initial = { profileName: name, initialIdentity: "My role", initialSoul: "My style" };
+  for (const complete of [true, false]) {
+    const id = "v6-resume-" + complete;
+    const old = seedV6(
+      f,
+      id,
+      name,
+      complete
+        ? {
+            IDENTITY:
+              createLegacyV6Identity(name) +
+              "\n## User-provided identity and responsibilities\n\nMy role\n",
+            SOUL: initial.initialSoul,
+          }
+        : {},
+    );
+    f.definitions.installProfile({ profileId: id, profileName: name }, installation(f, "zh-CN"));
+    const recovered = f.definitions.ensureProfile({ profileId: id, ...initial, locale: "zh-CN" });
+    assert.equal(recovered.documents.SOUL, initial.initialSoul);
+    assert.equal(
+      recovered.documents.IDENTITY,
+      complete
+        ? old.documents.IDENTITY
+        : createDefaultDocuments(name).IDENTITY +
+            "\n## User-provided identity and responsibilities\n\nMy role\n",
+    );
+    assert.deepEqual(f.definitions.ensureProfile({ profileId: id, ...initial }), recovered);
+  }
+});
+
+test("interrupted document install keeps its locale and recovers linked files before completing", (t) => {
+  const f = fixture(t),
+    id = "retry-setup",
+    input = { profileId: id, profileName: "Reader" };
+  const dir = path.join(f.paths.agentsDir, id),
+    heartbeat = path.join(dir, "HEARTBEAT.md");
+  const first = installation(f, "zh-CN");
+  assert.throws(
+    () =>
+      f.definitions.installProfile(input, {
+        ...first,
+        installHeartbeat: () => {
+          throw new Error("power loss");
+        },
+      }),
+    /power loss/,
+  );
+  const marker = path.join(dir, "definition", "templates.json");
+  fs.linkSync(marker, marker + ".backup-123-0123456789abcdef");
+  fs.writeFileSync(marker + ".tmp", "interrupted", { mode: 0o600 });
+  const staged = path.join(dir, "definition", "initial-heartbeat");
+  fs.writeFileSync(staged, v7Heartbeat["zh-CN"].join("\n"), { mode: 0o600 });
+  fs.linkSync(staged, heartbeat);
+  f.definitions.close();
+  f.definitions.open();
+  assert.equal(f.definitions.installProfile(input, installation(f, "en")), "zh-CN");
+  assert.equal(fs.statSync(heartbeat).nlink, 1);
+  assert.equal(fs.readFileSync(heartbeat, "utf8"), localized.HEARTBEAT["zh-CN"].join("\n"));
+  assert.equal(fs.existsSync(staged), false);
+  assert.equal(JSON.parse(fs.readFileSync(marker, "utf8")).version, DEFAULT_TEMPLATE_VERSION);
+  assert.equal(f.definitions.get(id).manifest.revision, 1);
+});
 
 test("English defaults keep completed v4 identities and recover only untouched bootstrap documents", (t) => {
   const f = fixture(t),
@@ -500,4 +720,170 @@ test("tool guide is generated from the live registry and template names cannot i
   const encoded = identity.match(/^- Profile name \(JSON\): (.+)$/mu)[1];
   assert.equal(JSON.parse(encoded), name);
   assert.doesNotMatch(identity, /^# Injected header$/mu);
+});
+
+test("explicit SOUL choices stay protected even when identical to factory text", (t) => {
+  const f = fixture(t),
+    input = { profileName: "Reader", profileId: "selected-soul" };
+  seedV6(f, input.profileId, input.profileName);
+  const migrated = f.definitions.ensureProfile({
+    ...input,
+    locale: "zh-CN",
+    hasInitialSoul: (id) => id === input.profileId,
+  });
+  assert.equal(migrated.documents.SOUL, v6.SOUL);
+  assert.equal(migrated.documents.AGENTS, DEFAULT_DOCUMENTS.AGENTS);
+  const created = { profileId: "new-choice", profileName: "My Agent" };
+  f.definitions.ensureProfile({ ...created, initialSoul: v6.SOUL });
+  assert.equal(f.definitions.ensureProfile(created).documents.SOUL, v6.SOUL);
+  const original = f.definitions._loadState(input.profileId).provenance.templates;
+  const previousSoul = {
+    ...original,
+    SOUL: { hash: LEGACY_TEMPLATE_HASHES.SOUL[1], unchanged: true },
+  };
+  assert.equal(matchesCreationSoul(previousSoul, "default-profile:v6"), false);
+  assert.equal(matchesCreationSoul(previousSoul, "default-profile:v5"), true);
+  assert.equal(
+    matchesCreationSoul(
+      { ...previousSoul, AGENTS: { hash: LEGACY_TEMPLATE_HASHES.AGENTS.at(-1), unchanged: false } },
+      undefined,
+    ),
+    false,
+    "v6 creation evidence still protects an older SOUL after the operation and early revisions expire",
+  );
+});
+
+test("a verified v3 to v6 automatic change is distinct from a subsequent import", (t) => {
+  const f = fixture(t);
+  for (const imported of [false, true]) {
+    const id = "from-v3-" + imported,
+      old = v3Default(f, id);
+    const saved = f.definitions._commit({
+      profileId: id,
+      expectedRevision: 1,
+      documents: { AGENTS: v6.AGENTS },
+      actor: "bootstrap",
+      reason: "default-template:v6",
+    });
+    // Reproduce the v6 provenance writer which flagged its own upgrade.
+    const state = f.definitions._loadState(id);
+    state.provenance.templates.AGENTS = {
+      hash: old.manifest.documents.AGENTS.contentHash,
+      unchanged: false,
+    };
+    f.definitions._write(
+      f.definitions._rootManifestPath(id),
+      JSON.stringify(f.definitions._seal(state)),
+    );
+    if (imported) update(f, id, saved.documents, "import");
+    const next = f.definitions.ensureProfile({ profileId: id, profileName: "Current" });
+    assert.equal(next.documents.AGENTS, imported ? v6.AGENTS : DEFAULT_DOCUMENTS.AGENTS);
+    assert.equal(f.definitions._loadState(id).provenance.templates.AGENTS.unchanged, !imported);
+  }
+});
+
+test("a crash in the backup or rename step of a stock upgrade is recoverable", (t) => {
+  const f = fixture(t),
+    store = f.definitions;
+  for (const mode of [
+    "partial",
+    "linked",
+    "renamed",
+    "rollback",
+    "manifest",
+    "receipt",
+    "heartbeat",
+    "heartbeat-v7",
+    "unreadable",
+  ]) {
+    const id = "phase-" + mode,
+      input = { profileId: id, profileName: "Agent" };
+    const dir = path.join(f.paths.agentsDir, id),
+      marker = path.join(dir, "definition", "templates.json");
+    const soul = path.join(dir, "SOUL.md"),
+      heartbeat = path.join(dir, "HEARTBEAT.md");
+    const target =
+      {
+        manifest: store._rootManifestPath(id),
+        receipt: marker,
+        heartbeat,
+        "heartbeat-v7": heartbeat,
+      }[mode] || soul;
+    const backup = target + ".backup-112-0123456789abcdef";
+    const select = installation(f, "zh-CN");
+    seedV6(f, id, input.profileName);
+    if (mode === "unreadable") {
+      fs.writeFileSync(heartbeat, v6Heartbeat, { mode: 0o200 });
+    } else if (mode === "heartbeat" || mode === "heartbeat-v7") {
+      fs.writeFileSync(backup, v6Heartbeat, { mode: 0o600 });
+      const template = mode === "heartbeat-v7" ? v7Heartbeat : localized.HEARTBEAT;
+      fs.writeFileSync(target, template["zh-CN"].join("\n"), { mode: 0o600 });
+    } else if (mode === "receipt") {
+      store.installProfile(input, select);
+      fs.writeFileSync(backup, JSON.stringify({ version: 0, locale: "zh-CN" }), { mode: 0o600 });
+    } else {
+      const before = fs.readFileSync(target);
+      const phase =
+        { manifest: "manifest-committed", linked: "revision-ready", partial: "revision-ready" }[
+          mode
+        ] ?? "document-written:SOUL";
+      store.faultInjector = (point) => {
+        if (point === phase) throw new Error("power loss");
+      };
+      assert.throws(() => store.installProfile(input, select), /power loss/);
+      store.faultInjector = null;
+      if (mode === "partial") {
+        fs.writeFileSync(
+          target + ".tmp",
+          Buffer.from(localized.SOUL["zh-CN"].join("\n")).subarray(0, 16),
+          { mode: 0o600 },
+        );
+      } else if (mode === "rollback") {
+        fs.renameSync(target, backup);
+        fs.writeFileSync(target, before, { mode: 0o600 });
+      } else if (mode === "linked") {
+        fs.linkSync(target, backup);
+        fs.writeFileSync(target + ".tmp", localized.SOUL["zh-CN"].join("\n"), { mode: 0o600 });
+      } else fs.writeFileSync(backup, before, { mode: 0o600 });
+    }
+    store.close();
+    store.open();
+    store.installProfile(input, select);
+    assert.equal(fs.existsSync(backup), false, mode);
+    assert.equal(fs.existsSync(target + ".tmp"), false, mode);
+    assert.equal(fs.readFileSync(soul, "utf8"), localized.SOUL["zh-CN"].join("\n"), mode);
+    assert.equal(store.get(id).manifest.revision, 2);
+    if (mode === "unreadable") fs.chmodSync(heartbeat, 0o600);
+    assert.equal(
+      fs.readFileSync(heartbeat, "utf8"),
+      mode === "unreadable" ? v6Heartbeat : localized.HEARTBEAT["zh-CN"].join("\n"),
+      mode,
+    );
+  }
+});
+
+test("an edit arriving between capture and rollback keeps its exact SOUL", (t) => {
+  const f = fixture(t),
+    store = f.definitions,
+    id = "edit-at-rollback";
+  seedV6(f, id, "Reader");
+  const soul = path.join(f.paths.agentsDir, id, "SOUL.md");
+  const changed = "My new style, saved during recovery.\n";
+  store.faultInjector = (point) => {
+    if (point === "document-written:SOUL") throw new Error("power loss");
+  };
+  assert.throws(
+    () => store.installProfile({ profileId: id, profileName: "Reader" }, installation(f, "zh-CN")),
+    /power loss/,
+  );
+  store.close();
+  store.faultInjector = null;
+  const capture = store._captureFiles.bind(store);
+  store._captureFiles = (...args) => {
+    const result = capture(...args);
+    fs.writeFileSync(soul, changed);
+    return result;
+  };
+  assert.throws(() => store.open(), { code: "PRIVATE_FILE_COMPARE_FAILED" });
+  assert.equal(fs.readFileSync(soul, "utf8"), changed);
 });

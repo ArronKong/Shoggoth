@@ -2779,6 +2779,19 @@ class GroupChatStore {
     return binding ? this.#publicBinding(binding) : null;
   }
 
+  // Resolve from the current roster, not the name, mention target or current speaker.
+  sideChatMember({ ownerScope, groupId, memberId, agentId }) {
+    if (ownerScope !== this.getOwnerScope() || this.#group(groupId)?.status !== "active")
+      return null;
+    const member = this.#member(memberId);
+    return member?.groupId === groupId &&
+      member.state === "active" &&
+      member.agentId === agentId &&
+      member.profileId
+      ? member
+      : null;
+  }
+
   bindSession({
     groupId,
     memberId,

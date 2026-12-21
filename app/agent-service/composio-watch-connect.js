@@ -90,6 +90,15 @@ class ComposioWatchConnect {
     return { items: items.map((setup) => this.#view(setup, this.flows.get(setup.id))) };
   }
 
+  async listWithAccounts(target) {
+    const result = this.list(target);
+    for (const item of result.items) {
+      if (item.toolkit !== "agently-mail" || item.status !== "ready") continue;
+      Object.assign(item, await this.start(target, item.setupId));
+    }
+    return result;
+  }
+
   #current(flow) {
     const setup = this.#pending(flow.target, flow.setupId);
     if (flow.controller.signal.aborted || !setup || digest(setup) !== flow.fingerprint)
@@ -112,6 +121,8 @@ class ComposioWatchConnect {
       )
         fail("MCP_REQUEST_TARGET_MISMATCH");
       flow.accountId = accountId;
+      if (flow.toolkit === "agently-mail")
+        flow.email = flow.options.find((account) => account.id === accountId).name;
       flow.options = null;
       flow.status = "connecting";
       await this.#step(flow, () => this.#bind(flow));
@@ -191,6 +202,17 @@ class ComposioWatchConnect {
   }
 
   async #begin(flow) {
+    if (flow.toolkit === "agently-mail") {
+      const accounts = await this.watches.connectors.agentlyMailAccounts(
+        flow.target.profileId,
+        flow.controller.signal,
+      );
+      this.#current(flow);
+      if (!accounts.length) fail("MCP_REQUEST_ACCESS_DENIED");
+      flow.options = accounts.map(({ alias, email }) => ({ id: alias, name: email }));
+      flow.status = "chooseAccount";
+      return;
+    }
     try {
       flow.context = this.receiver.personalContext();
     } catch (error) {
@@ -310,6 +332,21 @@ class ComposioWatchConnect {
   }
 
   async #bind(flow) {
+    if (flow.toolkit === "agently-mail") {
+      const account = await this.watches.connectors.authorizeAgentlyMail(
+        flow.target.profileId,
+        flow.accountId,
+        flow.email,
+        () => this.#current(flow),
+        flow.controller.signal,
+      );
+      this.#current(flow);
+      if (account.alias !== flow.accountId || account.email !== flow.email || !account.configured)
+        fail("MCP_REQUEST_ACCESS_DENIED");
+      flow.alias = account.alias;
+      flow.status = "continuing";
+      return this.#continue(flow);
+    }
     flow.status = "connecting";
     flow.authorizationUrl = null;
     if (!(await this.#accounts(flow, flow.accountId)).length) fail("MCP_OAUTH_FAILED");
@@ -333,7 +370,20 @@ class ComposioWatchConnect {
     if (status && !["completed", "failed", "canceled", "interrupted", "skipped"].includes(status))
       return;
     if (status !== "completed") fail("MCP_REQUEST_EXPIRED");
-    await this.resume({ target: flow.target, setupId: flow.setupId, alias: flow.alias });
+    // Bind the chosen account before the continuation can start. A retry
+    // still requires the same pending setup, user turn and connector grant.
+    const bound = {
+      ...setup,
+      composioConnect: { ...setup.composioConnect, authorizedAlias: flow.alias },
+    };
+    this.watches.store.saveSetup(flow.target, bound);
+    flow.fingerprint = digest(bound);
+    await this.resume({
+      target: flow.target,
+      setupId: flow.setupId,
+      alias: flow.alias,
+      ...(flow.toolkit === "agently-mail" && { toolkit: flow.toolkit }),
+    });
     // The follow-up can start immediately. Preserve any concurrent draft update.
     const saved = this.watches.store.getSetup(flow.target, setup.id);
     if (saved?.state === "pending" && digest(saved) === flow.fingerprint) {
@@ -379,9 +429,12 @@ class ComposioWatchConnect {
           return;
         }
         flow.status = "failed";
-        flow.errorCode = ["MCP_OAUTH_EXPIRED", "MCP_COMPOSIO_PROJECT_IN_USE"].includes(error.code)
-          ? error.code
-          : "MCP_COMPOSIO_AUTH_FAILED";
+        flow.errorCode =
+          flow.toolkit === "agently-mail"
+            ? "MCP_REQUEST_ACCESS_DENIED"
+            : ["MCP_OAUTH_EXPIRED", "MCP_COMPOSIO_PROJECT_IN_USE"].includes(error.code)
+              ? error.code
+              : "MCP_COMPOSIO_AUTH_FAILED";
         flow.context = null;
         flow.loginId = null;
         flow.authorizationUrl = null;

@@ -1,5 +1,5 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
-import type { CompanionPanel } from "../lib/desktop-companion";
+import { isOpenAILive, type CompanionPanel } from "../lib/desktop-companion";
 import type { useCompanionVoice } from "./useCompanionVoice";
 import { IconMic, IconStop } from "./chatIcons";
 import styles from "./DesktopCompanion.module.css";
@@ -18,15 +18,19 @@ export function CompanionVoiceButton({
   const t = (cn: string, en: string) => (state.locale === "zh-CN" ? cn : en);
   const { realtime, previewing, awaitingReply } = state;
   const model =
-    realtime === "gemini-4-live"
-      ? "Gemini 4 Live"
-      : realtime === "qwen3.8-omni-flash-realtime"
-        ? "Qwen3.8 Omni"
-        : realtime === "gpt-live-1.1"
-          ? "GPT-Live 1.1"
-          : realtime
-            ? "GPT-Realtime 2.1"
-            : "";
+    realtime === "gemini-live-1"
+      ? "Gemini Live 1"
+      : realtime === "gemini-live-duplex-1"
+        ? "Gemini Live Duplex 1"
+        : realtime === "gemini-4-live"
+          ? "Gemini 4 Live"
+          : realtime === "qwen3.8-omni-flash-realtime"
+            ? "Qwen3.8 Omni"
+            : isOpenAILive(realtime)
+              ? realtime?.replace("gpt-live-", "GPT-Live ")
+              : realtime
+                ? "GPT-Realtime 2.1"
+                : "";
   const playing = !!state.playbackId;
   const armed = !!state.listenId;
   const stopAudio = t("停止朗读", "Stop audio");
@@ -45,8 +49,13 @@ export function CompanionVoiceButton({
     model && state.caption && voice.firstAudioMs !== undefined
       ? t("首音 ", "First audio ") + (voice.firstAudioMs / 1000).toFixed(2) + " s"
       : "";
+  const sharing =
+    state.sharingScreen && (isOpenAILive(realtime) || realtime === "gpt-realtime-2.1")
+      ? t("正在向 OpenAI 共享画面", "Sharing screen with OpenAI")
+      : "";
   const hint = [
     model,
+    sharing,
     action,
     status,
     latency,
@@ -55,6 +64,7 @@ export function CompanionVoiceButton({
     .filter(Boolean)
     .join(" · ");
   const waiting =
+    state.reconnecting ||
     previewing ||
     busy ||
     awaitingReply ||

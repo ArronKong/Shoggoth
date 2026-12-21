@@ -144,6 +144,13 @@ async function run() {
     assert.deepEqual(reads, [true, false]);
     assert.equal(item.sessionKey, "agent:" + agentId + ":" + session.sessionKey);
     assert.equal(item.offer.history.lastAmount, 61_500);
+    assert.equal(item.offer.history.points, undefined);
+    const card = await get(
+      base + "/detail?" + new URLSearchParams({ ...params, id, sessionKey: item.sessionKey }),
+    );
+    assert.deepEqual(card.item.offer.history.points, [
+      { observedAt: item.offer.history.lastAt, amount: 61_500 },
+    ]);
     assert.equal(item.offer.shippingCountry, null);
     const list = await get(base + "?" + new URLSearchParams(params));
     assert.equal(list.supported, true);

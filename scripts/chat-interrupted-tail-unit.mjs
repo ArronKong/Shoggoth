@@ -49,6 +49,10 @@ const settle = ast.statements.find(
   (node) => ts.isFunctionDeclaration(node) && node.name?.text === "settlePendingAssistant",
 );
 assert(settle);
+const visible = ast.statements.find(
+  (node) => ts.isFunctionDeclaration(node) && node.name?.text === "visibleTimelineSteps",
+);
+assert(visible);
 const finalize = ast.statements.find(
   (node) => ts.isFunctionDeclaration(node) && node.name?.text === "finalizeAssistant",
 );
@@ -81,6 +85,11 @@ async function fixture(status, options = {}) {
     { kind: "tool", toolCallId: "original-tool", name: "browser_read", phase: "start" },
     1,
   );
+  timeline = reduceTimeline(
+    timeline,
+    { kind: "progress", activityId: "progress-1", text: "Already checked the first result." },
+    1,
+  );
   const liveTimelinesRef = { current: new Map([[key, timeline]]) };
   const liveToolsRef = {
     current: new Map([
@@ -110,8 +119,8 @@ async function fixture(status, options = {}) {
     backendOfSession: () => "shoggoth",
     agentOf: () => "fixture",
     sendObservationEpochRef: { current: new Map() },
-    pendingReceiptReadsRef: { current: new Map() },
     terminalObservedSendRef: { current: new Map() },
+    pendingReceiptReadsRef: { current: new Map() },
     pendingChatSendStore: {
       clearTerminalObservation: () => true,
       telemetryId: () => "saved-statistics-id",
@@ -180,14 +189,13 @@ async function fixture(status, options = {}) {
     progressCardPlan: () => [],
     clearTimeout,
     setTimeout,
-    visibleTimelineSteps: (steps) => steps,
     subagentActivity: { project: (_owner, steps) => steps },
     observedRunBySessionRef: { current: new Map() },
     withStartupWait: (steps) => steps,
     runWaitBySession: {},
   };
   const compiled = ts.transpileModule(
-    `${settle.getText(ast)}\n${finalize.getText(ast)}\nglobalThis.verify = ${verify};\nglobalThis.liveSteps = ${liveSteps};`,
+    `${visible.getText(ast)}\n${settle.getText(ast)}\n${finalize.getText(ast)}\nglobalThis.verify = ${verify};\nglobalThis.liveSteps = ${liveSteps};`,
     {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     },
@@ -236,6 +244,11 @@ for (const status of ["interrupted", "canceled", "failed", "completed"]) {
       steps.some((step) => step.toolCallId === "original-tool"),
       true,
       "keep this run's process snapshot",
+    );
+    assert.equal(
+      steps.some((step) => step.kind === "text"),
+      false,
+      "progress stays in the interrupted bubble only",
     );
     assert.equal(
       steps.some((step) => ["running", "pending"].includes(step.status)),

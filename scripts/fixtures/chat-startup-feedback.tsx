@@ -10,6 +10,7 @@ import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import { FALLBACK_BACKEND_DESCRIPTORS } from "../../app/manage-ui/src/lib/backends";
 import { writeXHighCache } from "../../app/manage-ui/src/lib/thinkingCapability";
+import { createChatReadStateFixture } from "./chat-read-state";
 import i18n from "../../app/manage-ui/src/i18n";
 import "../../app/manage-ui/src/styles.css";
 import "../../app/manage-ui/src/manage-skin.css";
@@ -82,13 +83,28 @@ const sessions: any[] = [
 let currentRunId = "fixture-run",
   currentRunStatus = "running",
   releaseSend: (() => void) | null = null;
-let releasePreparation: (() => void) | null = null;
+let preparationCalls = 0;
 const requests: any[] = [],
   sockets = new Set<FixtureSocket>();
 const history: any[] = [
   { role: "user", content: "帮我整理这个项目的进展", timestamp: Date.now() - 10000 },
   { role: "assistant", content: "我正在检查当前的项目进展。", timestamp: Date.now() - 5000 },
 ];
+const checkSessionReturn = runtime === "codex" && innerWidth >= 800;
+const otherKey = `agent:${agentId}:33333333-3333-4333-8333-333333333333`;
+const otherHistory: any[] = [
+  { role: "assistant", content: "另一个话题的记录", timestamp: Date.now() - 8000 },
+];
+const sessionHistory = (session: string) => (session === otherKey ? otherHistory : history);
+const readState = createChatReadStateFixture(Date.now() - 1000);
+let sendingKey = key;
+if (checkSessionReturn)
+  sessions.push({
+    ...sessions[0],
+    key: otherKey,
+    title: "另一个话题",
+    updatedAt: Date.now() - 8000,
+  });
 localStorage.clear();
 document.documentElement.dataset.theme = query.get("theme") || "light";
 // The fixture advertises only low/high; keep capability probing outside this settings check.
@@ -104,7 +120,7 @@ const emit = (payload: any) =>
     s.emit({
       type: "event",
       event: "chat",
-      payload: { sessionKey: key, runId: currentRunId, ...payload },
+      payload: { sessionKey: sendingKey, runId: currentRunId, ...payload },
     });
   });
 class FixtureSocket {
@@ -129,7 +145,12 @@ class FixtureSocket {
       payload = { agents: [{ id: agentId, name: runtime, backendId: backend }] };
     if (frame.method === "models.list") payload = { models };
     if (frame.method === "chat.history")
-      payload = { messages: history, hasMore: false, nextCursor: null, sourceId: `fixture-${key}` };
+      payload = {
+        messages: sessionHistory(frame.params.sessionKey),
+        hasMore: false,
+        nextCursor: null,
+        sourceId: `fixture-${frame.params.sessionKey}`,
+      };
     if (frame.method === "chat.operation.get")
       payload = {
         status: "found",
@@ -149,8 +170,9 @@ class FixtureSocket {
     if (frame.method === "chat.steer") payload = { accepted: true };
     if (frame.method === "chat.send") {
       currentRunId = frame.params.idempotencyKey;
+      sendingKey = frame.params.sessionKey;
       currentRunStatus = "running";
-      history.push({
+      sessionHistory(sendingKey).push({
         role: "user",
         content: frame.params.message,
         timestamp: Date.now(),
@@ -177,18 +199,11 @@ Object.assign(window, { WebSocket: FixtureSocket });
 window.fetch = async (input, init) => {
   const url = new URL(String(input), location.href);
   let payload: any = {};
+  if (checkSessionReturn && url.pathname === "/__api/chat-read-state")
+    return readState(input, init)!;
   if (url.pathname === "/__api/chat/secrets/prepare") {
-    const body = JSON.parse(String(init?.body));
-    if (
-      typeof body.text !== "string" ||
-      typeof body.sessionKey !== "string" ||
-      typeof body.operationId !== "string"
-    )
-      throw Error("invalid ordinary-input preparation fixture");
-    await new Promise<void>((resolve) => {
-      releasePreparation = resolve;
-    });
-    payload = { text: body.text, references: [], version: 1 };
+    preparationCalls++;
+    throw Error("disabled chat privacy must not be a send dependency");
   }
   if (url.pathname === "/__api/backends") payload = { backends: FALLBACK_BACKEND_DESCRIPTORS };
   if (url.pathname === "/__api/status")
@@ -362,20 +377,17 @@ const send = async (
   const count = requests.filter((r) => r.method === "chat.send").length;
   if (byButton) sendButton()!.click();
   else input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await wait(() => releasePreparation, "idle send starts preparing");
-  await tick();
-  check(
-    !document.querySelector(".chat-queue__chip"),
-    "idle send shows a queue chip during preparation",
-  );
-  check(
-    requests.filter((r) => r.method === "chat.send").length === count,
-    "preparation must finish before the request is sent",
-  );
-  releasePreparation!();
-  releasePreparation = null;
   await wait(() => requests.filter((r) => r.method === "chat.send").length > count, "actual send");
   await wait(() => visible(loadingSelector), "immediate loader before receipt");
+  check(
+    !document.querySelector(".chat-queue__chip"),
+    "idle send shows a queue chip before receipt",
+  );
+  check(preparationCalls === 0, "chat called the disabled privacy endpoint");
+  check(
+    requests.filter((r) => r.method === "chat.send").length === count + 1,
+    "the message must be sent exactly once",
+  );
   check(
     !document.querySelector("[data-chat-process]") && !waitNode(),
     "startup only shows the reply loader",
@@ -389,7 +401,8 @@ const send = async (
 };
 const finish = async (state = "final", text = "这次检查已完成。") => {
   currentRunStatus = state === "final" ? "completed" : state === "aborted" ? "canceled" : "failed";
-  if (state === "final") history.push({ role: "assistant", content: text, timestamp: Date.now() });
+  if (state === "final")
+    sessionHistory(sendingKey).push({ role: "assistant", content: text, timestamp: Date.now() });
   emit({
     state,
     message:
@@ -685,7 +698,52 @@ Object.assign(window, {
       !waitNode() && !document.querySelector(loadingSelector),
       "late running cannot revive the loader",
     );
-    await finish();
+    if (checkSessionReturn) {
+      const select = async (target: string, expected: string) => {
+        const picker = immersive ? '[data-testid="immersive-chat"]' : ".session-menu";
+        document
+          .querySelector<HTMLButtonElement>(
+            immersive ? picker + ' button[class*="identity"]' : ".chat-session-select",
+          )!
+          .click();
+        const button = () =>
+          document.querySelector<HTMLButtonElement>(`${picker} button[title="${target}"]`);
+        await wait(button, "session in picker");
+        button()!.click();
+        await wait(() => thread.textContent?.includes(expected), "selected session content");
+        await tick();
+      };
+      const atOpening = () => bottomGap() > 80 && Math.abs(replyTopGap() - 24) <= 1;
+      thread.scrollTop = thread.scrollHeight;
+      await tick();
+      const finalText = longReply + "\n\n继续核对项目状态。\n\n核对完成。";
+      streamText(finalText);
+      await wait(
+        () => thread.textContent?.includes("核对完成。") && atOpening(),
+        "returning to bottom restores the reply limit",
+      );
+      await select(otherKey, "另一个话题的记录");
+      await select(key, "核对完成。");
+      await wait(atOpening, "restore the live reply after switching sessions");
+      await select(otherKey, "另一个话题的记录");
+      await finish("final", finalText);
+      await send(true, "确认另一个话题");
+      await finish("final", "收到。");
+      await select(key, "核对完成。");
+      await wait(
+        atOpening,
+        "restore a reply completed offscreen after sending in a different session",
+      );
+      await tick();
+      check(atOpening(), "the unread landing and canonical history respect the reply limit");
+      await select(otherKey, "收到。");
+      history.push(
+        { role: "user", id: "remote-user", content: "另一台设备发来的问题", timestamp: Date.now() },
+        { role: "assistant", id: "remote-reply", content: "另一轮回复。", timestamp: Date.now() },
+      );
+      await select(key, "另一轮回复。");
+      check(!firstReply(), "a different user turn does not inherit the previous reply limit");
+    } else await finish();
     const activity = () => visible("[data-chat-activity-preview]");
     await send();
     await stage("context");
@@ -811,6 +869,7 @@ Object.assign(window, {
       firstReplyTopGap: 24,
       splitReply,
       manualScrollPreserved: true,
+      sessionReturn: checkSessionReturn,
       stages: true,
       emptyEvents: true,
       firstOutput: true,

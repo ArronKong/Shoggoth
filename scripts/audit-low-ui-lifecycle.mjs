@@ -76,6 +76,15 @@ const i18nStub = {
 {
   const previousDate = globalThis.Date;
   const previousWindow = globalThis.window;
+  const previousObserver = globalThis.ResizeObserver;
+  let resize;
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      resize = callback;
+    }
+    observe() {}
+    disconnect() {}
+  };
   let nowMs = new previousDate(2026, 6, 18, 23, 58, 30).getTime(); // Saturday
   const timers = new Map();
   let timerSeq = 0;
@@ -98,15 +107,25 @@ const i18nStub = {
       timers.delete(id);
     },
   };
+  // 时间轴上方有工具栏，且任务较多的小时会增高。不能用固定行高或页面坐标定位。
+  const rows = Array.from({ length: 24 }, (_, hour) => {
+    const top = 165 + hour * 60 + (hour > 8 ? 100 : 0);
+    const height = hour === 8 ? 160 : hour === 23 ? 120 : 60;
+    return { style: {}, getBoundingClientRect: () => ({ top, height, bottom: top + height }) };
+  });
   const scrollNode = {
     scrollTop: 0,
-    querySelectorAll: () => Array.from({ length: 24 }, (_, hour) => ({ offsetTop: hour * 100 })),
+    clientHeight: 600,
+    scrollHeight: 1600,
+    querySelectorAll: () => rows,
   };
   const compiled = await compileTarget("app/manage-ui/src/pages/CronCalendar.tsx", "calendar", [
     i18nStub,
   ]);
   let renderer;
   let controlledCursor;
+  let changeMode;
+  let changeCursor;
   try {
     const jobs = Array.from({ length: 6 }, (_, index) => ({
       id: `job-${index}`,
@@ -119,6 +138,8 @@ const i18nStub = {
       const [cursor, setCursor] = React.useState(() => new FakeDate());
       const [mode, setMode] = React.useState("week");
       controlledCursor = cursor;
+      changeMode = setMode;
+      changeCursor = setCursor;
       return React.createElement(compiled.mod.default, {
         jobs,
         cursor,
@@ -134,6 +155,19 @@ const i18nStub = {
       });
     });
     const rootNode = renderer.root;
+    const noExtraSpace = () =>
+      !parseFloat(rows[0].style.marginTop) && !parseFloat(rows[23].style.marginBottom);
+    check(
+      "周视图 23:58 滚动到日历底部，不额外留白",
+      scrollNode.scrollTop === 1000 && noExtraSpace(),
+    );
+    scrollNode.clientHeight = 800;
+    scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
+    resize();
+    check("深夜增高窗口后仍贴底", scrollNode.scrollTop === 800 && noExtraSpace());
+    scrollNode.clientHeight = 700;
+    resize();
+    check("深夜缩小窗口后仍贴底", scrollNode.scrollTop === 900 && noExtraSpace());
     const more = rootNode.findAll(
       (node) => node.type === "button" && node.props.className === "cal-hmore",
     )[0];
@@ -141,6 +175,9 @@ const i18nStub = {
       more.props.onClick();
     });
     scrollNode.scrollTop = 333;
+    scrollNode.clientHeight = 600;
+    resize();
+    check("手动滚动后调整窗口不自动回到时间线", scrollNode.scrollTop === 333);
     const rangeTitle = () =>
       compiled.mod.calendarRangeTitle(controlledCursor, "week", (key, vars) =>
         vars ? `${key}:${JSON.stringify(vars)}` : key,
@@ -167,12 +204,46 @@ const i18nStub = {
     nowMs = new previousDate(2026, 6, 19, 0, 0, 5).getTime(); // Sunday
     await runNextTimer();
     check("真实 CronCalendar 跨午夜推进当前周", rangeTitle() !== titleBefore);
+    check("跨到零点后从 00:00 开始，不额外留白", scrollNode.scrollTop === 0 && noExtraSpace());
+    nowMs = new previousDate(2026, 6, 19, 2, 30).getTime();
+    await runNextTimer();
+    await act(async () => {
+      changeMode("day");
+    });
+    check("日视图凌晨 02:30 保持 00:00 贴顶", scrollNode.scrollTop === 0 && noExtraSpace());
+    nowMs = new previousDate(2026, 6, 19, 8, 15).getTime();
+    await runNextTimer();
+    await act(async () => {
+      changeMode("week");
+    });
+    check("周视图按分钟定位到加高行的四分之一处", scrollNode.scrollTop === 220 && noExtraSpace());
+    scrollNode.scrollTop = 0;
+    await act(async () => {
+      changeMode("day");
+    });
+    check("日视图按分钟定位到加高行的四分之一处", scrollNode.scrollTop === 220 && noExtraSpace());
+    scrollNode.scrollTop = 100;
+    await act(async () => {
+      changeCursor(new FakeDate(2026, 6, 20));
+    });
+    check(
+      "浏览其它日期也定位到相同时刻且没有今天的时间线",
+      scrollNode.scrollTop === 220 &&
+        rootNode.findAllByProps({ className: "cal-hcell is-now" }).length === 0,
+    );
+    scrollNode.scrollTop = 440;
+    await act(async () => {
+      changeCursor(new FakeDate());
+    });
+    check("点击今天重新居中", scrollNode.scrollTop === 220);
     await act(async () => {
       renderer.unmount();
     });
   } finally {
     compiled.cleanup();
     globalThis.Date = previousDate;
+    if (previousObserver === undefined) delete globalThis.ResizeObserver;
+    else globalThis.ResizeObserver = previousObserver;
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }

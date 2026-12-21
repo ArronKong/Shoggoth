@@ -3611,13 +3611,64 @@ test("never approval policy rejects ACP permission without invoking UI handlers"
   }
 });
 
+test("Grok preserves a 9 MiB streamed answer across restart and continues the same session", async () => {
+  const chunk = "汉".repeat(256 * 1024);
+  let prompts = 0;
+  const fixture = fixtureOptions(
+    standardServer((message, child) => {
+      if (message.method !== "session/prompt") return undefined;
+      const first = ++prompts === 1;
+      setImmediate(() => {
+        for (let index = 0; index < (first ? 12 : 1); index++) {
+          child.sendNotification("session/update", {
+            sessionId: message.params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "reply",
+              content: { type: "text", text: first ? chunk : "next" },
+            },
+          });
+        }
+        child.sendResult(message.id, { stopReason: "end_turn" });
+      });
+      return NO_RESPONSE;
+    }),
+  );
+  try {
+    const runtime = await acquire(fixture);
+    await startSession(runtime);
+    const input = { sessionId: "session-1", operationId: "large-first", prompt: "stream" };
+    await runtime.turnStart(input);
+    await waitFor(() => runtime.host.activeTurns.size === 0, "large turn completion");
+    await fixture.adapter.stop("grok-main");
+    const restarted = await acquire(fixture);
+    await restarted.sessionResume({ sessionId: input.sessionId, cwd: "/tmp/workspace" });
+    await restarted.turnStart({ ...input, operationId: "continue-second" });
+    await waitFor(() => restarted.host.activeTurns.size === 0, "continued turn completion");
+    const { session } = await restarted.sessionRead({
+      sessionId: input.sessionId,
+      includeTurns: true,
+    });
+    assert.deepEqual(
+      session.turns.map((turn) => turn.status),
+      ["completed", "completed"],
+    );
+    assert.equal(Buffer.byteLength(session.turns[0].items[1].text), 9 * 1024 * 1024);
+    assert.equal(session.turns[1].items[1].text, "next");
+    assert.equal(prompts, 2);
+  } finally {
+    await fixture.adapter.stopAll();
+    fixture.cleanup();
+  }
+});
+
 test("aggregate streamed output is bounded and fails the host closed", async () => {
   const chunk = "x".repeat(700 * 1024);
   const fixture = fixtureOptions(
     standardServer((message, child) => {
       if (message.method === "session/prompt") {
         setImmediate(() => {
-          for (let index = 0; index < 13; index += 1) {
+          for (let index = 0; index < 24; index += 1) {
             child.sendNotification("session/update", {
               sessionId: message.params.sessionId,
               update: {

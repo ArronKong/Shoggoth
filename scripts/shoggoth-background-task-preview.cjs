@@ -134,6 +134,27 @@ async function startPreview(port) {
     8000,
   );
 
+  const server = await startFixtureServer(port, f);
+  const researchRun = await childRun(f, research.taskId);
+  const publishResearchPage = (title) =>
+    publishPage(f, researchRun, "background-research-report", title);
+  const completeResearch = () =>
+    f.complete(
+      researchRun,
+      "三家竞品上季度各有两次主要发布：A 在 7 月和 9 月，B 在 8 月和 9 月，C 在 7 月和 8 月。",
+    );
+  return {
+    ...server,
+    tasks: { pricing: pricing.taskId, research: research.taskId },
+    researchTitle,
+    pricingPage,
+    publishResearchPage,
+    completeResearch,
+    sessionKey: `agent:${f.profile.agentId}:${source.sessionKey}`,
+  };
+}
+
+async function startFixtureServer(port, f) {
   // The App starts with these conversations already known to its backend.
   const registry = new BackendRegistry();
   const backend = new ShoggothBackend({
@@ -200,25 +221,11 @@ async function startPreview(port) {
     },
   });
 
-  const researchRun = await childRun(f, research.taskId);
-  const publishResearchPage = (title) =>
-    publishPage(f, researchRun, "background-research-report", title);
-  const completeResearch = () =>
-    f.complete(
-      researchRun,
-      "三家竞品上季度各有两次主要发布：A 在 7 月和 9 月，B 在 8 月和 9 月，C 在 7 月和 8 月。",
-    );
   const url = `${staticServer.url}/#/chat`;
   return {
     url,
     base: staticServer.url,
     fixture: f,
-    tasks: { pricing: pricing.taskId, research: research.taskId },
-    researchTitle,
-    pricingPage,
-    publishResearchPage,
-    completeResearch,
-    sessionKey: `agent:${f.profile.agentId}:${source.sessionKey}`,
     close: async () => {
       await staticServer.close();
       await proxy.close();
@@ -270,4 +277,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { startPreview };
+module.exports = { startPreview, startFixtureServer, publishPage };

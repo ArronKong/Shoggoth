@@ -15,6 +15,7 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
     this.mic = new Float32Array(40);
     this.enabled = true;
     this.noise = 0.003;
+    this.drain = 0;
     this.reset();
     this.port.onmessage = ({ data } = {}) => {
       if (data === "playback" || data === "drained") {
@@ -24,6 +25,7 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
       // A native Live session owns the input clock until both speakers
       // fall silent. Don't cut off a new utterance racing the idle event.
       if (data === "idle" && this.voiced >= 8) return;
+      if (data === "discard") this.drain = 16;
       this.streaming = false;
       this.reference.fill(0);
       this.write = this.sum = 0;
@@ -37,6 +39,16 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
     this.frame = new Int16Array(this.samples);
     this.pos = this.power = this.voiced = this.silence = this.sent = 0;
     this.frames = [];
+    this.longestPause = 0;
+  }
+
+  endFrames() {
+    if (this.voiced < 8) return 10;
+    if (!this.realtime) return 45;
+    // A short, uninterrupted request can end sooner. Preserve the longer
+    // hangover on deliberate pauses, long dictation and full-duplex speech.
+    if (this.duplex || this.voiced > 120 || this.longestPause >= 9) return 26;
+    return this.voiced <= 65 && this.longestPause < 5 ? 16 : 21;
   }
 
   echo() {
@@ -89,17 +101,25 @@ class CompanionVoiceProcessor extends AudioWorkletProcessor {
     // energy above the room noise for cut-in, never a single playback peak.
     const threshold = this.playing && !this.duplex ? 0.019 : 0.009;
     const loud = rms > Math.max(threshold, Math.min(0.045, this.noise * 3));
+    if (this.drain) {
+      // Require a fresh pause after a mid-sentence disconnect. Keep neither
+      // pre-roll nor the interrupted audio in the next turn.
+      this.drain = loud ? 16 : this.drain - 1;
+      this.reset();
+      return;
+    }
     this.frames.push(this.frame);
     if (!this.voiced && !loud) {
       this.noise = 0.98 * this.noise + 0.02 * rms;
       if (!this.streaming && this.frames.length > 15) this.frames.shift();
     } else if (loud) {
+      this.longestPause = Math.max(this.longestPause, this.silence);
       this.silence = 0;
       if (++this.voiced === 8) {
         this.streaming = this.duplex;
         this.port.postMessage({ type: "speaking" });
       }
-    } else if (++this.silence >= (this.voiced < 8 ? 10 : this.realtime ? 26 : 45)) {
+    } else if (++this.silence >= this.endFrames()) {
       if (this.voiced < 8) {
         if (this.streaming) this.flush("chunk");
         this.reset();

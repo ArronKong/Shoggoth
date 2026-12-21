@@ -788,11 +788,11 @@ function createConfigStore(configPath, { defaultGatewayUrl = DEFAULT_GATEWAY_URL
     readCompanionAccess() {
       const { config, companionVoice } = readParsed();
       const live = companionVoice?.realtime;
-      const provider = require("../desktop-companion-providers").findModel(live?.model)?.provider;
+      const info = require("../desktop-companion-providers").findModel(live?.model);
       return {
         ...config.companion,
-        realtime: live?.enabled === true ? live.model : null,
-        share: !!provider && live?.providers?.[provider]?.agentContext === true,
+        realtime: live?.enabled === true && info ? info.model : null,
+        share: !!info && live?.providers?.[info.provider]?.agentContext === true,
       };
     },
     readCompanionVoice: () => readParsed().companionVoice,

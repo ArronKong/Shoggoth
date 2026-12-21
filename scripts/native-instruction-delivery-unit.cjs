@@ -43,6 +43,18 @@ for (const runtime of RUNTIMES)
         run: { ...f.run, id: "another-run", source: "cron", sourceId: "another-source" },
       });
       assert.equal(first.stableDeveloperInstructions, second.stableDeveloperInstructions);
+      const expected = process.env.SHOGGOTH_THOUGHTFUL_FOLLOW_THROUGH === "0" ? 0 : 1;
+      for (const snapshot of [first, second]) {
+        const sent = systemInstructions(
+          snapshot.stableDeveloperInstructions,
+          snapshot.turnDeveloperInstructions,
+        );
+        assert.equal(sent.match(/Apply thoughtful follow-through\./gu)?.length ?? 0, expected);
+        assert.equal(
+          snapshot.blocks.find((item) => item.id === "product-policy").sourceRevision,
+          expected ? 15 : 14,
+        );
+      }
       assert.ok(first.stableDeveloperInstructions.length > 1000);
       assert.doesNotMatch(
         first.stableDeveloperInstructions,
@@ -577,6 +589,7 @@ test("DeepSeek keeps the Run ID out of its system section and injects unchanged 
     DeepSeekHarnessRuntimeHost,
   } = require("../app/agent-service/deepseek-harness-runtime-host");
   const host = Object.create(DeepSeekHarnessRuntimeHost.prototype);
+  host.state = "ready";
   const sent = [];
   host.promptLedger = new delivery.PromptBlockLedger();
   host.process = {

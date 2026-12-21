@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { serviceError } = require("./security");
+const { LARGE_RESULT_BYTES } = require("./runtime-capacity");
 
 const MAX_HISTORY_ITEM_BYTES = 48 * 1024;
 const FRAGMENT_DATA_BYTES = 20 * 1024;
@@ -75,20 +76,14 @@ function uniqueRunByTurn(runs) {
 }
 
 function splitString(value, maxBytes) {
+  const bytes = Buffer.from(value);
   const chunks = [];
-  let current = "";
-  let bytes = 0;
-  for (const codePoint of value) {
-    const size = Buffer.byteLength(codePoint, "utf8");
-    if (current && bytes + size > maxBytes) {
-      chunks.push(current);
-      current = "";
-      bytes = 0;
-    }
-    current += codePoint;
-    bytes += size;
+  for (let start = 0; start < bytes.length; ) {
+    let end = Math.min(bytes.length, start + maxBytes);
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    chunks.push(bytes.toString("utf8", start, end));
+    start = end;
   }
-  if (current || chunks.length === 0) chunks.push(current);
   return chunks;
 }
 
@@ -221,7 +216,7 @@ function reassembleHistoryItems(items) {
         f.index !== 0 ||
         !Number.isSafeInteger(f.count) ||
         f.count < 2 ||
-        f.count > 1024 ||
+        f.count > 2048 ||
         !p ||
         p.encoding !== "gateway-message-json-utf8" ||
         !/^[a-f0-9]{64}$/u.test(p.sha256) ||
@@ -249,7 +244,7 @@ function reassembleHistoryItems(items) {
       }
       const serialized = chunks.join("");
       if (
-        Buffer.byteLength(serialized) > 8 * 1024 * 1024 ||
+        Buffer.byteLength(serialized) > LARGE_RESULT_BYTES ||
         crypto.createHash("sha256").update(serialized).digest("hex") !== p.sha256
       )
         throw adapterError("history fragment 校验失败");
@@ -271,7 +266,7 @@ function reassembleHistoryItems(items) {
       throw adapterError("history message 无效");
     seen.add(message.id);
     totalBytes += Buffer.byteLength(JSON.stringify(message));
-    if (totalBytes > 8 * 1024 * 1024) throw adapterError("history 总容量超限");
+    if (totalBytes > LARGE_RESULT_BYTES) throw adapterError("history 总容量超限");
     result.push({
       id: item.fragment === null ? item.id : message.id,
       runId: item.runId,
@@ -284,9 +279,30 @@ function reassembleHistoryItems(items) {
   }
   return result;
 }
-function fragmentHistoryItem(item) {
-  return jsonlBytes(item) <= MAX_HISTORY_ITEM_BYTES
-    ? [item]
-    : fragmentNormalMessage(item.payload.message, item.runId, item.role, item.type, item.createdAt);
+// Reuse one split across the many IPC reads for a large reply. The frozen
+// body belongs to TranscriptStore's integrity-checked, size-bounded cache.
+// Recheck the projection metadata (including source and timing) on every page.
+const fragmentsByBody = new WeakMap();
+function fragmentHistoryItem(item, body) {
+  const message = item.payload.message;
+  let key;
+  if (
+    item.type === "text" &&
+    message.content?.length === 1 &&
+    body?.text?.length > MAX_HISTORY_ITEM_BYTES &&
+    body.text === message.content[0].text &&
+    Object.isFrozen(body)
+  ) {
+    key = JSON.stringify({
+      ...item,
+      payload: { message: { ...message, content: [{ ...message.content[0], text: null }] } },
+    });
+    const cached = fragmentsByBody.get(body);
+    if (cached?.key === key) return cached.parts;
+  }
+  if (!key && jsonlBytes(item) <= MAX_HISTORY_ITEM_BYTES) return [item];
+  const parts = fragmentNormalMessage(message, item.runId, item.role, item.type, item.createdAt);
+  if (key) fragmentsByBody.set(body, { key, parts });
+  return parts;
 }
 module.exports = { adaptCodexChatHistoryPage, fragmentHistoryItem, reassembleHistoryItems };

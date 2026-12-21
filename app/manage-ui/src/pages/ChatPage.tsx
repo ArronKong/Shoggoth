@@ -1,3 +1,4 @@
+import ScrollBlur from "../components/ScrollBlur";
 import {
   backendTelemetryType,
   measureTelemetry,
@@ -60,6 +61,8 @@ import {
 import ChatServiceRecoveryNotice from "../components/ChatServiceRecoveryNotice";
 import ChatStatusNotice from "../components/ChatStatusNotice";
 import ChatToast, { type ChatToastNotice } from "../components/ChatToast";
+import { ChatReportOpenContext, ReportChatSurface, useChatReport } from "../components/ChatReport";
+import type { PinnedReportHost } from "../components/PinnedReportSlot";
 import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
 import { useSessionRuntimeModels } from "../lib/useSessionRuntimeModels";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
@@ -87,6 +90,8 @@ import {
   markExcerptsSent,
   readableAnnotationText,
   restoreExcerptDraft,
+  excerptAttributes,
+  type AskAboutExcerpt,
   type ExcerptSource,
 } from "../lib/chatExcerpts";
 import {
@@ -111,6 +116,7 @@ import {
   toSanitizedMarkdownHtml,
   separateChatHtmlCards,
   formatReasoningMarkdown,
+  hasSessionImageLinkCandidate,
   inspirationCitations,
   type InspirationCitation,
   type HtmlArtifactPolicy,
@@ -323,7 +329,6 @@ import {
   reduceTimeline,
   stepsFromParts,
   mergeNativeTurnSteps as mergeObservedTurnSteps,
-  activityOnlyProgress,
   mergeToolArgs,
   toolActivityTitle,
   toolResultFailed,
@@ -380,6 +385,12 @@ import { localizePermissionMode } from "../lib/permissionModeText";
 import type { ImmersivePhase } from "./immersive/immersiveBg";
 import type { ImmersiveLiveStatus, ImmersiveLiveTool } from "./immersive/ImmersiveStatusLine";
 import {
+  IconChevronDown,
+  IconChevronRight,
+  IconClose,
+  IconRefresh,
+} from "../components/ActionIcons";
+import {
   IconSend,
   IconClip,
   IconRemoveAttachment,
@@ -394,7 +405,6 @@ import "./ChatPage.css";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 const GroupChatPanel = lazy(() => import("./GroupChatPanel"));
 import { GroupMemberConnectionContext } from "./GroupMemberAvatar";
-import WatchMessageAttribution from "./WatchMessageAttribution";
 import {
   FollowUpChatProvider,
   FollowUpNotice,
@@ -437,6 +447,7 @@ import type {
   GlobalGroupChatSearchHit,
   GroupChatMember,
   GroupChatMessage,
+  InteractiveRequestV1,
   OpenClawProgressCard,
   OpenClawQuestion,
   OpenClawQuestionPromptEntry,
@@ -927,6 +938,7 @@ type ContinuationReference =
 interface ChatMsg {
   role: "user" | "assistant" | "toolResult" | "system";
   parts: Part[];
+  agentGreeting?: boolean;
   nativeDisplayId?: string;
   nativeRunId?: string;
   turnStartId?: string; // display action identity of this reply's saved process
@@ -1058,13 +1070,13 @@ function renderActivityBubble(
   );
 }
 
-// Absorbed timelines contain only the progress omitted from the thread.
-function visibleTimelineSteps(steps: TurnStep[], projected = false) {
+// Chat renders every public progress message in its own text bubble.
+function visibleTimelineSteps(steps: TurnStep[]) {
   return withoutPlanSteps(steps).filter(
     (step) =>
       step.kind !== "user" &&
       step.kind !== "final" &&
-      (step.kind !== "text" || (projected && step.activity)) &&
+      step.kind !== "text" &&
       (step.kind !== "thinking" || !!step.text?.trim()),
   );
 }
@@ -1096,6 +1108,7 @@ function inheritedModelChoice(
 const DUP_SEND_WINDOW_MS = 15_000;
 const pendingChatSendStore = createPendingChatSendStore(() => localStorage);
 const pendingNativeChatStopStore = createPendingNativeChatStopStore(() => localStorage);
+const STOP_NOTICE_DELAY_MS = 5_000;
 const readPendingTrackedSends = pendingChatSendStore.read;
 const rememberPendingTrackedSend = pendingChatSendStore.remember;
 const hasPendingTrackedSend = pendingChatSendStore.has;
@@ -1837,6 +1850,21 @@ function isUnreadReply(key: string, m: ChatMsg): boolean {
     )
   );
 }
+function latestUserIndex(messages: ChatMsg[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user" && !isInjectedPrompt(messages[i])) return i;
+  }
+  return -1;
+}
+function isTurnReply(message: ChatMsg): boolean {
+  return (
+    message.role === "assistant" &&
+    !message.local &&
+    !message.automation &&
+    !message.proactiveNoticeId &&
+    !message.backgroundReport
+  );
+}
 function latestUnreadReplyTime(key: string, messages: ChatMsg[]): number {
   return messages.reduce(
     (latest, m) => (isUnreadReply(key, m) ? Math.max(latest, m.ts ?? 0) : latest),
@@ -1847,6 +1875,7 @@ function latestHistoryPreview(messages: ChatMsg[]): { text: string; ts: number }
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if ((m.role !== "user" && m.role !== "assistant") || isNoiseForPreview(m)) continue;
+    if (m.agentGreeting) return { text: msgText(m), ts: m.ts ?? 0 };
     const raw = lastText(m.parts);
     const replyPart =
       m.role === "assistant" && /(?:注释|Annotation)\s*\d/iu.test(raw)
@@ -2266,6 +2295,20 @@ function normalize(raw: any): ChatMsg {
     : content?.type === "attachment"
       ? [content]
       : null;
+  // Keep the canonical message ID for read state, pins and history. Only the
+  // native welcome event uses blank lines as bubble boundaries.
+  if (
+    base.canonicalSourceEventId === "agent-greeting" &&
+    base.id === base.canonicalSourceEventId &&
+    blocks?.length === 1 &&
+    blocks[0]?.type === "text" &&
+    typeof blocks[0].text === "string" &&
+    blocks[0].text.includes("\n\n")
+  ) {
+    base.agentGreeting = true;
+    base.parts = blocks[0].text.split("\n\n").map((text: string) => ({ type: "text", text }));
+    return base;
+  }
   if (blocks) {
     for (const c of blocks) {
       const cc = c as {
@@ -2376,7 +2419,7 @@ function normalize(raw: any): ChatMsg {
   if (role === "assistant" && watch?.kind === "condition_watch" && base.proactiveNoticeId) {
     const part = base.parts.find((p) => p.type === "text" && typeof p.text === "string");
     if (part?.text) {
-      const presented = watchMessage(part.text, watch);
+      const presented = watchMessage(part.text, watch, raw.shoggoth.watchFiles);
       part.text = presented.text;
       base.watchDetails = presented.details;
     }
@@ -2685,18 +2728,11 @@ function settlePendingAssistant(
   nativeRunId?: string,
 ): ChatMsg[] {
   const terminalSteps = liveSteps
-    ? withoutPlanSteps(liveSteps)
-        .filter(
-          (step) =>
-            step.kind !== "user" &&
-            step.kind !== "final" &&
-            (step.kind !== "text" || step.activity),
-        )
-        .map((step) =>
-          ["running", "pending"].includes(step.status)
-            ? { ...step, status: "aborted" as const }
-            : step,
-        )
+    ? visibleTimelineSteps(liveSteps).map((step) =>
+        ["running", "pending"].includes(step.status)
+          ? { ...step, status: "aborted" as const }
+          : step,
+      )
     : undefined;
   let boundary = -1;
   prev.forEach((message, index) => {
@@ -3094,14 +3130,16 @@ function collapseErrorRuns(msgs: ChatMsg[]): ChatMsg[] {
 function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   // A Page can be revised while the same Run is still streaming. History and
   // live output can both contain its publication events, even across a user
-  // input boundary. Select one revision per Run and Page for display.
+  // input boundary. Only fold drafts. Explicit sends may compare versions.
+  const keyFor = (runId: string, page: NativePageArtifactPart) =>
+    `${runId}\0${page.pageId}${page.segmentId?.startsWith("page-send:") ? `:${page.revision}` : ""}`;
   const latest = new Map<string, { revision: number; messageIndex: number; partIndex: number }>();
   let hasRevisions = false;
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== "assistant" || !message.nativeRunId) continue;
     for (const [partIndex, { pageArtifact }] of message.parts.entries()) {
       if (!pageArtifact) continue;
-      const key = `${message.nativeRunId}\0${pageArtifact.pageId}`;
+      const key = keyFor(message.nativeRunId, pageArtifact);
       const previous = latest.get(key);
       if (previous) hasRevisions = true;
       if (!previous || pageArtifact.revision >= previous.revision) {
@@ -3113,8 +3151,7 @@ function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   return messages.map((message, messageIndex) => {
     if (message.role !== "assistant" || !message.nativeRunId) return message;
     const parts = message.parts.filter(({ pageArtifact }, partIndex) => {
-      const publication =
-        pageArtifact && latest.get(`${message.nativeRunId}\0${pageArtifact.pageId}`);
+      const publication = pageArtifact && latest.get(keyFor(message.nativeRunId!, pageArtifact));
       return (
         !publication ||
         (publication.messageIndex === messageIndex && publication.partIndex === partIndex)
@@ -3300,11 +3337,7 @@ function absorbTurnTimelines(
     x.local === true ||
     (x.pending === true && !nativePending(x));
   const isProcessPart = (p: Part) =>
-    p.type === "thinking" ||
-    p.type === "toolCall" ||
-    p.type === "toolResult" ||
-    p.type === "plan" ||
-    (p.type === "text" && p.activity === true);
+    p.type === "thinking" || p.type === "toolCall" || p.type === "toolResult" || p.type === "plan";
   const out: ChatMsg[] = [];
   const trackCalls = (open: Set<string>, message: ChatMsg) => {
     for (const part of message.parts)
@@ -3372,23 +3405,7 @@ function absorbTurnTimelines(
       seg.some(nativePending);
     // 带上「这个 part 属于哪条消息」的时间戳,供下面推算耗时(R350)。
     const partSeq: (TimelinePartLike & { ts?: number })[] = [];
-    const interactionProgress = new Set<string>();
-    let latestProgressId: string | undefined;
-    let followsInput = false;
     for (const sm of seg) {
-      if (sm.role === "user") {
-        if (sm.promptResponse && latestProgressId) interactionProgress.add(latestProgressId);
-        latestProgressId = undefined;
-        followsInput = true;
-      }
-      if (sm.role === "assistant" && sm.promptRequestId && latestProgressId)
-        interactionProgress.add(latestProgressId);
-      for (const part of sm.parts) {
-        if (part.type !== "text" || !part.activity || !part.segmentId) continue;
-        latestProgressId = `progress:${part.segmentId}`;
-        if (followsInput) interactionProgress.add(latestProgressId);
-        followsInput = false;
-      }
       if (inlineCompaction(sm)) {
         partSeq.push({ type: "contextCompacted", segmentId: sm.id, ts: sm.ts });
       } else if (
@@ -3403,16 +3420,12 @@ function absorbTurnTimelines(
     const settledSnapshot = seg
       .flatMap((message) => message.parts)
       .find((part) => part.type === "timeline" && part.steps?.length);
-    const observed = (snapshot?.steps ?? settledSnapshot?.steps ?? [])
-      .filter(
-        (step) =>
-          !["user", "final", "plan"].includes(step.kind) && (step.kind !== "text" || step.activity),
-      )
-      .map((step) =>
+    const observed = visibleTimelineSteps(snapshot?.steps ?? settledSnapshot?.steps ?? []).map(
+      (step) =>
         !live && ["running", "pending"].includes(step.status)
           ? { ...step, status: "aborted" as const }
           : step,
-      );
+    );
     if (
       (!partSeq.length && !observed.length) ||
       !seg.some((sm) => sm.role === "assistant" && !sm.notice)
@@ -3444,22 +3457,6 @@ function absorbTurnTimelines(
     const steps = recoveredSteps
       ? mergeObservedTurnSteps(recoveredSteps, observed)
       : stepsFromParts(partSeq);
-    const foldedProgress = activityOnlyProgress(steps, interactionProgress);
-    const processSteps = (items: TurnStep[]) =>
-      items.filter((step) => step.kind !== "text" || foldedProgress.has(step.id));
-    const isFoldedProgress = (part: Part) =>
-      part.type === "text" &&
-      part.activity &&
-      part.segmentId &&
-      foldedProgress.has(`progress:${part.segmentId}`);
-    const foldedSourceIds = foldedProgress.size
-      ? seg.flatMap((message) =>
-          message.parts.flatMap((part) => {
-            const id = part.sourceEventId ?? message.id;
-            return id && isFoldedProgress(part) ? [id] : [];
-          }),
-        )
-      : [];
     // Legacy transports may only have message times. Use the input and reply
     // at the boundaries of this same turn, never the first and last tool.
     const reply = seg.at(-1);
@@ -3494,25 +3491,20 @@ function absorbTurnTimelines(
     let attached = false;
     for (const sm of seg) {
       if (sm.role === "toolResult" || inlineCompaction(sm)) continue; // 内容已进 steps
-      const rest = sm.parts.filter((p) =>
-        p.type === "text"
-          ? !isFoldedProgress(p)
-          : !isProcessPart(p) && (!(snapshot || settledSnapshot) || p.type !== "timeline"),
+      const rest = sm.parts.filter(
+        (p) => !isProcessPart(p) && (!(snapshot || settledSnapshot) || p.type !== "timeline"),
       );
       if (!attached && sm.role === "assistant") {
         out.push({
           ...sm,
           turnStartId,
-          ...(foldedSourceIds.length
-            ? { sourceEventIds: [...new Set([...(sm.sourceEventIds ?? []), ...foldedSourceIds])] }
-            : {}),
           parts: [
             {
               type: "timeline",
-              steps: processSteps(steps),
+              steps,
               liveTimeline: live,
               turnTiming: timing,
-              recoveredSteps: live && recoveredSteps ? processSteps(recoveredSteps) : undefined,
+              recoveredSteps: live ? recoveredSteps : undefined,
               ...(sm.nativeRunId ? { segmentId: `native-activity:${sm.nativeRunId}` } : {}),
             },
             ...rest,
@@ -3529,9 +3521,7 @@ function absorbTurnTimelines(
   // 内存里 → 工具数吻合时,把线程里最后一条 timeline 换成富数据版(user/final/text
   // 步滤掉,与吸收版口径一致)。数目不吻合(转录截断/口径漂移)就保持降级,不硬贴。
   if (lastLiveSteps?.length) {
-    const rich = withoutPlanSteps(lastLiveSteps).filter(
-      (s) => s.kind !== "user" && s.kind !== "final" && s.kind !== "text",
-    );
+    const rich = visibleTimelineSteps(lastLiveSteps);
     const richTools = rich.filter((s) => s.kind === "tool").length;
     if (richTools > 0) {
       for (let j = out.length - 1; j >= 0; j--) {
@@ -3539,7 +3529,6 @@ function absorbTurnTimelines(
         if (ti < 0) continue;
         if (out[j].nativeRunId) break; // Native activity is reconciled only with its exact Run.
         const absorbed = out[j].parts[ti].steps ?? [];
-        if (absorbed.some((step) => step.activity)) break;
         if (absorbed.filter((s) => s.kind === "tool").length === richTools) {
           const parts = out[j].parts.slice();
           parts[ti] = { ...parts[ti], steps: rich };
@@ -3594,13 +3583,15 @@ function messageExcerptSource(
   index: number,
 ): ExcerptSource | undefined {
   if (!scope || message.local || !["user", "assistant"].includes(message.role)) return;
-  const canonical = part.sourceEventId ?? message.canonicalSourceEventId;
+  // Reports posted back to this thread contain Pages published in a different session.
+  const partEvent = message.backgroundReport ? undefined : part.sourceEventId;
+  const canonical = partEvent ?? message.canonicalSourceEventId;
   const eventId = canonical ?? message.id ?? message.actionId;
   if (eventId)
     return {
       scope,
       eventId,
-      part: part.sourceEventId ? 0 : index,
+      part: partEvent ? 0 : index,
       background: !!canonical && !message.pending,
     };
 }
@@ -4011,7 +4002,7 @@ function Card({
         <span className="chat-card__ico">{icon}</span>
         <span className="chat-card__name">{name}</span>
         {status && <span className="chat-card__status">{status}</span>}
-        {expandable && <span className="chat-card__chevron">›</span>}
+        {expandable && <IconChevronRight className="chat-card__chevron" size={14} />}
       </button>
       {open && expandable && (
         <div className="chat-card__bodywrap">
@@ -4113,31 +4104,19 @@ function InjectedRow({ text }: { text: string }) {
         <span className="chat-sysline__text">
           {head.length > 96 ? `${head.slice(0, 96)}…` : head}
         </span>
-        <span className="chat-sysline__chev">{open ? "▾" : "▸"}</span>
+        {open ? (
+          <IconChevronDown className="chat-sysline__chev" size={12} />
+        ) : (
+          <IconChevronRight className="chat-sysline__chev" size={12} />
+        )}
       </button>
       {open && <ChatMarkdown className="chat-bubble chat-md is-injected" text={text} />}
     </>
   );
 }
 
-function IconRetry() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />
-    </svg>
-  );
-}
-
 // header tools + composer icons (Figma 6377:264 — drawn to match, wired only where the feature exists)。
-// 与沉浸模式共用的那批（Send/Clip/Search/Clock/Archive/Mic/Command/Stop/Pencil）在 ./chatIcons.tsx。
+// 与沉浸模式共用的那批（Send/Clip/Search/Clock/Mic/Command/Stop/Pencil）在 ./chatIcons.tsx。
 function IconBulb() {
   return (
     <svg
@@ -4210,8 +4189,20 @@ function IconFork() {
 
 // Per-command icons for the slash palette. The keys mirror OpenClaw's icon names
 // (slash-commands.ts COMMAND_ICON_OVERRIDES); unknown keys fall back to a terminal
-// glyph. One <svg> wrapper, body switched by key, to avoid 16 separate components.
+// glyph. Reuse the shared actions and keep command-specific artwork here.
 function SlashIcon({ name }: { name: string }) {
+  switch (name) {
+    case "refresh":
+      return <IconRefresh />;
+    case "plus":
+      return <IconPlus />;
+    case "trash":
+      return <IconTrash />;
+    case "x":
+      return <IconClose />;
+    case "send":
+      return <IconSend />;
+  }
   return (
     <svg
       aria-hidden="true"
@@ -4230,17 +4221,9 @@ function slashIconBody(name: string) {
   switch (name) {
     case "stop":
       return <rect x="6" y="6" width="12" height="12" rx="2" />;
-    case "refresh":
-      return <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />;
-    case "plus":
-      return <path d="M12 5v14M5 12h14" />;
     case "loader":
       return (
         <path d="M12 3v3M12 18v3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M3 12h3M18 12h3M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />
-      );
-    case "trash":
-      return (
-        <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13a1 1 0 001 1h8a1 1 0 001-1l1-13" />
       );
     case "brain":
       return (
@@ -4260,10 +4243,6 @@ function slashIconBody(name: string) {
       return <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />;
     case "monitor":
       return <path d="M4 5h16v11H4zM9 20h6M12 16v4" />;
-    case "x":
-      return <path d="M6 6l12 12M18 6L6 18" />;
-    case "send":
-      return <path d="M4 12l16-8-6 16-3-7-7-1z" />;
     case "terminal":
     default:
       return <path d="M5 7l4 4-4 4M12 15h7" />;
@@ -4287,6 +4266,8 @@ function keyThreadGroups(
       const preview =
         htmlPolicy !== "source" &&
         message.item.role === "assistant" &&
+        !message.item.agentGreeting &&
+        !message.item.watchDetails?.quotedBody &&
         !message.item.local &&
         !isErrorTurn(message.item);
       const parts = keyedChatChildren(message.item, "part", message.item.parts).map((part) => ({
@@ -4299,8 +4280,23 @@ function keyThreadGroups(
         annotations: group.item.annotations.sent.get(part.item),
         replyNotes: group.item.annotations.replies.get(part.item),
       }));
+      // Put a task on the last reply paragraph, even when files or tool results follow.
+      const anchor = trackingAnchor(message.item);
+      const trackingPart = anchor
+        ? parts
+            .filter(
+              (p) =>
+                p.item.type === "text" &&
+                (p.htmlLayout?.prose ?? p.item.text)?.trim() &&
+                !p.annotations &&
+                !p.item.segmentId?.endsWith(":terminal-error"),
+            )
+            .at(-1)?.item
+        : undefined;
       return {
         ...message,
+        anchor,
+        trackingPart,
         images: message.item.images?.length
           ? keyedChatChildren(message.item, "image", message.item.images)
           : [],
@@ -4310,13 +4306,15 @@ function keyThreadGroups(
         parts,
         publishedFileParts:
           message.item.role === "assistant" &&
+          !message.item.agentGreeting &&
           !message.item.pending &&
           !message.item.local &&
           !message.item.isError &&
           message.item.stopReason !== "error"
-            ? message.item.parts.flatMap((part) =>
-                part.type === "text" && hasMediaLinkCandidate(part.text) ? [part.text] : [],
-              )
+            ? message.item.parts.flatMap((part) => {
+                const text = message.item.watchDetails?.quotedBody?.intro ?? part.text;
+                return part.type === "text" && hasMediaLinkCandidate(text) ? [text] : [];
+              })
             : [],
       };
     });
@@ -4359,9 +4357,11 @@ function renderChatHtmlCards(
 function renderPageArtifactCards(
   parts: readonly { item: Part; key: string }[],
   previewScope: string,
+  message: ChatMsg,
+  excerptScope?: string | null,
   nestedBackdrop?: boolean,
 ) {
-  return parts.flatMap(({ item, key }) =>
+  return parts.flatMap(({ item, key }, index) =>
     item.type === "page_artifact" && item.pageArtifact
       ? [
           <Suspense key={key} fallback={null}>
@@ -4369,6 +4369,7 @@ function renderPageArtifactCards(
               part={item.pageArtifact}
               previewScope={previewScope}
               nestedBackdrop={nestedBackdrop}
+              excerptSource={messageExcerptSource(excerptScope, message, item, index)}
             />
           </Suspense>,
         ]
@@ -4470,10 +4471,6 @@ const ChatThreadView = memo(function ChatThreadView({
 }: ChatThreadViewProps) {
   const livePending = liveTurn?.pending;
   const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
-  const openPublishedMedia = useCallback(
-    (src: string, kind: ChatLightboxMedia["kind"]) => setLightbox?.({ src, kind }),
-    [setLightbox],
-  );
   return keyedThreadGroups.map(({ item: g, key: groupRenderKey, messages: keyedMessages }) => {
     if (g.msgs.length === 1 && g.msgs[0].divider) {
       const d = g.msgs[0].divider;
@@ -4594,6 +4591,8 @@ const ChatThreadView = memo(function ChatThreadView({
                   files: keyedFiles,
                   parts: keyedParts,
                   publishedFileParts,
+                  anchor,
+                  trackingPart,
                 },
                 mi,
               ) => (
@@ -4602,6 +4601,13 @@ const ChatThreadView = memo(function ChatThreadView({
                   data-mi={mi}
                   data-message-key={messageRenderKey}
                   data-chat-message-id={m.actionId}
+                  data-agent-greeting={
+                    m.agentGreeting
+                      ? keyedThreadGroups.length === 1 && g.msgs.length === 1
+                        ? "opening"
+                        : "history"
+                      : undefined
+                  }
                   data-chat-reply-message={latestReplyMessages?.has(m) || undefined}
                   style={{ display: "contents" }}
                 >
@@ -4613,12 +4619,15 @@ const ChatThreadView = memo(function ChatThreadView({
                         <img
                           key={imageRenderKey}
                           className="chat-att-thumb"
+                          data-chat-image
                           src={src}
                           alt=""
                           onContextMenu={(e) =>
                             openMenu?.(e, g, undefined, messageImage(m, src, imageIndex))
                           }
-                          onClick={() => setLightbox?.({ src, kind: "image" })}
+                          onClick={(event) =>
+                            setLightbox?.({ src, kind: "image", trigger: event.currentTarget })
+                          }
                         />
                       ))}
                     </div>
@@ -4687,6 +4696,19 @@ const ChatThreadView = memo(function ChatThreadView({
                   )}
                   {keyedParts.map(
                     ({ item: p, key: k, annotations, replyNotes, htmlLayout }, pi) => {
+                      // Agent names are literal text, even if they look like Markdown.
+                      if (m.agentGreeting)
+                        return (
+                          <div
+                            key={k}
+                            className="chat-bubble"
+                            data-qp={pi}
+                            data-selectable-text
+                            {...excerptAttributes(messageExcerptSource(excerptScope, m, p, pi))}
+                          >
+                            {p.text}
+                          </div>
+                        );
                       const visibleText = htmlLayout?.prose ?? p.text;
                       if (htmlLayout && !visibleText && !m.watchDetails) return null;
                       if (p.type === "timeline") {
@@ -4906,26 +4928,22 @@ const ChatThreadView = memo(function ChatThreadView({
                         );
                       }
                       if (m.watchDetails && p === m.parts.find((part) => part.type === "text")) {
+                        const intro = m.watchDetails.quotedBody?.intro ?? visibleText;
                         return (
-                          <Fragment key={k}>
-                            <div className="chat-bubble" data-qp={pi}>
-                              {visibleText && (
-                                <ChatMarkdown
-                                  className="chat-md"
-                                  text={visibleText}
-                                  replyNotes={replyNotes}
-                                  excerptSource={messageExcerptSource(excerptScope, m, p, pi)}
-                                />
-                              )}
-                              {!m.watchDetails.cardKind && (
-                                <WatchMessageAttribution details={m.watchDetails} />
-                              )}
-                            </div>
+                          <div key={k} className="chat-bubble" data-watch-bubble="" data-qp={pi}>
+                            {intro && (
+                              <ChatMarkdown
+                                className="chat-md"
+                                text={intro}
+                                replyNotes={replyNotes}
+                                excerptSource={messageExcerptSource(excerptScope, m, p, pi)}
+                              />
+                            )}
                             <FollowUpNotice
                               details={m.watchDetails}
                               noticeId={m.proactiveNoticeId}
                             />
-                          </Fragment>
+                          </div>
                         );
                       }
                       if (!p.text?.trim()) return null;
@@ -4974,6 +4992,30 @@ const ChatThreadView = memo(function ChatThreadView({
                         m.role === "assistant"
                           ? extractAgentMedia(visibleText ?? "", imageContext)
                           : { text: p.text, srcs: [] as string[] };
+                      const bubbleClass = `chat-bubble${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`;
+                      const renderReply = (cards: ReactNode) => {
+                        const text = media.text.trim() ? (
+                          <ChatMarkdown
+                            className={cards ? "chat-md" : `${bubbleClass} chat-md`}
+                            data-qp={pi}
+                            excerptSource={messageExcerptSource(excerptScope, m, p, pi)}
+                            text={media.text}
+                            replyNotes={replyNotes}
+                            inspirationSources={p.inspirationCitations}
+                            htmlArtifactPolicy={
+                              m.role === "assistant" ? activeLegacyHtmlPolicy : "source"
+                            }
+                          />
+                        ) : null;
+                        return cards ? (
+                          <div className={bubbleClass} data-watch-bubble="" data-qp={pi}>
+                            {text}
+                            {cards}
+                          </div>
+                        ) : (
+                          text
+                        );
+                      };
                       return (
                         <Fragment key={k}>
                           {media.srcs.length ? (
@@ -4985,27 +5027,26 @@ const ChatThreadView = memo(function ChatThreadView({
                                   <img
                                     key={mediaRenderKey}
                                     className="chat-att-thumb"
+                                    data-chat-image
                                     src={src}
                                     alt=""
-                                    onClick={() => setLightbox?.({ src, kind: "image" })}
+                                    onClick={(event) =>
+                                      setLightbox?.({
+                                        src,
+                                        kind: "image",
+                                        trigger: event.currentTarget,
+                                      })
+                                    }
                                   />
                                 ),
                               )}
                             </div>
                           ) : null}
-                          {media.text.trim() ? (
-                            <ChatMarkdown
-                              className={`chat-bubble chat-md${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`}
-                              data-qp={pi} /* R154：右键引用按这条气泡取文 */
-                              excerptSource={messageExcerptSource(excerptScope, m, p, pi)}
-                              text={media.text}
-                              replyNotes={replyNotes}
-                              inspirationSources={p.inspirationCitations}
-                              htmlArtifactPolicy={
-                                m.role === "assistant" ? activeLegacyHtmlPolicy : "source"
-                              }
-                            />
-                          ) : null}
+                          {anchor && p === trackingPart ? (
+                            <TrackingCards anchor={anchor}>{renderReply}</TrackingCards>
+                          ) : (
+                            renderReply(null)
+                          )}
                         </Fragment>
                       );
                     },
@@ -5016,13 +5057,25 @@ const ChatThreadView = memo(function ChatThreadView({
                     activeBackend,
                     nestedPageReader,
                   )}
-                  {setLightbox && publishedFileParts.length > 0 && (
-                    <ChatPublishedMedia
-                      markdownParts={publishedFileParts}
-                      onOpen={openPublishedMedia}
-                    />
+                  {setLightbox &&
+                    (publishedFileParts.length > 0 || !!m.watchDetails?.files?.length) && (
+                      <ChatPublishedMedia
+                        markdownParts={publishedFileParts}
+                        attachments={m.watchDetails?.files}
+                        onOpen={setLightbox}
+                      />
+                    )}
+                  {anchor && !trackingPart && (
+                    <TrackingCards anchor={anchor}>
+                      {(cards) =>
+                        cards && (
+                          <div className="chat-bubble" data-watch-bubble="">
+                            {cards}
+                          </div>
+                        )
+                      }
+                    </TrackingCards>
                   )}
-                  {m.nativeRunId && <TrackingCards anchor={trackingAnchor(m)} />}
                   {renderGroupContinuation?.(m)}
                 </div>
               ),
@@ -5031,8 +5084,14 @@ const ChatThreadView = memo(function ChatThreadView({
               <ChatLiveActivityBubble className="chat-bubble" {...liveBubble} />
             )}
             {/* The publication event can precede the final answer in the transcript. */}
-            {keyedMessages.map(({ key, parts }, mi) => {
-              const cards = renderPageArtifactCards(parts, pagePreviewScope, nestedPageReader);
+            {keyedMessages.map(({ item, key, parts }, mi) => {
+              const cards = renderPageArtifactCards(
+                parts,
+                pagePreviewScope,
+                item,
+                excerptScope,
+                nestedPageReader,
+              );
               return cards.length ? (
                 <div key={key} data-mi={mi} style={{ display: "contents" }}>
                   {cards}
@@ -5062,7 +5121,7 @@ const ChatThreadView = memo(function ChatThreadView({
                     disabled={sending}
                     onClick={() => retryErrorGroup(g)}
                   >
-                    <IconRetry />
+                    <IconRefresh />
                   </button>
                 )}
               {!recovery &&
@@ -5341,9 +5400,18 @@ export function updateChatThreadRun(
     live.text = "";
     live.nativeReply = undefined;
     live.finalReply = undefined;
-    if (!state.recent.some((item) => item.nativeRunId === id && msgText(item) === text)) {
+    // This buffer belongs to one run. Replayed segments share an ID, but
+    // distinct progress messages can have identical wording.
+    const replay = state.recent.some(
+      (item) =>
+        item.nativeRunId === id &&
+        (progress?.segmentId
+          ? item.parts.some((part) => part.activity && part.segmentId === progress.segmentId)
+          : msgText(item) === text),
+    );
+    if (!replay) {
       live.recent = [
-        ...state.recent.slice(-49),
+        ...state.recent,
         { ...canonical, nativeRunId: canonical.nativeRunId ?? id, interimReply: true },
       ];
     }
@@ -5411,7 +5479,7 @@ function projectThreadRun(
       const part = message.parts.find((part) => part.type === "timeline" && part.steps?.length);
       if (part?.steps)
         owners.set(owner, {
-          steps: visibleTimelineSteps(part.steps, true),
+          steps: visibleTimelineSteps(part.steps),
           runId: message.nativeRunId,
           timing: part.turnTiming,
           live: part.liveTimeline,
@@ -5435,7 +5503,7 @@ function projectThreadRun(
       ? {
           steps: withStartupWait(
             owners.get(activityOwnerOf(livePending))?.steps ??
-              visibleTimelineSteps(run.timeline.steps, true),
+              visibleTimelineSteps(run.timeline.steps),
             maintenanceWait,
           ),
           runId,
@@ -5634,6 +5702,7 @@ export function BackgroundTaskConversation({
     const textKey = (item: ChatMsg, text: string) => `${item.nativeRunId ?? ""}:\0${text.trim()}`;
     const savedText = new Set<string>();
     const savedSourceIds = new Set<string>();
+    const savedProgressIds = new Set<string>();
     const terminalKey = (item: ChatMsg) =>
       item.nativeRunId && item.errorCode ? `${item.nativeRunId}\0${item.errorCode}` : undefined;
     const seenErrors = new Set<string>();
@@ -5646,6 +5715,8 @@ export function BackgroundTaskConversation({
       for (const part of item.parts) {
         if (part.type === "text") savedText.add(textKey(item, part.text ?? ""));
         if (part.sourceEventId) savedSourceIds.add(part.sourceEventId);
+        if (history && item.nativeRunId === run.id && part.activity && part.segmentId)
+          savedProgressIds.add(part.segmentId);
       }
     }
     const nativeReplyParts = (item: ChatMsg) =>
@@ -5671,6 +5742,9 @@ export function BackgroundTaskConversation({
       }
       if (item.parts.some((part) => part.pageArtifact))
         return [{ ...item, parts: nativeReplyParts(item) }];
+      const progressId = item.interimReply && item.parts.find((part) => part.activity)?.segmentId;
+      if (progressId && savedProgressIds.size)
+        return savedProgressIds.has(progressId) ? [] : [item];
       return savedText.has(textKey(item, msgText(item))) ? [] : [item];
     });
     // Keep the opening instruction in the turn reducer so activity follows its run.
@@ -5920,7 +5994,7 @@ function useChatMarkdownImages(setLightbox: (value: ChatLightboxMedia) => void) 
       if (image) {
         event.preventDefault();
         if (image.complete && image.naturalWidth > 0)
-          setLightbox({ src: image.src, kind: "image" });
+          setLightbox({ src: image.src, kind: "image", trigger: image });
         return;
       }
     };
@@ -5947,6 +6021,7 @@ interface CompanionLayout {
     submit(): void;
     stop(): void;
     running: boolean;
+    stopping: boolean;
     waiting: boolean;
   }): ReactNode;
 }
@@ -5993,9 +6068,11 @@ export function CompanionChatThread(props: CompanionLayout) {
 function ChatPageApp({
   serviceNeedsApplicationsFolder,
   companion,
+  pinnedReport,
 }: {
   serviceNeedsApplicationsFolder: boolean;
   companion?: CompanionLayout;
+  pinnedReport?: PinnedReportHost | null;
 }) {
   const fixedKey = companion?.state.sessionKey;
   const panel = companion?.state;
@@ -6048,6 +6125,9 @@ function ChatPageApp({
   );
   const nativeStopsRef = useRef(pendingNativeStops);
   const stopRequestsRef = useRef(new Set<string>());
+  // Keep the display deadline across topic switches, outside the durable stop identity.
+  const stopNoticeDeadlines = useRef(new WeakMap<PendingNativeChatStop, number>());
+  const [overdueStop, setOverdueStop] = useState<PendingNativeChatStop>();
   const observedNativeRunBySessionRef = useRef(new Map<string, string>());
   const inFlightRef = useRef<Set<string>>(
     new Set([
@@ -6236,10 +6316,12 @@ function ChatPageApp({
   // 沉浸 composer 的 textarea + 沉浸态镜像 ref：focusComposer / type-anywhere 在沉浸打开时
   // 必须落焦沉浸层的输入框——普通 composer 被覆盖层盖住，聚焦它等于把键击打进看不见的框。
   const immersiveInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [latestSend, setLatestSend] = useState<{ key: string; sequence: number }>();
-  const sendSeq = latestSend?.sequence ?? 0;
+  // Keep only the current local turn per session. A second conversation can
+  // send and finish while the first one is still streaming.
+  const replyTurns = useRef(new Map<string, { sequence: number; userKey?: string }>()).current;
+  const nextSendSeq = useRef(0);
+  const [sendSeq, setSendSeq] = useState(0);
   const immersiveRef = useRef(immersive);
-  immersiveRef.current = immersive;
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [citedIdea, setCitedIdea] = useState<InspirationCitation | null>(null);
   const [citedIdeaOpen, setCitedIdeaOpen] = useState(false);
@@ -6258,6 +6340,7 @@ function ChatPageApp({
     groupId: string;
     activeKey: string | null;
     searchTarget?: { ownerScope: string; message?: GroupChatMessage };
+    backgroundApproval?: { sessionKey: string; taskId: string };
     continuationOwnerScope?: string;
     fromLink?: boolean;
   } | null>(null);
@@ -6274,6 +6357,16 @@ function ChatPageApp({
     enabled: groupChatEnabled,
     refresh: refreshGroupChats,
   } = useGroupChats(!fixedKey);
+  // 群成员在群里用的内部会话不进入普通会话列表（原生的由服务端过滤，外部后端的在这里排除）。
+  const groupInternalKeys = useMemo(
+    () =>
+      new Set(
+        allGroupChats.flatMap((gc) =>
+          Array.isArray(gc.internalSessionKeys) ? gc.internalSessionKeys : [],
+        ),
+      ),
+    [allGroupChats],
+  );
   const [groupPanelCache] = useState(createGroupPanelCache);
   // 群功能关闭时不显示群，但内部会话的排除仍按全部群计算（见 groupInternalKeys）。
   const groupChats = useMemo(
@@ -6791,69 +6884,9 @@ function ChatPageApp({
     setUnreadState((prev) => observeSessionReply(prev, key, at));
     return true;
   }, []);
-  // Suppress the viewed session immediately, including during history loading.
-  // Read acknowledgements below still require focused, authoritative content.
-  const viewedSessionKey =
-    shouldRefreshChatAvatars(routerLocation.pathname) && !activeGroupId ? activeKey : null;
-  const showSessionUnread = useCallback(
-    (row: SessionRow) =>
-      unreadReady &&
-      row.key !== viewedSessionKey &&
-      !runningKeys.has(row.key) &&
-      !isSessionReplyPending(row) &&
-      supportsSessionUnread(row.key, row.kind) &&
-      hasUnreadReply(unreadState, row.key, row.kind),
-    [unreadReady, viewedSessionKey, runningKeys, unreadState],
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
-  useEffect(() => {
-    const markVisible = () => {
-      if (
-        !unreadReady ||
-        !shouldRefreshChatAvatars(routerLocation.pathname) ||
-        !activeKey ||
-        activeGroupId ||
-        !historyVisible ||
-        !historyLoaded ||
-        unreadLandingRef.current?.pending ||
-        document.visibilityState === "hidden" ||
-        !document.hasFocus()
-      )
-        return;
-      // Live frames may carry a proxy emission clock. Only acknowledge through a
-      // canonical reply that is also covered by the visible history/stream.
-      const through = Math.min(
-        latestUnreadReplyTime(activeKey, messages),
-        unreadState.replies[activeKey] ?? 0,
-      );
-      setUnreadState((prev) =>
-        readSessionThrough(
-          prev,
-          activeKey,
-          through,
-          sessionsRef.current.find((row) => row.key === activeKey)?.kind,
-        ),
-      );
-    };
-    markVisible();
-    window.addEventListener("focus", markVisible);
-    document.addEventListener("visibilitychange", markVisible);
-    return () => {
-      window.removeEventListener("focus", markVisible);
-      document.removeEventListener("visibilitychange", markVisible);
-    };
-  }, [
-    unreadReady,
-    activeKey,
-    activeGroupId,
-    historyVisible,
-    historyLoaded,
-    messages,
-    routerLocation.pathname,
-    unreadState.replies,
-    unreadAnchor,
-  ]);
-  const [error, setError] = useState<string | { sessionKey: string; message: string } | null>(null);
+  const [error, setError] = useState<
+    string | { sessionKey: string; message: string; stopFailed?: true } | null
+  >(null);
   const [backendModels, setModels] = useState<UnifiedModel[]>([]);
   const [backendModelsLoading, setModelsLoading] = useState(false);
   const [backendModelsError, setModelsError] = useState(false);
@@ -6968,7 +7001,130 @@ function ChatPageApp({
     taskId: string;
     sideChat?: boolean;
   } | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const report = useChatReport(!activeGroupId && !companion ? activeKey : null);
+  const taskReport = useChatReport(
+    activeKey && openBackgroundTask?.key === activeKey
+      ? JSON.stringify(["backgroundChat", activeKey, openBackgroundTask.taskId])
+      : null,
+  );
+  // Portal the one live thread only after session ownership and the history
+  // switch agree. Never flash the previous conversation in a new document.
+  const [createdReportChat, setCreatedReportChat] = useState<{
+    host: PinnedReportHost;
+    key: string;
+  }>();
+  const [creatingReportChat, setCreatingReportChat] = useState(false);
+  const replacementKey =
+    pinnedReport &&
+    `shoggoth.reportChat.v1:${pinnedReport.backendId}:${pinnedReport.agentId}:${pinnedReport.pageId}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
+  const savedReportKey = useMemo(() => {
+    if (!replacementKey) return null;
+    try {
+      return localStorage.getItem(replacementKey);
+    } catch {
+      return null;
+    }
+  }, [replacementKey, pinnedReport]);
+  const createdKey =
+    createdReportChat && createdReportChat.host === pinnedReport ? createdReportChat.key : null;
+  const [checkedReport, setCheckedReport] = useState<PinnedReportHost | null>(null);
+  const reportSessionKey = (key?: string | null) =>
+    key && pinnedReport && listLive
+      ? sessions.find(
+          (row) =>
+            row.key === key &&
+            row.backendId === pinnedReport.backendId &&
+            agentOf(row.key) === pinnedReport.agentId &&
+            !row.agentOffline &&
+            !groupInternalKeys.has(row.key),
+        )?.key
+      : undefined;
+  const originalKey = reportSessionKey(pinnedReport?.sessionKey);
+  const needsReportRefresh =
+    !!pinnedReport?.sessionKey && !originalKey && checkedReport !== pinnedReport;
+  const pinnedKey =
+    originalKey ??
+    (!needsReportRefresh ? reportSessionKey(createdKey ?? savedReportKey) : undefined);
+  const pinned =
+    pinnedReport && pinnedKey && activeKey === pinnedKey && !activeGroupId
+      ? {
+          ...pinnedReport,
+          sessionKey: pinnedKey,
+          eventId: pinnedKey === pinnedReport.sessionKey ? pinnedReport.eventId : undefined,
+        }
+      : undefined;
+  const inReport = !!report.current || !!pinned;
+  const viewingPinnedChat =
+    !!pinned &&
+    report.expanded &&
+    newSideChat?.key !== activeKey &&
+    openBackgroundTask?.key !== activeKey;
+  // Suppress the viewed session immediately, including during history loading.
+  // Read acknowledgements below still require focused, authoritative content.
+  const viewedSessionKey =
+    (shouldRefreshChatAvatars(routerLocation.pathname) || viewingPinnedChat) && !activeGroupId
+      ? activeKey
+      : null;
+  const showSessionUnread = useCallback(
+    (row: SessionRow) =>
+      unreadReady &&
+      row.key !== viewedSessionKey &&
+      !runningKeys.has(row.key) &&
+      !isSessionReplyPending(row) &&
+      supportsSessionUnread(row.key, row.kind) &&
+      hasUnreadReply(unreadState, row.key, row.kind),
+    [unreadReady, viewedSessionKey, runningKeys, unreadState],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
+  useEffect(() => {
+    const markVisible = () => {
+      if (
+        !unreadReady ||
+        !viewedSessionKey ||
+        !activeKey ||
+        !historyVisible ||
+        !historyLoaded ||
+        unreadLandingRef.current?.pending ||
+        document.visibilityState === "hidden" ||
+        !document.hasFocus()
+      )
+        return;
+      // Live frames may carry a proxy emission clock. Only acknowledge through a
+      // canonical reply that is also covered by the visible history/stream.
+      const through = Math.min(
+        latestUnreadReplyTime(activeKey, messages),
+        unreadState.replies[activeKey] ?? 0,
+      );
+      setUnreadState((prev) =>
+        readSessionThrough(
+          prev,
+          activeKey,
+          through,
+          sessionsRef.current.find((row) => row.key === activeKey)?.kind,
+        ),
+      );
+    };
+    markVisible();
+    window.addEventListener("focus", markVisible);
+    document.addEventListener("visibilitychange", markVisible);
+    return () => {
+      window.removeEventListener("focus", markVisible);
+      document.removeEventListener("visibilitychange", markVisible);
+    };
+  }, [
+    unreadReady,
+    activeKey,
+    viewedSessionKey,
+    historyVisible,
+    historyLoaded,
+    messages,
+    unreadState.replies,
+    unreadAnchor,
+  ]);
+  const normalComposer = !immersive || inReport;
+  immersiveRef.current = !normalComposer;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
   useEffect(() => {
     if (!connected) return;
     const controller = new AbortController();
@@ -7128,6 +7284,20 @@ function ChatPageApp({
   const [promptAttentionByKey, setPromptAttentionByKey] = useState<
     Record<string, ChatPromptAttention>
   >({});
+  // Detached runs share the original conversation but never take over its
+  // live turn, its cancellation control, or a foreground approval.
+  const [watchPrompts, setWatchPrompts] = useState<
+    Array<InteractiveRequestV1 & { id: string; sessionKey: string }>
+  >([]);
+  const attentionByKey = useMemo(() => {
+    if (!watchPrompts.length) return promptAttentionByKey;
+    const attention = { ...promptAttentionByKey };
+    for (const entry of watchPrompts) {
+      if (attention[entry.sessionKey] !== "approval")
+        attention[entry.sessionKey] = entry.fields.length ? "input" : "approval";
+    }
+    return attention;
+  }, [promptAttentionByKey, watchPrompts]);
   const replacePendingPrompts = useCallback((sessionKey: string, entries: ChatPromptEntry[]) => {
     if (entries.length) pendingPromptsRef.current.set(sessionKey, entries);
     else pendingPromptsRef.current.delete(sessionKey);
@@ -7244,6 +7414,23 @@ function ChatPageApp({
   const latestMessagePartsRef = useRef<Element[]>([]);
   const lastScrolledSendSeqRef = useRef(sendSeq);
   const replyScroll = useRef(new ChatReplyScroll()).current;
+  const beginReplyTurn = (key: string) => {
+    const sequence = ++nextSendSeq.current;
+    replyTurns.set(key, { sequence });
+    if (activeKeyRef.current === key) {
+      setSendSeq(sequence);
+      if (inReport) report.setExpanded(true);
+    }
+  };
+  const forgetReplyTurn = useCallback(
+    (key: string) => {
+      replyTurns.delete(key);
+      if (activeKeyRef.current !== key) return;
+      setSendSeq(0);
+      replyScroll.reset();
+    },
+    [replyScroll, replyTurns],
+  );
   // Per-session composer drafts: switching agents preserves the half-typed message.
   const inputRef = useRef("");
   const draftsRef = useRef<Map<string, string>>(new Map());
@@ -7616,9 +7803,8 @@ function ChatPageApp({
       const session = sessionsRef.current.find((row) => row.key === key);
       if (!visibleInView(session || { key })) return;
       const prevKey = activeKeyRef.current;
-      // Reselecting the current session is an explicit latest-message request.
-      // Running sessions also need their live tail: a local snapshot deliberately
-      // suppresses canonical commits, so waiting for historyLoaded would never land.
+      // A running session can restore a live snapshot without a canonical
+      // commit. Apply its reading limit as soon as that snapshot mounts.
       const landOnUnread =
         !fixedKey &&
         prevKey !== key &&
@@ -7688,7 +7874,11 @@ function ChatPageApp({
       // selected Agent. Its new DOM needs an initial landing even for the same key.
       settledKeyRef.current = null;
       atBottomRef.current = true;
-      replyScroll.reset();
+      const sequence = replyTurns.get(key)?.sequence ?? 0;
+      lastScrolledSendSeqRef.current = sequence;
+      setSendSeq(sequence);
+      if (sequence) replyScroll.start();
+      else replyScroll.reset();
       activeKeyRef.current = key;
       stoppedScrollKeyRef.current = null;
       setActiveKey(key);
@@ -7716,7 +7906,14 @@ function ChatPageApp({
       rememberChosen(key);
       setSending(inFlightRef.current.has(key));
     },
-    [decorateHistoryWithLiveState, historyPager, rememberChosen, replyScroll, visibleInView],
+    [
+      decorateHistoryWithLiveState,
+      historyPager,
+      rememberChosen,
+      replyScroll,
+      replyTurns,
+      visibleInView,
+    ],
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
@@ -7760,6 +7957,21 @@ function ChatPageApp({
           const provisional = historyPager.isProvisional(raw);
           if (!historyPager.commit(raw)) return;
           setLiveReports(null);
+          // Bind to the saved user turn only after the optimistic snapshot has
+          // settled. A newer turn from another client must not inherit this one.
+          const turn = replyTurns.get(key);
+          if (turn && !provisional && !inFlightRef.current.has(key)) {
+            const user = msgs[latestUserIndex(msgs)];
+            if (user) {
+              const userKey =
+                user.nativeRunId ??
+                user.id ??
+                user.idempotencyKey ??
+                keyedChatMessages([user])[0].key;
+              if (turn.userKey && turn.userKey !== userKey) forgetReplyTurn(key);
+              else turn.userKey = userKey;
+            }
+          }
           if (previousSource && previousSource !== historyPager.current?.sourceId)
             clearArchiveForSource(key);
           commitCanonicalHistory(key, msgs);
@@ -7787,8 +7999,10 @@ function ChatPageApp({
       clearArchiveForSource,
       commitCanonicalHistory,
       commitOpenedHistory,
+      forgetReplyTurn,
       historyPager,
       prepareHistoryMessages,
+      replyTurns,
     ],
   );
   historyControllerRef.current = chatHistoryController;
@@ -8148,7 +8362,10 @@ function ChatPageApp({
   verifyTrackedSendRef.current = verifyPendingTrackedSends;
 
   const requestNativeStop = useCallback(
-    async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<void> {
+    async function checkStop(
+      target: PendingNativeChatStop,
+      observeOnly: boolean,
+    ): Promise<"failed" | void> {
       const { key, backendId, ...identity } = target;
       if (
         nativeStopsRef.current.get(key) !== target ||
@@ -8209,7 +8426,30 @@ function ChatPageApp({
           if (activeKeyRef.current === key) setSending(false);
         }
         if (activeKeyRef.current === key) void loadHistory(key, { refresh: true });
-      } catch {
+      } catch (error) {
+        // Only a definite rejection of the initial action permits another Stop.
+        const failure = error as {
+          requestNotSent?: boolean;
+          receiptUncertain?: boolean;
+          code?: string;
+        };
+        if (
+          !observeOnly &&
+          !failure?.receiptUncertain &&
+          (failure?.requestNotSent || failure?.code === "WORK_RUN_CONTROL_MISMATCH") &&
+          clearNativeStop(target)
+        ) {
+          setError({
+            sessionKey: key,
+            stopFailed: true,
+            message: tRef.current("chat.stopFailed", {
+              msg: tRef.current(
+                failure.requestNotSent ? "chat.notConnected" : "chat.stopTargetUnavailable",
+              ),
+            }),
+          });
+          return "failed";
+        }
         // A failed transport response does not prove the original turn stopped.
         // Keep its identity for a live terminal event, reconnect or manual check.
       } finally {
@@ -8858,6 +9098,7 @@ function ChatPageApp({
         subagentActivity.connect(null);
         execApprovals.connect(null);
         setGatewayContract(null);
+        setWatchPrompts([]);
         setConnected(false);
         if (!closed) retryTimer = setTimeout(connect, 3000);
       };
@@ -9126,6 +9367,27 @@ function ChatPageApp({
           // 同时复查连通状态：分批启动的后端刚从 starting 翻成 connected，靠这次探测
           // 让灰点立刻转绿，不必等 15s 轮询。
           void refreshStatusRef.current?.();
+          return;
+        }
+        if (f.type === "event" && f.event === "watch.interaction") {
+          const { sessionKey, runId, state, prompt, requestId } = f.payload ?? {};
+          if (typeof sessionKey !== "string" || typeof runId !== "string") return;
+          if (
+            state === "prompt" &&
+            prompt?.version === 1 &&
+            prompt.runId === runId &&
+            typeof prompt.requestId === "string" &&
+            Array.isArray(prompt.fields)
+          ) {
+            const id = JSON.stringify([sessionKey, runId, prompt.requestId]);
+            setWatchPrompts((entries) => [
+              ...entries.filter((entry) => entry.id !== id),
+              { ...prompt, sessionKey, id },
+            ]);
+          } else if (state === "promptExpire" && typeof requestId === "string") {
+            const id = JSON.stringify([sessionKey, runId, requestId]);
+            setWatchPrompts((entries) => entries.filter((entry) => entry.id !== id));
+          }
           return;
         }
         if (f.type === "event" && f.event === "chat.operation.accepted") {
@@ -10371,10 +10633,12 @@ function ChatPageApp({
       )
         return;
       if (provisional) historyControllerRef.current?.markNeedsRevalidate(key);
-      if (!unreadLandingRef.current?.pending) preserveAnchor?.();
-      cancelInitialScroll();
-      atBottomRef.current = false;
-      replyScroll.reset();
+      if (!unreadLandingRef.current?.pending) {
+        preserveAnchor?.();
+        cancelInitialScroll();
+        atBottomRef.current = false;
+        replyScroll.pause();
+      }
       if (!sameSource) clearArchiveForSource(key);
       if (index < 0) commitCanonicalHistory(key, prepared);
       else {
@@ -10450,7 +10714,15 @@ function ChatPageApp({
         if (!earlierHistory.loading && !earlierHistory.error) void loadEarlierHistory();
         return;
       }
-      const id = first ? first.item.id || `local:${first.key}` : null;
+      // If the local reply finished while away, its opening is already the
+      // reading target. Preserve the unread landing for earlier conversations.
+      const userIndex = sendSeq && first ? latestUserIndex(messages) : -1;
+      const unreadInReply =
+        first &&
+        isTurnReply(first.item) &&
+        userIndex >= 0 &&
+        messages.indexOf(first.item) > userIndex;
+      const id = first && !unreadInReply ? first.item.id || `local:${first.key}` : null;
       landing.pending = false;
       setUnreadAnchor({ key: activeKey, messageId: id, pending: false });
       if (id) {
@@ -10505,9 +10777,9 @@ function ChatPageApp({
     }
     const initialLoad = settledKeyRef.current !== activeKey;
     if (initialLoad && messages.length > 0) settledKeyRef.current = activeKey;
-    const sent = lastScrolledSendSeqRef.current !== sendSeq;
+    const sent = sendSeq > 0 && lastScrolledSendSeqRef.current !== sendSeq;
     lastScrolledSendSeqRef.current = sendSeq;
-    if (sent && latestSend?.key === activeKey) replyScroll.start();
+    if (sent) replyScroll.start();
     if (initialLoad || sent) {
       scrollThreadToBottom();
     } else {
@@ -10515,7 +10787,6 @@ function ChatPageApp({
     }
   }, [
     messages,
-    latestSend,
     sendSeq,
     activeKey,
     historyLoaded,
@@ -10919,6 +11190,37 @@ function ChatPageApp({
     [chatHistoryController, cancelInitialScroll, visibleInView],
   );
 
+  useLayoutEffect(() => {
+    if (!pinnedReport) return;
+    report.setExpanded(false);
+    return () => {
+      setNewSideChat(null);
+      setOpenBackgroundTask(null);
+      setCreatedReportChat(undefined);
+      setCheckedReport(null);
+    };
+  }, [pinnedReport, report.setExpanded]);
+  // The page lookup can discover a session that was published after this
+  // window loaded. Refresh its real row before offering to start a new chat.
+  useEffect(() => {
+    if (!needsReportRefresh || !connected || !listLive || !pinnedReport) return;
+    let disposed = false;
+    void refreshSessions()
+      .then(() => {
+        if (!disposed) setCheckedReport(pinnedReport);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+    };
+  }, [needsReportRefresh, connected, listLive, pinnedReport, refreshSessions]);
+  useEffect(() => {
+    if (!pinnedKey) return;
+    setOpenGroup(null);
+    if (activeKeyRef.current !== pinnedKey || openingSessionRef.current)
+      void openSession(pinnedKey).catch(() => {});
+  }, [pinnedKey, openSession]);
+
   // 会话深链 #/chat?session=<key>（工作板「打开会话」/官方 onOpenSession 语义）。
   // ChatPage 是保活常驻页（App.tsx 只挂一次且在 Router 内），react-router 的跳转走
   // History API 不触发 hashchange，所以用 useLocation 接路由变化；消费后立刻
@@ -10994,7 +11296,8 @@ function ChatPageApp({
     const rawDeepLinkBackend = params.get("backend")?.trim() || "";
     const deepLinkBackend = rawDeepLinkBackend;
     if (!key) return;
-    if ((deepLinkBackend || backendOfSession(key)) === "shoggoth" && !connected) return;
+    const nativeSessionLink = (deepLinkBackend || backendOfSession(key)) === "shoggoth";
+    if (nativeSessionLink && !connected) return;
     // StrictMode 会重放同一 location 的 effect；ref 在首次执行中同步落闸，避免第二次
     // openSession 清掉刚设置的 quote。新导航即便 URL 相同也有新的 location.key。
     const locationIdentity = `${routerLocation.key}:${routerLocation.search}`;
@@ -11033,6 +11336,34 @@ function ChatPageApp({
         isCurrent: () =>
           handledSessionLocationRef.current === locationIdentity && activeKeyRef.current === key,
         onOpened: () => {
+          const assignment = routerLocation.state?.watchAssignment;
+          if (
+            assignment?.session === key &&
+            assignment.agentId === agentOf(key) &&
+            deepLinkBackend &&
+            nativeSessionLink &&
+            typeof assignment.messageId === "string" &&
+            assignment.messageId.length > 0
+          ) {
+            setImmersive(false);
+            setSessionBoardViewMode("chat");
+            setPinnedOnly(false);
+            const target = seed ?? sessionsRef.current.find((row) => row.key === key);
+            pendingSearchJumpKeyRef.current = key;
+            searchJumpRequestTokenRef.current = null;
+            setPendingSearchJump({
+              key,
+              messageId: assignment.messageId,
+              agentId: assignment.agentId,
+              sessionId: target?.sessionId,
+              backendId: deepLinkBackend,
+              agentName: target?.agentName ?? "",
+              ts: null,
+              snippet: "",
+              query: "",
+              token: ++searchJumpTokenRef.current,
+            });
+          }
           if (!handoff && !draftText) return;
           if (draftText) setInput((current) => (current ? current + "\n" + draftText : draftText));
           if (handoff) setQuote({ key, text: handoff.report });
@@ -11044,7 +11375,7 @@ function ChatPageApp({
       });
     const known = sessionsRef.current.find((row) => row.key === key);
     if (!isVisibleSession(known || { key })) return;
-    if (!known && (deepLinkBackend || backendOfSession(key)) === "shoggoth") {
+    if (!known && nativeSessionLink) {
       // Check source before creating a placeholder: automatic selection and
       // preview probes must never treat an undiscovered Desktop link as App.
       const openIntent = sessionOpenIntentRef.current;
@@ -11485,7 +11816,7 @@ function ChatPageApp({
     // finishes. updatedAt alone cannot override an already learned realTimes entry.
     advanceRealActivity(key, nowTs);
     stoppedScrollKeyRef.current = null;
-    setLatestSend((previous) => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+    beginReplyTurn(key);
     restoredRecoveryRef.current = null;
     const nextMessages: ChatMsg[] = [
       ...previousMessages.map((message) =>
@@ -11680,7 +12011,7 @@ function ChatPageApp({
       const nextMessages = appendSteeringMessage(messagesRef.current, text, nativeRunId);
       messagesRef.current = nextMessages;
       setMessages(nextMessages);
-      setLatestSend((previous) => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+      beginReplyTurn(key);
     } catch (error) {
       text = restoreExcerptDraft(key, text);
       if (activeKeyRef.current === key) {
@@ -12132,6 +12463,7 @@ function ChatPageApp({
         }
         return true;
       case "clear":
+        forgetReplyTurn(key);
         optimisticHistoryRef.current.forget(key);
         openclawPreamblesRef.current.forget(key);
         localSlashHistoryRef.current.forget(key);
@@ -12375,6 +12707,7 @@ function ChatPageApp({
         setToast(resetToast);
         try {
           await send("sessions.reset", { key, reason: "reset" });
+          forgetReplyTurn(key);
           optimisticHistoryRef.current.forget(key);
           openclawPreamblesRef.current.forget(key);
           localSlashHistoryRef.current.forget(key);
@@ -12706,10 +13039,8 @@ function ChatPageApp({
       );
       return;
     }
-    if (nativeStopsRef.current.has(key)) {
-      setToast({ text: t("chat.stopVerificationNoticeTitle"), kind: "error" });
-      return;
-    }
+    // Retain the draft while the Stop button (and, if overdue, its notice) shows progress.
+    if (nativeStopsRef.current.has(key)) return;
     if (
       hasPendingTrackedSend(key) &&
       (verificationKeys.has(key) || runStatusBySessionRef.current.get(key) === "needs_verification")
@@ -12967,10 +13298,16 @@ function ChatPageApp({
       if (!target) {
         if (!inFlightRef.current.has(key)) return "idle";
         void loadHistory(key, { refresh: true });
-        setError(t("chat.stopTargetUnavailable"));
+        setError({ sessionKey: key, stopFailed: true, message: t("chat.stopTargetUnavailable") });
         return "unavailable";
       }
       if (wsRef.current?.readyState !== WebSocket.OPEN) return "disconnected";
+      setError((previous) =>
+        typeof previous !== "string" && previous?.stopFailed && previous.sessionKey === key
+          ? null
+          : previous,
+      );
+      stopNoticeDeadlines.current.set(target, performance.now() + STOP_NOTICE_DELAY_MS);
       const next = new Map(nativeStopsRef.current).set(key, target);
       nativeStopsRef.current = next;
       setPendingNativeStops(next);
@@ -12978,8 +13315,7 @@ function ChatPageApp({
       stoppedScrollKeyRef.current = key;
       const thread = threadRef.current;
       thread?.scrollTo({ top: thread.scrollTop, behavior: "instant" });
-      await requestNativeStop(target, false);
-      return "requested";
+      return (await requestNativeStop(target, false)) || "requested";
     }
     const previousScrollKey = stoppedScrollKeyRef.current;
     stoppedScrollKeyRef.current = key;
@@ -13073,6 +13409,7 @@ function ChatPageApp({
       return;
     }
     await chatHistoryController.delete(key);
+    forgetReplyTurn(key);
     optimisticHistoryRef.current.forget(key);
     openclawPreamblesRef.current.forget(key);
     localSlashHistoryRef.current.forget(key);
@@ -13306,7 +13643,7 @@ function ChatPageApp({
         setTimeout(() => setToast(null), 3200);
       }
       if (action === "model") {
-        const button = (immersive ? immersiveModelButtonRef : modelButtonRef).current;
+        const button = (immersiveRef.current ? immersiveModelButtonRef : modelButtonRef).current;
         if (button && !button.disabled) {
           setModelRecovery(
             message.requiredInputTokens === undefined
@@ -13388,7 +13725,13 @@ function ChatPageApp({
     setQuote({ key, text: text || attachmentQuoteText(media), media });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
   };
-  const quotePage = ({ key, part }: { key: string; part: NativePageArtifactPart }) => {
+  const quotePage = ({
+    key,
+    part,
+  }: {
+    key: string;
+    part: Pick<NativePageArtifactPart, "pageId" | "revision" | "title">;
+  }) => {
     setMenu(null);
     if (activeKeyRef.current !== key || backendOfSession(key) !== "shoggoth") return;
     const attachment: ChatAttachment = {
@@ -13406,6 +13749,47 @@ function ChatPageApp({
       media: [{ kind: "file", name: part.title, original: attachment }],
     });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
+  };
+  const startReportChat = async () => {
+    if (!pinnedReport || !replacementKey || creatingReportChat || !connected) return;
+    const { agentId, backendId, slot } = pinnedReport;
+    setCreatingReportChat(true);
+    try {
+      // No parent: the previously active agent's model and permissions must not leak into this chat.
+      const res = await send("sessions.create", { agentId });
+      const key = res?.payload?.key;
+      if (typeof key !== "string" || agentOf(key) !== agentId)
+        throw new Error(t("chat.createSessionNoKey"));
+      try {
+        localStorage.setItem(replacementKey, key);
+      } catch {
+        /* Still usable in this view. */
+      }
+      if (!slot.isConnected) return;
+      ensureSessionRow(key, Date.now(), {
+        backendId,
+        agentId,
+        kind: "direct",
+        permissionMode: res.payload.permissionMode,
+      });
+      setOpenGroup(null);
+      await openSession(key);
+      if (!slot.isConnected || activeKeyRef.current !== key) return;
+      // Only expose the binding after the history switch commits. A second
+      // open during that switch would clear the initial Page quote.
+      setCreatedReportChat({ host: pinnedReport, key });
+      report.setExpanded(true);
+      quotePage({ key, part: pinnedReport });
+    } catch (error) {
+      if (slot.isConnected)
+        appToast.error(
+          t("chat.createSessionFailed", {
+            msg: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    } finally {
+      setCreatingReportChat(false);
+    }
   };
   // Scroll a pinned message into view (the carousel thumbnail click).
   const scrollToMessage = (id: string) => {
@@ -14486,7 +14870,10 @@ function ChatPageApp({
     connected &&
     (connectedBackends == null || connectedBackends.has(activeBackend)) &&
     !activeGroupId &&
-    (!!fixedKey || routerLocation.pathname === "/chat" || routerLocation.pathname === "/");
+    (!!fixedKey ||
+      viewingPinnedChat ||
+      routerLocation.pathname === "/chat" ||
+      routerLocation.pathname === "/");
   const agentHeaderScope = JSON.stringify([activeBackend, activeKey]);
   const activeAgentHeaderPanel =
     agentHeaderPanel?.scope === agentHeaderScope && !immersive ? agentHeaderPanel.kind : null;
@@ -14558,7 +14945,7 @@ function ChatPageApp({
   useLayoutEffect(() => {
     const conversation = threadRef.current?.parentElement;
     const header = conversation?.querySelector<HTMLElement>(".chat-header");
-    if (!conversation || !header || immersive) return;
+    if (!conversation || !header || immersive || inReport) return;
     const measure = () => {
       const inset = parseFloat(getComputedStyle(header).marginTop);
       const height = `${Math.max(66, conversation.clientHeight - inset * 2)}px`;
@@ -14580,7 +14967,7 @@ function ChatPageApp({
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [activeKey, activeBackend, immersive]);
+  }, [activeKey, activeBackend, immersive, inReport]);
   useEffect(() => {
     if (!activeAgentHeaderPanel) return;
     // Base UI dialogs omit aria-modal. Toasts explicitly set it false and must not block Escape.
@@ -14856,6 +15243,20 @@ function ChatPageApp({
     ? readPendingTrackedSends().find((entry) => entry.key === activeKey)
     : undefined;
   const activePendingStop = activeKey ? pendingNativeStops.get(activeKey) : undefined;
+  useEffect(() => {
+    if (!activePendingStop) {
+      setOverdueStop(undefined);
+      return;
+    }
+    const deadlines = stopNoticeDeadlines.current;
+    const deadline = deadlines.get(activePendingStop) ?? performance.now() + STOP_NOTICE_DELAY_MS;
+    deadlines.set(activePendingStop, deadline);
+    const timer = window.setTimeout(
+      () => setOverdueStop(activePendingStop),
+      Math.ceil(Math.max(0, deadline - performance.now())),
+    );
+    return () => window.clearTimeout(timer);
+  }, [activePendingStop]);
   const nativeReceiptId =
     activePendingSend &&
     (!activePendingSend.backendId || activePendingSend.backendId === "shoggoth")
@@ -14915,7 +15316,7 @@ function ChatPageApp({
     backendOfSession,
   ]);
   const stopNotice =
-    activePendingStop && !activeRecoveryRequired ? (
+    activePendingStop && overdueStop === activePendingStop && !activeRecoveryRequired ? (
       <ChatStatusNotice
         title={t("chat.stopVerificationNoticeTitle")}
         tone="warning"
@@ -15175,7 +15576,7 @@ function ChatPageApp({
   useLayoutEffect(() => {
     const thread = threadRef.current;
     const dock = thread?.parentElement?.querySelector<HTMLElement>(".chat-botdock");
-    if (!thread || !dock || immersive) return;
+    if (!thread || !dock || !normalComposer) return;
     const headerRow = thread.parentElement?.querySelector<HTMLElement>(".chat-header__row");
     // Exclude the optional jump pill: its visibility must not move its own measurement boundary.
     const measure = () => {
@@ -15198,9 +15599,9 @@ function ChatPageApp({
       const top = (requests ?? plan ?? input).getBoundingClientRect().top;
       const clearance = Math.max(0, Math.ceil(bounds.bottom - top));
       const value = `${clearance}px`;
-      if (thread.style.getPropertyValue("--chat-fade-bottom") === value) return;
+      if (thread.parentElement?.style.getPropertyValue("--chat-fade-bottom") === value) return;
       const wasAtBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32;
-      thread.style.setProperty("--chat-fade-bottom", value);
+      thread.parentElement?.style.setProperty("--chat-fade-bottom", value);
       if (wasAtBottom || (atBottomRef.current && replyScroll.limited)) replyScroll.follow(thread);
       updateJumpVisibility();
     };
@@ -15220,7 +15621,15 @@ function ChatPageApp({
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [activeKey, immersive, sessionBoardViewMode, replyScroll, updateJumpVisibility]);
+  }, [
+    activeKey,
+    normalComposer,
+    inReport,
+    report.expanded,
+    sessionBoardViewMode,
+    replyScroll,
+    updateJumpVisibility,
+  ]);
   const groups = useMemo(() => {
     const grouped = groupMessages(
       collapseErrorRuns(
@@ -15325,7 +15734,7 @@ function ChatPageApp({
         if (ownsLiveActivity) pendingActivityOwners.add(owner);
         for (const part of message.parts) {
           if (part.type !== "timeline" || !part.steps?.length) continue;
-          const visibleSteps = visibleTimelineSteps(part.steps, true);
+          const visibleSteps = visibleTimelineSteps(part.steps);
           if (!visibleSteps.length) continue;
           // The reducer already has process data carried by local interim bubbles.
           if (
@@ -15346,8 +15755,7 @@ function ChatPageApp({
               live: part.liveTimeline,
               runId,
               timing: part.turnTiming,
-              recoveredSteps:
-                part.recoveredSteps && visibleTimelineSteps(part.recoveredSteps, true),
+              recoveredSteps: part.recoveredSteps && visibleTimelineSteps(part.recoveredSteps),
             });
         }
       }
@@ -15440,30 +15848,20 @@ function ChatPageApp({
     modalTimeline.timeline.activityId === liveTurn?.id
       ? (liveTurn.activity?.recoveredSteps ?? modalTimeline.recoveredSteps)
       : modalTimeline?.recoveredSteps;
-  const modalNativeRunId = modalTimeline?.timeline?.nativeRunId;
-  const modalNativeActivity = modalNativeRunId
-    ? [...activityByOwner.values()].find((activity) => activity.runId === modalNativeRunId)
-    : undefined;
-  const modalProgressIds = new Set(
-    (modalNativeActivity?.steps ?? modalTimeline?.steps ?? [])
-      .filter((step) => step.activity)
-      .map((step) => step.id),
-  );
-  const showModalStep = (step: TurnStep) => !step.activity || modalProgressIds.has(step.id);
   const modalSteps = modalTimeline
     ? subagentActivity.project(
         modalTimeline.sessionKey,
         modalTimeline.timeline
           ? withStartupWait(
               mergeObservedTurnSteps(
-                (modalRecoveredSteps ?? []).filter(showModalStep),
-                visibleTimelineSteps(modalTimeline.timeline.steps, true).filter(showModalStep),
+                modalRecoveredSteps ?? [],
+                visibleTimelineSteps(modalTimeline.timeline.steps),
               ),
               modalTimeline.timeline === liveTimelinesRef.current.get(modalTimeline.sessionKey)
                 ? runWaitBySession[modalTimeline.sessionKey]
                 : undefined,
             )
-          : visibleTimelineSteps(modalTimeline.steps, true),
+          : visibleTimelineSteps(modalTimeline.steps),
         modalTimeline.runId,
       )
     : [];
@@ -15480,25 +15878,19 @@ function ChatPageApp({
   );
   const latestReplyMessages = useMemo(() => {
     const replies = new Set<ChatMsg>();
-    if (latestSend?.key !== activeKey) return replies;
+    if (!sendSeq) return replies;
     for (let index = keyedShownGroups.length - 1; index >= 0; index--) {
       const { item: group } = keyedShownGroups[index];
       if (group.role === "user" && group.msgs.some((message) => !isInjectedPrompt(message)))
         return replies;
       if (group.role === "assistant") {
         for (const message of group.msgs) {
-          if (
-            !message.local &&
-            !message.automation &&
-            !message.proactiveNoticeId &&
-            !message.backgroundReport
-          )
-            replies.add(message);
+          if (isTurnReply(message)) replies.add(message);
         }
       }
     }
     return new Set<ChatMsg>();
-  }, [activeKey, keyedShownGroups, latestSend]);
+  }, [keyedShownGroups, sendSeq]);
   const showMessageNavigator = !!(
     activeKey &&
     historyVisible &&
@@ -15704,6 +16096,8 @@ function ChatPageApp({
     activeKey,
     keyedThreadGroups,
     immersive,
+    inReport,
+    report.expanded,
     sessionBoardViewMode,
     followNewContent,
     replyScroll,
@@ -15903,7 +16297,20 @@ function ChatPageApp({
     [activeKey, openTaskDetails],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const askAboutExcerpt = useCallback<AskAboutExcerpt>(
+    (selection, text) => {
+      if (activeKey && activeKey === activeKeyRef.current && !activeGroupIdRef.current) {
+        setNewSideChat({ key: activeKey, selection, text });
+      }
+    },
+    [activeKey],
+  );
+  const onAsk =
+    activeCaps?.backgroundChat && (active?.kind === "direct" || active?.kind === "cron")
+      ? askAboutExcerpt
+      : undefined;
+  const excerptScope = activeGroupId ? null : activeKey;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
   const immersiveMessages = useMemo(() => {
     if (!immersive) return [];
     const out: ImmersiveMessage[] = [];
@@ -15935,7 +16342,11 @@ function ChatPageApp({
         continue;
       }
       // 逐条分类：错误 / 本地 slash 结果 / 注入伪 user 各自成段，普通对话连续消息并成一段
-      type Seg = { cls: "chat" | "injected" | "error" | "local"; msgs: ChatMsg[] };
+      type Seg = {
+        cls: "chat" | "injected" | "error" | "local";
+        msgs: ChatMsg[];
+        hasImages: boolean;
+      };
       const segs: Seg[] = [];
       const annotationsByPart = new Map(
         keyedMessages.flatMap((message) =>
@@ -15971,19 +16382,31 @@ function ChatPageApp({
               ? "injected"
               : "chat";
         const lastSeg = segs[segs.length - 1];
+        // Merging two image replies would put both sets in a single viewer.
+        const hasImages =
+          !!m.images?.length ||
+          m.parts.some(
+            (part) =>
+              part.type === "text" &&
+              part.text &&
+              (/!\[|^[ \t]*MEDIA:|\/managed-files\//im.test(part.text) ||
+                hasSessionImageLinkCandidate(part.text)),
+          );
         if (
           lastSeg &&
           lastSeg.cls === "chat" &&
           cls === "chat" &&
           m.actionId !== unreadAnchor?.messageId &&
+          !(hasImages && lastSeg.hasImages) &&
           !htmlByMessage.has(m) &&
           !htmlByMessage.has(lastSeg.msgs[lastSeg.msgs.length - 1]) &&
           !hasAnnotations(m) &&
           !hasAnnotations(lastSeg.msgs[lastSeg.msgs.length - 1]) &&
           !m.parts.some((part) => part.type === "timeline")
-        )
+        ) {
           lastSeg.msgs.push(m);
-        else segs.push({ cls, msgs: [m] });
+          lastSeg.hasImages ||= hasImages;
+        } else segs.push({ cls, msgs: [m], hasImages });
       }
       // 时间常显，模型随消息操作显隐；挂在组的最后一个保留段上。
       const last = g.msgs[g.msgs.length - 1];
@@ -16004,6 +16427,8 @@ function ChatPageApp({
           ? renderPageArtifactCards(
               keyedChatChildren(message, "part", message.parts),
               pagePreviewScope,
+              message,
+              excerptScope,
             )
           : [],
       );
@@ -16073,13 +16498,15 @@ function ChatPageApp({
         }
         // chat / local：assistant 的 MEDIA:<path/url> 指令行 → 图片（与普通模式同一解析）
         const htmlCards = htmlByMessage.get(m0);
-        const visibleText = htmlCards
-          ? m0.parts
-              .filter((p) => p.type === "text")
-              .map((p) => htmlProse.get(p) ?? readableGroupPart(g, p))
-              .join("\n")
-              .trim()
-          : segText;
+        const visibleText =
+          m0.watchDetails?.quotedBody?.intro ??
+          (htmlCards
+            ? m0.parts
+                .filter((p) => p.type === "text")
+                .map((p) => htmlProse.get(p) ?? readableGroupPart(g, p))
+                .join("\n")
+                .trim()
+            : segText);
         const media =
           g.role === "assistant" && seg.cls === "chat"
             ? extractAgentMedia(visibleText, imageContext)
@@ -16172,8 +16599,8 @@ function ChatPageApp({
             g.role === "assistant" &&
             seg.cls === "chat" &&
             !liveMessage &&
-            hasMediaLinkCandidate(segText)
-              ? [segText]
+            hasMediaLinkCandidate(visibleText)
+              ? [visibleText]
               : undefined,
           images: [...segImages, ...media.srcs],
           files: segFiles.length ? segFiles : undefined,
@@ -16205,7 +16632,10 @@ function ChatPageApp({
                     const body = quoted
                       ? quoted.body
                       : g.role === "assistant"
-                        ? extractAgentMedia(htmlProse.get(p) ?? p.text, imageContext).text
+                        ? extractAgentMedia(
+                            m.watchDetails?.quotedBody?.intro ?? htmlProse.get(p) ?? p.text,
+                            imageContext,
+                          ).text
                         : (annotationsByPart.get(p)?.body ?? p.text);
                     if (!body.trim() && !quoted && !sentNotes?.length) return [];
                     return [
@@ -16286,6 +16716,8 @@ function ChatPageApp({
             !!e.html ||
             e.content?.some(Boolean) ||
             !!e.pageCards?.length ||
+            !!e.watchDetails?.quotedBody ||
+            !!e.watchDetails?.files?.length ||
             e.images.length > 0 ||
             (e.files?.length ?? 0) > 0 ||
             (e.prompts?.length ?? 0) > 0,
@@ -16322,6 +16754,7 @@ function ChatPageApp({
     renderGroupContinuation,
     renderBackgroundTasks,
     openTaskDetails,
+    excerptScope,
   ]);
   // 沉浸模式的 agent 状态相位（背景媒体层 + 轻量状态行共用）。判据全部是「事件到没到」，
   // 零后端特判（铁律 1）：OpenClaw 不发 thinking/prompt 事件 → 对应相位自然不出现，由
@@ -16683,16 +17116,6 @@ function ChatPageApp({
     recordHistoryPreview(activeKey, messages);
   }, [activeKey, historyLoaded, messages, recordHistoryPreview]);
 
-  // 群成员在群里用的内部会话不进入普通会话列表（原生的由服务端过滤，外部后端的在这里排除）。
-  const groupInternalKeys = useMemo(
-    () =>
-      new Set(
-        allGroupChats.flatMap((gc) =>
-          Array.isArray(gc.internalSessionKeys) ? gc.internalSessionKeys : [],
-        ),
-      ),
-    [allGroupChats],
-  );
   // Let the first open conversation paint before background previews compete
   // for the same socket. A slow or unavailable selection must not stall the sidebar.
   const [sidebarReadsStarted, setSidebarReadsStarted] = useState(false);
@@ -16878,18 +17301,16 @@ function ChatPageApp({
       const latestKey = latestKeyOf(g);
       // Approvals outrank input and previews. Foreground prompts keep their
       // existing route, and background approvals open their own task details.
-      const approvalKey = g.statusSessions.find(
-        (s) => promptAttentionByKey[s.key] === "approval",
-      )?.key;
+      const approvalKey = g.statusSessions.find((s) => attentionByKey[s.key] === "approval")?.key;
       const backgroundApprovalKey = approvalKey
         ? undefined
-        : g.statusSessions.find((s) => backgroundApprovals.has(s.key))?.key;
-      const inputKey = g.statusSessions.find((s) => promptAttentionByKey[s.key] === "input")?.key;
+        : g.sessions.find((s) => backgroundApprovals.has(s.key))?.key;
+      const inputKey = g.statusSessions.find((s) => attentionByKey[s.key] === "input")?.key;
       const attentionKey = approvalKey || backgroundApprovalKey || inputKey || "";
       const backgroundTaskId = backgroundApprovalKey
         ? backgroundApprovals.get(backgroundApprovalKey)
         : undefined;
-      const attention = backgroundTaskId ? "approval" : promptAttentionByKey[attentionKey];
+      const attention = backgroundTaskId ? "approval" : attentionByKey[attentionKey];
       const runningKey = g.statusSessions
         .filter((s) => isSessionRunning(s.key))
         .sort((a, b) => activityOf(b) - activityOf(a) || a.key.localeCompare(b.key))[0]?.key;
@@ -16942,7 +17363,7 @@ function ChatPageApp({
     activeRealPreview,
     chosenSessions,
     unreadState,
-    promptAttentionByKey,
+    attentionByKey,
     backgroundApprovals,
     showSessionUnread,
     isSessionRunning,
@@ -17134,7 +17555,7 @@ function ChatPageApp({
   // (selection stays sticky when the list reorders/refreshes).
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
-    if (activeKeyRef.current) return;
+    if (activeKeyRef.current || pinnedReport) return;
     if (fixedKey) {
       void chatHistoryController.bootstrap(fixedKey);
       return;
@@ -17153,7 +17574,7 @@ function ChatPageApp({
       (session) => session.mainSession && agentOf(session.key) === agentOf(first.key),
     );
     void chatHistoryController.bootstrap(restorable ? (last as string) : (main ?? first).key);
-  }, [agents, activeKey, chatHistoryController, fixedKey]);
+  }, [agents, activeKey, chatHistoryController, fixedKey, pinnedReport]);
 
   // One-shot hand-off from a CLICKED chat desktop notification: the app-level
   // <Notifier/> stashed the session key in sessionStorage and navigated to
@@ -17465,11 +17886,7 @@ function ChatPageApp({
         items={excerpts}
         backgroundTasks={backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined}
         onOpenBackgroundChat={(taskId) => openTaskDetails(taskId, true)}
-        onAsk={
-          activeCaps?.backgroundChat && active && active.kind === "direct" && !active.inspirationId
-            ? (selection, text) => setNewSideChat({ key: activeKey, selection, text })
-            : undefined
-        }
+        onAsk={onAsk}
       />
     ) : null;
   const menuForkEntryId = messageMenu
@@ -17675,6 +18092,7 @@ function ChatPageApp({
       revealAttachmentFile={revealAttachmentFile}
       activeBackend={activeBackend}
       activeKey={activeKey}
+      excerptScope={excerptScope}
       activeLegacyHtmlPolicy={activeLegacyHtmlPolicy}
       sendCanvasWidgetPrompt={sendCanvasWidgetPrompt}
       canPinActiveCanvas={canPinActiveCanvas}
@@ -17705,17 +18123,61 @@ function ChatPageApp({
       conversation={activePluginConversation}
       agentName={active ? sessionName(active) : undefined}
       enabled={
-        (!!fixedKey || routerLocation.pathname === "/chat") &&
+        (!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat") &&
         !activeGroupId &&
-        !immersive &&
+        normalComposer &&
         historyVisible &&
         (!showSessionBoard || sessionBoardViewMode === "chat")
       }
     />
   );
+  const sessionPrompts =
+    connected && !activeGroupId && activeKey
+      ? watchPrompts.filter((entry) => entry.sessionKey === activeKey)
+      : [];
+  const watchRequests = sessionPrompts.length > 0 && (
+    <div data-watch-interaction="" className="chat-watch-request">
+      {sessionPrompts.map((entry) => (
+        <ChatPromptCard
+          key={entry.id}
+          entry={entry}
+          agentName={active ? sessionName(active) : undefined}
+          compactApproval
+          compactInput
+          onRespond={async (_, data) => {
+            if (activeKeyRef.current !== entry.sessionKey || document.hidden)
+              throw new Error(t("chat.requestFailed"));
+            try {
+              const result = await send("chat.respond", {
+                sessionKey: entry.sessionKey,
+                requestId: entry.requestId,
+                ...data,
+              });
+              if (
+                result?.payload?.run?.id !== entry.runId ||
+                result.payload.requestId !== entry.requestId ||
+                result.payload.state !== "responded"
+              )
+                throw new Error(t("chat.requestFailed"));
+              acknowledgeDashboardPrompt({
+                backendId: activeBackend,
+                runId: entry.runId,
+                requestId: entry.requestId,
+              });
+              setWatchPrompts((entries) => entries.filter((item) => item.id !== entry.id));
+            } catch (error) {
+              appToast.error(t("chat.promptRespondFailed", { msg: t("chat.requestFailed") }));
+              throw error;
+            }
+          }}
+        />
+      ))}
+    </div>
+  );
   const conversationDock = (
     <>
-      {!immersive && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
+      {normalComposer && watchRequests}
+      {normalComposer && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
         <Suspense fallback={null}>
           <ChatConnectionRequests
             key={`mcp-requests:${activeKey}`}
@@ -17723,12 +18185,14 @@ function ChatPageApp({
             agentId={agentOf(activeKey)}
             sessionKey={activeKey}
             visible={
-              !immersive && !activeGroupId && (!!fixedKey || routerLocation.pathname === "/chat")
+              normalComposer &&
+              !activeGroupId &&
+              (!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat")
             }
           />
         </Suspense>
       )}
-      {!immersive && planDock}
+      {normalComposer && planDock}
     </>
   );
   const quoteBar = quote && (
@@ -17746,1639 +18210,1798 @@ function ChatPageApp({
       companion.state.locale === "zh-CN",
     );
   const submitPanel = async () => {
-    if (!companion || !input.trim() || panel?.question || activeRunInFlight) return;
+    if (!companion || !input.trim() || panel?.question || activeRunInFlight || activePendingStop)
+      return;
     // Explicit attachment/page quotes use the regular attachment transport.
     if (quote?.media?.length || attachments.length || draftExcerpts.length) return submit();
     const text = quote && quote.key === fixedKey ? prependChatQuote(input, quote.text) : input;
     if (await companion.send(text)) setQuote(null);
   };
 
-  return (
-    <ChatInspirationOpenContext.Provider value={openCitedIdea}>
-      <ChatCronProvider
-        backendScope={chatBackendScopeKey}
-        enabled={
-          connected &&
-          (!!fixedKey ||
-            (sidebarReadsStarted &&
-              (routerLocation.pathname === "/chat" || routerLocation.pathname === "/"))) &&
-          enabledChatBackends.some((id) => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)
-        }
-      >
-        <FollowUpChatProvider
-          sessionKey={activeKey}
-          backendId={activeBackend}
-          agentId={activeAgentId}
-          connected={followUpsConnected}
-          messages={messages}
-          immersive={immersive}
-          onContinue={({ sessionKey, backendId, agentId }, text) => {
-            if (
-              document.hidden ||
-              activeKeyRef.current !== sessionKey ||
-              activeGroupIdRef.current ||
-              backendOfSession(sessionKey) !== backendId ||
-              agentOf(sessionKey) !== agentId
-            )
-              return;
-            setInput((current) => (current ? current + "\n\n" + text : text));
-            focusComposer();
-          }}
-        >
-          <ChatMediaContext.Provider value={imageContext}>
-            {citedIdea && (
-              <Suspense fallback={null}>
-                <ChatInspirationDetail
-                  key={citedIdea.id}
-                  id={citedIdea.id}
-                  citedRevision={citedIdea.revision}
-                  open={citedIdeaOpen}
-                  onClose={() => setCitedIdeaOpen(false)}
-                  onOpenChangeComplete={(open) => {
-                    if (!open) setCitedIdea(null);
-                  }}
-                />
-              </Suspense>
-            )}
-            {newSideChat && newSideChat.key === activeKey && !activeGroupId && (
-              <Suspense fallback={null}>
-                <BackgroundTaskModal
-                  key={`new:${activeKey}`}
-                  sessionKey={newSideChat.key}
-                  taskId=""
-                  opening={newSideChat}
-                  initialFocus
-                  revision={0}
-                  Conversation={BackgroundTaskConversation}
-                  onStarted={(task) => {
-                    setNewSideChat(null);
-                    setBackgroundPoll((value) => value + 1);
-                    openTaskDetails(task.taskId, true);
-                  }}
-                  onClose={() => setNewSideChat(null)}
-                />
-              </Suspense>
-            )}
-            {openBackgroundTask && openBackgroundTask.key === activeKey && !activeGroupId ? (
-              <Suspense fallback={null}>
-                <BackgroundTaskModal
-                  key={openBackgroundTask.taskId}
-                  sessionKey={openBackgroundTask.key}
-                  taskId={openBackgroundTask.taskId}
-                  sideChat={openBackgroundTask.sideChat}
-                  agentName={chatAgentDisplayName(agentOf(openBackgroundTask.key))}
-                  revision={backgroundRevision}
-                  Conversation={BackgroundTaskConversation}
-                  onChanged={() => {
-                    setBackgroundPoll((value) => value + 1);
-                    setBackgroundApprovalRevision((value) => value + 1);
-                  }}
-                  onClose={() => setOpenBackgroundTask(null)}
-                />
-              </Suspense>
-            ) : null}
-            {advancedProbe && advancedProbe.key === activeKey && advancedModalOpen ? (
-              <Suspense fallback={null}>
-                <SessionAdvancedModal
-                  key={`${advancedProbe.backendId}:${advancedProbe.key}`}
-                  open={advancedModalOpen}
-                  backendId={advancedProbe.backendId}
-                  agentId={advancedProbe.agentId}
-                  sessionKey={advancedProbe.key}
-                  initialDescription={advancedProbe.description}
-                  onClose={() => setAdvancedModalOpen(false)}
-                />
-              </Suspense>
-            ) : null}
-            <Modal
-              open={globalSearchOpen}
-              title={t("chat.globalSearchTitle")}
-              subtitle={t("chat.globalSearchSubtitle", { count: agents.length })}
-              onClose={closeGlobalSearch}
-              width={760}
-            >
-              <div className="chat-global-search">
-                <label className="chat-global-search__field">
-                  <span aria-hidden>
-                    <IconSearch />
-                  </span>
-                  <input
-                    // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
-                    autoFocus
-                    maxLength={4096}
-                    value={globalSearchQuery}
-                    onChange={(event) => setGlobalSearchQuery(event.target.value)}
-                    placeholder={t("chat.globalSearchPlaceholder")}
-                    aria-label={t("chat.globalSearchTitle")}
-                  />
-                </label>
-                <div
-                  ref={globalSearchResultsRef}
-                  className="chat-global-search__results"
-                  aria-live="polite"
-                >
-                  {globalSearch.status === "loading" && (
-                    <div className="chat-global-search__note">
-                      {t("chat.globalSearchSearching")}
-                    </div>
-                  )}
-                  {globalSearch.status === "error" && (
-                    <div className="chat-global-search__note is-error">
-                      {t("chat.globalSearchFailed")}
-                    </div>
-                  )}
-                  {globalSearch.status === "done" &&
-                    globalSearch.data &&
-                    (() => {
-                      const data = {
-                        ...globalSearch.data,
-                        results: globalSearch.data.results.filter(
-                          (hit) =>
-                            "kind" in hit ||
-                            isVisibleSession(
-                              allSessions.find((row) => row.key === hit.key) || { key: hit.key },
-                            ),
-                        ),
-                      };
-                      const unavailable = data.unsupportedAgents + data.failedAgents;
-                      return (
-                        <>
-                          {unavailable > 0 && (
-                            <div className="chat-global-search__note">
-                              {t("chat.globalSearchPartial", { count: unavailable })}
-                            </div>
-                          )}
-                          {data.groupSearch === "partial" && (
-                            <div className="chat-global-search__note">
-                              {t("chat.globalSearchGroupPartial")}
-                            </div>
-                          )}
-                          {data.groupSearch === "unavailable" && (
-                            <div className="chat-global-search__note">
-                              {t("chat.globalSearchGroupUnavailable")}
-                            </div>
-                          )}
-                          {data.results.length === 0 && (
-                            <div className="chat-global-search__note">
-                              {data.searchedAgents === 0 &&
-                              (!data.groupSearch || data.groupSearch === "unavailable")
-                                ? t("chat.globalSearchUnavailable")
-                                : t("chat.globalSearchEmpty")}
-                            </div>
-                          )}
-                          {data.results.map((hit) => {
-                            const isGroup = "kind" in hit;
-                            const row = isGroup
-                              ? undefined
-                              : sessions.find((session) => session.key === hit.key);
-                            const label = isGroup
-                              ? hit.authorName ||
-                                t(
-                                  hit.message.author.kind === "user"
-                                    ? "groupChat.you"
-                                    : "groupChat.someMember",
-                                )
-                              : row
-                                ? friendlySessionLabel(row, t)
-                                : hit.key.split(":").slice(2).join(":") || hit.key;
-                            return (
-                              <button
-                                key={globalSearchHitIdentity(hit)}
-                                type="button"
-                                className="chat-global-search__item"
-                                title={isGroup ? hit.groupName : hit.key}
-                                onClick={() => {
-                                  if (isGroup) {
-                                    setOpenGroup({
-                                      groupId: hit.message.groupId,
-                                      activeKey,
-                                      searchTarget: {
-                                        ownerScope: hit.ownerScope,
-                                        message: hit.message,
-                                      },
-                                    });
-                                    closeGlobalSearch();
-                                    if (
-                                      !groupChats.some(
-                                        (group) => group.group.id === hit.message.groupId,
-                                      )
-                                    )
-                                      void refreshGroupChats();
-                                    return;
-                                  }
-                                  setOpenGroup(null);
-                                  setAgentHeaderPanel(null);
-                                  setSessionBoardViewMode("chat");
-                                  setPinnedOnly(false);
-                                  cancelInitialScroll();
-                                  const token = ++searchJumpTokenRef.current;
-                                  pendingSearchJumpKeyRef.current = hit.key;
-                                  searchJumpRequestTokenRef.current = null;
-                                  setPendingSearchJump({ ...hit, query: data.query, token });
-                                  ensureSessionRow(hit.key, hit.ts, {
-                                    backendId: hit.backendId,
-                                    agentId: hit.agentId,
-                                    agentName: hit.agentName,
-                                  });
-                                  // Reopening the active session replaces the messages and lands at its tail.
-                                  if (
-                                    activeKeyRef.current !== hit.key ||
-                                    openingSessionRef.current ||
-                                    historyError
-                                  )
-                                    void openSession(hit.key);
-                                  else sessionOpenIntentRef.current += 1;
-                                  closeGlobalSearch();
-                                }}
-                              >
-                                <span className="chat-global-search__identity">
-                                  <span className="chat-global-search__agent">
-                                    {isGroup ? hit.groupName : hit.agentName}
-                                  </span>
-                                  <span className="chat-global-search__session">{label}</span>
-                                </span>
-                                <span className="chat-global-search__snippet">{hit.snippet}</span>
-                                {hit.ts ? (
-                                  <span className="chat-global-search__time">
-                                    {absTime(hit.ts)}
-                                  </span>
-                                ) : null}
-                              </button>
-                            );
-                          })}
-                          {data.hasMore && (
-                            <div
-                              ref={globalSearchSentinelRef}
-                              className="chat-global-search__sentinel"
-                            >
-                              {globalSearch.loadingMore && t("chat.globalSearchLoadingMore")}
-                              {globalSearch.loadMoreError && (
-                                <>
-                                  <span>{t("chat.globalSearchLoadMoreFailed")}</span>
-                                  <button type="button" onClick={() => void loadMoreGlobalSearch()}>
-                                    {t("chat.globalSearchRetry")}
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          {!data.hasMore && data.truncated && data.results.length > 0 && (
-                            <div className="chat-global-search__note">
-                              {t("chat.globalSearchSourceLimited")}
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                </div>
-              </div>
-            </Modal>
-            <ChatProcessDialog
-              open={!!modalTimeline}
-              steps={modalSteps}
-              timing={modalTiming}
-              status={modalStatus}
-              notice={
-                modalTimeline?.noticeState ? (
-                  <p role="status">{t(`turnLab.proactiveActivity.${modalTimeline.noticeState}`)}</p>
-                ) : undefined
-              }
-              pluginConversation={activePluginConversation}
-              onClose={() => setTimelineModal(null)}
+  const messageActions = (
+    <>
+      {menu && "selectedText" in menu && (
+        <ChatMessageContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={closeMenu}
+          onCopy={() => copyText(menu.selectedText)}
+        />
+      )}
+      {messageMenu && (
+        <ChatMessageContextMenu
+          x={messageMenu.x}
+          y={messageMenu.y}
+          onClose={closeMenu}
+          onCopy={
+            messageMenu.copyText || messageMenu.media.length
+              ? () => copyText(messageMenu.copyText, messageMenu.media)
+              : undefined
+          }
+          onCopyContinuation={
+            messageMenu.continuation &&
+            messageMenu.continuation.sessionKey === activeKey &&
+            !activeGroupId
+              ? () => {
+                  const source = messageMenu.continuation;
+                  if (
+                    source &&
+                    source.sessionKey === activeKeyRef.current &&
+                    !activeGroupIdRef.current
+                  )
+                    copyText(JSON.stringify(source.reference));
+                }
+              : undefined
+          }
+          onQuote={
+            messageMenu.pageTarget
+              ? () => quotePage(messageMenu.pageTarget!)
+              : messageMenu.media.length || groupSnippet(messageMenu.group)
+                ? () =>
+                    quoteGroup(
+                      messageMenu.group,
+                      messageMenu.msgIndex,
+                      messageMenu.partIndex,
+                      messageMenu.attachmentTarget,
+                    )
+                : undefined
+          }
+          onOpenTaskDetails={
+            menuBackgroundTask && menuBackgroundTask.key === activeKey
+              ? () => openTaskDetails(menuBackgroundTask.taskId)
+              : undefined
+          }
+          onPin={
+            messageMenu.group.msgs.some((message) => message.actionId)
+              ? () => pinGroup(messageMenu.group)
+              : undefined
+          }
+          pinned={messageMenu.group.msgs.some(
+            (message) => message.actionId && pinnedIds.has(message.actionId),
+          )}
+          onDelete={
+            messageMenu.group.msgs.some((message) => message.actionId)
+              ? () => deleteGroup(messageMenu.group)
+              : undefined
+          }
+          extra={
+            SHOW_SESSION_FORK && menuForkEntryId && activeKey ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="chat-ctxmenu__item"
+                disabled={runningKeys.has(activeKey)}
+                onClick={() => {
+                  closeMenu();
+                  void forkFromEntry(activeKey, menuForkEntryId);
+                }}
+              >
+                <IconFork />
+                <span>{t("chat.advanced.forkHere")}</span>
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+    </>
+  );
+  const chatAgent = activeKey
+    ? {
+        id: agentOf(activeKey),
+        name: active ? sessionName(active) : chatAgentDisplayName(agentOf(activeKey)),
+        avatarVersion,
+      }
+    : null;
+  const showTaskReply = taskReport.current
+    ? () => taskReport.setExpanded(true)
+    : inReport
+      ? () => report.setExpanded(true)
+      : undefined;
+  const backgroundPanel =
+    backgroundModalOpen && !activeGroupId ? (
+      <ChatReportOpenContext.Provider value={taskReport.openReport}>
+        {newSideChat && newSideChat.key === activeKey ? (
+          <Suspense fallback={null}>
+            <BackgroundTaskModal
+              inline={inReport}
+              onSend={showTaskReply}
+              key={`new:${activeKey}`}
+              sessionKey={newSideChat.key}
+              taskId=""
+              opening={newSideChat}
+              initialFocus
+              revision={0}
+              Conversation={BackgroundTaskConversation}
+              agentName={chatAgent?.name}
+              onStarted={(task) => {
+                setNewSideChat(null);
+                setBackgroundPoll((value) => value + 1);
+                openTaskDetails(task.taskId, true);
+              }}
+              onClose={() => setNewSideChat(null)}
             />
-            {lightbox && (
-              <Suspense fallback={null}>
-                <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
-              </Suspense>
-            )}
-            <GroupMemberConnectionContext.Provider value={groupMemberConnection}>
-              {companion ? (
-                <>
-                  <Suspense fallback={null}>
-                    <CompanionApprovalInbox />
-                  </Suspense>
-                  <div
-                    className={companion.logClass}
-                    role="log"
-                    data-chat-media-viewport
-                    data-native-ui-surface
-                    ref={threadRef}
-                    onWheel={onThreadHistoryInput}
-                    onKeyDown={onThreadHistoryInput}
-                    onScroll={({ currentTarget }) => {
-                      currentTarget.toggleAttribute("data-scrolled", currentTarget.scrollTop > 0);
-                      onThreadScroll();
+          </Suspense>
+        ) : openBackgroundTask && openBackgroundTask.key === activeKey ? (
+          <Suspense fallback={null}>
+            <BackgroundTaskModal
+              key={openBackgroundTask.taskId}
+              sessionKey={openBackgroundTask.key}
+              taskId={openBackgroundTask.taskId}
+              sideChat={openBackgroundTask.sideChat}
+              agentName={chatAgent?.name}
+              revision={backgroundRevision}
+              Conversation={BackgroundTaskConversation}
+              inline={inReport || !!taskReport.current}
+              onSend={showTaskReply}
+              renderInline={
+                taskReport.current
+                  ? (content) => (
+                      <ReportChatSurface
+                        report={taskReport}
+                        agent={chatAgent}
+                        contextLabel={t(
+                          openBackgroundTask.sideChat
+                            ? "excerpt.background"
+                            : "backgroundTask.detailTitle",
+                        )}
+                      >
+                        {content}
+                      </ReportChatSurface>
+                    )
+                  : undefined
+              }
+              onChanged={() => {
+                setBackgroundPoll((value) => value + 1);
+                setBackgroundApprovalRevision((value) => value + 1);
+              }}
+              onClose={() => setOpenBackgroundTask(null)}
+            />
+          </Suspense>
+        ) : null}
+      </ChatReportOpenContext.Provider>
+    ) : null;
+
+  return (
+    <ChatReportOpenContext.Provider value={report.openReport}>
+      <ChatInspirationOpenContext.Provider value={openCitedIdea}>
+        <ChatCronProvider
+          backendScope={chatBackendScopeKey}
+          enabled={
+            connected &&
+            (!!fixedKey ||
+              viewingPinnedChat ||
+              (sidebarReadsStarted &&
+                (routerLocation.pathname === "/chat" || routerLocation.pathname === "/"))) &&
+            enabledChatBackends.some((id) => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)
+          }
+        >
+          <FollowUpChatProvider
+            sessionKey={activeKey}
+            backendId={activeBackend}
+            agentId={activeAgentId}
+            connected={followUpsConnected}
+            messages={messages}
+            immersive={immersive}
+          >
+            <ChatMediaContext.Provider value={imageContext}>
+              {citedIdea && (
+                <Suspense fallback={null}>
+                  <ChatInspirationDetail
+                    key={citedIdea.id}
+                    id={citedIdea.id}
+                    citedRevision={citedIdea.revision}
+                    open={citedIdeaOpen}
+                    onClose={() => setCitedIdeaOpen(false)}
+                    onOpenChangeComplete={(open) => {
+                      if (!open) setCitedIdea(null);
                     }}
+                  />
+                </Suspense>
+              )}
+              {!inReport && backgroundPanel}
+              {advancedProbe && advancedProbe.key === activeKey && advancedModalOpen ? (
+                <Suspense fallback={null}>
+                  <SessionAdvancedModal
+                    key={`${advancedProbe.backendId}:${advancedProbe.key}`}
+                    open={advancedModalOpen}
+                    backendId={advancedProbe.backendId}
+                    agentId={advancedProbe.agentId}
+                    sessionKey={advancedProbe.key}
+                    initialDescription={advancedProbe.description}
+                    onClose={() => setAdvancedModalOpen(false)}
+                  />
+                </Suspense>
+              ) : null}
+              <Modal
+                open={globalSearchOpen}
+                title={t("chat.globalSearchTitle")}
+                subtitle={t("chat.globalSearchSubtitle", { count: agents.length })}
+                onClose={closeGlobalSearch}
+                width={760}
+              >
+                <div className="chat-global-search">
+                  <label className="chat-global-search__field">
+                    <span aria-hidden>
+                      <IconSearch />
+                    </span>
+                    <input
+                      // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
+                      // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
+                      autoFocus
+                      maxLength={4096}
+                      value={globalSearchQuery}
+                      onChange={(event) => setGlobalSearchQuery(event.target.value)}
+                      placeholder={t("chat.globalSearchPlaceholder")}
+                      aria-label={t("chat.globalSearchTitle")}
+                    />
+                  </label>
+                  <div
+                    ref={globalSearchResultsRef}
+                    className="chat-global-search__results"
+                    aria-live="polite"
                   >
-                    {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
-                    {historyControl}
-                    {log?.earlier}
-                    <div className={companion.latestClass} data-companion-turn>
-                      {log?.latest}
-                      {approvalTarget}
-                      {conversationDock}
-                      {queuedMessages}
-                      {quoteBar}
-                      {statusNotices}
-                    </div>
-                  </div>
-                  {companion.renderComposer({
-                    submit: () => void submitPanel(),
-                    running: activeRunInFlight,
-                    stop: () => void abortActive(),
-                    waiting: !!activeKey && !!promptAttentionByKey[activeKey],
-                  })}
-                </>
-              ) : (
-                <div className="chat-shell">
-                  <aside className="chat-aside">
-                    <div className="chat-aside__head">
-                      <div className="chat-aside__title-row">
-                        <div className="chat-aside__title">{t("chat.title")}</div>
-                        <div className="chat-aside__actions">
-                          <button
-                            type="button"
-                            className="chat-aside__action chat-aside__search"
-                            title={t("chat.globalSearchTitle")}
-                            aria-label={t("chat.globalSearchTitle")}
-                            aria-haspopup="dialog"
-                            onClick={() => setGlobalSearchOpen(true)}
-                          >
-                            <IconSearch />
-                          </button>
-                          <Menu.Root modal={false}>
-                            <Menu.Trigger
-                              className="chat-aside__action"
-                              title={t("common.create")}
-                              aria-label={t("common.create")}
-                            >
-                              <IconPlus />
-                            </Menu.Trigger>
-                            <Menu.Portal>
-                              <Menu.Positioner
-                                className="chat-aside__menu-positioner"
-                                align="end"
-                                sideOffset={6}
-                                collisionPadding={8}
-                              >
-                                <Menu.Popup className="chat-ctxmenu chat-ctxmenu--create ui-floating-surface">
-                                  <Menu.Item
-                                    className="chat-ctxmenu__item"
-                                    disabled={!preferredCreateBackend}
-                                    title={
-                                      preferredCreateBackend
-                                        ? undefined
-                                        : t("agents.createUnavailable")
+                    {globalSearch.status === "loading" && (
+                      <div className="chat-global-search__note">
+                        {t("chat.globalSearchSearching")}
+                      </div>
+                    )}
+                    {globalSearch.status === "error" && (
+                      <div className="chat-global-search__note is-error">
+                        {t("chat.globalSearchFailed")}
+                      </div>
+                    )}
+                    {globalSearch.status === "done" &&
+                      globalSearch.data &&
+                      (() => {
+                        const data = {
+                          ...globalSearch.data,
+                          results: globalSearch.data.results.filter(
+                            (hit) =>
+                              "kind" in hit ||
+                              isVisibleSession(
+                                allSessions.find((row) => row.key === hit.key) || { key: hit.key },
+                              ),
+                          ),
+                        };
+                        const unavailable = data.unsupportedAgents + data.failedAgents;
+                        return (
+                          <>
+                            {unavailable > 0 && (
+                              <div className="chat-global-search__note">
+                                {t("chat.globalSearchPartial", { count: unavailable })}
+                              </div>
+                            )}
+                            {data.groupSearch === "partial" && (
+                              <div className="chat-global-search__note">
+                                {t("chat.globalSearchGroupPartial")}
+                              </div>
+                            )}
+                            {data.groupSearch === "unavailable" && (
+                              <div className="chat-global-search__note">
+                                {t("chat.globalSearchGroupUnavailable")}
+                              </div>
+                            )}
+                            {data.results.length === 0 && (
+                              <div className="chat-global-search__note">
+                                {data.searchedAgents === 0 &&
+                                (!data.groupSearch || data.groupSearch === "unavailable")
+                                  ? t("chat.globalSearchUnavailable")
+                                  : t("chat.globalSearchEmpty")}
+                              </div>
+                            )}
+                            {data.results.map((hit) => {
+                              const isGroup = "kind" in hit;
+                              const row = isGroup
+                                ? undefined
+                                : sessions.find((session) => session.key === hit.key);
+                              const label = isGroup
+                                ? hit.authorName ||
+                                  t(
+                                    hit.message.author.kind === "user"
+                                      ? "groupChat.you"
+                                      : "groupChat.someMember",
+                                  )
+                                : row
+                                  ? friendlySessionLabel(row, t)
+                                  : hit.key.split(":").slice(2).join(":") || hit.key;
+                              return (
+                                <button
+                                  key={globalSearchHitIdentity(hit)}
+                                  type="button"
+                                  className="chat-global-search__item"
+                                  title={isGroup ? hit.groupName : hit.key}
+                                  onClick={() => {
+                                    if (isGroup) {
+                                      setOpenGroup({
+                                        groupId: hit.message.groupId,
+                                        activeKey,
+                                        searchTarget: {
+                                          ownerScope: hit.ownerScope,
+                                          message: hit.message,
+                                        },
+                                      });
+                                      closeGlobalSearch();
+                                      if (
+                                        !groupChats.some(
+                                          (group) => group.group.id === hit.message.groupId,
+                                        )
+                                      )
+                                        void refreshGroupChats();
+                                      return;
                                     }
-                                    onClick={() => {
-                                      if (preferredCreateBackend)
-                                        setCreateDialog({
-                                          kind: "agent",
-                                          backendId: preferredCreateBackend.id,
-                                        });
-                                    }}
-                                  >
-                                    {t("chat.newAssistant")}
-                                  </Menu.Item>
-                                  {groupChatEnabled && (
+                                    setOpenGroup(null);
+                                    setAgentHeaderPanel(null);
+                                    setSessionBoardViewMode("chat");
+                                    setPinnedOnly(false);
+                                    cancelInitialScroll();
+                                    const token = ++searchJumpTokenRef.current;
+                                    pendingSearchJumpKeyRef.current = hit.key;
+                                    searchJumpRequestTokenRef.current = null;
+                                    setPendingSearchJump({ ...hit, query: data.query, token });
+                                    ensureSessionRow(hit.key, hit.ts, {
+                                      backendId: hit.backendId,
+                                      agentId: hit.agentId,
+                                      agentName: hit.agentName,
+                                    });
+                                    // Reopening the active session replaces the messages and lands at its tail.
+                                    if (
+                                      activeKeyRef.current !== hit.key ||
+                                      openingSessionRef.current ||
+                                      historyError
+                                    )
+                                      void openSession(hit.key);
+                                    else sessionOpenIntentRef.current += 1;
+                                    closeGlobalSearch();
+                                  }}
+                                >
+                                  <span className="chat-global-search__identity">
+                                    <span className="chat-global-search__agent">
+                                      {isGroup ? hit.groupName : hit.agentName}
+                                    </span>
+                                    <span className="chat-global-search__session">{label}</span>
+                                  </span>
+                                  <span className="chat-global-search__snippet">{hit.snippet}</span>
+                                  {hit.ts ? (
+                                    <span className="chat-global-search__time">
+                                      {absTime(hit.ts)}
+                                    </span>
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                            {data.hasMore && (
+                              <div
+                                ref={globalSearchSentinelRef}
+                                className="chat-global-search__sentinel"
+                              >
+                                {globalSearch.loadingMore && t("chat.globalSearchLoadingMore")}
+                                {globalSearch.loadMoreError && (
+                                  <>
+                                    <span>{t("chat.globalSearchLoadMoreFailed")}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void loadMoreGlobalSearch()}
+                                    >
+                                      {t("chat.globalSearchRetry")}
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                            {!data.hasMore && data.truncated && data.results.length > 0 && (
+                              <div className="chat-global-search__note">
+                                {t("chat.globalSearchSourceLimited")}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                  </div>
+                </div>
+              </Modal>
+              <ChatProcessDialog
+                open={!!modalTimeline}
+                steps={modalSteps}
+                timing={modalTiming}
+                status={modalStatus}
+                notice={
+                  modalTimeline?.noticeState ? (
+                    <p role="status">
+                      {t(`turnLab.proactiveActivity.${modalTimeline.noticeState}`)}
+                    </p>
+                  ) : undefined
+                }
+                pluginConversation={activePluginConversation}
+                onClose={() => setTimelineModal(null)}
+              />
+              {lightbox && (
+                <Suspense fallback={null}>
+                  <ChatMediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
+                </Suspense>
+              )}
+              <GroupMemberConnectionContext.Provider value={groupMemberConnection}>
+                {companion ? (
+                  <>
+                    <Suspense fallback={null}>
+                      <CompanionApprovalInbox />
+                    </Suspense>
+                    <div
+                      className={companion.logClass}
+                      role="log"
+                      data-chat-media-viewport
+                      data-native-ui-surface
+                      ref={threadRef}
+                      onWheel={onThreadHistoryInput}
+                      onKeyDown={onThreadHistoryInput}
+                      onScroll={({ currentTarget }) => {
+                        currentTarget.toggleAttribute("data-scrolled", currentTarget.scrollTop > 0);
+                        onThreadScroll();
+                      }}
+                    >
+                      {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
+                      {historyControl}
+                      {log?.earlier}
+                      <div className={companion.latestClass} data-companion-turn>
+                        {log?.latest}
+                        {approvalTarget}
+                        {conversationDock}
+                        {queuedMessages}
+                        {quoteBar}
+                        {statusNotices}
+                      </div>
+                    </div>
+                    {companion.renderComposer({
+                      submit: () => void submitPanel(),
+                      running: activeRunInFlight,
+                      stop: () => void abortActive(),
+                      stopping: !!activePendingStop,
+                      waiting: !!activeKey && !!promptAttentionByKey[activeKey],
+                    })}
+                  </>
+                ) : (
+                  <div className="chat-shell">
+                    <aside className="chat-aside">
+                      <div className="chat-aside__head">
+                        <div className="chat-aside__title-row">
+                          <div className="chat-aside__title">{t("chat.title")}</div>
+                          <div className="chat-aside__actions">
+                            <button
+                              type="button"
+                              className="chat-aside__action chat-aside__search"
+                              title={t("chat.globalSearchTitle")}
+                              aria-label={t("chat.globalSearchTitle")}
+                              aria-haspopup="dialog"
+                              onClick={() => setGlobalSearchOpen(true)}
+                            >
+                              <IconSearch />
+                            </button>
+                            <Menu.Root modal={false}>
+                              <Menu.Trigger
+                                className="chat-aside__action"
+                                data-icon-button=""
+                                title={t("common.create")}
+                                aria-label={t("common.create")}
+                              >
+                                <IconPlus />
+                              </Menu.Trigger>
+                              <Menu.Portal>
+                                <Menu.Positioner
+                                  className="chat-aside__menu-positioner"
+                                  align="end"
+                                  sideOffset={6}
+                                  collisionPadding={8}
+                                >
+                                  <Menu.Popup className="chat-ctxmenu chat-ctxmenu--create ui-floating-surface">
                                     <Menu.Item
                                       className="chat-ctxmenu__item"
-                                      onClick={() => setCreateDialog({ kind: "group" })}
+                                      disabled={!preferredCreateBackend}
+                                      title={
+                                        preferredCreateBackend
+                                          ? undefined
+                                          : t("agents.createUnavailable")
+                                      }
+                                      onClick={() => {
+                                        if (preferredCreateBackend)
+                                          setCreateDialog({
+                                            kind: "agent",
+                                            backendId: preferredCreateBackend.id,
+                                          });
+                                      }}
                                     >
-                                      {t("groupChat.createTitle")}
+                                      {t("chat.newAssistant")}
                                     </Menu.Item>
-                                  )}
-                                </Menu.Popup>
-                              </Menu.Positioner>
-                            </Menu.Portal>
-                          </Menu.Root>
+                                    {groupChatEnabled && (
+                                      <Menu.Item
+                                        className="chat-ctxmenu__item"
+                                        onClick={() => setCreateDialog({ kind: "group" })}
+                                      >
+                                        {t("groupChat.createTitle")}
+                                      </Menu.Item>
+                                    )}
+                                  </Menu.Popup>
+                                </Menu.Positioner>
+                              </Menu.Portal>
+                            </Menu.Root>
+                          </div>
+                        </div>
+                        <div className="chat-aside__count">
+                          {agents.length > 0
+                            ? t("chat.agentCount", { count: agents.length })
+                            : connected
+                              ? t("chat.agentCount", { count: 0 })
+                              : t("chat.connecting")}
                         </div>
                       </div>
-                      <div className="chat-aside__count">
-                        {agents.length > 0
-                          ? t("chat.agentCount", { count: agents.length })
-                          : connected
-                            ? t("chat.agentCount", { count: 0 })
-                            : t("chat.connecting")}
-                      </div>
-                    </div>
-                    <div
-                      ref={agentListRef}
-                      className="chat-aside__list"
-                      onScroll={updateAgentListFade}
-                    >
-                      {chatList.map((item) => {
-                        if (item.kind === "group") {
-                          const gc = item.group;
+                      <div
+                        ref={agentListRef}
+                        className="chat-aside__list"
+                        onScroll={updateAgentListFade}
+                      >
+                        {chatList.map((item) => {
+                          if (item.kind === "group") {
+                            const gc = item.group;
+                            let backgroundApproval:
+                              | { sessionKey: string; taskId: string }
+                              | undefined;
+                            if (backgroundApprovals.size)
+                              for (const member of gc.members) {
+                                if (member.state !== "active") continue;
+                                const sessionKey = `agent:${member.agentId}:group:${gc.ownerScope}:${gc.group.id}:${member.id}`;
+                                const taskId = backgroundApprovals.get(sessionKey);
+                                if (taskId) {
+                                  backgroundApproval = { sessionKey, taskId };
+                                  break;
+                                }
+                              }
+                            return (
+                              <button
+                                type="button"
+                                key={item.key}
+                                className={
+                                  activeGroupId === gc.group.id
+                                    ? "chat-agent is-active"
+                                    : "chat-agent"
+                                }
+                                onClick={() =>
+                                  setOpenGroup({
+                                    groupId: gc.group.id,
+                                    activeKey,
+                                    backgroundApproval,
+                                  })
+                                }
+                                title={gc.group.name}
+                              >
+                                <GroupChatAvatar view={gc} className="chat-agent__avatar" />
+                                <span className="chat-agent__body">
+                                  <span className="chat-agent__top">
+                                    <span className="chat-agent__name">{gc.group.name}</span>
+                                    <span className="chat-agent__time">
+                                      {relTime(item.time, t("chat.justNow"))}
+                                    </span>
+                                  </span>
+                                  <span className="chat-agent__sub">
+                                    {backgroundApproval ? (
+                                      <span className="chat-agent__subtext is-attention">
+                                        {t("backgroundTask.sidebarApproval")}
+                                      </span>
+                                    ) : groupChatActivity(gc) === "running" ? (
+                                      <ChatTypingText
+                                        className="chat-agent__subtext"
+                                        text={t("chat.liveStatus.running")}
+                                      />
+                                    ) : (
+                                      <span className="chat-agent__subtext">
+                                        {groupChatPreview(gc, t)}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
+                              </button>
+                            );
+                          }
+                          const g = item.agent;
+                          const rep = g.sessions[0];
+                          const name = rep.agentName || chatAgentDisplayName(g.agentId);
+                          const isActive = !activeGroupId && g.agentId === activeAgentId;
+                          // 有实时状态时显示其对应会话。空闲时当前助理预览正在阅读的会话。
+                          // 点击统一使用 g.targetKey，列表位置独立按真实消息时间排序。
+                          const agentState = agentConnectionState(
+                            backendOfSession(rep.key),
+                            g.agentId,
+                          );
+                          const previewKey = g.previewKey || rep.key;
+                          const rowTime = g.rowTime;
                           return (
                             <button
                               type="button"
                               key={item.key}
                               className={
-                                activeGroupId === gc.group.id
-                                  ? "chat-agent is-active"
-                                  : "chat-agent"
+                                !activeGroupId && isActive ? "chat-agent is-active" : "chat-agent"
                               }
-                              onClick={() => setOpenGroup({ groupId: gc.group.id, activeKey })}
-                              title={gc.group.name}
+                              onClick={() => {
+                                setOpenGroup(null);
+                                const key = g.targetKey || rep.key;
+                                setOpenBackgroundTask(
+                                  g.backgroundTaskId ? { key, taskId: g.backgroundTaskId } : null,
+                                );
+                                void openSession(key);
+                              }}
+                              onContextMenu={(e) => {
+                                // 右键菜单目前只有「创建群组」；群功能关闭时不弹。
+                                if (!groupChatEnabled) return;
+                                e.preventDefault();
+                                setAgentMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  agent: {
+                                    backendId: backendOfKnownAgent(g.agentId),
+                                    agentId: g.agentId,
+                                    name,
+                                  },
+                                });
+                              }}
+                              title={g.agentId}
+                              data-agent-state={agentState}
                             >
-                              <GroupChatAvatar view={gc} className="chat-agent__avatar" />
+                              <AgentAvatarView
+                                agentId={g.agentId}
+                                name={name}
+                                className="chat-agent__avatar"
+                                version={avatarVersion}
+                              />
                               <span className="chat-agent__body">
                                 <span className="chat-agent__top">
-                                  <span className="chat-agent__name">{gc.group.name}</span>
-                                  <span className="chat-agent__time">
-                                    {relTime(item.time, t("chat.justNow"))}
-                                  </span>
+                                  <span className="chat-agent__name">{name}</span>
+                                  {g.unread ? (
+                                    <span
+                                      className="chat-agent__unread-dot"
+                                      role="img"
+                                      aria-label={t("chat.unread")}
+                                      title={t("chat.unread")}
+                                    />
+                                  ) : (
+                                    <span
+                                      className={
+                                        listLive ? "chat-agent__time" : "chat-agent__time is-stale"
+                                      }
+                                    >
+                                      {relTime(rowTime, t("chat.justNow"))}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="chat-agent__sub">
-                                  {groupChatActivity(gc) === "running" ? (
+                                  {agentState ? (
+                                    <span className="chat-agent__subtext">
+                                      {t(`chat.liveStatus.${agentState}`)}
+                                    </span>
+                                  ) : g.attention ? (
+                                    <>
+                                      <span
+                                        className="chat-agent__attention-dot"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="chat-agent__subtext is-attention">
+                                        {t(
+                                          g.backgroundTaskId
+                                            ? "backgroundTask.sidebarApproval"
+                                            : `chat.liveStatus.${g.attention}`,
+                                        )}
+                                      </span>
+                                    </>
+                                  ) : g.runningKey ? (
                                     <ChatTypingText
                                       className="chat-agent__subtext"
                                       text={t("chat.liveStatus.running")}
                                     />
                                   ) : (
-                                    <span className="chat-agent__subtext">
-                                      {groupChatPreview(gc, t)}
-                                    </span>
+                                    <ChatCronStatus
+                                      placement="sidebar"
+                                      backendId={backendOfSession(rep.key)}
+                                      agentId={g.agentId}
+                                    >
+                                      <span className="chat-agent__subtext">
+                                        {(isActive
+                                          ? activeRealPreview.text || previews[previewKey]
+                                          : previews[previewKey]) ||
+                                          (g.sessions.length > 1
+                                            ? t("chat.sessionCount", { count: g.sessions.length })
+                                            : rep.model || sessionSub(rep))}
+                                      </span>
+                                    </ChatCronStatus>
                                   )}
                                 </span>
                               </span>
                             </button>
                           );
-                        }
-                        const g = item.agent;
-                        const rep = g.sessions[0];
-                        const name = rep.agentName || chatAgentDisplayName(g.agentId);
-                        const isActive = !activeGroupId && g.agentId === activeAgentId;
-                        // 有实时状态时显示其对应会话。空闲时当前助理预览正在阅读的会话。
-                        // 点击统一使用 g.targetKey，列表位置独立按真实消息时间排序。
-                        const agentState = agentConnectionState(
-                          backendOfSession(rep.key),
-                          g.agentId,
-                        );
-                        const previewKey = g.previewKey || rep.key;
-                        const rowTime = g.rowTime;
-                        return (
-                          <button
-                            type="button"
-                            key={item.key}
-                            className={
-                              !activeGroupId && isActive ? "chat-agent is-active" : "chat-agent"
-                            }
-                            onClick={() => {
-                              setOpenGroup(null);
-                              const key = g.targetKey || rep.key;
-                              setOpenBackgroundTask(
-                                g.backgroundTaskId ? { key, taskId: g.backgroundTaskId } : null,
-                              );
-                              void openSession(key);
-                            }}
-                            onContextMenu={(e) => {
-                              // 右键菜单目前只有「创建群组」；群功能关闭时不弹。
-                              if (!groupChatEnabled) return;
-                              e.preventDefault();
-                              setAgentMenu({
-                                x: e.clientX,
-                                y: e.clientY,
-                                agent: {
-                                  backendId: backendOfKnownAgent(g.agentId),
-                                  agentId: g.agentId,
-                                  name,
-                                },
-                              });
-                            }}
-                            title={g.agentId}
-                            data-agent-state={agentState}
-                          >
-                            <AgentAvatarView
-                              agentId={g.agentId}
-                              name={name}
-                              className="chat-agent__avatar"
-                              version={avatarVersion}
-                            />
-                            <span className="chat-agent__body">
-                              <span className="chat-agent__top">
-                                <span className="chat-agent__name">{name}</span>
-                                {g.unread ? (
-                                  <span
-                                    className="chat-agent__unread-dot"
-                                    role="img"
-                                    aria-label={t("chat.unread")}
-                                    title={t("chat.unread")}
-                                  />
-                                ) : (
-                                  <span
-                                    className={
-                                      listLive ? "chat-agent__time" : "chat-agent__time is-stale"
-                                    }
-                                  >
-                                    {relTime(rowTime, t("chat.justNow"))}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="chat-agent__sub">
-                                {agentState ? (
-                                  <span className="chat-agent__subtext">
-                                    {t(`chat.liveStatus.${agentState}`)}
-                                  </span>
-                                ) : g.attention ? (
-                                  <>
-                                    <span
-                                      className="chat-agent__attention-dot"
-                                      aria-hidden="true"
-                                    />
-                                    <span className="chat-agent__subtext is-attention">
-                                      {t(
-                                        g.backgroundTaskId
-                                          ? "backgroundTask.sidebarApproval"
-                                          : `chat.liveStatus.${g.attention}`,
-                                      )}
-                                    </span>
-                                  </>
-                                ) : g.runningKey ? (
-                                  <ChatTypingText
-                                    className="chat-agent__subtext"
-                                    text={t("chat.liveStatus.running")}
-                                  />
-                                ) : (
-                                  <ChatCronStatus
-                                    placement="sidebar"
-                                    backendId={backendOfSession(rep.key)}
-                                    agentId={g.agentId}
-                                  >
-                                    <span className="chat-agent__subtext">
-                                      {(isActive
-                                        ? activeRealPreview.text || previews[previewKey]
-                                        : previews[previewKey]) ||
-                                        (g.sessions.length > 1
-                                          ? t("chat.sessionCount", { count: g.sessions.length })
-                                          : rep.model || sessionSub(rep))}
-                                    </span>
-                                  </ChatCronStatus>
-                                )}
-                              </span>
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </aside>
+                        })}
+                      </div>
+                    </aside>
 
-                  {activeGroupId && (
-                    <section className="chat-conv">
-                      <Suspense
-                        fallback={
-                          <div className="page page-loading">
-                            <FusionLoader ariaLabel={t("common.loading")} />
-                          </div>
-                        }
-                      >
-                        <GroupChatPanel
-                          key={`${groupCacheScope}:${activeGroupId}`}
-                          groupId={activeGroupId}
-                          cache={groupPanelCache}
-                          cacheScope={groupCacheScope}
-                          backends={chatBackendCatalog}
-                          onArchived={() => {
-                            setOpenGroup(null);
-                            void refreshGroupChats();
-                          }}
-                          searchTarget={currentGroup?.searchTarget}
-                          onSearchTargetHandled={() =>
-                            setOpenGroup((previous) =>
-                              previous === currentGroup && previous?.searchTarget?.message
-                                ? {
-                                    ...previous,
-                                    searchTarget: { ownerScope: previous.searchTarget.ownerScope },
-                                  }
-                                : previous,
-                            )
+                    {activeGroupId && (
+                      <section className="chat-conv">
+                        <Suspense
+                          fallback={
+                            <div className="page page-loading">
+                              <FusionLoader ariaLabel={t("common.loading")} />
+                            </div>
                           }
-                          agents={agents.map((g) => ({
-                            backendId: backendOfKnownAgent(g.agentId),
-                            agentId: g.agentId,
-                            name: g.sessions[0].agentName || chatAgentDisplayName(g.agentId),
-                          }))}
-                        />
-                      </Suspense>
-                      {recoveryCard && <div className="chat-status-notices">{recoveryCard}</div>}
-                    </section>
-                  )}
-                  <section
-                    className={`chat-conv is-board-${showSessionBoard ? sessionBoardViewMode : "chat"}`}
-                    data-native-ui-surface
-                    style={activeGroupId ? { display: "none" } : undefined}
-                  >
-                    {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
-                    {!active ? (
-                      <div className="chat-empty">{t("chat.emptySelect")}</div>
-                    ) : (
-                      <>
-                        {/* top dock: header + search + pinbar float above the full-height thread */}
-                        <div className="chat-topdock" data-native-ui-clip-edge="top">
-                          <header
-                            className="chat-header"
-                            data-agent-panel={activeAgentHeaderPanel ?? undefined}
-                            data-panel-motion={agentHeaderInstant ? "instant" : undefined}
-                          >
-                            <div className="chat-header__row">
-                              <button
-                                type="button"
-                                className="chat-header__avatar-trigger"
-                                ref={agentAvatarBackRef}
-                                title={agentProfileButtonLabel}
-                                aria-label={agentProfileButtonLabel}
-                                aria-expanded={
-                                  agentAvatarEditing
-                                    ? undefined
-                                    : activeAgentHeaderPanel === "profile"
-                                }
-                                aria-controls="chat-agent-panel"
-                                disabled={agentAvatarEditing && agentAvatarSaving}
-                                onClick={(event) => {
-                                  if (agentAvatarEditing) backToAgentProfile();
-                                  else
-                                    toggleAgentHeaderPanel(
-                                      "profile",
-                                      event.currentTarget,
-                                      event.detail === 0,
-                                    );
-                                }}
+                        >
+                          <GroupChatPanel
+                            key={`${groupCacheScope}:${activeGroupId}`}
+                            groupId={activeGroupId}
+                            cache={groupPanelCache}
+                            cacheScope={groupCacheScope}
+                            backgroundChat={{
+                              Conversation: BackgroundTaskConversation,
+                              Card: BackgroundTaskCard,
+                              Modal: BackgroundTaskModal,
+                              approval: currentGroup?.backgroundApproval,
+                            }}
+                            backends={chatBackendCatalog}
+                            onArchived={() => {
+                              setOpenGroup(null);
+                              void refreshGroupChats();
+                            }}
+                            searchTarget={currentGroup?.searchTarget}
+                            onSearchTargetHandled={() =>
+                              setOpenGroup((previous) =>
+                                previous === currentGroup && previous?.searchTarget?.message
+                                  ? {
+                                      ...previous,
+                                      searchTarget: {
+                                        ownerScope: previous.searchTarget.ownerScope,
+                                      },
+                                    }
+                                  : previous,
+                              )
+                            }
+                            agents={agents.map((g) => ({
+                              backendId: backendOfKnownAgent(g.agentId),
+                              agentId: g.agentId,
+                              name: g.sessions[0].agentName || chatAgentDisplayName(g.agentId),
+                            }))}
+                          />
+                        </Suspense>
+                        {recoveryCard && <div className="chat-status-notices">{recoveryCard}</div>}
+                      </section>
+                    )}
+                    {pinnedReport &&
+                      !needsReportRefresh &&
+                      !pinnedKey &&
+                      listLive &&
+                      connected &&
+                      !disabledBackends.has(pinnedReport.backendId) &&
+                      !degradedBackendsRef.current.has(pinnedReport.backendId) &&
+                      createPortal(
+                        <button
+                          className="chat-report chat-report--start"
+                          type="button"
+                          disabled={creatingReportChat}
+                          onClick={startReportChat}
+                        >
+                          {t(
+                            creatingReportChat
+                              ? "chat.creatingSession"
+                              : "chat.pageArtifact.newChat",
+                          )}
+                        </button>,
+                        pinnedReport.slot,
+                      )}
+                    <ReportChatSurface
+                      report={report}
+                      pinned={pinned}
+                      agent={chatAgent}
+                      onAsk={onAsk}
+                      backgroundTasks={
+                        backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined
+                      }
+                      onOpenBackgroundChat={(taskId) => openTaskDetails(taskId, true)}
+                      background={backgroundPanel}
+                      onBack={() => {
+                        setNewSideChat(null);
+                        setOpenBackgroundTask(null);
+                      }}
+                    >
+                      <section
+                        className={`chat-conv is-board-${!inReport && showSessionBoard ? sessionBoardViewMode : "chat"}`}
+                        data-native-ui-surface
+                        style={activeGroupId ? { display: "none" } : undefined}
+                      >
+                        {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
+                        {!active ? (
+                          <div className="chat-empty">{t("chat.emptySelect")}</div>
+                        ) : (
+                          <>
+                            {/* top dock: header + search + pinbar float above the full-height thread */}
+                            <div className="chat-topdock" data-native-ui-clip-edge="top">
+                              <header
+                                className="chat-header"
+                                data-agent-panel={activeAgentHeaderPanel ?? undefined}
+                                data-panel-motion={agentHeaderInstant ? "instant" : undefined}
                               >
-                                {agentAvatarEditing ? (
-                                  <svg
-                                    width="24"
-                                    height="24"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="1.5"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    aria-hidden="true"
+                                <div className="chat-header__row">
+                                  <button
+                                    type="button"
+                                    className="chat-header__avatar-trigger"
+                                    ref={agentAvatarBackRef}
+                                    title={agentProfileButtonLabel}
+                                    aria-label={agentProfileButtonLabel}
+                                    aria-expanded={
+                                      agentAvatarEditing
+                                        ? undefined
+                                        : activeAgentHeaderPanel === "profile"
+                                    }
+                                    aria-controls="chat-agent-panel"
+                                    disabled={agentAvatarEditing && agentAvatarSaving}
+                                    onClick={(event) => {
+                                      if (agentAvatarEditing) backToAgentProfile();
+                                      else
+                                        toggleAgentHeaderPanel(
+                                          "profile",
+                                          event.currentTarget,
+                                          event.detail === 0,
+                                        );
+                                    }}
                                   >
-                                    <path d="m12 5-7 7 7 7M5 12h14" />
-                                  </svg>
-                                ) : activeAgentHeaderPanel === "profile" ? (
-                                  <img src={headerPanelCloseIcon} alt="" />
-                                ) : (
-                                  <AgentAvatarView
-                                    agentId={agentOf(active.key)}
-                                    name={sessionName(active)}
-                                    className="chat-header__avatar"
-                                    version={avatarVersion}
-                                  />
-                                )}
-                              </button>
-                              <div className="chat-header__id">
-                                {agentAvatarEditing ? (
-                                  <h2
-                                    id="chat-avatar-picker-title"
-                                    className="chat-header__page-title"
-                                  >
-                                    {t("chat.changeAvatar")}
-                                  </h2>
-                                ) : (
-                                  <>
+                                    {agentAvatarEditing ? (
+                                      <svg
+                                        width="24"
+                                        height="24"
+                                        viewBox="0 0 24 24"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="1.5"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <path d="m12 5-7 7 7 7M5 12h14" />
+                                      </svg>
+                                    ) : activeAgentHeaderPanel === "profile" ? (
+                                      <img src={headerPanelCloseIcon} alt="" />
+                                    ) : (
+                                      <AgentAvatarView
+                                        agentId={agentOf(active.key)}
+                                        name={sessionName(active)}
+                                        className="chat-header__avatar"
+                                        version={avatarVersion}
+                                      />
+                                    )}
+                                  </button>
+                                  <div className="chat-header__id">
+                                    {agentAvatarEditing ? (
+                                      <h2
+                                        id="chat-avatar-picker-title"
+                                        className="chat-header__page-title"
+                                      >
+                                        {t("chat.changeAvatar")}
+                                      </h2>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="chat-header__name"
+                                          title={t("chat.agentPanelProfile")}
+                                          aria-expanded={activeAgentHeaderPanel === "profile"}
+                                          aria-controls="chat-agent-panel"
+                                          onClick={(event) =>
+                                            toggleAgentHeaderPanel(
+                                              "profile",
+                                              event.currentTarget,
+                                              event.detail === 0,
+                                            )
+                                          }
+                                        >
+                                          {sessionName(active)}
+                                        </button>
+                                        <div className="chat-header__statusline">
+                                          {(activeHeaderStatus === "connecting" ||
+                                            activeHeaderStatus === "reconnecting" ||
+                                            activeHeaderStatus === "offline") && (
+                                            <span
+                                              className={`chat-status chat-status--${activeHeaderStatus}`}
+                                            >
+                                              <span className="status-dot" />
+                                              <span className="chat-status__label">
+                                                {t(
+                                                  activeRecoveryRequired
+                                                    ? "settings.serviceRecoveryRequired"
+                                                    : `chat.liveStatus.${activeHeaderStatus}`,
+                                                )}
+                                              </span>
+                                            </span>
+                                          )}
+                                          {activeAgentSessions.length > 1 || mainSessionKey ? (
+                                            <ChatSessionMenu
+                                              sessions={sessionMenuRows}
+                                              activeKey={activeKey || ""}
+                                              mainSessionKey={mainSessionKey}
+                                              onSelect={openSession}
+                                              onCreate={() => {
+                                                void createChatSession(active.key);
+                                              }}
+                                            />
+                                          ) : (
+                                            <div
+                                              className="chat-header__meta"
+                                              title={sessionSub(active)}
+                                            >
+                                              {friendlySessionLabel(active, t)}
+                                            </div>
+                                          )}
+                                          {normalComposer &&
+                                            viewedSessionKey &&
+                                            (activeHeaderStatus === "online" ||
+                                              activeHeaderStatus === "running") && (
+                                              <ChatCronStatus
+                                                key={active.key}
+                                                placement="header"
+                                                backendId={activeBackend}
+                                                agentId={agentOf(active.key)}
+                                                agentName={sessionName(active)}
+                                              />
+                                            )}
+                                        </div>
+                                        {SHOW_CHAT_CONTEXT_USAGE && active.contextCapabilities && (
+                                          <ChatContextUsage
+                                            usage={active.contextUsage ?? null}
+                                            capabilities={active.contextCapabilities}
+                                            product={active.productContext}
+                                            busy={!connected || activeRunInFlight}
+                                            onCompact={async () => {
+                                              if (
+                                                active.productContext?.automatic !== "enabled" ||
+                                                !activeAgentId ||
+                                                !activeKey
+                                              ) {
+                                                void sendChatMessage("/compact", [], true);
+                                                return;
+                                              }
+                                              try {
+                                                const result = await compactConversation(
+                                                  activeBackend,
+                                                  activeAgentId,
+                                                  activeKey,
+                                                  `summary-${crypto.randomUUID()}`,
+                                                );
+                                                setToast({
+                                                  kind:
+                                                    result.status === "unchanged"
+                                                      ? "success"
+                                                      : "pending",
+                                                  text: t(
+                                                    result.status === "unchanged"
+                                                      ? "chat.productContextUnchanged"
+                                                      : "chat.productContextPending",
+                                                  ),
+                                                });
+                                                await refreshSessions();
+                                              } catch (error) {
+                                                setToast({
+                                                  kind: "error",
+                                                  text:
+                                                    error instanceof Error
+                                                      ? error.message
+                                                      : String(error),
+                                                });
+                                              }
+                                            }}
+                                          />
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                  {/* tool actions (Figma layout; wired to real features) */}
+                                  <div className="chat-header__tools">
                                     <button
                                       type="button"
-                                      className="chat-header__name"
-                                      title={t("chat.agentPanelProfile")}
-                                      aria-expanded={activeAgentHeaderPanel === "profile"}
+                                      className={
+                                        agentArtifactsOpen
+                                          ? "chat-headbtn is-active chat-artifacts-trigger"
+                                          : "chat-headbtn chat-artifacts-trigger"
+                                      }
+                                      title={t(
+                                        agentArtifactsOpen
+                                          ? "common.close"
+                                          : "chat.agentArtifactsTitle",
+                                      )}
+                                      aria-label={t(
+                                        agentArtifactsOpen
+                                          ? "common.close"
+                                          : "chat.agentArtifactsTitle",
+                                      )}
+                                      aria-expanded={agentArtifactsOpen}
                                       aria-controls="chat-agent-panel"
                                       onClick={(event) =>
                                         toggleAgentHeaderPanel(
-                                          "profile",
+                                          "artifacts",
                                           event.currentTarget,
                                           event.detail === 0,
                                         )
                                       }
                                     >
-                                      {sessionName(active)}
-                                    </button>
-                                    <div className="chat-header__statusline">
-                                      {(activeHeaderStatus === "connecting" ||
-                                        activeHeaderStatus === "reconnecting" ||
-                                        activeHeaderStatus === "offline") && (
-                                        <span
-                                          className={`chat-status chat-status--${activeHeaderStatus}`}
-                                        >
-                                          <span className="status-dot" />
-                                          <span className="chat-status__label">
-                                            {t(
-                                              activeRecoveryRequired
-                                                ? "settings.serviceRecoveryRequired"
-                                                : `chat.liveStatus.${activeHeaderStatus}`,
-                                            )}
-                                          </span>
-                                        </span>
-                                      )}
-                                      {activeAgentSessions.length > 1 || mainSessionKey ? (
-                                        <ChatSessionMenu
-                                          sessions={sessionMenuRows}
-                                          activeKey={activeKey || ""}
-                                          mainSessionKey={mainSessionKey}
-                                          onSelect={openSession}
-                                          onCreate={() => {
-                                            void createChatSession(active.key);
-                                          }}
-                                        />
-                                      ) : (
-                                        <div
-                                          className="chat-header__meta"
-                                          title={sessionSub(active)}
-                                        >
-                                          {friendlySessionLabel(active, t)}
-                                        </div>
-                                      )}
-                                      {!immersive &&
-                                        viewedSessionKey &&
-                                        (activeHeaderStatus === "online" ||
-                                          activeHeaderStatus === "running") && (
-                                          <ChatCronStatus
-                                            key={active.key}
-                                            placement="header"
-                                            backendId={activeBackend}
-                                            agentId={agentOf(active.key)}
-                                            agentName={sessionName(active)}
-                                          />
-                                        )}
-                                    </div>
-                                    {SHOW_CHAT_CONTEXT_USAGE && active.contextCapabilities && (
-                                      <ChatContextUsage
-                                        usage={active.contextUsage ?? null}
-                                        capabilities={active.contextCapabilities}
-                                        product={active.productContext}
-                                        busy={!connected || activeRunInFlight}
-                                        onCompact={async () => {
-                                          if (
-                                            active.productContext?.automatic !== "enabled" ||
-                                            !activeAgentId ||
-                                            !activeKey
-                                          ) {
-                                            void sendChatMessage("/compact", [], true);
-                                            return;
-                                          }
-                                          try {
-                                            const result = await compactConversation(
-                                              activeBackend,
-                                              activeAgentId,
-                                              activeKey,
-                                              `summary-${crypto.randomUUID()}`,
-                                            );
-                                            setToast({
-                                              kind:
-                                                result.status === "unchanged"
-                                                  ? "success"
-                                                  : "pending",
-                                              text: t(
-                                                result.status === "unchanged"
-                                                  ? "chat.productContextUnchanged"
-                                                  : "chat.productContextPending",
-                                              ),
-                                            });
-                                            await refreshSessions();
-                                          } catch (error) {
-                                            setToast({
-                                              kind: "error",
-                                              text:
-                                                error instanceof Error
-                                                  ? error.message
-                                                  : String(error),
-                                            });
-                                          }
-                                        }}
-                                      />
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                              {/* tool actions (Figma layout; wired to real features) */}
-                              <div className="chat-header__tools">
-                                <button
-                                  type="button"
-                                  className={
-                                    agentArtifactsOpen
-                                      ? "chat-headbtn is-active chat-artifacts-trigger"
-                                      : "chat-headbtn chat-artifacts-trigger"
-                                  }
-                                  title={t(
-                                    agentArtifactsOpen
-                                      ? "common.close"
-                                      : "chat.agentArtifactsTitle",
-                                  )}
-                                  aria-label={t(
-                                    agentArtifactsOpen
-                                      ? "common.close"
-                                      : "chat.agentArtifactsTitle",
-                                  )}
-                                  aria-expanded={agentArtifactsOpen}
-                                  aria-controls="chat-agent-panel"
-                                  onClick={(event) =>
-                                    toggleAgentHeaderPanel(
-                                      "artifacts",
-                                      event.currentTarget,
-                                      event.detail === 0,
-                                    )
-                                  }
-                                >
-                                  <img
-                                    src={
-                                      agentArtifactsOpen ? headerPanelCloseIcon : headerFilesIcon
-                                    }
-                                    alt=""
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`chat-headbtn${activeAgentHeaderPanel === "cron" ? " is-active" : ""}`}
-                                  title={t(
-                                    activeAgentHeaderPanel === "cron"
-                                      ? "common.close"
-                                      : "chat.agentPanelCron",
-                                  )}
-                                  aria-label={t(
-                                    activeAgentHeaderPanel === "cron"
-                                      ? "common.close"
-                                      : "chat.agentPanelCron",
-                                  )}
-                                  aria-expanded={activeAgentHeaderPanel === "cron"}
-                                  aria-controls="chat-agent-panel"
-                                  onClick={(event) =>
-                                    toggleAgentHeaderPanel(
-                                      "cron",
-                                      event.currentTarget,
-                                      event.detail === 0,
-                                    )
-                                  }
-                                >
-                                  {activeAgentHeaderPanel === "cron" ? (
-                                    <img src={headerPanelCloseIcon} alt="" />
-                                  ) : (
-                                    <img src={headerCronIcon} alt="" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`chat-headbtn${activeAgentHeaderPanel === "inspiration" ? " is-active" : ""}`}
-                                  title={t(
-                                    activeAgentHeaderPanel === "inspiration"
-                                      ? "common.close"
-                                      : "agents.tabInspiration",
-                                  )}
-                                  aria-label={t(
-                                    activeAgentHeaderPanel === "inspiration"
-                                      ? "common.close"
-                                      : "agents.tabInspiration",
-                                  )}
-                                  aria-expanded={activeAgentHeaderPanel === "inspiration"}
-                                  aria-controls="chat-agent-panel"
-                                  onClick={(event) =>
-                                    toggleAgentHeaderPanel(
-                                      "inspiration",
-                                      event.currentTarget,
-                                      event.detail === 0,
-                                    )
-                                  }
-                                >
-                                  {activeAgentHeaderPanel === "inspiration" ? (
-                                    <img src={headerPanelCloseIcon} alt="" />
-                                  ) : (
-                                    <img src={headerNoteIcon} alt="" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="chat-headbtn"
-                                  data-chat-agent-details
-                                  title={t("chat.agentOpenDetails")}
-                                  aria-label={t("chat.agentOpenDetails")}
-                                  onClick={() => {
-                                    setAgentHeaderPanel(null);
-                                    routerNavigate(
-                                      `/agents?${new URLSearchParams({ backend: activeBackend, agent: agentOf(active.key) })}`,
-                                    );
-                                  }}
-                                >
-                                  <img src={headerAgentIcon} alt="" />
-                                </button>
-                                {/* Keep the saved immersive view compatible; its header entry is hidden. */}
-                                <button
-                                  hidden
-                                  type="button"
-                                  className="chat-headbtn"
-                                  data-testid="chat-immersive-enter"
-                                  title={t("chat.immersiveEnter")}
-                                  onClick={() => setImmersive(true)}
-                                >
-                                  <IconImmersive />
-                                </button>
-                              </div>
-                            </div>
-                            {(activeAgentHeaderPanel || agentHeaderPanelMounted) && (
-                              <Suspense fallback={null}>
-                                <ChatAgentPanel
-                                  key={agentHeaderScope}
-                                  kind={activeAgentHeaderPanel}
-                                  backendId={activeBackend}
-                                  followUpsConnected={followUpsConnected}
-                                  onClose={() => setAgentHeaderPanel(null)}
-                                  backendName={activeBackendDescriptor?.name ?? activeBackend}
-                                  agentId={agentOf(active.key)}
-                                  name={sessionName(active)}
-                                  onRenamed={
-                                    activeBackendDescriptor?.agentLifecycle?.update
-                                      ? onProfileRenamed
-                                      : undefined
-                                  }
-                                  avatarVersion={avatarVersion}
-                                  onEditAvatar={() =>
-                                    setAgentHeaderPanel({ scope: agentHeaderScope, kind: "avatar" })
-                                  }
-                                  onAvatarSavingChange={setAgentAvatarSaving}
-                                  onAvatarSaved={(returnToProfile) => {
-                                    setAvatarVersion((v) => v + 1);
-                                    if (returnToProfile) backToAgentProfile();
-                                  }}
-                                >
-                                  {agentArtifactsOpen && activeAgentId && (
-                                    <ChatAgentArtifacts
-                                      backend={activeBackend}
-                                      agentId={activeAgentId}
-                                      running={activeRunInFlight}
-                                      setToast={setToast}
-                                    />
-                                  )}
-                                </ChatAgentPanel>
-                              </Suspense>
-                            )}
-                          </header>
-
-                          <ChatPinnedMessages
-                            items={pinnedList}
-                            index={pinNavIndex}
-                            onIndex={setPinNavIndex}
-                            onJump={scrollToMessage}
-                            onUnpin={unpinId}
-                            pinnedOnly={pinnedOnly}
-                            onToggle={() => setPinnedOnly((value) => !value)}
-                          />
-                        </div>
-
-                        {/* biome-ignore lint/a11y/useSemanticElements: preserve baseline ARIA role */}
-                        <div
-                          className="chat-thread"
-                          ref={threadRef}
-                          data-history-loaded={historyLoaded}
-                          data-chat-media-viewport
-                          // biome-ignore lint/a11y/noNoninteractiveTabindex: preserve baseline focus management
-                          tabIndex={0}
-                          role="region"
-                          aria-label={t("chat.historyLabel")}
-                          {...(activeAgentHeaderPanel ? { inert: "", "aria-hidden": true } : {})}
-                          onScroll={onThreadScroll}
-                          onWheel={onThreadHistoryInput}
-                          onKeyDown={onThreadHistoryInput}
-                          onPointerDownCapture={() => {
-                            cancelInitialScroll();
-                            stoppedScrollKeyRef.current = null;
-                          }}
-                          onKeyDownCapture={() => {
-                            cancelInitialScroll();
-                            stoppedScrollKeyRef.current = null;
-                          }}
-                        >
-                          <div className="chat-thread__inner">
-                            {historyControl}
-                            {renderThread(keyedThreadGroups)}
-                            {approvalTarget}
-                          </div>
-                        </div>
-
-                        {messageNavigation.length >= 7 && (
-                          <ChatMessageNavigator
-                            key={JSON.stringify([activeKey, historyPager.current?.sourceId])}
-                            threadRef={threadRef}
-                            entries={messageNavigation}
-                            onSelect={locateChatMessage}
-                            loadEarlier={
-                              earlierHistory.key === activeKey &&
-                              earlierHistory.cursor &&
-                              searchHistoryWindowKeyRef.current !== activeKey
-                                ? loadEarlierHistory
-                                : undefined
-                            }
-                            loadingEarlier={earlierHistory.loading}
-                            earlierFailed={earlierHistory.error}
-                          />
-                        )}
-
-                        {showSessionBoard && sessionBoardViewMode !== "chat" ? (
-                          <div className="chat-board-pane">
-                            <Suspense fallback={null}>
-                              <SessionBoardView
-                                key={activeSessionBoardScope}
-                                result={sessionBoardForDisplay}
-                                backendId={activeBackend}
-                                agentId={agentOf(activeKey || "")}
-                                sessionKey={activeKey || ""}
-                                hostGeneration={`${connected ? "connected" : "disconnected"}:${capsEpoch}`}
-                                loading={sessionBoardLoading}
-                                mutating={sessionBoardMutating}
-                                stale={sessionBoardStale}
-                                onRefresh={() => setSessionBoardReload((value) => value + 1)}
-                                onMove={moveSessionBoardWidget}
-                                onRemove={(widget) => {
-                                  void removeSessionBoardWidget(widget);
-                                }}
-                                onGrant={(widget, decision) => {
-                                  void decideSessionBoardGrant(widget, decision);
-                                }}
-                              />
-                            </Suspense>
-                          </div>
-                        ) : null}
-
-                        {/* Connector requests, plan and input share the bottom dock outside the transcript. */}
-                        <div
-                          className="chat-botdock"
-                          data-native-ui-clip-edge="bottom"
-                          {...(activeAgentHeaderPanel ? { inert: "", "aria-hidden": true } : {})}
-                        >
-                          {showJump && (
-                            <button
-                              type="button"
-                              className="chat-jump"
-                              onClick={jumpToLatest}
-                              title={t("chat.jumpToLatest")}
-                            >
-                              ↓ {t("chat.latestMessage")}
-                            </button>
-                          )}
-                          {conversationDock}
-                          {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
-                          <div
-                            className="chat-composer"
-                            data-chat-composer
-                            onDrop={supportsActiveAttachments ? onDropFiles : undefined}
-                            onDragOver={
-                              supportsActiveAttachments ? (e) => e.preventDefault() : undefined
-                            }
-                          >
-                            {!immersive && slashMenuNode}
-                            {!immersive && queuedMessages}
-                            {!immersive && selectionTools}
-                            {activeCaps?.runtimeFeatures?.resume === "unsupported" && (
-                              <RuntimeResumeNotice />
-                            )}
-                            {quoteBar}
-                            {attachments.length > 0 && (
-                              <div className="chat-att-row chat-att-row--pending">
-                                {attachments.map((a) => (
-                                  <div
-                                    key={a.id}
-                                    className={
-                                      !a.kind || a.kind === "image" || a.kind === "video"
-                                        ? "chat-att-chip"
-                                        : "chat-att-chip chat-att-chip--file"
-                                    }
-                                  >
-                                    {!a.kind || a.kind === "image" ? (
                                       <img
                                         src={
-                                          a.nativeRef?.local ? `${a.dataUrl}&preview=1` : a.dataUrl
+                                          agentArtifactsOpen
+                                            ? headerPanelCloseIcon
+                                            : headerFilesIcon
                                         }
-                                        alt={a.name}
+                                        alt=""
                                       />
-                                    ) : a.kind === "video" ? (
-                                      // 待发区也给视频真预览（首帧），而不是一个看不出内容的文件名。
-                                      <video
-                                        src={a.dataUrl}
-                                        title={a.name}
-                                        preload="metadata"
-                                        muted
-                                        playsInline
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`chat-headbtn${activeAgentHeaderPanel === "cron" ? " is-active" : ""}`}
+                                      title={t(
+                                        activeAgentHeaderPanel === "cron"
+                                          ? "common.close"
+                                          : "chat.agentPanelCron",
+                                      )}
+                                      aria-label={t(
+                                        activeAgentHeaderPanel === "cron"
+                                          ? "common.close"
+                                          : "chat.agentPanelCron",
+                                      )}
+                                      aria-expanded={activeAgentHeaderPanel === "cron"}
+                                      aria-controls="chat-agent-panel"
+                                      onClick={(event) =>
+                                        toggleAgentHeaderPanel(
+                                          "cron",
+                                          event.currentTarget,
+                                          event.detail === 0,
+                                        )
+                                      }
+                                    >
+                                      {activeAgentHeaderPanel === "cron" ? (
+                                        <img src={headerPanelCloseIcon} alt="" />
+                                      ) : (
+                                        <img src={headerCronIcon} alt="" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`chat-headbtn${activeAgentHeaderPanel === "inspiration" ? " is-active" : ""}`}
+                                      title={t(
+                                        activeAgentHeaderPanel === "inspiration"
+                                          ? "common.close"
+                                          : "agents.tabInspiration",
+                                      )}
+                                      aria-label={t(
+                                        activeAgentHeaderPanel === "inspiration"
+                                          ? "common.close"
+                                          : "agents.tabInspiration",
+                                      )}
+                                      aria-expanded={activeAgentHeaderPanel === "inspiration"}
+                                      aria-controls="chat-agent-panel"
+                                      onClick={(event) =>
+                                        toggleAgentHeaderPanel(
+                                          "inspiration",
+                                          event.currentTarget,
+                                          event.detail === 0,
+                                        )
+                                      }
+                                    >
+                                      {activeAgentHeaderPanel === "inspiration" ? (
+                                        <img src={headerPanelCloseIcon} alt="" />
+                                      ) : (
+                                        <img src={headerNoteIcon} alt="" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="chat-headbtn"
+                                      data-chat-agent-details
+                                      title={t("chat.agentOpenDetails")}
+                                      aria-label={t("chat.agentOpenDetails")}
+                                      onClick={() => {
+                                        setAgentHeaderPanel(null);
+                                        routerNavigate(
+                                          `/agents?${new URLSearchParams({ backend: activeBackend, agent: agentOf(active.key) })}`,
+                                        );
+                                      }}
+                                    >
+                                      <img src={headerAgentIcon} alt="" />
+                                    </button>
+                                    {/* Keep the saved immersive view compatible; its header entry is hidden. */}
+                                    <button
+                                      hidden
+                                      type="button"
+                                      className="chat-headbtn"
+                                      data-testid="chat-immersive-enter"
+                                      title={t("chat.immersiveEnter")}
+                                      onClick={() => setImmersive(true)}
+                                    >
+                                      <IconImmersive />
+                                    </button>
+                                  </div>
+                                </div>
+                                {(activeAgentHeaderPanel || agentHeaderPanelMounted) && (
+                                  <Suspense fallback={null}>
+                                    <ChatAgentPanel
+                                      key={agentHeaderScope}
+                                      kind={activeAgentHeaderPanel}
+                                      backendId={activeBackend}
+                                      followUpsConnected={followUpsConnected}
+                                      onClose={() => setAgentHeaderPanel(null)}
+                                      backendName={activeBackendDescriptor?.name ?? activeBackend}
+                                      agentId={agentOf(active.key)}
+                                      name={sessionName(active)}
+                                      onRenamed={
+                                        activeBackendDescriptor?.agentLifecycle?.update
+                                          ? onProfileRenamed
+                                          : undefined
+                                      }
+                                      avatarVersion={avatarVersion}
+                                      onEditAvatar={() =>
+                                        setAgentHeaderPanel({
+                                          scope: agentHeaderScope,
+                                          kind: "avatar",
+                                        })
+                                      }
+                                      onAvatarSavingChange={setAgentAvatarSaving}
+                                      onAvatarSaved={(returnToProfile) => {
+                                        setAvatarVersion((v) => v + 1);
+                                        if (returnToProfile) backToAgentProfile();
+                                      }}
+                                    >
+                                      {agentArtifactsOpen && activeAgentId && (
+                                        <ChatAgentArtifacts
+                                          backend={activeBackend}
+                                          agentId={activeAgentId}
+                                          running={activeRunInFlight}
+                                          setToast={setToast}
+                                        />
+                                      )}
+                                    </ChatAgentPanel>
+                                  </Suspense>
+                                )}
+                              </header>
+
+                              <ChatPinnedMessages
+                                items={pinnedList}
+                                index={pinNavIndex}
+                                onIndex={setPinNavIndex}
+                                onJump={scrollToMessage}
+                                onUnpin={unpinId}
+                                pinnedOnly={pinnedOnly}
+                                onToggle={() => setPinnedOnly((value) => !value)}
+                              />
+                            </div>
+
+                            {/* biome-ignore lint/a11y/useSemanticElements: preserve baseline semantic structure */}
+                            <div
+                              className="chat-thread"
+                              ref={threadRef}
+                              data-history-loaded={historyLoaded}
+                              data-chat-media-viewport
+                              // biome-ignore lint/a11y/noNoninteractiveTabindex: preserve baseline focusable region
+                              tabIndex={0}
+                              role="region"
+                              aria-label={t("chat.historyLabel")}
+                              {...(activeAgentHeaderPanel
+                                ? { inert: "", "aria-hidden": true }
+                                : {})}
+                              onScroll={onThreadScroll}
+                              onWheel={onThreadHistoryInput}
+                              onKeyDown={onThreadHistoryInput}
+                              onPointerDownCapture={() => {
+                                cancelInitialScroll();
+                                stoppedScrollKeyRef.current = null;
+                              }}
+                              onKeyDownCapture={() => {
+                                cancelInitialScroll();
+                                stoppedScrollKeyRef.current = null;
+                              }}
+                            >
+                              <div className="chat-thread__inner">
+                                {historyControl}
+                                {renderThread(keyedThreadGroups)}
+                                {approvalTarget}
+                              </div>
+                            </div>
+
+                            <ScrollBlur className="chat-thread-blur" />
+
+                            {!inReport && messageNavigation.length >= 7 && (
+                              <ChatMessageNavigator
+                                key={JSON.stringify([activeKey, historyPager.current?.sourceId])}
+                                threadRef={threadRef}
+                                entries={messageNavigation}
+                                onSelect={locateChatMessage}
+                                loadEarlier={
+                                  earlierHistory.key === activeKey &&
+                                  earlierHistory.cursor &&
+                                  searchHistoryWindowKeyRef.current !== activeKey
+                                    ? loadEarlierHistory
+                                    : undefined
+                                }
+                                loadingEarlier={earlierHistory.loading}
+                                earlierFailed={earlierHistory.error}
+                              />
+                            )}
+
+                            {!inReport && showSessionBoard && sessionBoardViewMode !== "chat" ? (
+                              <div className="chat-board-pane">
+                                <Suspense fallback={null}>
+                                  <SessionBoardView
+                                    key={activeSessionBoardScope}
+                                    result={sessionBoardForDisplay}
+                                    backendId={activeBackend}
+                                    agentId={agentOf(activeKey || "")}
+                                    sessionKey={activeKey || ""}
+                                    hostGeneration={`${connected ? "connected" : "disconnected"}:${capsEpoch}`}
+                                    loading={sessionBoardLoading}
+                                    mutating={sessionBoardMutating}
+                                    stale={sessionBoardStale}
+                                    onRefresh={() => setSessionBoardReload((value) => value + 1)}
+                                    onMove={moveSessionBoardWidget}
+                                    onRemove={(widget) => {
+                                      void removeSessionBoardWidget(widget);
+                                    }}
+                                    onGrant={(widget, decision) => {
+                                      void decideSessionBoardGrant(widget, decision);
+                                    }}
+                                  />
+                                </Suspense>
+                              </div>
+                            ) : null}
+
+                            {/* Connector requests, plan and input share the bottom dock outside the transcript. */}
+                            <div
+                              className="chat-botdock"
+                              data-native-ui-clip-edge="bottom"
+                              {...(activeAgentHeaderPanel
+                                ? { inert: "", "aria-hidden": true }
+                                : {})}
+                            >
+                              {showJump && (
+                                <button
+                                  type="button"
+                                  className="chat-jump"
+                                  onClick={jumpToLatest}
+                                  title={t("chat.jumpToLatest")}
+                                >
+                                  ↓ {t("chat.latestMessage")}
+                                </button>
+                              )}
+                              {conversationDock}
+                              {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
+                              <div
+                                className="chat-composer"
+                                data-chat-composer
+                                onDrop={supportsActiveAttachments ? onDropFiles : undefined}
+                                onDragOver={
+                                  supportsActiveAttachments ? (e) => e.preventDefault() : undefined
+                                }
+                              >
+                                {normalComposer && slashMenuNode}
+                                {normalComposer && queuedMessages}
+                                {normalComposer && selectionTools}
+                                {activeCaps?.runtimeFeatures?.resume === "unsupported" && (
+                                  <RuntimeResumeNotice />
+                                )}
+                                {quoteBar}
+                                {attachments.length > 0 && (
+                                  <div className="chat-att-row chat-att-row--pending">
+                                    {attachments.map((a) => (
+                                      <div
+                                        key={a.id}
+                                        className={
+                                          !a.kind || a.kind === "image" || a.kind === "video"
+                                            ? "chat-att-chip"
+                                            : "chat-att-chip chat-att-chip--file"
+                                        }
+                                      >
+                                        {!a.kind || a.kind === "image" ? (
+                                          <img
+                                            src={
+                                              a.nativeRef?.local
+                                                ? `${a.dataUrl}&preview=1`
+                                                : a.dataUrl
+                                            }
+                                            alt={a.name}
+                                          />
+                                        ) : a.kind === "video" ? (
+                                          // 待发区也给视频真预览（首帧），而不是一个看不出内容的文件名。
+                                          <video
+                                            src={a.dataUrl}
+                                            title={a.name}
+                                            preload="metadata"
+                                            muted
+                                            playsInline
+                                          />
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            className="chat-att-chip__open"
+                                            title={`${t("chat.artifactsRevealInFolder")} · ${a.name}`}
+                                            onClick={() =>
+                                              void revealAttachmentFile({
+                                                name: a.name,
+                                                src: a.dataUrl,
+                                              })
+                                            }
+                                          >
+                                            <ChatFileLabel name={a.name} />
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          className="chat-att-x"
+                                          onClick={() => removeAttachment(a.id)}
+                                          title={t("common.remove")}
+                                          aria-label={`${t("common.remove")} ${a.name}`}
+                                        >
+                                          <IconRemoveAttachment />
+                                        </button>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                <ChatComposerTextarea
+                                  ref={composerRef}
+                                  value={input}
+                                  placeholder={
+                                    activeWriterHint ||
+                                    turnPlaceholder ||
+                                    t(
+                                      inReport && !report.expanded
+                                        ? "chat.pageArtifact.message"
+                                        : "chat.composerPlaceholder",
+                                      { name: sessionName(active) },
+                                    )
+                                  }
+                                  aria-describedby={
+                                    activeWriterHint ? "chat-codex-writer-status" : undefined
+                                  }
+                                  onPaste={supportsActiveAttachments ? onPasteImages : undefined}
+                                  onChange={(e) => composerChange(e.target.value)}
+                                  onKeyDown={composerKeyDown}
+                                />
+                                {activeWriterHint && (
+                                  <div
+                                    id="chat-codex-writer-status"
+                                    role="status"
+                                    className={
+                                      input
+                                        ? "chat-composer__writer-status"
+                                        : "chat-composer__writer-status is-empty"
+                                    }
+                                  >
+                                    {activeWriterHint}
+                                  </div>
+                                )}
+                                <input
+                                  ref={fileInputRef}
+                                  type="file"
+                                  accept={attachAccept}
+                                  multiple
+                                  hidden
+                                  onChange={(e) => {
+                                    onPickFiles(e.target.files);
+                                    e.target.value = "";
+                                  }}
+                                />
+                                <div className="chat-composer__bar">
+                                  <div
+                                    className="chat-composer__left"
+                                    title={
+                                      activeRunInFlight ? t("chat.settingsNextTurn") : undefined
+                                    }
+                                  >
+                                    <div className="chat-composer__model-controls">
+                                      <span className={listLive ? undefined : "is-stale"}>
+                                        <ChatModelMenu
+                                          portalInDialog={inReport}
+                                          portalTo={
+                                            pinned && !report.current
+                                              ? "[data-pinned-reader]"
+                                              : undefined
+                                          }
+                                          buttonRef={modelButtonRef}
+                                          models={
+                                            usesRuntimeModelPicker
+                                              ? selectableModels.map((model) => ({
+                                                  ...model,
+                                                  disabled:
+                                                    !!runtimeModels.data &&
+                                                    !runtimeModels.data.selection.canSwitch &&
+                                                    (
+                                                      model as import("../types").SessionRuntimeModel
+                                                    ).bindingId !==
+                                                      runtimeModels.data?.selection.bindingId,
+                                                }))
+                                              : selectableModels
+                                          }
+                                          activeModel={displayModel}
+                                          activeProvider={displayModelProvider}
+                                          activeBindingId={displayBindingId}
+                                          activeModelProviderRef={displayModelProviderRef}
+                                          runtimeGroups={
+                                            usesRuntimeModelPicker
+                                              ? (runtimeModels.catalog?.runtimes ?? [])
+                                              : undefined
+                                          }
+                                          onSelect={selectComposerModel}
+                                          loading={
+                                            usesRuntimeModelPicker
+                                              ? runtimeModels.loading
+                                              : modelsLoading
+                                          }
+                                          loadError={
+                                            usesRuntimeModelPicker
+                                              ? runtimeModels.error
+                                              : modelsError
+                                          }
+                                          onRefresh={refreshModelMenu}
+                                          disabled={nativeModelSelectionDisabled}
+                                          recoveryRequiredTokens={
+                                            normalComposer ? recoveryRequiredTokens : undefined
+                                          }
+                                          onDismissRecovery={dismissModelRecovery}
+                                        />
+                                      </span>
+                                    </div>
+                                    {effortControl && (
+                                      <ChatThinkFastMenu
+                                        key={effortControlKey}
+                                        {...effortControl}
                                       />
+                                    )}
+                                    <div className="chat-composer__permissions">
+                                      <ChatPermissionMenu
+                                        options={permissionOptions}
+                                        activeMode={activePermissionMode}
+                                        onSelect={(option) => {
+                                          void changePermissionMode(option);
+                                        }}
+                                        disabled={!connected}
+                                      />
+                                      {normalComposer && contextIndicator}
+                                    </div>
+                                  </div>
+                                  <div className="chat-composer__right">
+                                    {supportsActiveAttachments && (
+                                      <button
+                                        type="button"
+                                        className="chat-iconbtn"
+                                        data-icon-button=""
+                                        onClick={() => fileInputRef.current?.click()}
+                                        title={t(
+                                          activeCaps?.attachments.file ||
+                                            activeCaps?.attachments.pdf
+                                            ? "chat.attachFile"
+                                            : "chat.attachImage",
+                                        )}
+                                      >
+                                        <IconClip />
+                                      </button>
+                                    )}
+                                    {activeRunInFlight || activePendingStop ? (
+                                      <button
+                                        type="button"
+                                        className="chat-iconbtn chat-send chat-stop"
+                                        onClick={abortActive}
+                                        disabled={
+                                          activeRecoveryRequired ||
+                                          serviceRecoveryBusy ||
+                                          !!activePendingStop ||
+                                          (activeBackendDescriptor?.surfaces.durableChatStop ===
+                                            true &&
+                                            !connected)
+                                        }
+                                        aria-busy={!!activePendingStop}
+                                        title={t(
+                                          activePendingStop
+                                            ? "chat.stopping"
+                                            : "chat.stopGenerating",
+                                        )}
+                                      >
+                                        <IconStop pending={!!activePendingStop} />
+                                      </button>
                                     ) : (
                                       <button
                                         type="button"
-                                        className="chat-att-chip__open"
-                                        title={`${t("chat.artifactsRevealInFolder")} · ${a.name}`}
+                                        className="chat-iconbtn chat-send"
+                                        data-send-entry="composerButton"
                                         onClick={() =>
-                                          void revealAttachmentFile({
-                                            name: a.name,
-                                            src: a.dataUrl,
-                                          })
+                                          sendController.composerButton(
+                                            activeKeyRef.current,
+                                            () => {
+                                              void submit();
+                                            },
+                                          )
                                         }
+                                        disabled={
+                                          !activeSendReady ||
+                                          (!input.trim() &&
+                                            !attachments.length &&
+                                            !draftExcerpts.length)
+                                        }
+                                        title={t("chat.send")}
                                       >
-                                        <ChatFileLabel name={a.name} />
+                                        <IconSend />
                                       </button>
                                     )}
-                                    <button
-                                      type="button"
-                                      className="chat-att-x"
-                                      onClick={() => removeAttachment(a.id)}
-                                      title={t("common.remove")}
-                                      aria-label={`${t("common.remove")} ${a.name}`}
-                                    >
-                                      {a.kind && a.kind !== "image" && a.kind !== "video" ? (
-                                        <span aria-hidden="true">✕</span>
-                                      ) : (
-                                        <IconRemoveAttachment />
-                                      )}
-                                    </button>
                                   </div>
-                                ))}
-                              </div>
-                            )}
-                            <ChatComposerTextarea
-                              ref={composerRef}
-                              value={input}
-                              placeholder={
-                                activeWriterHint ||
-                                turnPlaceholder ||
-                                t("chat.composerPlaceholder", { name: sessionName(active) })
-                              }
-                              aria-describedby={
-                                activeWriterHint ? "chat-codex-writer-status" : undefined
-                              }
-                              onPaste={supportsActiveAttachments ? onPasteImages : undefined}
-                              onChange={(e) => composerChange(e.target.value)}
-                              onKeyDown={composerKeyDown}
-                            />
-                            {activeWriterHint && (
-                              <div
-                                id="chat-codex-writer-status"
-                                role="status"
-                                className={
-                                  input
-                                    ? "chat-composer__writer-status"
-                                    : "chat-composer__writer-status is-empty"
-                                }
-                              >
-                                {activeWriterHint}
-                              </div>
-                            )}
-                            <input
-                              ref={fileInputRef}
-                              type="file"
-                              accept={attachAccept}
-                              multiple
-                              hidden
-                              onChange={(e) => {
-                                onPickFiles(e.target.files);
-                                e.target.value = "";
-                              }}
-                            />
-                            <div className="chat-composer__bar">
-                              <div
-                                className="chat-composer__left"
-                                title={activeRunInFlight ? t("chat.settingsNextTurn") : undefined}
-                              >
-                                <div className="chat-composer__model-controls">
-                                  <span className={listLive ? undefined : "is-stale"}>
-                                    <ChatModelMenu
-                                      buttonRef={modelButtonRef}
-                                      models={
-                                        usesRuntimeModelPicker
-                                          ? selectableModels.map((model) => ({
-                                              ...model,
-                                              disabled:
-                                                !!runtimeModels.data &&
-                                                !runtimeModels.data.selection.canSwitch &&
-                                                (model as import("../types").SessionRuntimeModel)
-                                                  .bindingId !==
-                                                  runtimeModels.data?.selection.bindingId,
-                                            }))
-                                          : selectableModels
-                                      }
-                                      activeModel={displayModel}
-                                      activeProvider={displayModelProvider}
-                                      activeBindingId={displayBindingId}
-                                      activeModelProviderRef={displayModelProviderRef}
-                                      runtimeGroups={
-                                        usesRuntimeModelPicker
-                                          ? (runtimeModels.catalog?.runtimes ?? [])
-                                          : undefined
-                                      }
-                                      onSelect={selectComposerModel}
-                                      loading={
-                                        usesRuntimeModelPicker
-                                          ? runtimeModels.loading
-                                          : modelsLoading
-                                      }
-                                      loadError={
-                                        usesRuntimeModelPicker ? runtimeModels.error : modelsError
-                                      }
-                                      onRefresh={refreshModelMenu}
-                                      disabled={nativeModelSelectionDisabled}
-                                      recoveryRequiredTokens={
-                                        immersive ? undefined : recoveryRequiredTokens
-                                      }
-                                      onDismissRecovery={dismissModelRecovery}
-                                    />
-                                  </span>
                                 </div>
-                                {effortControl && (
-                                  <ChatThinkFastMenu key={effortControlKey} {...effortControl} />
-                                )}
-                                <div className="chat-composer__permissions">
-                                  <ChatPermissionMenu
-                                    options={permissionOptions}
-                                    activeMode={activePermissionMode}
-                                    onSelect={(option) => {
-                                      void changePermissionMode(option);
-                                    }}
-                                    disabled={!connected}
-                                  />
-                                  {!immersive && contextIndicator}
-                                </div>
-                              </div>
-                              <div className="chat-composer__right">
-                                {supportsActiveAttachments && (
-                                  <button
-                                    type="button"
-                                    className="chat-iconbtn"
-                                    onClick={() => fileInputRef.current?.click()}
-                                    title={t(
-                                      activeCaps?.attachments.file || activeCaps?.attachments.pdf
-                                        ? "chat.attachFile"
-                                        : "chat.attachImage",
-                                    )}
-                                  >
-                                    <IconClip />
-                                  </button>
-                                )}
-                                {activeRunInFlight ? (
-                                  <button
-                                    type="button"
-                                    className="chat-iconbtn chat-send chat-stop"
-                                    onClick={abortActive}
-                                    disabled={
-                                      activeRecoveryRequired ||
-                                      serviceRecoveryBusy ||
-                                      !!activePendingStop ||
-                                      (activeBackendDescriptor?.surfaces.durableChatStop === true &&
-                                        !connected)
-                                    }
-                                    title={t("chat.stopGenerating")}
-                                  >
-                                    <IconStop />
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="chat-iconbtn chat-send"
-                                    data-send-entry="composerButton"
-                                    onClick={() =>
-                                      sendController.composerButton(activeKeyRef.current, () => {
-                                        void submit();
-                                      })
-                                    }
-                                    disabled={
-                                      !activeSendReady ||
-                                      (!input.trim() &&
-                                        !attachments.length &&
-                                        !draftExcerpts.length)
-                                    }
-                                    title={t("chat.send")}
-                                  >
-                                    <IconSend />
-                                  </button>
-                                )}
                               </div>
                             </div>
-                          </div>
-                        </div>
-                      </>
-                    )}
-                    {!immersive && statusNotices && (
-                      <div className="chat-status-notices">{statusNotices}</div>
-                    )}
-                  </section>
-                </div>
-              )}
-            </GroupMemberConnectionContext.Provider>
-            {/* 右键菜单：提升到 Fragment 顶层（.chat-shell 外）供普通/沉浸两模式共用——
+                          </>
+                        )}
+                        {normalComposer && statusNotices && (
+                          <div className="chat-status-notices">{statusNotices}</div>
+                        )}
+                      </section>
+                      {inReport && messageActions}
+                    </ReportChatSurface>
+                  </div>
+                )}
+              </GroupMemberConnectionContext.Provider>
+              {/* 右键菜单：提升到 Fragment 顶层（.chat-shell 外）供普通/沉浸两模式共用——
+        // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
+        // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
         position:fixed + state 驱动，DOM 位置不影响视觉；z 抬到沉浸层(1000)之上
         （ChatPage.css .chat-ctxmenu* 1199/1200）。 */}
-            {agentMenu && (
-              <>
-                {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
-                {/* biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler */}
-                <div
-                  className="chat-ctxmenu__backdrop"
-                  onClick={() => setAgentMenu(null)}
-                  onWheel={() => setAgentMenu(null)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setAgentMenu(null);
-                  }}
-                />
-                <div
-                  className="chat-ctxmenu chat-ctxmenu--agent ui-floating-surface"
-                  style={
-                    {
-                      "--chat-ctxmenu-x": `${agentMenu.x}px`,
-                      top: Math.min(agentMenu.y, window.innerHeight - 80),
-                    } as CSSProperties
-                  }
-                >
-                  <button
-                    type="button"
-                    className="chat-ctxmenu__item"
-                    disabled={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)}
-                    title={
-                      !GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)
-                        ? t("groupChat.unsupportedBackend")
-                        : undefined
-                    }
-                    onClick={() => {
-                      setCreateDialog({ kind: "group", initial: agentMenu.agent });
+              {agentMenu && (
+                <>
+                  {/* biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container */}
+                  {/* biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler */}
+                  <div
+                    className="chat-ctxmenu__backdrop"
+                    onClick={() => setAgentMenu(null)}
+                    onWheel={() => setAgentMenu(null)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
                       setAgentMenu(null);
                     }}
+                  />
+                  <div
+                    className="chat-ctxmenu chat-ctxmenu--agent ui-floating-surface"
+                    style={
+                      {
+                        "--chat-ctxmenu-x": `${agentMenu.x}px`,
+                        top: Math.min(agentMenu.y, window.innerHeight - 80),
+                      } as CSSProperties
+                    }
                   >
-                    <span>{t("groupChat.createFromAgent")}</span>
-                  </button>
-                </div>
-              </>
-            )}
-            {creatingBackend && (
-              <Suspense fallback={null}>
-                <AgentCreateModal
-                  key={creatingBackend.id}
-                  descriptor={creatingBackend}
-                  onClose={() => setCreateDialog(null)}
-                  onCreated={(_id, avatarSaved) => {
-                    if (avatarSaved) setAvatarVersion((v) => v + 1);
-                    void refreshSessions().catch(() => {});
-                  }}
-                />
-              </Suspense>
-            )}
-            {createDialog?.kind === "group" && groupChatEnabled && (
-              <Suspense fallback={null}>
-                <GroupChatCreateModal
-                  initial={createDialog.initial}
-                  backends={chatBackendCatalog}
-                  agents={agents.map((g) => ({
-                    backendId: backendOfKnownAgent(g.agentId),
-                    agentId: g.agentId,
-                    name: g.sessions[0].agentName || chatAgentDisplayName(g.agentId),
-                  }))}
-                  onClose={() => setCreateDialog(null)}
-                  onCreated={(groupId) => {
-                    void refreshGroupChats();
-                    setOpenGroup({ groupId, activeKey });
-                  }}
-                />
-              </Suspense>
-            )}
-            {menu && "selectedText" in menu && (
-              <ChatMessageContextMenu
-                x={menu.x}
-                y={menu.y}
-                onClose={closeMenu}
-                onCopy={() => copyText(menu.selectedText)}
-              />
-            )}
-            {messageMenu && (
-              <ChatMessageContextMenu
-                x={messageMenu.x}
-                y={messageMenu.y}
-                onClose={closeMenu}
-                onCopy={
-                  messageMenu.copyText || messageMenu.media.length
-                    ? () => copyText(messageMenu.copyText, messageMenu.media)
-                    : undefined
-                }
-                onCopyContinuation={
-                  messageMenu.continuation &&
-                  messageMenu.continuation.sessionKey === activeKey &&
-                  !activeGroupId
-                    ? () => {
-                        const source = messageMenu.continuation;
-                        if (
-                          source &&
-                          source.sessionKey === activeKeyRef.current &&
-                          !activeGroupIdRef.current
-                        )
-                          copyText(JSON.stringify(source.reference));
-                      }
-                    : undefined
-                }
-                onQuote={
-                  messageMenu.pageTarget
-                    ? () => quotePage(messageMenu.pageTarget!)
-                    : messageMenu.media.length || groupSnippet(messageMenu.group)
-                      ? () =>
-                          quoteGroup(
-                            messageMenu.group,
-                            messageMenu.msgIndex,
-                            messageMenu.partIndex,
-                            messageMenu.attachmentTarget,
-                          )
-                      : undefined
-                }
-                onOpenTaskDetails={
-                  menuBackgroundTask && menuBackgroundTask.key === activeKey
-                    ? () => openTaskDetails(menuBackgroundTask.taskId)
-                    : undefined
-                }
-                onPin={
-                  messageMenu.group.msgs.some((message) => message.actionId)
-                    ? () => pinGroup(messageMenu.group)
-                    : undefined
-                }
-                pinned={messageMenu.group.msgs.some(
-                  (message) => message.actionId && pinnedIds.has(message.actionId),
-                )}
-                onDelete={
-                  messageMenu.group.msgs.some((message) => message.actionId)
-                    ? () => deleteGroup(messageMenu.group)
-                    : undefined
-                }
-                extra={
-                  SHOW_SESSION_FORK && menuForkEntryId && activeKey ? (
                     <button
                       type="button"
-                      role="menuitem"
                       className="chat-ctxmenu__item"
-                      disabled={runningKeys.has(activeKey)}
+                      disabled={!GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)}
+                      title={
+                        !GROUP_MEMBER_BACKEND_IDS.has(agentMenu.agent.backendId)
+                          ? t("groupChat.unsupportedBackend")
+                          : undefined
+                      }
                       onClick={() => {
-                        closeMenu();
-                        void forkFromEntry(activeKey, menuForkEntryId);
+                        setCreateDialog({ kind: "group", initial: agentMenu.agent });
+                        setAgentMenu(null);
                       }}
                     >
-                      <IconFork />
-                      <span>{t("chat.advanced.forkHere")}</span>
+                      <span>{t("groupChat.createFromAgent")}</span>
                     </button>
-                  ) : undefined
-                }
-              />
-            )}
-
-            {immersive && (
-              <Suspense fallback={null}>
-                <ImmersiveChat
-                  onExit={() => setImmersive(false)}
-                  phase={immersivePhase}
-                  live={immersiveLive}
-                  sendSeq={sendSeq}
-                  onHistoryInput={onThreadHistoryInput}
-                  onLeaveHistoryTop={() => setHistoryBoundaryKey(null)}
-                  historyControl={historyControl}
-                  approvalTarget={
-                    activePluginConversation && (
-                      <McpApprovalTarget
-                        immersive
-                        conversation={activePluginConversation}
-                        agentName={active ? sessionName(active) : undefined}
-                        enabled={
-                          routerLocation.pathname === "/chat" && !activeGroupId && historyVisible
-                        }
-                      />
-                    )
-                  }
-                  unreadAnchor={unreadAnchor ?? undefined}
-                  onDropFiles={onDropFiles}
-                  input={input}
-                  setInput={composerChange}
-                  inputElRef={immersiveInputRef}
-                  onInputKeyDown={composerKeyDown}
-                  onInputPaste={onPasteImages}
-                  submit={(overrideText) => {
-                    sendController.immersiveButton(activeKeyRef.current, () => {
-                      void submit(overrideText);
-                    });
-                  }}
-                  sending={activeRunInFlight}
-                  abortActive={abortActive}
-                  hasActiveSession={!!active}
-                  canSend={activeSendReady}
-                  writerHint={activeWriterHint}
-                  turnPlaceholder={turnPlaceholder}
-                  queuedMessages={queuedMessages}
-                  selectionTools={selectionTools}
-                  hasExcerpts={draftExcerpts.length > 0}
-                  recoveryNotice={recoveryNotice}
-                  statusNotices={statusNotices}
-                  abortDisabled={
-                    activeRecoveryRequired ||
-                    serviceRecoveryBusy ||
-                    !!activePendingStop ||
-                    (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)
-                  }
-                  slashMenu={slashMenuNode}
-                  planDock={planDock}
-                  slashOpen={slashOpen}
-                  connectionRequests={
-                    activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) ? (
-                      <Suspense fallback={null}>
-                        <ChatConnectionRequests
-                          key={`immersive:${activeKey}`}
-                          backendId={activeBackend}
-                          agentId={agentOf(activeKey)}
-                          sessionKey={activeKey}
-                          visible={
-                            immersive && !activeGroupId && routerLocation.pathname === "/chat"
+                  </div>
+                </>
+              )}
+              {creatingBackend && (
+                <Suspense fallback={null}>
+                  <AgentCreateModal
+                    key={creatingBackend.id}
+                    descriptor={creatingBackend}
+                    onClose={() => setCreateDialog(null)}
+                    onCreated={(_id, avatarSaved) => {
+                      if (avatarSaved) setAvatarVersion((v) => v + 1);
+                      void refreshSessions().catch(() => {});
+                    }}
+                  />
+                </Suspense>
+              )}
+              {createDialog?.kind === "group" && groupChatEnabled && (
+                <Suspense fallback={null}>
+                  <GroupChatCreateModal
+                    initial={createDialog.initial}
+                    backends={chatBackendCatalog}
+                    agents={agents.map((g) => ({
+                      backendId: backendOfKnownAgent(g.agentId),
+                      agentId: g.agentId,
+                      name: g.sessions[0].agentName || chatAgentDisplayName(g.agentId),
+                    }))}
+                    onClose={() => setCreateDialog(null)}
+                    onCreated={(groupId) => {
+                      void refreshGroupChats();
+                      setOpenGroup({ groupId, activeKey });
+                    }}
+                  />
+                </Suspense>
+              )}
+              {!inReport && messageActions}
+              {immersive && (
+                <Suspense fallback={null}>
+                  <ImmersiveChat
+                    onExit={() => setImmersive(false)}
+                    phase={immersivePhase}
+                    live={immersiveLive}
+                    sendSeq={sendSeq}
+                    onHistoryInput={onThreadHistoryInput}
+                    onLeaveHistoryTop={() => setHistoryBoundaryKey(null)}
+                    historyControl={historyControl}
+                    approvalTarget={
+                      !inReport &&
+                      activePluginConversation && (
+                        <McpApprovalTarget
+                          immersive
+                          conversation={activePluginConversation}
+                          agentName={active ? sessionName(active) : undefined}
+                          enabled={
+                            routerLocation.pathname === "/chat" && !activeGroupId && historyVisible
                           }
                         />
-                      </Suspense>
-                    ) : null
-                  }
-                  attachments={attachments}
-                  removeAttachment={removeAttachment}
-                  quoteText={quote && quote.key === activeKey ? quote.text : null}
-                  quoteImages={
-                    quote?.key === activeKey ? <QuoteImages media={quote.media} /> : undefined
-                  }
-                  clearQuote={() => setQuote(null)}
-                  sessionTitle={active ? sessionName(active) : ""}
-                  sessionMeta={
-                    active ? (
+                      )
+                    }
+                    unreadAnchor={unreadAnchor ?? undefined}
+                    onDropFiles={onDropFiles}
+                    input={input}
+                    setInput={composerChange}
+                    inputElRef={immersiveInputRef}
+                    onInputKeyDown={composerKeyDown}
+                    onInputPaste={onPasteImages}
+                    submit={(overrideText) => {
+                      sendController.immersiveButton(activeKeyRef.current, () => {
+                        void submit(overrideText);
+                      });
+                    }}
+                    sending={activeRunInFlight}
+                    abortActive={abortActive}
+                    stopping={!!activePendingStop}
+                    hasActiveSession={!!active}
+                    canSend={activeSendReady}
+                    writerHint={activeWriterHint}
+                    turnPlaceholder={turnPlaceholder}
+                    queuedMessages={queuedMessages}
+                    selectionTools={inReport ? null : selectionTools}
+                    hasExcerpts={draftExcerpts.length > 0}
+                    recoveryNotice={recoveryNotice}
+                    statusNotices={statusNotices}
+                    abortDisabled={
+                      activeRecoveryRequired ||
+                      serviceRecoveryBusy ||
+                      !!activePendingStop ||
+                      (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)
+                    }
+                    slashMenu={inReport ? null : slashMenuNode}
+                    planDock={inReport ? null : planDock}
+                    slashOpen={slashOpen}
+                    connectionRequests={
                       <>
-                        {friendlySessionLabel(active, t)}
-                        {(activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
-                          <ChatCronStatus
-                            placement="immersive"
-                            backendId={activeBackend}
-                            agentId={agentOf(active.key)}
-                          />
-                        )}
+                        {immersive && watchRequests}
+                        {activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) ? (
+                          <Suspense fallback={null}>
+                            <ChatConnectionRequests
+                              key={`immersive:${activeKey}`}
+                              backendId={activeBackend}
+                              agentId={agentOf(activeKey)}
+                              sessionKey={activeKey}
+                              visible={
+                                immersive && !activeGroupId && routerLocation.pathname === "/chat"
+                              }
+                            />
+                          </Suspense>
+                        ) : null}
                       </>
-                    ) : (
-                      ""
-                    )
-                  }
-                  liveStatusKind={active ? statusOf(active.key) : "offline"}
-                  activeAgentId={activeKey ? agentOf(activeKey) : null}
-                  activeBackendId={activeBackend}
-                  followUpsConnected={followUpsConnected}
-                  avatarVersion={avatarVersion}
-                  sessions={sessionMenuRows.map((s) => ({ ...s, active: s.key === activeKey }))}
-                  openSession={openSession}
-                  onRefresh={refreshChat}
-                  sessionLabel={active?.label ?? ""}
-                  onRenameSubmit={(label) => void renameSessionTo(label)}
-                  onDelete={deleteActiveSession}
-                  openLightbox={(src: string, kind?: "image" | "video") =>
-                    setLightbox({ src, kind: kind ?? "image" })
-                  }
-                  revealAttachmentFile={revealAttachmentFile}
-                  lightboxOpen={!!lightbox}
-                  onRespondPrompt={respondPrompt}
-                  messages={immersiveMessages}
-                  models={
-                    usesRuntimeModelPicker
-                      ? selectableModels.map((model) => ({
-                          ...model,
-                          disabled:
-                            !!runtimeModels.data &&
-                            !runtimeModels.data.selection.canSwitch &&
-                            (model as import("../types").SessionRuntimeModel).bindingId !==
-                              runtimeModels.data?.selection.bindingId,
-                        }))
-                      : selectableModels
-                  }
-                  displayModel={displayModel}
-                  changeModel={selectComposerModel}
-                  activeBindingId={displayBindingId}
-                  activeModelProviderRef={displayModelProviderRef}
-                  runtimeGroups={
-                    usesRuntimeModelPicker ? (runtimeModels.catalog?.runtimes ?? []) : undefined
-                  }
-                  activeModelProvider={displayModelProvider}
-                  modelsLoading={usesRuntimeModelPicker ? runtimeModels.loading : modelsLoading}
-                  modelsError={usesRuntimeModelPicker ? runtimeModels.error : modelsError}
-                  refreshModels={refreshModelMenu}
-                  modelSelectionDisabled={nativeModelSelectionDisabled}
-                  modelButtonRef={immersiveModelButtonRef}
-                  recoveryRequiredTokens={recoveryRequiredTokens}
-                  onDismissModelRecovery={dismissModelRecovery}
-                  permissionOptions={permissionOptions}
-                  permissionMode={activePermissionMode}
-                  changePermissionMode={(option) => {
-                    void changePermissionMode(option);
-                  }}
-                  permissionSelectionDisabled={!connected}
-                  listLive={listLive}
-                  thinkingControl={
-                    effortControl ? { key: effortControlKey, props: effortControl } : undefined
-                  }
-                  contextIndicator={contextIndicator}
-                  listening={listening}
-                  toggleTalk={toggleTalk}
-                  sttSupported={sttSupported}
-                  onAttachClick={() => fileInputRef.current?.click()}
-                  supportsAttachments={supportsActiveAttachments}
-                />
-              </Suspense>
-            )}
-          </ChatMediaContext.Provider>
-        </FollowUpChatProvider>
-      </ChatCronProvider>
-    </ChatInspirationOpenContext.Provider>
+                    }
+                    attachments={attachments}
+                    removeAttachment={removeAttachment}
+                    quoteText={quote && quote.key === activeKey ? quote.text : null}
+                    quoteImages={
+                      quote?.key === activeKey ? <QuoteImages media={quote.media} /> : undefined
+                    }
+                    clearQuote={() => setQuote(null)}
+                    sessionTitle={active ? sessionName(active) : ""}
+                    sessionMeta={
+                      active ? (
+                        <>
+                          {friendlySessionLabel(active, t)}
+                          {(activeHeaderStatus === "online" ||
+                            activeHeaderStatus === "running") && (
+                            <ChatCronStatus
+                              placement="immersive"
+                              backendId={activeBackend}
+                              agentId={agentOf(active.key)}
+                            />
+                          )}
+                        </>
+                      ) : (
+                        ""
+                      )
+                    }
+                    liveStatusKind={active ? statusOf(active.key) : "offline"}
+                    activeAgentId={activeKey ? agentOf(activeKey) : null}
+                    activeBackendId={activeBackend}
+                    followUpsConnected={followUpsConnected}
+                    avatarVersion={avatarVersion}
+                    sessions={sessionMenuRows.map((s) => ({ ...s, active: s.key === activeKey }))}
+                    openSession={openSession}
+                    onRefresh={refreshChat}
+                    sessionLabel={active?.label ?? ""}
+                    onRenameSubmit={(label) => void renameSessionTo(label)}
+                    onDelete={deleteActiveSession}
+                    openLightbox={setLightbox}
+                    revealAttachmentFile={revealAttachmentFile}
+                    lightboxOpen={!!lightbox}
+                    onRespondPrompt={respondPrompt}
+                    messages={immersiveMessages}
+                    models={
+                      usesRuntimeModelPicker
+                        ? selectableModels.map((model) => ({
+                            ...model,
+                            disabled:
+                              !!runtimeModels.data &&
+                              !runtimeModels.data.selection.canSwitch &&
+                              (model as import("../types").SessionRuntimeModel).bindingId !==
+                                runtimeModels.data?.selection.bindingId,
+                          }))
+                        : selectableModels
+                    }
+                    displayModel={displayModel}
+                    changeModel={selectComposerModel}
+                    activeBindingId={displayBindingId}
+                    activeModelProviderRef={displayModelProviderRef}
+                    runtimeGroups={
+                      usesRuntimeModelPicker ? (runtimeModels.catalog?.runtimes ?? []) : undefined
+                    }
+                    activeModelProvider={displayModelProvider}
+                    modelsLoading={usesRuntimeModelPicker ? runtimeModels.loading : modelsLoading}
+                    modelsError={usesRuntimeModelPicker ? runtimeModels.error : modelsError}
+                    refreshModels={refreshModelMenu}
+                    modelSelectionDisabled={nativeModelSelectionDisabled}
+                    modelButtonRef={immersiveModelButtonRef}
+                    recoveryRequiredTokens={recoveryRequiredTokens}
+                    onDismissModelRecovery={dismissModelRecovery}
+                    permissionOptions={permissionOptions}
+                    permissionMode={activePermissionMode}
+                    changePermissionMode={(option) => {
+                      void changePermissionMode(option);
+                    }}
+                    permissionSelectionDisabled={!connected}
+                    listLive={listLive}
+                    thinkingControl={
+                      effortControl ? { key: effortControlKey, props: effortControl } : undefined
+                    }
+                    contextIndicator={inReport ? null : contextIndicator}
+                    listening={listening}
+                    toggleTalk={toggleTalk}
+                    sttSupported={sttSupported}
+                    onAttachClick={() => fileInputRef.current?.click()}
+                    supportsAttachments={supportsActiveAttachments}
+                  />
+                </Suspense>
+              )}
+            </ChatMediaContext.Provider>
+          </FollowUpChatProvider>
+        </ChatCronProvider>
+      </ChatInspirationOpenContext.Provider>
+    </ChatReportOpenContext.Provider>
   );
 }
 
@@ -19853,13 +20476,18 @@ export function createChatPageTestFixture(options: {
 export default function ChatPage({
   testDeps,
   serviceNeedsApplicationsFolder = false,
+  pinnedReport,
 }: {
   testDeps?: ChatPageTestDeps;
   serviceNeedsApplicationsFolder?: boolean;
+  pinnedReport?: PinnedReportHost | null;
 } = {}) {
   return testDeps ? (
     <ChatPageHistoryFixture deps={testDeps} />
   ) : (
-    <ChatPageApp serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} />
+    <ChatPageApp
+      serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder}
+      pinnedReport={pinnedReport}
+    />
   );
 }

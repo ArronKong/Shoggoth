@@ -17,6 +17,9 @@ const { ModelSecretProjection } = require("../app/agent-service/model-secret-pro
 const { ModelSecretGateway } = require("../app/agent-service/model-secret-gateway");
 const { rejectingModelProxy } = require("./fixtures/rejecting-model-proxy.cjs");
 async function main() {
+  const direct = process.argv.includes("--direct");
+  const large = process.argv.includes("--large-output");
+  if (direct) assert.equal(require("../app/core/chat-privacy.json").enabled, false);
   let originalMode = false;
   const autoDetect = !process.argv.includes("--manual-secrets");
   const root = fs.mkdtempSync("/private/tmp/sg-opencode-secret-"),
@@ -37,12 +40,44 @@ async function main() {
       decrypt: async (bytes) => Buffer.from(bytes).reverse(),
     },
   }).open();
-  const gateway = new ModelSecretGateway({ projection: new ModelSecretProjection({ secrets }) });
+  const diagnostics = [],
+    terminals = [];
+  const gateway = new ModelSecretGateway({
+    projection: new ModelSecretProjection({ secrets }),
+    onDiagnostic: (event) => diagnostics.push(event),
+  });
 
+  let disconnect = true,
+    busy = 1,
+    followupAttempts = 0;
+  const handle = gateway.handle.bind(gateway);
+  gateway.handle = async (req, res) => {
+    // Cut the real loopback socket after the native tool has written its
+    // receipt, before the follow-up can reach the local model.
+    if (
+      disconnect &&
+      req.url.endsWith("/project") &&
+      fs.existsSync(path.join(workspace, "count"))
+    ) {
+      disconnect = false;
+      req.destroy();
+      return;
+    }
+    return handle(req, res);
+  };
   const strictProjection = gateway.projection.project.bind(gateway.projection);
   gateway.projection.project = (...args) => {
     if (originalMode)
       throw Object.assign(Error("synthetic masking failure"), { code: "SECRET_MEDIA_UNAVAILABLE" });
+    if (args[1].messages?.some((message) => message.role === "tool")) {
+      followupAttempts++;
+      if (busy > 0) {
+        busy--;
+        throw Object.assign(Error("private diagnostic must stay local"), {
+          code: "SECRET_MODEL_GATEWAY_BUSY",
+        });
+      }
+    }
     return strictProjection(...args);
   };
   fs.writeFileSync(
@@ -50,10 +85,12 @@ async function main() {
     `
 const fs = require("node:fs");
 fs.appendFileSync("count", "1");
+${large ? 'console.log(("Z".repeat(127) + "\\n").repeat(2048));' : ""}
 console.log(${JSON.stringify(`password: ${outputSecret}`)});
 console.log("Public receipt: receipt-17");
 console.log(${JSON.stringify(newsRow)});
 console.log(${JSON.stringify(ordinaryExample)});
+${large ? "setTimeout(() => {}, 450);" : ""}
 `,
   );
   let providerError,
@@ -62,23 +99,46 @@ console.log(${JSON.stringify(ordinaryExample)});
     adapter,
     followup = false,
     verified = false,
-    proxy;
+    proxy,
+    toolBytes;
   const modelServer = http.createServer(async (req, res) => {
     try {
       assert.equal(req.url, "/v1/chat/completions");
       assert.equal(req.headers["x-shoggoth-local-model-session"], undefined);
+      assert.equal(req.headers["x-shoggoth-projection-retry"], undefined);
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       requests.push(body);
-      if (!originalMode) assert(!raw.includes(outputSecret), "native tool output reached provider");
+      if (!direct && !originalMode)
+        assert(!raw.includes(outputSecret), "native tool output reached provider");
       if (originalMode)
         assert(raw.includes("FallbackInput852"), "original reaches the custom model URL");
-      if (!originalMode && !raw.includes("session-b-public"))
+      if (!direct && !originalMode && !raw.includes("session-b-public"))
         assert(!raw.includes("123456"), "session credential reached provider");
       const bash = body.tools?.find((tool) => tool.function?.name === "bash");
       const hasResult = body.messages.some((message) => message.role === "tool");
       if (hasResult) {
+        if (large) {
+          const result = JSON.stringify(
+            body.messages.find((message) => message.role === "tool").content,
+          );
+          toolBytes = Buffer.byteLength(result);
+          const dir = path.join(root, "data/opencode/tool-output");
+          const native = fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name)));
+          assert(
+            native.some(
+              (data) => data.length >= 256 * 1024 && data.includes("Public receipt: receipt-17"),
+            ),
+          );
+          assert(result.includes("output truncated") && result.includes("Full output saved to:"));
+          assert(toolBytes < 64 * 1024, "the native tool response must be bounded");
+        }
+        if (direct)
+          assert(
+            raw.includes(outputSecret) && raw.includes("123456"),
+            "synthetic text must travel unchanged",
+          );
         assert(raw.includes("Public receipt: receipt-17"));
         assert(
           raw.includes(newsRow),
@@ -142,6 +202,12 @@ console.log(${JSON.stringify(ordinaryExample)});
       JSON.stringify({
         model,
         small_model: model,
+        ...(direct
+          ? {
+              permission: { "*": "allow" },
+              mcp: { unrelated: { type: "local", enabled: false, command: ["unrelated"] } },
+            }
+          : {}),
         enabled_providers: ["secret-fixture"],
         provider: {
           "secret-fixture": {
@@ -190,8 +256,22 @@ console.log(${JSON.stringify(ordinaryExample)});
       workspace,
       permissionPolicy,
       parentEnv,
-      secretGateway: gateway,
+      secretGateway: direct ? null : gateway,
       spawnProcess: (...args) => {
+        if (direct && args[1][0] === "serve") {
+          assert(args[1].includes("--pure"));
+          assert.equal(args[2].env.SHOGGOTH_OPENCODE_SECRET_PROJECTION, undefined);
+          assert.equal(args[2].env.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
+          assert.equal(args[2].env.OPENCODE_DISABLE_EXTERNAL_SKILLS, "1");
+          assert.notEqual(args[2].env.HOME, path.join(root, "home"));
+          const config = JSON.parse(
+            fs.readFileSync(
+              path.join(args[2].env.XDG_CONFIG_HOME, "opencode", "opencode.json"),
+              "utf8",
+            ),
+          );
+          assert(!config.mcp && !config.permission && config.provider["secret-fixture"]);
+        }
         const child = require("node:child_process").spawn(...args);
         child.stderr?.on("data", (bytes) =>
           fs.appendFileSync(path.join(root, "native-stderr.log"), bytes, { mode: 0o600 }),
@@ -205,6 +285,9 @@ console.log(${JSON.stringify(ordinaryExample)});
       return { decision: "accept" };
     });
     await host.initialize();
+    host.subscribe((event) => {
+      if (event.type === "complete") terminals.push(event);
+    });
     adapter = new OpenCodeRuntimeAdapter({
       runtimePool: { get: async () => host, stop: () => host.stop(), stopAll: () => host.stop() },
     });
@@ -219,7 +302,12 @@ console.log(${JSON.stringify(ordinaryExample)});
           selections: [{ start: 0, end: text.length }],
         });
       }
-    const options = { model, cwd: workspace, permissionPolicy, modelSecretScope: scope };
+    const options = {
+      model,
+      cwd: workspace,
+      permissionPolicy,
+      ...(!direct ? { modelSecretScope: scope } : {}),
+    };
     const { session } = await runtime.sessionStart({ ...options, source: "secret-session-a" });
     const run = async (sessionId, prompt, failure = false) => {
       const started = await runtime.turnStart({
@@ -238,7 +326,7 @@ console.log(${JSON.stringify(ordinaryExample)});
         if (turn && turn.status !== "inProgress" && !host.activeTurns.has(sessionId)) {
           if (failure) assert.notEqual(turn.status, "completed", JSON.stringify(turn));
           else assert.equal(turn.status, "completed", JSON.stringify(turn));
-          return;
+          return turn;
         }
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
@@ -247,7 +335,66 @@ console.log(${JSON.stringify(ordinaryExample)});
     await run(session.id, "Run the local fixture once. password: 123456");
     assert(followup);
     assert.equal(fs.readFileSync(path.join(workspace, "count"), "utf8"), "1");
+    if (direct) {
+      assert.equal(host.modelSecretRoute, null);
+      assert.equal(gateway.routes.size, 0);
+      assert.equal(followupAttempts, 0);
+      assert.deepEqual(diagnostics, []);
+      noTool = true;
+      await runtime.sessionResume({ ...options, sessionId: session.id });
+      await run(session.id, "Continue from the saved result without repeating any command.");
+      assert.equal(fs.readFileSync(path.join(workspace, "count"), "utf8"), "1");
+      assert.equal(
+        requests.filter((body) => body.tools?.some((tool) => tool.function?.name === "bash"))
+          .length,
+        3,
+      );
+      assert.equal(terminals.length, 2);
+      proxy.assertLoopbackBypassed();
+      console.log(
+        JSON.stringify({
+          verified: true,
+          runtime: host.cliVersion.join("."),
+          direct,
+          resumed: true,
+          nativeExecutions: 1,
+          projectionAttempts: followupAttempts,
+          toolBytes,
+        }),
+      );
+      verified = true;
+      return;
+    }
+    assert.equal(disconnect, false);
+    assert.equal(followupAttempts, 2);
+    // OpenCode can also issue a separate, tool-free title request.
+    assert.equal(
+      requests.filter((body) => body.tools?.some((tool) => tool.function?.name === "bash")).length,
+      2,
+    );
+    assert.equal(
+      requests.filter((body) => body.messages.some((message) => message.role === "tool")).length,
+      1,
+    );
+    assert.deepEqual(
+      diagnostics.map((event) => event.attempt),
+      [1, 2],
+    );
+    assert.equal(diagnostics[1].reason, "projection_retry_SECRET_MODEL_GATEWAY_BUSY");
     noTool = true;
+    const oldConfig = structuredClone(host.sessionConfigs.get(session.id));
+    const other = {
+      ...options,
+      developerInstructions: "Must not replace the existing session's instructions",
+      modelSecretScope: { ...scope, sessionId: "unrelated-session" },
+    };
+    await assert.rejects(runtime.sessionResume({ ...other, sessionId: session.id }), {
+      code: "SECRET_MODEL_IDENTITY_UNAVAILABLE",
+    });
+    await assert.rejects(runtime.sessionStart({ ...other, source: "secret-session-a" }), {
+      code: "SECRET_MODEL_IDENTITY_UNAVAILABLE",
+    });
+    assert.deepEqual(host.sessionConfigs.get(session.id), oldConfig);
     await runtime.sessionResume({ ...options, sessionId: session.id });
     await run(session.id, "Report the saved result without repeating the operation.");
     const b = await runtime.sessionStart({
@@ -266,8 +413,21 @@ console.log(${JSON.stringify(ordinaryExample)});
     assert.equal(requests.length, beforeOriginal + 1);
     originalMode = false;
     const beforeFailure = requests.length;
+    busy = 10;
+    const failed = await run(session.id, "This local failure must exhaust its retry budget.", true);
+    assert.equal(busy, 7);
+    assert.equal(terminals.at(-1).errorCode, "SECRET_MODEL_PROJECTION_UNAVAILABLE");
+    assert.deepEqual(terminals.at(-1).failure, {
+      message: "本地隐私保护服务正忙（已重试 2 次）",
+      upstreamCode: "SECRET_MODEL_GATEWAY_BUSY",
+    });
+    assert.deepEqual(failed.error, terminals.at(-1).failure, "receipt matches the live error");
+    assert.equal(requests.length, beforeFailure);
+    const beforeIdentityFailure = diagnostics.length;
     host.modelSecretScopes.delete(session.id);
     await run(session.id, "This request must stop before reaching the model.", true);
+    assert.equal(terminals.at(-1).failure?.upstreamCode, "SECRET_MODEL_IDENTITY_UNAVAILABLE");
+    assert.equal(diagnostics.length, beforeIdentityFailure, "missing ownership cannot be retried");
     assert.equal(requests.length, beforeFailure);
     assert.equal(fs.readFileSync(path.join(workspace, "count"), "utf8"), "1");
     proxy.assertLoopbackBypassed();
@@ -281,6 +441,9 @@ console.log(${JSON.stringify(ordinaryExample)});
         resumed: true,
         separateScopes: true,
         failureProviderCalls: 0,
+        projectionRecovery: diagnostics.slice(0, 2),
+        exhaustedAttempts: 3,
+        identityRetries: 0,
         silentOriginalFallbackOnce: true,
         autoDetect,
         proxyConfigured: process.argv.includes("--proxy"),

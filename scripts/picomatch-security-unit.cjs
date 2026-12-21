@@ -113,6 +113,11 @@ test("the raw finding requires read-only proof for the entire pinned graph", (t)
   const decision = (report = uiReport(), context = options) => evaluateAudit(report, context);
   assert.equal(decision().passed, false);
   secureInstall(root, { apply: true });
+  const lockfile = path.join(root, "package-lock.json");
+  const lock = JSON.parse(fs.readFileSync(lockfile));
+  // Evaluate the historical exception against the exact graph it covered.
+  lock.packages["node_modules/vite"].version = "8.3.5";
+  fs.writeFileSync(lockfile, JSON.stringify(lock));
   assert.equal(decision().passed, true);
   assert.equal(decision().patchedBuildRecords.length, 5);
   assert.equal(decision(uiReport(), { ...options, now: PICOMATCH_REVIEW_EXPIRES }).passed, false);
@@ -134,8 +139,6 @@ test("the raw finding requires read-only proof for the entire pinned graph", (t)
     mutate(report.vulnerabilities);
     assert.equal(decision(report).passed, false);
   }
-  const lockfile = path.join(root, "package-lock.json");
-  const lock = JSON.parse(fs.readFileSync(lockfile));
   lock.packages["node_modules/picomatch"].dev = false;
   fs.writeFileSync(lockfile, JSON.stringify(lock));
   assert.equal(decision().passed, false);

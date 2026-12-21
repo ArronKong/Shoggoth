@@ -74,11 +74,21 @@ for (const incomplete of [false, true])
         assert.equal(next.status, "running", next.errorCode);
         assert.notEqual(next.runtimeSessionRef.sessionId, oldNative);
         assert.equal(current.sessionKey, session.sessionKey);
-        const original = raw.lastInjectedItems.items[0].content[0].text;
+        const original = raw.lastInjectedItems.items
+          .filter((item) => item.role === "user")
+          .flatMap((item) => item.content)
+          .map((content) => content.text)
+          .join("\n");
         assert.match(original, /ORIGINAL_XYZ/u);
         assert.match(original, /ORIGINAL_RESULT/u);
         assert.doesNotMatch(original, /NEW_REQUEST_ONLY_ONCE/u);
         assert.equal(raw.lastTurnStartParams.input[0].text, "Continue with NEW_REQUEST_ONLY_ONCE.");
+        assert.equal(
+          raw.lastThreadStartParams.developerInstructions.match(
+            /Apply thoughtful follow-through\./gu,
+          )?.length ?? 0,
+          process.env.SHOGGOTH_THOUGHTFUL_FOLLOW_THROUGH === "0" ? 0 : 1,
+        );
         await f.complete(next);
       }
     } finally {

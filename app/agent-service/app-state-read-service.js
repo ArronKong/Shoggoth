@@ -323,7 +323,6 @@ class AppStateReadService {
           pendingCommandsLocked: value.pendingCommandsLocked === true,
           mcpCredentialsLocked: value.mcpCredentialsLocked === true,
           cronAvailable: value.domainAvailability?.cron?.available === true,
-          kanbanAvailable: value.domainAvailability?.kanban?.available === true,
         },
       ];
     } else if (section === "backends") {
@@ -438,43 +437,6 @@ class AppStateReadService {
       });
       const growth = await this.inspirationService.handle("inspiration.growth.get", {});
       summary = { automaticExecutionEnabled: growth.enabled === true };
-    } else if (section === "kanban") {
-      const profiles = this.#profileMap(),
-        runs = new Map(this.#runs().map((run) => [run.id, run]));
-      const owner = (profileId) => ({
-        profileId,
-        backendId: text(profiles.get(profileId)?.backendId, 128),
-        agentId: text(profiles.get(profileId)?.agentId, 128),
-      });
-      items = [
-        ...rows(this.kanbanStore.listBoards()).map((board) => ({
-          type: "board",
-          id: board.id,
-          name: text(board.name, 512),
-          revision: resourceRevision("board", board),
-          ...owner(board.profileId),
-        })),
-        ...rows(this.kanbanStore.listCards()).map((card) => {
-          const links = rows(this.kanbanStore.listCardRunLinks(card.id)).sort(
-            (a, b) => b.createdAt - a.createdAt,
-          );
-          const run = runs.get(links[0]?.runId);
-          return {
-            type: "card",
-            id: card.id,
-            boardId: card.boardId,
-            title: text(card.title, 512),
-            revision: resourceRevision("card", card),
-            ...owner(card.profileId),
-            status: card.status,
-            archived: card.archivedAt != null,
-            runId: text(run?.id, 128),
-            runStatus: text(run?.status, 128),
-            createdAt: timestamp(card.createdAt),
-            updatedAt: timestamp(card.updatedAt),
-          };
-        }),
-      ];
     } else if (section === "runs") {
       const profiles = this.#profileMap();
       items = this.#runs().map((run) => publicRun(run, profiles.get(run.profileId)));

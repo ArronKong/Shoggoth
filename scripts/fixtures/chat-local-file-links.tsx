@@ -51,12 +51,16 @@ const imageIds = {
   user: "1".repeat(64),
   code: "2".repeat(64),
   live: "3".repeat(64),
+  inline: "7".repeat(64),
+  wrongType: "8".repeat(64),
 };
 const videoIds = { history: "4".repeat(64), corrupt: "5".repeat(64), live: "6".repeat(64) };
 const publishedFileHref = (id: string) => publishedHref.replace(publishedId, id);
 const publishedFiles = new Map([
   [imageIds.first, { name: "草地与薄云-1x1.png", mimeType: "image/png", status: "available" }],
   [imageIds.second, { name: "另一张图.PNG", mimeType: null, status: "available" }],
+  [imageIds.inline, { name: "历史图片.png", mimeType: "image/png", status: "available" }],
+  [imageIds.wrongType, { name: "非图片.png", mimeType: "text/html", status: "available" }],
   [imageIds.missing, { name: "已移动.png", mimeType: "image/png", status: "missing" }],
   [imageIds.corrupt, { name: "损坏.png", mimeType: "image/png", status: "available" }],
   [imageIds.live, { name: "新回复.png", mimeType: "image/png", status: "available" }],
@@ -66,11 +70,12 @@ const publishedFiles = new Map([
 ]);
 const historyImages = [
   "图片已生成。",
+  `![历史图片](${publishedFileHref(imageIds.inline)}) ![同一张](${location.origin}${publishedFileHref(imageIds.inline)}&preview=1)`,
   `[下载 PNG 原图](${publishedFileHref(imageIds.first)})、[另一张图](${publishedFileHref(imageIds.second)})`,
-  `[同一张原图](${location.origin}${publishedFileHref(imageIds.first)}&preview=1)`,
-  `[文件已移动](${publishedFileHref(imageIds.missing)})、[图片已损坏](${publishedFileHref(imageIds.corrupt)})`,
+  `[同一张原图](${location.origin}${publishedFileHref(imageIds.first)}&preview=1) ![重复](${publishedFileHref(imageIds.first)})`,
+  `![文件已移动](${publishedFileHref(imageIds.missing)})、[图片已损坏](${publishedFileHref(imageIds.corrupt)})、![类型不符](${publishedFileHref(imageIds.wrongType)})`,
   `\`[示例](${publishedFileHref(imageIds.code)})\``,
-  `\`\`\`md\n[示例](${publishedFileHref(imageIds.code)})\n\`\`\``,
+  `\`\`\`md\n![示例](${publishedFileHref(imageIds.code)})\n\`\`\``,
   `[外部地址](https://example.com${publishedFileHref(imageIds.remote)})`,
 ].join("\n\n");
 const ideaId = "file-idea";
@@ -82,7 +87,7 @@ const messages = [
   {
     id: "user-files",
     role: "user",
-    content: `请整理 ${paths[0]}，完成后把报告和数据文件发给我。\n\n[用户消息中的链接](${publishedFileHref(imageIds.user)})`,
+    content: `请整理 ${paths[0]}，完成后把报告和数据文件发给我。\n\n[用户消息中的链接](${publishedFileHref(imageIds.user)}) ![用户图片](${publishedFileHref(imageIds.user)})`,
   },
   {
     id: "assistant-files",
@@ -201,7 +206,7 @@ const groupHistory = [
     id: "summary-file",
     seq: 2,
     author: { kind: "member", memberId: "shoggoth" },
-    body: `正式文件和评审均已完成。\n\n原成果入口：[reminder-plan.md](<${paths[6]}>)\n\n[查看图](${publishedFileHref(imageIds.first)})、[历史动画](${publishedFileHref(videoIds.history)})`,
+    body: `正式文件和评审均已完成。\n\n原成果入口：[reminder-plan.md](<${paths[6]}>)\n\n![查看图](${publishedFileHref(imageIds.first)})、[历史动画](${publishedFileHref(videoIds.history)})、[另一张图](${publishedFileHref(imageIds.second)})`,
   },
   {
     id: "attachment-only",
@@ -310,6 +315,11 @@ class FixtureSocket {
 state.WebSocket = FixtureSocket;
 state.fetch = async (url: unknown, init?: RequestInit) => {
   const pathname = String(url);
+  if (
+    pathname.startsWith("/__api/connectors/mcp/requests") ||
+    pathname.startsWith("/__api/connectors/mcp/watch-connect")
+  )
+    return json({ items: [] });
   if (pathname.includes(`/managed-files/${publishedId}/locate?`)) {
     check(init?.method === "POST", "published file lookup uses the protected route");
     return json({ path: downloadedPdf });
@@ -542,10 +552,46 @@ async function checkImagePreviews(scope: string, ids: string[], open = false) {
     );
     original()!.click();
     check(original(), "clicking inside the image leaves the viewer open");
+    const previous = document.querySelector<HTMLButtonElement>(".chat-lightbox__nav.is-prev");
+    const next = document.querySelector<HTMLButtonElement>(".chat-lightbox__nav.is-next");
+    const count = () => document.querySelector(".chat-lightbox__count")?.textContent;
+    const page = (i: number) =>
+      wait(
+        () =>
+          original()?.src === images[i].src &&
+          original()!.complete &&
+          original()!.naturalWidth > 0 &&
+          count() === `${i + 1} / ${images.length}`,
+        `lightbox page ${i + 1} in ${scope}, initial counter ${count()}`,
+      );
+    if (images.length > 1) {
+      check(
+        previous?.getAttribute("aria-label") && next?.getAttribute("aria-label"),
+        "both gallery controls are labeled",
+      );
+      await page(0);
+      next!.click();
+      await page(1);
+      previous!.click();
+      await page(0);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+      await page(images.length - 1);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+      await page(0);
+      for (const deltaX of [12, 40, 65, 52])
+        original()!.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true }));
+      await page(1);
+    } else {
+      check(
+        !previous && !next && !count(),
+        "single images do not borrow other replies or video covers",
+      );
+    }
     lightboxCloseButton().click();
     await wait(() => !original(), "top-right button closes the original image viewer");
-    images[0].closest("button")!.click();
+    images.at(-1)!.closest("button")!.click();
     await wait(original, "reopen the image viewer");
+    if (images.length > 1) await page(images.length - 1);
     document.querySelector<HTMLElement>(".chat-lightbox")!.click();
     await wait(() => !original(), "clicking outside the image closes the viewer");
   }
@@ -600,6 +646,10 @@ async function checkVideoPreview(scope: string, id: string, play = false) {
     () => player()?.controls && !player()!.paused && player()!.currentTime > 0.05,
     "clicking the cover starts playback",
   );
+  check(
+    !document.querySelector(".chat-lightbox__nav, .chat-lightbox__count"),
+    "video playback has no image controls",
+  );
   const video = player()!;
   video.pause();
   const position = video.duration * 0.75;
@@ -622,8 +672,9 @@ async function checkVideoPreview(scope: string, id: string, play = false) {
 
 state.runFixture = async () => {
   await wait(() => links().length === paths.length, "user and assistant paths");
+  const historyIds = [imageIds.inline, imageIds.first, imageIds.second];
   await wait(
-    () => imagePreviews(".chat-thread").length === 2,
+    () => imagePreviews(".chat-thread").length === historyIds.length,
     "initial history images displayed automatically",
   );
   const latestPreview = imagePreviews(".chat-thread").at(-1)!;
@@ -633,7 +684,39 @@ state.runFixture = async () => {
       document.querySelector(".chat-composer")!.getBoundingClientRect().top,
     "the latest history thumbnail clears the composer without scrolling",
   );
-  await checkImagePreviews(".chat-thread", [imageIds.first, imageIds.second], true);
+  await checkImagePreviews(".chat-thread", historyIds, true);
+  check(
+    !document.querySelector('.chat-thread img.markdown-inline-image[src*="/managed-files/"]'),
+    "same-origin Markdown images never bypass checked previews or render a second inline image",
+  );
+  const nested = toSanitizedMarkdownHtml(
+    `[![封面](${publishedFileHref(imageIds.inline)})](${webGuideHref})`,
+    true,
+  );
+  check(
+    nested.includes(`href="${webGuideHref}"`) && !nested.includes("/managed-files/"),
+    "image inside a link preserves its outer destination",
+  );
+  const gallery = `### 🌸 春\n![春](${publishedFileHref(imageIds.first)})\n\n### 夏\n![夏](${publishedFileHref(imageIds.second)})`;
+  const captions = document.createElement("div");
+  captions.innerHTML = toSanitizedMarkdownHtml(gallery, true);
+  check(
+    captions.childElementCount === 1 &&
+      captions.textContent?.trim().replace(/\s+/g, " ") === "🌸 春 夏" &&
+      Array.from(captions.querySelectorAll("a"), (a) => a.getAttribute("href")).join() ===
+        [imageIds.first, imageIds.second].map(publishedFileHref).join(),
+    "image-only history keeps each repeated title once as an ordered file link",
+  );
+  for (const mixed of [
+    gallery + "\n\n其他说明",
+    gallery.replace("![夏]", "![湖面上的帆船]"),
+    gallery.replace("### 夏", "### **夏**"),
+  ]) {
+    check(
+      toSanitizedMarkdownHtml(mixed, true).includes("<h3>"),
+      "mixed replies retain headings, prose and distinct descriptions",
+    );
+  }
   await checkVideoPreview(".chat-thread", videoIds.history, true);
   await wait(() => state.previewLookups.includes(videoIds.corrupt), "corrupt video checked");
   check(
@@ -644,17 +727,16 @@ state.runFixture = async () => {
       ),
     "bad video keeps the original link",
   );
+  const unavailable = [imageIds.missing, imageIds.corrupt, imageIds.wrongType];
   await wait(
-    () =>
-      state.previewLookups.includes(imageIds.missing) &&
-      state.previewLookups.includes(imageIds.corrupt),
+    () => unavailable.every((id) => state.previewLookups.includes(id)),
     "unavailable images checked",
   );
   check(
-    imagePreviews(".chat-thread").length === 2,
+    imagePreviews(".chat-thread").length === historyIds.length,
     "unavailable images do not render broken thumbnails",
   );
-  for (const id of [imageIds.missing, imageIds.corrupt]) {
+  for (const id of unavailable) {
     check(
       document.querySelector(`.chat-thread .chat-bubble a[href="${publishedFileHref(id)}"]`),
       "original link survives preview failure",
@@ -706,6 +788,15 @@ state.runFixture = async () => {
   await wait(
     () => state.revealCalls.at(-1) === `/tmp/${publishedFiles.get(imageIds.first)!.name}`,
     "image Finder action",
+  );
+  document
+    .querySelector<HTMLAnchorElement>(
+      `.chat-thread .chat-bubble a[href="${publishedFileHref(imageIds.inline)}"]`,
+    )!
+    .click();
+  await wait(
+    () => state.revealCalls.at(-1) === `/tmp/${publishedFiles.get(imageIds.inline)!.name}`,
+    "Markdown image label reveals the original",
   );
   check(window.location.hash === initialHash, "revealing files must not navigate the chat");
   const beforeChatAttachment = state.revealCalls.length;
@@ -771,7 +862,7 @@ state.runFixture = async () => {
     }
   };
   await checkInspirationLinks(".chat-thread");
-  await checkImagePreviews(".chat-thread", [imageIds.first, imageIds.second]);
+  await checkImagePreviews(".chat-thread", historyIds);
   await checkVideoPreview(".chat-thread", videoIds.history);
 
   state.failReveal = true;
@@ -804,7 +895,7 @@ state.runFixture = async () => {
   state.liveMessage = {
     id: "assistant-live-media",
     role: "assistant",
-    content: `完成\n\n[新回复的原图](${publishedFileHref(imageIds.live)})、[新回复的视频](${publishedFileHref(videoIds.live)})`,
+    content: `完成\n\n![新回复的原图](${publishedFileHref(imageIds.live)})、[新回复的视频](${publishedFileHref(videoIds.live)})`,
   };
   state.socket.emit({
     type: "event",
@@ -820,7 +911,7 @@ state.runFixture = async () => {
     .click();
   const immersive = '[data-testid="immersive-chat"]';
   await wait(() => links(immersive).length >= paths.length, "immersive paths");
-  await checkImagePreviews(immersive, [imageIds.first, imageIds.second], true);
+  await checkImagePreviews(immersive, historyIds, true);
   await checkVideoPreview(immersive, videoIds.history, true);
   check(
     fileButtons(immersive).length === 0,
@@ -982,7 +1073,7 @@ state.runFixture = async () => {
   const groupRow = (seq: number) =>
     document.querySelector<HTMLElement>(`[data-group-timeline] [data-seq="${seq}"]`)!;
   await wait(() => groupRow(6), "real group message timeline");
-  await checkImagePreviews('[data-seq="2"]', [imageIds.first], true);
+  await checkImagePreviews('[data-seq="2"]', [imageIds.first, imageIds.second], true);
   await checkVideoPreview('[data-seq="2"]', videoIds.history, true);
   check(
     fileButtons("[data-group-timeline]").length === 0,

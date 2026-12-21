@@ -458,10 +458,13 @@ const upstreamUrl = `ws://127.0.0.1:${upstreamHttp.address().port}`;
 
 // --- proxy ------------------------------------------------------------------
 const registry = new BackendRegistry();
+const chatPrivacy = require("../app/core/chat-privacy.json");
+let prepareCount = 0;
 // This routing fixture has no Service process. Supply its explicit preparation
 // dependency; the production owner's scanner is exercised by the secret E2E.
 registry.setChatSecretOwner({
   async chatSecretRequest(action, input) {
+    prepareCount++;
     if (action !== "prepare") throw new Error("Unexpected secret action");
     if (input.text === "fixture mediation unavailable")
       throw Object.assign(new Error("Local processing unavailable"), {
@@ -1285,6 +1288,11 @@ try {
   // 2. chat.send to foreign session: local res + delta + final events.
   const sendUpstreamBefore = upstreamReceived.filter((f) => f.method === "chat.send").length;
   const unavailableBefore = sendCalls.length;
+  check(
+    "ordinary sends do not depend on credential preparation",
+    !chatPrivacy.enabled && prepareCount === 0,
+  );
+  chatPrivacy.enabled = true;
   send({
     type: "req",
     id: "secret-unavailable",
@@ -1330,6 +1338,8 @@ try {
       !JSON.stringify(diskFull).includes("Private storage path") &&
       sendCalls.length === unavailableBefore,
   );
+  chatPrivacy.enabled = false;
+  const callsBeforeDirect = prepareCount;
   // UI sends `idempotencyKey` in the real chat.send params (not `runId`).
   send({
     type: "req",
@@ -1345,6 +1355,10 @@ try {
   });
   const sendRes = await waitFor((f) => f.type === "res" && f.id === "s1", "chat.send res");
   check("chat.send answered ok", sendRes.ok === true && sendRes.payload?.status === "started");
+  check(
+    "direct send skips privacy preparation",
+    callsBeforeDirect === 2 && prepareCount === callsBeforeDirect,
+  );
   check(
     "chat.send passes idempotencyKey to backend",
     sendCalls.at(-1)?.idempotencyKey === "run-zzz",

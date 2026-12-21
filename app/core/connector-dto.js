@@ -542,7 +542,7 @@ function watchConnectCard(r) {
   if (
     !exact(r, ["setupId", "toolkit", "status"], ["authorizationUrl", "accounts", "errorCode"]) ||
     !watchSetupId(r.setupId) ||
-    !["gmail", "github"].includes(r.toolkit) ||
+    !["gmail", "github", "agently-mail"].includes(r.toolkit) ||
     ![
       "ready",
       "signIn",
@@ -553,6 +553,13 @@ function watchConnectCard(r) {
       "continued",
       "failed",
     ].includes(r.status)
+  )
+    return false;
+  if (
+    r.toolkit === "agently-mail" &&
+    (r.authorizationUrl !== undefined ||
+      !["chooseAccount", "connecting", "continuing", "continued", "failed"].includes(r.status) ||
+      (r.status === "chooseAccount" && !Array.isArray(r.accounts)))
   )
     return false;
   if (
@@ -570,7 +577,12 @@ function watchConnectCard(r) {
       (Array.isArray(r.accounts) &&
         r.accounts.length <= 50 &&
         r.accounts.every(
-          (a) => exact(a, ["id", "name"]) && text(a.id, 200) && text(a.name, 384),
+          (a) =>
+            exact(a, ["id", "name"]) &&
+            text(a.id, 200) &&
+            text(a.name, 384) &&
+            (r.toolkit !== "agently-mail" ||
+              (/^[a-z][a-z0-9_-]{0,47}$/u.test(a.id) && !!a.name.trim())),
         ))) &&
     (r.errorCode === undefined || id(r.errorCode))
   );

@@ -57,12 +57,18 @@ export async function* exercisePermissions(immersive) {
   yield { action: "gmail-permissions" };
   await wait(button, "Open Gmail permissions");
   check(!row.email && button().textContent === t("enable"), "Default off");
+  check(
+    button().classList.contains("btn-dark") &&
+      getComputedStyle(button()).backgroundImage === "none",
+    "Gmail enable uses the monochrome action",
+  );
   yield "permissions-off";
   yield { action: "gmail-permission" };
   await wait(() => calls === 1 && !button()?.disabled, "Canceled");
   check(!row.email && button().textContent === t("enable"), "Cancel leaves permission off");
   yield { action: "gmail-permission" };
   await wait(() => modal()?.textContent.includes(t("enabled")), "Allowed");
+  check(button().classList.contains("btn-secondary"), "Gmail revoke uses an outlined action");
   check(
     modal().scrollWidth <= modal().clientWidth + 1 &&
       modal().textContent.includes(row.email) &&

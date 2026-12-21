@@ -1,3 +1,4 @@
+import { IconPlus, IconSearch } from "./ActionIcons";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Liquid } from "liquid-gooey";
@@ -18,27 +19,14 @@ const TAB_KEYS = [
 ] as const;
 
 function MorphIcon({ name }: { name: (typeof MORPH_ITEMS)[number]["icon"] }) {
-  if (name === "search") {
-    return (
-      <svg viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx="8.5" cy="8.5" r="4.5" />
-        <path d="m12 12 4 4" />
-      </svg>
-    );
-  }
-  if (name === "share") {
-    return (
-      <svg viewBox="0 0 20 20" aria-hidden="true">
-        <circle cx="5" cy="10" r="2" />
-        <circle cx="14.5" cy="5" r="2" />
-        <circle cx="14.5" cy="15" r="2" />
-        <path d="m6.8 9 5.9-3M6.8 11l5.9 3" />
-      </svg>
-    );
-  }
+  if (name === "search") return <IconSearch size={18} />;
+  if (name === "spark") return <IconPlus size={18} />;
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M10 3v14M3 10h14" />
+      <circle cx="5" cy="10" r="2" />
+      <circle cx="14.5" cy="5" r="2" />
+      <circle cx="14.5" cy="15" r="2" />
+      <path d="m6.8 9 5.9-3M6.8 11l5.9 3" />
     </svg>
   );
 }

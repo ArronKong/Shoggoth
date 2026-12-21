@@ -241,6 +241,7 @@ async function fixture({
     "../app/manage-ui/src/components/McpConnectionRequests.tsx",
     {
       ...common,
+      "./ActionIcons": load("../app/manage-ui/src/components/ActionIcons.tsx"),
       "../lib/useStickyState": sticky,
       "../lib/usePendingConnectors": pending,
       "../pages/McpConnectorDialog": { __esModule: true, default: Dialog },

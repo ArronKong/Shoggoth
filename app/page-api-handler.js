@@ -132,13 +132,24 @@ function createPageApiHandler({ store, registry } = {}) {
         const id = url.searchParams.get("id") || "";
         if (!id) return sendJson(res, 400, { ok: false, error: "missing id" });
         const metadataOnly = url.searchParams.get("metadata") === "1";
-        const remote = await tryRegistry((reg) => reg.getPage(id, { metadataOnly }));
+        const includeChat = metadataOnly && url.searchParams.get("chat") === "1";
+        const revision =
+          includeChat && url.searchParams.has("revision")
+            ? Number(url.searchParams.get("revision"))
+            : undefined;
+        if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) {
+          return sendJson(res, 400, { ok: false, error: "invalid revision" });
+        }
+        const remote = await tryRegistry((reg) =>
+          reg.getPage(id, { metadataOnly, ...(includeChat && { includeChat, revision }) }),
+        );
         if (metadataOnly) {
-          const page = remote ? remote.page : await getFallbackStore().getPage(id);
+          const page = remote ? remote.page : await getFallbackStore().getPage(id, revision);
           if (!page) return sendJson(res, 404, { ok: false, error: "page not found" });
           res.setHeader("Cache-Control", "no-store");
           return sendJson(res, 200, {
             ok: true,
+            ...(includeChat && remote?.chat && { chat: remote.chat }),
             page: {
               id: page.id,
               revision: page.revision,

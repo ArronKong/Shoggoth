@@ -56,7 +56,9 @@ try {
   );
   const { localFilePathFromHref, relativeSessionFilePathFromHref, findLocalFileLinks } =
     createRequire(import.meta.url)(outfile);
-  const { md, sessionImageLinksInMarkdown } = createRequire(import.meta.url)(markdownOutfile);
+  const { md, managedAgentFileLinksInMarkdown, sessionImageLinksInMarkdown } = createRequire(
+    import.meta.url,
+  )(markdownOutfile);
   const { internalAppHashFromHref, isRetiredPageStudioHref } = createRequire(import.meta.url)(
     appLinksOutfile,
   );
@@ -324,6 +326,35 @@ try {
   assert.doesNotMatch(md.render("/Users/example/a.txt `~/Desktop/b.txt`"), /data-local-path/);
 
   const currentHref = "http://127.0.0.1:18799/#/chat";
+  const managed = (id) =>
+    `/__api/agents/files/managed-files/${id.repeat(64)}/content?backend=shoggoth`;
+  const seasons = `### 🌸 春\n![春](${managed("a")})\n\n### ⛵ 夏\n![夏](${managed("b")})\n\n### ❄️ 冬\n![冬](${managed("c")})`;
+  const previews = managedAgentFileLinksInMarkdown(
+    [seasons, `[原图](${managed("b")}) ![重复](http://127.0.0.1:18799${managed("a")}&preview=1)`],
+    currentHref,
+  );
+  assert.deepEqual(
+    [...previews.values()],
+    ["a", "b", "c"].map((id) => ({
+      agentId: "files",
+      backend: "shoggoth",
+      fileId: id.repeat(64),
+    })),
+    "managed images and links share preview identity and retain the first appearance order",
+  );
+  assert.equal(
+    managedAgentFileLinksInMarkdown(
+      [
+        `![外站](https://example.com${managed("a")}) ![其他端口](http://127.0.0.1:18800${managed("a")})`,
+        `![无后端](${managed("a").split("?")[0]}) ![无效](${managed("x")})`,
+        `\`![行内代码](${managed("a")})\`\n\n~~~md\n![示例](${managed("b")})\n~~~`,
+        `纯文本 ${managed("c")}`,
+      ],
+      currentHref,
+    ).size,
+    0,
+    "only explicit same-origin managed references supply previews",
+  );
   for (const oldPageHref of [
     "#/pages?id=report",
     "/pages?id=report",

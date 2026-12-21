@@ -29,6 +29,157 @@ async function enter(f, text = quote, session) {
   await f.finish(input);
   return input;
 }
+// The foreground may finish its write after the idle reader has captured a
+// proof. Exercise that boundary without relying on a particular event loop.
+function afterQuickRead(engine, change) {
+  const read = engine.review.withReviewReadView.bind(engine.review);
+  let reads = 0;
+  engine.review.withReviewReadView = async (...args) => {
+    const snapshot = await read(...args);
+    if (snapshot?.rows && snapshot.proof) await change(++reads);
+    return snapshot;
+  };
+  return () => reads;
+}
+test("quick selection refreshes a stale preflight once, with one reservation and one generation", async (t) => {
+  const f = await fixture(t, { ...settings, sharedUserProfile: true }),
+    engine = f.owner.insights;
+  const source = await enter(f);
+  const reads = afterQuickRead(engine, async (n) => {
+    if (n === 1) f.noise(source.session);
+  });
+  let calls = 0;
+  engine.review.generate = async ({ assertCurrent }) => {
+    calls++;
+    assertCurrent();
+    return model();
+  };
+  assert.equal(await engine.process(A), 1);
+  assert.equal(reads(), 2);
+  assert.equal(calls, 1);
+  assert.equal(engine.db(A).prepare("SELECT count(*) n FROM insight_calls").get().n, 1);
+  assert.equal(await engine.process(A), 0);
+  assert.equal(calls, 1);
+});
+test("a concurrent shared save is read back before quick selection and consumes no slot", async (t) => {
+  const f = await fixture(t, { ...settings, sharedUserProfile: true }),
+    engine = f.owner.insights;
+  await enter(f);
+  const reads = afterQuickRead(engine, async (n) => {
+    if (n === 1)
+      await f.owner.propose({
+        profileId: f.B,
+        scope: "user",
+        classification: "explicit",
+        content: quote,
+        sourceRefs: ["user-edit:" + crypto.randomUUID()],
+      });
+  });
+  let calls = 0;
+  engine.review.generate = async () => {
+    calls++;
+    return model();
+  };
+  assert.equal(await engine.process(A), 0);
+  assert.equal(reads(), 2);
+  assert.equal(calls, 0);
+  assert.equal(engine.db(A).prepare("SELECT count(*) n FROM insight_calls").get().n, 0);
+  assert.equal(
+    engine.db(A).prepare("SELECT count(*) n FROM insight_input WHERE op IS NULL").get().n,
+    0,
+  );
+});
+test("refresh cannot select the original quote after the source session disables capture", async (t) => {
+  const f = await fixture(t, settings),
+    engine = f.owner.insights;
+  const source = await enter(f);
+  const reads = afterQuickRead(engine, async (n) => {
+    if (n !== 1) return;
+    const scope = f.owner.activeMemoryCommands.scope(source.run.sourceId);
+    const store = scope.api.runtime.state.openKeyedStore({
+      namespace: "session-toggles",
+      maxEntries: 10_000,
+    });
+    await store.register(scope.key, {
+      sessionKey: scope.canonical,
+      disabled: true,
+      updatedAt: f.now(),
+    });
+    assert.equal(scope.observe().value.disabled, true);
+  });
+  let calls = 0;
+  engine.review.generate = async () => {
+    calls++;
+    return model();
+  };
+  assert.equal(await engine.process(A), 0);
+  assert.equal(reads(), 2);
+  assert.equal(calls, 0);
+  assert.equal(
+    engine.db(A).prepare("SELECT count(*) n FROM insight_input WHERE selected=1").get().n,
+    0,
+  );
+});
+test("preflight rechecks the day limit before reserving a refreshed batch", async (t) => {
+  const f = await fixture(t, settings),
+    engine = f.owner.insights;
+  const source = await enter(f),
+    db = engine.db(A);
+  const reads = afterQuickRead(engine, (n) => {
+    if (n !== 1) return;
+    f.noise(source.session);
+    const day = f.owner.sessionCapture.day(A, f.now()).day;
+    for (let i = 0; i < 4; i++)
+      db.prepare("INSERT INTO insight_calls VALUES(?,?,?,?)").run(
+        crypto.randomUUID(),
+        day,
+        f.now(),
+        "reserved",
+      );
+  });
+  let calls = 0;
+  engine.review.generate = async () => {
+    calls++;
+    return model();
+  };
+  assert.equal(await engine.process(A), 0);
+  assert.equal(reads(), 1);
+  assert.equal(calls, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM insight_calls").get().n, 4);
+  assert.equal(db.prepare("SELECT op FROM insight_input").get().op, "daily-limit");
+});
+test("continued revision churn fails closed before reservation, late changes discard without a second request", async (t) => {
+  const f = await fixture(t, settings),
+    engine = f.owner.insights;
+  const source = await enter(f);
+  const reads = afterQuickRead(engine, (n) => {
+    if (n <= 2) f.noise(source.session);
+  });
+  let calls = 0;
+  engine.review.generate = async () => {
+    calls++;
+    f.noise(source.session);
+    return model();
+  };
+  await assert.rejects(engine.process(A), { code: "MEMORY_REVISION_CONFLICT" });
+  assert.equal(reads(), 2);
+  assert.equal(calls, 0);
+  assert.equal(
+    engine.db(A).prepare("SELECT count(*) n FROM insight_input WHERE op IS NULL").get().n,
+    1,
+  );
+  assert.equal(await engine.process(A), 0);
+  assert.equal(await engine.process(A), 0);
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    engine
+      .db(A)
+      .prepare("SELECT result FROM insight_calls")
+      .all()
+      .map((x) => x.result),
+    ["discarded"],
+  );
+});
 test("default private turns, idle merging, restart, scoped injection, expiry", async (t) => {
   const { send, runtimePool } = runtimeProbe();
   const f = await fixture(t, { runtimePool }),

@@ -33,13 +33,9 @@ export function investigationReason(reason: string | null) {
 
 export default function ChatInvestigationDetail({
   item,
-  status,
-  next,
   formatDeadline,
 }: {
   item: InvestigationFollowUpDetail;
-  status: string;
-  next: string;
   formatDeadline: (at: number) => string;
 }) {
   const { t, i18n } = useTranslation();
@@ -60,12 +56,8 @@ export default function ChatInvestigationDetail({
   const count = new Intl.NumberFormat(i18n.language);
   return (
     <>
-      <DetailRow label={t("chat.followUp.target")}>{item.name}</DetailRow>
       <DetailRow label={translate(item.kind)}>
         <bdi>{resource}</bdi>
-      </DetailRow>
-      <DetailRow label={t("chat.followUp.status")}>
-        {status} · {next}
       </DetailRow>
       <DetailRow label={translate("modeLabel")}>{translate(`mode.${mode}`)}</DetailRow>
       <DetailRow label={translate("version")}>

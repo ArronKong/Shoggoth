@@ -15,6 +15,7 @@ interface CronRunHandoffInput {
 }
 
 interface CronDeliveryHandoffInput {
+  outputDisposition?: "pending" | "deliver" | "silent";
   deliveryTarget?: "group";
   groupChat?: CronGroupChat;
   runId?: string;
@@ -177,6 +178,12 @@ export function selectCronRunHandoffSource(
       ? delivery?.runId === openRun.runId
       : typeof openRun.startedAt === "number" && openRun.startedAt === delivery?.startedAt;
   const exactDelivery = matches ? delivery : null;
+  if (
+    exactDelivery?.outputDisposition === "silent" ||
+    exactDelivery?.outputDisposition === "pending"
+  ) {
+    return { sessionKey: null, report: null };
+  }
   const groupBound =
     openRun.deliveryTarget === "group" || exactDelivery?.deliveryTarget === "group";
   const groupChat = exactDelivery ? exactDelivery.groupChat : openRun.groupChat;
@@ -186,7 +193,7 @@ export function selectCronRunHandoffSource(
       : canonicalCronSessionKey(openRun.agentId, exactDelivery?.sessionKey || openRun.sessionKey),
     report: groupBound
       ? firstNonBlankText(
-          exactDelivery?.fullText,
+          exactDelivery?.groupChat ? exactDelivery.fullText : undefined,
           exactDelivery?.groupChat ? exactDelivery.summary : undefined,
           !exactDelivery && openRun.groupChat ? openRun.summary : undefined,
         )

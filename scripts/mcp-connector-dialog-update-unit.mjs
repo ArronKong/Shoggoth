@@ -720,6 +720,64 @@ console.log(
   }
 }
 
+// A failed authorization cannot mask the newer probe's network error or a recovery.
+{
+  const originalApi = { ...api };
+  const current = {
+    ...server,
+    status: "failed",
+    auth: { kind: "oauth-dcr" },
+    lastCheck: { toolCount: 0, errorCode: "MCP_SERVER_URL_INVALID" },
+  };
+  let dialog,
+    attempts = 0;
+  Object.assign(api, {
+    formatMcpError: ({ code }) => code,
+    startMcpSignIn: async () => ({
+      signInId: "case",
+      status: "failed",
+      errorCode: "MCP_OAUTH_EXPIRED",
+    }),
+    verifyMcpConnector: async () => ({
+      revision: 10,
+      server:
+        ++attempts === 1
+          ? { ...current, lastCheck: { toolCount: 0, errorCode: "MCP_OAUTH_DNS_BLOCKED" } }
+          : { ...current, status: "ready", lastCheck: { toolCount: 2, errorCode: null } },
+    }),
+  });
+  const click = (key) =>
+    Renderer.act(async () =>
+      dialog.root
+        .findAllByType("button")
+        .find((b) => b.props.children === "mcpConnectors." + key)
+        .props.onClick(),
+    );
+  const text = () => JSON.stringify(dialog.toJSON());
+  try {
+    await Renderer.act(async () => {
+      dialog = Renderer.create(
+        React.createElement(mod.default, { server: current, onClose() {}, onChanged() {} }),
+      );
+    });
+    assert.match(text(), /MCP_SERVER_URL_INVALID/);
+    assert.doesNotMatch(text(), /mcpConnectors.failedHint/);
+    await click("flow.reconnect");
+    assert.match(text(), /MCP_OAUTH_EXPIRED/);
+    assert.doesNotMatch(text(), /MCP_SERVER_URL_INVALID/);
+    await click("flow.saveConnect");
+    assert.match(text(), /MCP_OAUTH_DNS_BLOCKED/);
+    assert.doesNotMatch(text(), /MCP_OAUTH_EXPIRED/);
+    await click("verify");
+    assert.match(text(), /mcpConnectors.flow.connected/);
+    assert.doesNotMatch(text(), /MCP_OAUTH_/);
+    console.log("PASS OAuth retry replaces an old failure with the new check result");
+  } finally {
+    if (dialog) await Renderer.act(async () => dialog.unmount());
+    Object.assign(api, originalApi);
+  }
+}
+
 // Recommended official remotes use the normal custom connector flow when the
 // registry does not publish their OAuth configuration. Opening never installs.
 {
@@ -1101,13 +1159,15 @@ console.log(
   let state = "missing",
     phase,
     saved,
-    dialog;
+    dialog,
+    gmailSendMissing = true;
   Object.assign(api, {
     getGoogleWorkspaceStatus: async () => ({
       state,
       configured: state === "signedIn",
       phase,
       enableApisUrl,
+      gmailSendMissing,
     }),
     changeGoogleWorkspaceSetup: async (action) => {
       actions.push(action);
@@ -1184,6 +1244,12 @@ console.log(
     assert.deepEqual(actions, ["install", "import"]);
     assert.equal(added.length, 1);
     assert.ok(button("flow.done"));
+    await click("flow.configure");
+    assert.match(JSON.stringify(dialog.toJSON()), /googleWorkspace.gmailSendMissing/);
+    assert.ok(button("googleWorkspace.authorizeWrite"));
+    gmailSendMissing = false;
+    await focus();
+    assert.doesNotMatch(JSON.stringify(dialog.toJSON()), /googleWorkspace.gmailSendMissing/);
     console.log(
       "PASS Workspace Personal mode: automatic CLI install, desktop import, browser progress, attach and existing-login reuse",
     );

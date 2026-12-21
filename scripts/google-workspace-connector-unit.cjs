@@ -19,6 +19,7 @@ const { validateConnectorParams, validateConnectorResult } = require("../app/cor
 const { validateDesktopPreset } = require("../app/agent-service/mcp-desktop-presets");
 const { GoogleWorkspaceSetup, googleWorkspaceStatus } = require("../app/google-workspace-setup");
 const {
+  GoogleWorkspaceCliClient,
   resolveGoogleWorkspaceCli,
   signedIn,
 } = require("../app/agent-service/google-workspace-cli");
@@ -95,6 +96,88 @@ test("the Google Cloud bulk link covers all 17 APIs and Workspace recognizes sco
       }),
     { code: "MCP_SERVER_PATH_INVALID" },
   );
+});
+
+test("Gmail checks live scopes for new messages, replies and forwarding without changing other Workspace approvals", async (t) => {
+  const client = new GoogleWorkspaceCliClient({ command: process.execPath }, {});
+  t.after(() => client.close());
+  let status = "Logged in as the following user:\nprivate@example.test";
+  const grant = (scope) => {
+    status =
+      "Granted the following scopes:\r\n  - " +
+      (scope.startsWith("https:") ? scope : "https://www.googleapis.com/auth/" + scope) +
+      "\r\n";
+  };
+  const requests = [];
+  client.run = async (argv, options) => {
+    if (argv[0] === "auth") {
+      assert.deepEqual(argv, ["auth", "status"]);
+      return status;
+    }
+    if (argv[1] === "--help")
+      return "Available Commands:\n  send_message  Send.\n  reply  Reply.\n  forward  Forward.";
+    if (argv[2] === "--help") return "Usage:\n  send\nFlags:\n  --to stringArray  Recipients.";
+    assert.equal(options.business, true);
+    requests.push(argv);
+    return "fixture";
+  };
+  const invoke = (action, options, service = "gmail") =>
+    client.callTool("run_action", { service, action, parameters: {} }, options);
+  const approval = { requestApproval: async () => true };
+  const discover = async () =>
+    (await client.listTools()).find((tool) => tool.name === "run_action").description;
+  const unknown = await discover();
+  assert.match(unknown, /not reported/u);
+  assert.doesNotMatch(unknown, /private@example/u);
+  await assert.rejects(invoke("send_message"), { code: "MCP_TOOL_CONFIRMATION_REQUIRED" });
+  grant("gmail.readonly");
+  const readonly = await discover();
+  assert.match(readonly, /gmail\.send.*授权读写权限/u);
+  assert.match(
+    JSON.parse((await client.callTool("list_actions", { service: "gmail" })).content[0].text)
+      .forward,
+    /gmail\.modify/u,
+  );
+  const help = await client.callTool("describe_action", {
+    service: "gmail",
+    action: "send_message",
+  });
+  assert.match(help.content[0].text, /gmail\.send.*修改连接设置.*其他设置.*授权读写权限/su);
+  assert.match(help.content[0].text, /--to stringArray/u);
+  const blocked = async (action) => {
+    const before = requests.length;
+    const result = await invoke(action, {
+      requestApproval: () => assert.fail("No approval before Google authorization"),
+    });
+    assert.equal(result.isError, true);
+    assert.deepEqual(result.structuredContent, {
+      code: "GOOGLE_WORKSPACE_GMAIL_SEND_REQUIRED",
+      action,
+      dispatched: false,
+    });
+    assert.equal(requests.length, before);
+  };
+  for (const action of ["send_message", "reply", "forward"]) await blocked(action);
+  await assert.rejects(invoke("send_message", {}, "chat"), {
+    code: "MCP_TOOL_CONFIRMATION_REQUIRED",
+  });
+  for (const scope of ["gmail.send", "gmail.compose", "gmail.modify", "https://mail.google.com/"]) {
+    grant(scope);
+    assert.match(await discover(), /scope granted/u);
+    await assert.rejects(invoke("send_message"), { code: "MCP_TOOL_CONFIRMATION_REQUIRED" });
+    assert.equal((await invoke("send_message", approval)).content[0].text, "fixture");
+    assert.equal((await invoke("reply", approval)).content[0].text, "fixture");
+    if (scope === "gmail.modify" || scope.startsWith("https:"))
+      assert.equal((await invoke("forward", approval)).content[0].text, "fixture");
+    else await blocked("forward");
+  }
+  grant("gmail.send.self");
+  assert.match(await discover(), /limited to gmail\.send\.self/u);
+  await blocked("reply");
+  grant("gmail.send.readonly");
+  await blocked("send_message");
+  status = "No logged in user found.";
+  await assert.rejects(invoke("send_message", approval), { code: "MCP_AUTH_REQUIRED" });
 });
 
 test("desktop setup installs once, imports via a native picker, and completes read-only browser authorization", async (t) => {
@@ -234,6 +317,7 @@ if (action === "status") {
   await waitFor((s) => s.phase === "waitingForConsent");
   fs.writeFileSync(approved, "yes");
   const connected = await waitFor((s) => s.state === "signedIn" && !s.phase);
+  assert.equal(connected.gmailSendMissing, true);
   assert.equal(connected.configured, true);
   assert.equal(signIns, 1);
   assert.equal(opened.length, 2);
@@ -473,7 +557,7 @@ else {
   assert.equal(result.server.status, "signedOut");
   const id = result.server.id;
   fs.writeFileSync(path.join(root, "signed-in"), "1");
-  assert.deepEqual(await hostStatus(), { state: "signedIn" });
+  assert.deepEqual(await hostStatus(), { state: "signedIn", gmailSendMissing: true });
   // There is no UI poll or explicit verify here. The Service must finish a detached sign-in.
   const deadline = Date.now() + 15000;
   while (store.get(id).status !== "ready" && Date.now() < deadline)
@@ -515,6 +599,16 @@ else {
       assertCurrent() {},
       invoke: (args) => invoke("run_action", args),
     };
+    const send = {
+      ...request,
+      callId: "missing-send-scope",
+      args: { service: "gmail", action: "send_message", parameters: {} },
+    };
+    const unsent = await broker.execute(send);
+    assert.equal(unsent.result.isError, true);
+    assert.equal(unsent.result.structuredContent.code, "GOOGLE_WORKSPACE_GMAIL_SEND_REQUIRED");
+    assert.match(unsent.result.content[0].text, /未提交发信请求/u);
+    assert.equal((await broker.execute(send)).recovered, true);
     const denied = await broker.execute(request);
     assert.equal(denied.result.isError, true);
     assert.equal(denied.result.structuredContent.code, "GOOGLE_WORKSPACE_PREVIEW_REQUIRED");

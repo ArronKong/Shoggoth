@@ -26,7 +26,9 @@ function load(file, stubs = {}, globals = {}) {
       module,
       require: (name) =>
         stubs[name] ||
-        (name === "../productToolLabels" || name === "../gatewayErrors.en"
+        (["../productToolLabels", "../gatewayErrors.en", "../dashboardDesignResources"].includes(
+          name,
+        )
           ? load(path.join(path.dirname(file), name + ".ts"))
           : require(name)),
       ...globals,

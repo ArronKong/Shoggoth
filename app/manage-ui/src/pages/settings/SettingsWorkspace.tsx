@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { IconChevronRight } from "../../components/ActionIcons";
 import { Option, Select } from "../../components/Field";
 import { APP_UPDATE_SECTION_ID } from "../../lib/appUpdate";
 import { companionSettings } from "../../lib/desktop-companion";
@@ -68,7 +69,6 @@ const paths = {
       <path d="M12 11v5m0-8.2V8" strokeWidth="2" />
     </>
   ),
-  next: <path d="m9 6 6 6-6 6" />,
 };
 function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) {
   return (
@@ -327,7 +327,7 @@ export default function SettingsWorkspace({
           >
             <span className="settings-service-indicator" aria-hidden="true" />
             {t(stopped ? "settings.workspace.stopped" : "settings.workspace.serviceIssue")}
-            <Icon name="next" size={14} />
+            <IconChevronRight size={14} />
           </button>
         )}
         <div className="settings-mobile-directory">
@@ -369,7 +369,7 @@ export default function SettingsWorkspace({
               aria-label={t("common.back")}
               onClick={closeDetail}
             >
-              <Icon name="next" size={20} />
+              <IconChevronRight size={20} />
             </button>
           )}
           <h2 id="settings-workspace-title">{detail?.title ?? labels[topic]}</h2>

@@ -1,3 +1,4 @@
+import actionIcons from "./helpers/load-action-icons.cjs";
 import assert from "node:assert/strict";
 import avatarModule from "./helpers/load-agent-avatar.cjs";
 import fs from "node:fs";
@@ -66,9 +67,11 @@ vm.runInNewContext(
               }
             : name === "../api/client"
               ? { getIdleInspirationAgents: () => read() }
-              : name === "../components/AgentAvatar"
-                ? avatarModule
-                : require(name),
+              : name === "../components/ActionIcons"
+                ? actionIcons
+                : name === "../components/AgentAvatar"
+                  ? avatarModule
+                  : require(name),
     module: mod,
     document,
     AbortController,

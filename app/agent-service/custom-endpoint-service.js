@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const { buildProviderPreset, normalizedApiRoot } = require("./codex-provider-service");
 const { OPENAI_RESPONSES_BASE_URL } = require("./codex-runtime-config");
-const { discoverCustomResponseModels } = require("./custom-response-models");
+const { customResponseApiRoot, discoverCustomResponseModels } = require("./custom-response-models");
 const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
 
 const OPENAI_API_ORIGIN = new URL(OPENAI_RESPONSES_BASE_URL).origin;
@@ -38,6 +38,7 @@ class CustomEndpointService {
       randomUUID,
     });
     this.tail = Promise.resolve();
+    this.incompleteCreates = new Map();
   }
 
   profiles() {
@@ -136,13 +137,28 @@ class CustomEndpointService {
         throw error("请填写有效的 Provider ID。");
       }
       const existing = this.productStore.getModelProvider(id);
+      const creationId = input.creationId;
+      if (
+        creationId !== undefined &&
+        (typeof creationId !== "string" || !/^[\w-]{1,128}$/u.test(creationId))
+      ) {
+        throw error("请重新打开新增端点窗口。");
+      }
+      const retry = this.incompleteCreates.get(id);
+      if (
+        existing &&
+        creationId &&
+        (retry?.creationId !== creationId || retry.revision !== existing.revision)
+      ) {
+        throw error("此 Provider ID 已存在，请更换后再保存。");
+      }
       if (existing) this.provider(id);
       const models = input.models ?? [input.model];
       const draft = buildProviderPreset({
         id,
         kind: "custom-responses",
         name: existing?.name ?? input.name,
-        baseUrl: input.baseUrl,
+        baseUrl: customResponseApiRoot(input.baseUrl),
         model: Array.isArray(models) ? models[0] : null,
         models,
         ...(existing?.headers ? { headers: existing.headers } : {}),
@@ -170,8 +186,21 @@ class CustomEndpointService {
         models: draft.models,
         headers: draft.headers,
       });
-      if (key) await this.providerService.setSecret({ providerId: id, secret: key });
-      await this.providerService.validate({ providerId: id, level: "protocol" });
+      this.incompleteCreates.delete(id);
+      try {
+        if (key) await this.providerService.setSecret({ providerId: id, secret: key });
+        await this.providerService.validate({ providerId: id, level: "protocol" });
+      } catch (cause) {
+        // The provider record is already written. Only this form may retry
+        // its own incomplete create, and only until that record changes.
+        const current = this.productStore.getModelProvider(id);
+        if (creationId && current && ["unverified", "invalid"].includes(current.validationStatus)) {
+          this.incompleteCreates.set(id, { creationId, revision: current.revision });
+          if (this.incompleteCreates.size > 128)
+            this.incompleteCreates.delete(this.incompleteCreates.keys().next().value);
+        }
+        throw cause;
+      }
       // Saving adds the endpoint's models to every conversation's menu; it no
       // longer replaces the assistant's default source. Only an assistant that
       // already defaults to this endpoint keeps a default model it still offers.
@@ -208,6 +237,7 @@ class CustomEndpointService {
         });
       }
       await this.providerService.delete({ providerId: id });
+      this.incompleteCreates.delete(id);
       return this.list(profile.id);
     });
   }
@@ -217,13 +247,13 @@ class CustomEndpointService {
     let key = typeof input?.apiKey === "string" ? input.apiKey.trim() : "";
     try {
       let catalogAfterSave = false;
-      if (!key && input?.id) {
+      if (!key && input?.id && !input.creationId) {
         const provider = this.productStore.getModelProvider(input.id);
         if (provider?.kind === "custom-responses" && provider.credentialRef) {
           this.provider(provider.id);
           catalogAfterSave = !canDiscoverWithSavedKey(
             provider.baseUrl,
-            normalizedApiRoot(input.baseUrl),
+            customResponseApiRoot(input.baseUrl),
           );
           if (!catalogAfterSave) key = (await this.secretStore.get(provider.credentialRef)) || "";
         }

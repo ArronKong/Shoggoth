@@ -24,6 +24,10 @@ try {
   const bundle = path.join(temp, "fixture.js");
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-rendering-performance.tsx")],
+    alias: {
+      react: path.join(uiRoot, "node_modules/react"),
+      "react-dom": path.join(uiRoot, "node_modules/react-dom"),
+    },
     bundle: true,
     format: "esm",
     define: {

@@ -512,6 +512,7 @@ const DATA_AUTHORITY_MANIFEST = Object.freeze({
       schemaVersion: 2,
       pathRules: Object.freeze([
         "stateDir/runtime-acp-ledgers/<sha256-binding-workspace>.json",
+        "stateDir/runtime-acp-ledgers/<sha256-binding-workspace>.json.contents/runtime-content/<sha256-session>/<sha256-body>.txt",
         "stateDir/runtime-acp-ledgers/<sha256-binding-workspace>.json.v1-original",
         "stateDir/runtime-acp-ledgers/<sha256-binding-workspace>.json.migration-v2.json",
       ]),

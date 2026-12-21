@@ -1,3 +1,4 @@
+import { IconChevronDown } from "./ActionIcons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getAgentRuntimeBindings, getSessionRuntime, switchSessionRuntime } from "../api/client";
@@ -151,7 +152,7 @@ export default function SessionRuntimeControl({
       >
         <span>{t("agents.sessionRuntimeSwitch")}</span>
         {current && <span className={styles.model}>{bindingName(selectedBinding)}</span>}
-        <span aria-hidden="true">⌄</span>
+        <IconChevronDown size={14} />
       </button>
       <Modal
         open={open}

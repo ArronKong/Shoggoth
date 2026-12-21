@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Chevron } from "./ControlIcons";
 import LiquidPill from "../../../manage-ui/src/components/LiquidPill";
 import filterTabs from "../../../manage-ui/src/components/FilterTabs.module.css";
 import { centerTabAtEdge } from "../../../manage-ui/src/lib/centerTabAtEdge";
@@ -164,18 +165,9 @@ export function Section({
                     aria-expanded={open}
                     onClick={() => setOpen((v) => !v)}
                   >
-                    <svg
-                      aria-hidden="true"
+                    <Chevron
                       className={`spk-section-chevron${open ? " spk-section-chevron--open" : ""}`}
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.75"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M6 3.5L10.5 8L6 12.5" />
-                    </svg>
+                    />
                     <HeadingTag className="spk-section-heading">{heading}</HeadingTag>
                   </button>
                 ) : (

@@ -8,6 +8,102 @@ const { openHandoffFixture } = require(
   path.join(ROOT, "scripts/fixtures/runtime-handoff-service.cjs"),
 );
 const { GroupChatDriver } = require(path.join(ROOT, "app/agent-service/group-chat-driver"));
+const { recoverGroupNativeResult } = require(
+  path.join(ROOT, "app/agent-service/group-native-result-recovery"),
+);
+
+for (const scenario of [
+  "verified",
+  "wrong fingerprint",
+  "unknown",
+  "duplicate",
+  "missing attempt",
+]) {
+  test(
+    "generic ACP group answer requires the original local dispatch receipt: " + scenario,
+    async () => {
+      const binding = {
+        runtime: "ext-acp",
+        runtimeProfileId: "profile",
+        runtimeAccountId: "account",
+      };
+      const marker = {
+        sessionId: "session",
+        turnId: "turn",
+        attemptId: "attempt",
+        operationId: "group-turn-one",
+        fingerprint: "a".repeat(64),
+        dispatchState: "write_attempted",
+      };
+      const run = {
+        id: "r",
+        source: "chat",
+        sourceId: "group",
+        profileId: "p",
+        status: "completed",
+        workspace: fs.realpathSync(ROOT),
+        idempotencyKey: "shoggoth:chat-send:group-turn-one",
+        finishedAt: 5,
+        runtimeSessionRef: { ...binding, sessionId: marker.sessionId },
+        runtimeTurnRef: { ...binding, sessionId: marker.sessionId, turnId: marker.turnId },
+        runtimeAttemptRef: scenario === "missing attempt" ? null : { ...binding, ...marker },
+      };
+      const execution = {
+        ...marker,
+        version: 1,
+        remoteAccepted: true,
+        frameWritten: true,
+        terminal: true,
+        unknown: scenario === "unknown",
+        stopReason: "end_turn",
+      };
+      if (scenario === "wrong fingerprint") execution.fingerprint = "b".repeat(64);
+      const turn = {
+        id: marker.turnId,
+        execution,
+        status: "completed",
+        items: [{ type: "agentMessage", phase: "final_answer", text: "verified answer" }],
+      };
+      const turns = scenario === "duplicate" ? [turn, { ...turn, id: "other" }] : [turn];
+      const events = [
+        { runId: run.id, kind: "user", content: { operationId: marker.operationId } },
+      ];
+      const recover = () =>
+        recoverGroupNativeResult({
+          run,
+          getRun: () => run,
+          assertCurrent() {},
+          assertSecretSafe() {},
+          chatSessionStore: {
+            getSession: () => ({
+              id: "local",
+              status: "ready",
+              profileId: run.profileId,
+              workspace: run.workspace,
+              runtimeSessionId: marker.sessionId,
+            }),
+          },
+          productStore: { resolveAgentRuntimeProfile: () => ({ ...binding, enabled: true }) },
+          transcriptStore: { listEvents: () => events, appendEvent: (event) => events.push(event) },
+          runtimeSessionOwnershipStore: { assertOwned() {} },
+          runtimeManager: {
+            acquire: () => ({
+              capabilities: { "turn.start.prepare": true, "session.read.scoped": true },
+              sessionRead: () => ({ session: { id: marker.sessionId, turns } }),
+            }),
+          },
+        });
+      if (scenario === "verified") {
+        await recover();
+        assert.equal(events.length, 2);
+        assert.equal(events.at(-1).content.text, "verified answer");
+      } else {
+        await assert.rejects(recover(), { code: "GROUP_TURN_RESULT_UNAVAILABLE" });
+        assert.equal(events.length, 1);
+      }
+    },
+  );
+}
 
 async function fixture(t, answer = "Original final answer; no model replay.") {
   const f = await openHandoffFixture();
@@ -241,6 +337,12 @@ const invalid = {
   "duplicate operation": (x) => {
     x.turn.items.push({ ...x.turn.items.find((item) => item.type === "userMessage") });
   },
+  "later operation": (x) => {
+    x.turn.items.unshift({ type: "userMessage", clientId: "other" });
+  },
+  "answer before user": (x) => {
+    x.turn.items.unshift(x.turn.items.pop());
+  },
   "partial history": (x) => {
     x.turn.itemsView = "summary";
   },
@@ -384,5 +486,33 @@ test("concurrent rereads restore one canonical answer and one public reply", asy
       .length,
     1,
   );
+  assert.equal(startsForOriginal(x), 1);
+});
+
+test("large commentary and async replies cannot hide a missing final, even in old journals", async (t) => {
+  const x = await fixture(t);
+  const text = "progress".repeat(65536 / 8);
+  for (const [phase, delivery] of [
+    ["commentary", "local"],
+    ["final_answer", "async"],
+  ]) {
+    x.f.service.transcriptStore.appendEvent({
+      profileId: x.run.profileId,
+      sessionId: x.session.id,
+      runId: x.run.id,
+      id: "large-" + phase,
+      kind: "assistant",
+      content: { text, phase, delivery, transcriptType: "text" },
+      runtimeRef: x.run.runtimeTurnRef,
+      contextExcluded: false,
+      occurredAt: x.run.finishedAt,
+    });
+  }
+  assert.equal(x.executor.finalText(x.run), null);
+  assert.equal(x.executor.replyMessages(x.run).length, 1);
+  assert.equal(x.executor.replyMessages(x.run)[0].final, false);
+  await x.reconcile();
+  assert.equal(x.executor.finalText(x.run), x.answer);
+  assert.equal(x.recovered().length, 1);
   assert.equal(startsForOriginal(x), 1);
 });

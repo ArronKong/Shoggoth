@@ -4,7 +4,7 @@ const { createHash } = require("node:crypto");
 const { ACTIVE_WORK_RUN_STATUSES } = require("./work-run");
 
 const MAX_STOP_IMPACT_RUNS = 50;
-const SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "proactive"]);
+const SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "proactive", "watch"]);
 
 function displayText(value, maxBytes) {
   if (typeof value !== "string" || !value.isWellFormed()) return null;

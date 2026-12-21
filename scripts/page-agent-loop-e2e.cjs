@@ -703,6 +703,7 @@ async function main() {
       params: { id: writeV1.pageId, offset: 0, maxBytes: 24 * 1024 },
     });
     assert.equal(persisted.ok, true);
+    assert.equal(Object.hasOwn(persisted, "chat"), false, "regular Page reads omit chat binding");
     assert.equal(persisted.page.revision, 2);
     assert.equal(persisted.page.title, "季度经营复盘报告（修订 v2）");
     assert.match(persisted.sourceChunk, /季度经营复盘报告（修订 v2）/);
@@ -717,9 +718,20 @@ async function main() {
       version: SERVICE_PROTOCOL_VERSION,
       token: restartedToken,
       method: "page.get",
-      params: { id: writeV1.pageId, revision: 1, offset: 0, maxBytes: 24 * 1024 },
+      params: {
+        id: writeV1.pageId,
+        revision: 1,
+        offset: 0,
+        maxBytes: 24 * 1024,
+        includeChat: true,
+      },
     });
     assert.equal(original.page.revision, 1);
+    assert.deepEqual(original.chat, {
+      sessionKey: session.sessionKey,
+      eventId: writeV1.part.sourceEventId,
+      part: 0,
+    });
     assert.equal(original.sourceChunk, VALID_TSX_V1);
 
     console.log(

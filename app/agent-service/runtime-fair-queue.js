@@ -9,9 +9,13 @@ const DEFAULT_WEIGHTS = Object.freeze({
   inspiration: 1,
   compaction: 1,
   proactive: 1,
+  watch: 1,
 });
 class RuntimeFairQueue {
   constructor({ weights = DEFAULT_WEIGHTS, agingMs = 120_000, now = Date.now } = {}) {
+    // Existing custom policies predate the watch class. Initialize it before
+    // aging, so a newly active watch does not collect the whole idle backlog.
+    if (!Object.hasOwn(weights, "watch")) weights = { ...weights, watch: DEFAULT_WEIGHTS.watch };
     if (
       !Number.isSafeInteger(agingMs) ||
       agingMs < 1 ||

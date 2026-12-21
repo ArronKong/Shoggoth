@@ -29,9 +29,27 @@ function priorCoverage(line, grams) {
 
 function advanceProvenance(previous, before, after) {
   const provenance = structuredClone(previous || { templates: {}, lineBirth: {}, receipts: {} });
+  // Only bootstrap can advance a pristine baseline. A later user edit must
+  // remain protected even when its text happens to match a former default.
+  const upgrade =
+    after.manifest.actor === "bootstrap" &&
+    (after.manifest.reason?.startsWith("default-template:v") ||
+      after.manifest.reason === "builtin-deepseek-name");
   for (const [kind, ref] of Object.entries(after.manifest.documents)) {
     const original = provenance.templates[kind] || { hash: ref.contentHash, unchanged: true };
     if (
+      kind === "SOUL" &&
+      after.manifest.actor === "bootstrap" &&
+      after.manifest.reason === "agent-create-definition"
+    ) {
+      original.unchanged = false;
+    } else if (
+      upgrade &&
+      original.unchanged &&
+      original.hash === before?.manifest.documents[kind].contentHash
+    ) {
+      original.hash = ref.contentHash;
+    } else if (
       (before && before.manifest.documents[kind].contentHash !== ref.contentHash) ||
       ["import", "restore"].includes(after.manifest.actor)
     )

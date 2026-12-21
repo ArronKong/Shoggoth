@@ -2,7 +2,13 @@
 
 const { serviceError } = require("./security");
 
-const DEFAULT_MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const { JsonlFrameBuffer } = require("./jsonl-frame-buffer");
+const { fitsEnvelope, fitsMessages } = require("./jsonl-result-capacity");
+const {
+  MESSAGE_BYTES: DEFAULT_MAX_FRAME_BYTES,
+  LARGE_RESULT_BYTES,
+  MEDIA_BYTES,
+} = require("./runtime-capacity");
 // Streaming peers may run for many turns. Consumed frames do not occupy the
 // decoder's buffer, so only an explicitly bounded caller gets a lifetime cap.
 const DEFAULT_MAX_STREAM_BYTES = null;
@@ -31,6 +37,75 @@ function validatePiRpcMessage(value) {
   );
 }
 
+function frameTooLarge() {
+  return rpcError("PI_RPC_FRAME_TOO_LARGE", "Pi RPC frame exceeds its limit");
+}
+
+function extendedLimit(prefix) {
+  const start = prefix.toString("latin1");
+  if (/"type"\s*:\s*"message_update"/u.test(start)) return LARGE_RESULT_BYTES;
+  return /"type"\s*:\s*"(?:tool_execution_end|tool_execution_update|message_start|message_end|turn_end|agent_end)"/u.test(
+    start,
+  ) || /"command"\s*:\s*"get_messages"/u.test(start)
+    ? MEDIA_BYTES
+    : DEFAULT_MAX_FRAME_BYTES;
+}
+
+function largeResult(value, bytes) {
+  if (
+    value.type === "message_update" &&
+    value.message?.role === "assistant" &&
+    value.assistantMessageEvent?.partial?.role === "assistant"
+  ) {
+    // Pi repeats the growing assistant snapshot in both message and
+    // partial. Only deltas are consumed until the canonical message_end.
+    const update = { ...value.assistantMessageEvent };
+    delete update.partial;
+    if (!fitsEnvelope({ ...value, message: undefined, assistantMessageEvent: update }))
+      return false;
+    delete value.message;
+    value.assistantMessageEvent = update;
+    return true;
+  }
+  if (
+    value.type === "response" &&
+    value.command === "get_messages" &&
+    value.success === true &&
+    Array.isArray(value.data?.messages)
+  ) {
+    return (
+      fitsEnvelope({ ...value, data: { ...value.data, messages: undefined } }) &&
+      fitsMessages(bytes, value.data.messages)
+    );
+  }
+  if (value.type === "agent_end" && Array.isArray(value.messages)) {
+    return fitsEnvelope({ ...value, messages: undefined }) && fitsMessages(bytes, value.messages);
+  }
+  if (value.type === "turn_end" && Array.isArray(value.toolResults)) {
+    return (
+      fitsEnvelope({ ...value, toolResults: undefined }) && fitsMessages(bytes, value.toolResults)
+    );
+  }
+  if (
+    ["tool_execution_end", "tool_execution_update"].includes(value.type) &&
+    typeof value.toolCallId === "string"
+  ) {
+    const key = value.type === "tool_execution_end" ? "result" : "partialResult";
+    return (
+      value[key] != null &&
+      fitsEnvelope({ ...value, [key]: undefined }) &&
+      fitsMessages(bytes, [value[key]])
+    );
+  }
+  if (
+    ["message_start", "message_end"].includes(value.type) &&
+    value.message?.role === "toolResult"
+  ) {
+    return fitsEnvelope({ ...value, message: undefined }) && fitsMessages(bytes, [value.message]);
+  }
+  return false;
+}
+
 class PiRpcJsonlDecoder {
   constructor(options = {}) {
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
@@ -46,7 +121,11 @@ class PiRpcJsonlDecoder {
     ) {
       throw rpcError("PI_RPC_DECODER_OPTIONS_INVALID", "Pi RPC decoder limits are invalid");
     }
-    this.buffer = Buffer.alloc(0);
+    this.buffer = new JsonlFrameBuffer(
+      this.maxFrameBytes,
+      frameTooLarge,
+      options.maxFrameBytes == null ? extendedLimit : null,
+    );
     this.totalBytes = 0;
     this.finished = false;
     this.textDecoder = new TextDecoder("utf-8", { fatal: true });
@@ -59,16 +138,9 @@ class PiRpcJsonlDecoder {
     if (this.maxStreamBytes !== null && this.totalBytes > this.maxStreamBytes) {
       throw rpcError("PI_RPC_STREAM_TOO_LARGE", "Pi RPC stream exceeds its limit");
     }
-    this.buffer = Buffer.concat([this.buffer, incoming]);
     const messages = [];
-    let newline;
-    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
-    while ((newline = this.buffer.indexOf(0x0a)) >= 0) {
-      if (newline > this.maxFrameBytes) {
-        throw rpcError("PI_RPC_FRAME_TOO_LARGE", "Pi RPC frame exceeds its limit");
-      }
-      let frame = this.buffer.subarray(0, newline);
-      this.buffer = this.buffer.subarray(newline + 1);
+    this.buffer.push(incoming, (frame) => {
+      const wireBytes = frame.length;
       if (frame.length > 0 && frame[frame.length - 1] === 0x0d) frame = frame.subarray(0, -1);
       if (frame.length === 0)
         throw rpcError("PI_RPC_FRAME_INVALID", "Pi RPC emitted an empty frame");
@@ -81,11 +153,9 @@ class PiRpcJsonlDecoder {
       if (!validatePiRpcMessage(value)) {
         throw rpcError("PI_RPC_FRAME_INVALID", "Pi RPC emitted an invalid message");
       }
+      if (wireBytes > this.maxFrameBytes && !largeResult(value, wireBytes)) throw frameTooLarge();
       messages.push(value);
-    }
-    if (this.buffer.length > this.maxFrameBytes) {
-      throw rpcError("PI_RPC_FRAME_TOO_LARGE", "Pi RPC frame exceeds its limit");
-    }
+    });
     return messages;
   }
 
@@ -93,6 +163,7 @@ class PiRpcJsonlDecoder {
     if (this.finished) return [];
     this.finished = true;
     if (this.buffer.length !== 0) {
+      this.buffer.clear();
       throw rpcError("PI_RPC_FRAME_TRUNCATED", "Pi RPC stream ended mid-frame");
     }
     return [];

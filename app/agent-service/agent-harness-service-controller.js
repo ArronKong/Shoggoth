@@ -279,6 +279,12 @@ class AgentHarnessServiceController {
     };
   }
   handle(method, params) {
+    if (method === "harness.memory.cognition") {
+      if (params.profileId !== null) this._profile(params.profileId);
+      if (params.action === "stage")
+        return { staged: this.memoryEngine.cognition?.externalTurns.stage(params) ?? false };
+      return this.memoryEngine.cognition?.manage(params) ?? { supported: false };
+    }
     if (
       ["harness.memory.list", "harness.memory.explain"].includes(method) &&
       this.memoryEngine.withAsyncMemoryReadView

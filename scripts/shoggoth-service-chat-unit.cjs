@@ -303,6 +303,7 @@ function fixture(overrides = {}) {
     chatSessionStore,
     coordinator,
     getReadableInstanceNonce: overrides.getReadableInstanceNonce,
+    getRunUsage: overrides.getRunUsage,
     isInternalSession: overrides.isInternalSession,
     getCodexDesktopSessionOrigin: overrides.getCodexDesktopSessionOrigin,
     ...(overrides.transcriptStore
@@ -1681,6 +1682,68 @@ test("当前 WorkRun context snapshot 贯通 chat.send/run.list/run.get", async 
     assert.equal("codexThreadId" in result, false);
     assert.equal("codexTurnId" in result, false);
   }
+});
+
+test("run.get usage is opt-in, scoped and bounded while totals cover every reported response", async () => {
+  const { validateChatServiceResult } = require("../app/agent-service/chat-service-protocol");
+  const records = Array.from({ length: 101 }, (_, i) => ({
+    profileId: PROFILE_ID,
+    runId: "run-1",
+    runtime: "codex",
+    inputTokens: 100,
+    outputTokens: 3,
+    cachedInputTokens: 75,
+    cacheWriteInputTokens: 5,
+    createdAt: 101 + i,
+    threadId: "private-thread",
+    provider: "private-provider",
+  }));
+  const calls = [];
+  const { controller } = fixture({
+    getRunUsage(profileId, runId) {
+      calls.push([profileId, runId]);
+      return records;
+    },
+  });
+  await controller.open();
+  const params = { runId: "run-1", includeUsage: true };
+  const plain = await controller.handle("run.get", { runId: "run-1" });
+  assert.equal(plain.usageBreakdown, undefined);
+  await assert.rejects(controller.handle("run.get", { ...params, profileId: "another-profile" }), {
+    code: "INVALID_PARAMS",
+  });
+  await assert.rejects(controller.handle("run.get", { ...params, includeUsage: "true" }), {
+    code: "INVALID_PARAMS",
+  });
+  assert.equal(calls.length, 0);
+  const detail = await controller.handle("run.get", params);
+  const usage = detail.usageBreakdown;
+  assert.deepEqual(calls, [[PROFILE_ID, "run-1"]]);
+  assert.equal(usage.roundCount, 101);
+  assert.equal(usage.rounds.length, 100);
+  assert.equal(usage.inputTokens, 10100);
+  assert.equal(usage.outputTokens, 303);
+  assert.equal(usage.cachedInputTokens, 7575);
+  assert.equal(usage.cacheWriteInputTokens, 505);
+  assert.equal(usage.uncachedInputTokens, 2020);
+  assert.deepEqual(usage.rounds[0], {
+    inputTokens: 100,
+    outputTokens: 3,
+    cachedInputTokens: 75,
+    cacheWriteInputTokens: 5,
+    uncachedInputTokens: 20,
+    createdAt: 101,
+  });
+  assert.ok(!JSON.stringify(usage).includes("private"));
+  usage.rounds[0].prompt = "not allowed";
+  assert.throws(() => validateChatServiceResult("run.get", detail), {
+    code: "CHAT_RESPONSE_INVALID",
+  });
+  records[0].profileId = "other";
+  assert.deepEqual(await controller.handle("run.get", params), plain);
+  records.splice(0);
+  assert.deepEqual(await controller.handle("run.get", params), plain);
+  await controller.close();
 });
 
 test("session.create 验证 enabled profile，未选择项目时使用 Agent 长期工作区", async () => {

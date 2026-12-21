@@ -1,9 +1,11 @@
 import React from "react";
+import { checkThreadEdges } from "./chat-thread-edges";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import GroupChatPanel from "../../app/manage-ui/src/pages/GroupChatPanel";
 import { groupAttachmentsOutsideMarkdown } from "../../app/manage-ui/src/pages/GroupChatMarkdown";
 import { emitGroupChanged } from "../../app/manage-ui/src/lib/groupChat";
+import { createGroupPanelCache } from "../../app/manage-ui/src/lib/groupPanelCache";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import i18n from "../../app/manage-ui/src/i18n";
@@ -116,7 +118,7 @@ const activity = (id: string): any => ({
   },
 });
 const turns =
-  scene === "files"
+  scene === "files" || scene === "reply-scroll"
     ? []
     : ["alpha", "maya"].map((id, index) => ({
         opportunityId: id + "-turn",
@@ -159,6 +161,7 @@ const view = {
     directoryRevision: 1,
     controlEpoch: 0,
     lastSeq: messages.length,
+    messageRevision: 0,
   },
   members: [member("alpha", "Alpha", 0), member("maya", "Maya", 1)],
   activeTurns: turns,
@@ -169,11 +172,30 @@ const view = {
 };
 let writes = 0;
 state.fetch = async (url: unknown, init: RequestInit = {}) => {
+  const { pathname, searchParams } = new URL(String(url), location.href);
+  if (scene === "reply-scroll" && pathname.endsWith("/messages")) {
+    if (init.method === "POST") {
+      const sent = message(
+        ++view.group.lastSeq,
+        { kind: "user" },
+        JSON.parse(String(init.body)).body,
+      );
+      messages.push(sent);
+      return Response.json({ message: sent, discussionId: "d", duplicate: false });
+    }
+    const after = Number(searchParams.get("afterSeq")),
+      revision = Number(searchParams.get("afterRevision"));
+    return Response.json({
+      messages: messages.filter((m) => m.seq > after),
+      hasMore: false,
+      updates: messages.filter((m: any) => m.seq <= after && m.revision > revision),
+      revision: view.group.messageRevision,
+    });
+  }
   if (init.method && init.method !== "GET") {
     writes++;
     throw Error("Unexpected fixture write: " + url);
   }
-  const pathname = new URL(String(url), location.href).pathname;
   const payload = pathname.includes("/detail")
     ? view
     : pathname.includes("/messages")
@@ -183,25 +205,192 @@ state.fetch = async (url: unknown, init: RequestInit = {}) => {
 };
 await i18n.changeLanguage(language);
 document.documentElement.setAttribute("data-theme", options.get("theme") || "light");
-createRoot(document.getElementById("root")!).render(
-  <HashRouter>
-    <UiProvider>
-      <ScrollbarProvider />
-      <GroupChatPanel groupId="g" onArchived={() => {}} />
-    </UiProvider>
-  </HashRouter>,
-);
+const root = createRoot(document.getElementById("root")!),
+  cache = createGroupPanelCache();
+const mount = (key: string) =>
+  root.render(
+    <HashRouter>
+      <UiProvider>
+        <ScrollbarProvider />
+        <GroupChatPanel
+          key={key}
+          groupId="g"
+          onArchived={() => {}}
+          cache={cache}
+          cacheScope={view.ownerScope}
+        />
+      </UiProvider>
+    </HashRouter>,
+  );
+mount("initial");
+
+const runReplyScrollFixture = async () => {
+  const list = () => document.querySelector<HTMLElement>("[data-group-timeline]")!;
+  const gap = () => list().scrollHeight - list().clientHeight - list().scrollTop;
+  const jump = () => document.querySelector<HTMLButtonElement>("[data-group-jump-latest]");
+  const paint = () =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+  const send = async (text: string) => {
+    const editor = document.querySelector<HTMLElement>("[data-group-composer-input]")!;
+    editor.innerText = text;
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    const button = () =>
+      document.querySelector<HTMLButtonElement>(".chat-send:not(.chat-stop):enabled");
+    await wait(button, "send ready");
+    button()!.click();
+    await wait(
+      () => list().querySelector(".is-user:last-child")?.textContent?.includes(text),
+      "user message accepted",
+    );
+    await paint();
+    check(gap() <= 2, "a new send follows the bottom");
+  };
+  const boundary = (selector: string, phase: string) => {
+    const top = Math.max(
+      list().getBoundingClientRect().top +
+        parseFloat(getComputedStyle(list()).getPropertyValue("--chat-fade-top")),
+      document.querySelector(".chat-header")!.getBoundingClientRect().bottom,
+    );
+    const offset = list().querySelector(selector)!.getBoundingClientRect().top - top;
+    check(
+      Math.abs(offset - 24) <= 1 && gap() > 80 && jump(),
+      phase + " reply offset = " + offset + ", bottom gap = " + gap(),
+    );
+    return offset;
+  };
+  const first = '[data-seq="4"] .chat-bubble';
+  const reply: any = message(4, { kind: "member", memberId: "alpha" }, "先看一个容易忽略的细节。");
+  reply.origin = { opportunityId: "alpha-turn", discussionId: "d", partial: true, streaming: true };
+  const grow = async (text: string) => {
+    reply.body += "\n\n" + text;
+    reply.revision = ++view.group.messageRevision;
+    emitGroupChanged("g");
+    await wait(
+      () => list().querySelector(first)?.textContent?.includes(text.slice(-6)),
+      "stream revision delivered",
+    );
+    await paint();
+  };
+  await document.fonts.ready;
+  await send("展开讲讲阅读长回复的体验。");
+  messages.push(reply);
+  view.group.lastSeq = 4;
+  emitGroupChanged("g");
+  await wait(() => list().querySelector(first + ".is-streaming"), "published reply");
+  await paint();
+  check(gap() <= 2 && !jump(), "short reply follows bottom");
+  await grow("读到一半时，新的段落还在不断出现。\n\n".repeat(22) + "第一批内容到了。");
+  const streaming = boundary(first, "published");
+  await grow("第二批内容到了。");
+  boundary(first, "growing");
+  // Open directly on a published stream, without the original send or a cached turn.
+  const initial = list();
+  cache.delete("g");
+  mount("cold");
+  await wait(
+    () =>
+      list() !== initial &&
+      list()?.querySelector(first + ".is-streaming") &&
+      document.querySelector('[data-group-composer-input][contenteditable="plaintext-only"]'),
+    "cold open during streaming",
+  );
+  await paint();
+  const reopened = boundary(first, "cold");
+  const editor = document.querySelector<HTMLElement>("[data-group-composer-input]")!;
+  const resizeComposer = async (value: string) => {
+    editor.innerText = value;
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    await paint();
+    boundary(first, "resized");
+  };
+  await resizeComposer("输入框变高后仍能从头阅读。\n".repeat(10));
+  await resizeComposer("");
+  list().scrollTop += 55;
+  await paint();
+  const position = list().scrollTop;
+  await grow("继续输出时保留读者的位置。");
+  check(Math.abs(list().scrollTop - position) <= 1, "manual reading holds");
+  jump()!.click();
+  await paint();
+  await grow("点击最新消息后继续跟随。");
+  check(gap() <= 2 && !jump(), "explicit jump follows subsequent revisions");
+  reply.origin.streaming = false;
+  await grow("这一轮已完成。");
+  await send("再给我一份具体的群聊设计建议。");
+  const turn = {
+    opportunityId: "maya-turn",
+    memberId: "maya",
+    discussionId: "d2",
+    startedAt: now,
+    floor: true,
+    released: false,
+    activity: null,
+    draft: [
+      "我建议从三个场景检查群聊的阅读体验。",
+      "### 1. 刚收到回复",
+      "当回答只有两三行时，用户通常想先看到最新的那一句。此时让消息自然往上移动，就能在输入框上方读到完整的回答。",
+      "当回答越来越长，用户的注意力往往还在第一段。把开头留在原处，新内容就可以在下方继续展开。",
+      "### 2. 多位成员接着发言",
+      "假设 Alpha 刚列出三个方案，Maya 又补充了各自的成本。此时读者可能还在比较前两个方案。",
+      "保留第一条回复的开头，在下方显示「最新消息」，让读者自己决定什么时候看后面的补充。",
+      "### 3. 正在对照前文",
+      "用户往上翻找原问题时，即使有新的段落出现，正在阅读的句子也应当留在原处。",
+      "回到最新消息后，短回复可以继续跟随。下一次提问时，再从新一轮的第一条回复开始计算位置。",
+      "### 检查清单",
+      ...Array.from({ length: 14 }, (_, i) => `第 ${i + 1} 轮对照记录`),
+    ].join("\n\n"),
+  };
+  view.activeTurns = [turn];
+  emitGroupChanged("g");
+  await wait(() => list().querySelector("[data-group-reply-message]"), "live draft");
+  await paint();
+  const draft = boundary("[data-group-reply-message]", "draft");
+  messages.push(
+    Object.assign(message(6, { kind: "member", memberId: "maya" }, turn.draft), {
+      origin: { opportunityId: turn.opportunityId },
+    }),
+  );
+  messages.push(message(7, { kind: "member", memberId: "alpha" }, "我再补充一点。"));
+  view.group.lastSeq = 7;
+  view.activeTurns = [];
+  emitGroupChanged("g");
+  await wait(() => list().querySelector('[data-seq="7"]'), "second member");
+  await paint();
+  const settled = boundary('[data-seq="6"] .chat-bubble', "settled");
+  const previous = list();
+  mount("return");
+  await wait(() => list() !== previous && list()?.querySelector('[data-seq="7"]'), "cached panel");
+  await paint();
+  const restored = boundary('[data-seq="6"] .chat-bubble', "restored");
+  checkThreadEdges(list(), 1, 1);
+  return { streaming, reopened, draft, settled, restored };
+};
 
 const runScrollFixture = async (timeline: HTMLElement) => {
   const jump = () => document.querySelector<HTMLButtonElement>("[data-group-jump-latest]");
   const gap = () => timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop;
   const paint = () =>
     new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  // The initial layout transition still updates the scroll position until it settles.
+  await document.fonts.ready;
+  let previousHeight = 0,
+    stableSince = performance.now();
+  await wait(() => {
+    if (timeline.scrollHeight !== previousHeight) {
+      previousHeight = timeline.scrollHeight;
+      stableSince = performance.now();
+    }
+    return performance.now() - stableSince >= 100;
+  }, "the initial group timeline height settles");
   await paint();
   check(gap() <= 2 && !jump(), "long group history opens at the bottom without a jump button");
+  checkThreadEdges(timeline, 1, 0);
   timeline.scrollTop = timeline.scrollHeight / 2;
   await wait(jump, "scrolling up reveals the latest-message button");
   await paint();
+  checkThreadEdges(timeline, 1, 1);
   const position = timeline.scrollTop;
   const button = jump()!,
     composer = document.querySelector<HTMLElement>("[data-chat-composer]")!;
@@ -237,6 +426,24 @@ const runScrollFixture = async (timeline: HTMLElement) => {
     ) <= 1,
     "the bottom fade ends at the composer, leaving messages visible behind the jump button",
   );
+  const blur = timeline.nextElementSibling;
+  const checkBlur = () => {
+    if (GROUP_QUIET_BASELINE) return;
+    check(
+      blur?.matches(".chat-thread-blur") && getComputedStyle(blur).pointerEvents === "none",
+      "the progressive blur lets clicks and wheel events reach the conversation",
+    );
+    const end = blur!.lastElementChild!;
+    const edge = composer.getBoundingClientRect().top;
+    const { top, bottom } = end.getBoundingClientRect();
+    check(
+      top < edge &&
+        bottom > edge &&
+        getComputedStyle(end.lastElementChild!).backdropFilter.includes("blur("),
+      "the progressive blur straddles the composer edge",
+    );
+  };
+  checkBlur();
   messages.push(message(123, { kind: "member", memberId: "alpha" }, "阅读历史期间到达的新消息。"));
   view.group.lastSeq = 123;
   emitGroupChanged("g");
@@ -275,13 +482,16 @@ const runScrollFixture = async (timeline: HTMLElement) => {
   await wait(() => composer.offsetHeight > composerHeight, "composer grows with a multiline draft");
   await paint();
   check(gap() <= 2 && !jump(), "a taller composer preserves the latest-message position");
+  checkThreadEdges(timeline, 1, 0);
   const clearance = timeline.getBoundingClientRect().bottom - composer.getBoundingClientRect().top;
   check(
     Math.abs(
-      Number.parseFloat(timeline.style.getPropertyValue("--chat-fade-bottom")) - clearance,
+      Number.parseFloat(getComputedStyle(timeline).getPropertyValue("--chat-fade-bottom")) -
+        clearance,
     ) <= 1,
     "fade boundary follows composer height changes",
   );
+  checkBlur();
   setDraft("");
   await wait(
     () => composer.offsetHeight === composerHeight,
@@ -290,6 +500,11 @@ const runScrollFixture = async (timeline: HTMLElement) => {
   await paint();
   timeline.scrollTop = 0;
   await wait(jump, "jump button returns when reading older history");
+  await paint();
+  checkThreadEdges(timeline, 0, 1);
+  timeline.scrollTop = 16;
+  await paint();
+  checkThreadEdges(timeline, matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0.5, 1);
   timeline.scrollTop = timeline.scrollHeight;
   await wait(() => !jump(), "manually scrolling to the bottom also hides the button");
   const root = document.getElementById("root")!;
@@ -323,7 +538,9 @@ const runFixture = async () => {
       !timeline.textContent?.includes("node scripts/check-chat-ui.mjs"),
       "raw tool arguments stay in activity details",
     );
-    if (scene === "scroll") {
+    if (scene === "reply-scroll") {
+      state.offsets = await runReplyScrollFixture();
+    } else if (scene === "scroll") {
       await runScrollFixture(timeline);
     } else if (scene === "waiting") {
       check(
@@ -486,8 +703,18 @@ const runFixture = async () => {
   );
   check(writes === 0, "preview does not write to any service");
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const current = document.querySelector<HTMLElement>("[data-group-timeline]")!;
+  if (!GROUP_QUIET_BASELINE && current.scrollHeight === current.clientHeight)
+    checkThreadEdges(current, 0, 0);
   state.previewReady = true;
-  return { passed: true, scene, language, baseline: GROUP_QUIET_BASELINE, writes };
+  return {
+    passed: true,
+    scene,
+    language,
+    baseline: GROUP_QUIET_BASELINE,
+    writes,
+    offsets: state.offsets,
+  };
 };
 state.runFixture = () => (state.fixtureRun ??= runFixture());
 state.settleFixture = async () => {

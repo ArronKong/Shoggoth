@@ -10,6 +10,9 @@ const { resolveOnPath } = require("./mcp-package-launcher");
 
 const SERVICES = Object.keys(require("../core/google-workspace-services.json"));
 const PREVIEW_REQUIRED = "GOOGLE_WORKSPACE_PREVIEW_REQUIRED";
+const GMAIL_SEND_ACTIONS = ["send_message", "reply", "forward"];
+const GMAIL_WRITE_SETUP =
+  "请到「连接器 → Google Workspace → 修改连接设置 → 其他设置 → 授权读写权限」完成 Google 授权。";
 const service = { type: "string", enum: SERVICES };
 const action = { type: "string", description: "The exact action returned by list_actions." };
 const TOOLS = [
@@ -75,16 +78,51 @@ function binaryStamp(command) {
   }
 }
 
-function signedIn(status) {
-  if (/^Logged in as the following user:/mu.test(status)) return true;
-  // A read-only grant may omit the identity scope and print only granted scopes.
+function grantedScopes(status) {
   const grants = status.match(
     /^Granted the following scopes:[ \t]*\r?\n((?:[ \t]+-[ \t]+[^\r\n]+(?:\r?\n|$))*)/mu,
   )?.[1];
-  return (
-    !!grants &&
-    /^[ \t]+-[ \t]+https:\/\/www\.googleapis\.com\/auth\/[\w./-]+[ \t]*\r?$/mu.test(grants)
+  return new Set(
+    Array.from(
+      (grants || "").matchAll(
+        /^[ \t]+-[ \t]+(https:\/\/(?:www\.googleapis\.com\/auth\/[\w./-]+|mail\.google\.com\/))[ \t]*\r?$/gmu,
+      ),
+      (match) => match[1],
+    ),
   );
+}
+
+function signedIn(status, scopes = grantedScopes(status)) {
+  // A read-only grant may omit the identity scope and print only granted scopes.
+  return /^Logged in as the following user:/mu.test(status) || scopes.size > 0;
+}
+
+// Google publishes different scope alternatives for send_message, reply and forward.
+// Older clients can identify the user without reporting scopes. Let Google check those.
+function gmailSendAccess(scopes, action) {
+  if (!scopes.size) return { hint: "Gmail send permissions were not reported by the CLI." };
+  const has = (suffix) => scopes.has("https://www.googleapis.com/auth/gmail." + suffix);
+  if (
+    scopes.has("https://mail.google.com/") ||
+    has("modify") ||
+    (action !== "forward" && (has("send") || has("compose")))
+  )
+    return { hint: "Gmail sending scope granted." };
+  if (action === "send_message" && has("send.self"))
+    return { hint: "Gmail sending is limited to gmail.send.self." };
+  const scope = action === "forward" ? "gmail.modify" : "gmail.send";
+  return {
+    denied: true,
+    hint: `Google Workspace 缺少 Gmail 的 ${scope} 或等效授权，无法执行 ${action}。${GMAIL_WRITE_SETUP}`,
+  };
+}
+
+function googleAccountStatus(status) {
+  const scopes = grantedScopes(status);
+  if (!signedIn(status, scopes)) return { state: "signedOut" };
+  // Only send the capability to the settings page, never the CLI identity or scopes.
+  const missing = gmailSendAccess(scopes, "send_message").denied;
+  return { state: "signedIn", ...(missing ? { gmailSendMissing: true } : {}) };
 }
 
 function parseActions(help) {
@@ -306,11 +344,22 @@ class GoogleWorkspaceCliClient {
     return operation;
   }
 
+  async currentScopes(options) {
+    const status = await this.run(["auth", "status"], options);
+    const scopes = grantedScopes(status);
+    if (!signedIn(status, scopes)) throw serviceError("MCP_AUTH_REQUIRED");
+    return scopes;
+  }
+
   async listTools() {
     await this.assertClient?.();
-    const status = await this.run(["auth", "status"]);
-    if (!signedIn(status)) throw serviceError("MCP_AUTH_REQUIRED");
-    return TOOLS;
+    const scopes = await this.currentScopes();
+    const { hint } = gmailSendAccess(scopes, "send_message");
+    return TOOLS.map((tool) =>
+      tool.name === "run_action"
+        ? { ...tool, description: `${tool.description} Gmail send_message — ${hint}` }
+        : tool,
+    );
   }
 
   async callTool(name, args, options = {}) {
@@ -324,15 +373,39 @@ class GoogleWorkspaceCliClient {
     )
       throw serviceError("MCP_TOOL_INVALID_ARGUMENTS");
     await this.assertClient?.();
+    // Refresh before the approval prompt, even if discovery previously showed write access.
+    const scopes =
+      args.service === "gmail" &&
+      (name === "list_actions" || GMAIL_SEND_ACTIONS.includes(args.action))
+        ? await this.currentScopes(options)
+        : null;
+    const send = scopes && name !== "list_actions" ? gmailSendAccess(scopes, args.action) : null;
+    if (name === "run_action" && send?.denied) {
+      return {
+        isError: true,
+        structuredContent: {
+          code: "GOOGLE_WORKSPACE_GMAIL_SEND_REQUIRED",
+          action: args.action,
+          dispatched: false,
+        },
+        content: [{ type: "text", text: `本次未提交发信请求。${send.hint}` }],
+      };
+    }
     const actions = parseActions(await this.run([args.service, "--help"], options));
     let output;
-    if (name === "list_actions") output = JSON.stringify(actions);
-    else {
+    if (name === "list_actions") {
+      if (scopes)
+        for (const action of GMAIL_SEND_ACTIONS) {
+          if (Object.hasOwn(actions, action))
+            actions[action] += " " + gmailSendAccess(scopes, action).hint;
+        }
+      output = JSON.stringify(actions);
+    } else {
       if (typeof args.action !== "string" || !Object.hasOwn(actions, args.action))
         throw serviceError("MCP_TOOL_INVALID_ARGUMENTS");
       const command = [args.service, args.action];
       const help = actionHelp(await this.run([...command, "--help"], options));
-      if (name === "describe_action") output = help.text;
+      if (name === "describe_action") output = send ? `${send.hint}\n\n${help.text}` : help.text;
       else {
         const argv = [...command, ...commandArguments(args.parameters, help.flags)];
         const reads =
@@ -408,4 +481,5 @@ module.exports = {
   isGoogleWorkspaceCommand,
   resolveGoogleWorkspaceCli,
   signedIn,
+  googleAccountStatus,
 };

@@ -33,6 +33,14 @@ const ALLOWED_ASSET_MIME_BY_EXT = Object.freeze({
   ".webm": "video/webm",
 });
 
+function pageEventId(authority, run) {
+  return `page-${crypto
+    .createHash("sha256")
+    .update(`${authority.profileId}\0${run.id}\0${authority.callId}`)
+    .digest("hex")
+    .slice(0, 32)}`;
+}
+
 function sanitizeAssetName(filePath) {
   const base = path.basename(filePath || "asset.bin").replace(/[^A-Za-z0-9._-]/gu, "_");
   const trimmed = base.replace(/^[^A-Za-z0-9]+/u, "") || "asset.bin";
@@ -182,6 +190,7 @@ class PageController {
     workDispatcher = null,
     chatSessionStore = null,
     transcriptStore = null,
+    resolvePageChat = null,
     coordinator = null,
     now = Date.now,
     randomUUID = crypto.randomUUID,
@@ -190,6 +199,7 @@ class PageController {
     this.workDispatcher = workDispatcher;
     this.chatSessionStore = chatSessionStore;
     this.transcriptStore = transcriptStore;
+    this.resolvePageChat = resolvePageChat;
     this.coordinator = coordinator;
     this.now = now;
     this.randomUUID = randomUUID;
@@ -337,7 +347,7 @@ class PageController {
     if (!ASSET_NAME_PATTERN.test(assetName)) throw pageError("PAGE_ASSET_INVALID");
     let assetRef;
     if (args.pageId) {
-      assetRef = await this.store.attachAsset(args.pageId, assetName, dataUri);
+      assetRef = await this.store.attachAsset(args.pageId, assetName, dataUri, authority.profileId);
     } else {
       assetRef = this.store.stageAsset(this.#scopeAssetKey(authority, owner), assetName, dataUri);
     }
@@ -351,6 +361,18 @@ class PageController {
     };
   }
 
+  async #agentPage(pageId, profileId, revision) {
+    const current = await this.store.getPage(pageId);
+    if (!current) throw pageError("PAGE_NOT_FOUND");
+    if (current.profileId && current.profileId !== profileId)
+      throw pageError("PAGE_SCOPE_MISMATCH");
+    if (revision === undefined || revision === current.revision) return current;
+    const page = await this.store.getPage(pageId, revision);
+    if (!page) throw pageError("PAGE_REVISION_UNAVAILABLE");
+    if (page.profileId && page.profileId !== profileId) throw pageError("PAGE_SCOPE_MISMATCH");
+    return page;
+  }
+
   async readPage(args, authority, scope) {
     this.#assertReady();
     const { owner } = this.#resolveRunContext(authority, scope);
@@ -362,9 +384,14 @@ class PageController {
         if (aSame !== bSame) return aSame - bSame;
         return (b.updatedAt || 0) - (a.updatedAt || 0);
       });
+      const offset = args.offset ?? 0;
+      const batch = ordered.slice(offset, offset + 20);
+      const hasMore = offset + batch.length < ordered.length;
       return {
         ok: true,
-        pages: ordered.slice(0, 20).map((p) => ({
+        hasMore,
+        nextOffset: hasMore ? offset + batch.length : null,
+        pages: batch.map((p) => ({
           pageId: p.id,
           title: p.title,
           summary: p.summary,
@@ -378,11 +405,7 @@ class PageController {
       };
     }
 
-    const page = await this.store.getPage(args.pageId);
-    if (!page) throw pageError("PAGE_NOT_FOUND");
-    if (!page.builtin && page.profileId && page.profileId !== authority.profileId) {
-      throw pageError("PAGE_SCOPE_MISMATCH");
-    }
+    const page = await this.#agentPage(args.pageId, authority.profileId);
     const offset = Number.isSafeInteger(args.offset) ? args.offset : 0;
     const maxBytes = Number.isSafeInteger(args.maxBytes) ? args.maxBytes : 16 * 1024;
     const fullChars = Array.from(page.source || "");
@@ -418,9 +441,141 @@ class PageController {
     };
   }
 
+  async sendPage({ pageId, revision }, authority, scope) {
+    this.#assertReady();
+    if (!scope?.runId || typeof scope.assertCurrent !== "function")
+      throw pageError("PAGE_SCOPE_MISMATCH");
+    scope.assertCurrent();
+    const page = await this.#agentPage(pageId, authority.profileId, revision);
+    if (!page.compiledJs) throw pageError("PAGE_COMPILE_FAILED");
+
+    // Resolve the destination from the live call after loading the saved revision.
+    // The original publication and its chat binding stay on the Page record.
+    const { owner, run } = this.#resolveRunContext(authority, scope);
+    if (!owner || !this.transcriptStore) throw pageError("PAGE_SCOPE_MISMATCH");
+    const delivery = this.#publishPage(page, owner, run, pageEventId(authority, run), "page-send");
+    const { part } = delivery;
+    return {
+      ok: true,
+      publishedInChat: true,
+      pageId: part.pageId,
+      revision: part.revision,
+      title: part.title,
+      ...delivery,
+    };
+  }
+
+  #notifyPage(owner, run, part, event) {
+    try {
+      this.coordinator?.publishNativePageArtifact?.(owner, run.id, part, event);
+      return { part };
+    } catch (error) {
+      // The transcript is authoritative. A dropped preview must not cause
+      // another publication. Authorization and ownership errors still propagate.
+      if (
+        ![
+          "RUN_EVENT_STREAM_CLOSED",
+          "RUN_EVENT_TOO_LARGE",
+          "RUN_EVENT_SNAPSHOT_TOO_LARGE",
+        ].includes(error?.code)
+      )
+        throw error;
+      return {
+        part,
+        liveDelivery: false,
+        hint: "Saved in chat history. Refresh the chat to view the card. Do not resend.",
+      };
+    }
+  }
+
+  #publishPage(page, owner, run, sourceEventId, segmentKind = "page") {
+    // A retry after the transcript commit must use the card already delivered,
+    // even if the Page has since been revised.
+    const existing = this.transcriptStore.getEvent(
+      owner.profileId,
+      owner.transcriptSessionId,
+      sourceEventId,
+    );
+    if (existing) {
+      const part = normalizePagePart(existing.content?.pageArtifact);
+      if (
+        existing.runId !== run.id ||
+        part.sourceEventId !== sourceEventId ||
+        part.pageId !== page.id
+      ) {
+        throw pageError("PAGE_SCOPE_MISMATCH");
+      }
+      return this.#notifyPage(owner, run, part, existing);
+    }
+
+    // Explicit sends of different versions must survive same-turn draft folding.
+    const segmentId = `${segmentKind}:${page.id}:v${page.revision}:${sourceEventId.slice(-8)}`;
+    const part = normalizePagePart({
+      type: "page_artifact",
+      schemaVersion: PAGE_PART_VERSION,
+      pageId: page.id,
+      revision: page.revision,
+      sourceEventId,
+      segmentId,
+      title: page.title,
+      summary: page.summary || "",
+      width: ["column", "wide", "full"].includes(page.width) ? page.width : "column",
+      lang: page.lang || "zh-Hans",
+    });
+
+    // Flush any streamed intro text before the page card so ordering stays natural.
+    if (typeof this.coordinator?.flushNativePageText === "function") {
+      try {
+        this.coordinator.flushNativePageText(owner, run.id, sourceEventId);
+      } catch {
+        // Non-fatal if no text boundary exists yet.
+      }
+    }
+
+    const event = this.transcriptStore.appendEvent({
+      profileId: owner.profileId,
+      sessionId: owner.transcriptSessionId,
+      id: sourceEventId,
+      runId: run.id,
+      kind: "artifact",
+      content: {
+        text: pageSummaryFallbackText(part),
+        pageArtifact: part,
+        origin: "assistant_generated_page",
+      },
+      runtimeRef: null,
+      contextExcluded: false,
+      occurredAt: this.now(),
+    });
+
+    return this.#notifyPage(owner, run, part, event);
+  }
+
   async writePage(args, authority, scope) {
     this.#assertReady();
     const { run, owner } = this.#resolveRunContext(authority, scope);
+    const sourceEventId = owner && run ? pageEventId(authority, run) : null;
+    // An interrupted MCP receipt may already have committed its chat card.
+    const prior =
+      sourceEventId &&
+      this.transcriptStore?.getEvent(owner.profileId, owner.transcriptSessionId, sourceEventId);
+    if (prior) {
+      const part = normalizePagePart(prior.content?.pageArtifact);
+      const page = await this.#agentPage(part.pageId, authority.profileId, part.revision);
+      scope.assertCurrent();
+      if (
+        prior.runId !== run.id ||
+        part.sourceEventId !== sourceEventId ||
+        page.sourceEventId !== sourceEventId ||
+        (args.pageId && args.pageId !== part.pageId)
+      )
+        throw pageError("PAGE_SCOPE_MISMATCH");
+      return this.#writeResult(
+        page,
+        page.compileDurationMs,
+        this.#notifyPage(owner, run, part, prior),
+      );
+    }
     let source = args.source;
     if (args.sourceFile) {
       if (!run || !run.workspace) throw pageError("PAGE_SCOPE_MISMATCH");
@@ -430,15 +585,10 @@ class PageController {
       throw pageError("PAGE_SOURCE_INVALID");
     }
 
-    // Check existing page ownership before overwriting an existing non-builtin page.
+    // A customized built-in Page can also have a private owner.
     if (args.pageId) {
       const existing = await this.store.getPage(args.pageId);
-      if (
-        existing &&
-        !existing.builtin &&
-        existing.profileId &&
-        existing.profileId !== authority.profileId
-      ) {
+      if (existing?.profileId && existing.profileId !== authority.profileId) {
         throw pageError("PAGE_SCOPE_MISMATCH");
       }
     }
@@ -454,15 +604,6 @@ class PageController {
         mergedAssets[`asset:${assetName}`] = dataUri;
       }
     }
-
-    const sourceEventId =
-      owner && run
-        ? `page-${crypto
-            .createHash("sha256")
-            .update(`${authority.profileId}\0${run.id}\0${authority.callId}`)
-            .digest("hex")
-            .slice(0, 32)}`
-        : null;
 
     const saved = await this.store.savePage({
       id: args.pageId || undefined,
@@ -488,63 +629,14 @@ class PageController {
     }
 
     scope?.assertCurrent?.();
-    const page = saved.page;
-    let publishedInChat = false;
-    let part = null;
+    const delivery =
+      sourceEventId && this.transcriptStore
+        ? this.#publishPage(saved.page, owner, run, sourceEventId)
+        : null;
+    return this.#writeResult(saved.page, saved.durationMs, delivery);
+  }
 
-    if (owner && run && this.transcriptStore && sourceEventId) {
-      const segmentId = `page:${page.id}:v${page.revision}:${sourceEventId.slice(-8)}`;
-      part = normalizePagePart({
-        type: "page_artifact",
-        schemaVersion: PAGE_PART_VERSION,
-        pageId: page.id,
-        revision: page.revision,
-        sourceEventId,
-        segmentId,
-        title: page.title,
-        summary: page.summary || "",
-        width: ["column", "wide", "full"].includes(page.width) ? page.width : "column",
-        lang: page.lang || "zh-Hans",
-      });
-
-      // Flush any streamed intro text before the page card so ordering stays natural.
-      if (typeof this.coordinator?.flushNativePageText === "function") {
-        try {
-          this.coordinator.flushNativePageText(owner, run.id, sourceEventId);
-        } catch {
-          // Non-fatal if no text boundary exists yet.
-        }
-      }
-
-      const existingEvent = this.transcriptStore.getEvent(
-        owner.profileId,
-        owner.transcriptSessionId,
-        sourceEventId,
-      );
-      const event =
-        existingEvent ||
-        this.transcriptStore.appendEvent({
-          profileId: owner.profileId,
-          sessionId: owner.transcriptSessionId,
-          id: sourceEventId,
-          runId: run.id,
-          kind: "artifact",
-          content: {
-            text: pageSummaryFallbackText(part),
-            pageArtifact: part,
-            origin: "assistant_generated_page",
-          },
-          runtimeRef: null,
-          contextExcluded: false,
-          occurredAt: this.now(),
-        });
-
-      if (typeof this.coordinator?.publishNativePageArtifact === "function") {
-        this.coordinator.publishNativePageArtifact(owner, run.id, part, event);
-      }
-      publishedInChat = true;
-    }
-
+  #writeResult(page, durationMs, delivery) {
     const registeredAssetSet = new Set(Object.keys(page.assets || {}));
     const missingAssets = (page.referencedAssets || []).filter(
       (ref) => !registeredAssetSet.has(ref),
@@ -553,7 +645,7 @@ class PageController {
     return {
       ok: true,
       compiled: true,
-      publishedInChat,
+      publishedInChat: Boolean(delivery),
       pageId: page.id,
       revision: page.revision,
       title: page.title,
@@ -561,10 +653,10 @@ class PageController {
       width: page.width,
       lang: page.lang,
       sourceHash: page.sourceHash,
-      compileDurationMs: saved.durationMs || 0,
+      compileDurationMs: durationMs || 0,
       referencedAssets: page.referencedAssets || [],
       missingAssets,
-      ...(part ? { part } : {}),
+      ...delivery,
     };
   }
 
@@ -608,6 +700,7 @@ class PageController {
           params.offset === 0
             ? { ...projectPageSummary(page), revisions: (page.revisions || []).slice(-12) }
             : { id: page.id, revision: page.revision },
+        ...(params.includeChat && { chat: this.resolvePageChat?.(page) ?? null }),
         sourceChunk: chunk,
         offset: params.offset,
         nextOffset,

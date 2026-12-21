@@ -274,6 +274,17 @@ state.runScrollNavigationFixture = async () => {
     },
   });
   await wait(() => thread().textContent?.includes("A growing reply."), "navigation fixture stream");
+  const replyGap = () => {
+    const first = thread().querySelector(
+      "[data-chat-reply-message] > :is(.chat-bubble.chat-md, .chat-bubble.is-streaming:has(> .chat-md))",
+    );
+    return (
+      (first?.getBoundingClientRect().top ?? NaN) -
+      document.querySelector(".chat-header")!.getBoundingClientRect().bottom
+    );
+  };
+  const atOpening = () => Math.abs(replyGap() - 24) <= 1 && gap() > 1000;
+  await wait(atOpening, "the local reply reaches its reading limit");
   // A locally running turn restores its live snapshot instead of committing
   // canonical history. Navigation must not wait for that suppressed commit.
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -302,9 +313,9 @@ state.runScrollNavigationFixture = async () => {
     const responses = state.tailHistoryResponses || 0;
     document.querySelector<HTMLButtonElement>('.chat-agent[title="perf"]')!.click();
     await wait(() => state.tailHistoryResponses > responses, "live reselect history response");
-    await wait(() => gap() < 2, "reselecting a running session reaches its latest reply");
+    await wait(atOpening, "reselecting a running session restores the first reply bubble");
     await pause(150);
-    check(gap() < 2, "live reselect remains at the latest reply");
+    check(atOpening(), "live reselect preserves the reading limit through layout");
     check(
       thread().textContent?.includes("Fixture navigation send") &&
         thread().textContent?.includes("A growing reply."),
@@ -317,15 +328,21 @@ state.runScrollNavigationFixture = async () => {
   await wait(() => bubbles().length === 1, "switch away from a running session");
   document.querySelector<HTMLButtonElement>('.chat-agent[title="perf"]')!.click();
   await wait(
-    () => thread().textContent?.includes("Fixture navigation send") && gap() < 2,
-    "returning to a running session reaches its latest reply without a canonical commit",
+    () => thread().textContent?.includes("Fixture navigation send") && atOpening(),
+    "returning to a running session restores its opening without a canonical commit",
   );
   await pause(150);
-  check(gap() < 2, "returning to a running session remains at the tail");
+  check(atOpening(), "returning to a running session retains the 24px limit");
   check(
     thread().querySelector(".chat-prompt"),
     "returning to a running session preserves pending input",
   );
+  await wait(
+    () => !!document.querySelector(".chat-jump"),
+    "the pending input is reachable via latest",
+  );
+  document.querySelector<HTMLButtonElement>(".chat-jump")!.click();
+  await wait(() => gap() < 2, "explicit latest bypasses the limit for the live reply");
   longHistory.push({
     id: "navigation-confirmed",
     role: "user",

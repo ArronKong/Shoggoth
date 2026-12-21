@@ -46,6 +46,10 @@ try {
     entryPoints: [path.join(root, "scripts/fixtures/native-agent-images.tsx")],
     bundle: true,
     format: "esm",
+    alias: {
+      react: path.join(root, "app/manage-ui/node_modules/react"),
+      "react-dom": path.join(root, "app/manage-ui/node_modules/react-dom"),
+    },
     define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     external: ["/fonts/*"],

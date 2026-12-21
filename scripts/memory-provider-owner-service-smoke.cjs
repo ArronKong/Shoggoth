@@ -587,8 +587,16 @@ async function nativeFixture(t) {
       },
     },
   });
-  const engine = f.service.memoryEngine,
-    index = engine.host(alpha).searchIndex;
+  const engine = f.service.memoryEngine;
+  const document = "The fictional observatory calibrated its amber telescope.";
+  await engine.propose({
+    profileId: alpha,
+    scope: "agent",
+    classification: "explicit",
+    sourceRefs: ["user:catalog-embedding-fixture"],
+    content: document,
+  });
+  const index = engine.host(alpha).searchIndex;
   await index.sync({ force: true });
   assert.equal(index.searchOwner.provider.id, "openai-compatible");
   const chunks = index.db
@@ -596,7 +604,10 @@ async function nativeFixture(t) {
     .all();
   assert.ok(chunks.length > 0);
   assert.ok(chunks.every((chunk) => chunk.model === "synthetic-catalog-embedding"));
-  assert.ok(remote.requests.length > 0);
+  assert.ok(
+    remote.requests.some((request) => request.body.input.some((text) => text.includes(document))),
+    "the native provider must embed the saved fixture document",
+  );
   assert.ok(remote.requests.every((request) => request.authorization === `Bearer ${KEY}`));
   return { f, remote, row, engine, index, provider: index.searchOwner.provider };
 }

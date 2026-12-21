@@ -736,6 +736,52 @@ try {
           frame.payload?.state === "final",
       ),
     );
+    const watch = {
+      kind: "federation.chat.interaction",
+      runId: "watch-run-1",
+      watchId: "watch-" + "f".repeat(64),
+      sessionKey: "agent:hermes:target-approval-session",
+    };
+    const emitWatch = (phase) =>
+      registry.emit("backend.sessionActivity", {
+        backendId: "mock-hermes",
+        name: "Hermes (demo)",
+        agentIds: ["hermes"],
+        activity: {
+          ...watch,
+          interaction: {
+            phase,
+            eventType: "approval",
+            requestId: "request-watch-1",
+            payload:
+              phase === "requested"
+                ? {
+                    requestId: "request-watch-1",
+                    kind: "command",
+                    command: "pwd",
+                    method: "item/commandExecution/requestApproval",
+                    reason: "verify",
+                    sessionApprovalAvailable: false,
+                    expiresAt: null,
+                  }
+                : null,
+          },
+        },
+      });
+    const watchFrame = (state) => (frame) =>
+      frame.event === "watch.interaction" &&
+      frame.payload?.runId === watch.runId &&
+      frame.payload?.sessionKey === watch.sessionKey &&
+      frame.payload?.state === state;
+    emitWatch("requested");
+    await waitFor(watchFrame("prompt"), "separate watch prompt");
+    check(
+      "watch prompt is private and separate from the foreground session",
+      ![...nakedFrames, ...lateAuthFrames].some(watchFrame("prompt")) &&
+        !clientFrames.some(
+          (frame) => frame.event === "chat" && frame.payload?.runId === watch.runId,
+        ),
+    );
     lateAuth.send(
       JSON.stringify({
         type: "req",
@@ -747,6 +793,24 @@ try {
     const lateConnect = await lateAuthWait(
       (frame) => frame.type === "res" && frame.id === "late-connect",
       "late-auth connect response",
+    );
+    const watchReplay = await lateAuthWait(watchFrame("prompt"), "watch approval replay");
+    check(
+      "reconnected watch prompt is delivered after authentication",
+      lateAuthFrames.indexOf(lateConnect) < lateAuthFrames.indexOf(watchReplay),
+    );
+    emitWatch("resolved");
+    await waitFor(watchFrame("promptExpire"), "watch approval resolved");
+    await lateAuthWait(watchFrame("promptExpire"), "replayed watch approval resolved");
+    check(
+      "resolving a watch approval leaves the foreground conversation active",
+      !clientFrames.some(
+        (frame) =>
+          frame.event === "chat" &&
+          frame.payload?.state === "promptExpire" &&
+          frame.payload?.sessionKey === watch.sessionKey &&
+          frame.payload?.requestId === requestId,
+      ),
     );
     const replayedRoster = await lateAuthWait(
       (frame) =>

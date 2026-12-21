@@ -1,8 +1,10 @@
 "use strict";
 const { createHash, randomUUID } = require("node:crypto");
+const { LARGE_RESULT_BYTES: MAX_MESSAGE } = require("../agent-service/runtime-capacity");
 const MAX_FRAME = 64 * 1024,
-  MAX_MESSAGE = 8 * 1024 * 1024,
   CHUNK = 32 * 1024;
+const transfers = new WeakSet();
+const isNativeTransfer = (frames) => transfers.has(frames);
 function nativeChatFrame(frame) {
   return (
     frame?.payload?.message?.shoggoth?.nativeUiVersion === 1 ||
@@ -41,7 +43,7 @@ function encodeNativeChatFrames(raw, supported = true) {
     for (const message of messages)
       for (const part of message.content)
         if (part.type === "text" && part.text?.length > 1200)
-          part.text = `${Array.from(part.text).slice(0, 1000).join("")}\n…（完整内容保存在会话历史）`;
+          part.text = `${Array.from(part.text.slice(0, 2000)).slice(0, 1000).join("")}\n…（完整内容保存在会话历史）`;
     serialized = JSON.stringify(frame);
   }
   const body = Buffer.from(serialized);
@@ -51,7 +53,7 @@ function encodeNativeChatFrames(raw, supported = true) {
   const transferId = randomUUID(),
     sha256 = createHash("sha256").update(body).digest("hex"),
     count = Math.ceil(body.length / CHUNK);
-  return Array.from({ length: count }, (_, index) => {
+  const frames = Array.from({ length: count }, (_, index) => {
     const value = JSON.stringify({
       type: "event",
       event: "chat.native.fragment",
@@ -69,5 +71,13 @@ function encodeNativeChatFrames(raw, supported = true) {
       throw new Error("Native UI fragment exceeds frame bound");
     return value;
   });
+  transfers.add(frames);
+  return Object.freeze(frames);
 }
-module.exports = { encodeNativeChatFrames, nativeChatFrame, MAX_FRAME, MAX_MESSAGE };
+module.exports = {
+  encodeNativeChatFrames,
+  nativeChatFrame,
+  isNativeTransfer,
+  MAX_FRAME,
+  MAX_MESSAGE,
+};

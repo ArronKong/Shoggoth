@@ -61,6 +61,10 @@ async function request(base, path, options = {}) {
     },
     async deleteAgent(id, options) {
       calls.push(["codex.agent.archive", id, options]);
+      if (id === "cleanup-failed")
+        throw Object.assign(new Error("private runtime path"), {
+          code: "AGENT_RUNTIME_CLEANUP_FAILED",
+        });
     },
     async restoreAgent(id, options) {
       calls.push(["codex.agent.restore", id, options]);
@@ -512,6 +516,15 @@ async function request(base, path, options = {}) {
         createdAt: 1_800_000_000_012,
       },
     ]);
+
+    result = await request(server.url, "/__api/agents/cleanup-failed?backend=codex", {
+      method: "DELETE",
+      headers,
+    });
+    assert.equal(result.status, 503);
+    assert.equal(result.body.code, "AGENT_RUNTIME_CLEANUP_FAILED");
+    assert.match(result.body.error, /清理尚未完成/);
+    assert.doesNotMatch(result.text, /private runtime path/);
 
     result = await request(server.url, "/__api/agents/codex-created/restore?backend=codex", {
       method: "POST",

@@ -16,6 +16,9 @@ export function useVoicePreview(action: "voiceTest" | "realtimeTest", zh: boolea
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => cancel, [action]);
+  // Settings tabs stay mounted while the language changes in General.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
+  useEffect(reset, [zh]);
   useEffect(() => {
     const audio = player.current;
     if (!sample || !audio) return;

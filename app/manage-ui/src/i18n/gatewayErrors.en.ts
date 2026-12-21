@@ -9,6 +9,8 @@ export const gwErrors = {
   runtimeFailureSummary:
     "The task failed and was not replayed automatically. See the provider details below.",
   providerReason: "Provider error: {{detail}}",
+  localReason: "Local error: {{detail}}",
+  localRetry: "{{reason}} Retries: {{count}}",
   insufficientBalance: "Insufficient Balance",
   startupDetail: "Startup details: {{detail}}",
   taskFailedCode: "The task could not be completed. Please try again later.",

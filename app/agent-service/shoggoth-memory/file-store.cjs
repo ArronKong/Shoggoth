@@ -3,10 +3,20 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { atomicWritePrivateFile, readPrivateFile } = require("../private-file");
+const {
+  atomicWritePrivateFile,
+  readPrivateFile,
+  recoverInterruptedPrivateFile,
+} = require("../private-file");
 const { serviceError } = require("../security");
 const { transaction } = require("../inspiration-database");
 const { renderMemoryEntry, sha256 } = require("./migration.cjs");
+const {
+  EMPTY_DOCUMENTS,
+  defaultsFor,
+  documentLocale,
+  memoryFactText,
+} = require("./document-templates.cjs");
 const { core } = require("./host.cjs");
 const { canonicalSharedPath, documentKind } = require("./shared-document.cjs");
 const { databaseChangeStamp } = require("../turn-memo");
@@ -24,6 +34,7 @@ const MAX_SCAN_PROFILES = 2;
 const MAX_SCAN_WAITERS = 64;
 const SCAN_DEADLINE_MS = 5_000;
 const MAX_CACHED_PROFILES = 16;
+const TEMPLATE_RECEIPTS = "memory-document-templates-v1";
 function memoryPathIdentity(target) {
   try {
     const value = fs.lstatSync(target, { bigint: true });
@@ -237,11 +248,16 @@ function textContent(body) {
 }
 function splitEntries(text) {
   const output = [];
-  let match;
+  let match,
+    offset = 0,
+    line = 1;
   const expression = new RegExp(ENTRY.source, "g");
   // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
   while ((match = expression.exec(text))) {
-    const startLine = text.slice(0, match.index).split("\n").length;
+    // Count each previous byte once, even for a large shared document.
+    line += text.slice(offset, match.index).split("\n").length - 1;
+    offset = match.index;
+    const startLine = line;
     output.push({
       id: match[1],
       content: textContent(match[2]),
@@ -378,8 +394,9 @@ class FileMemoryStore {
     this.assertOpen();
     if (!this.ready.has(profileId)) {
       if (this.initialization) {
-        this.initialization.run(profileId);
+        const owner = this.initialization.run(profileId);
         this.recover(profileId);
+        this._recoverDocumentTemplate(owner);
         this.ready.add(profileId);
         return;
       }
@@ -423,6 +440,66 @@ class FileMemoryStore {
       this.recover(profileId);
       this.ready.add(profileId);
     }
+  }
+
+  // A crash between linking the original and replacing it leaves nlink=2.
+  // A normal read will reject that file, so resolve the specific pending
+  // replacement before the first worker scan, under the verified owner.
+  _recoverDocumentTemplate(owner) {
+    if (owner.initialFiles["USER.md"] !== sha256(EMPTY_DOCUMENTS["USER.md"])) return;
+    const row = this.database.db
+      .prepare("SELECT value FROM memory_state WHERE namespace=? AND key=? AND expires_at IS NULL")
+      .get(TEMPLATE_RECEIPTS, owner.ownerId);
+    const receipt = row?.value && JSON.parse(row.value);
+    if (!receipt?.pending || receipt.complete) return;
+    const { pending, locale } = receipt;
+    if (!Object.hasOwn(EMPTY_DOCUMENTS, pending) || !["en", "zh-CN"].includes(locale)) {
+      throw serviceError("MEMORY_RECOVERY_CONFLICT", "记忆模板升级凭据无效");
+    }
+    const status = recoverInterruptedPrivateFile(
+      path.join(this.workspace(owner.profileId), pending),
+      {
+        trustedRoot: this.paths.trustedRoot,
+        replacement: { before: EMPTY_DOCUMENTS[pending], after: defaultsFor(locale)[pending] },
+      },
+    );
+    if (status === "uncertain")
+      throw serviceError("MEMORY_RECOVERY_CONFLICT", "记忆模板升级中断，保留原文件与备份");
+  }
+
+  // Only upgrade old, verified native owners after pending writes and
+  // shared-profile conversion have settled. The offline legacy importer
+  // keeps its own byte-for-byte, rollback-verifiable workspace.
+  async upgradeDocumentTemplates(profileId, getLocale) {
+    const owner = this.initialization?.assertOwned(profileId);
+    if (!owner || owner.initialFiles["USER.md"] !== sha256(EMPTY_DOCUMENTS["USER.md"])) return;
+    const receipts = this.database.openKeyedStore({
+      namespace: TEMPLATE_RECEIPTS,
+      maxEntries: 100_000,
+      overflowPolicy: "reject-new",
+    });
+    const key = owner.ownerId;
+    let receipt = await receipts.lookup(key);
+    if (receipt?.complete) return;
+    if (!receipt) {
+      await receipts.registerIfAbsent(key, { locale: documentLocale(getLocale(profileId)) });
+      receipt = await receipts.lookup(key);
+    }
+    const defaults = defaultsFor(receipt.locale);
+    for (const [relative, previous] of Object.entries(EMPTY_DOCUMENTS)) {
+      if (relative === "USER.md" && this.cognition) continue;
+      if (this.readFile(profileId, relative) !== previous) continue;
+      await receipts.register(key, { locale: receipt.locale, pending: relative });
+      await this.writeDocument(
+        profileId,
+        relative,
+        defaults[relative],
+        sha256(previous),
+        undefined,
+        { initializing: true },
+      );
+    }
+    await receipts.register(key, { locale: receipt.locale, complete: true });
   }
 
   _check(profileId) {
@@ -644,7 +721,7 @@ class FileMemoryStore {
           ),
         ),
       );
-      const remaining = file.content
+      const remaining = memoryFactText(file.path, file.content)
         .split("\n")
         .map((line, index) => (covered.has(index + 1) ? "" : line))
         .join("\n");
@@ -1222,7 +1299,8 @@ class FileMemoryStore {
         return current.snapshot;
       }
     }
-    return this._snapshot(profileId);
+    const snapshot = this._snapshot(profileId);
+    return this.cognition ? this.cognition.project(profileId, snapshot) : snapshot;
   }
   getRevision(profileId) {
     return this._readProjection(profileId).revision;
@@ -1334,6 +1412,7 @@ class FileMemoryStore {
     retainProof,
     assertSharedDocumentCurrent,
   ) {
+    if (this.cognition) snapshot = this.cognition.project(profileId, snapshot);
     const db = this.database.db,
       stamp = databaseChangeStamp(db);
     let current = true;
@@ -1347,11 +1426,13 @@ class FileMemoryStore {
       )
         throw serviceError("MEMORY_READ_VIEW_STALE", "记忆读取快照已失效");
     };
+    const assertUserCurrent = () => this.cognition?.assertCurrent(snapshot.userRevision);
     const view = Object.freeze({
       ...(assertFilesCurrent
         ? {
             assertFilesCurrent() {
               check();
+              assertUserCurrent();
               assertFilesCurrent();
             },
           }
@@ -1446,6 +1527,7 @@ class FileMemoryStore {
   }
   readFile(profileId, relative) {
     this._check(profileId);
+    if (this.cognition && relative === "USER.md") return this.cognition.document().content;
     return this._read(profileId, relative);
   }
 
@@ -1657,6 +1739,12 @@ class FileMemoryStore {
   }
 
   async upsertMany(records, options = {}) {
+    if (
+      this.cognition &&
+      records.some((item) => item.scope === "user" || item.memoryPath === "USER.md")
+    ) {
+      throw serviceError("MEMORY_RESTRICTED", "用户资料只能通过共享记忆入口写入");
+    }
     const { expectedRevision = null, assertCurrent = () => {}, beforeIntent, signal } = options;
     const { assertNoBorrowedMemoryWrite } = require("./borrowed-memory-provenance.cjs");
     for (const record of records) assertNoBorrowedMemoryWrite(record, options);
@@ -1786,7 +1874,16 @@ class FileMemoryStore {
   // A whole-file edit of USER.md or MEMORY.md from the settings page or a
   // conversation. Reads accept any hand-edited text; this only serializes the
   // write with memory transactions and checks the expected file hash.
-  async writeDocument(profileId, relative, content, expectedHash, assertCurrent) {
+  async writeDocument(
+    profileId,
+    relative,
+    content,
+    expectedHash,
+    assertCurrent,
+    { initializing = false } = {},
+  ) {
+    if (this.cognition && relative === "USER.md")
+      throw serviceError("MEMORY_RESTRICTED", "用户资料只能通过共享记忆入口编辑");
     if (!["USER.md", "MEMORY.md"].includes(relative))
       throw serviceError("MEMORY_PATH_NOT_ALLOWED", "不是核心记忆文件");
     if (
@@ -1803,6 +1900,8 @@ class FileMemoryStore {
       core.withMemoryWorkspaceLock(this.workspace(profileId), async () => {
         this._check(profileId);
         host.assertCurrent();
+        const target = path.join(this.workspace(profileId), relative);
+        const expectedIdentity = initializing ? fs.lstatSync(target) : undefined;
         if (sha256(this._read(profileId, relative)) !== expectedHash)
           throw serviceError("MEMORY_REVISION_CONFLICT", "记忆文件已变化，请重新读取");
         const { snapshot, proof } = await this._readWriteSnapshot(profileId);
@@ -1816,13 +1915,17 @@ class FileMemoryStore {
         };
         if (proof) proof.read(check);
         else check();
-        atomicWritePrivateFile(path.join(this.workspace(profileId), relative), content, {
+        atomicWritePrivateFile(target, content, {
           trustedRoot: this.paths.trustedRoot,
+          expectedIdentity,
         });
         this.snapshots.delete(profileId);
-        try {
-          this.onChanged(profileId);
-        } catch {}
+        // No fact was added by a template upgrade. Startup must not launch a
+        // remote indexing job just because the blank instructions changed.
+        if (!initializing)
+          try {
+            this.onChanged(profileId);
+          } catch {}
         return { content, revision: sha256(content), previous };
       }),
     );

@@ -3,7 +3,8 @@
 const { conversationThinkingDefault, modelCapabilities } = require("./chat-model-settings");
 const { matchesRuntimeModel } = require("./runtime-model-selection");
 const { inputTokenLimit, catalogModelTokenLimits } = require("./context-request-budget");
-const { knownEndpointReasoningOptions } = require("./model-reasoning-catalog");
+const { responseReasoningOptions } = require("./model-reasoning-catalog");
+const { runtimeProviderBaseUrl } = require("./codex-runtime-config");
 const { isRuntimeIncompatible } = require("./runtime-compatibility");
 
 const crypto = require("node:crypto");
@@ -453,7 +454,7 @@ function createProfileServiceController(options = {}) {
   }
 
   function providerModelRow(provider, id, isDefault, catalog) {
-    const thinkingOptions = catalog?.get(id) ?? knownEndpointReasoningOptions(provider.baseUrl, id);
+    const thinkingOptions = responseReasoningOptions(runtimeProviderBaseUrl(provider), id, catalog);
     return {
       id,
       displayName: id,

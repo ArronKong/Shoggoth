@@ -5,6 +5,7 @@ const path = require("node:path");
 const {
   HOOK_LIMITS,
   HOOK_EVENTS,
+  HOOK_SOURCES,
   BUILTINS,
   safeJson,
   validateDefinition,
@@ -93,6 +94,7 @@ class HookService {
     scope.assertCurrent();
     const profile = this.productStore.getAgentProfile(authority.profileId),
       run = this.getRun(scope.runId);
+    // A watch executes frozen safeguards, but cannot administer the rules.
     if (
       !profile?.enabled ||
       !run ||
@@ -543,7 +545,7 @@ class HookService {
       if (
         !this.store.db ||
         run.status !== "skipped" ||
-        !["chat", "cron", "kanban", "inspiration", "proactive"].includes(run.source) ||
+        !HOOK_SOURCES.includes(run.source) ||
         !Number.isSafeInteger(run.finishedAt) ||
         run.finishedAt < this.now() - HOOK_LIMITS.retentionMs
       )

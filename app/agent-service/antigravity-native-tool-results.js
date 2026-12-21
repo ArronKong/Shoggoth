@@ -12,8 +12,8 @@ const { sqliteNativeBinding } = require("./sqlite-native-binding");
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const MAX_ROWS = 2048;
-const MAX_BLOB_BYTES = 8 * 1024 * 1024;
-const MAX_SCAN_BYTES = 32 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_BLOB_BYTES } = require("./runtime-capacity");
+const MAX_SCAN_BYTES = MAX_BLOB_BYTES;
 const MAX_INPUT_BYTES = 64 * 1024;
 const CALL_TYPE = "type.googleapis.com/antigravity.localharness.ToolCall";
 const RESPONSE_TYPE = "type.googleapis.com/antigravity.localharness.ToolResponse";

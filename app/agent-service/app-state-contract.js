@@ -9,7 +9,6 @@ const APP_STATE_SECTIONS = Object.freeze([
   "agents",
   "cron",
   "inspiration",
-  "kanban",
   "runs",
   "sessions",
   "runtime_accounts",

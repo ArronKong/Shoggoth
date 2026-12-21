@@ -1,3 +1,4 @@
+import { IconChevronRight } from "../components/ActionIcons";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePageCache } from "../lib/usePageCache";
@@ -80,16 +81,7 @@ export default function ChatAgentNotes({
                   : `inspiration.status.${idea.status}`,
               )}
             </span>
-            <svg
-              className={styles.chevron}
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.2"
-              aria-hidden="true"
-            >
-              <path d="m6 4 4 4-4 4" />
-            </svg>
+            <IconChevronRight className={styles.chevron} />
           </button>
         </div>
       ))}

@@ -87,13 +87,19 @@ function planAmendment(watch, amend, quote, now, text = quote) {
     if (proposed[key] === null) delete proposed[key];
   if (
     !amend.action &&
+    prior.action !== "agent_run" &&
     (proposed.reviewInstruction ||
       proposed.compareOffers ||
       proposed.comparePage ||
       proposed.diagnosticLog)
   )
     proposed.action = "agent_review";
-  else if (!amend.action && prior.diagnosticLog && amend.diagnosticLog === null)
+  else if (
+    !amend.action &&
+    prior.action !== "agent_run" &&
+    prior.diagnosticLog &&
+    amend.diagnosticLog === null
+  )
     proposed.action = "rule_notify";
   const definition = normalizeDefinition(proposed);
   if (

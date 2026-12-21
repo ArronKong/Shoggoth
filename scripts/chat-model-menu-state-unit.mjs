@@ -1,3 +1,4 @@
+import actionIcons from "./helpers/load-action-icons.cjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,12 +46,14 @@ vm.runInNewContext(
                     ? FilterTabs
                     : name === "../components/FusionLoader"
                       ? ({ label }) => React.createElement("span", { role: "status" }, label)
-                      : name === "./chatIcons"
-                        ? {
-                            IconSearch: () => React.createElement("svg", { "aria-hidden": true }),
-                            IconModel: () => React.createElement("svg", { "aria-hidden": true }),
-                          }
-                        : require(name),
+                      : name === "../components/ActionIcons"
+                        ? actionIcons
+                        : name === "./chatIcons"
+                          ? {
+                              IconSearch: () => React.createElement("svg", { "aria-hidden": true }),
+                              IconModel: () => React.createElement("svg", { "aria-hidden": true }),
+                            }
+                          : require(name),
     document: { addEventListener() {}, removeEventListener() {} },
     requestAnimationFrame: (callback) => {
       callback();

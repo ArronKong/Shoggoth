@@ -19,6 +19,7 @@ const {
   createMemoryVolumeIdentityResolver,
   isVolumeIdentity,
 } = require("./memory-volume-identity.cjs");
+const { EMPTY_DOCUMENTS, defaultsFor } = require("./document-templates.cjs");
 const UPSTREAM = "c10679395819ede78bb073f979f95c157e165bfa",
   OWNER = "shoggoth-memory-core";
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u,
@@ -34,6 +35,12 @@ const stable = (value) =>
           .join(",")}}`
       : JSON.stringify(value);
 const sha = (value) => crypto.createHash("sha256").update(value).digest("hex");
+const initialTemplates = new Map(
+  [EMPTY_DOCUMENTS, defaultsFor("en"), defaultsFor("zh-CN")].map((documents) => [
+    sha(documents["USER.md"]),
+    documents,
+  ]),
+);
 const exact = (value, keys) =>
   value &&
   Object.getPrototypeOf(value) === Object.prototype &&
@@ -89,6 +96,7 @@ class FreshMemoryInitialization {
     randomUUID = crypto.randomUUID,
     fault = () => {},
     resolveVolumeIdentity = createMemoryVolumeIdentityResolver(),
+    getDocumentLocale = () => "en",
   }) {
     this.paths = paths;
     this.database = database;
@@ -97,6 +105,7 @@ class FreshMemoryInitialization {
     this.fault = fault;
     this.resolveVolumeIdentity = resolveVolumeIdentity;
     this.ownedChecks = new TurnMemo();
+    this.getDocumentLocale = getDocumentLocale;
   }
   _volume(l) {
     const identity = this.resolveVolumeIdentity(l.profileDir);
@@ -186,9 +195,15 @@ class FreshMemoryInitialization {
     };
   }
   _files(manifest) {
+    // Select once, before preparing the owner. Resume the recorded language
+    // even if the app locale changed while the creation was interrupted.
+    const documents =
+      manifest.initialFiles === null
+        ? defaultsFor(this.getDocumentLocale(manifest.profileId))
+        : initialTemplates.get(manifest.initialFiles?.["USER.md"]);
+    if (!documents) fail("首次记忆文件权威不可验证");
     return {
-      "MEMORY.md": "# Memory\n\n",
-      "USER.md": "# User\n\n",
+      ...documents,
       ".shoggoth-native-owner.json":
         stable({
           schemaVersion: 1,

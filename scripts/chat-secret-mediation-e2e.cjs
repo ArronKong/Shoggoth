@@ -33,6 +33,7 @@ async function main() {
       isolatedHome: true,
       modelCaptureUrl: modelUrl,
       serviceOptions: {
+        chatPrivacyEnabled: true,
         prewarmMcpAuth: false,
         autoSparkNotes: false,
         setCronTimer: () => 1,

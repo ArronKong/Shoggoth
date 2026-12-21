@@ -1,5 +1,7 @@
 "use strict";
 
+const { validRunUsageBreakdown } = require("./run-usage-breakdown");
+
 const plan = require("./follow-up-sequence");
 const { serviceError } = require("./security");
 const { createHash } = require("node:crypto");
@@ -195,8 +197,10 @@ function validateParams(method, input) {
       invalid();
   } else if (method === "followUp.detail") {
     if (
-      !fields(input, ["agentId", "id"], ["sessionKey", "readVersion"]) ||
+      !fields(input, ["agentId", "id"], ["sessionKey", "readVersion", "includeUsage"]) ||
       (!id(input.id) && !offerId(input.id)) ||
+      (Object.hasOwn(input, "includeUsage") &&
+        (input.includeUsage !== true || !offerId(input.id))) ||
       (Object.hasOwn(input, "readVersion") &&
         (!offerId(input.id) || !key(input.sessionKey) || !hash(input.readVersion))) ||
       (Object.hasOwn(input, "sessionKey") && !key(input.sessionKey))
@@ -310,10 +314,41 @@ const summaryFields = [
 const currencies = new Set(Intl.supportedValuesOf("currency"));
 const amount = (value) => Number.isSafeInteger(value) && value >= 0;
 
-function validHistory(history) {
-  if (!fields(history, ["count", "firstAt", "lastAt", "minAmount", "maxAmount", "lastAmount"]))
+function validHistory(history, allowPoints = false) {
+  if (
+    !fields(
+      history,
+      ["count", "firstAt", "lastAt", "minAmount", "maxAmount", "lastAmount"],
+      allowPoints ? ["points"] : [],
+    )
+  )
     return false;
-  const { count, firstAt, lastAt, minAmount, maxAmount, lastAmount } = history;
+  const { count, firstAt, lastAt, minAmount, maxAmount, lastAmount, points } = history;
+  if (Object.hasOwn(history, "points")) {
+    if (
+      !Array.isArray(points) ||
+      points.length !== count ||
+      count > 60 ||
+      !points.every(
+        (point, index) =>
+          fields(point, ["observedAt", "amount"]) &&
+          timestamp(point.observedAt) &&
+          (!index || points[index - 1].observedAt < point.observedAt) &&
+          revision(point.amount),
+      )
+    )
+      return false;
+    const amounts = points.map((point) => point.amount);
+    if (
+      count &&
+      (points[0].observedAt !== firstAt ||
+        points.at(-1).observedAt !== lastAt ||
+        amounts.at(-1) !== lastAmount ||
+        Math.min(...amounts) !== minAmount ||
+        Math.max(...amounts) !== maxAmount)
+    )
+      return false;
+  }
   if (!count)
     return (
       count === 0 && [firstAt, lastAt, minAmount, maxAmount, lastAmount].every((v) => v === null)
@@ -331,7 +366,7 @@ function validHistory(history) {
   );
 }
 
-function validOffer(offer) {
+function validOffer(offer, allowPoints) {
   return (
     fields(offer, [
       "sku",
@@ -355,7 +390,7 @@ function validOffer(offer) {
       (typeof offer.shippingCountry === "string" && /^[A-Z]{2}$/u.test(offer.shippingCountry))) &&
     ["lt", "lte"].includes(offer.op) &&
     amount(offer.target) &&
-    validHistory(offer.history)
+    validHistory(offer.history, allowPoints)
   );
 }
 
@@ -604,7 +639,12 @@ function validSequenceItem(item, detail) {
 
 function validTrigger(trigger, item) {
   if (
-    !fields(trigger, ["op", "intervalMs", "confirmation"], ["target", "currency"]) ||
+    !fields(trigger, ["op", "intervalMs", "confirmation"], ["target", "currency", "provider"]) ||
+    (Object.hasOwn(trigger, "provider") &&
+      (trigger.provider !== "agently-mail" ||
+        item.kind !== "watch" ||
+        item.sourceKind !== "connector_event" ||
+        trigger.op !== "new_event")) ||
     !key(trigger.op) ||
     ![1, 2, 3].includes(trigger.confirmation) ||
     (trigger.intervalMs !== null &&
@@ -663,12 +703,49 @@ function validAdditionalPage(page) {
   }
 }
 
+function validExecution(run) {
+  return (
+    fields(
+      run,
+      ["state", "triggeredAt"],
+      ["model", "usage", "usageBreakdown", "delivered", "pending", "reason", "noticeId"],
+    ) &&
+    [
+      "queued",
+      "running",
+      "waiting_approval",
+      "waiting_input",
+      "delivered",
+      "partial",
+      "silent",
+      "uncertain",
+      "failed",
+      "canceled",
+    ].includes(run.state) &&
+    timestamp(run.triggeredAt) &&
+    (run.model === undefined || plain(run.model, 512)) &&
+    (run.noticeId === undefined || /^notice-[a-f0-9]{64}$/u.test(run.noticeId)) &&
+    (run.reason === undefined || key(run.reason)) &&
+    (run.usage === undefined ||
+      (fields(run.usage, ["inputTokens", "outputTokens"]) &&
+        Object.values(run.usage).every((n) => n === null || amount(n)))) &&
+    (run.usageBreakdown === undefined ||
+      ((run.usage || ["running", "waiting_approval", "waiting_input"].includes(run.state)) &&
+        validRunUsageBreakdown(run.usageBreakdown, run.usage))) &&
+    [run.delivered, run.pending].every(
+      (parts) =>
+        parts === undefined || (Array.isArray(parts) && parts.every((part) => plain(part, 320))),
+    )
+  );
+}
+
 function validTracking(value, item, detail, { sessionKey, readVersion }) {
   if (
     !fields(
       value,
       ["group", "actions"],
       [
+        "action",
         "updated",
         "anchorRunId",
         "changes",
@@ -677,6 +754,8 @@ function validTracking(value, item, detail, { sessionKey, readVersion }) {
         "additionalPage",
         ...(detail
           ? [
+              "assignment",
+              "lastRun",
               "usage",
               "timeline",
               "instruction",
@@ -710,6 +789,18 @@ function validTracking(value, item, detail, { sessionKey, readVersion }) {
         !value.anchorRunId ||
         !offerId(item.id) ||
         !validTrigger(value.trigger, item))) ||
+    (value.action !== undefined && (value.action !== "agent_run" || !offerId(item.id))) ||
+    (value.assignment !== undefined &&
+      (value.action !== "agent_run" ||
+        value.access !== "bound" ||
+        !fields(value.assignment, ["text", "messageId"], ["updates"]) ||
+        !key(value.assignment.messageId) ||
+        !plain(value.assignment.text, 1600) ||
+        (value.assignment.updates !== undefined &&
+          (!Array.isArray(value.assignment.updates) ||
+            !value.assignment.updates.every((text) => plain(text, 1600)))))) ||
+    (value.lastRun !== undefined &&
+      (value.action !== "agent_run" || !validExecution(value.lastRun))) ||
     value.group !== taskGroup(item) ||
     !Array.isArray(value.actions) ||
     new Set(value.actions).size !== value.actions.length ||
@@ -931,7 +1022,9 @@ function validItem(item, params, detail) {
       ["waiting", "paused", "needs_attention", "processing", "completed"].includes(item.state) &&
       (item.deadlineAt === null || timestamp(item.deadlineAt)) &&
       (!detail ||
-        (price ? validOffer(item.offer) : validInvestigation(item.investigation, item.kind)))
+        (price
+          ? validOffer(item.offer, params.sessionKey === item.sessionKey)
+          : validInvestigation(item.investigation, item.kind)))
     );
   }
   if (

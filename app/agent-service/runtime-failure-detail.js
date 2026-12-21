@@ -133,4 +133,18 @@ function runtimeFailureFromError(error) {
   return null;
 }
 
-module.exports = { runtimeFailureDetail, runtimeFailureFromError, failureDetailText };
+// For these interrupted replies, a separate verified task receipt can still
+// tell the user that a schedule or follow-up was already created.
+function isInterruptedReply(status, code) {
+  return (
+    status === "interrupted" &&
+    ["RUNTIME_TURN_INTERRUPTED", "OPENCODE_POLL_TIMEOUT", "RUNTIME_CONNECTION_LOST"].includes(code)
+  );
+}
+
+module.exports = {
+  runtimeFailureDetail,
+  runtimeFailureFromError,
+  failureDetailText,
+  isInterruptedReply,
+};

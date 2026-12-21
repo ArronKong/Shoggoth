@@ -69,6 +69,12 @@ test("the owning Agent writes a verified alert in the original conversation with
   assert.doesNotMatch(h.desktop[0].body, /排产|vendor|模型暂时不可用/u);
   assert.deepEqual(h.observed, []);
   assert.equal(call.prompt.includes(body), false);
+  assert.doesNotMatch(call.prompt, /Apply thoughtful follow-through/u);
+  assert.match(call.prompt, /No tools/u);
+  assert.equal(
+    call.prompt.includes("leave declined suggestions alone"),
+    process.env.SHOGGOTH_THOUGHTFUL_FOLLOW_THROUGH !== "0",
+  );
   assert.equal(h.f.get(id).outbox.state, "published");
   assert.deepEqual(
     {

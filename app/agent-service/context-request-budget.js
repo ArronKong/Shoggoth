@@ -7,7 +7,7 @@ const { estimateContextTokens, validWindow } = require("./conversation-context-b
 function contextTransportLimits(runtime) {
   return Object.freeze({
     contextBytes: 4 * 1024 * 1024,
-    frameBytes: 8 * 1024 * 1024,
+    frameBytes: require("./runtime-capacity").MESSAGE_BYTES,
     promptBytes: 1024 * 1024,
     summaryPromptBytes: 128 * 1024,
     // Verified against the pinned app-server: aggregate user input is limited

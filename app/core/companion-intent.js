@@ -45,6 +45,15 @@ function navigation(text, inBrowser) {
     )
   )
     return;
+  // "搜索结果里往下滚" is a request about the current page. Never turn
+  // directions, UI references or a follow-up task into a public query.
+  if (
+    /^(?:结果|记录|历史记录|历史|栏|按钮|框|建议|页面|引擎)(?:$|里|中|在|内|上|下|的|怎么|往|向|页)|[?？]|然后|接着|再(?:帮我)?(?:点|打开|访问|选)/u.test(
+      label,
+    ) ||
+    /^(?:results?|history|bar)(?:$| (?:in|on|where|how)\b)|\band then\b/iu.test(label)
+  )
+    return;
   const url = new URL("https://www.google.com/search");
   url.searchParams.set("q", label);
   return { url: url.href, label };
@@ -71,6 +80,23 @@ const failureReport = (text) =>
   /^(?:还|也)?(?:没关|没关闭|没关掉|没点到|没打开|没反应|没成功)[啊呀呢吧]?$/.test(command(text));
 function namedControl(text) {
   return normalize(text).match(/(偏好设置|设置|搜索框|主页|首页|搜索|更多)/u)?.[1];
+}
+
+// Exact, single, reversible view commands only. Questions, quotes, compound
+// requests, arbitrary shortcuts and partial transcripts stay with the model.
+function instantPlan(text) {
+  const q = command(text);
+  const vertical = q.match(/^(?:往|向)?(上|下)(?:滚动?|滑动?)(?:一?下|一点点?|一些)?$/u);
+  const en = q.match(/^scroll (up|down)(?: a (?:little|bit))?$/iu);
+  if (vertical || en) {
+    const direction = vertical ? (vertical[1] === "上" ? "up" : "down") : en[1].toLowerCase();
+    return {
+      app: "@current",
+      steps: [{ action: "scroll", direction, lines: /点|little|bit/iu.test(q) ? 3 : 5 }],
+    };
+  }
+  if (/^(?:刷新|重新加载)(?:一下)?(?:当前|这个)?(?:页面|网页)?$|^refresh(?: this page)?$/iu.test(q))
+    return { app: "@current", steps: [{ action: "key", key: "cmd+r" }] };
 }
 
 function preferredPlan(text, frame, reference) {
@@ -102,6 +128,7 @@ function preferredPlan(text, frame, reference) {
 }
 
 module.exports = {
+  instantPlan,
   navigation,
   wantsPoint,
   closeWindow,

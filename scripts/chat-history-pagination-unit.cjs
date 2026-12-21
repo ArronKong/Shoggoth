@@ -252,7 +252,7 @@ test("malformed pagination, non-advancing cursors and oversized pages fail expli
     { messages: rows(3) },
     { messages: [], hasMore: true, nextCursor: "same", sourceId: "fixture" },
     {
-      messages: [body("x".repeat(8 * 1024 * 1024))],
+      messages: [body("x".repeat(32 * 1024 * 1024))],
       hasMore: false,
       nextCursor: null,
       sourceId: "fixture",
@@ -945,4 +945,220 @@ test("native rejects source changes, malformed pages and fragment corruption", a
     hasMore: false,
   });
   await assert.rejects(f.backend.getHistoryPage(key), code("CHAT_HISTORY_FRAGMENT_INVALID"));
+});
+
+test("a 16 MiB answer crosses live, history and renderer frames intact and leaves an older cursor", async (t) => {
+  const { MESSAGE_BYTES } = require("../app/agent-service/runtime-capacity");
+  const {
+    appendChatText,
+    consumeChatTextFragment,
+  } = require("../app/agent-service/chat-text-fragments");
+  const { encodeNativeChatFrames } = require("../app/core/native-chat-ui-frames");
+  const { createClientFrameSender } = require("../app/core/proxy-gateway");
+  const digest = (value) => crypto.createHash("sha256").update(value).digest("hex");
+  const text = "abc🙂文\n".repeat(Math.floor(MESSAGE_BYTES / 11)) + "x".repeat(MESSAGE_BYTES % 11);
+  assert.equal(Buffer.byteLength(text), 16 * 1024 * 1024);
+  const expected = digest(text);
+  let eventCount = 0,
+    live;
+  const state = {};
+  const stream = {
+    append(type, payload) {
+      assert.ok(Buffer.byteLength(JSON.stringify(payload)) <= MAX_FRAME_BYTES);
+      live = consumeChatTextFragment(state, { type, payload, seq: ++eventCount });
+    },
+  };
+  appendChatText(stream, "text", { text });
+  assert.equal(digest(live.payload.text), expected);
+  assert.throws(() => appendChatText(stream, "text", { text: text + "x" }), {
+    code: "RUN_EVENT_TOO_LARGE",
+  });
+
+  const session = {
+    id: "native",
+    profileId: "fixture",
+    status: "draft",
+    sessionKey: "22222222-2222-4222-8222-222222222222",
+  };
+  const events = ["user", "assistant"].map((kind, i) => ({
+    id: kind,
+    kind,
+    runId: "native-host",
+    seq: i + 1,
+    occurredAt: i,
+    contextExcluded: false,
+    content: Object.freeze({ text: i ? text : "prompt" }),
+  }));
+  const unexpected = () => assert.fail("read-only fixture");
+  const controller = createChatServiceController({
+    paths: { trustedRoot: temp, defaultWorkspaceDir: temp },
+    cursorSecret: Buffer.alloc(32, 1),
+    productStore: {
+      listAgentProfiles: () => [],
+      getAgentProfile: () => ({ id: session.profileId }),
+    },
+    chatSessionStore: {
+      listSessions: () => [session],
+      listPendingRemoteOperations: () => [],
+      getSession: () => session,
+      createSession: unexpected,
+    },
+    coordinator: {
+      listRuns: () => [],
+      getRun: () => null,
+      send: unexpected,
+      subscribeRun: unexpected,
+    },
+    transcriptStore: {
+      ensureSession() {},
+      listEvents: unexpected,
+      eventsView: () => events,
+      importHistoryItems: unexpected,
+      getSessionDerivedTitle: unexpected,
+      displayEvent: (_, __, event) => event,
+    },
+  });
+  await controller.open();
+  t.after(() => controller.close());
+  const backend = new ShoggothBackend({ requestService: unexpected });
+  backend._sessionTarget = () => ({
+    profile: { id: session.profileId },
+    sessionKey: session.sessionKey,
+    session,
+  });
+  let calls = 0;
+  backend._call = async (method, params) => {
+    calls++;
+    const result = await controller.handle(method, params, "large-history");
+    assert.ok(
+      Buffer.byteLength(JSON.stringify({ id: "large-history", ok: true, result }) + "\n") <=
+        MAX_FRAME_BYTES,
+    );
+    return result;
+  };
+  const pager = createChatHistoryPager({
+    request: (name, cursor) => backend.getHistoryPage(name, { limit: 1, cursor }),
+    id: (row) => row.id,
+    window: (messages, size) => ({
+      ...windowOf(messages, size),
+      needsEarlier: messages[0]?.role !== "user",
+    }),
+  });
+  pager.reset(key);
+  const current = await pager.refresh(key);
+  assert.ok(calls > 800);
+  assert.equal(digest(current[0].content[0].text), expected);
+  assert.ok(pager.commit(current) && pager.hasMore);
+  const older = await pager.earlier(key);
+  assert.deepEqual(
+    older.map((row) => row.id),
+    ["user", "assistant"],
+  );
+  assert.ok(pager.commit(older));
+
+  uiRequire("esbuild").buildSync({
+    entryPoints: [path.resolve(__dirname, "../app/manage-ui/src/lib/nativeChatUiFrames.ts")],
+    outfile: path.join(temp, "frames.cjs"),
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+  });
+  const assembler = require(path.join(temp, "frames.cjs")).createNativeChatFrameAssembler();
+  const frames = encodeNativeChatFrames({ type: "res", payload: { messages: current } });
+  assert.ok(frames.length > 256);
+  const send = createClientFrameSender(),
+    sent = [],
+    flush = [];
+  const socket = {
+    readyState: 1,
+    send(raw, done) {
+      sent.push(raw);
+      if (done) flush.push(done);
+    },
+    close(code) {
+      this.closed = code;
+    },
+  };
+  send(socket, frames);
+  send(socket, "control");
+  assert.equal(socket.closed, undefined);
+  assert.equal(sent.pop(), "control");
+  let restored;
+  for (const frame of sent) {
+    assert.ok(Buffer.byteLength(frame) <= MAX_FRAME_BYTES);
+    restored = await assembler.accept(JSON.parse(frame));
+  }
+  assert.equal(digest(restored.payload.messages[0].content[0].text), expected);
+  send(socket, frames);
+  assert.equal(socket.closed, 1013, "a stalled socket cannot queue a second oversized transfer");
+  for (const done of flush) done();
+});
+
+test("terminal recovery stops at its own complete user marker, including a fragmented prompt", async () => {
+  const { transcriptEventId } = require("../app/agent-service/transcript-store");
+  const { fragmentHistoryItem } = require("../app/agent-service/chat-history-adapter");
+  const f = nativeFixture([]);
+  const operation = "observed",
+    original = transcriptEventId("chat-user", operation);
+  const run = {
+    id: "r",
+    source: "chat",
+    sourceId: "native-key",
+    idempotencyKey: "shoggoth:chat-send:" + operation,
+  };
+  const item = (id, role, text = id, runId = run.id) => ({
+    id,
+    runId,
+    role,
+    type: "text",
+    createdAt: 0,
+    fragment: null,
+    payload: { message: { id, role, content: [{ type: "text", text }] } },
+  });
+  const prompt = fragmentHistoryItem(item(original, "user", "x".repeat(100000)));
+  const first = item("before-steer", "assistant");
+  const steer = item(transcriptEventId("chat-steer", "steer"), "user");
+  const answer = item(transcriptEventId("interactive-response", "response"), "user");
+  const last = item("after-steer", "assistant");
+  const pages = [
+    [last],
+    [answer],
+    [item(original, "user", "other", "other")],
+    [steer],
+    [first],
+    ...prompt
+      .slice()
+      .reverse()
+      .map((fragment) => [fragment]),
+  ];
+  let calls = 0;
+  f.backend._call = async (_method, { cursor }) => {
+    assert.equal(cursor, calls ? String(calls) : null);
+    assert.ok(calls < pages.length, "must not load the old run after reaching the exact original");
+    return { messages: pages[calls++], nextCursor: String(calls), hasMore: true };
+  };
+  assert.deepEqual(await f.backend._readObservedRunHistory({ key, run }), [
+    ...prompt,
+    first,
+    steer,
+    answer,
+    last,
+  ]);
+  assert.equal(calls, pages.length);
+  // A hidden retry prompt has no visible marker. Preserve all matches through
+  // the whole scan, including those before the first user-looking response.
+  calls = 0;
+  pages.splice(5, prompt.length);
+  f.backend._call = async () => ({
+    messages: pages[calls++],
+    nextCursor: calls < pages.length ? String(calls) : null,
+    hasMore: calls < pages.length,
+  });
+  assert.deepEqual(await f.backend._readObservedRunHistory({ key, run }), [
+    first,
+    steer,
+    answer,
+    last,
+  ]);
+  assert.equal(calls, pages.length);
 });

@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { atomicWritePrivateFile, readPrivateFile, statIfExists } = require("./private-file");
+const { readPrivateFile, statIfExists } = require("./private-file");
 const { validRuntimeProfileId } = require("./runtime-adapter");
 const { ensurePrivateDirectoryTree, serviceError } = require("./security");
 
@@ -10,7 +10,8 @@ const { ensurePrivateDirectoryTree, serviceError } = require("./security");
 // ledger (runtime-ledgers/antigravity), which is never read again.
 const ANTIGRAVITY_ACP_LEDGER_RUNTIME = "antigravity-acp";
 const SCHEMA_VERSION = 1;
-const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_LEDGER_BYTES } = require("./runtime-capacity");
+const { validLedgerText, writeLedger, retryBodyCleanup } = require("./runtime-ledger-content");
 const TURN_STATUSES = new Set(["inProgress", "completed", "failed", "interrupted", "canceled"]);
 const ACCEPTANCE_STATES = new Set(["unknown", "accepted", "failed"]);
 const DISPATCH_STATES = new Set(["not_sent", "write_attempted"]);
@@ -48,11 +49,7 @@ function exact(value, keys) {
 }
 
 function validateMessage(value) {
-  return (
-    exact(value, ["id", "text"]) &&
-    safeString(value.id, 512) &&
-    safeString(value.text, 1024 * 1024, { empty: true })
-  );
+  return exact(value, ["id", "text"]) && safeString(value.id, 512) && validLedgerText(value.text);
 }
 
 function validateTurn(value) {
@@ -295,6 +292,7 @@ class AntigravityAcpRuntimeLedger {
       }
     }
     if (changed) this._write(this.data);
+    retryBodyCleanup(this);
     return this;
   }
 
@@ -318,22 +316,16 @@ class AntigravityAcpRuntimeLedger {
     const result = mutator(next);
     validateLedger(next, this.runtimeProfileId, this.workspaceShardId);
     this._write(next);
-    this.data = next;
     return result;
   }
 
   _write(value) {
-    const serialized = `${JSON.stringify(value)}\n`;
-    if (Buffer.byteLength(serialized, "utf8") > MAX_LEDGER_BYTES) {
-      throw ledgerError(
+    writeLedger(this, value, () =>
+      ledgerError(
         "ANTIGRAVITY_ACP_LEDGER_TOO_LARGE",
         "Antigravity ACP runtime ledger exceeds its limit",
-      );
-    }
-    atomicWritePrivateFile(this.ledgerPath, serialized, {
-      fs: this.fs,
-      trustedRoot: this.trustedRoot,
-    });
+      ),
+    );
   }
 }
 

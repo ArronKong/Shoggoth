@@ -611,7 +611,8 @@ class CodexDesktopSessionController {
           (sum, item) => sum + Buffer.byteLength(JSON.stringify(item)),
           0,
         );
-        if (bytes > 8 * 1024 * 1024) fail("CODEX_DESKTOP_UNAVAILABLE");
+        if (bytes > require("./runtime-capacity").LARGE_RESULT_BYTES)
+          fail("CODEX_DESKTOP_UNAVAILABLE");
         const complete = !items[0]?.fragment || items[0].fragment.index === 0;
         if (!page.hasMore || (complete && (bytes >= 128 * 1024 || items.length >= 100))) break;
         if (pageIndex === 999) fail("CODEX_DESKTOP_UNAVAILABLE");

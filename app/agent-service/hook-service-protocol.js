@@ -2,6 +2,7 @@
 const {
   HOOK_LIMITS,
   HOOK_EVENTS,
+  HOOK_SOURCES,
   BUILTINS,
   id,
   object,
@@ -76,9 +77,11 @@ const definition = schema(
         sources: {
           type: "array",
           minItems: 1,
-          maxItems: 5,
+          maxItems: HOOK_SOURCES.length,
           uniqueItems: true,
-          items: { type: "string", enum: ["chat", "cron", "kanban", "inspiration", "proactive"] },
+          items: { type: "string", enum: HOOK_SOURCES },
+          description:
+            "Watch runs inherit chat guards and builtin result redaction. Other rules need explicit watch scope. Workspace actions cannot target watch.",
         },
       },
       ["workspace", "sources"],

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listMcpTools, type McpToolDescription, type McpToolList } from "../api/mcpConnectors";
 import type { ConnectorToolPreview } from "../lib/connectorToolPreviews";
+import { IconCheck, IconChevronLeft, IconChevronRight } from "./ActionIcons";
 import s from "../pages/ConnectorsPage.module.css";
 
 export default function ConnectorTools({
@@ -183,7 +184,7 @@ export default function ConnectorTools({
             onClick={() => setOpen((value) => !value)}
           >
             {open ? t("mcpConnectors.flow.backOverview") : t("mcpConnectors.flow.viewTools")}
-            <span aria-hidden="true">{open ? " ←" : " ›"}</span>
+            {open ? <IconChevronLeft size={14} /> : <IconChevronRight size={14} />}
           </button>
         </div>
         {open ? (
@@ -195,7 +196,7 @@ export default function ConnectorTools({
                 {capabilities.slice(0, 3).map((tool) => (
                   <li key={tool.name}>
                     <span className={s.capabilityIcon} aria-hidden="true">
-                      ✓
+                      <IconCheck size={14} />
                     </span>
                     <div>
                       <strong>{namedTools ? tool.description || tool.name : tool.name}</strong>

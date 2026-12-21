@@ -1,3 +1,4 @@
+import { IconCheck } from "../components/ActionIcons";
 import {
   Fragment,
   useCallback,
@@ -565,7 +566,9 @@ export default function ChatModelMenu({
                             </span>
                           )}
                           {price && <span className="model-menu__price">{price}</span>}
-                          {multi && isActive && <span className="model-menu__check">✓</span>}
+                          {multi && isActive && (
+                            <IconCheck className="model-menu__check" size={14} />
+                          )}
                         </button>
                       );
                     })}

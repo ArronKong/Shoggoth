@@ -146,6 +146,8 @@ export default {
       "DeepSeek took too long to initialize. Check the CLI installation and sign-in status, then try again.",
     DEEPSEEK_HARNESS_PROCESS_CLOSED:
       "DeepSeek exited before the task finished. The task was not retried automatically. Check the native session for results.",
+    OPENCODE_POLL_TIMEOUT:
+      "OpenCode status checks repeatedly timed out. This turn has stopped. Check the session for completed actions before retrying.",
     OPENCODE_TURN_TIMEOUT:
       "The OpenCode task timed out and the CLI was asked to stop it. The task was not retried automatically. Check the session before retrying.",
     CODEX_TERMINAL_RECONCILIATION_FAILED:
@@ -352,6 +354,23 @@ export default {
     LEARNING_VERSION_UNAVAILABLE: "This skill version was withdrawn or is unavailable.",
     LEARNING_BUSY: "This agent is busy.",
   },
+  projection: {
+    disconnected: "The connection to the local privacy service was interrupted.",
+    unreachable: "Could not connect to the local privacy service.",
+    timeout: "The local privacy check timed out.",
+    busy: "The local privacy service is busy.",
+    changed: "Credentials changed during the check, so the result could not be verified.",
+    canceled: "The local privacy check was canceled.",
+    route: "The privacy channel for this session is no longer available.",
+    identity: "The session for this request could not be verified.",
+    invalid: "The outgoing model request could not be validated.",
+    tooLarge: "The data exceeded the size limit for the local privacy check.",
+    response: "The local privacy check returned an incomplete or invalid result.",
+    history: "Could not verify the protection records for earlier messages.",
+    storage: "Could not read or write the local privacy data.",
+    full: "There is not enough local storage to save the privacy data.",
+    internal: "The local privacy check encountered an internal error.",
+  },
   chatSecrets: {
     SECRET_INPUT_INVALID: "Could not send this message. Check its contents and try again.",
     SECRET_INPUT_REVIEW_REQUIRED:
@@ -373,7 +392,7 @@ export default {
     SECRET_TOOL_NOT_SUPPORTED:
       "This tool cannot enter the password or key for you. Complete this step manually.",
     SECRET_MODEL_PROJECTION_UNAVAILABLE:
-      "The conversation is paused because private information in this message could not be hidden. Completed actions will not be repeated.",
+      "The local check for private information did not finish. This request was paused. Completed actions will not be repeated automatically.",
     SECRET_MODEL_RUNTIME_UNSUPPORTED:
       "This agent version cannot protect private information in the message. Update or switch agents and try again. Your content is saved.",
     SECRET_MODEL_IDENTITY_UNAVAILABLE:

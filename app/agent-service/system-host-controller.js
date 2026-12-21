@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { Worker, workerData, parentPort, isMainThread } = require("node:worker_threads");
 const { serviceError } = require("./security");
 
 const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,255}$/u;
@@ -13,6 +14,8 @@ const MAX_SCAN_DEPTH = 4;
 const MAX_LOCALIZATIONS = 128;
 const MAX_LOCALIZED_PLIST_BYTES = 256 * 1024;
 const SEARCH_CATALOG_TTL_MS = 15_000;
+const CATALOG_SCAN_LIMIT_MS = 12_000;
+const CATALOG_WORKER = "companion-application-catalog";
 
 function hostError(code, message) {
   return serviceError(code, message);
@@ -68,6 +71,49 @@ function defaultReadPlist(target) {
   }
 }
 
+function plistRevision(stat) {
+  if (!stat.isFile() || (stat.nlink !== 1n && stat.nlink !== 1))
+    throw hostError("SYSTEM_APPLICATION_INVALID", "应用信息文件无效");
+  return [
+    stat.dev,
+    stat.ino,
+    stat.size,
+    stat.mtimeNs ?? stat.mtimeMs,
+    stat.ctimeNs ?? stat.ctimeMs,
+  ].join(":");
+}
+
+// A refresh still walks the allowed roots and checks links. Reuse only names
+// and identifiers from unchanged files, never a plist or a launch decision.
+function catalogReader(previous, next) {
+  const pick = (entry) => {
+    const row = {};
+    for (const key of ["CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName"]) {
+      if (entry?.[key]) row[key] = typeof entry[key] === "string" ? entry[key] : true;
+    }
+    return row;
+  };
+  let available = 2 * 1024 * 1024;
+  return (target) => {
+    const revision = plistRevision(fs.lstatSync(target, { bigint: true }));
+    const old = previous.get(target);
+    let row = old;
+    if (old?.revision !== revision) {
+      const raw = defaultReadPlist(target);
+      const data =
+        target.endsWith(".loctable") && raw && typeof raw === "object"
+          ? Object.values(raw).slice(0, MAX_LOCALIZATIONS).map(pick)
+          : pick(raw);
+      row = { revision, data };
+    }
+    if (available > 0 && next.size < MAX_APPLICATIONS) {
+      available -= Buffer.byteLength(target) + Buffer.byteLength(JSON.stringify(row));
+      if (available >= 0) next.set(target, row);
+    }
+    return row.data;
+  };
+}
+
 class SystemHostController {
   constructor(options = {}) {
     const host = options.host;
@@ -102,6 +148,8 @@ class SystemHostController {
     this.allowedUrlProtocols = new Set(options.allowedUrlProtocols || ["https:", "http:"]);
     this.searchCatalogCache = null;
     this.companionCatalogCache = null;
+    this.companionPlists = new Map();
+    this.companionScans = new Set();
   }
 
   #assertPlatform() {
@@ -180,40 +228,46 @@ class SystemHostController {
     return absolute;
   }
 
-  #application(target, rootIndex = 0, withAliases = false) {
+  #applicationInfo(target) {
     const applicationPath = this.#validatePath(target, this.applicationRoots, "application");
     const plistPath = path.join(applicationPath, "Contents", "Info.plist");
     this.#validatePath(plistPath, [applicationPath], "selection");
     let plistStat;
     try {
-      plistStat = this.fs.lstatSync(plistPath);
+      plistStat = this.fs.lstatSync(plistPath, { bigint: true });
     } catch {
       throw hostError("SYSTEM_APPLICATION_INVALID", "应用缺少 Info.plist");
     }
-    if (plistStat.isSymbolicLink() || !plistStat.isFile() || plistStat.nlink !== 1) {
-      throw hostError("SYSTEM_APPLICATION_INVALID", "应用 Info.plist 类型无效");
-    }
+    return { applicationPath, plistPath, revision: plistRevision(plistStat) };
+  }
+
+  #application(target, rootIndex = 0, withAliases = false) {
+    const { applicationPath, plistPath, revision } = this.#applicationInfo(target);
     const plist = this.readPlist(plistPath);
     const bundleId = plist?.CFBundleIdentifier;
     const name =
       plist?.CFBundleDisplayName || plist?.CFBundleName || path.basename(applicationPath, ".app");
-    if (!BUNDLE_ID.test(bundleId) || !safeText(name, 512)) {
+    if (typeof bundleId !== "string" || !BUNDLE_ID.test(bundleId) || !safeText(name, 512)) {
       throw hostError("SYSTEM_APPLICATION_INVALID", "应用身份无效");
     }
     // Search and exact localized-name resolution use aliases. Launch always
     // re-resolves the canonical bundle independently.
-    const aliases = withAliases
-      ? [path.basename(applicationPath, ".app"), ...this.#localizedNames(applicationPath)].filter(
-          (alias, index, values) => alias !== name && values.indexOf(alias) === index,
-        )
-      : [];
+    const aliases = withAliases ? this.#aliases(applicationPath, name) : [];
     return Object.freeze({
       name,
       bundleId,
       path: applicationPath,
       rootIndex,
+      revision,
       aliases: Object.freeze(aliases),
     });
+  }
+
+  #aliases(applicationPath, name) {
+    return [
+      path.basename(applicationPath, ".app"),
+      ...this.#localizedNames(applicationPath),
+    ].filter((alias, index, values) => alias !== name && values.indexOf(alias) === index);
   }
 
   #localizedNames(applicationPath) {
@@ -349,25 +403,139 @@ class SystemHostController {
     return applications;
   }
 
-  // Local resolution only. The realtime provider never receives an app catalog.
-  companionApplications() {
+  // The worker has neither the desktop adapter nor permission to dispatch an
+  // operation. Return canonical identities first so @current and @browser do
+  // not wait for localization. No application metadata leaves the Service.
+  static {
+    if (!isMainThread && workerData?.kind === CATALOG_WORKER) {
+      const deny = () => {
+        throw hostError("SYSTEM_HOST_FAILED", "应用目录只读");
+      };
+      const next = new Map();
+      const reader = new SystemHostController({
+        host: { openPath: deny, openExternal: deny, showItemInFolder: deny },
+        applicationRoots: workerData.roots,
+        readPlist: catalogReader(workerData.previous, next),
+      });
+      try {
+        const rows = reader.#catalog();
+        if (workerData.localized) {
+          parentPort.postMessage({
+            primary: rows.map(({ name, bundleId }) => ({ name, bundleId })),
+            plists: next,
+          });
+          const localized = rows.map((row) => ({
+            bundleId: row.bundleId,
+            aliases: reader.#aliases(row.path, row.name),
+          }));
+          parentPort.postMessage({ rows: localized, plists: next });
+        } else
+          parentPort.postMessage({
+            rows: rows.filter((row) => row.bundleId === workerData.bundleId),
+          });
+      } catch (error) {
+        parentPort.postMessage({ error: error.code || "SYSTEM_HOST_FAILED" });
+      }
+    }
+  }
+
+  async #scanApplications(onPrimary, bundleId, signal) {
+    this.#assertPlatform();
+    signal?.throwIfAborted();
+    // Synthetic filesystems and plist decoders are process-local test adapters.
+    if (this.fs !== fs || this.readPlist !== defaultReadPlist) {
+      const rows = this.#catalog();
+      if (!onPrimary) return rows;
+      onPrimary(rows);
+      return rows.map((row) => ({ ...row, aliases: this.#aliases(row.path, row.name) }));
+    }
+    return new Promise((resolve, reject) => {
+      const worker = new Worker(__filename, {
+        workerData: {
+          kind: CATALOG_WORKER,
+          roots: this.applicationRoots,
+          previous: this.companionPlists,
+          localized: !!onPrimary,
+          bundleId,
+        },
+        env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LANG: "en_US.UTF-8" },
+        execArgv: [],
+      });
+      const done = (error, rows) => {
+        clearTimeout(timer);
+        this.companionScans.delete(cancel);
+        signal?.removeEventListener("abort", cancel);
+        worker.off("message", receive);
+        worker.off("exit", failed);
+        if (error) reject(hostError(error, "应用目录暂时无法读取"));
+        else resolve(rows);
+      };
+      const failed = () => done("SYSTEM_HOST_FAILED");
+      const cancel = () => {
+        failed();
+        void worker.terminate().catch(() => {});
+      };
+      this.companionScans.add(cancel);
+      const timer = setTimeout(cancel, CATALOG_SCAN_LIMIT_MS);
+      const receive = ({ primary, plists, rows, error }) => {
+        if (error) return done(error);
+        if (plists) this.companionPlists = plists;
+        if (primary) return onPrimary(primary);
+        done(null, rows);
+      };
+      worker.once("error", failed);
+      worker.once("exit", failed);
+      worker.on("message", receive);
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+  }
+
+  needsCompanionCatalog() {
+    return !this.companionCatalogCache || this.companionCatalogCache.expiresAt <= Date.now();
+  }
+
+  closeCompanionCatalog() {
+    for (const cancel of this.companionScans) cancel();
+    this.companionCatalogCache = null;
+    this.companionPlists.clear();
+  }
+
+  #companionCatalog() {
+    const now = Date.now();
+    if (this.companionCatalogCache?.expiresAt > now) return this.companionCatalogCache;
+    const primary = Promise.withResolvers();
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const cache = (this.companionCatalogCache = { expiresAt: now + SEARCH_CATALOG_TTL_MS });
+    cache.applications = primary.promise.then((rows) => this.#uniqueApplications(rows));
+    cache.localized = this.#scanApplications(primary.resolve);
+    cache.localized.catch((error) => {
+      if (this.companionCatalogCache === cache) this.companionCatalogCache = null;
+      primary.reject(error);
+    });
+    return cache;
+  }
+
+  #uniqueApplications(rows) {
     const { application } = require("../core/companion-actions");
-    if (this.companionCatalogCache?.expiresAt > Date.now())
-      return this.companionCatalogCache.applications;
     const apps = new Map();
-    for (const { bundleId: id, name } of this.#catalog()) {
+    for (const { bundleId: id, name } of rows) {
       if (apps.has(id)) apps.set(id, null);
       else apps.set(id, application({ id, name }) ? Object.freeze({ id, name }) : null);
     }
-    const applications = Object.freeze(
+    return Object.freeze(
       [...apps.values()].filter(Boolean).sort((a, b) => a.name.localeCompare(b.name)),
     );
-    this.companionCatalogCache = { applications, expiresAt: Date.now() + SEARCH_CATALOG_TTL_MS };
-    return applications;
   }
 
-  companionAlias(key) {
-    const matches = this.#searchCatalog().filter((app) =>
+  companionApplications() {
+    return this.#companionCatalog().applications;
+  }
+
+  async companionAlias(key) {
+    const catalog = this.#companionCatalog();
+    await catalog.applications;
+    const matches = (await catalog.localized).filter((app) =>
       app.aliases.some((alias) => alias.normalize("NFKC").trim().toLowerCase() === key),
     );
     return matches.length === 1 ? matches[0].bundleId : null;
@@ -412,7 +580,7 @@ class SystemHostController {
     return Object.freeze({ applications: Object.freeze(applications) });
   }
 
-  async launch(input) {
+  async launch(input, beforeOpen, signal) {
     this.#assertPlatform();
     if (!input || Boolean(input.bundleId) === Boolean(input.applicationPath)) {
       throw hostError("SYSTEM_HOST_INVALID_ARGUMENTS", "应用启动参数必须二选一");
@@ -421,17 +589,29 @@ class SystemHostController {
     if (input.bundleId) {
       if (!BUNDLE_ID.test(input.bundleId))
         throw hostError("SYSTEM_HOST_INVALID_ARGUMENTS", "Bundle ID 无效");
-      const matches = this.#catalog().filter((item) => item.bundleId === input.bundleId);
+      // Companion holds a short-lived grant and must recheck it after the
+      // asynchronous walk, just before dispatch. Always check uniqueness anew.
+      const rows = beforeOpen
+        ? await this.#scanApplications(null, input.bundleId, signal)
+        : this.#catalog();
+      const matches = rows.filter((item) => item.bundleId === input.bundleId);
       if (matches.length === 0) throw hostError("SYSTEM_APPLICATION_NOT_FOUND", "找不到目标应用");
       if (matches.length > 1)
         throw hostError("SYSTEM_APPLICATION_AMBIGUOUS", "Bundle ID 对应多个应用");
       [application] = matches;
+      // Recheck the actual bundle path, links and the exact file read off
+      // thread. A replacement must be resolved anew, never opened on trust.
+      if (beforeOpen && this.#applicationInfo(application.path).revision !== application.revision) {
+        throw hostError("SYSTEM_APPLICATION_INVALID", "应用身份已改变");
+      }
     } else {
       if (!safeText(input.applicationPath, 4096) || !path.isAbsolute(input.applicationPath)) {
         throw hostError("SYSTEM_HOST_INVALID_ARGUMENTS", "应用路径无效");
       }
       application = this.#application(path.resolve(input.applicationPath));
     }
+    signal?.throwIfAborted();
+    beforeOpen?.();
     normalizeResult(await this.host.openPath(application.path));
     return Object.freeze({
       application: Object.freeze({

@@ -8,7 +8,10 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { promisify } = require("node:util");
-const { resolveGoogleWorkspaceCli, signedIn } = require("./agent-service/google-workspace-cli");
+const {
+  resolveGoogleWorkspaceCli,
+  googleAccountStatus,
+} = require("./agent-service/google-workspace-cli");
 const { validateDesktopPreset } = require("./agent-service/mcp-desktop-presets");
 const {
   readGoogleWorkspaceClient,
@@ -48,7 +51,7 @@ async function googleWorkspaceStatus({ resolve = verifiedCommand, run = runFile 
     maxBuffer: OUTPUT_LIMIT,
     encoding: "utf8",
   });
-  return { state: signedIn(stdout) ? "signedIn" : "signedOut" };
+  return googleAccountStatus(stdout);
 }
 
 async function installGoogleWorkspaceCli({ homeDir, signal, arch = process.arch, run = runFile }) {
@@ -341,7 +344,11 @@ class GoogleWorkspaceSetup {
     this.lastAccount = {
       state: status.state === "signedIn" && workspaceNeedsSetup ? "signedOut" : status.state,
       configured,
-      ...(workspaceNeedsSetup ? { workspaceNeedsSetup } : {}),
+      ...(workspaceNeedsSetup
+        ? { workspaceNeedsSetup }
+        : status.gmailSendMissing
+          ? { gmailSendMissing: true }
+          : {}),
     };
     return this.lastAccount;
   }

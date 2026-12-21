@@ -68,7 +68,7 @@ class ProductMcpApprovalPolicy {
       return null;
     let projection;
     try {
-      projection = this.permissionEngine.profileProjection(profile.id);
+      projection = this.permissionEngine.profileProjection(profile.id, input.run.source);
     } catch {
       return null;
     }

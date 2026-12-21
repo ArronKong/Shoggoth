@@ -1,3 +1,4 @@
+import { IconChevronDown } from "../../components/ActionIcons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getRuntimeAccounts } from "../../api/client";
@@ -86,9 +87,7 @@ export default function RuntimeStorageCard({ onOpenService }: { onOpenService: (
             ? t("settings.runtimeStorageMissing")
             : `${account.storage.incomplete ? "≥ " : ""}${formatRuntimeBytes(account.storage.bytes)}`}
         </span>
-        <span className="runtime-chevron" aria-hidden="true">
-          ⌄
-        </span>
+        <IconChevronDown className="runtime-chevron" />
       </summary>
       <div className="runtime-account-detail">
         <dl className="runtime-account-facts">

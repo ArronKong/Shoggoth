@@ -168,6 +168,8 @@ jobs:
         run: |
           npm run typecheck
           npm run build:manage
+      - name: Action and connector icons in Chromium and Electron
+        run: npm run test:icons:ui
       - name: MCP connector contracts and retained plugin history
         run: |
           npm run test:mcp-connectors

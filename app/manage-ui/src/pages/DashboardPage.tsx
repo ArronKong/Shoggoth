@@ -29,7 +29,7 @@ import {
 import { usePageCache } from "../lib/usePageCache";
 import { translateGatewayError } from "../lib/gatewayErrors";
 import { useRegisterPageRefresh, useRegisterPageLoading } from "../lib/page-refresh";
-import { PageHead } from "../components/PageHead";
+import DashboardSurface from "./dashboard/design/DashboardSurface";
 import Modal from "../components/Modal";
 import { useToast } from "../components/ui";
 import { toSanitizedMarkdownHtml } from "../lib/markdown";
@@ -179,28 +179,40 @@ function KpiSpark({ points, gradientId }: { points: number[] | null; gradientId:
 }
 
 type KpiUsageSeries = {
-  daily?: Array<{ date: string; totalTokens?: number; totalCost?: number }>;
+  incompleteCost?: boolean;
+  daily?: Array<{
+    date: string;
+    totalTokens?: number;
+    totalCost?: number;
+    missingCostEntries?: number;
+  }>;
 };
 
 // Token 与成本曲线必须共用同一个 7 天窗口：先按自然日跨后端求和，
 // 再统一截取最近 7 天，避免两张并列卡片出现时间口径漂移。
 export function aggregateKpiTrendPoints(series: Array<KpiUsageSeries | null>, limit = 7) {
-  const byDate = new Map<string, { tokens: number; costs: number }>();
+  const byDate = new Map<string, { tokens: number; costs: number; unknownCost: boolean }>();
   for (const item of series) {
     for (const point of item?.daily || []) {
-      const current = byDate.get(point.date) || { tokens: 0, costs: 0 };
+      const current = byDate.get(point.date) || { tokens: 0, costs: 0, unknownCost: false };
       current.tokens += Number(point.totalTokens) || 0;
       current.costs += Number(point.totalCost) || 0;
+      if (item?.incompleteCost || point.missingCostEntries) current.unknownCost = true;
       byDate.set(point.date, current);
     }
   }
   const recent = [...byDate.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .slice(-limit)
-    .map(([, point]) => point);
+    .map(([date, point]) => ({ date, ...point }));
   return {
     tokens: recent.map((point) => point.tokens),
     costs: recent.map((point) => point.costs),
+    days: recent.map(({ date, tokens, costs, unknownCost }) => ({
+      date,
+      tokens,
+      cost: unknownCost ? null : costs,
+    })),
   };
 }
 
@@ -489,7 +501,11 @@ export default function DashboardPage() {
   );
   const costReady = usageAgg.ready > 0 && !(usageAgg.missing > 0 && usageAgg.todayCost === 0);
   const costDelta =
-    costReady && usageAgg.yesterdayReady && !usageAgg.incomplete && !usageAgg.missing
+    costReady &&
+    usageAgg.yesterdayReady &&
+    !usageAgg.incomplete &&
+    !usageAgg.missing &&
+    !usageData?.usage.some((entry) => entry.yesterday?.missingCostEntries)
       ? deltaPct(usageAgg.todayCost, usageAgg.yCost)
       : null;
   const tokenDelta =
@@ -527,6 +543,30 @@ export default function DashboardPage() {
     setDelivery(null);
     setDeliveryLoading(!run.synthesized);
     setRunModalOpen(true);
+    if (run.synthesized) return;
+
+    // Start the read with the click. The feed summary can end mid-sentence.
+    const requestId = runDeliveryRequestRef.current;
+    // 原生 Cron 的实际启动时间可能晚于计划时刻，运行 ID 可以直接定位这次结果。
+    const runId = run.backendId === "shoggoth" ? run.runId : undefined;
+    const request = runId
+      ? getNativeCronRunDelivery(run.jobId, runId)
+      : getCronLatestDelivery(run.jobId, run.startedAt ?? undefined);
+    request
+      .then((nextDelivery) => {
+        if (
+          runDeliveryRequestRef.current === requestId &&
+          (!runId || nextDelivery.runId === runId)
+        ) {
+          setDelivery(nextDelivery);
+        }
+      })
+      .catch(() => {
+        if (runDeliveryRequestRef.current === requestId) setDelivery(null);
+      })
+      .finally(() => {
+        if (runDeliveryRequestRef.current === requestId) setDeliveryLoading(false);
+      });
   };
   const closeRunModal = () => {
     // 立即作废进行中的 transcript 请求，但保留现有内容给退场动画使用。
@@ -534,37 +574,7 @@ export default function DashboardPage() {
     setRunModalOpen(false);
   };
   const handleRunModalOpenChangeComplete = (open: boolean) => {
-    if (open) {
-      const run = openRun;
-      if (!run || run.synthesized) {
-        setDeliveryLoading(false);
-        return;
-      }
-
-      // Wait for the entry transition before loading the full report.
-      const requestId = runDeliveryRequestRef.current;
-      // 原生 Cron 的实际启动时间可能晚于计划时刻，运行 ID 可以直接定位这次结果。
-      const runId = run.backendId === "shoggoth" ? run.runId : undefined;
-      const request = runId
-        ? getNativeCronRunDelivery(run.jobId, runId)
-        : getCronLatestDelivery(run.jobId, run.startedAt ?? undefined);
-      request
-        .then((nextDelivery) => {
-          if (
-            runDeliveryRequestRef.current === requestId &&
-            (!runId || nextDelivery.runId === runId)
-          ) {
-            setDelivery(nextDelivery);
-          }
-        })
-        .catch(() => {
-          if (runDeliveryRequestRef.current === requestId) setDelivery(null);
-        })
-        .finally(() => {
-          if (runDeliveryRequestRef.current === requestId) setDeliveryLoading(false);
-        });
-      return;
-    }
+    if (open) return;
 
     // 退场期间保留完整 DOM，避免正文先消失导致面板高度瞬间坍缩。
     setOpenRun(null);
@@ -607,8 +617,17 @@ export default function DashboardPage() {
   const runHandoff = selectCronRunHandoffSource(openRun, delivery);
   const openRunExecution = openRun ? cronExecutionView(openRun) : null;
   const openRunDelivery = openRun ? cronDeliveryView(openRun) : null;
-  const visibleRunText =
-    openRun?.deliveryTarget === "group" && deliveryLoading ? null : runHandoff.report;
+  const visibleRunText = deliveryLoading ? null : runHandoff.report;
+  const deliveryFailed =
+    openRun &&
+    !openRun.synthesized &&
+    !deliveryLoading &&
+    (!delivery ||
+      (openRun.runId &&
+        delivery.runId === openRun.runId &&
+        openRun.status === "ok" &&
+        visibleRunText &&
+        !delivery.fullText?.trim()));
   const groupChat = runHandoff.groupChat;
   const runSessionKey = runHandoff.sessionKey;
   const askInChat = (backendId: string, sessionKey: string, report: string) => {
@@ -640,10 +659,192 @@ export default function DashboardPage() {
   const artifactItems = useMemo(() => recentDashboardArtifacts(artifactData), [artifactData]);
   const artifactRemotes = artifactSections.filter((s) => !s.supported && s.reason === "remote");
 
-  return (
-    <div className="page management-page dashboard-page">
-      <PageHead title={t("dashboard.title")} subtitle={t("dashboard.subtitle")} />
-
+  // The default page and generated pages share the same data, actions and modals.
+  const tokensCard = (
+    <Kpi
+      label={t("dashboard.kpiTodayTokens")}
+      loading={usageLoading}
+      value={
+        usageLoading ? (
+          <DashboardKpiValueSkeleton />
+        ) : usageAgg.ready ? (
+          <CountUp value={usageAgg.todayTokens} fmt={fmtTokens} />
+        ) : (
+          "—"
+        )
+      }
+      sub={
+        usageLoading ? (
+          <DashboardKpiSubSkeleton />
+        ) : (
+          <Trans
+            i18nKey="dashboard.vsYesterday"
+            values={{ value: tokenDelta?.text ?? "—" }}
+            components={{
+              percent: (
+                <span
+                  className={tokenDelta ? (tokenDelta.up ? "delta-up" : "delta-down") : undefined}
+                />
+              ),
+            }}
+          />
+        )
+      }
+      chart={<KpiSpark points={trendPoints.tokens} gradientId="kpi-token-spark-fill" />}
+    />
+  );
+  const costCard = (
+    <Kpi
+      className="kpi-cost"
+      label={t("dashboard.kpiTodayCost")}
+      loading={usageLoading}
+      value={
+        usageLoading ? (
+          <DashboardKpiValueSkeleton />
+        ) : costReady ? (
+          <CountUp value={usageAgg.todayCost} fmt={fmtCost} />
+        ) : (
+          "—"
+        )
+      }
+      sub={
+        usageLoading ? (
+          <DashboardKpiSubSkeleton />
+        ) : (
+          <Trans
+            i18nKey="dashboard.vsYesterday"
+            values={{ value: costDelta?.text ?? "—" }}
+            components={{
+              percent: (
+                <span
+                  className={costDelta ? (costDelta.up ? "delta-up" : "delta-down") : undefined}
+                />
+              ),
+            }}
+          />
+        )
+      }
+      chart={<KpiSpark points={trendPoints.costs} gradientId="kpi-cost-spark-fill" />}
+    />
+  );
+  const tasksCard = activityView.showLoading ? (
+    <DashboardTaskBoardSkeleton />
+  ) : (
+    <TaskBoardCard
+      label={t("dashboard.taskBoard")}
+      ok={runStats?.ok ?? null}
+      fail={runStats?.error ?? null}
+      okLabel={t("dashboard.kpiRunsOk")}
+      failLabel={t("dashboard.kpiRunsFail")}
+      ranking={agentRanking}
+    />
+  );
+  const activityCard = (initialKind?: "" | "cron" | "inspiration") => (
+    <ActivityFeed
+      key={initialKind ?? "default"}
+      initialKind={initialKind}
+      status={statusRows}
+      firstPage={activityData?.activityPage}
+      sinceMs={visibleSnapshot?.sinceMs ?? 0}
+      loading={activityView.showLoading}
+      unavailable={!!activity.error && !activityData}
+      running={runningItems}
+      approvals={approvalItems}
+      canRespondToApproval={(item) => !!item.backendId && dashboardRunBackends.has(item.backendId)}
+      onApprovalResponded={refresh}
+      onOpenApprovalRun={openBackendRun}
+      onOpenRun={(e) => openRunModal(e.run)}
+      onOpenRunning={openBackendRun}
+      canOpenRunning={(item) => !!item.backendId && dashboardRunBackends.has(item.backendId)}
+      getAgentDisplayName={currentAgentName}
+      onOpenInspiration={(e) => {
+        setOpenInspirationId(e.inspiration.ideaId);
+        setInspirationModalOpen(true);
+      }}
+    />
+  );
+  const filesCard = (
+    <section
+      className="dash-section dash-artifacts"
+      aria-busy={artifactView.showLoading || undefined}
+    >
+      <h2 className="dash-section-title">
+        {t("dashboard.artifactsTitle")}
+        {artifactData && (
+          <span className="dash-section-count" title={t("dashboard.artifactsCountHint")}>
+            {artifactItems.length}
+          </span>
+        )}
+      </h2>
+      {artifactRemotes.map((s) => (
+        <div key={s.backend} className="dash-remote-note">
+          {t("dashboard.artifactsRemote", { backend: s.backend })}
+        </div>
+      ))}
+      {(artifactData?.groupArtifacts?.reason === "unavailable" ||
+        artifactData?.groupArtifacts?.partial) && (
+        <div className="dash-remote-note">{t("dashboard.artifactsGroupUnavailable")}</div>
+      )}
+      {artifactSections
+        .filter(
+          (s) =>
+            s.backend !== "shoggoth" &&
+            (s.partial || (!s.supported && s.reason !== "unsupported" && s.reason !== "remote")),
+        )
+        .map((s) => (
+          <div key={s.backend} className="dash-remote-note">
+            {t("dashboard.artifactsUnavailable", {
+              backend: statusRows.find((row) => row.id === s.backend)?.name || s.backend,
+            })}
+          </div>
+        ))}
+      {artifactView.showLoading ? (
+        <DashboardArtifactSkeleton />
+      ) : artifactItems.length === 0 ? (
+        artifactData && <div className="dash-empty">{t("dashboard.artifactsEmpty")}</div>
+      ) : (
+        <div className="dash-art-list">
+          {artifactItems.map((a) => (
+            <button
+              type="button"
+              key={a.key}
+              className="dash-art"
+              title={`${a.groupName || a.path}\n${t("dashboard.revealHint")}`}
+              onClick={() => void revealArtifact(a)}
+            >
+              <ArtifactThumb name={a.name} />
+              <span className="dash-art-body">
+                <span className="dash-art-name">{a.name}</span>
+                <span className="dash-art-sub">
+                  {a.groupName
+                    ? t("dashboard.artifactGroupSource", {
+                        group: a.groupName,
+                        agent: currentAgentName(a.agentId!, a.backend, a.agentName || undefined),
+                      })
+                    : a.agentId
+                      ? `@${currentAgentName(a.agentId, a.backend, a.agentName || undefined)}`
+                      : a.area}
+                </span>
+                <span className="dash-art-foot">
+                  <span>{a.size != null ? fmtSize(a.size) : ""}</span>
+                  <span className="dash-art-time">{fmtRelative(a.mtimeMs, t)}</span>
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+  const countCard = (field: "ok" | "error") => (
+    <Kpi
+      label={t(field === "ok" ? "dashboard.kpiRunsOk" : "dashboard.kpiRunsFail")}
+      loading={activityView.showLoading}
+      value={activityView.showLoading ? <DashboardKpiValueSkeleton /> : (runStats?.[field] ?? "—")}
+    />
+  );
+  const alerts = (
+    <>
       {blockingError && (
         <div className="dash-error" role="alert">
           {blockingError}
@@ -660,202 +861,43 @@ export default function DashboardPage() {
           </button>
         </div>
       )}
-      {initialLoading && <DashboardSkeleton backendCount={enabledBackendIds.length} />}
+    </>
+  );
 
-      {visibleSnapshot && (
-        <>
-          {/* KPI 行（Figma 25:507 三卡等宽）：今日 Tokens / 今日成本共用 7 天折线，
-              Task Board 使用纯白双列排行。 */}
-          <div className="kpi-row">
-            <Kpi
-              label={t("dashboard.kpiTodayTokens")}
-              loading={usageLoading}
-              value={
-                usageLoading ? (
-                  <DashboardKpiValueSkeleton />
-                ) : usageAgg.ready ? (
-                  <CountUp value={usageAgg.todayTokens} fmt={fmtTokens} />
-                ) : (
-                  "—"
-                )
-              }
-              sub={
-                usageLoading ? (
-                  <DashboardKpiSubSkeleton />
-                ) : (
-                  <Trans
-                    i18nKey="dashboard.vsYesterday"
-                    values={{ value: tokenDelta?.text ?? "—" }}
-                    components={{
-                      percent: (
-                        <span
-                          className={
-                            tokenDelta ? (tokenDelta.up ? "delta-up" : "delta-down") : undefined
-                          }
-                        />
-                      ),
-                    }}
-                  />
-                )
-              }
-              chart={<KpiSpark points={trendPoints.tokens} gradientId="kpi-token-spark-fill" />}
-            />
-            <Kpi
-              className="kpi-cost"
-              label={t("dashboard.kpiTodayCost")}
-              loading={usageLoading}
-              value={
-                usageLoading ? (
-                  <DashboardKpiValueSkeleton />
-                ) : costReady ? (
-                  <CountUp value={usageAgg.todayCost} fmt={fmtCost} />
-                ) : (
-                  "—"
-                )
-              }
-              sub={
-                usageLoading ? (
-                  <DashboardKpiSubSkeleton />
-                ) : (
-                  <Trans
-                    i18nKey="dashboard.vsYesterday"
-                    values={{ value: costDelta?.text ?? "—" }}
-                    components={{
-                      percent: (
-                        <span
-                          className={
-                            costDelta ? (costDelta.up ? "delta-up" : "delta-down") : undefined
-                          }
-                        />
-                      ),
-                    }}
-                  />
-                )
-              }
-              chart={<KpiSpark points={trendPoints.costs} gradientId="kpi-cost-spark-fill" />}
-            />
-            {activityView.showLoading ? (
-              <DashboardTaskBoardSkeleton />
-            ) : (
-              <TaskBoardCard
-                label={t("dashboard.taskBoard")}
-                ok={runStats?.ok ?? null}
-                fail={runStats?.error ?? null}
-                okLabel={t("dashboard.kpiRunsOk")}
-                failLabel={t("dashboard.kpiRunsFail")}
-                ranking={agentRanking}
-              />
-            )}
-          </div>
-
-          {/* 主体两栏（照设计）：左「今日动态」活动面板 : 右「最近产出」≈ 2:1。 */}
-          <div className="dash-columns">
-            {/* 今日动态的筛选与分页由 ActivityFeed 处理。 */}
-            <ActivityFeed
-              status={statusRows}
-              firstPage={activityData?.activityPage}
-              sinceMs={visibleSnapshot.sinceMs}
-              loading={activityView.showLoading}
-              unavailable={!!activity.error && !activityData}
-              running={runningItems}
-              approvals={approvalItems}
-              canRespondToApproval={(item) =>
-                !!item.backendId && dashboardRunBackends.has(item.backendId)
-              }
-              onApprovalResponded={refresh}
-              onOpenApprovalRun={openBackendRun}
-              onOpenRun={(e) => openRunModal(e.run)}
-              onOpenRunning={openBackendRun}
-              canOpenRunning={(item) =>
-                !!item.backendId && dashboardRunBackends.has(item.backendId)
-              }
-              getAgentDisplayName={currentAgentName}
-              onOpenInspiration={(e) => {
-                setOpenInspirationId(e.inspiration.ideaId);
-                setInspirationModalOpen(true);
-              }}
-            />
-
-            {/* 最近产出（右栏）：本机文件与群成员发送的文件，点击 Finder 定位。 */}
-            <section
-              className="dash-section dash-artifacts"
-              aria-busy={artifactView.showLoading || undefined}
-            >
-              <h2 className="dash-section-title">
-                {t("dashboard.artifactsTitle")}
-                {artifactData && (
-                  <span className="dash-section-count" title={t("dashboard.artifactsCountHint")}>
-                    {artifactItems.length}
-                  </span>
-                )}
-              </h2>
-              {artifactRemotes.map((s) => (
-                <div key={s.backend} className="dash-remote-note">
-                  {t("dashboard.artifactsRemote", { backend: s.backend })}
-                </div>
-              ))}
-              {(artifactData?.groupArtifacts?.reason === "unavailable" ||
-                artifactData?.groupArtifacts?.partial) && (
-                <div className="dash-remote-note">{t("dashboard.artifactsGroupUnavailable")}</div>
-              )}
-              {artifactSections
-                .filter(
-                  (s) =>
-                    s.backend !== "shoggoth" &&
-                    (s.partial ||
-                      (!s.supported && s.reason !== "unsupported" && s.reason !== "remote")),
-                )
-                .map((s) => (
-                  <div key={s.backend} className="dash-remote-note">
-                    {t("dashboard.artifactsUnavailable", {
-                      backend: statusRows.find((row) => row.id === s.backend)?.name || s.backend,
-                    })}
-                  </div>
-                ))}
-              {artifactView.showLoading ? (
-                <DashboardArtifactSkeleton />
-              ) : artifactItems.length === 0 ? (
-                artifactData && <div className="dash-empty">{t("dashboard.artifactsEmpty")}</div>
-              ) : (
-                <div className="dash-art-list">
-                  {artifactItems.map((a) => (
-                    <button
-                      type="button"
-                      key={a.key}
-                      className="dash-art"
-                      title={`${a.groupName || a.path}\n${t("dashboard.revealHint")}`}
-                      onClick={() => void revealArtifact(a)}
-                    >
-                      <ArtifactThumb name={a.name} />
-                      <span className="dash-art-body">
-                        <span className="dash-art-name">{a.name}</span>
-                        <span className="dash-art-sub">
-                          {a.groupName
-                            ? t("dashboard.artifactGroupSource", {
-                                group: a.groupName,
-                                agent: currentAgentName(
-                                  a.agentId!,
-                                  a.backend,
-                                  a.agentName || undefined,
-                                ),
-                              })
-                            : a.agentId
-                              ? `@${currentAgentName(a.agentId, a.backend, a.agentName || undefined)}`
-                              : a.area}
-                        </span>
-                        <span className="dash-art-foot">
-                          <span>{a.size != null ? fmtSize(a.size) : ""}</span>
-                          <span className="dash-art-time">{fmtRelative(a.mtimeMs, t)}</span>
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        </>
-      )}
+  return (
+    <div className="page management-page dashboard-page" data-page-scroll="">
+      <DashboardSurface
+        agents={agentDirectory}
+        alerts={alerts}
+        slots={{
+          metrics: {
+            tokens: tokensCard,
+            cost: costCard,
+            completed: countCard("ok"),
+            failed: countCard("error"),
+          },
+          tasks: tasksCard,
+          activity: activityCard,
+          artifacts: filesCard,
+          days: trendPoints.days,
+          usageLoading,
+        }}
+      >
+        {initialLoading && <DashboardSkeleton backendCount={enabledBackendIds.length} />}
+        {visibleSnapshot && (
+          <>
+            <div className="kpi-row">
+              {tokensCard}
+              {costCard}
+              {tasksCard}
+            </div>
+            <div className="dash-columns">
+              {activityCard()}
+              {filesCard}
+            </div>
+          </>
+        )}
+      </DashboardSurface>
 
       {openInspirationId && (
         <Suspense
@@ -889,9 +931,10 @@ export default function DashboardPage() {
           openRun?.agentId ? currentAgentName(openRun.agentId, openRun.backendId) : undefined
         }
         run={openRun}
+        loading={deliveryLoading}
         model={openRun?.model}
         onAskInChat={
-          openRun && runSessionKey && visibleRunText && visibleRunText.trim()
+          openRun && !deliveryFailed && runSessionKey && visibleRunText && visibleRunText.trim()
             ? () => askInChat(openRun.backendId, runSessionKey, visibleRunText)
             : undefined
         }
@@ -929,11 +972,22 @@ export default function DashboardPage() {
             }}
           />
         )}
-        {deliveryLoading && !visibleRunText && (
-          <ReportNote>{t("dashboard.fullTextLoading")}</ReportNote>
+        {deliveryFailed && (
+          <ReportNote>
+            {t(visibleRunText ? "dashboard.fullTextPreview" : "dashboard.fullTextFailed")}{" "}
+            <button
+              type="button"
+              className="btn-subtle btn-sm"
+              onClick={() => openRunModal(openRun)}
+            >
+              {t("common.retry")}
+            </button>
+          </ReportNote>
         )}
-        {!deliveryLoading && !visibleRunText && (
-          <ReportNote>{t("dashboard.fullTextNone")}</ReportNote>
+        {!deliveryLoading && !deliveryFailed && !visibleRunText && (
+          <ReportNote>
+            {t(openRun?.synthesized ? "dashboard.fullTextNone" : "cron.deliveryNone")}
+          </ReportNote>
         )}
       </CronRunReportModal>
 

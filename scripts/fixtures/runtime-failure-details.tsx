@@ -24,16 +24,24 @@ const { key, cases } = __ERROR_FIXTURE__;
 const state = window as any;
 const query = new URLSearchParams(location.search);
 const sample = cases[Number(query.get("case") || 0)];
+const projection = sample.execution.errorCode === "SECRET_MODEL_PROJECTION_UNAVAILABLE";
+const agentName = projection ? "小助手" : "Antigravity";
 const fromHistory = query.get("history") === "1";
 const language = query.get("language") === "en" ? "en" : "zh-CN";
-const user = { id: "user-1", role: "user", content: "检查这次任务失败的原因", timestamp: 100 };
+const user = {
+  id: "user-1",
+  role: "user",
+  content: projection ? "帮我整理过去 24 小时的 AI 新闻。" : "检查这次任务失败的原因",
+  timestamp: sample.history.timestamp - 3000,
+};
 const sessions = [
   {
     key,
     agentId: "shoggoth-default",
-    agentName: "Antigravity",
+    agentName,
     backendId: "shoggoth",
     updatedAt: Date.now(),
+    ...(projection ? { label: "AI 新闻早报 · 测试会话" } : {}),
   },
 ];
 localStorage.clear();
@@ -59,7 +67,7 @@ class FixtureSocket {
       request.method === "sessions.list"
         ? { sessions, hasMore: false }
         : request.method === "agents.list"
-          ? { agents: [{ id: "shoggoth-default", name: "Antigravity", backendId: "shoggoth" }] }
+          ? { agents: [{ id: "shoggoth-default", name: agentName, backendId: "shoggoth" }] }
           : request.method === "chat.history"
             ? {
                 messages: fromHistory ? [user, sample.history] : [user],
@@ -156,7 +164,7 @@ const wait = async (predicate: () => unknown, label: string) => {
 };
 function Fixture() {
   const [inspiration, setInspiration] = useState(false);
-  state.openInspiration = () => setInspiration(true);
+  state.setInspiration = setInspiration;
   return (
     <>
       <ChatPage />
@@ -194,7 +202,7 @@ state.runFixture = async () => {
   if (document.querySelectorAll(".chat-bubble.is-error").length !== 1)
     throw Error("Duplicate terminal error");
   if (bubble.scrollWidth > bubble.clientWidth + 2) throw Error("Error details overflow the bubble");
-  state.openInspiration();
+  state.setInspiration(true);
   const inspirationError = () =>
     document.querySelector<HTMLElement>('[data-inspiration-round] [class*="runFailureText"]');
   await wait(
@@ -225,10 +233,15 @@ state.runFixture = async () => {
       error.textContent === sample.expected[language],
     "restore language",
   );
+  if (projection) {
+    state.setInspiration(false);
+    await wait(() => !inspirationError(), "return to the chat");
+  }
   return {
     fromHistory,
     languageSwitch: true,
     text: bubble.textContent,
     inspiration: error.textContent,
+    projection: projection ? sample.history.failure.upstreamCode : null,
   };
 };

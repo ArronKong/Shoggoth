@@ -446,6 +446,169 @@ test("DNS resolution rejects private/loopback/mixed records and pins validated p
   );
 });
 
+test("Composio synthetic DNS routes stay bound to the exact HTTPS resource and OAuth endpoints", async () => {
+  const serverUrl = "https://connect.composio.dev/mcp";
+  const routes = ["198.18.1.39", "198.19.0.1"].map((address) => ({ address, family: 4 }));
+  const options = { serverUrl, lookup: async () => routes };
+  const tokenUrl = "https://login.composio.dev/oauth2/token";
+  for (const url of [
+    "https://connect.composio.dev/.well-known/oauth-protected-resource/mcp",
+    "https://connect.composio.dev/.well-known/oauth-protected-resource",
+    "https://connect.composio.dev/.well-known/oauth-authorization-server",
+    "https://login.composio.dev/oauth2/register",
+    tokenUrl,
+  ]) {
+    const result = await resolveOAuthEndpoint(url, options);
+    assert.deepEqual(result.addresses, routes);
+    assert.equal(result.url.href, url);
+  }
+  for (const url of [
+    tokenUrl + "?other=1",
+    tokenUrl + "/extra",
+    "https://login.composio.dev:8443/oauth2/token",
+    "https://login.composio.dev.example.com/oauth2/token",
+    "https://connect.composio.dev/oauth2/token",
+  ]) {
+    await assert.rejects(resolveOAuthEndpoint(url, options), { code: "MCP_OAUTH_DNS_BLOCKED" });
+  }
+  for (const url of [serverUrl + "?one=1", serverUrl + "/other", "https://example.org/mcp", null]) {
+    await assert.rejects(resolveOAuthEndpoint(tokenUrl, { ...options, serverUrl: url }), {
+      code: "MCP_OAUTH_DNS_BLOCKED",
+    });
+  }
+  for (const address of [
+    "127.0.0.1",
+    "169.254.169.254",
+    "10.0.0.1",
+    "1.1.1.1",
+    "::1",
+    "::ffff:198.18.1.39",
+    null,
+  ]) {
+    await assert.rejects(
+      resolveOAuthEndpoint(tokenUrl, {
+        serverUrl,
+        lookup: async () => [
+          routes[0],
+          address && { address, family: address.includes(":") ? 6 : 4 },
+        ],
+      }),
+      { code: "MCP_SERVER_URL_INVALID" },
+    );
+  }
+  assert.equal(isPublicIpAddress(routes[0].address), false);
+  assert.throws(() => assertSafeOAuthUrl("https://198.18.1.39/oauth2/token", serverUrl), {
+    code: "MCP_SERVER_URL_INVALID",
+  });
+});
+
+test("Composio PKCE login, token exchange and refresh pin synthetic DNS without following redirects", async () => {
+  const serverUrl = "https://connect.composio.dev/mcp",
+    issuer = "https://connect.composio.dev";
+  const store = storeOf(remoteRecord("composio", serverUrl)),
+    secrets = memorySecrets();
+  store.update({
+    id: "composio",
+    patch: { source: { kind: "registry" }, setup: { configuredFields: [], requiredFields: [] } },
+  });
+  const calls = [];
+  let redirected = false;
+  const client = new McpOAuthClient({
+    store,
+    secrets,
+    callbackPort: await freePort(),
+    lookup: async (host) => [
+      { address: host === "connect.composio.dev" ? "198.18.1.39" : "198.18.1.38", family: 4 },
+    ],
+    fetch: async (url, init) => {
+      assert.ok(init.dispatcher);
+      assert.equal(init.redirect, "manual");
+      calls.push(url.pathname);
+      if (url.pathname === "/.well-known/oauth-protected-resource/mcp")
+        return Response.json({ resource: serverUrl, authorization_servers: [issuer] });
+      if (url.pathname === "/.well-known/oauth-authorization-server")
+        return Response.json({
+          issuer,
+          authorization_endpoint: issuer + "/oauth/authorize",
+          registration_endpoint: "https://login.composio.dev/oauth2/register",
+          token_endpoint: "https://login.composio.dev/oauth2/token",
+          response_types_supported: ["code"],
+          token_endpoint_auth_methods_supported: ["none"],
+          code_challenge_methods_supported: ["S256"],
+          grant_types_supported: ["authorization_code", "refresh_token"],
+        });
+      if (url.pathname === "/oauth2/register")
+        return Response.json(
+          { ...JSON.parse(init.body), client_id: "fixture-client" },
+          { status: 201 },
+        );
+      assert.equal(url.href, "https://login.composio.dev/oauth2/token");
+      if (redirected) return Response.redirect("https://example.org/", 307);
+      const refreshed = new URLSearchParams(init.body).get("grant_type") === "refresh_token";
+      return Response.json({
+        access_token: refreshed ? "fixture-2" : "fixture-1",
+        token_type: "Bearer",
+        refresh_token: "fixture-refresh",
+      });
+    },
+  });
+  try {
+    const start = await client.start("composio");
+    assert.equal(start.status, "pending");
+    const auth = new URL(start.authorizationUrl);
+    assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
+    const callback = new URL(start.redirectUri);
+    callback.searchParams.set("code", "fixture-code");
+    callback.searchParams.set("state", auth.searchParams.get("state"));
+    callback.searchParams.set("iss", issuer);
+    assert.equal((await fetch(callback)).status, 200);
+    assert.equal(client.get(start.signInId).status, "authorized");
+    assert.equal(
+      (await client.authorization("composio", { forceRefresh: true })).Authorization,
+      "Bearer fixture-2",
+    );
+    const lookup = client.lookup;
+    client.lookup = async () => [
+      { address: "198.18.1.38", family: 4 },
+      { address: "10.0.0.2", family: 4 },
+    ];
+    const { McpConnectorController } = require("../app/agent-service/mcp-connector-controller");
+    const controller = new McpConnectorController({
+      paths: { nativeMcpDir: __dirname },
+      store,
+      manager: {
+        closeServer: async () => {},
+        listTools: async (id) => client.authorization(id, { forceRefresh: true }),
+      },
+    });
+    store.setStatus = (id, status, lastCheck) => {
+      store.update({ id, patch: { status, lastCheck } });
+      return { revision: store.revision, server: store.get(id) };
+    };
+    controller.closed = false;
+    const disconnected = await controller.verify("composio");
+    assert.equal(disconnected.server.status, "failed");
+    assert.equal(disconnected.server.lastCheck.errorCode, "MCP_OAUTH_DNS_BLOCKED");
+    assert.equal((await secrets.read("composio")).oauthToken.refresh_token, "fixture-refresh");
+    client.lookup = lookup;
+    redirected = true;
+    await assert.rejects(client.authorization("composio", { forceRefresh: true }), {
+      code: "MCP_OAUTH_REDIRECT_REJECTED",
+    });
+    assert.equal((await secrets.read("composio")).oauthToken.access_token, "fixture-2");
+    assert.deepEqual(calls, [
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-authorization-server",
+      "/oauth2/register",
+      "/oauth2/token",
+      "/oauth2/token",
+      "/oauth2/token",
+    ]);
+  } finally {
+    await client.close();
+  }
+});
+
 test("createMcpFetch preserves HTTPS_PROXY routing for public OAuth endpoints while blocking literal private/loopback targets", async () => {
   const requests = [];
   const agents = [];

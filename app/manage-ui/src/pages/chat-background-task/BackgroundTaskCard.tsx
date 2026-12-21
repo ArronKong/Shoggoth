@@ -76,7 +76,7 @@ export default function BackgroundTaskCard({
       ref={card}
       type="button"
       className={styles.card}
-      data-tone={isSideChat ? "idle" : tone}
+      data-tone={isSideChat && tone !== "attention" ? "idle" : tone}
       data-side-chat={isSideChat || undefined}
       onClick={(event) => {
         if (event.isTrusted && !isSideChat && task.status === "completed")
@@ -106,7 +106,9 @@ export default function BackgroundTaskCard({
             <span>{status}</span>
           </span>
         )}
-        <span className={styles.label}>{label}</span>
+        <span className={styles.label}>
+          {isSideChat && tone === "attention" ? `${label} · ${status}` : label}
+        </span>
       </span>
       <span className={styles.title}>{task.title}</span>
       {showReport && (

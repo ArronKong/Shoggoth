@@ -301,6 +301,10 @@ state.prepareScreenshot = async () => {
     () => document.querySelector('.kpi [aria-hidden="true"]'),
     "Placeholder did not mount",
   );
+  check(
+    !document.querySelector(".page-head-actions"),
+    "Default Dashboard should hide the editor and its action slot",
+  );
   if (scenario !== "cache") {
     await wait(
       () =>

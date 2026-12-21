@@ -59,6 +59,8 @@ const CHANGES = new Set([
   "stopAfterDelivery",
   "deadlineAt",
   "action",
+  "delivery",
+  "reviewFirst",
   "reviewInstruction",
   "compareOffers",
   "comparePage",
@@ -429,6 +431,7 @@ function canResumeWatch(row, now) {
 }
 
 function taskActions(row, item, enabled, now) {
+  if (row.state === "completed" && item.retryEventId && enabled) return ["watch_retry"];
   if (CLOSE.has(row.state) || row.state === "executing") return [];
   if (!row.followUp) {
     const actions = ["watch_cancel"];

@@ -185,6 +185,7 @@ const WORK_RUN_SOURCES = new Set([
   "inspiration",
   "compaction",
   "proactive",
+  "watch",
 ]);
 const WORK_RUN_STATUSES = new Set([
   "queued",

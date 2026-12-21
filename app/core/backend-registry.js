@@ -137,11 +137,44 @@ class BackendRegistry extends EventEmitter {
     for (const backend of this.backends.values()) backend.setChatSecretOwner?.(owner);
   }
 
-  async chatSecretRequest(action, input) {
+  _directChatActor(input) {
     const agentId = /^agent:([^:]+):.+$/u.exec(String(input?.sessionKey || ""))?.[1];
     const backend =
       agentId &&
       (this.route(agentId) || (!this.claimsAgentId(agentId) ? this.getBackend("openclaw") : null));
+    return { backend, agentId };
+  }
+  // This is a short-lived proof of a direct desktop send. The host still
+  // has to authenticate the physical request and resolve the same session.
+  async stageUserCognitionTurn(params) {
+    if (
+      !params ||
+      params.systemInputProvenance ||
+      params.deliver ||
+      params.queueMode ||
+      params.attachments?.length ||
+      typeof params.message !== "string" ||
+      !params.message.trim()
+    )
+      return;
+    const { backend, agentId } = this._directChatActor(params);
+    if (!backend?.getBackendDescriptor?.()?.surfaces?.userCognitionProjection) return;
+    const operationId = params.idempotencyKey ?? params.runId;
+    if (!operationId || /^(?:federation-|group-|cron-|inspiration-)/iu.test(operationId)) return;
+    const owner = this._activeBackends().find(
+      (b) => b.getBackendDescriptor?.()?.surfaces?.userCognitionOwner,
+    );
+    if (!owner) return;
+    await owner.userCognition({
+      action: "stage",
+      actor: { backendId: backend.id, agentId },
+      sessionKey: params.sessionKey,
+      operationId,
+      content: params.message,
+    });
+  }
+  async chatSecretRequest(action, input) {
+    const { backend, agentId } = this._directChatActor(input);
     if (!backend || !this._chatSecretOwner?.chatSecretRequest)
       throw Object.assign(
         new Error(require("./chat-secret-contract").SECRET_MESSAGES.SECRET_PROCESSING_UNAVAILABLE),
@@ -600,6 +633,26 @@ class BackendRegistry extends EventEmitter {
     return { connected: true };
   }
 
+  async generateDashboardDesign(backendId, input, { signal }) {
+    const owner = this._activeGet(backendId, { failClosed: true });
+    const check = () => {
+      signal.throwIfAborted();
+      if (
+        owner?.getBackendDescriptor?.()?.surfaces?.dashboardDesign !== true ||
+        this._activeGet(backendId, { failClosed: true }) !== owner ||
+        this.route(input.agentId) !== owner
+      ) {
+        throw Object.assign(new Error("Dashboard designer unavailable"), {
+          code: "DASHBOARD_DESIGN_UNAVAILABLE",
+        });
+      }
+    };
+    check();
+    const result = await owner.generateDashboardDesign(input, { signal });
+    check();
+    return result;
+  }
+
   async listCompanionAgents() {
     const owners = this.listBackendDescriptors().filter((row) => row.surfaces?.screenCompanion);
     return (
@@ -793,6 +846,24 @@ class BackendRegistry extends EventEmitter {
 
   applyNativeRuntimeConfig(projection) {
     return this._nativeCapacityBackend().applyNativeRuntimeConfig(projection);
+  }
+  async userCognition(backendId, agentId, request) {
+    const actor = this.getBackend(backendId);
+    if (actor?.getBackendDescriptor()?.surfaces?.userCognition !== true)
+      return { supported: false };
+    const routed = this.route(agentId);
+    if (
+      (routed && routed !== actor) ||
+      !(await actor.getAgent(agentId)) ||
+      this.getBackend(backendId) !== actor
+    ) {
+      throw new Error("Agent unavailable");
+    }
+    const owner = this._activeBackends().find(
+      (b) => b.getBackendDescriptor?.()?.surfaces?.userCognitionOwner === true,
+    );
+    if (!owner) return { supported: false };
+    return owner.userCognition({ ...request, actor: { backendId: actor.id, agentId } });
   }
   memoryPreferenceBackend(backendId) {
     const backend = this.getBackend(backendId);
@@ -2749,10 +2820,15 @@ class BackendRegistry extends EventEmitter {
           const now = Date.now();
           const yesterdayKey = this._localDateStr(now - 86_400_000);
           const daily = Array.isArray(series7d?.daily) ? series7d.daily : [];
+          const missing = series7d?.totals?.missingCostEntries ?? 0;
+          const unallocated =
+            missing > 0 &&
+            missing > daily.reduce((n, day) => n + (day?.missingCostEntries || 0), 0);
+          const trend = { daily, ...(unallocated ? { incompleteCost: true } : {}) };
           if (todayResult.status !== "fulfilled") {
             return {
               entry: { backend: backend.id, error: "unavailable", availability: "unavailable" },
-              trend: { daily },
+              trend,
             };
           }
           const yesterday = daily.find((d) => d?.date === yesterdayKey);
@@ -2773,7 +2849,7 @@ class BackendRegistry extends EventEmitter {
               yesterdayComplete:
                 !!series7d && !["partial", "unavailable"].includes(series7d.availability),
             },
-            trend: { daily },
+            trend,
           };
         } catch (err) {
           return { entry: { backend: backend.id, error: err?.message || String(err) } };

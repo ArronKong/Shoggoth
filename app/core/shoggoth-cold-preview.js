@@ -24,6 +24,8 @@ const {
 const { lstatIfExists } = require("../agent-service/security");
 const { readPrivateFile } = require("../agent-service/private-file");
 const {
+  MAX_PAGE_BYTES: MAX_HISTORY_BYTES,
+  MAX_CHAT_HISTORY_PAGES,
   historySource,
   historyPageOptions,
   encodeHistoryCursor,
@@ -31,9 +33,7 @@ const {
   historyPage,
 } = require("./chat-history-page");
 
-const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
 const MAX_HISTORY_ITEMS = 8_192;
-const MAX_PREVIEW_PAGES = 256;
 const GROUP_HISTORY_MAX_BYTES = 48 * 1024;
 
 function isSettledTranscriptFiles(paths, profileId, sessionId) {
@@ -356,7 +356,7 @@ function createShoggothColdPreview({
         const items = [];
         const seen = new Set();
         const pageByteBudget = 512 * 1024;
-        for (let pageIndex = 0; pageIndex < MAX_PREVIEW_PAGES; pageIndex += 1) {
+        for (let pageIndex = 0; pageIndex < MAX_CHAT_HISTORY_PAGES; pageIndex += 1) {
           const result = readSingleHistoryFrame(profile, session, cursor, limit);
           if (!result || !Array.isArray(result.messages) || typeof result.hasMore !== "boolean")
             return null;

@@ -291,6 +291,8 @@ func companion(_ request: [String: Any]) async throws {
             result["ownWindow"] = true
         } else if let front, let owner = front.owningApplication {
             result["focus"] = ["id": owner.bundleIdentifier, "pid": owner.processID, "windowId": front.windowID] as [String: Any]
+            let area = front.frame.intersection(frame)
+            result["frontBounds"] = [area.minX, area.minY, area.width, area.height]
             companionWindowEvidence(front, request, &result)
             // Locate a requested label only in the top window. Never return OCR
             // text, password values or a guessed match from the rest of the screen.
@@ -298,14 +300,24 @@ func companion(_ request: [String: Any]) async throws {
                 // Vision can interpret a short Chinese label as Latin glyphs
                 // when English is first. Leave ordinary media inspection alone.
                 let chinese = label.range(of: #"\p{Han}"#, options: .regularExpression) != nil
-                let matches = try inspect(image, preferringChinese: chinese).blocks.filter { block in
-                    block.text.localizedCaseInsensitiveCompare(label) == .orderedSame
-                }
-                if matches.count == 1 && matches[0].confidence >= 0.8 {
-                    let b = matches[0].box
-                    let p = CGPoint(x: frame.minX + (b[0] + b[2] / 2) * frame.width,
-                                    y: frame.minY + (1 - b[1] - b[3] / 2) * frame.height)
-                    if front.frame.contains(p) { result["labelPoint"] = [p.x, p.y] }
+                // Scope local Vision to the target window. A second copy of
+                // the same word in another app is neither a hit nor a conflict.
+                // Convert top-left pixels back to desktop points after cropping.
+                let sx = CGFloat(image.width) / frame.width, sy = CGFloat(image.height) / frame.height
+                let crop = CGRect(x: (area.minX - frame.minX) * sx, y: (area.minY - frame.minY) * sy,
+                                  width: area.width * sx, height: area.height * sy).integral
+                    .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                if let region = image.cropping(to: crop) {
+                    let matches = try inspect(region, preferringChinese: chinese).blocks.filter { block in
+                        block.text.localizedCaseInsensitiveCompare(label) == .orderedSame
+                    }
+                    if matches.count == 1 && matches[0].confidence >= 0.8 {
+                        let b = matches[0].box
+                        let px = crop.minX + (b[0] + b[2] / 2) * crop.width
+                        let py = crop.minY + (1 - b[1] - b[3] / 2) * crop.height
+                        let p = CGPoint(x: frame.minX + px / sx, y: frame.minY + py / sy)
+                        if area.contains(p) { result["labelPoint"] = [p.x, p.y] }
+                    }
                 }
             }
         }
@@ -323,6 +335,21 @@ func companion(_ request: [String: Any]) async throws {
     guard let image else { try line(result); return }
     if request["readText"] as? Bool == true {
         result["screenText"] = try inspect(image).blocks.map(\.text).joined(separator: "\n")
+    }
+    // A tiny local luminance grid lets the host distinguish scrolling from
+    // a blinking caret. Never include it in the attachment or model payload.
+    if request["compareFrames"] as? Bool == true {
+        let w = 144, h = 108
+        var samples = [UInt8](repeating: 0, count: w * h)
+        let ok = samples.withUnsafeMutableBytes { bytes -> Bool in
+            guard let thumb = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                        bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                        bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            thumb.interpolationQuality = .high
+            thumb.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        if ok { result["luma"] = Data(samples).base64EncodedString() }
     }
     // Qwen accepts at most 256 KB after base64 encoding.
     let jpeg = try boundedJPEG(image, limit: (compact ? 180 : 768) * 1024)

@@ -1,6 +1,7 @@
 "use strict";
 
 const { fail } = require("./condition-watch-protocol");
+const { gmailResource, MAIL_RESPONSE_BYTES } = require("./watch-mail-resource");
 
 const base = "https://gmail.googleapis.com/gmail/v1/users/me/";
 const historyId = (s) => typeof s === "string" && /^\d{1,30}$/u.test(s);
@@ -11,7 +12,13 @@ class GmailWatchHistory {
     this.fetch = fetchImpl;
     this.now = now;
   }
-  async #client(gmail, signal, verify, requireContentScope = false) {
+  async #client(
+    gmail,
+    signal,
+    verify,
+    requireContentScope = false,
+    responseLimit = 2 * 1024 * 1024,
+  ) {
     verify?.();
     const options = {
       redirect: "error",
@@ -83,7 +90,7 @@ class GmailWatchHistory {
       for await (const chunk of response.body) {
         verify();
         size += chunk.length;
-        if (size > 2 * 1024 * 1024) fail("WATCH_MAIL_EVIDENCE");
+        if (size > responseLimit) fail("WATCH_MAIL_EVIDENCE");
         chunks.push(chunk);
       }
       verify();
@@ -93,6 +100,14 @@ class GmailWatchHistory {
         fail("WATCH_MAIL_EVIDENCE");
       }
     };
+  }
+  async readWatchMail(gmail, id, signal, verify, readBody = true) {
+    if (typeof verify !== "function") fail("WATCH_SOURCE_DENIED");
+    const api = await this.#client(gmail, signal, verify, true, MAIL_RESPONSE_BYTES);
+    const profile = await api("profile");
+    verify();
+    if (profile?.emailAddress !== gmail.email) fail("WATCH_SOURCE_DENIED");
+    return gmailResource(id, (path) => api(path, null), verify, readBody);
   }
   async followUpReader(gmail, signal, verify, { requireContentScope, contentId } = {}) {
     if (typeof verify !== "function") fail("WATCH_SOURCE_DENIED");

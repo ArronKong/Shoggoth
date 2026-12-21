@@ -142,6 +142,8 @@ function isolatedGenerationVerified(runtimeVersion) {
 
 const runtimeVersionKey = (binding) =>
   JSON.stringify([binding.runtimeProfileId, binding.runtimeAccountId]);
+const DASHBOARD_SCOPE =
+  /^dashboard_design:dashboard-design-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 function definedProperties(value) {
   return Object.fromEntries(
@@ -242,6 +244,7 @@ class CodexRuntimeHandle {
       })
       .catch(() => {});
     this.sessionInstructions = new Map();
+    this.cardRunThreads = new Set();
     // Provider kind each native thread was started or resumed on.
     this.threadProviders = new Map();
     this.workspacePolicies = new Map();
@@ -415,10 +418,43 @@ class CodexRuntimeHandle {
         "This Codex version exposes a native tool during isolated generation",
       );
     }
+    let contextConfig;
     const isolationConfig = input.isolatedGeneration
-      ? await this._isolatedGenerationConfig()
+      ? await this._isolatedGenerationConfig(
+          input.reviewContext
+            ? (config) => {
+                contextConfig = config;
+              }
+            : undefined,
+        )
       : undefined;
-    const secretConfig = await this._modelSecretConfig(input);
+    // Dashboard creates a fresh scope per edit. Give this thread exclusive
+    // route ownership even if a persistent chat happens to use the same scope.
+    const scopeId = input.modelSecretScope?.sessionId;
+    const routeKey =
+      input.isolatedGeneration && typeof scopeId === "string" && DASHBOARD_SCOPE.test(scopeId)
+        ? Symbol("dashboard-design")
+        : undefined;
+    try {
+      const started = await this._startSession(input, isolationConfig, routeKey);
+      if (contextConfig)
+        return {
+          ...started,
+          contextWindow: require("./codex-review-window").codexReviewWindow(
+            this.host,
+            started,
+            contextConfig,
+          ),
+        };
+      return started;
+    } catch (error) {
+      this._closeTemporarySecretRoute(routeKey);
+      throw error;
+    }
+  }
+
+  async _startSession(input, isolationConfig, routeKey) {
+    const secretConfig = await this._modelSecretConfig(input, routeKey);
     const providerConfig = secretConfig ? undefined : this._threadProviderConfig(input);
     const workspace = await workspacePolicy(this.host, input);
     const fixedReviewer = this._providerApprovalReviewer(input.modelProvider?.configId);
@@ -427,6 +463,7 @@ class CodexRuntimeHandle {
       input.permissionMode,
       fixedReviewer,
     );
+    const cardTools = input.cardRun === true && !input.isolatedGeneration;
     this.assertExecutionProviderCurrent();
     const response = await this._sessionStartOrResumeRequest(() =>
       this.host.threadStart(
@@ -440,12 +477,14 @@ class CodexRuntimeHandle {
           secretConfig ||
           providerConfig ||
           workspace ||
+          cardTools ||
           input.toolOutputTokenLimit
             ? {
                 config: {
                   ...isolationConfig,
                   ...providerConfig,
                   ...secretConfig,
+                  ...(cardTools ? { "mcp_servers.shoggoth.env.SHOGGOTH_MCP_CARD_RUN": "1" } : {}),
                   ...(input.toolOutputTokenLimit
                     ? { tool_output_token_limit: input.toolOutputTokenLimit }
                     : {}),
@@ -462,6 +501,7 @@ class CodexRuntimeHandle {
     assertApprovalsReviewer(input.permissionMode, fixedReviewer, permission, response);
     this._rememberWorkspacePolicy(response, input, workspace);
     this._rememberThreadProvider(response?.thread?.id, input);
+    if (cardTools) this.cardRunThreads.add(response.thread.id);
     if (typeof input.developerInstructions === "string") {
       this.sessionInstructions.set(response.thread.id, {
         current: input.developerInstructions,
@@ -474,7 +514,7 @@ class CodexRuntimeHandle {
       );
     }
     if (input.isolatedGeneration) {
-      this.modelOnlySessions.set(response.thread.id, response.model);
+      this.modelOnlySessions.set(response.thread.id, { model: response.model, routeKey });
       try {
         // Feature and MCP inventories alone miss native tools such as
         // message_user on 5.4 and apply_patch on 5.5 in Codex 0.177.4.
@@ -498,7 +538,8 @@ class CodexRuntimeHandle {
   }
 
   async releaseModelOnlySession({ sessionId }) {
-    if (!this.modelOnlySessions.has(sessionId)) {
+    const session = this.modelOnlySessions.get(sessionId);
+    if (!session) {
       throw adapterError(
         "MODEL_ONLY_SESSION_UNAVAILABLE",
         "Model-only thread is not owned by this handle",
@@ -516,6 +557,8 @@ class CodexRuntimeHandle {
       return { sessionId, released: true };
     } catch {
       throw adapterError("RUNTIME_STOP_UNCONFIRMED", "Model-only thread did not unload");
+    } finally {
+      this._closeTemporarySecretRoute(session.routeKey);
     }
   }
 
@@ -535,6 +578,25 @@ class CodexRuntimeHandle {
       input.permissionMode,
       fixedReviewer,
     );
+    const cardTools = input.cardRun === true;
+    const previousCard = this.cardRunThreads.has(input.sessionId);
+    // Codex reuses a loaded thread's MCP subprocess even when resume carries
+    // different env overrides. Release only this thread on a catalog change.
+    if (
+      cardTools !== previousCard &&
+      (previousCard || this.sessionInstructions.has(input.sessionId))
+    ) {
+      const result = await this.host.threadUnsubscribe(
+        { threadId: input.sessionId },
+        { timeoutMs: 4_000 },
+      );
+      if (!["unsubscribed", "notLoaded"].includes(result?.status)) {
+        throw adapterError(
+          "RUNTIME_STOP_UNCONFIRMED",
+          "Cannot change the thread's product tool catalog",
+        );
+      }
+    }
     this.assertExecutionProviderCurrent();
     const response = await this._sessionStartOrResumeRequest(() =>
       this.host.threadResume(
@@ -544,11 +606,19 @@ class CodexRuntimeHandle {
           developerInstructions: input.developerInstructions,
           model: input.model,
           cwd: input.cwd,
-          ...(secretConfig || providerConfig || workspace || input.toolOutputTokenLimit
+          ...(secretConfig ||
+          providerConfig ||
+          workspace ||
+          cardTools ||
+          previousCard ||
+          input.toolOutputTokenLimit
             ? {
                 config: {
                   ...providerConfig,
                   ...secretConfig,
+                  ...(cardTools || previousCard
+                    ? { "mcp_servers.shoggoth.env.SHOGGOTH_MCP_CARD_RUN": cardTools ? "1" : "0" }
+                    : {}),
                   ...(input.toolOutputTokenLimit
                     ? { tool_output_token_limit: input.toolOutputTokenLimit }
                     : {}),
@@ -565,6 +635,8 @@ class CodexRuntimeHandle {
     assertApprovalsReviewer(input.permissionMode, fixedReviewer, permission, response);
     this._rememberWorkspacePolicy(response, input, workspace);
     this._rememberThreadProvider(input.sessionId, input);
+    if (cardTools) this.cardRunThreads.add(input.sessionId);
+    else this.cardRunThreads.delete(input.sessionId);
     if (typeof input.developerInstructions === "string") {
       const previous = this.sessionInstructions.get(response.thread.id);
       // A new Host or Service keeps no copy: the shared ledger proves which
@@ -660,7 +732,14 @@ class CodexRuntimeHandle {
     return undefined;
   }
 
-  async _modelSecretConfig(input) {
+  _closeTemporarySecretRoute(key) {
+    if (key === undefined) return;
+    const route = this.secretRoutes.get(key);
+    this.secretRoutes.delete(key);
+    route?.close();
+  }
+
+  async _modelSecretConfig(input, temporaryKey) {
     if (!this.secretGateway || !input.modelSecretScope) return undefined;
     const providerKind = this._threadProviderKind(input);
     // Other providers retain their original route. Their native request path
@@ -676,7 +755,7 @@ class CodexRuntimeHandle {
     ) {
       throw adapterError("SECRET_MODEL_SCOPE_INVALID", "Model credential scope is invalid");
     }
-    const key = JSON.stringify([providerKind, scope.profileId, scope.sessionId]);
+    const key = temporaryKey ?? JSON.stringify([providerKind, scope.profileId, scope.sessionId]);
     let route = this.secretRoutes.get(key);
     if (!route) {
       route = await this.secretGateway.bind({
@@ -721,7 +800,7 @@ class CodexRuntimeHandle {
 
   // A text-only turn for importing memories: every tool feature, every MCP
   // server (Shoggoth's included) and project instruction files are disabled.
-  async _isolatedGenerationConfig() {
+  async _isolatedGenerationConfig(observeConfig) {
     const unverified = () =>
       adapterError("RUNTIME_ISOLATION_UNVERIFIED", "Runtime isolation cannot be configured");
     const config = { web_search: "disabled" };
@@ -761,6 +840,7 @@ class CodexRuntimeHandle {
     // The thread-specific post-start inventory is the execution authority; a
     // global inventory would wait for unrelated user MCP startup/auth.
     config["features.apps"] = false;
+    observeConfig?.(nativeConfig.config);
     return config;
   }
   // Codex 0.159 lists namespaced feature names such as "guardianv2.thread_context".
@@ -921,7 +1001,7 @@ class CodexRuntimeHandle {
     if (
       this.modelOnlySessions.has(input.sessionId) &&
       input.model !== undefined &&
-      this.modelOnlySessions.get(input.sessionId) !== input.model
+      this.modelOnlySessions.get(input.sessionId).model !== input.model
     ) {
       throw adapterError("RUNTIME_ISOLATION_UNVERIFIED", "The isolated thread model changed");
     }
@@ -1314,7 +1394,7 @@ class CodexRuntimeAdapter {
     // Tool-free generation through an isolated ephemeral thread.
     this.modelOnly = true;
     this.chatInlineImages = true;
-    this.modelOnlyPurposes = Object.freeze(["conversation_compaction"]);
+    this.modelOnlyPurposes = Object.freeze(["conversation_compaction", "dashboard_design"]);
     // The CLI version each Binding actually runs, as its Hosts report it. A
     // Binding on a version without verified isolation cannot summarize, so the
     // summary route is skipped before a task is created (native compaction runs).

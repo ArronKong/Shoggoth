@@ -1,6 +1,7 @@
 "use strict";
 
 const { StringDecoder } = require("node:string_decoder");
+const { CodexImageFrame } = require("./codex-image-frame");
 const {
   boundedTimeout,
   DEFAULT_MAX_FRAME_BYTES,
@@ -30,7 +31,8 @@ class CodexJsonlRpcClient {
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     this.maxStderrBytes = options.maxStderrBytes ?? DEFAULT_MAX_STDERR_BYTES;
     this.maxBufferedNotifications = options.maxBufferedNotifications ?? 256;
-    this.maxBufferedNotificationBytes = options.maxBufferedNotificationBytes ?? 16 * 1024 * 1024;
+    this.maxBufferedNotificationBytes =
+      options.maxBufferedNotificationBytes ?? 2 * DEFAULT_MAX_FRAME_BYTES;
     this.maxRetiredIds = options.maxRetiredIds ?? 1024;
     this.maxServerRequestIds = options.maxServerRequestIds ?? 4096;
     this.maxActiveServerRequests = options.maxActiveServerRequests ?? 64;
@@ -44,7 +46,7 @@ class CodexJsonlRpcClient {
       typeof options.serverRequestGuard === "function" ? options.serverRequestGuard : null;
     this.nextId = 1;
     this.pending = new Map();
-    this.retired = new Set();
+    this.retired = new Map();
     this.waiters = new Map();
     this.waiterCount = 0;
     this.notifications = [];
@@ -54,7 +56,7 @@ class CodexJsonlRpcClient {
     this.serverRequestIds = new Set();
     this.serverRequestIdOrder = [];
     this.activeServerRequestIds = new Set();
-    this.stdoutBuffer = Buffer.alloc(0);
+    this.stdoutBuffer = new CodexImageFrame(this.maxFrameBytes);
     this.stderrText = "";
     this.fatalError = null;
     this.ended = false;
@@ -168,11 +170,11 @@ class CodexJsonlRpcClient {
       (beforeSend !== undefined && typeof beforeSend !== "function") ||
       (withSendGuard !== undefined && typeof withSendGuard !== "function")
     ) {
-      this._retireRequestId(id);
+      this._retireRequestId(id, method);
       throw rpcError("RPC_INVALID_SEND_GUARD", "Invalid final send guard");
     }
     if (signal?.aborted) {
-      this._retireRequestId(id);
+      this._retireRequestId(id, method);
       throw rpcError("RPC_REQUEST_ABORTED", "Codex RPC request was aborted");
     }
     let abortListener;
@@ -181,7 +183,7 @@ class CodexJsonlRpcClient {
         const pending = this.pending.get(id);
         if (!pending) return;
         this.pending.delete(id);
-        this._retireRequestId(id);
+        this._retireRequestId(id, method);
         signal?.removeEventListener("abort", abortListener);
         reject(rpcError("RPC_REQUEST_TIMEOUT", "Codex RPC request timed out"));
       }, timeoutMs);
@@ -189,7 +191,7 @@ class CodexJsonlRpcClient {
         const pending = this.pending.get(id);
         if (!pending) return;
         this.pending.delete(id);
-        this._retireRequestId(id);
+        this._retireRequestId(id, method);
         clearTimeout(timer);
         reject(rpcError("RPC_REQUEST_ABORTED", "Codex RPC request was aborted"));
       };
@@ -221,7 +223,7 @@ class CodexJsonlRpcClient {
       // Refusing one queued request must preserve unrelated requests and the Host.
       if (this.pending.get(id) !== pendingRecord) return;
       this.pending.delete(id);
-      this._retireRequestId(id);
+      this._retireRequestId(id, method);
       clearTimeout(pendingRecord.timer);
       pendingRecord.signal?.removeEventListener("abort", pendingRecord.abortListener);
       pendingRecord.reject(error);
@@ -303,41 +305,23 @@ class CodexJsonlRpcClient {
   _consumeStdout(chunk) {
     if (this.ended) return;
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    this.stdoutBuffer = Buffer.concat([this.stdoutBuffer, bytes]);
-    for (;;) {
-      const newline = this.stdoutBuffer.indexOf(0x0a);
-      if (newline < 0) {
-        if (this.stdoutBuffer.length > this.maxFrameBytes) {
-          this._fail(rpcError("RPC_FRAME_TOO_LARGE", "Codex JSONL frame exceeded its byte limit"));
-        }
-        return;
-      }
-      const frame = this.stdoutBuffer.subarray(0, newline);
-      this.stdoutBuffer = this.stdoutBuffer.subarray(newline + 1);
-      if (frame.length > this.maxFrameBytes) {
-        this._fail(rpcError("RPC_FRAME_TOO_LARGE", "Codex JSONL frame exceeded its byte limit"));
-        return;
-      }
-      if (frame.length === 0) {
-        this._fail(rpcError("RPC_MALFORMED_JSONL", "Codex emitted an empty JSONL frame"));
-        return;
-      }
-      let text;
-      try {
-        text = this._frameDecoder.decode(frame);
-      } catch {
-        this._fail(rpcError("RPC_MALFORMED_UTF8", "Codex emitted invalid UTF-8"));
-        return;
-      }
+    let start = 0;
+    while (start < bytes.length && !this.ended) {
+      const newline = bytes.indexOf(0x0a, start);
       let message;
       try {
-        message = JSON.parse(text);
-      } catch {
-        this._fail(rpcError("RPC_MALFORMED_JSONL", "Codex emitted malformed JSONL"));
+        this.stdoutBuffer.append(bytes.subarray(start, newline < 0 ? bytes.length : newline));
+        if (newline < 0) return;
+        message = this.stdoutBuffer.finish(
+          this._frameDecoder,
+          (id) => this.pending.get(id)?.method ?? this.retired.get(id),
+        );
+      } catch (error) {
+        this._fail(error);
         return;
       }
+      start = newline + 1;
       this._handleMessage(message);
-      if (this.ended) return;
     }
   }
 
@@ -576,12 +560,12 @@ class CodexJsonlRpcClient {
     }
   }
 
-  _retireRequestId(id) {
+  _retireRequestId(id, method) {
     if (this.retired.has(id)) return;
     if (this.retired.size >= this.maxRetiredIds) {
-      this.retired.delete(this.retired.values().next().value);
+      this.retired.delete(this.retired.keys().next().value);
     }
-    this.retired.add(id);
+    this.retired.set(id, method);
   }
 
   _rememberServerRequestId(id) {

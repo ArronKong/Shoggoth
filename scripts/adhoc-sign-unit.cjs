@@ -420,7 +420,11 @@
   assert.ok(hookSource.indexOf("resolveMacSigning()") < firstCodesign);
   assert.ok(lastCodesign < hookSource.indexOf("verifyMacAppSigning(appPath"));
 
-  for (const check of ["checkPackagedDependencies(", "checkPackagedConnector("]) {
+  for (const check of [
+    "checkPackagedDependencies(",
+    "checkPackagedConnector(",
+    "verifyPackagedPageCompiler(",
+  ]) {
     assert.ok(
       hookSource.indexOf(check) > 0 && hookSource.indexOf(check) < firstCodesign,
       `${check} must reject an incomplete App before any signing command`,

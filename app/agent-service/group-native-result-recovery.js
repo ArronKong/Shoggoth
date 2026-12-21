@@ -3,6 +3,7 @@
 const { groupRunTarget } = require("./group-chat-run");
 const { transcriptEventId } = require("./transcript-store");
 const { canonicalWorkspace } = require("./work-run");
+const { confirmedAcpExecution } = require("./runtime-adapter");
 const { validText } = require("../group-result-content");
 const {
   mergeBorrowedMemoryRefs,
@@ -147,24 +148,58 @@ async function recoverGroupNativeResult({
     }),
   );
   const thread = response?.session;
+  const scopedProof =
+    scoped &&
+    thread?.historyScope?.operationId === operationId &&
+    thread.historyScope.complete === true &&
+    thread.historyScope.turnId === ref.turnId;
   if (
     thread?.id !== ref.sessionId ||
     !Array.isArray(thread.turns) ||
-    (thread.historyScope &&
-      (thread.historyScope.operationId !== operationId || thread.historyScope.complete !== true)) ||
-    thread.turns.some((turn) => (turn.itemsView ?? "full") !== "full" || !Array.isArray(turn.items))
+    (thread.historyScope && !scopedProof) ||
+    thread.turns.filter((turn) => turn?.id === ref.turnId).length !== 1 ||
+    thread.turns.some(
+      (turn) =>
+        !Array.isArray(turn?.items) ||
+        ((!scopedProof || turn.id === ref.turnId) && (turn.itemsView ?? "full") !== "full"),
+    )
   )
     throw failure();
-  const matches = thread.turns.flatMap((turn) =>
-    turn.items
-      .filter((item) => item?.type === "userMessage" && item.clientId === operationId)
-      .map(() => turn),
-  );
-  if (matches.length !== 1 || matches[0].id !== ref.turnId || matches[0].status !== "completed")
-    throw failure();
-  const answers = matches[0].items.filter(
-    (item) => item?.type === "agentMessage" && item.delivery !== "async",
-  );
+  const targetTurn = thread.turns.find((turn) => turn.id === ref.turnId);
+  if (targetTurn.status !== "completed") throw failure();
+  const items = targetTurn.items;
+  let marker = -1;
+  if (host.capabilities?.["turn.start.prepare"] === true) {
+    // Generic ACP never authenticates a remote clientId echo. Require the
+    // same local, terminal dispatch receipt as the original Coordinator.
+    const attempt = run.runtimeAttemptRef;
+    if (
+      attempt?.operationId !== operationId ||
+      attempt.dispatchState !== "write_attempted" ||
+      attempt.sessionId !== ref.sessionId ||
+      BINDING.some((key) => attempt[key] !== ref[key]) ||
+      thread.turns.filter((turn) => turn.execution?.operationId === operationId).length !== 1 ||
+      !confirmedAcpExecution(targetTurn.execution, attempt, targetTurn)
+    )
+      throw failure();
+  } else {
+    const matches = thread.turns.flatMap((turn) =>
+      turn.items
+        .filter((item) => item?.type === "userMessage" && item.clientId === operationId)
+        .map(() => turn),
+    );
+    marker = items.findIndex((item) => item?.type === "userMessage");
+    if (
+      matches.length !== 1 ||
+      matches[0] !== targetTurn ||
+      marker < 0 ||
+      items[marker].clientId !== operationId
+    )
+      throw failure();
+  }
+  const answers = items
+    .slice(marker + 1)
+    .filter((item) => item?.type === "agentMessage" && item.delivery !== "async");
   const answer =
     [...answers].reverse().find((item) => item.phase === "final_answer") ??
     [...answers].reverse().find((item) => item.phase == null);
@@ -173,7 +208,7 @@ async function recoverGroupNativeResult({
     answer.contextIncomplete ||
     !validText(answer.text) ||
     !answer.text.trim() ||
-    Buffer.byteLength(answer.text) > 8 * 1024 * 1024
+    Buffer.byteLength(answer.text) > require("./runtime-capacity").MESSAGE_BYTES
   )
     throw failure();
   const accepted = assertSecretSafe(

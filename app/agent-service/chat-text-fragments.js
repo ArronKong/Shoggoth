@@ -1,8 +1,19 @@
 "use strict";
 const { createHash, randomUUID } = require("node:crypto");
 const { TextDecoder } = require("node:util");
-const MAX_TEXT_BYTES = 8 * 1024 * 1024,
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, ENVELOPE_BYTES } = require("./runtime-capacity");
+const MAX_TEXT_BYTES = LARGE_RESULT_BYTES,
   CHUNK_BYTES = 24 * 1024;
+function fitsText(type, payload) {
+  const key = type === "text" ? "text" : "delta";
+  const text = payload?.[key];
+  return (
+    typeof text === "string" &&
+    text.isWellFormed() &&
+    Buffer.byteLength(text) <= MESSAGE_BYTES &&
+    Buffer.byteLength(JSON.stringify({ ...payload, [key]: undefined })) <= ENVELOPE_BYTES
+  );
+}
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const failure = (code) => Object.assign(new Error("聊天文字分片无效，需重新读取历史"), { code });
 
@@ -13,7 +24,9 @@ function appendChatText(stream, type, payload) {
   if (!["text", "text.delta"].includes(type)) return stream.append(type, payload);
   const bytes = Buffer.from(JSON.stringify(payload));
   if (bytes.length <= 40 * 1024) return stream.append(type, payload);
-  if (bytes.length > MAX_TEXT_BYTES) throw failure("RUN_EVENT_TOO_LARGE");
+  if (bytes.length > MAX_TEXT_BYTES || !fitsText(type, payload)) {
+    throw failure("RUN_EVENT_TOO_LARGE");
+  }
   // Fragmentation changes transport only. User-visible conversation text must
   // retain the same contents whether it fits one event or several fragments.
   const transferId = randomUUID(),
@@ -93,9 +106,7 @@ function consumeChatTextFragment(state, event) {
   } catch {
     throw failure("CHAT_HISTORY_FRAGMENT_CORRUPT");
   }
-  const text = payload?.[p.type === "text" ? "text" : "delta"];
-  if (typeof text !== "string" || !text.isWellFormed())
-    throw failure("CHAT_HISTORY_FRAGMENT_INVALID");
+  if (!fitsText(p.type, payload)) throw failure("CHAT_HISTORY_FRAGMENT_INVALID");
   return { ...event, type: p.type, payload };
 }
 module.exports = { appendChatText, consumeChatTextFragment, MAX_TEXT_BYTES };

@@ -1,3 +1,4 @@
+import { IconClose } from "../components/ActionIcons";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PageHead } from "../components/PageHead";
@@ -368,7 +369,7 @@ export default function GlassLab() {
                     aria-label={t("glassLab.delPreset")}
                     onClick={() => persistPresets(presets.filter((_, idx) => idx !== i))}
                   >
-                    ×
+                    <IconClose size={14} />
                   </button>
                 </span>
               ))}

@@ -89,6 +89,8 @@ const googleWorkspaceCopy = {
     waitingForConsent: "请在浏览器完成 Google 授权。授权后会自动连接。",
     signedIn: "已检测到本机的 Google 授权。",
     checking: "正在连接 Google Workspace…",
+    gmailSendMissing:
+      "已登录 Google，尚未授权 Gmail 发信。如需发信，请在「其他设置」中选择「授权读写权限」。",
     advanced: "其他设置",
     enable: "在 Google Cloud 启用全部 17 个 API",
     check: "重新检测并连接",
@@ -122,6 +124,8 @@ const googleWorkspaceCopy = {
     waitingForConsent: "Finish authorization in your browser. Shoggoth will connect automatically.",
     signedIn: "A local Google authorization was found.",
     checking: "Connecting Google Workspace…",
+    gmailSendMissing:
+      "Signed in to Google. To send email with Gmail, choose “Authorize write access” under “More settings”.",
     advanced: "More settings",
     enable: "Enable all 17 APIs in Google Cloud",
     check: "Check and connect again",
@@ -261,7 +265,7 @@ function GoogleWorkspaceSetup({
   const hint = phase
     ? tr(phase)
     : state === "signedIn"
-      ? tr(locked ? "checking" : "signedIn")
+      ? tr(locked ? "checking" : status?.gmailSendMissing ? "gmailSendMissing" : "signedIn")
       : undefined;
   const personal = (
     <a
@@ -1301,22 +1305,28 @@ function McpSingleConnectorDialog({
     actionLock.current = true;
     setBusy(true);
     setError("");
+    setSignIn((previous) =>
+      previous &&
+      ["failed", "expired", "cancelled"].includes(previous.status || previous.phase || "")
+        ? null
+        : previous,
+    );
     try {
       await action();
     } catch (error) {
-      if (mounted.current) {
-        if ((error as { code?: string })?.code === "MCP_OAUTH_CLIENT_REQUIRED") {
-          setClientRequired(true);
-          setCredentialsOpen(true);
-        }
-        setError(
-          (error as Error)?.message === "INVALID_JSON" ||
-            error instanceof SyntaxError ||
-            (error as { code?: string })?.code === "MCP_IMPORT_INVALID"
-            ? tr("invalidJson")
-            : formatMcpError(error, t),
-        );
+      if (!mounted.current) return;
+      const code = (error as { code?: string })?.code;
+      if (code === "MCP_OAUTH_CLIENT_REQUIRED") {
+        setClientRequired(true);
+        setCredentialsOpen(true);
       }
+      setError(
+        (error as Error)?.message === "INVALID_JSON" ||
+          error instanceof SyntaxError ||
+          code === "MCP_IMPORT_INVALID"
+          ? tr("invalidJson")
+          : formatMcpError(error, t),
+      );
     } finally {
       actionLock.current = false;
       if (mounted.current) setBusy(false);
@@ -1685,12 +1695,24 @@ function McpSingleConnectorDialog({
   const ready = server?.status === "ready";
   const preAdd = catalogEntry && !server && !added;
   const setupVisible = !preAdd && (!ready || editing || credentialsOnly);
+  const savedOAuth = server?.transport.kind === "remote" && server.auth?.kind === "oauth-dcr";
   const needsForm =
     setupFields.length > 0 ||
     ["token", "api-key", "oauth-client", "instance", "endpoint", "local"].includes(
       recommendation?.setup || "",
     ) ||
-    (!recommendation && !item);
+    (!recommendation && !item && !savedOAuth);
+  const lastError = server?.lastCheck?.errorCode;
+  const connectionFailed =
+    server?.status === "failed" &&
+    server.transport.kind === "remote" &&
+    !!lastError &&
+    [
+      "MCP_OAUTH_DNS_BLOCKED",
+      "MCP_SERVER_URL_INVALID",
+      "MCP_SERVER_CONNECTION_FAILED",
+      "MCP_SERVER_TIMEOUT",
+    ].includes(lastError);
   const previewIdentity = registryName || item?.registryName;
   const registrySummary = previewIdentity ? mcpRegistrySummary(previewIdentity) : undefined;
   const savedName =
@@ -1848,11 +1870,13 @@ function McpSingleConnectorDialog({
             ? "verify"
             : geminiNotebook && !managed
               ? "geminiNotebook.signIn"
-              : needsForm || editing
+              : needsForm || editing || credentialsOpen
                 ? "flow.saveConnect"
-                : isRemote && canSignIn
-                  ? "flow.authorize"
-                  : "flow.checkConnect";
+                : connectionFailed
+                  ? "verify"
+                  : isRemote && canSignIn
+                    ? "flow.authorize"
+                    : "flow.checkConnect";
   const primaryAction = (
     <button
       type="button"
@@ -2363,14 +2387,20 @@ function McpSingleConnectorDialog({
                         ))}
                       </ol>
                     )}
-                    {server && ["failed", "needsSetup", "disabled"].includes(server.status) && (
-                      <p className={s.notice}>
-                        {tr("failedHint")}
-                        {server.lastCheck?.errorCode && !clientRequired && (
-                          <span> {formatMcpError({ code: server.lastCheck.errorCode }, t)}</span>
-                        )}
-                      </p>
-                    )}
+                    {server &&
+                      ["failed", "needsSetup", "disabled"].includes(server.status) &&
+                      !signingIn &&
+                      !verifying &&
+                      !error &&
+                      !signIn?.errorCode &&
+                      !connectionRequest?.error && (
+                        <p className={s.notice}>
+                          {!connectionFailed && tr("failedHint")}
+                          {lastError && !clientRequired && (
+                            <span> {formatMcpError({ code: lastError }, t)}</span>
+                          )}
+                        </p>
+                      )}
                     {clientRequired && !error && server?.status !== "ready" && (
                       <p className={s.notice}>{tr("errors.client")}</p>
                     )}

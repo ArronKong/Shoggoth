@@ -43,6 +43,8 @@ const PUBLIC_SEARCH_FIELDS = [
   "snippet",
   "source",
   "citation",
+  "memoryNature",
+  "memoryPeriod",
   "id",
   "ownerProfileId",
   "ownerDisplayName",
@@ -88,6 +90,7 @@ class ConversationMemoryService {
     chatSessionStore,
     getRunSessionKey,
     getInspirationOrigin = null,
+    conversationRecallService = null,
     memoryProvenanceService = null,
     semanticSearch = null,
     isBackgroundTaskSession = null,
@@ -98,6 +101,7 @@ class ConversationMemoryService {
     this.sessions = chatSessionStore;
     this.getRunSessionKey = getRunSessionKey;
     this.getInspirationOrigin = getInspirationOrigin;
+    this.recall = conversationRecallService;
     this.isBackgroundTaskSession = isBackgroundTaskSession;
     this.provenance = memoryProvenanceService;
     this.semanticSearch = semanticSearch;
@@ -128,6 +132,18 @@ class ConversationMemoryService {
       this.isBackgroundTaskSession?.(run.sourceId) === true
     ) {
       throw serviceError("MCP_TOOL_FORBIDDEN", "该记忆操作需要当前用户对话");
+    }
+    if (run.source === "watch") {
+      if (
+        name !== "memory_search" ||
+        !this.recall ||
+        args.source !== run.source ||
+        args.sourceId !== run.sourceId
+      ) {
+        throw serviceError("MCP_TOOL_FORBIDDEN", "该操作需要当前用户对话");
+      }
+      this.recall.assertCaller({ profileId: run.profileId, run });
+      return { workspace: run.workspace };
     }
     if (run.source === "inspiration") {
       let origin;
@@ -215,7 +231,8 @@ class ConversationMemoryService {
   }
   async searchWithSemantic(profileId, args, run, signal) {
     if (this.engine.owner === "shoggoth-memory-core") {
-      this.bind("memory_search", args, run);
+      const assertSearchCaller = () => this.bind("memory_search", args, run);
+      assertSearchCaller();
       let searchEvidence;
       const result = await this.engine.searchMemory(
         {
@@ -228,6 +245,7 @@ class ConversationMemoryService {
           run,
           signal,
           record: false,
+          assertSearchCaller,
           // Like OpenClaw, a search reads only this Agent's memory unless the
           // model asks for other Agents (memoryScope=all or a named source).
           memoryScope: args.memoryScope ?? (args.ownerProfileId === undefined ? "own" : "all"),
@@ -237,7 +255,7 @@ class ConversationMemoryService {
           searchEvidence = { delivered, sourceIdentities };
         },
       );
-      this.bind("memory_search", args, run);
+      assertSearchCaller();
       // Upstream ranking records include optional undefined fields. Project the
       // public tool shape; the strict MCP serializer must remain fail-closed.
       const projected = {
@@ -279,6 +297,15 @@ class ConversationMemoryService {
     const shared = own ? null : (this.engine.findSharedItem?.(profileId, id) ?? null);
     const home = shared ? shared.home : profileId,
       item = shared ? shared.item : own;
+    if (
+      item?.sharedUser &&
+      !this.engine.cognition?.readable(
+        { profileId, run, workspace: run.workspace, maxSensitivity: "private" },
+        id,
+      )
+    ) {
+      throw serviceError("MEMORY_NOT_FOUND", "请先在本轮检索适用的共享记忆");
+    }
     if (
       this.engine.owner === "shoggoth-memory-core" &&
       !this.engine.visible(item, { workspace: run.workspace, maxSensitivity: "private" })
@@ -336,6 +363,12 @@ class ConversationMemoryService {
     return { ...current, evidence: value.evidence };
   }
   write(name, profileId, args, call) {
+    if (name === "memory_forget" && args.removeText !== undefined) {
+      // Never fall back to deleting an entire entry on an older storage route.
+      if (!this.engine.cognition || args.mode !== "memory_only")
+        throw serviceError("MEMORY_RESTRICTED", "当前资料不支持局部删减");
+      return this._trimShared(profileId, args, call);
+    }
     if (this.engine.owner === "shoggoth-memory-core")
       return this._writeShoggoth(name, profileId, args, call);
     this.engine.recallPolicy.assertReady(profileId);
@@ -472,6 +505,34 @@ class ConversationMemoryService {
       ? projectFields(item, PUBLIC_MEMORY_FIELDS)
       : item;
   }
+  async _trimShared(profileId, args, call) {
+    const { binding, signal } = call;
+    const operation = memoryOperationId(profileId, call.operationId);
+    const prepared = await this.engine.withMemoryWritePreparation(profileId, signal, () => {
+      call.assertCurrent?.();
+      const previous = this.store.get(profileId, operation);
+      if (previous) return { replay: this.result(profileId, previous) };
+      const target = this.store.get(profileId, args.id);
+      if (
+        !target?.sharedUser ||
+        target.status !== "active" ||
+        !this.engine.recallPolicy.isMemoryVisible(profileId, target)
+      ) {
+        throw serviceError("MEMORY_NOT_FOUND", "共享用户记忆已变化");
+      }
+      this.engine.cognition.checkRevision(profileId, args.expectedRevision);
+      return { target };
+    });
+    if (prepared.replay) return prepared.replay;
+    signal?.throwIfAborted();
+    call.assertCurrent?.();
+    this.engine.cognition.trimFromChat(profileId, args, binding, operation);
+    return this.engine.withCommittedMemoryReadView(
+      profileId,
+      () => this.result(profileId, this.store.get(profileId, operation)),
+      signal,
+    );
+  }
   async _writeShoggoth(name, profileId, args, call) {
     call.assertCurrent?.();
     this.engine.recallPolicy.assertReady(profileId);
@@ -522,6 +583,23 @@ class ConversationMemoryService {
           profileId,
           sourceRefs: binding.sourceRefs,
         });
+        // Keep the complete, bound question and confirmation. A paraphrased
+        // absolute date or inferred broader change must never enter the ledger.
+        if (
+          args.scope === "user" &&
+          args.classification === "explicit" &&
+          this.engine.cognition &&
+          args.sourceQuote === sourceEvent?.content?.text &&
+          !sharing?.borrowedRefsForRun(binding.runId).length
+        ) {
+          const match = this.engine.cognition.calendarException(
+            profileId,
+            sourceEvent,
+            binding.workspace,
+            args.supersedes,
+          );
+          if (match) args = { ...args, content: match.text };
+        }
       }
       const previous = this.store.get(profileId, name === "memory_save" ? id : args.id);
       const superseded = args.supersedes && this.store.get(profileId, args.supersedes);

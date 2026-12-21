@@ -239,6 +239,7 @@ async function generateOpenCodeModelOnly(host, input) {
         await worker.initialize();
         fence();
         let settings = {};
+        let prompt = input.prompt;
         if (input.execution && !requested) {
           const config = (await worker.client.request("GET", "/config", undefined, { signal }))
             .data;
@@ -252,6 +253,18 @@ async function generateOpenCodeModelOnly(host, input) {
           );
           if (input.execution) settings = resolveOpenCodeModelSettings(input.execution, model);
           fence();
+          // This is the isolated worker's own provider catalog. Never borrow a
+          // chat default or change an implicit selection to enable annotations.
+          if (input.prepareReview) {
+            const { context, input: limit } = model?.limit ?? {};
+            prompt = input.prepareReview(
+              Number.isSafeInteger(context) && context > 0
+                ? Number.isSafeInteger(limit) && limit > 0
+                  ? Math.min(context, limit)
+                  : context
+                : null,
+            );
+          }
         }
         const created = (
           await worker.client.request(
@@ -312,7 +325,7 @@ async function generateOpenCodeModelOnly(host, input) {
               ? { model: { providerID: requested.providerID, modelID: requested.id } }
               : {}),
             ...settings,
-            parts: [{ type: "text", text: input.prompt }],
+            parts: [{ type: "text", text: prompt }],
           },
           { signal, timeoutMs },
         );
@@ -342,6 +355,16 @@ async function generateOpenCodeModelOnly(host, input) {
         const info = response?.info;
         if (info?.error) {
           const error = fail(openCodeFailureCode(info.error));
+          if (error.code === "SECRET_MODEL_PROJECTION_UNAVAILABLE") {
+            const {
+              projectionFailureDetail,
+              openCodeProjectionFailure,
+            } = require("./model-projection-failure");
+            error.failure = projectionFailureDetail(
+              openCodeProjectionFailure(info.error),
+              worker.registeredSecrets,
+            );
+          }
           const headers = info.error.data?.responseHeaders;
           const now = Date.now();
           const retryAfter = providerRetryAfterMs(

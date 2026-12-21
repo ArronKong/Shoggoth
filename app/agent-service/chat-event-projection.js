@@ -104,7 +104,16 @@ const enums = {
   ],
   phase: ["analysis", "commentary", "final", "final_answer"],
   delivery: ["append", "replace"],
-  source: ["chat", "cron", "kanban", "inspiration", "compaction", "proactive", "automation"],
+  source: [
+    "chat",
+    "cron",
+    "kanban",
+    "inspiration",
+    "compaction",
+    "proactive",
+    "watch",
+    "automation",
+  ],
 };
 function ownPlain(value) {
   return value && Object.getPrototypeOf(value) === Object.prototype;

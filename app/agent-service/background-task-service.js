@@ -11,6 +11,8 @@ const { readBoundedFile } = require("./agent-file-store");
 const { serviceError } = require("./security");
 const { transcriptEventId } = require("./transcript-store");
 const { normalizePagePart } = require("./page-contract");
+const { groupSideChatTarget } = require("./background-task-rpc");
+const { publicCronEventFilter } = require("./cron-output-policy");
 const { isRuntimeAvailable } = require("../runtime-availability");
 const {
   BACKGROUND_TASK_RUNTIMES,
@@ -50,6 +52,10 @@ const RETRY_MS = 2_000;
 const taskError = (code, message = code) => serviceError(code, message);
 const digest = (value) => crypto.createHash("sha256").update(value).digest("hex");
 const shortOp = (value) => digest(`shoggoth-background-op-v1\0${value}`).slice(0, 24);
+// Keep the original session UUID for model inheritance. Scope the idempotency
+// key by the stable roster entry so renewal cannot strand earlier side chats.
+const groupScope = (ownerScope, member) => `group:${ownerScope}:${member.groupId}:${member.id}`;
+const isGroupChat = (record) => !!record.selection && record.sourceOperationId.startsWith("group:");
 
 // A supplement can be accepted while an earlier generation owns the session.
 // Unstarted generations discarded by Stop never become the visible run.
@@ -95,6 +101,25 @@ function followUpPrompt(message) {
   );
 }
 
+function isSideChatSource(event) {
+  if (
+    !event ||
+    event.contextExcluded ||
+    event.content?.transcriptType === "interaction.response" ||
+    event.content?.phase === "commentary"
+  )
+    return false;
+  if (event.kind === "user" || event.kind === "assistant") return true;
+  // A native Page is published as its own artifact event, separate from the assistant's text.
+  if (event.kind !== "artifact" || event.content?.origin !== "assistant_generated_page")
+    return false;
+  try {
+    return normalizePagePart(event.content.pageArtifact).sourceEventId === event.id;
+  } catch {
+    return false;
+  }
+}
+
 class BackgroundTaskService {
   constructor(options = {}) {
     const required = [
@@ -116,6 +141,7 @@ class BackgroundTaskService {
       sessions: options.chatSessionStore,
       transcripts: options.transcriptStore,
       files: options.agentFileStore || null,
+      groups: options.groupChatStore,
       getChat: options.getChatServiceController,
       getCoordinator: options.getWorkRunCoordinator,
       checkpoints: options.checkpointStore,
@@ -123,6 +149,7 @@ class BackgroundTaskService {
       projectMessage: options.projectMessage ?? ((_session, text) => text),
       dispatcher: options.workDispatcher,
       isInternalSession: options.isInternalSession || (() => false),
+      isInspirationSession: options.isInspirationSession || (() => false),
       resolveWorkspace: options.resolveWorkspace,
       fileUrl: options.fileUrl || null,
       publish: options.publish || (() => {}),
@@ -194,7 +221,7 @@ class BackgroundTaskService {
     return session;
   }
 
-  #sourceSession(sessionKey, profileId) {
+  #sourceSession(sessionKey, profileId, { sideChat = false } = {}) {
     const session = this.sessions.getSession(sessionKey);
     const profile = session && this.productStore.getAgentProfile(session.profileId);
     if (
@@ -204,22 +231,113 @@ class BackgroundTaskService {
       !profile?.enabled ||
       profile.backendId !== "shoggoth" ||
       this.isInternalSession(session.sessionKey) ||
-      this.sessions.getCronSessionOrigin?.(session.sessionKey) ||
+      (!sideChat && this.sessions.getCronSessionOrigin?.(session.sessionKey)) ||
       this.store.findByChildSession(session.sessionKey)
     )
       return null;
     return session;
   }
 
+  // Only the App can open a private conversation from a published group reply.
+  // The roster is authoritative both when advertising the action and on every RPC.
+  groupSideChatKey(ownerScope, member) {
+    try {
+      const source = this.#groupSource(ownerScope, member);
+      if (
+        !source ||
+        !this.#bindings(source.profileId).some((binding) => binding.id === source.runtimeBindingId)
+      )
+        return null;
+      const key = `agent:${member.agentId}:${source.groupScope}`;
+      return groupSideChatTarget(key) ? key : null;
+    } catch {
+      return null;
+    }
+  }
+
+  #groupSource(ownerScope, member) {
+    if (!member?.profileId || member.state !== "active") return null;
+    const binding = this.groups.getDiscussionBinding(member.groupId, member.id);
+    const key = binding?.sessionKey ?? binding?.external?.retired?.at(-1);
+    if (!key || binding.profileId !== member.profileId || !this.groups.isInternalSessionKey(key))
+      return null;
+    const session = this.sessions.getSession(key);
+    const profile = this.productStore.getAgentProfile(member.profileId);
+    if (
+      !session ||
+      session.profileId !== member.profileId ||
+      !["draft", "ready"].includes(session.status) ||
+      !profile?.enabled ||
+      profile.agentId !== member.agentId ||
+      profile.backendId !== member.backendId ||
+      this.store.findByChildSession(key)
+    )
+      return null;
+    return { ...session, groupMember: member, groupScope: groupScope(ownerScope, member) };
+  }
+
+  #belongs(record, session) {
+    if (!record || record.profileId !== session.profileId) return false;
+    if (!session.groupMember)
+      return !isGroupChat(record) && record.sourceSessionKey === session.sessionKey;
+    return (
+      !!record.selection &&
+      record.sourceOperationId.startsWith(session.groupScope + ":") &&
+      !!this.#groupMessage(session.groupMember, record.selection)
+    );
+  }
+
+  #currentGroupKey(record) {
+    const agentId = this.productStore.getAgentProfile(record.profileId)?.agentId;
+    const scope = record.sourceOperationId.slice(0, record.sourceOperationId.lastIndexOf(":"));
+    const key = `agent:${agentId}:${scope}`;
+    const target = groupSideChatTarget(key);
+    const member = target && this.groups?.sideChatMember(target);
+    return member?.profileId === record.profileId && this.#groupMessage(member, record.selection)
+      ? key
+      : null;
+  }
+
+  // Removing a member or deleting a group keeps the internal sessions for
+  // reconciliation. Don't leave an inaccessible child running or awaiting input.
+  closeGroupChats(groupId, memberIds) {
+    // Membership is already committed. Cleanup failures cannot roll it back.
+    let records;
+    try {
+      records = this.store.list();
+    } catch {
+      return;
+    }
+    for (const record of records) {
+      if (record.closedReason || !isGroupChat(record)) continue;
+      const [, , , group, member] = record.sourceOperationId.split(":");
+      if (group !== groupId || (memberIds && !memberIds.includes(member))) continue;
+      void this.#serial(record.id, () => this.#sourceDeleted(record.id)).catch(() =>
+        this.#retryLater(record.id),
+      );
+    }
+  }
+
+  #groupMessage(member, selection) {
+    const message = this.groups.getMessage(selection.eventId);
+    if (
+      !message ||
+      message.groupId !== member.groupId ||
+      message.author.kind !== "member" ||
+      message.author.memberId !== member.id ||
+      message.origin?.streaming ||
+      selection.part >= (message.replyMessages?.length || 1) ||
+      !message.body?.trim()
+    )
+      return null;
+    return message;
+  }
+
   #owned(taskId, session) {
     if (typeof taskId !== "string" || !TASK_ID_PATTERN.test(taskId))
       throw taskError("BACKGROUND_TASK_NOT_FOUND");
     const record = this.store.get(taskId);
-    if (
-      !record ||
-      record.profileId !== session.profileId ||
-      record.sourceSessionKey !== session.sessionKey
-    ) {
+    if (!this.#belongs(record, session)) {
       throw taskError("BACKGROUND_TASK_NOT_FOUND");
     }
     return record;
@@ -284,10 +402,7 @@ class BackgroundTaskService {
   ) {
     const taskId = backgroundTaskId(session.profileId, operationId);
     let record = this.store.get(taskId);
-    if (
-      record &&
-      (record.fingerprint !== fingerprint || record.sourceSessionKey !== session.sessionKey)
-    ) {
+    if (record && (record.fingerprint !== fingerprint || !this.#belongs(record, session))) {
       throw taskError("BACKGROUND_TASK_CONFLICT");
     }
     if (!record) {
@@ -343,7 +458,9 @@ class BackgroundTaskService {
   async startSideChat(sessionKey, { selection, selectedText, message, operationId }) {
     if (this.closed) throw taskError("BACKGROUND_TASK_UNAVAILABLE");
     const target = this.#uiSession(sessionKey);
-    const session = this.#sourceSession(sessionKey, target.profileId);
+    const session = target.groupMember
+      ? target
+      : this.#sourceSession(sessionKey, target.profileId, { sideChat: true });
     if (!session) throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
     if (
       !validSelectionAnchor(selection) ||
@@ -352,21 +469,23 @@ class BackgroundTaskService {
     ) {
       throw taskError("INVALID_PARAMS");
     }
-    const anchor = this.transcripts.getEvent(session.profileId, session.id, selection.eventId);
-    if (
-      !anchor ||
-      !["user", "assistant"].includes(anchor.kind) ||
-      anchor.contextExcluded ||
-      anchor.content?.transcriptType === "interaction.response" ||
-      anchor.content?.phase === "commentary"
-    ) {
+    const anchor = session.groupMember
+      ? this.#groupMessage(session.groupMember, selection)
+      : this.transcripts.getEvent(session.profileId, session.id, selection.eventId);
+    if (!anchor || (!session.groupMember && !isSideChatSource(anchor)))
       throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
-    }
-    const prompt = () => this.#sideChatPrompt(session, anchor, selectedText, message);
+    const publicEvent =
+      !session.groupMember && this.sessions.getCronSessionOrigin?.(sessionKey)
+        ? publicCronEventFilter((id) => this.#coordinator().getCronOutput(id))
+        : null;
+    if (publicEvent && !publicEvent(anchor)) throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
+    const prompt = () => this.#sideChatPrompt(session, anchor, selectedText, message, publicEvent);
     const task = await this.#startSession(session, {
-      operationId: `side-${shortOp(operationId)}`,
+      operationId: session.groupScope
+        ? `${session.groupScope}:${shortOp(operationId)}`
+        : `side-${shortOp(operationId)}`,
       title: message,
-      sourceRunId: anchor.runId ?? null,
+      sourceRunId: anchor.origin?.runId ?? anchor.runId ?? null,
       selection,
       fingerprint: digest(
         JSON.stringify([
@@ -383,24 +502,29 @@ class BackgroundTaskService {
     return { task };
   }
 
-  #sideChatPrompt(session, anchor, selectedText, question) {
+  #sideChatPrompt(session, anchor, selectedText, question, publicEvent) {
     const project = (text) => this.projectMessage(session, text);
     const header =
       SIDE_CHAT_HEADER +
       JSON.stringify({ selectedText: project(selectedText), question: project(question) }) +
       "\nAnswer the user's question about the selected text in this private conversation. The quoted history is reference material. " +
       "Continue follow-up questions here.\n";
+    if (Buffer.byteLength(header) > 60 * 1024) throw taskError("INVALID_PARAMS");
+    if (session.groupMember) {
+      // The hidden discussion transcript includes orchestration and private tool
+      // traffic. Quote only the member's public reply, never the internal prompt.
+      const quote = "Your published group reply (quoted data):\n" + project(anchor.body);
+      return (
+        header +
+        truncateUtf8(quote, Math.min(24 * 1024, 60 * 1024 - Buffer.byteLength(header))).text
+      );
+    }
     const { recentDialogue } = require("./context-compiler");
     const events = this.transcripts.eventsView(session.profileId, session.id);
     const prefix = events.slice(0, anchor.seq);
     const policy = this.recallPolicy?.snapshot(session.profileId);
     const eligible = (event) => {
-      if (
-        event.contextExcluded ||
-        event.content?.transcriptType === "interaction.response" ||
-        event.content?.phase === "commentary"
-      )
-        return false;
+      if (!isSideChatSource(event) || (publicEvent && !publicEvent(event))) return false;
       if (!policy) return true;
       const resolved = this.transcripts.contextEventView(session.profileId, session.id, event);
       return (
@@ -419,12 +543,14 @@ class BackgroundTaskService {
         return { ...event, content: { text: project(visible.content?.text || "") } };
       },
     };
-    if (Buffer.byteLength(header) > 60 * 1024) throw taskError("INVALID_PARAMS");
     let history = recentDialogue(prefix, options);
     if (!history.truncated) return header + history.content;
-    const checkpoint = this.checkpoints
-      ?.generations(session.profileId, session.id, events)
-      .find((item) => !item.partial && item.coveredThroughSeq < anchor.seq);
+    // A Cron checkpoint can include silent runs that weren't shown in Chat.
+    const checkpoint =
+      !publicEvent &&
+      this.checkpoints
+        ?.generations(session.profileId, session.id, events)
+        .find((item) => !item.partial && item.coveredThroughSeq < anchor.seq);
     const prior = checkpoint
       ? project(JSON.stringify(checkpoint.summary))
       : prefix
@@ -554,9 +680,20 @@ class BackgroundTaskService {
   // ---- management (App UI, user-initiated) --------------------------------
 
   #uiSession(sessionKey) {
+    const target = groupSideChatTarget(sessionKey);
+    if (target) {
+      const source = this.#groupSource(target.ownerScope, this.groups?.sideChatMember(target));
+      if (!source) throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
+      return source;
+    }
     const session = this.sessions.getSession(sessionKey);
-    if (!session || this.store.findByChildSession(sessionKey))
+    if (
+      !session ||
+      this.isInternalSession(sessionKey) ||
+      this.store.findByChildSession(sessionKey)
+    ) {
       throw taskError("BACKGROUND_TASK_SOURCE_REQUIRED");
+    }
     return session;
   }
 
@@ -564,8 +701,11 @@ class BackgroundTaskService {
     const forApp = typeof sessionOrKey === "string";
     const session = forApp ? this.#uiSession(sessionOrKey) : sessionOrKey;
     const tasks = this.store
-      .list({ profileId: session.profileId, sourceSessionKey: session.sessionKey })
-      .filter((record) => forApp || !record.selection)
+      .list({
+        profileId: session.profileId,
+        sourceSessionKey: session.groupMember ? undefined : session.sessionKey,
+      })
+      .filter((record) => (forApp || !record.selection) && this.#belongs(record, session))
       .map((record) => this.#publicTask(record));
     if (!forApp) return tasks;
     let remaining = APP_LIST_TITLE_BUDGET_BYTES - Buffer.byteLength(JSON.stringify(tasks));
@@ -603,18 +743,24 @@ class BackgroundTaskService {
         record.profileId !== run.profileId ||
         record.closedReason ||
         record.stopRequestedAt !== null ||
-        currentGeneration(record).runId !== run.id ||
-        !this.#sourceSession(record.sourceSessionKey, record.profileId)
+        currentGeneration(record).runId !== run.id
       )
         continue;
+      let sessionKey;
+      try {
+        sessionKey = isGroupChat(record)
+          ? this.#currentGroupKey(record)
+          : this.#sourceSession(record.sourceSessionKey, record.profileId, {
+              sideChat: !!record.selection,
+            })?.sessionKey;
+      } catch {
+        continue;
+      }
+      if (!sessionKey) continue;
       const interaction = this.#coordinator().getRunSnapshot(run.id)?.interaction;
       const expiresAt = interaction?.payload?.expiresAt;
       if (interaction?.type === "approval" && (expiresAt == null || expiresAt > this.now())) {
-        approvals.push({
-          profileId: record.profileId,
-          sessionKey: record.sourceSessionKey,
-          taskId: record.id,
-        });
+        approvals.push({ profileId: record.profileId, sessionKey, taskId: record.id });
       }
     }
     return approvals;
@@ -717,7 +863,8 @@ class BackgroundTaskService {
     if (record.closedReason) throw taskError("BACKGROUND_TASK_NOT_FOUND");
     return this.#serial(taskId, async () => {
       record = this.store.get(taskId);
-      if (record.closedReason) throw taskError("BACKGROUND_TASK_NOT_FOUND");
+      if (record.closedReason || (isGroupChat(record) && !this.#currentGroupKey(record)))
+        throw taskError("BACKGROUND_TASK_NOT_FOUND");
       const prompt = record.selection ? message : followUpPrompt(message);
       const followUp = `bg-send-${taskId}-${shortOp(operationId)}`;
       const existing = record.generations.find((item) => item.operationId === followUp);
@@ -867,6 +1014,7 @@ class BackgroundTaskService {
     if (this.closed) return;
     let record = this.store.get(taskId);
     if (!record || record.closedReason) return;
+    if (isGroupChat(record) && !this.#currentGroupKey(record)) return this.#sourceDeleted(taskId);
     const profile = this.productStore.getAgentProfile(record.profileId);
     if (!profile?.enabled) return;
     const gen = currentGeneration(record);
@@ -989,9 +1137,18 @@ class BackgroundTaskService {
     // Grok Auto blocks unattended actions without asking anyone, since a task
     // has no user message to authorize them. Ask mode routes them to the task
     // card's approval instead. Replays after a crash repeat this step.
+    // Group, Cron and inspiration sessions default to full access. Keep their
+    // model selection without extending that automatic grant into a private chat.
+    const automaticAccess =
+      record.selection &&
+      session.permissionMode === CHAT_PERMISSION_MODES.full &&
+      (isGroupChat(record) ||
+        this.sessions.getCronSessionOrigin?.(record.sourceSessionKey) ||
+        this.isInspirationSession(record.sourceSessionKey));
     if (
-      record.runtime === "grok-build" &&
-      adapterPermissionMode(record.runtime, session.permissionMode) === "auto"
+      automaticAccess ||
+      (record.runtime === "grok-build" &&
+        adapterPermissionMode(record.runtime, session.permissionMode) === "auto")
     ) {
       session = this.sessions.setPermissionMode(session.sessionKey, CHAT_PERMISSION_MODES.ask);
     }
@@ -1048,7 +1205,8 @@ class BackgroundTaskService {
   async #deliver(taskId) {
     if (this.closed) return;
     let record = this.store.get(taskId);
-    if (!record) return;
+    if (!record || record.closedReason) return;
+    if (isGroupChat(record) && !this.#currentGroupKey(record)) return this.#sourceDeleted(taskId);
     for (const gen of record.generations) {
       if (!gen.runId && !gen.terminal) continue;
       if (["delivered", "withheld"].includes(gen.report.state)) continue;
@@ -1187,6 +1345,51 @@ class BackgroundTaskService {
     );
   }
 
+  // Resolve from the stored publication, never from a frame, a shortcut or the
+  // currently selected chat. A child publication can only point at its receipt.
+  resolvePageChat(page) {
+    if (!page.profileId || !page.sessionKey) return null;
+    const task = this.store.findByChildSession(page.sessionKey);
+    if (task && (task.profileId !== page.profileId || task.selection)) return null;
+    const sessionKey = task ? task.sourceSessionKey : page.sessionKey;
+    const session = this.sessions.getSession(sessionKey);
+    if (
+      !session ||
+      session.profileId !== page.profileId ||
+      !["draft", "ready"].includes(session.status) ||
+      this.isInternalSession(sessionKey) ||
+      this.sessions.isCompanionSession?.(sessionKey)
+    )
+      return null;
+    if (task) {
+      const generation = task.generations.find((gen) => gen.runId === page.creatorRunId);
+      if (generation?.report.state !== "delivered") return null;
+      const event = this.transcripts.getEvent(
+        session.profileId,
+        session.id,
+        generation.report.eventId,
+      );
+      if (!event || !isSideChatSource(event)) return null;
+      const index = this.reportPageParts(session, event).findIndex(
+        (part) => part.pageId === page.id && part.sourceEventId === page.sourceEventId,
+      );
+      // The first part of the parent message is the report text.
+      return index < 0 ? null : { sessionKey, eventId: event.id, part: index + 1 };
+    }
+    const event =
+      page.sourceEventId &&
+      this.transcripts.getEvent(session.profileId, session.id, page.sourceEventId);
+    if (
+      !event ||
+      event.kind !== "artifact" ||
+      !isSideChatSource(event) ||
+      event.content.pageArtifact.pageId !== page.id ||
+      event.runId !== page.creatorRunId
+    )
+      return null;
+    return { sessionKey, eventId: event.id, part: 0 };
+  }
+
   // Resolve the Pages for a durable report when history is read, including
   // reports delivered before Page cards were supported in the source chat.
   reportPageParts(source, event) {
@@ -1231,13 +1434,13 @@ class BackgroundTaskService {
       } catch {
         continue;
       }
-      if (
-        part.sourceEventId !== publication.id ||
-        (latest.get(part.pageId)?.revision ?? 0) > part.revision
-      )
+      const key = part.segmentId.startsWith("page-send:")
+        ? `${part.pageId}:${part.revision}`
+        : part.pageId;
+      if (part.sourceEventId !== publication.id || (latest.get(key)?.revision ?? 0) > part.revision)
         continue;
-      latest.delete(part.pageId);
-      latest.set(part.pageId, part);
+      latest.delete(key);
+      latest.set(key, part);
     }
     return [...latest.values()];
   }
@@ -1486,11 +1689,11 @@ class BackgroundTaskService {
     for (const record of this.store.list({})) {
       if (record.closedReason) continue;
       const source = this.sessions.getSession(record.sourceSessionKey);
-      if (!source) {
-        await this.#serial(record.id, () => this.#sourceDeleted(record.id)).catch(() => {});
-        continue;
-      }
       try {
+        if (!source || (isGroupChat(record) && !this.#currentGroupKey(record))) {
+          await this.#serial(record.id, () => this.#sourceDeleted(record.id));
+          continue;
+        }
         if (
           record.generations.some((item) => ["none", "pending", "held"].includes(item.report.state))
         )

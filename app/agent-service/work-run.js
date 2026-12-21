@@ -65,6 +65,7 @@ const WORK_RUN_SOURCES = new Set([
   "inspiration",
   "compaction",
   "proactive",
+  "watch",
   "automation",
 ]);
 const TRANSITION_PATCH_FIELDS = new Set([
@@ -187,6 +188,7 @@ function createWorkDispatcher(options = {}) {
 
   function writableFor(run) {
     if (admissions.has(run.id)) return admissions.get(run.id).writable;
+    if (run.source === "watch") return false; // Detached watch threads recover only with a read-only native sandbox.
     const profile = store.getAgentProfile(run.profileId);
     return profile?.permissionPolicy?.sandbox !== "read-only";
   }

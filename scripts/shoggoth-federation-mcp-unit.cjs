@@ -150,8 +150,28 @@ test("外部 helper 通过独立 Service 握手认证，配置文件不直接携
 });
 
 test("外部 MCP 排除原生设定、记忆和 Computer Use，保留外部 Agent 的自身身份", async () => {
-  // D22 保留读取入口，退役写工具不再出现在产品 MCP 目录中。
-  assert.equal(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.length, 95);
+  // Pin the actual shared surface, including removals. Equal counts alone
+  // would miss a native-only tool leaking in place of an external tool.
+  const expectedTools = [
+    "apple_calendar_list apple_calendar_events apple_calendar_get apple_calendar_create apple_calendar_update apple_calendar_delete",
+    "apple_reminders_lists apple_reminders_search apple_reminders_get apple_reminders_create apple_reminders_update apple_reminders_delete",
+    "proactive_respond app_capabilities app_help_search app_help_get app_state_get app_status web_search web_fetch profile_get",
+    "group_member_role_read group_messages_read group_chat_prepare group_chat_create group_chat_members_add group_chat_list",
+    "group_chat_get group_chat_history group_chat_search group_chat_dispatch runtime_context_get usage_get request_user_input",
+    "skill_catalog skill_read skill_file_read skill_install_global system_application_search system_application_launch system_open_url finder_open_folder",
+    "inspiration_list inspiration_get inspiration_create inspiration_update inspiration_delete inspiration_start inspiration_executions",
+    "inspiration_cancel inspiration_growth_get inspiration_growth_set cron_list cron_get cron_create cron_update cron_set_enabled cron_delete",
+    "cron_run_list cron_run_now cron_run_retry run_get run_add_note notification_send backend_status",
+    "federation_agent_list federation_agent_get federation_agent_run federation_agent_message federation_task_get federation_task_cancel",
+    "external_cron_list external_agent_create external_agent_update external_agent_delete external_agent_file_list external_agent_file_read",
+    "external_agent_file_write external_agent_channels external_agent_artifacts",
+  ]
+    .join(" ")
+    .split(" ");
+  assert.deepEqual(
+    EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.map((t) => t.name).sort(),
+    expectedTools.sort(),
+  );
   for (const group of ["group_member_role_read", "group_messages_read"]) {
     assert.equal(
       EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS.some((definition) => definition.name === group),

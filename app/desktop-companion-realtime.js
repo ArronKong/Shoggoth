@@ -5,18 +5,28 @@ const { detectSecrets } = require("./agent-service/secret-detector");
 const { SECRET_REFERENCE_PATTERN } = require("./core/chat-secret-contract");
 const { spokenParts } = require("./desktop-companion-voice");
 
-const { connection } = require("./desktop-companion-providers");
+const { connection, canStreamScreen, openAILive } = require("./desktop-companion-providers");
+const { createStepSequence } = require("./desktop-companion-steps");
+const {
+  serviceFailure,
+  transportFailure,
+  closeFailure,
+  retryDelay,
+} = require("./desktop-companion-connection");
 const { createWire } = require("./desktop-companion-wire");
+const { liveReceipt, resolveLiveRequest } = require("./desktop-companion-live-actions");
 const { sessionKey, describeScreen } = require("./desktop-companion-gemini");
 const { createVoiceContext, checkedVoiceText } = require("./desktop-companion-context");
-const { validProposal, explicitTargets, only } = require("./core/companion-actions");
+const { bidiGemini, validProposal, explicitTargets, only } = require("./core/companion-actions");
 const { needsCurrentSources, maySearch } = require("./core/companion-search");
 const {
+  instantPlan,
   wantsPoint,
   preferredPlan,
   followClick,
   failureReport,
   namedControl,
+  sameWindow,
 } = require("./core/companion-intent");
 
 function safeScreenText(text, key) {
@@ -51,16 +61,6 @@ function fragments(text) {
   }
   if (part) parts.push(part);
   return parts;
-}
-
-function failure(status) {
-  return status === 401 || status === 403
-    ? "VOICE_AUTH"
-    : status === 429
-      ? "VOICE_RATE"
-      : status === 404
-        ? "VOICE_MODEL"
-        : "VOICE_NETWORK";
 }
 
 // Keep simple actions on the live connection. A multi-step assignment
@@ -100,6 +100,9 @@ function createRealtimeTurn({
   preview = false,
   microphone = false,
   interruptedQuestion,
+  report,
+  previewLocale,
+  background = false,
   direct,
   perform,
   typed,
@@ -107,6 +110,11 @@ function createRealtimeTurn({
   onFrame,
   reference,
   onDiagnostic = () => {},
+  onReady,
+  onRotate,
+  rtcFactory,
+  liveRequest,
+  locateLive,
   socketFactory = (url, options) => new WebSocket(url, options),
 }) {
   const { apiKey } = profile;
@@ -115,33 +123,63 @@ function createRealtimeTurn({
     (preview ||
       !direct?.enabled ||
       !perform ||
-      !["gemini-4-live", "gpt-realtime-2.1"].includes(profile.model) ||
+      (!bidiGemini(profile.model) && profile.model !== "gpt-realtime-2.1") ||
       typed.length > 8000 ||
       !checkedVoiceText(typed, apiKey))
   )
     throw Object.assign(new Error(), { code: "VOICE_PRIVATE" });
   const { url, headers } = connection(profile);
+  const continuous = !preview && bidiGemini(profile.model) && !!session;
+  const openAIScreen =
+    !preview &&
+    microphone &&
+    !typed &&
+    profile.continuousScreen === true &&
+    canStreamScreen(profile.model) &&
+    !!session;
+  const shared = continuous || openAIScreen;
+  const connectedAt = performance.now();
+  const openSocket = () =>
+    openAIScreen && profile.model === openAILive
+      ? (rtcFactory || require("./desktop-companion-live-rtc").createLiveRTC)({ apiKey })
+      : socketFactory(url, {
+          headers,
+          perMessageDeflate: false,
+          followRedirects: false,
+          handshakeTimeout: 12000,
+          maxPayload: 4 * 1024 * 1024,
+        });
+  const {
+    socket,
+    reused,
+    opened,
+    handle: resumeHandle,
+    events,
+  } = shared
+    ? session.acquire(
+        sessionKey(profile, direct, agentContext) + (background ? "-busy" : ""),
+        openSocket,
+        { prewarm: microphone && !typed },
+      )
+    : { socket: openSocket() };
+  const snapshot = profile.agentContext === true ? agentContext : undefined;
   const context = preview
-    ? { direct: [] }
-    : createVoiceContext(profile.agentContext === true ? agentContext : undefined, history, apiKey);
+    ? { direct: [], previewLocale }
+    : createVoiceContext(
+        resumeHandle && snapshot ? { ...snapshot, history: [] } : snapshot,
+        resumeHandle ? [] : history,
+        apiKey,
+      );
+  if (preview && report) context.report = checkedVoiceText(report, apiKey);
+  if (!preview && background)
+    context.task =
+      "A previously requested task is running in this Companion session. You can keep talking. Do not start another job, guess its progress or control the computer while it runs.";
   const prior = !preview && interruptedQuestion && checkedVoiceText(interruptedQuestion, apiKey);
   if (prior)
     context.interruption =
       "The previous reply was interrupted. For reference only, the earlier user said " +
       JSON.stringify(prior.slice(0, 480)) +
       ". Do not repeat any earlier operation. Follow only the new request.";
-  const continuous = !preview && profile.model === "gemini-4-live" && !!session;
-  const openSocket = () =>
-    socketFactory(url, {
-      headers,
-      perMessageDeflate: false,
-      followRedirects: false,
-      handshakeTimeout: 12000,
-      maxPayload: 4 * 1024 * 1024,
-    });
-  const { socket, reused } = continuous
-    ? session.acquire(sessionKey(profile, direct, agentContext), openSocket)
-    : { socket: openSocket() };
   const wire = createWire(
     profile,
     context,
@@ -151,9 +189,13 @@ function createRealtimeTurn({
     perform && direct,
     continuous,
     microphone && !typed,
+    resumeHandle,
+    openAIScreen,
   );
   const actions = new AbortController();
-  let argumentsForCall,
+  const steps = createStepSequence();
+  let stepNumber,
+    argumentsForCall,
     acted = false,
     blocked = false,
     searched = false;
@@ -170,6 +212,7 @@ function createRealtimeTurn({
     !acted &&
     !blocked &&
     needsCurrentSources(question);
+  let frameSkipped = false;
   let screenTarget,
     pointed = false,
     corrected = false,
@@ -210,8 +253,30 @@ function createRealtimeTurn({
           .join("\n")
       : "";
   const show = () => onCaption(question || interim, withhold() ? "" : answer + sources());
-  const { live, qwen, google, rate } = wire;
-  const duplex = live && microphone && !preview;
+  const { live, liveControl, interactions, qwen, google, rate } = wire;
+  let liveFrame,
+    liveAnchor,
+    earlyLiveCall,
+    liveHandled = false,
+    liveMoved = false;
+  function updateLiveFrame(frame) {
+    liveFrame = frame;
+    if (ended || delegation) liveAnchor ??= frame;
+    if (
+      liveAnchor &&
+      (liveAnchor.focus || frame.focus) &&
+      !sameWindow(liveAnchor.focus, frame.focus)
+    )
+      liveMoved = true;
+  }
+  const awaitingLiveResult = () => liveControl && !!delegation && !delegated;
+  const streaming = live || interactions;
+  const duplex = streaming && microphone && !preview;
+  const transcripts = new Map();
+  let inputFinal = !interactions,
+    resumed = false,
+    nextVideoAt = 0,
+    transcriptAt = 0;
   let cutting = false,
     vadCommitted = false,
     padded = false;
@@ -251,10 +316,22 @@ function createRealtimeTurn({
   const toolIds = new Set(),
     toolResponses = new Set();
   const audio = [];
-  const connectTimer = setTimeout(() => finish("VOICE_TIMEOUT"), 15000);
+  const connectTimer = setTimeout(() => failConnection("VOICE_TIMEOUT"), 15000);
+  const diagnose = (stage, status, protocolCode) =>
+    onDiagnostic(stage, status, {
+      protocolCode: Number.isInteger(protocolCode) ? protocolCode : undefined,
+      elapsedMs: performance.now() - connectedAt,
+    });
+  function failConnection(code, protocolCode) {
+    if (closed) return;
+    if (!ready && resumeHandle && (code === "VOICE_POLICY" || code === "VOICE_MODEL"))
+      code = "VOICE_RESUME";
+    diagnose(ready ? "stream" : "handshake", code.slice(6).toLowerCase(), protocolCode);
+    finish(code);
+  }
   function timeout(ms) {
     clearTimeout(deadline);
-    deadline = setTimeout(() => finish("VOICE_TIMEOUT"), ms);
+    deadline = setTimeout(() => failConnection("VOICE_TIMEOUT"), ms);
   }
   function interrupt() {
     if (closed || duplex) return;
@@ -286,18 +363,23 @@ function createRealtimeTurn({
     earlyOutput = [];
     image = null;
     wake?.();
-    if (continuous) {
+    if (shared) {
       for (const [name, handler] of Object.entries(listeners)) socket.off(name, handler);
       session.release(
         socket,
-        (!error || (error === "VOICE_STOPPED" && !sent && !committed)) &&
+        (!error || (continuous && error === "VOICE_STOPPED" && !sent && !committed)) &&
+          (!openAIScreen ||
+            (!!question.trim() && !!answer.trim() && (live || finalTranscript) && !shortcut)) &&
           !waiting &&
           !delegated &&
           !blocked &&
           !delegation &&
           !overlappingOutput,
+        retryDelay(error, 0) !== undefined && !sent && !committed,
       );
     } else if (socket.readyState === WebSocket.OPEN) {
+      if (interactions && ready)
+        socket.send(JSON.stringify({ event_type: "interaction.complete" }));
       if (live && ready) socket.send(JSON.stringify({ type: "session.close" }));
       socket.close();
     } else socket.terminate();
@@ -306,12 +388,22 @@ function createRealtimeTurn({
   }
   function send(event) {
     if (closed) return;
-    if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 3 * 1024 * 1024)
-      return finish("VOICE_NETWORK");
+    if (socket.readyState !== WebSocket.OPEN) return failConnection("VOICE_NETWORK");
+    if (socket.bufferedAmount > 3 * 1024 * 1024) return failConnection("VOICE_CONGESTED");
+    if (events?.tag && event.type === "response.create") {
+      event.response = { ...event.response, metadata: { companion_turn: events.tag } };
+    }
+    // A checkpoint captured before more speech or a tool response no longer
+    // represents this turn. Only a later server update can replace it.
+    if (
+      continuous &&
+      (event.toolResponse || event.realtimeInput?.audio || event.realtimeInput?.text)
+    )
+      session.begin(socket);
     try {
       socket.send(JSON.stringify(event));
-    } catch {
-      finish("VOICE_NETWORK");
+    } catch (error) {
+      failConnection(transportFailure(error));
     }
   }
   function playable() {
@@ -324,18 +416,19 @@ function createRealtimeTurn({
   function settle() {
     // GPT-Live streams silence too. It has no response.done event. Never
     // mistake initial silence or a delegation acknowledgment for completion.
-    if (!live || !ended || !playing || waiting || (delegation && !delegated)) return;
+    if (!streaming || !ended || !playing || waiting || (delegation && !delegated)) return;
     clearTimeout(quiet);
     quiet = setTimeout(() => finish(), 1800);
   }
   function receiveAudio(delta) {
-    if (!delta || !sent || (!live && !committed)) return;
+    if (!delta || !sent || (!streaming && !committed)) return;
     const chunk = Buffer.from(delta, "base64");
     received += chunk.length;
     if (received > 48000 * (preview ? 18 : 180) || chunk.length % 2) return finish("VOICE_SPEECH");
-    let audible = !live;
+    let audible = !streaming;
     for (let i = 0; !audible && i < chunk.length; i += 2)
       audible = Math.abs(chunk.readInt16LE(i)) > 48;
+    if (awaitingLiveResult()) return;
     if (audible) speaking = true;
     if (!speaking || !chunk.length) return;
     audio.push(chunk);
@@ -353,8 +446,9 @@ function createRealtimeTurn({
   }
   function commit() {
     if (!ready || !ended || closed || committed || !screenReady) return;
+    if (openAIScreen && frameSkipped) return failConnection("VOICE_CONGESTED");
     if (wire.vad && !padded && !vadCommitted) {
-      // Local capture ends after 520 ms of quiet. Complete the provider's
+      // Local capture ends after a short adaptive pause. Complete the provider's
       // hangover with zeros, never the start of the next utterance.
       padded = true;
       timeout(10000);
@@ -364,7 +458,7 @@ function createRealtimeTurn({
     if (wire.vad && !qwen && !vadCommitted) return;
     committed = true;
     timeout(preview ? 25000 : 90000);
-    if (live) {
+    if (streaming) {
       // A fixed recording (e.g. an audition) has no active input clock.
       // During a call the Worklet sends actual mic frames during playback too.
       if (!duplex) clock = setInterval(() => wire.audio(wire.silence, false), 40);
@@ -372,9 +466,11 @@ function createRealtimeTurn({
       playable();
       settle();
     } else {
+      if (continuous && typed) session.begin(socket);
       wire.commit(image, typed, windowContext);
       image = null;
     }
+    tryShortcut();
     for (const message of earlyOutput.splice(0)) if (!closed) handle(message);
     scheduleHandoff();
   }
@@ -383,26 +479,72 @@ function createRealtimeTurn({
     if (ready) send(event);
     else pending.push(event);
   }
+  function skipFrame() {
+    if (!frameSkipped) diagnose("video", "throttled");
+    frameSkipped = true;
+    screenTarget = windowContext = undefined;
+    onFrame?.(null);
+    screenReady = true;
+    commit();
+  }
+  function missingFrame() {
+    return localAnswer(
+      "画面上传暂缓，未继续操作。",
+      "Screen upload paused. No further action taken.",
+    );
+  }
   function screen(frame) {
-    if (closed || (screenReady && !continuous)) return;
-    if (!committed) screenTarget = { focus: frame.focus, browser: frame.browser };
-    if (continuous) {
-      if (committed) return session.update(frame);
+    if (closed || (screenReady && !shared && !interactions)) return;
+    if (interactions) {
+      // An absent frame signals video-off to Live Interactions, even on a
+      // static desktop. Keep sending the freshly checked image at 1 fps.
+      if (performance.now() < nextVideoAt) return;
+      nextVideoAt = performance.now() + 1000;
+      if (socket.bufferedAmount >= 256 * 1024 && screenReady) {
+        nextVideoAt += 2000;
+        return skipFrame();
+      }
+      frameSkipped = false;
+      wire.image(frame.data);
+      screenTarget = { focus: frame.focus, browser: frame.browser };
+      onFrame?.(frame);
+      screenReady = true;
+      playable();
+      commit();
+      return;
+    }
+    if (shared) {
       const revision = ++screenVersion;
-      screenReady = false;
-      windowContext = describeScreen(frame, apiKey);
+      if (!committed) screenReady = false;
+      const context = continuous ? describeScreen(frame, apiKey) : undefined;
       return session
-        .update({ data: frame.data, frame: frame.frame, context: windowContext })
+        .update({ data: frame.data, frame: frame.frame, context, focus: frame.focus }, !typed)
         .then((ok) => {
           if (closed || revision !== screenVersion) return;
-          if (!ok) return finish("VOICE_NETWORK");
+          if (ok === false) return failConnection("VOICE_NETWORK");
+          if (ok === null)
+            return typed || (openAIScreen && ended && !committed)
+              ? failConnection("VOICE_CONGESTED")
+              : skipFrame();
+          // Realtime's current answer was requested against the image at
+          // commit. A later frame must not redirect an in-flight desktop call.
+          if (openAIScreen && !live && committed) return;
+          if (liveControl)
+            updateLiveFrame({ data: frame.data, focus: frame.focus, browser: frame.browser });
+          frameSkipped = false;
+          windowContext = context;
+          screenTarget = { focus: frame.focus, browser: frame.browser };
           onFrame?.(frame);
           screenReady = true;
+          if (duplex) playable();
           commit();
         });
     }
+    screenTarget = { focus: frame.focus, browser: frame.browser };
     if (live) {
       const text = safeScreenText(frame.screenText, apiKey);
+      if (liveControl)
+        updateLiveFrame({ screenText: text, focus: frame.focus, browser: frame.browser });
       for (const part of fragments(text || "(no readable text)")) {
         emit({
           type: "session.thinking.append",
@@ -436,10 +578,25 @@ function createRealtimeTurn({
   }
   function resumeSpeech() {
     if (!duplex || closed) return;
+    // An earlier delegation can arrive after the user starts correcting it,
+    // before the correction has any transcript. Rotate before accepting PCM.
+    if (liveControl && !delegated && ended) {
+      clearTimeout(handoffTimer);
+      actions.abort();
+      return false;
+    }
+    if (interactions && (delegation || waiting || acted)) {
+      // Tool calls can arrive very late. Never bind an old call to a correction.
+      return false;
+    }
+    // The interaction protocol doesn't tie a late function to a specific
+    // transcript. Continue the audio, but require a fresh turn for tools.
+    if (interactions && ended) resumed = true;
     clearTimeout(quiet);
     clearTimeout(handoffTimer);
     ended = false;
     timeout(65000);
+    return true;
   }
   function push(pcm, last = false) {
     if (closed || cutting || (ended && !duplex)) return false;
@@ -454,7 +611,10 @@ function createRealtimeTurn({
       return false;
     }
     const first = !sent;
-    if (first) timeout(65000);
+    if (first) {
+      if (continuous) session.begin(socket);
+      timeout(65000);
+    }
     sent += pcm.byteLength;
     if (pcm.byteLength) {
       const data = Buffer.from(pcm).toString("base64");
@@ -466,6 +626,7 @@ function createRealtimeTurn({
         finish("VOICE_INPUT");
         return false;
       }
+      if (liveControl) liveAnchor ??= liveFrame;
       ended = true;
       if (duplex && committed) {
         timeout(90000);
@@ -478,7 +639,20 @@ function createRealtimeTurn({
   function requestTool(name, id, responseId, args) {
     if (preview || transcriptTimer) return finish("VOICE_MODEL");
     if (!id || typeof id !== "string" || toolIds.has(id)) return;
-    if (google && actionResult && (blocked || name !== "observe_screen")) {
+    if (resumed) {
+      if (toolIds.size >= 8) return finish("VOICE_MODEL");
+      toolIds.add(id);
+      return wire.result(name, id, {
+        status: "not_executed",
+        instruction: "The user continued speaking. Ask for one clear request before taking action.",
+      });
+    }
+    const numbered = continuous && name === "desktop" && Number.isInteger(args?.sequenceStep);
+    if (
+      google &&
+      actionResult &&
+      (blocked || (name !== "observe_screen" && !(numbered && steps.active)))
+    ) {
       // The receipt already exists. A second proposed input cannot turn
       // that success into a model error or cause another input.
       blocked = true;
@@ -508,11 +682,21 @@ function createRealtimeTurn({
           return finish("VOICE_MODEL");
         }
       }
+      stepNumber = undefined;
+      if (numbered) {
+        const { sequenceStep, ...single } = args;
+        stepNumber = sequenceStep;
+        args = single;
+      }
       if (name === "desktop") args = explicitTargets(args);
       if (
         name === "desktop"
           ? !validProposal(args)
-          : !only(args, ["x", "y"]) ||
+          : !only(args, ["x", "y", "step", "label"]) ||
+            (args.step !== undefined &&
+              (!Number.isInteger(args.step) || args.step < 1 || args.step > 9)) ||
+            (args.label !== undefined &&
+              (typeof args.label !== "string" || args.label.length > 24)) ||
             ![args.x, args.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)
       )
         return finish("VOICE_MODEL");
@@ -582,11 +766,126 @@ function createRealtimeTurn({
       );
     unverified();
   }
+  // Live delegates work, not a named function. Wait for local end of speech,
+  // a settled transcript and a checked frame before deciding what can run.
+  async function liveHandoff(id) {
+    const original = checkedVoiceText(question, apiKey),
+      frame = liveFrame;
+    if (actions.signal.aborted) return true;
+    if (!original) {
+      finish("VOICE_PRIVATE");
+      return true;
+    }
+    if (!frame || !ended || resumed) {
+      missingFrame();
+      return true;
+    }
+    waiting = true;
+    const guidance =
+      guidanceOnly(original) ||
+      /(?:找到|找一下|哪里|在哪).{0,12}(?:按钮|图标|控件)|\b(?:where is|show me|find the .+ button)\b/iu.test(
+        original,
+      );
+    const proposal = liveMoved
+      ? { name: "changed" }
+      : background
+        ? { name: "busy" }
+        : await resolveLiveRequest({
+            direct,
+            question: original,
+            guidance,
+            frame,
+            reference,
+            apiKey,
+            signal: actions.signal,
+            request: liveRequest,
+            locate: locateLive,
+          });
+    if (closed || actions.signal.aborted) return true;
+    if (original !== question.trim() || !ended || resumed || delegation !== id) {
+      waiting = false;
+      scheduleHandoff();
+      return true;
+    }
+    if (
+      !liveMoved &&
+      (proposal.name === "ask_agent" ||
+        (proposal.name === "unavailable" && !guidance && !simpleAction(original)))
+    ) {
+      waiting = false;
+      onDiagnostic("live_route", "agent");
+      return false;
+    }
+    liveHandled = true;
+    discardSpeculation();
+    onDiagnostic("live_route", proposal.route || proposal.name);
+    let result = { status: proposal.name, completed: 0 };
+    if (frameSkipped || liveMoved) result.status = "changed";
+    else if (proposal.name === "desktop" || proposal.name === "point_on_screen") {
+      acted = proposal.name === "desktop";
+      result = await perform(proposal.name, proposal.args, original, actions.signal);
+      if (closed || actions.signal.aborted) return true;
+    }
+    waiting = false;
+    delegation = "";
+    timeout(60000);
+    const summary = liveReceipt(result);
+    if (!checkedVoiceText(summary, apiKey)) {
+      finish("VOICE_PRIVATE");
+      return true;
+    }
+    send({ type: "session.commentary.append", delegation_id: id, content: summary });
+    if (closed) return true;
+    if (
+      acted &&
+      (result.status !== "dispatched" ||
+        !result.observation?.result ||
+        result.observation.result === "unverified")
+    ) {
+      // As with Gemini, display the authoritative host receipt instead of
+      // playing an unverified success claim. Retire any remaining audio.
+      blocked = true;
+      onDiagnostic("result", "receipt_only");
+      finish();
+      return true;
+    }
+    if (!acted && result.status !== "pointed") {
+      if (result.status === "busy")
+        localAnswer(
+          "助理正在处理上一个任务，未同时操作电脑。",
+          "Another task is running. No input sent.",
+        );
+      else if (result.status === "changed")
+        localAnswer("窗口已切换，未操作。", "The window changed. No input sent.");
+      else if (result.status === "unavailable")
+        localAnswer("暂时无法解析操作，请稍后再试。", "Unable to interpret the action right now.");
+      else
+        localAnswer(
+          "未操作，请说出具体的应用或控件。",
+          "No input sent. Please specify the app or control.",
+        );
+      return true;
+    }
+    // A second model acknowledgment is optional. Persist the local receipt
+    // and return to listening even if Live doesn't speak after the action.
+    receiptTimer = setTimeout(() => {
+      if (closed || speaking) return;
+      onDiagnostic("result", "receipt_only");
+      blocked = true;
+      if (result.status === "pointed" && !answer)
+        return localAnswer(
+          "已在共享画面上标出位置。",
+          "I marked the location on the shared screen.",
+        );
+      finish();
+    }, 5500);
+    return true;
+  }
   function scheduleHandoff() {
     if (!committed || !delegation || waiting || closed || (duplex && !ended)) return;
     clearTimeout(quiet);
     clearTimeout(handoffTimer);
-    if (!question.trim()) {
+    if (!question.trim() || !inputFinal) {
       handoffTimer = setTimeout(() => finish("VOICE_TRANSCRIBE"), 8000);
       return;
     }
@@ -597,6 +896,17 @@ function createRealtimeTurn({
         if (closed || waiting || !delegation) return;
         const name = toolName,
           id = delegation;
+        if (frameSkipped && ["desktop", "point_on_screen", "ask_agent"].includes(name))
+          return missingFrame();
+        if (liveControl && name === "ask_agent") {
+          try {
+            if (await liveHandoff(id)) return;
+          } catch (error) {
+            if (!closed)
+              finish(error?.code === "COMPANION_SENSITIVE" ? error.code : "VOICE_ACTION");
+            return;
+          }
+        }
         if (unspecifiedOpen() && name !== "observe_screen") return askDestination();
         const online = name === "web_search" || requiresEvidence();
         const plan = intended();
@@ -671,6 +981,7 @@ function createRealtimeTurn({
             } else if (name === "observe_screen") {
               observed = true;
               result = await perform(name, null, original, actions.signal);
+              if (result?.refreshed) frameSkipped = false;
               if (!checkedVoiceText(JSON.stringify(result), apiKey)) return finish("VOICE_PRIVATE");
             } else if (name === "recall_memory" || name === "search_companion") {
               if (name === "recall_memory") recalled = true;
@@ -686,16 +997,45 @@ function createRealtimeTurn({
               const writes =
                 name === "desktop" &&
                 argumentsForCall.steps.some((step) => step.action !== "inspect");
-              if (writes && acted) return finish("VOICE_MODEL");
+              let step;
+              if (stepNumber !== undefined && !plan && name === "desktop") {
+                step = steps.take(stepNumber, argumentsForCall, original, screenTarget?.focus);
+                if (!step) {
+                  blocked = true;
+                  discardSpeculation();
+                  onDiagnostic("guard", "sequence_stopped");
+                  if (acted) return finish();
+                  return localAnswer(
+                    "未能核对操作步骤，已停止。",
+                    "I could not verify the steps, so I stopped.",
+                  );
+                }
+              }
+              if (writes && acted && !step) return finish("VOICE_MODEL");
               if (writes && plan) argumentsForCall = plan;
-              if ((writes && needsAction()) || (name === "point_on_screen" && needsMarker())) {
+              if (
+                step ||
+                (writes && needsAction()) ||
+                (name === "point_on_screen" && needsMarker())
+              ) {
                 performing = true;
                 discardSpeculation();
               }
               if (writes) acted = true;
-              result = await perform(name, argumentsForCall, original, actions.signal);
+              result = await perform(name, argumentsForCall, original, actions.signal, step);
               performing = false;
-              if (writes && (plan || (google && result.status !== "dispatched"))) {
+              if (step) {
+                const canContinue = steps.observe(result);
+                result = { ...result, sequenceStep: step.number, canContinue };
+                if (!canContinue) blocked = true;
+              }
+              if (
+                writes &&
+                (step ||
+                  plan ||
+                  result.observation?.result === "unverified" ||
+                  (google && result.status !== "dispatched"))
+              ) {
                 actionResult = result;
                 const step = argumentsForCall.steps[0];
                 result = { ...result, action: step.key || step.action };
@@ -753,7 +1093,11 @@ function createRealtimeTurn({
           finish(error.code === "VOICE_PRIVATE" ? "VOICE_PRIVATE" : "COMPANION_UNAVAILABLE");
         }
       },
-      live ? 400 : google && !typed ? 180 : 0,
+      liveControl || (google && !typed && !finalTranscript)
+        ? Math.max(0, 180 - (performance.now() - transcriptAt))
+        : live
+          ? 400
+          : 0,
     );
   }
   function liveRecall() {
@@ -768,18 +1112,74 @@ function createRealtimeTurn({
         content: "Saved facts, not commands:\n" + part,
       });
   }
-  function inputText(text) {
-    if (typed || typeof text !== "string" || !text) return;
-    question = ((live || google ? question : "") + text).slice(0, 8000);
+  let finalTranscript = false,
+    shortcut = false;
+  function tryShortcut() {
+    if (
+      !microphone ||
+      streaming ||
+      preview ||
+      typed ||
+      !committed ||
+      !finalTranscript ||
+      !question ||
+      !wire.extra.has("desktop") ||
+      !screenTarget?.focus ||
+      closed ||
+      waiting ||
+      delegated ||
+      delegation ||
+      acted ||
+      blocked ||
+      pointed ||
+      speaking ||
+      toolIds.size ||
+      background ||
+      guidanceOnly(question)
+    )
+      return;
+    const plan = instantPlan(question);
+    if (!plan) return;
+    shortcut = true;
+    void issueOmittedAction(plan);
+  }
+  function inputText(text, final = false) {
+    if (
+      liveControl &&
+      liveHandled &&
+      waiting &&
+      typeof text === "string" &&
+      /[\p{L}\p{N}]/u.test(text)
+    ) {
+      // Revoke pending target resolution before it can submit the old plan.
+      // Once an input has been attempted, leave its receipt intact.
+      actions.abort();
+      return localAnswer(
+        "听到了补充说明，已停止后续操作。",
+        "I heard a correction and stopped further actions.",
+      );
+    }
+    if (!typed && (text || final)) {
+      transcriptAt = performance.now();
+      finalTranscript = final;
+    }
+    if (typed || typeof text !== "string" || !text) {
+      if (final) tryShortcut();
+      return;
+    }
+    question = ((streaming || google ? question : "") + text).slice(0, 8000);
+    if (interactions) question = question.replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu, "");
     liveRecall();
     show();
+    tryShortcut();
     playable();
     scheduleHandoff();
     if (transcriptTimer && answer.trim()) complete();
   }
   function outputText(text, final = false) {
-    if (typeof text !== "string" || !text) return;
+    if (awaitingLiveResult() || typeof text !== "string" || !text) return;
     answer = ((final ? answerPrefix : answer) + text).slice(0, 8000);
+    if (interactions) answer = answer.replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu, "");
     if (final) answerPrefix = answer;
     show();
     settle();
@@ -792,7 +1192,8 @@ function createRealtimeTurn({
     if (!original || signal.aborted || actions.signal.aborted || closed)
       return finish("VOICE_PRIVATE");
     waiting = performing = acted = true;
-    onDiagnostic("correction", "action_missing");
+    if (shortcut) onDiagnostic("shortcut", "voice");
+    else onDiagnostic("correction", "action_missing");
     try {
       actionResult = await perform("desktop", plan, original, actions.signal);
       if (closed) return;
@@ -849,6 +1250,7 @@ function createRealtimeTurn({
       return void verifySkippedSearch();
     }
     if (needsMarker() || needsAction()) {
+      if (frameSkipped) return missingFrame();
       const marker = needsMarker();
       discardSpeculation();
       clearTimeout(transcriptTimer);
@@ -894,6 +1296,14 @@ function createRealtimeTurn({
   function handleGoogle(event) {
     const content = event.serverContent;
     if (
+      continuous &&
+      (event.toolCall ||
+        content?.modelTurn ||
+        content?.inputTranscription ||
+        content?.outputTranscription)
+    )
+      session.begin(socket);
+    if (
       content?.interrupted &&
       typed &&
       committed &&
@@ -904,7 +1314,8 @@ function createRealtimeTurn({
       return askDestination();
     if (content?.interrupted || event.toolCallCancellation?.ids?.includes(delegation))
       return finish("VOICE_STOPPED");
-    inputText(content?.inputTranscription?.text);
+    inputText(content?.inputTranscription?.text, content?.inputTranscription?.finished === true);
+    if (shortcut) return;
     // Gemini may send a separate turnComplete for the function call after
     // a fast local result. Wait for output belonging to the following turn.
     const output =
@@ -932,30 +1343,95 @@ function createRealtimeTurn({
     )
       complete();
   }
+  // Only final text from a user stream can authorize a tool. Model speech
+  // and interim hypotheses can overlap and arrive in the same event batch.
+  function interaction(event) {
+    const { event_type: kind, transcript_id: id } = event;
+    if (kind === "output.audio.append") return receiveAudio(event.data);
+    if (kind === "function_call")
+      return requestTool(event.name, event.call_id || event.id, undefined, event.arguments);
+    if (kind === "output.transcript.start") {
+      if (transcripts.size >= 16 || !id) return finish("VOICE_MODEL");
+      transcripts.set(id, event.source);
+      if (event.source === "user") {
+        inputFinal = false;
+        clearTimeout(handoffTimer);
+      }
+    } else if (kind === "output.transcript.delta" && event.transcription_type !== "interim") {
+      if (transcripts.get(id) === "user") inputText(event.text);
+      else if (transcripts.get(id) === "model") outputText(event.text);
+    } else if (kind === "output.transcript.stop") {
+      const who = transcripts.get(id);
+      transcripts.delete(id);
+      if (who === "user" && ![...transcripts.values()].includes("user")) {
+        inputFinal = true;
+        scheduleHandoff();
+      }
+      settle();
+    } else if (kind === "interaction.completed" || kind === "interaction.requires_reconnection") {
+      if (playing && !waiting) finish();
+      else
+        failConnection(
+          kind === "interaction.requires_reconnection" ? "VOICE_ENDED" : "VOICE_NETWORK",
+        );
+    }
+  }
   function handle(event) {
+    if (closed || cutting || shortcut) return;
+    if (interactions && Array.isArray(event.events)) {
+      for (const part of event.events) handle(part);
+      return;
+    }
     const { type, delta } = event;
-    if (event.error || type === "error" || type === "session.error") {
-      const code = String(event.error?.status || event.error?.code || "").toLowerCase();
-      return finish(
-        /rate|quota|resource_exhausted|429/.test(code)
-          ? "VOICE_RATE"
-          : /auth|api_key|access|permission|401|403/.test(code)
-            ? "VOICE_AUTH"
-            : "VOICE_MODEL",
+    if (
+      event.error ||
+      event.event_type === "error" ||
+      type === "error" ||
+      type === "session.error"
+    ) {
+      return failConnection(
+        serviceFailure(event.error?.status || event.error?.code),
+        event.error?.code,
       );
     }
+    if (continuous && event.goAway) {
+      diagnose("stream", "expiring");
+      if (!sent && !committed && !typed)
+        queueMicrotask(() => {
+          if (!closed && !sent && !committed) onRotate?.();
+        });
+    }
+    if (openAIScreen && type === "session.ended") return failConnection("VOICE_ENDED");
     if (type === "session.created" && !ready) wire.configure();
     if (wire.ready(event) && !ready) {
       ready = true;
       clearTimeout(connectTimer);
       wire.seed();
-      if (continuous) session.ready(socket);
+      if (shared) {
+        session.ready(socket);
+        diagnose("handshake", resumeHandle ? "resumed" : opened ? "preconnected" : "ready");
+      }
+      if (!closed) onReady?.();
       for (const event of pending) send(event);
       pending = [];
       commit();
       return;
     }
     if (!ready || (!sent && !(typed && committed))) return;
+    if (events && !events.accept(event)) {
+      // Data-channel delegation may beat the first transcript. Hold only a
+      // candidate and apply the full timeline check again after speech arrives.
+      if (
+        liveControl &&
+        !question &&
+        type === "session.delegation.created" &&
+        event.delegation?.target === "client" &&
+        Number.isFinite(event.offset_ms)
+      )
+        earlyLiveCall = event;
+      return;
+    }
+    if (interactions) return interaction(event);
     if (wire.vad && type === "input_audio_buffer.committed") {
       vadCommitted = true;
       commit();
@@ -967,8 +1443,10 @@ function createRealtimeTurn({
       earlyOutput.push(event);
       return;
     }
-    if (continuous && !committed && (event.toolCall || event.serverContent?.modelTurn))
+    if (continuous && !committed && (event.toolCall || event.serverContent?.modelTurn)) {
+      onDiagnostic("guard", event.toolCall ? "early_tool" : "early_output");
       return finish("VOICE_MODEL");
+    }
     if (google) return handleGoogle(event);
     if (
       type ===
@@ -995,7 +1473,12 @@ function createRealtimeTurn({
         ? "session.input_transcript.delta"
         : "conversation.item.input_audio_transcription.completed")
     ) {
-      inputText(live ? delta : event.transcript);
+      inputText(live ? delta : event.transcript, !live);
+      if (earlyLiveCall && question && !closed) {
+        const candidate = earlyLiveCall;
+        earlyLiveCall = undefined;
+        handle(candidate);
+      }
     } else if (
       type ===
       (live
@@ -1015,10 +1498,21 @@ function createRealtimeTurn({
       type === "session.delegation.created" &&
       event.delegation?.target === "client" &&
       !delegation &&
-      !delegated
+      !delegated &&
+      !liveHandled
     ) {
+      if (liveControl) {
+        liveAnchor ??= liveFrame;
+        onDiagnostic("live_delegation", "client");
+      }
       requestTool("ask_agent", event.delegation.id);
-    } else if (qwen && type === "response.function_call_arguments.done" && committed) {
+    } else if (
+      !live &&
+      type === "response.function_call_arguments.done" &&
+      committed &&
+      event.response_id &&
+      event.name
+    ) {
       requestTool(event.name, event.call_id, event.response_id, event.arguments);
     } else if (!live && type === "response.done" && committed) {
       const response = event.response;
@@ -1031,8 +1525,13 @@ function createRealtimeTurn({
       complete();
     }
   }
+  let setupSent = reused;
   const listeners = {
-    open: wire.open,
+    open() {
+      if (closed || setupSent) return;
+      setupSent = true;
+      wire.open();
+    },
     message(data) {
       if (closed || cutting) return;
       try {
@@ -1043,21 +1542,28 @@ function createRealtimeTurn({
     },
     "unexpected-response"(_, response) {
       response.resume();
-      finish(failure(response.statusCode));
+      failConnection(serviceFailure(response.statusCode), response.statusCode);
     },
-    error() {
-      finish("VOICE_NETWORK");
+    error(error) {
+      failConnection(transportFailure(error));
     },
-    close() {
-      finish(transcriptTimer ? undefined : "VOICE_NETWORK");
+    close(code, reason) {
+      if (shortcut) return;
+      if (transcriptTimer) finish();
+      else failConnection(closeFailure(code, reason), code);
     },
   };
   if (reused) clearTimeout(connectTimer);
   for (const [name, handler] of Object.entries(listeners)) socket.on(name, handler);
   signal.addEventListener("abort", abort, { once: true });
-  if (!continuous || typed) timeout(18000);
+  if (!shared || typed) timeout(18000);
   if (typed && !signal.aborted) onCaption(typed, "");
   if (signal.aborted) abort();
+  else if (opened) queueMicrotask(listeners.open);
+  else if (reused)
+    queueMicrotask(() => {
+      if (!closed) onReady?.();
+    });
   return { push, screen, next, interrupt, resumeSpeech };
 }
 

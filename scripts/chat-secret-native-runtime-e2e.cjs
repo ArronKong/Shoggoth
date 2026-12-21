@@ -237,6 +237,7 @@ async function main() {
     paths,
     safeStorage,
     prewarmMcpAuth: false,
+    chatPrivacyEnabled: true,
     autoDetectChatSecrets: true,
     runtimePool: pool,
     parentEnv: {},

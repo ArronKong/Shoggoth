@@ -62,7 +62,7 @@ class McpDeviceAuthorization {
       },
       signal,
     });
-    if (response.status === 429 || response.status >= 500) {
+    if (response.status === 408 || response.status === 429 || response.status >= 500) {
       void response.body?.cancel().catch(() => {});
       throw error("MCP_SERVER_CONNECTION_FAILED");
     }
@@ -148,8 +148,26 @@ class McpDeviceAuthorization {
       grant_type: "refresh_token",
       refresh_token: saved.refresh_token,
     });
-    if (value.error) throw error("MCP_AUTH_REQUIRED");
-    return tokens(value, this.now());
+    if (
+      [
+        "invalid_grant",
+        "invalid_token",
+        "expired_token",
+        "token_expired",
+        "bad_refresh_token",
+      ].includes(value.error)
+    )
+      throw error("MCP_AUTH_REQUIRED");
+    if (value.error) throw error("MCP_OAUTH_FAILED");
+    const renewed = tokens(value, this.now());
+    if (renewed.refresh_token) return renewed;
+    return {
+      ...renewed,
+      refresh_token: saved.refresh_token,
+      ...(renewed.refreshExpiresAt === undefined && saved.refreshExpiresAt !== undefined
+        ? { refreshExpiresAt: saved.refreshExpiresAt }
+        : {}),
+    };
   }
 }
 module.exports = { McpDeviceAuthorization, deviceProfile };

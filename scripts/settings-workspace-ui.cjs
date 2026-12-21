@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { app, BrowserWindow, ipcMain, session } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeImage, session } = require("electron");
 
 const dist = path.resolve(__dirname, "../app/manage-ui/dist");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "sg-settings-workspace-"));
@@ -217,6 +217,37 @@ app
       await click(`.settings-directory [data-section="${id}"]`);
       await wait(`!document.querySelector('.settings-topic[data-topic="${id}"]').hidden`, id);
     }
+    async function checkDirectorySlide() {
+      // Sample the composited pixels: computed color alone can't detect a missing blend backdrop.
+      await web.debugger.sendCommand("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+      await wait(
+        "getComputedStyle(document.querySelector('[data-modal-variant=settings]')).opacity === '1'",
+        "open dialog",
+      );
+      await web.debugger.sendCommand("Animation.setPlaybackRate", { playbackRate: 0 });
+      try {
+        await select("computer");
+        const clip = await rendered(`(() => {
+        const nav = document.querySelector('.settings-directory');
+        if (!nav.hasAttribute('data-sliding')) throw Error("Expected a settings navigation animation");
+        for (const animation of nav.getAnimations({ subtree: true })) animation.currentTime = 80;
+        const { x, y, width, height } = nav.querySelector('[data-section=about] span').getBoundingClientRect();
+        return { x, y, width, height, scale: 1 };
+      })()`);
+        const { data } = await web.debugger.sendCommand("Page.captureScreenshot", {
+          format: "png",
+          clip,
+        });
+        const pixels = nativeImage.createFromBuffer(Buffer.from(data, "base64")).toBitmap();
+        const darkPixels = pixels.filter((channel, index) => index % 4 === 1 && channel < 80);
+        assert.ok(darkPixels.length > 20, "uncovered settings label stays dark during the slide");
+      } finally {
+        await web.debugger.sendCommand("Animation.setPlaybackRate", { playbackRate: 1 });
+        await web.debugger.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+      }
+    }
     async function selectNarrow(label) {
       await click(".settings-category-trigger");
       await wait(
@@ -224,9 +255,9 @@ app
       && document.querySelector('[role=listbox] [role=option]')`,
         "narrow category menu",
       );
-      if (label === "通用与通知") await snapshot("settings-narrow");
+      if (label === "通用") await snapshot("settings-narrow");
       await rendered(
-        `[...document.querySelectorAll('[role=option]')].find(item => item.offsetWidth && item.textContent.includes('${label}')).click()`,
+        `[...document.querySelectorAll('[role=option]')].find(item => item.offsetWidth && item.innerText.trim() === '${label}').click()`,
       );
       await wait(
         "document.querySelector('.settings-category-trigger[aria-expanded=false]')",
@@ -306,9 +337,13 @@ app
         true,
       );
       assert.equal(await rendered("document.querySelector('.settings-service-jump')"), null);
+      assert.equal(
+        await rendered("document.querySelector('#settings-workspace-title').textContent"),
+        "通用",
+      );
       await snapshot("settings-general");
 
-      await select("computer");
+      await checkDirectorySlide();
       await checkPermissions();
       await snapshot("settings-computer");
 
@@ -331,6 +366,10 @@ app
       );
 
       await select("connections");
+      assert.equal(
+        await rendered("document.querySelector('#settings-workspace-title').textContent"),
+        "连接",
+      );
       const updateButtons = "#settings-conn .settings-cli-update:enabled";
       const failures = "#settings-conn .settings-backend-notice.status-error";
       await wait(
@@ -400,7 +439,7 @@ app
         "direct update link",
       );
       assert.equal(await rendered("!!document.querySelector('.chat-shell')"), false);
-      await selectNarrow("通用与通知");
+      await selectNarrow("通用");
       await wait(
         "document.querySelector('[data-topic=general]:not([hidden]) #settings-appearance')",
         "narrow category selection",

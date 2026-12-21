@@ -297,7 +297,10 @@ class WatchRuntime extends InspirationRuntime {
   }
   async turnStart(params) {
     const result = await super.turnStart(params);
-    if (!this.reviewThreads.has(params.threadId)) return result;
+    if (!this.reviewThreads.has(params.threadId)) {
+      this.lastWatchPrompt = params.input.map((item) => item.text).join("\n");
+      return result;
+    }
     assert.equal(params.model, "fixture-review-model");
     assert.equal(params.input.length, 1);
     const text = params.input[0].text;
@@ -496,9 +499,9 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     service.groupChatStore
       .listMessages({ groupId: newsroom.id, limit: 50 })
       .messages.filter((message) => message.origin?.watchId);
-  async function directRun(session, prompt) {
+  async function directRun(session, prompt, operationId = id()) {
     const sent = await ipc("chat.send", {
-      operationId: id(),
+      operationId,
       sessionKey: session.sessionKey,
       prompt,
       createdAt: now,
@@ -677,9 +680,11 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const interest = "我关心 128GB 补货，这周要用它拍摄。";
   await finish(await directRun(privateSession, interest));
   const privateRun = await directRun(privateSession, quote(CHAT_URL));
+  // This fixture exercises the older no-tools protocol (ephemeral
+  // thread, structured evidence, review receipts and restart recovery).
   const direct = (
     await viaHelper(privateRun, "watch_create", {
-      definition: stock(CHAT_URL, { stopAfterDelivery: true }),
+      definition: stock(CHAT_URL, { stopAfterDelivery: true, action: "agent_review" }),
       sourceQuote: quote(CHAT_URL),
     })
   ).watch;
@@ -709,6 +714,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     })
   ).watch;
   assert.equal(invalid.state, "draft");
+  assert.equal(invalid.definition.action, "agent_run");
   assert.equal(invalid.preview.reason, "WATCH_SOURCE_INVALID");
   await assert.rejects(
     ipc("watch.setEnabled", {
@@ -981,6 +987,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     sourceQuote: editQuote,
   });
   assert.equal(edited.state, "draft");
+  assert.equal(edited.definition.action, "agent_run");
   const { watch: tested } = await viaHelper(editRun, "watch_test", {
     watchId: invalid.id,
     expectedRevision: edited.revision,
@@ -1033,6 +1040,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const logQuote = "每分钟检查 service.log，新一行含 ERROR 就告诉我。";
   const logDefinition = {
     name: "日志",
+    action: "agent_review",
     source: { kind: "log_file", path: "service.log" },
     predicate: { op: "new_line", contains: "ERROR" },
   };
@@ -1418,6 +1426,8 @@ test("direct and group MCP setup automatically previews and enables, quiet check
         tick,
         history,
         waitCheck,
+        until,
+        host,
       });
     },
   );

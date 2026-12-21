@@ -1,7 +1,9 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
-import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
+import ChatPage, { BackgroundTaskConversation } from "../../app/manage-ui/src/pages/ChatPage";
+import type { BackgroundChatEvent } from "../../app/manage-ui/src/pages/chat-background-task/backgroundTaskChat";
+import { makeDetail } from "./background-task-gallery/scenes";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import TurnProcess from "../../app/manage-ui/src/components/TurnTimeline/TurnProcess";
@@ -278,7 +280,11 @@ window.fetch = async (input, init) => {
     payload = { backends: [{ id: backendId, surfaces: { chat: true } }] };
   if (url.pathname === "/__api/models") payload = { models: [] };
   if (url.pathname === "/__api/group-chats") payload = { groups: [], enabled: false };
-  if (url.pathname === "/__api/connectors/mcp/requests") payload = { items: [] };
+  if (
+    url.pathname === "/__api/connectors/mcp/requests" ||
+    url.pathname === "/__api/connectors/mcp/watch-connect"
+  )
+    payload = { items: [] };
   if (url.pathname.endsWith("/runtime-models"))
     payload = {
       selection: {
@@ -526,8 +532,8 @@ scope.runRenameRetryFixture = async () => {
   const opening = "我会更新助理资料和身份设定。";
   const milestone = "名称已保存，正在读回核对。";
   const reply = "已改名为 Gemini。";
-  const firstRetry = "重试改名第 1 次。";
-  const lastRetry = "重试改名第 51 次。";
+  const retries = Array.from({ length: 51 }, (_, i) => `重试改名第 ${i + 1} 次。`);
+  const notes = [opening, ...retries, milestone];
   const update = "mcp__shoggoth__agent_definition_update";
   const read = "mcp__shoggoth__agent_definition_read";
   const note = (id: string, text: string) => {
@@ -560,40 +566,45 @@ scope.runRenameRetryFixture = async () => {
       (node) => !node.closest("[data-chat-activity-preview]") && node.textContent?.includes(text),
     );
   const checkDetails = () => {
-    const steps = [...dialog()!.querySelectorAll("li button")];
+    const bubbles = [...surface().querySelectorAll(".chat-md")]
+      .map((el) => el.textContent?.trim() ?? "")
+      .filter((text) => notes.includes(text));
     expect(
-      steps.filter((step) => step.textContent?.includes("重试改名第 ")).length === 51,
-      "all retry notes are available in activity",
+      JSON.stringify(bubbles) === JSON.stringify(notes),
+      "all 53 progress messages have separate bubbles in order",
     );
     expect(
-      !dialog()?.textContent?.includes(opening) && !dialog()?.textContent?.includes(milestone),
-      "key notes appear only in the thread",
+      notes.every(
+        (text) =>
+          !dialog()!.textContent?.includes(text) && !loadingPreview()?.textContent?.includes(text),
+      ),
+      "the live preview and the full activity omit every progress message",
     );
     expect(
-      !threadHas(firstRetry) && !threadHas(lastRetry),
-      "retry notes have no standalone bubble",
+      dialog()!.querySelectorAll('[data-action="1"]').length === 53,
+      "all 53 tool attempts stay in activity",
     );
   };
   chat("accepted", { message: native(runId) }, runId);
   note("opening", opening);
   attempt("rename-first", update, "更新助理名称", true);
   await openLive("更新助理名称");
-  note("retry-1", firstRetry);
+  note("retry-1", retries[0]);
   attempt("rename-retry-1", update, "重试更新助理名称", true);
   await wait(
-    () => dialog()?.textContent?.includes(firstRetry),
-    "an open dialog receives the retry note",
+    () => threadHas(retries[0]) && dialog()?.textContent?.includes("重试更新助理名称"),
+    "retry bubble and tool appear separately",
   );
-  expect(!threadHas(firstRetry), "a verified retry folds before the inline budget is exhausted");
-  for (let i = 2; i <= 51; i += 1) {
-    note(`retry-${i}`, `重试改名第 ${i} 次。`);
-    attempt(`rename-retry-${i}`, update, "重试更新助理名称", i < 51);
+  expect(!dialog()?.textContent?.includes(retries[0]), "an open dialog omits the retry note");
+  for (let i = 2; i <= retries.length; i += 1) {
+    note(`retry-${i}`, retries[i - 1]);
+    attempt(`rename-retry-${i}`, update, "重试更新助理名称", i < retries.length);
   }
   note("milestone", milestone);
   attempt("verify", read, "读回身份设定", false);
   await wait(
-    () => threadHas(milestone) && dialog()?.textContent?.includes(lastRetry),
-    "live progress is split between chat and activity",
+    () => threadHas(milestone) && dialog()?.textContent?.includes("读回身份设定"),
+    "live notes and the latest tool are visible",
   );
   checkDetails();
   const final = message("rename-final", "assistant", reply, runId);
@@ -615,18 +626,95 @@ scope.runRenameRetryFixture = async () => {
   );
   shortcut(reply)!.click();
   await wait(
-    () => dialog()?.textContent?.includes(lastRetry),
-    "saved retry notes are visible in activity",
+    () => dialog()?.textContent?.includes("读回身份设定"),
+    "saved tools are visible in activity",
   );
   checkDetails();
   expect(scope.fixtureErrors.length === 0, `browser errors: ${scope.fixtureErrors}`);
   return {
     backendId,
     immersive,
-    renameProgress: 53,
-    retryNotesInActivity: 51,
+    progressBubbles: notes.length,
+    retryNotesInActivity: 0,
     liveAndReloaded: true,
   };
+};
+
+scope.runTaskProgressFixture = async () => {
+  const runId = "task-progress";
+  const texts = Array.from({ length: 53 }, (_, i) => (i < 2 ? "正在重试。" : `后台进度 ${i}。`));
+  const notes = texts.map((text, i) =>
+    message(
+      `task-note-${i}`,
+      "assistant",
+      [{ type: "text", text, activity: true, segmentId: `note-${i}` }],
+      runId,
+    ),
+  );
+  const answer = message("task-final", "assistant", "已核对完毕。", runId);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let emit: (frame: BackgroundChatEvent) => void;
+  let saved = notes.slice(0, 1);
+  let reads = 0;
+  const bubbles = () =>
+    [...host.querySelectorAll(".chat-bubble.chat-md")].map((el) => el.textContent?.trim());
+  try {
+    root.render(
+      <HashRouter>
+        <UiProvider>
+          <BackgroundTaskConversation
+            sessionKey={key}
+            taskId="running"
+            detail={makeDetail("running")}
+            setBrief={() => {}}
+            refreshKey="test"
+            scrollRef={{ current: host }}
+            respond={async () => {}}
+            quote={() => {}}
+            connect={(_, handlers) => {
+              emit = handlers.event;
+              queueMicrotask(handlers.ready);
+              return {
+                close() {},
+                async history() {
+                  reads++;
+                  return { messages: saved, hasMore: false, nextCursor: null, sourceId: runId };
+                },
+              };
+            }}
+          />
+        </UiProvider>
+      </HashRouter>,
+    );
+    await wait(() => reads > 0 && bubbles()[0] === texts[0], "saved task progress");
+    for (const item of [...notes, notes.at(-1)!])
+      emit!({ event: "chat", payload: { state: "interim", message: item } });
+    await wait(() => bubbles().at(-1) === texts.at(-1), "latest task progress");
+    expect(
+      JSON.stringify(bubbles()) === JSON.stringify(texts),
+      "task progress keeps repeated wording and ignores replayed IDs",
+    );
+    expect(
+      !host.querySelector("[data-chat-activity-preview]"),
+      "task progress alone does not start a process card",
+    );
+    saved = [...notes, answer];
+    emit!({ event: "chat", payload: { state: "final", message: answer } });
+    await wait(
+      () => reads > 1 && bubbles().at(-1) === answer.content,
+      "task reply and final history",
+    );
+    expect(
+      JSON.stringify(bubbles()) === JSON.stringify([...texts, answer.content]),
+      "task history keeps every bubble once",
+    );
+    return { taskProgress: texts.length, replayedIdsIgnored: true };
+  } finally {
+    root.unmount();
+    host.remove();
+  }
 };
 
 scope.runTimelineModalFixture = async () => {

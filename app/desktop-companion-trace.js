@@ -6,7 +6,19 @@ const path = require("node:path");
 // model arguments, app/window names, coordinates, URLs or screen data here.
 function createCompanionTrace(root) {
   const file = path.join(root, "companion-operations.jsonl");
-  return ({ turnId, operationId, stage, steps, completed, status, verification, elapsedMs }) => {
+  return ({
+    turnId,
+    operationId,
+    stage,
+    steps,
+    completed,
+    status,
+    verification,
+    elapsedMs,
+    protocolCode,
+    attempt,
+    delayMs,
+  }) => {
     let fd;
     try {
       if (!/^[a-f\d-]{36}$/u.test(turnId)) return;
@@ -21,6 +33,13 @@ function createCompanionTrace(root) {
         status: tag(status),
         verification: tag(verification),
         elapsedMs: Math.round(elapsedMs || 0),
+        protocolCode:
+          Number.isInteger(protocolCode) && protocolCode >= 100 && protocolCode < 5000
+            ? protocolCode
+            : undefined,
+        attempt: Number.isInteger(attempt) && attempt > 0 && attempt <= 10 ? attempt : undefined,
+        delayMs:
+          Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= 30000 ? delayMs : undefined,
       };
       fd = fs.openSync(
         file,

@@ -237,7 +237,9 @@ export default function DesktopCompanion() {
   const noticeText = blocked
     ? label("请遮挡画面中的敏感信息。", "Hide sensitive information and try again.")
     : lost
-      ? label("请检查显示器连接，然后继续。", "Check your display connection, then resume.")
+      ? state.windowOnly
+        ? label("请重新选择要共享的窗口，然后继续。", "Choose a window to share, then resume.")
+        : label("请检查显示器连接，然后继续。", "Check your display connection, then resume.")
       : problem && problem !== "COMPANION_SENSITIVE"
         ? companionError(problem, zh)
         : label("暂停期间不会截取画面。", "Screenshots are paused.");
@@ -292,23 +294,37 @@ export default function DesktopCompanion() {
     : label("问问当前画面…", "Ask about this view…");
   const collapse = label("收起", "Collapse");
   const realtime = state.realtime;
-  const voiceLabel =
-    voice.phase &&
-    {
-      starting: label("正在打开麦克风…", "Starting microphone…"),
-      listening: label("正在听，直接说话", "Listening · Go ahead"),
-      speaking: label("正在听，说完自动发送", "Pause to send"),
-      transcribing: realtime
-        ? label("等待回复…", "Waiting for a reply…")
-        : label("正在识别…", "Transcribing…"),
-      synthesizing: realtime
-        ? label("正在回复…", "Replying…")
-        : label("准备朗读…", "Preparing speech…"),
-      playing: state.listenId
-        ? label("可以随时插话", "Speak anytime")
-        : label("正在朗读…", "Reading aloud…"),
-      muted: label("语音对话已关闭", "Voice chat off"),
-    }[voice.phase];
+  const recovery =
+    state.reconnecting &&
+    ({
+      VOICE_SERVICE: label("语音服务繁忙，正在重连", "Service busy · Reconnecting"),
+      VOICE_DNS: label("地址解析失败，正在重连", "DNS error · Reconnecting"),
+      VOICE_TIMEOUT: label("语音连接超时，正在重连", "Timed out · Reconnecting"),
+      VOICE_CONGESTED: label("语音发送积压，正在重连", "Uploads delayed · Reconnecting"),
+      VOICE_IDLE: label("正在恢复空闲会话", "Resuming idle session"),
+      VOICE_RESUME: label("正在重新建立语音会话", "Restoring voice chat"),
+    }[state.reconnecting] ||
+      label("语音连接中断，正在重连", "Reconnecting voice chat"));
+  const voiceLabel = recovery
+    ? recovery +
+      (state.retryAttempt && state.retryAttempt > 1 ? ` (${state.retryAttempt})` : "") +
+      "…"
+    : voice.phase &&
+      {
+        starting: label("正在打开麦克风…", "Starting microphone…"),
+        listening: label("正在听，直接说话", "Listening · Go ahead"),
+        speaking: label("正在听，说完自动发送", "Pause to send"),
+        transcribing: realtime
+          ? label("等待回复…", "Waiting for a reply…")
+          : label("正在识别…", "Transcribing…"),
+        synthesizing: realtime
+          ? label("正在回复…", "Replying…")
+          : label("准备朗读…", "Preparing speech…"),
+        playing: state.listenId
+          ? label("可以随时插话", "Speak anytime")
+          : label("正在朗读…", "Reading aloud…"),
+        muted: label("语音对话已关闭", "Voice chat off"),
+      }[voice.phase];
   const avatar = (
     <AgentAvatar agentId={state.agentId} name={name} className={styles.avatar} loading="eager" />
   );
@@ -367,10 +383,44 @@ export default function DesktopCompanion() {
           >
             {avatar}
             <strong>{name}</strong>
-            {state.sharingScreen && (
-              <span className={styles.sharing} role="status">
-                {label("屏幕共享中", "Sharing screen")}
+            <button
+              type="button"
+              className={styles.screenPicker}
+              disabled={!!question || !!state.backgroundTask || !!state.executing}
+              aria-label={label("选择共享窗口或屏幕", "Choose a window or display")}
+              title={state.source + label(" · 选择共享范围", " · Select what to share")}
+              onClick={() => run("source")}
+            >
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              >
+                <rect x="3" y="4" width="18" height="13" rx="2.5" />
+                <path d="M8 20.5h8M12 17v3.5" />
+              </svg>
+            </button>
+            {(state.sharingScreen || state.windowOnly) && (
+              <span className={styles.sharing} data-active={!!state.sharingScreen} role="status">
+                {state.windowOnly ? state.source : label("屏幕共享中", "Sharing screen")}
               </span>
+            )}
+            {state.backgroundTask && (
+              <button
+                type="button"
+                className={styles.taskStop}
+                onClick={() => run("stopTask", state.backgroundTask)}
+                title={label("停止后台任务", "Stop background task")}
+                aria-label={label("停止后台任务", "Stop background task")}
+              >
+                <span />
+                {label("后台执行中", "Working")}
+              </button>
             )}
             <button
               type="button"
@@ -393,12 +443,17 @@ export default function DesktopCompanion() {
             draft={draft}
             setDraft={setDraft}
             inputRef={input}
-            renderComposer={({ submit, stop, running, waiting }) => {
+            renderComposer={({ submit, stop, running, stopping, waiting }) => {
               const working = state.executing
                 ? label("正在操作", "Working in") + " " + state.executing + "…"
                 : "";
-              const busy = !!question || !!state.typedPending || !!working || running;
-              const recognizing = voice.phase === "transcribing";
+              const busy =
+                stopping ||
+                !!question ||
+                !!state.typedPending ||
+                !!working ||
+                (running && !state.backgroundTask);
+              const recognizing = !state.reconnecting && voice.phase === "transcribing";
               const playing = !!state.playbackId;
               const status = waiting
                 ? label("请在上方确认", "Waiting for you")
@@ -407,11 +462,13 @@ export default function DesktopCompanion() {
                   : (busy || state.awaitingReply) && !playing
                     ? label("正在回复…", "Replying…")
                     : voiceLabel;
-              const sendLabel = working
-                ? label("停止操作", "Stop action")
-                : busy
-                  ? label("停止回答", "Stop")
-                  : label("发送", "Send");
+              const sendLabel = stopping
+                ? label("正在停止", "Stopping…")
+                : working
+                  ? label("停止操作", "Stop action")
+                  : busy
+                    ? label("停止回答", "Stop")
+                    : label("发送", "Send");
               return paused || blocked ? (
                 <div className={styles.notice}>
                   <div role={problem ? "alert" : "status"}>
@@ -492,7 +549,8 @@ export default function DesktopCompanion() {
                     className={busy ? "chat-iconbtn chat-send chat-stop" : "chat-iconbtn chat-send"}
                     aria-label={sendLabel}
                     title={sendLabel}
-                    disabled={!busy && (recognizing || !draft.trim())}
+                    aria-busy={stopping}
+                    disabled={stopping || (!busy && (recognizing || !draft.trim()))}
                     onClick={() =>
                       busy
                         ? question || state.typedPending || working
@@ -501,7 +559,7 @@ export default function DesktopCompanion() {
                         : submit()
                     }
                   >
-                    {busy ? <IconStop /> : <IconSend />}
+                    {busy ? <IconStop pending={stopping} /> : <IconSend />}
                   </button>
                 </div>
               );

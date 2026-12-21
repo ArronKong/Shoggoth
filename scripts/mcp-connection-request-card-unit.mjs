@@ -211,6 +211,8 @@ function fixture() {
       if (name === "../lib/usePendingConnectors") return pendingConnectors;
       if (name === "../../../agent-service/data/mcp-featured-presets.json")
         return { __esModule: true, default: presets };
+      if (name === "./ActionIcons")
+        return moduleFrom("../app/manage-ui/src/components/ActionIcons.tsx", uiRequire);
       if (name === "./ChatConnectorIcon")
         return {
           __esModule: true,

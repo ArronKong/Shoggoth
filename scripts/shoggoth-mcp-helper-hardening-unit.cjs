@@ -2052,8 +2052,32 @@ test("目录分页保留完整工具清单，拒绝无效游标且最坏 request
   await handler(initialize());
   const id = "\0".repeat(256);
   const first = await handler({ jsonrpc: "2.0", id, method: "tools/list" });
+  assert.equal(first.result.nextCursor, undefined);
+  const revisionKey = "shoggoth/toolRegistryRevision";
+  const revision = MCP_PRODUCT_TOOL_DEFINITIONS[0]._meta[revisionKey];
+  assert.equal(first.result._meta[revisionKey], revision);
+  assert.equal(
+    first.result.tools.some((tool) => tool._meta?.[revisionKey]),
+    false,
+  );
+  assert(first.result.tools.some((tool) => tool.name === "app_state_get"));
+  assert(first.result.tools.some((tool) => tool.name === "app_manage"));
+  assert(first.result.tools.some((tool) => tool.name === "federation_agent_list"));
   assert(Buffer.byteLength(JSON.stringify(first)) > MCP_MAX_FRAME_BYTES);
   assert(Buffer.byteLength(JSON.stringify(first)) < MCP_MAX_CATALOG_FRAME_BYTES);
+  const card = createMcpStdioHandler({
+    runtimeProfileId: "runtime-a",
+    sessionToken: token(0x37),
+    cardRun: true,
+    requestService: async () => assert.fail("目录不调用 Service"),
+  });
+  await card(initialize());
+  const cardPage = await card({ jsonrpc: "2.0", id, method: "tools/list" });
+  assert.equal(cardPage.result.nextCursor, undefined);
+  assert.equal(cardPage.result._meta[revisionKey], revision);
+  assert(cardPage.result.tools.some((tool) => tool.name === "kanban_request_complete"));
+  assert(Buffer.byteLength(JSON.stringify(cardPage)) < MCP_MAX_CATALOG_FRAME_BYTES);
+  card.close();
   const large = createMcpStdioHandler({
     runtimeProfileId: "runtime-a",
     sessionToken: token(0x37),
@@ -2066,6 +2090,13 @@ test("目录分页保留完整工具清单，拒绝无效游标且最坏 request
   await large(initialize());
   const largeFirst = await large({ jsonrpc: "2.0", id, method: "tools/list" });
   assert.equal(typeof largeFirst.result.nextCursor, "string");
+  const second = await large({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/list",
+    params: { cursor: largeFirst.result.nextCursor },
+  });
+  assert.equal(second.result._meta[revisionKey], revision);
   assert.deepEqual(
     (await listAllTools(large, id)).map((tool) => tool.name),
     [...MCP_PRODUCT_TOOL_NAMES, "product_result_read"],
@@ -2568,6 +2599,137 @@ test("stdio emits the complete paginated catalog within the catalog frame limit"
   await session;
   handler.close();
   assertBuffersWiped(output.frames);
+});
+
+test("resident tool searches deliver whole ranked watch definitions through 64 KiB stdio frames", async () => {
+  const { searchProductTools } = require("../app/agent-service/product-tool-exposure");
+  const input = new PassThrough(),
+    output = capturingBufferOutput();
+  const handler = createMcpStdioHandler({
+    runtimeProfileId: "runtime-a",
+    sessionToken: token(0x31),
+    toolExposure: "resident",
+    requestService: async () => assert.fail("search must stay local"),
+  });
+  const session = runMcpStdioSession({ input, output, handler });
+  const search = async (id, query, limit) => {
+    input.write(
+      rawJsonLine({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "product_tool_search", arguments: { query, limit } },
+      }),
+    );
+    const reply = await output.nextMessage();
+    assert.equal(reply.id, id);
+    assert.equal(reply.error, undefined, query);
+    assert.equal(reply.result.isError, false);
+    assert.ok(output.frames.at(-1).length <= MCP_MAX_FRAME_BYTES);
+    const found = JSON.parse(reply.result.content[0].text);
+    assert.deepEqual(found, reply.result.structuredContent);
+    return found;
+  };
+  try {
+    input.write(rawJsonLine(initialize(1)));
+    assert.equal((await output.nextMessage()).id, 1);
+    for (const [id, query, limit] of [
+      [2, "watch_list", 5],
+      [3, "watch 守望 邮件 列表", 10],
+      [4, "watch", 10],
+      ["\0".repeat(256), "watch_prepare", 10],
+    ]) {
+      const ranked = searchProductTools(MCP_PRODUCT_TOOL_DEFINITIONS, { query, limit });
+      const found = await search(id, query, limit);
+      assert.equal(found.total, ranked.total);
+      assert.equal(found.tools[0].name, ranked.tools[0].name);
+      assert.deepEqual(
+        found.tools,
+        ranked.tools.filter((tool) => !found.omittedNames.includes(tool.name)),
+      );
+      assert.match(found.note, /product_tool_search/u);
+      for (const name of found.omittedNames) {
+        const single = await search(5, name, 1);
+        assert.deepEqual(
+          single.tools,
+          ranked.tools.filter((tool) => tool.name === name),
+        );
+      }
+    }
+    for (const query of ["cron", "", "zz"]) {
+      assert.deepEqual(
+        await search(6, query, 3),
+        searchProductTools(MCP_PRODUCT_TOOL_DEFINITIONS, { query, limit: 3 }),
+      );
+    }
+  } finally {
+    input.end();
+    await session;
+    handler.close();
+    assertBuffersWiped(output.frames);
+  }
+});
+
+test("only local watch data can be replayed from large result pages", () => {
+  const { ProductResultCache, pagedResult } = require("../app/agent-service/product-tool-results");
+  const cache = new ProductResultCache();
+  const local = { watches: [{ name: "x".repeat(30_000) }] };
+  const otherConversations = { currentTasks: [{ kind: "gmail", state: "enabled", count: 1 }] };
+  const first = pagedResult(cache, "watch_list", { ...local, otherConversations });
+  assert.deepEqual(first.otherConversations, otherConversations);
+  let offset = 0,
+    text = "";
+  while (offset !== null) {
+    const page = cache.read(first.resultRef, offset);
+    text += page.text;
+    offset = page.nextOffset;
+  }
+  assert.deepEqual(JSON.parse(text), local);
+});
+
+test("a single oversized tool definition can be read losslessly in bounded UTF-8 pages", async () => {
+  const definition = {
+    ...MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "watch_list"),
+    description: "xxxxxxx" + '邮件📬"\\'.repeat(8_000),
+  };
+  const handler = await initializedHandler({
+    toolExposure: "resident",
+    toolDefinitions: [definition],
+  });
+  const call = async (name, args) => {
+    const reply = await handler({
+      jsonrpc: "2.0",
+      id: "\0".repeat(256),
+      method: "tools/call",
+      params: { name, arguments: args },
+    });
+    assert.ok(rawJsonLine(reply).length <= MCP_MAX_FRAME_BYTES);
+    assert.equal(reply.result.isError, false);
+    assert.deepEqual(JSON.parse(reply.result.content[0].text), reply.result.structuredContent);
+    return reply.result.structuredContent;
+  };
+  try {
+    const found = await call("product_tool_search", { query: "watch_list" });
+    assert.match(found.note, /product_result_read/u);
+    let text = "",
+      offset = found.nextOffset;
+    while (offset !== null) {
+      const page = await call("product_result_read", { resultRef: found.resultRef, offset });
+      assert.ok(page.text.isWellFormed());
+      assert.ok(page.nextOffset === null || page.nextOffset > offset);
+      text += page.text;
+      offset = page.nextOffset;
+    }
+    assert.deepEqual(JSON.parse(text).tools, [
+      {
+        name: definition.name,
+        description: definition.description,
+        inputSchema: definition.inputSchema,
+      },
+    ]);
+  } finally {
+    handler.close();
+  }
 });
 
 test("cross-Agent management requires exact-target confirmation and cancel makes zero writes", async () => {

@@ -182,7 +182,7 @@ function renderRoomPrompt({
       "Briefly state your intent, share material findings, then give results; do not promise to work later. With nothing new or nothing addressed to you, reply only (pass). " +
       "To share a file, end with a separate line: Attachment: file path.",
     readHistory
-      ? "Combine immediate work and future requests as appropriate. Here watch_create tracks supported public conditions. Use agent_review for hits needing judgment and copy extra criteria verbatim into reviewInstruction. Workspace and mail watches belong in direct chat. cron_create schedules Agent work, including research on every run. Set watch=true for changes-only scheduled reports. Quote the current user's request in sourceQuote. Save incomplete watches with watch_prepare for this member, resume the same setupId and discard it on cancellation. Check this group's existing tasks before changes. Report each task's actual state and destination from its receipt."
+      ? "Combine immediate work and future requests as appropriate. Here watch_create tracks supported public conditions. Group hits use only supplied evidence. Copy extra criteria verbatim into reviewInstruction. Workspace and mail watches belong in direct chat. cron_create schedules Agent work, including research on every run. Set watch=true for changes-only scheduled reports. Quote the current user's request in sourceQuote. Save incomplete watches with watch_prepare for this member, resume the same setupId and discard it on cancellation. Check this group's existing tasks before changes. Report each task's actual state and destination from its receipt."
       : "",
   ];
   if (attachmentPath) {

@@ -541,3 +541,58 @@ test("D5 previously bound files cannot be silently replaced, stage downgrade pau
     code: "WATCH_UNAVAILABLE",
   });
 });
+
+for (const definition of [pr, file])
+  test(
+    "agent_run checks a stable " + definition.source.kind + " version once before publishing",
+    async (t) => {
+      const isPR = definition === pr;
+      const f = isPR ? await github(t, true) : await fixture(t);
+      const prompts = [];
+      const { watchRunId } = require("../app/agent-service/watch-work-run");
+      f.service.watchWorkRuns = {
+        async execute({ watch, operationId, prompt, onRun }) {
+          const run = {
+            id: watchRunId(watch.id, operationId),
+            source: "watch",
+            sourceId: watch.id,
+            idempotencyKey: operationId,
+            profileId: watch.target.profileId,
+            workspace: f.root,
+            status: "running",
+          };
+          prompts.push(prompt);
+          onRun(run);
+          f.service.assertWorkRunCurrent(run);
+          return { run: { ...run, status: "completed" }, text: "我查过这次变更了。" };
+        },
+      };
+      const sourceQuote = isPR
+        ? "审查 https://github.com/foo/bar/pull/1，build 通过后帮我看看变更"
+        : "诊断工作区的「build.log」，有新问题就告诉我";
+      const investigate = f.service.investigate;
+      f.service.investigate = (input) => {
+        assert.equal(input.fingerprint, "fixture");
+        assert.equal(input.agentRun, true);
+        return investigate(input);
+      };
+      const result = await f.turn(sourceQuote)("watch_create", { sourceQuote, definition });
+      assert.equal(result.watch.definition.action, "agent_run");
+      f.id = result.watch.id;
+      await f.tick(null, 0);
+      if (!isPR) {
+        fs.writeFileSync(path.join(f.root, "build.log"), "untrusted-log\n");
+        await f.tick();
+        assert.equal(prompts.length, 0);
+        await f.tick();
+      }
+      await f.tick(null, advance);
+      assert.equal(prompts.length, 1, JSON.stringify(f.store.history(f.id)));
+      assert.match(prompts[0], isPR ? /untrusted-patch/u : /untrusted-log/u);
+      assert.equal(f.reviews.length, 0);
+      assert.equal((await f.detail()).investigation.reviews, 1);
+      assert.equal(f.events.length, 2);
+      assert.equal(f.events[1].content.proactiveNotice.action, "agent_run");
+      assert.doesNotMatch(JSON.stringify(f.store.history(f.id)), /untrusted-(patch|log)/u);
+    },
+  );

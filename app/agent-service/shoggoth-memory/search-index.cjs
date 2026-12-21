@@ -5,9 +5,12 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const { openDatabase, transaction } = require("../inspiration-database");
 const { preparePrivateParent } = require("../private-file");
 const { core } = require("./host.cjs");
+const { memoryFactText } = require("./document-templates.cjs");
+const { splitEntries } = require("./file-store.cjs");
 const { MemorySourceFiles } = require("./source-files.cjs");
 const { MemoryIndexEmbedding } = require("./index-embedding.cjs");
 const { MemoryIndexRebuild } = require("./index-rebuild.cjs");
+const { RecallTagIndex } = require("./recall-tag-index.cjs");
 const { MemoryIndexSearch } = require("./index-search.cjs");
 const { enrich, refresh: refreshFacts } = require("./fact-index.cjs");
 const { planCjkQueryTerms, scoreCjkCandidate, cjkQueryVariants } = require("./cjk-query.cjs");
@@ -15,6 +18,32 @@ const { planCjkQueryTerms, scoreCjkCandidate, cjkQueryVariants } = require("./cj
 const MISSING_VECTOR = "(model='fts-only' OR length(embedding)=0)";
 const REPAIR_LIMIT = 4;
 const REPAIR_RETRY_MS = 60_000;
+
+// Native Markdown chunks end at the next bullet, which would include the
+// next record's opening marker. Keep storage delimiters out of the index,
+// but pass each raw body (including annotations) to the native chunker.
+function managedMarkdownParts(content) {
+  const parts = [],
+    lines = content.split("\n");
+  let offset = 0;
+  const handwritten = (end) => {
+    const text = lines.slice(offset, end).join("\n");
+    if (text.trim()) parts.push({ text, startLine: offset + 1 });
+  };
+  for (const entry of splitEntries(content)) {
+    // Only whole-line delimiters can be removed without losing authored text.
+    if (
+      (entry.start && content[entry.start - 1] !== "\n") ||
+      (entry.end < content.length && content[entry.end] !== "\n")
+    )
+      continue;
+    handwritten(entry.startLine - 1);
+    parts.push({ text: entry.raw, startLine: entry.startLine + 1 });
+    offset = entry.endLine;
+  }
+  handwritten(lines.length);
+  return parts;
+}
 
 // The SQL schema and all retrieval/ranking policies come from the pinned core.
 // This owner supplies a derived local index and the Product embedding service.
@@ -37,6 +66,7 @@ class MemorySearchIndex {
     withCandidateReadView = (read) => read(),
     withAsyncCandidateReadView,
     logger = console,
+    recallSource,
     backgroundSync = typeof host.sessions?.subscribeChanges === "function",
   }) {
     this.host = host;
@@ -61,6 +91,7 @@ class MemorySearchIndex {
     this.getConfig = getConfig;
     this.sourceFiles = new MemorySourceFiles(host, getConfig);
     this.provenanceFor = provenance;
+    if (recallSource) this.autoRecall = new RecallTagIndex(this, recallSource);
     this.allow = allow;
     this.withCandidateReadView = withCandidateReadView;
     this.withAsyncCandidateReadView =
@@ -105,6 +136,7 @@ class MemorySearchIndex {
         db,
         /tokenize\s*=\s*['"]trigram case_sensitive 0['"]/iu.test(ftsSql) ? "trigram" : "unicode61",
       );
+      this.autoRecall?.setup(db);
       this.db = db;
     } catch (error) {
       if (!this.sharedDatabase) db.close();
@@ -141,6 +173,7 @@ class MemorySearchIndex {
     );
     this.closePromise = (async () => {
       await this.tail.catch(() => {});
+      await this.autoRecall?.close();
       await Promise.allSettled([...this.searches]);
       await this.registry.closeAll();
       await Promise.all([...this.searchOwners].map((owner) => owner.close()));
@@ -328,11 +361,18 @@ class MemorySearchIndex {
         ...(options.provider ? { provider: options.provider } : {}),
         hardMaxInputTokens: options.hardMaxInputTokens ?? 8192,
       }).chunks;
-    if (sourceKind !== "memory" || !/^(DREAMS|dreams)\.md$/u.test(relative))
-      return prepare(source.text);
-    // Keep the original path and native preparation/ranking metadata. Only
-    // Root report entry boundaries are narrowed before native publication.
-    return core.splitCuratedMarkdownEntries(source.text).flatMap((part) =>
+    if (sourceKind !== "memory") return prepare(source.text);
+    // Keep the original file hash, path and line coordinates for validation.
+    const content = memoryFactText(relative, source.text);
+    let parts;
+    if (/^(DREAMS|dreams)\.md$/u.test(relative)) parts = core.splitCuratedMarkdownEntries(content);
+    else if (
+      /^(MEMORY|USER)\.md$/u.test(relative) &&
+      content.includes("<!-- shoggoth-memory-entry:")
+    )
+      parts = managedMarkdownParts(content);
+    else return prepare(content);
+    return parts.flatMap((part) =>
       prepare(part.text).map((chunk) => {
         const offset = part.startLine - 1;
         return {
@@ -621,6 +661,7 @@ class MemorySearchIndex {
         return this.host.run(() => this.syncFiles(signal, force, nativeParams, owner));
       })
       .then((result) => {
+        this.autoRecall?.schedule();
         if (this.backgroundSync && !this.closing) {
           this.searchOwner?.startBackground();
           this.scheduleVectorRepair();
@@ -1111,6 +1152,16 @@ class MemorySearchIndex {
       this.db.prepare("SELECT value FROM memory_index_meta WHERE key='shoggoth-index-format'").get()
         ?.value !== "5" ||
       indexIdentity.status !== "valid" ||
+      (this.db
+        .prepare("SELECT value FROM memory_index_meta WHERE key='shoggoth-managed-entry-policy'")
+        .get()?.value !== "1" &&
+        Boolean(
+          this.db
+            .prepare(
+              "SELECT 1 FROM memory_index_chunks WHERE source='memory' AND path IN ('MEMORY.md','USER.md') AND instr(text,'shoggoth-memory-entry') LIMIT 1",
+            )
+            .get(),
+        )) ||
       (Boolean(
         this.db
           .prepare(
@@ -1143,6 +1194,7 @@ class MemorySearchIndex {
   writePublicationMetadata(dimensions) {
     const write = this.db.prepare("INSERT OR REPLACE INTO memory_index_meta VALUES (?,?)");
     write.run("shoggoth-index-format", "5");
+    write.run("shoggoth-managed-entry-policy", "1");
     write.run("shoggoth-root-report-policy", "1");
     write.run("shoggoth-provider-identity", this.publicationIdentity);
     write.run("shoggoth-index-policy", this.publicationPolicy);
@@ -1230,29 +1282,33 @@ class MemorySearchIndex {
 
   async admitCandidates(candidates, signal = this.lifetime.signal) {
     if (!candidates.length) return candidates;
-    const metadata = this.recallMetadata({ candidates }).rows;
-    return this.withAsyncCandidateReadView(signal, () =>
-      candidates.filter((result) => {
+    const metadata = this.recallMetadata({ candidates }, true).rows;
+    return this.withAsyncCandidateReadView(signal, () => {
+      const admitted = candidates.filter((result) => {
         const projectKey = metadata.get(result.id)?.project_key;
         return this.isCurrent({
           ...result,
           ...(typeof projectKey === "string" ? { projectKey } : {}),
         });
-      }),
-    );
+      });
+      this.autoRecall?.admit(admitted, metadata);
+      return admitted;
+    });
   }
 
-  recallMetadata({ candidates }) {
+  recallMetadata({ candidates }, declaredOnly = false) {
+    const hints = this.autoRecall;
     const rows = new Map(),
       sourceMtimes = { memory: new Map(), sessions: new Map() };
-    for (const candidate of candidates) {
-      const row = this.db
-        .prepare(`SELECT c.id,m.importance,m.triggers,m.project_key,p.origin_class,p.session_kind,p.observed_at,p.supersedes_key,s.mtime
+    const get =
+      this.db.prepare(`SELECT ${hints?.columns ?? "c.id"},m.importance,m.triggers,m.project_key,p.origin_class,p.session_kind,p.observed_at,p.supersedes_key,s.mtime
         FROM memory_index_chunks c LEFT JOIN memory_index_chunk_recall_metadata m ON m.chunk_id=c.id
         LEFT JOIN memory_index_chunk_provenance p ON p.chunk_id=c.id
-        LEFT JOIN memory_index_sources s ON s.path=c.path AND s.source=c.source WHERE c.id=?`)
-        .get(candidate.id);
+        LEFT JOIN memory_index_sources s ON s.path=c.path AND s.source=c.source ${hints?.join ?? ""} WHERE c.id=?`);
+    for (const candidate of candidates) {
+      const row = get.get(candidate.id);
       if (!row) continue;
+      if (!declaredOnly) hints?.apply(row);
       rows.set(candidate.id, {
         ...row,
         provenance: {
@@ -1392,6 +1448,7 @@ class MemorySearchIndex {
       captureIdentities = false,
       recallPlan,
       triggerRead,
+      assertRefreshAllowed,
     } = {},
   ) {
     const empty = () => (captureIdentities ? { results: [], identities: new Map() } : []);
@@ -1424,7 +1481,26 @@ class MemorySearchIndex {
       sources[0] !== "memory" ||
       !this.#triggerReady(triggerRead, "lexical")
     ) {
-      await this.sync({ signal, foreground: true });
+      try {
+        await this.sync({ signal, foreground: true });
+      } catch (error) {
+        // A concurrent append can invalidate a pending session proof. The
+        // index retains dirty sources. Refresh once before starting ranking,
+        // without replaying the tool, a result callback or a recall receipt.
+        // Provider-managed indexes own their recovery and may incur remote costs.
+        signal.throwIfAborted();
+        if (
+          error?.code !== "MEMORY_SESSION_CHANGED" ||
+          record ||
+          !assertRefreshAllowed ||
+          this.usesNativeProvider(resolved)
+        )
+          throw error;
+        this.assertConfig(stamp);
+        await assertRefreshAllowed();
+        signal.throwIfAborted();
+        await this.sync({ signal, foreground: true, expectedConfigStamp: stamp });
+      }
     }
     this.assertConfig(stamp);
     const owner = this.searchOwner;
@@ -1443,7 +1519,12 @@ class MemorySearchIndex {
           onDebug,
           onPartialResults:
             onPartialResults &&
-            ((partial) => onPartialResults(partial ? this.currentCandidates(partial) : null)),
+            ((partial) =>
+              onPartialResults(
+                partial
+                  ? this.currentCandidates(this.autoRecall?.restoreDeclared(partial) ?? partial)
+                  : null,
+              )),
         });
       } catch (error) {
         // Native embedding errors wrap transport failures. Product cancellation
@@ -1453,6 +1534,7 @@ class MemorySearchIndex {
         throw error;
       }
       this.assertConfig(stamp);
+      if (this.autoRecall) results = this.autoRecall.restoreDeclared(results);
       if (
         recallPlan &&
         (recallPlan.calendar || recallPlan.related) &&

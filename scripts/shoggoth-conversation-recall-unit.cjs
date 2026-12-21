@@ -5,7 +5,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { ConversationRecallIndex } = require("../app/agent-service/conversation-recall-index");
+const {
+  ConversationRecallIndex,
+  hashText,
+} = require("../app/agent-service/conversation-recall-index");
 const { ConversationRecallService } = require("../app/agent-service/conversation-recall-service");
 const { openDatabase } = require("../app/agent-service/inspiration-database");
 const { validateMemoryMcpArguments } = require("../app/agent-service/memory-mcp-tools");
@@ -1240,6 +1243,38 @@ test("unproven Inspiration and federation runs are excluded; direct Inspiration 
       .events.map((event) => event.eventId),
     [original.id],
   );
+});
+
+test("sparse compaction evidence checks current policy and completed runs even with warm digests", (t) => {
+  const f = storedFixture(t),
+    run = f.addRun("run-evidence", KEY_A);
+  const user = f.append(SESSION_A, run.id, "source-user", "user", { text: "邮件还在帮我盯吗" });
+  const answer = f.append(SESSION_A, run.id, "source-answer", "assistant", {
+    text: "Checking\nmail.",
+  });
+  // The fixture policy derives suppressed runs from this separate event list.
+  f.events.set(SESSION_A, [user, answer]);
+  const citations = [
+    { seq: answer.seq, hash: hashText("Assistant: Checking mail.") },
+    { seq: user.seq, hash: hashText("User: 邮件还在帮我盯吗") },
+  ];
+  const digests = new WeakMap();
+  const verify = (refs = citations) =>
+    f.service.verifyCompletedMemorySources("agent-a", SESSION_A, refs, digests);
+  run.status = "completed";
+  assert.equal(verify(), true);
+  assert.equal(verify([...citations, { ...citations[0], hash: citations[1].hash }]), false);
+  assert.equal(verify([{ ...citations[0], seq: 0 }]), false);
+  run.status = "interrupted";
+  assert.equal(verify(), false);
+  run.status = "completed";
+  f.setAdditionalVisibility((event) => event.id !== answer.id);
+  assert.equal(verify(), false, "a live policy decision cannot be inferred from the text digest");
+  f.setAdditionalVisibility(() => true);
+  assert.equal(verify(), true);
+  f.revoked.add(user.id);
+  f.bumpPolicy();
+  assert.equal(verify([citations[0]]), false, "revoking the question also hides the answer");
 });
 
 test("eligible background scan pages by event seq without cloning the full transcript", (t) => {

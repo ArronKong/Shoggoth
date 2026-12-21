@@ -100,6 +100,9 @@ export const mcpConnectorResources = {
     composioWatch: {
       title: "「帮你盯」授权请求",
       accountTitle: "为「帮你盯」连接 {{name}}",
+      allowMail: "允许并继续",
+      mailEvents: "允许后台接收新邮件事件。授权后，助理会在本对话继续设置这条委托。",
+      mailUnavailable: "未找到可用的邮箱。请先连接 Agent Mail，再回到这里继续。",
       ready: "通过 Composio 授权。完成后，助理会继续设置这条提醒。",
       connect: "去授权",
       signIn: "请在浏览器登录 Composio。",
@@ -206,15 +209,18 @@ export const mcpConnectorResources = {
       requestExpired: "连接请求不存在或已过期，请让助理重新发起。",
       service: "本机连接器服务或外部助理暂不可用，请恢复连接后重试。",
       approvalExpired: "审批已过期或调用参数已变化，请让助理重新发起。",
-      access: "此助理已关闭该连接器，可在助理设置中开启。",
+      access: "当前助理无权使用此连接器。",
+      nextRun: "连接已恢复，请在下一轮对话中使用。",
+      dnsBlocked: "授权域名解析到了受限地址。请检查 DNS 或系统代理后重试。",
+      signInRequired: "连接器尚未登录或授权已失效，请重新授权。",
       notReady: "连接器尚未就绪，请检查配置或重新登录。",
       probe: "连接检查失败。请核对地址、运行方式与凭据，然后在当前弹窗重试。",
-      network: "无法连接服务，请检查 URL 与网络后重试。",
+      network: "暂时无法连接服务，请检查网络或代理后重试。",
       timeout: "连接器响应超时，请检查服务状态后重试。",
       capacity: "请求或结果超过容量限制，请缩小范围后重试。",
       path: "可执行文件或工作目录不在受信范围内，请选择允许的本机路径。",
       command: "不能把 shell 或命令表达式用作连接器，请填写可执行文件或固定版本包启动器。",
-      url: "服务 URL 无效，请使用 HTTPS；本机服务可使用回环 HTTP 地址。",
+      url: "无法验证服务地址。请检查 HTTPS 地址和 DNS 或代理设置。本机服务可使用回环 HTTP 地址。",
       version: "包版本无效，请使用明确的精确版本，不要使用 latest 或版本范围。",
       runtime: "缺少所需运行时，请先安装 npx、uvx 或 Docker。",
       secretArgument: "不能在命令参数中传递密钥，请使用环境变量或 Header。",
@@ -430,6 +436,11 @@ export const mcpConnectorResources = {
     composioWatch: {
       title: "Watching authorization requests",
       accountTitle: "Connect {{name}} to Watching",
+      allowMail: "Allow and continue",
+      mailEvents:
+        "Allow new mail events in the background. Your Agent will continue setup in this chat.",
+      mailUnavailable:
+        "No mailbox is available. Connect Agent Mail first, then return to this chat.",
       ready: "Authorize through Composio. Your Agent will finish setting up your alert.",
       connect: "Authorize",
       signIn: "Sign in to Composio in your browser.",
@@ -560,17 +571,21 @@ export const mcpConnectorResources = {
         "The local connector service or external agent is unavailable. Restore the connection and retry.",
       approvalExpired:
         "Approval expired or the arguments changed. Ask the agent to request it again.",
-      access: "This connector is disabled for the agent. Enable it in agent settings.",
+      access: "This agent does not have access to the connector.",
+      nextRun: "The connector is ready. Use it on the next turn.",
+      dnsBlocked:
+        "The authorization host resolved to a restricted address. Check DNS or the system proxy and try again.",
+      signInRequired: "Sign in to this connector again.",
       notReady: "The connector is not ready. Check its configuration or sign in again.",
       probe:
         "The connection check failed. Review the URL, transport and credentials, then retry in this dialog.",
-      network: "Could not reach the service. Check its URL and your network, then retry.",
+      network: "Could not reach the service. Check your network or proxy and try again.",
       timeout: "The connector timed out. Check the service before retrying.",
       capacity: "The request or result is too large. Narrow its scope and retry.",
       path: "The executable or working directory is outside the trusted paths. Choose an allowed local path.",
       command:
         "Shells and command expressions cannot be connectors. Enter an executable or a fixed-version package launcher.",
-      url: "Use a valid HTTPS server URL. Local loopback services may use HTTP.",
+      url: "Could not verify the server address. Check the HTTPS URL and DNS or proxy settings. Local loopback services may use HTTP.",
       version: "Use an exact package version, rather than latest or a version range.",
       runtime: "Install the required npx, uvx or Docker runtime before adding this connector.",
       secretArgument:

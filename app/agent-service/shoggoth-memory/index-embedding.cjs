@@ -688,7 +688,7 @@ class MemoryIndexEmbedding extends core.MemoryManagerEmbeddingOps {
     const descriptor = this.sourceJobs.getStore()?.get(`${source}:${entry.path}`);
     if (!descriptor) throw failed("MEMORY_SCOPE_REVOKED");
     const prepared = await super.prepareIndexEntry(entry, source, generation);
-    if (prepared && source === "memory" && /^(DREAMS|dreams)\.md$/u.test(entry.path)) {
+    if (prepared && source === "memory" && /^(DREAMS|dreams|USER|MEMORY)\.md$/u.test(entry.path)) {
       this.assertSnapshot(descriptor);
       const current = this.index.readIndexedSource(entry.path, source);
       if (current.hash !== descriptor.snapshot.hash) throw failed("MEMORY_SOURCE_CHANGED");

@@ -26,6 +26,7 @@ test("resident exposure lists core tools plus the two entry tools and much less 
     "group_messages_read",
     "request_user_input",
     "workspace_execute",
+    "page_send",
   ]) {
     assert.equal(
       exposure.RESIDENT_PRODUCT_TOOLS.has(name),
@@ -45,6 +46,26 @@ test("resident exposure lists core tools plus the two entry tools and much less 
   );
 });
 
+test("page_send accepts only an existing Page reference and an optional positive revision", () => {
+  const pageId = "page-abcdef12";
+  const valid = (args) => validateMcpProductToolArguments("page_send", args);
+  assert.ok(valid({ pageId }));
+  assert.ok(valid({ pageId, revision: 3 }));
+  for (const args of [
+    {},
+    { pageId: "../page" },
+    { pageId, source: "new" },
+    { pageId, sourceFile: "new.tsx" },
+    { pageId, sessionKey: "another" },
+    { pageId, profileId: "another" },
+    { pageId, revision: "3" },
+    { pageId, revision: 0 },
+    { pageId, revision: 1.5 },
+  ]) {
+    assert.equal(valid(args), false, JSON.stringify(args));
+  }
+});
+
 test("only Runtimes that load every definition up front use resident exposure", () => {
   for (const runtime of ["pi", "deepseek-harness", "opencode"])
     assert.equal(exposure.toolExposureFor(runtime), "resident");
@@ -58,7 +79,12 @@ test("search ranks names, then domains, then descriptions, and an empty query li
     exposure
       .searchProductTools(MCP_PRODUCT_TOOL_DEFINITIONS, { query, limit: 3 })
       .tools.map((tool) => tool.name);
-  assert.equal(search("kanban card")[0], "kanban_card_create");
+  assert.equal(search("cron create")[0], "cron_create");
+  assert.deepEqual(search("kanban"), []);
+  assert.equal(
+    search("kanban card").some((name) => name.startsWith("kanban_")),
+    false,
+  );
   assert.equal(search("heartbeat interval")[0], "heartbeat_settings_set");
   assert.equal(search("federation agent run")[0], "federation_agent_run");
   assert.equal(

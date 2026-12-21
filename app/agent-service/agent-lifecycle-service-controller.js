@@ -656,7 +656,7 @@ function createAgentLifecycleServiceController(options = {}) {
         builtinAgents.beforeCreate?.(profile);
         profile = putProfile(profile);
       }
-      await initialize(profile, expectedGeneration);
+      await initialize(profile, expectedGeneration, { locale: params.locale });
       await activate(profile, expectedGeneration);
       profile = productStore.getAgentProfile(spec.id);
       if (!profile.enabled) profile = putProfile({ ...profile, enabled: true });

@@ -219,7 +219,10 @@ function createScreenCompanion({
       return actions.handle(method, params, { signal, assertCurrent });
     if (method === "companion.session" || method === "companion.voiceSession") {
       if (!fields(params, ["profileId"]) || !text(params.profileId, 256)) fail();
-      return conversation(params.profileId, method === "companion.voiceSession");
+      const voice = method === "companion.voiceSession";
+      const current = conversation(params.profileId, voice);
+      if (voice && current && !signal?.aborted) actions?.warm?.(params.profileId);
+      return current;
     }
     if (method === "companion.recordVoice") {
       if (!fields(params, ["profileId", "agentId", "sessionKey", "turnId", "question", "answer"]))
@@ -370,6 +373,7 @@ function createScreenCompanion({
       if (!["image/png", "image/jpeg"].includes(safe?.mimeType) || !safe.data?.length)
         fail("COMPANION_MEDIA");
       checkTarget();
+      actions?.warm?.(profileId);
       entry.frame = getMediaStore().stageScreen(
         {
           sessionKey,
@@ -397,6 +401,7 @@ function createScreenCompanion({
     handle,
     close() {
       for (const id of pending.keys()) forget(id);
+      actions?.close?.();
     },
   };
 }

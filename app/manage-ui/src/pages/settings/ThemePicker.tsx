@@ -1,3 +1,4 @@
+import { IconCheck } from "../../components/ActionIcons";
 import { useTranslation } from "react-i18next";
 import type { ThemePref } from "../../lib/theme";
 import "./ThemePicker.css";
@@ -55,7 +56,7 @@ export default function ThemePicker({
             <span className="settings-theme-label">
               {labels[theme]}
               <span className="settings-theme-check" aria-hidden="true">
-                ✓
+                <IconCheck size={14} />
               </span>
             </span>
           </label>

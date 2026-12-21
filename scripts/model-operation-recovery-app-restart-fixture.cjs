@@ -440,7 +440,7 @@ async function run() {
         assert.deepEqual(first.dailyReview, {
           hidden: true,
           backendRulesPreserved: true,
-          heartbeatVisible: true,
+          heartbeatVisible: false,
           narrow: true,
         });
       assert.equal(first.conditionWatchUiRemoved, true);

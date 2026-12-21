@@ -25,6 +25,9 @@ let stage = options.get("state") === "completed" ? 4 : 0,
   detailReads = 0,
   summaryReads = 0;
 let fullReportAvailable = true;
+let privateReportGate: Promise<void> | undefined,
+  reportReads = 0,
+  reportOffline = false;
 let groupMode: "private" | "legacy" | "published" = "private";
 let groupReportGate: Promise<void> | undefined;
 const groupChat = { groupId: "fixture-newsroom", ownerScope: "ga1:fixture-owner" };
@@ -85,13 +88,58 @@ const events: any[] = [
   { type: "text.delta", delta: resultText.slice(0, 20) },
   { type: "text.delta", delta: resultText.slice(20) },
 ].map((event, index) => ({ ...event, seq: index + 1 }));
+const usageBreakdown = {
+  inputTokens: 17400,
+  outputTokens: 584,
+  cachedInputTokens: 12800,
+  cacheWriteInputTokens: 600,
+  uncachedInputTokens: 4000,
+  roundCount: 3,
+  rounds: [
+    {
+      createdAt: startedAt + 3600,
+      inputTokens: 5600,
+      outputTokens: 94,
+      cachedInputTokens: 1800,
+      cacheWriteInputTokens: 600,
+      uncachedInputTokens: 3200,
+    },
+    {
+      createdAt: startedAt + 8900,
+      inputTokens: 5800,
+      outputTokens: 130,
+      cachedInputTokens: 5400,
+      cacheWriteInputTokens: 0,
+      uncachedInputTokens: 400,
+    },
+    {
+      createdAt: startedAt + 13600,
+      inputTokens: 6000,
+      outputTokens: 360,
+      cachedInputTokens: 5600,
+      cacheWriteInputTokens: 0,
+      uncachedInputTokens: 400,
+    },
+  ],
+};
 const detail = () => ({
   id: `shoggoth:${runId}`,
   backendId: "shoggoth",
   runId,
   source: "cron",
   title,
-  runtime: "Grok",
+  runtime: "Codex",
+  usageBreakdown:
+    stage === 0 && !options.has("usage")
+      ? undefined
+      : stage === 3
+        ? {
+            ...usageBreakdown,
+            rounds: usageBreakdown.rounds.slice(0, 2),
+            uncachedInputTokens: null,
+            cacheWriteInputTokens: null,
+          }
+        : usageBreakdown,
   status: stage === 4 ? "completed" : stage === 5 ? "failed" : "running",
   agentId: "preview-grok",
   createdAt,
@@ -192,6 +240,7 @@ state.fetch = async (url: unknown, init: RequestInit = {}) => {
     p.searchParams.get("action") === "result" &&
     p.searchParams.get("runId") === runId
   ) {
+    reportReads++;
     if (groupMode !== "private") {
       await groupReportGate;
       value = {
@@ -205,6 +254,8 @@ state.fetch = async (url: unknown, init: RequestInit = {}) => {
       value = fullReportAvailable
         ? { ...resultRun(), fullText: resultText, source: "transcript" }
         : { ...resultRun(), summary: `### 监测结果\n\n${summaryOnlyText}`, source: "summary" };
+      if (reportOffline) return new Response("{}", { status: 503 });
+      await privateReportGate;
     }
   } else if (p.pathname.startsWith("/__api/dashboard/runs/")) {
     detailReads++;
@@ -257,6 +308,24 @@ state.openFixture = async () => {
     "Run dialog did not load",
   );
 };
+function checkNoTokenUsage() {
+  if (
+    document.querySelector("[data-run-token-usage]") ||
+    /tokens?|缓存读取|用量明细|17,?984|12,?800|76[.]2%/iu.test(body())
+  )
+    throw Error("Run dialog exposed token usage");
+}
+state.openDetailFixture = async () => {
+  await state.openFixture();
+  checkNoTokenUsage();
+  await Promise.allSettled(
+    document
+      .getAnimations()
+      .filter((a) => Number(a.effect?.getComputedTiming().endTime) <= 400)
+      .map((a) => a.finished),
+  );
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+};
 state.openResultFixture = async () => {
   const close = document.querySelector<HTMLButtonElement>(
     `[role="dialog"] button[aria-label="${i18n.t("common.close")}"]`,
@@ -280,12 +349,14 @@ state.runFixture = async () => {
   if (!first.includes("Grok") || !first.includes(i18n.t("dashboardRun.status.running")))
     throw Error("Task identity/status missing");
   if (!first.includes("我会先核对官方公告")) throw Error("Public progress missing");
+  checkNoTokenUsage();
   const beforeReplyReads = summaryReads;
   stage = 3;
   await wait(
     () => body().includes("核对完成，正在整理监测结论"),
     "Public activity did not update while open",
   );
+  checkNoTokenUsage();
   if (body().includes("监测结果") || document.querySelector('[role="dialog"] .chat-md'))
     throw Error("Reply/result body leaked into execution dialog");
   if (summaryReads !== beforeReplyReads || document.querySelector(".dash-feed .dash-run"))
@@ -320,6 +391,7 @@ state.runFixture = async () => {
     throw Error(
       `Expected total time from request through completion, got ${duration?.textContent}`,
     );
+  checkNoTokenUsage();
   const finishedSummaryReads = summaryReads;
   const finishedReads = detailReads;
   await new Promise((resolve) => setTimeout(resolve, 2200));
@@ -338,8 +410,59 @@ state.runFixture = async () => {
   );
   if (markdown()?.previousElementSibling)
     throw Error("An extra heading appeared before the summary");
+  const ask = () =>
+    document.querySelector(`[role="dialog"] button[aria-label="${i18n.t("cron.askInChat")}"]`);
+  const retry = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+      (button) => button.textContent === i18n.t("common.retry"),
+    );
+  if (!body().includes(i18n.t("dashboard.fullTextPreview")) || !retry() || ask())
+    throw Error("Unmarked or actionable partial report");
+  reportOffline = true;
+  retry()!.click();
+  await wait(
+    () => retry() && markdown() && !markdown()?.textContent?.includes(summaryOnlyText),
+    "Offline retry lost the feed preview",
+  );
+  reportOffline = false;
   fullReportAvailable = true;
-  await state.openResultFixture();
+  let releaseReport!: () => void;
+  privateReportGate = new Promise<void>((resolve) => {
+    releaseReport = resolve;
+  });
+  const reads = reportReads;
+  retry()!.click();
+  if (reportReads !== reads + 1) throw Error("Retry did not start a fresh result read");
+  await wait(
+    () => body().includes(i18n.t("dashboard.fullTextLoading")),
+    "Private report loading state missing",
+  );
+  if (markdown() || ask())
+    throw Error("Feed preview became readable or quotable as a complete report");
+  const closePrivate = async () => {
+    document
+      .querySelector<HTMLButtonElement>(
+        `[role="dialog"] button[aria-label="${i18n.t("common.close")}"]`,
+      )!
+      .click();
+    await wait(() => !document.querySelector('[role="dialog"]'), "Private report did not close");
+  };
+  await closePrivate();
+  let releaseReopened!: () => void;
+  privateReportGate = new Promise<void>((resolve) => {
+    releaseReopened = resolve;
+  });
+  document.querySelector<HTMLButtonElement>(".dash-feed .dash-run")!.click();
+  if (reportReads !== reads + 2) throw Error("Opening the report waited for the entry animation");
+  releaseReport();
+  await wait(
+    () => body().includes(i18n.t("dashboard.fullTextLoading")),
+    "Reopened report loading state missing",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  if (reportReads !== reads + 2 || markdown() || ask())
+    throw Error("Duplicate or stale response during entry");
+  releaseReopened();
   await wait(
     () => markdown()?.textContent?.includes(reportEnding),
     "Completed result did not load the full report by run ID",

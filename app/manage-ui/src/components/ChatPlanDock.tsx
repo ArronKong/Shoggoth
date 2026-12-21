@@ -1,3 +1,4 @@
+import { IconChevronUp, IconClose } from "./ActionIcons";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatPlanEntry } from "../lib/chatPlan";
@@ -70,16 +71,7 @@ export default function ChatPlanDock({
               {done}/{steps.length}
             </span>
           )}
-          <svg
-            className="chat-plan-dock__chevron"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <path d="m4 10 4-4 4 4" />
-          </svg>
+          <IconChevronUp className="chat-plan-dock__chevron" />
         </button>
         <button
           type="button"
@@ -88,15 +80,7 @@ export default function ChatPlanDock({
           aria-label={t("chat.planDismiss")}
           title={t("chat.planDismiss")}
         >
-          <svg
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <path d="m4 4 8 8M12 4l-8 8" />
-          </svg>
+          <IconClose />
         </button>
       </div>
       <div id={contentId} className="chat-plan-dock__body" hidden={!expanded}>

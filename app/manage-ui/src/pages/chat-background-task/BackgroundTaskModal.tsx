@@ -5,10 +5,13 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
 import Modal from "../../components/Modal";
+import ChatAgentTitle from "../../components/ChatAgentTitle";
+import ScrollBlur from "../../components/ScrollBlur";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { ChatPopupContainerContext } from "../../components/ChatPopupContainerContext";
 import type { ChatPromptEntry, ChatPromptResponse } from "../ChatPromptCard";
@@ -92,6 +95,9 @@ export default function BackgroundTaskModal({
   onChanged,
   onClose,
   initialFocus,
+  inline,
+  renderInline,
+  onSend,
   Conversation,
   connectChat,
 }: {
@@ -102,6 +108,11 @@ export default function BackgroundTaskModal({
   sideChat?: boolean;
   onStarted?(task: BackgroundTask): void;
   initialFocus?: boolean;
+  /** The report reader supplies the window, title and close controls. */
+  inline?: boolean;
+  /** Select a single host for this task's shared conversation and draft. */
+  renderInline?: (content: ReactNode) => ReactNode;
+  onSend?: () => void;
   Conversation: ComponentType<BackgroundTaskConversationProps>;
   connectChat?: ConnectBackgroundChat;
   /** Changes when the Service reports a task change for this chat. */
@@ -131,7 +142,8 @@ export default function BackgroundTaskModal({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
-    if (!scrollBody) return;
+    // In the reader, the shared chat scroll timeline drives both edges.
+    if (!scrollBody || inline) return;
     const updateFade = () => {
       const { scrollTop, scrollHeight, clientHeight } = scrollBody;
       scrollBody.toggleAttribute("data-scrolled", scrollTop > 1);
@@ -146,7 +158,7 @@ export default function BackgroundTaskModal({
       observer.disconnect();
       scrollBody.removeEventListener("scroll", updateFade);
     };
-  }, [scrollBody]);
+  }, [scrollBody, inline]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
@@ -243,11 +255,13 @@ export default function BackgroundTaskModal({
     }
   };
 
+  const isInline = scrollBody?.parentElement?.hasAttribute("data-report-background");
+  const focusInline = isInline && initialFocus && !!detail;
   useEffect(() => {
-    if (!opening || !scrollBody) return;
+    if ((!opening && !focusInline) || !scrollBody) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [opening, scrollBody]);
+  }, [opening, focusInline, scrollBody]);
 
   const task = detail?.task;
   const isSideChat = !!(opening || sideChat || task?.selection);
@@ -281,6 +295,7 @@ export default function BackgroundTaskModal({
   const composerQuote = opening ?? quote;
   const sendDraft = async () => {
     if (!canSend || pending.current) return;
+    onSend?.();
     const outgoing = formatChatAnnotations(
       quote ? prependChatQuote(draft, quote.text) : draft,
       draftExcerpts,
@@ -340,157 +355,178 @@ export default function BackgroundTaskModal({
     .map((file) => `- [${file.name.replace(/[\\[\]]/gu, "\\$&")}](${file.url})`)
     .join("\n");
 
-  const modal = (
+  const footer =
+    task || opening ? (
+      <div
+        className={`chat-surface chat-composer${inline ? "" : ` ${styles.composer}`}`}
+        data-chat-composer
+      >
+        {actionError && (
+          <p className={styles.error} role="alert">
+            {actionError}
+          </p>
+        )}
+        {excerptScope && scrollBody && (
+          <ChatSelectionTools scope={excerptScope} items={excerpts} scrollContainer={scrollBody} />
+        )}
+        {composerQuote && (
+          <ChatComposerQuote
+            text={composerQuote.text}
+            onRemove={opening ? undefined : () => setQuote(null)}
+          />
+        )}
+        <ChatComposerTextarea
+          ref={inputRef}
+          rows={2}
+          value={message}
+          placeholder={t(isSideChat ? "excerpt.question" : "backgroundTask.supplementPlaceholder")}
+          aria-label={t(isSideChat ? "excerpt.question" : "backgroundTask.supplementPlaceholder")}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              sendDraft();
+            }
+          }}
+        />
+        <div className="chat-composer__bar">
+          <div className="chat-composer__right">
+            {showStop ? (
+              <button
+                type="button"
+                className="chat-iconbtn chat-send chat-stop"
+                disabled={busy !== null || stopping}
+                aria-label={stopLabel}
+                title={stopLabel}
+                aria-busy={stopping || sending}
+                onClick={() => void control("stop", { action: "cancel" })}
+              >
+                <IconStop />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="chat-iconbtn chat-send"
+                disabled={busy !== null || !canSend}
+                aria-label={sendLabel}
+                title={sendLabel}
+                onClick={sendDraft}
+              >
+                <IconSend />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    ) : undefined;
+  const initialBody = opening && !error;
+  const body = (
+    <div className={styles.body} data-tone={task ? backgroundTaskTone(task.status) : undefined}>
+      {error ? (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      ) : null}
+      {!opening && !detail && !error ? (
+        <p className={styles.muted}>{t("backgroundTask.loading")}</p>
+      ) : null}
+      {detail?.queueReason && task?.status === "queued" ? (
+        <p className={styles.muted}>
+          {t("backgroundTask.queueReason", { reason: detail.queueReason })}
+        </p>
+      ) : null}
+      {detail?.queuedFollowUps ? (
+        <p className={styles.hint} role="status">
+          {t("backgroundTask.queuedFollowUps", { count: detail.queuedFollowUps })}
+        </p>
+      ) : null}
+      {detail ? (
+        <section className={styles.section} aria-label={t("backgroundTask.progress")}>
+          {brief && !isSideChat && (
+            <article className={styles.message} data-role="user">
+              <header className={styles.messageHead}>
+                <span>{t("backgroundTask.brief")}</span>
+                <time>{when(brief.at)}</time>
+              </header>
+              <ChatMarkdown className="chat-md" text={brief.text} />
+            </article>
+          )}
+          {detail.interaction && <p className={styles.hint}>{t("backgroundTask.waitingHint")}</p>}
+          <div className={styles.conversation}>
+            <Conversation
+              sessionKey={sessionKey}
+              taskId={taskId}
+              detail={detail}
+              briefId={briefId}
+              setBrief={setBrief}
+              excerptScope={excerptScope ?? undefined}
+              refreshKey={`${revision}:${reload}:${detail.task.generation}:${detail.task.status}:${messages.length > 0}`}
+              scrollRef={scrollRef}
+              agentName={agentName}
+              respond={respond}
+              connect={connectChat}
+              quote={(text) => {
+                if (!text.trim()) return;
+                setQuote({ text: text.trim() });
+                requestAnimationFrame(() => inputRef.current?.focus());
+              }}
+            />
+          </div>
+          {!messages.length && <p className={styles.muted}>{t("backgroundTask.noMessages")}</p>}
+        </section>
+      ) : null}
+      {fileLinks ? (
+        <section className={styles.section}>
+          <h3 className={styles.heading}>{t("backgroundTask.files")}</h3>
+          <ChatMarkdown className="chat-md" text={fileLinks} />
+        </section>
+      ) : null}
+      {finished && !isSideChat ? (
+        <p className={styles.muted}>{t("backgroundTask.continueHint")}</p>
+      ) : null}
+    </div>
+  );
+  const content = inline ? (
+    <div className={`chat-surface ${styles.inline}`} data-report-background>
+      <div
+        ref={attachScrollBody}
+        className={`chat-thread ${styles.inlineBody}${initialBody ? ` ${styles.initialBody}` : ""}`}
+      >
+        {body}
+      </div>
+      <ScrollBlur className="chat-thread-blur" />
+      {footer}
+    </div>
+  ) : (
     <Modal
       open
-      title={isSideChat ? t("excerpt.background") : task?.title || t("backgroundTask.detailTitle")}
+      title={
+        isSideChat ? (
+          <ChatAgentTitle name={agentName} context={t("excerpt.background")} />
+        ) : (
+          task?.title || t("backgroundTask.detailTitle")
+        )
+      }
       subtitle={subtitle}
       width={920}
       onClose={onClose}
       className={`chat-surface ${styles.panel}${isSideChat ? ` ${styles.sideChat}` : ""}`}
       initialFocus={initialFocus}
       bodyRef={attachScrollBody}
-      bodyClassName={opening && !error ? styles.initialBody : styles.scrollBody}
-      footer={
-        task || opening ? (
-          <div className={`chat-surface chat-composer ${styles.composer}`} data-chat-composer>
-            {actionError && (
-              <p className={styles.error} role="alert">
-                {actionError}
-              </p>
-            )}
-            {excerptScope && scrollBody && (
-              <ChatSelectionTools
-                scope={excerptScope}
-                items={excerpts}
-                scrollContainer={scrollBody}
-              />
-            )}
-            {composerQuote && (
-              <ChatComposerQuote
-                text={composerQuote.text}
-                onRemove={opening ? undefined : () => setQuote(null)}
-              />
-            )}
-            <ChatComposerTextarea
-              ref={inputRef}
-              rows={2}
-              value={message}
-              placeholder={t(
-                isSideChat ? "excerpt.question" : "backgroundTask.supplementPlaceholder",
-              )}
-              aria-label={t(
-                isSideChat ? "excerpt.question" : "backgroundTask.supplementPlaceholder",
-              )}
-              onChange={(event) => setMessage(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  sendDraft();
-                }
-              }}
-            />
-            <div className="chat-composer__bar">
-              <div className="chat-composer__right">
-                {showStop ? (
-                  <button
-                    type="button"
-                    className="chat-iconbtn chat-send chat-stop"
-                    disabled={busy !== null || stopping}
-                    aria-label={stopLabel}
-                    title={stopLabel}
-                    aria-busy={stopping || sending}
-                    onClick={() => void control("stop", { action: "cancel" })}
-                  >
-                    <IconStop />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="chat-iconbtn chat-send"
-                    disabled={busy !== null || !canSend}
-                    aria-label={sendLabel}
-                    title={sendLabel}
-                    onClick={sendDraft}
-                  >
-                    <IconSend />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : undefined
-      }
+      bodyClassName={initialBody ? styles.initialBody : styles.scrollBody}
+      footer={footer}
     >
-      <div className={styles.body} data-tone={task ? backgroundTaskTone(task.status) : undefined}>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
-        {!opening && !detail && !error ? (
-          <p className={styles.muted}>{t("backgroundTask.loading")}</p>
-        ) : null}
-        {detail?.queueReason && task?.status === "queued" ? (
-          <p className={styles.muted}>
-            {t("backgroundTask.queueReason", { reason: detail.queueReason })}
-          </p>
-        ) : null}
-        {detail?.queuedFollowUps ? (
-          <p className={styles.hint} role="status">
-            {t("backgroundTask.queuedFollowUps", { count: detail.queuedFollowUps })}
-          </p>
-        ) : null}
-        {detail ? (
-          <section className={styles.section} aria-label={t("backgroundTask.progress")}>
-            {brief && !isSideChat && (
-              <article className={styles.message} data-role="user">
-                <header className={styles.messageHead}>
-                  <span>{t("backgroundTask.brief")}</span>
-                  <time>{when(brief.at)}</time>
-                </header>
-                <ChatMarkdown className="chat-md" text={brief.text} />
-              </article>
-            )}
-            {detail.interaction && <p className={styles.hint}>{t("backgroundTask.waitingHint")}</p>}
-            <div className={styles.conversation}>
-              <Conversation
-                sessionKey={sessionKey}
-                taskId={taskId}
-                detail={detail}
-                briefId={briefId}
-                setBrief={setBrief}
-                excerptScope={excerptScope ?? undefined}
-                refreshKey={`${revision}:${reload}:${detail.task.generation}:${detail.task.status}:${messages.length > 0}`}
-                scrollRef={scrollRef}
-                agentName={agentName}
-                respond={respond}
-                connect={connectChat}
-                quote={(text) => {
-                  if (!text.trim()) return;
-                  setQuote({ text: text.trim() });
-                  requestAnimationFrame(() => inputRef.current?.focus());
-                }}
-              />
-            </div>
-            {!messages.length && <p className={styles.muted}>{t("backgroundTask.noMessages")}</p>}
-          </section>
-        ) : null}
-        {fileLinks ? (
-          <section className={styles.section}>
-            <h3 className={styles.heading}>{t("backgroundTask.files")}</h3>
-            <ChatMarkdown className="chat-md" text={fileLinks} />
-          </section>
-        ) : null}
-        {finished && !isSideChat ? (
-          <p className={styles.muted}>{t("backgroundTask.continueHint")}</p>
-        ) : null}
-      </div>
+      {body}
     </Modal>
   );
+  // The small report window may clip its contents. Position popups in the reader's focus scope.
+  const popupContainer =
+    (isInline && scrollBody?.closest<HTMLElement>('[data-modal-variant="reader"]')) ||
+    scrollBody?.parentElement ||
+    null;
   return (
-    <ChatPopupContainerContext.Provider value={scrollBody?.parentElement ?? null}>
-      {modal}
+    <ChatPopupContainerContext.Provider value={popupContainer}>
+      {inline && renderInline ? renderInline(content) : content}
     </ChatPopupContainerContext.Provider>
   );
 }

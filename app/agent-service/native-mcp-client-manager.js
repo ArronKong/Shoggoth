@@ -1046,6 +1046,7 @@ class RemoteMcpClient {
       void response.body?.cancel().catch(() => {});
       if (
         response.status === 401 &&
+        !retried &&
         this.oauth &&
         ["oauth-dcr", "oauth-client"].includes(this.spec.auth?.kind)
       ) {
@@ -1054,11 +1055,19 @@ class RemoteMcpClient {
           // Only read-only negotiation/listing can be replayed. A tools/call is never sent twice.
           if (
             !business &&
-            !retried &&
             (!message || ["initialize", "server/discover", "tools/list"].includes(message.method))
           )
             return this._fetch(input, init, true);
-        } catch {}
+        } catch (error) {
+          // An interrupted refresh during a readiness check is not a sign-out.
+          // Already dispatched business calls still have an unknown outcome.
+          if (
+            (!business || checkingAccount) &&
+            Object.hasOwn(CONNECTOR_PUBLIC_MESSAGES, error?.code)
+          ) {
+            throw clientError(error.code, CONNECTOR_PUBLIC_MESSAGES[error.code]);
+          }
+        }
       }
       if (checkingAccount && response.status === 403)
         throw clientError(

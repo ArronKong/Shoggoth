@@ -424,7 +424,13 @@ test("single-Profile exclusion survives real IPC persistence and Service restart
     fs.readFileSync(path.join(f.paths.stateDir, "native-memory-config.json")),
     before,
   );
+  const prepareFiles = t.mock.method(f.owner.host(alpha).searchIndex, "prepareTriggerRead");
   await noRecall(f);
+  assert.equal(
+    prepareFiles.mock.callCount(),
+    0,
+    "an excluded Profile must not start file recall preflight",
+  );
   const later = f.addProfile();
   f.seedFile(later.id);
   assert.match((await f.recall(f.input(later.id))).content, /concise commit descriptions/u);

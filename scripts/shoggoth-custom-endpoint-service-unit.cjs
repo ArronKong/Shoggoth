@@ -2,8 +2,13 @@
 
 const {
   createCustomResponseReasoningReader,
+  discoverCustomResponseModels,
 } = require("../app/agent-service/custom-response-models");
-const { knownEndpointReasoningOptions } = require("../app/agent-service/model-reasoning-catalog");
+const {
+  knownEndpointReasoningOptions,
+  responseReasoningOptions,
+} = require("../app/agent-service/model-reasoning-catalog");
+const { runtimeProviderBaseUrl } = require("../app/agent-service/codex-runtime-config");
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const fs = require("node:fs");
@@ -214,6 +219,138 @@ test("Responses capability reads stay bound to the configured endpoint and disca
     ),
     null,
   );
+});
+
+test("OpenAI Responses discovers reasoning models from an ID-only catalog without inheriting other transports", async () => {
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  const models = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"];
+  const url = "https://api.openai.com/v1";
+  for (const id of models) {
+    assert.deepEqual(
+      responseReasoningOptions(url, id),
+      models.indexOf(id) < 3 ? levels : ["none", ...levels],
+    );
+    assert.equal(knownEndpointReasoningOptions(url, id, "chat-completions"), null);
+  }
+  for (const root of [
+    "https://api.openai.com.invalid/v1",
+    "http://api.openai.com/v1",
+    "https://api.openai.com:8443/v1",
+    "https://api.openai.com/v2",
+    "https://relay.invalid/v1",
+  ]) {
+    assert.equal(responseReasoningOptions(root, models[0]), null);
+  }
+  assert.equal(responseReasoningOptions(url, "gpt-6.3-astra-custom"), null);
+  assert.equal(
+    runtimeProviderBaseUrl({ kind: "custom-responses", baseUrl: "https://api.openai.com" }),
+    url,
+  );
+  const ids = [...models, "text-embedding-3-large", "unknown"];
+  const discovered = await discoverCustomResponseModels(
+    { baseUrl: "https://api.openai.com/", apiKey: input.apiKey },
+    async (target, init) => {
+      assert.equal(target, url + "/models");
+      assert.equal(init.method, "GET");
+      assert.equal(init.headers.authorization, "Bearer " + input.apiKey);
+      return Response.json({
+        data: ids.map((id) => ({ id, object: "model", owned_by: "openai" })),
+      });
+    },
+  );
+  const result = validateCustomEndpointResult("provider.endpoints.discover", discovered);
+  assert.deepEqual(result.models, ids);
+  assert.deepEqual(result.suggestedModels, models);
+  assert.throws(() =>
+    validateCustomEndpointResult("provider.endpoints.discover", {
+      ...discovered,
+      suggestedModels: ["outside-catalog"],
+    }),
+  );
+  assert.equal(JSON.stringify(result).includes(input.apiKey), false);
+});
+
+test("explicit effort lists and opt-outs win over official fallbacks and ambiguous rows", async () => {
+  const data = [
+    { id: "gpt-6.3-astra", capabilities: { reasoning: false } },
+    { id: "gpt-6.2-astra", supported_efforts: [] },
+    { id: "gpt-6.2-sol", supported_efforts: ["low"] },
+    { id: "gpt-6.2-sol", supported_efforts: ["high"] },
+    {
+      id: "other-model",
+      capabilities: {
+        supported_reasoning_efforts: [{ effort: "low" }, { reasoning_effort: "high" }],
+      },
+    },
+  ];
+  const result = await discoverCustomResponseModels(
+    { baseUrl: "https://api.openai.com/v1" },
+    async () => Response.json({ data }),
+  );
+  assert.deepEqual(result.suggestedModels, ["other-model"]);
+});
+
+test("a slower remote-only catalog still supplies the declared effort levels after save", async () => {
+  const read = createCustomResponseReasoningReader({
+    request: async (_url, { signal }) => {
+      await require("node:timers/promises").setTimeout(1050, undefined, { signal });
+      return Response.json({ data: [{ id: "remote-only", supported_efforts: ["low", "high"] }] });
+    },
+  });
+  const catalog = await read({
+    id: "slow",
+    kind: "custom-responses",
+    baseUrl: input.baseUrl,
+    models: ["remote-only"],
+  });
+  assert.deepEqual(catalog?.get("remote-only"), ["low", "high"]);
+});
+
+test("a new endpoint cannot borrow an existing key or overwrite a colliding provider", async () => {
+  const f = fixture(),
+    oldFetch = globalThis.fetch;
+  try {
+    await f.profileServiceController.open();
+    const create = { ...input, baseUrl: "https://api.openai.com", creationId: "new-form" };
+    await f.service.save(null, create);
+    const saved = f.productStore.getModelProvider(create.id);
+    assert.equal(saved.baseUrl, "https://api.openai.com/v1");
+    globalThis.fetch = async (_url, init) => {
+      assert.equal(init.headers.authorization, undefined);
+      return Response.json({ data: ["gpt-6.3-astra"] });
+    };
+    const discovery = await f.service.discover(null, { ...create, apiKey: undefined });
+    assert.deepEqual(discovery.suggestedModels, ["gpt-6.3-astra"]);
+    await assert.rejects(f.service.save(null, { ...create, apiKey: "replacement" }), {
+      code: "CUSTOM_ENDPOINT_REJECTED",
+    });
+    assert.deepEqual(f.productStore.getModelProvider(create.id), saved);
+    assert.equal(f.secrets.size, 1);
+  } finally {
+    globalThis.fetch = oldFetch;
+    await f.close();
+  }
+});
+
+test("a failed create can only be retried by the original form while its revision is current", async () => {
+  const f = fixture();
+  try {
+    await f.profileServiceController.open();
+    const create = { ...input, creationId: "first-form" };
+    const validate = f.providerService.protocolValidator;
+    f.providerService.protocolValidator = async () => {
+      throw new Error("validation failed");
+    };
+    await assert.rejects(f.service.save(null, create), /validation failed/);
+    f.providerService.protocolValidator = validate;
+    await assert.rejects(f.service.save(null, { ...create, creationId: "other-form" }), {
+      code: "CUSTOM_ENDPOINT_REJECTED",
+    });
+    await f.service.save(null, create);
+    assert.equal(f.productStore.getModelProvider(input.id).validationStatus, "protocol_valid");
+  } finally {
+    await f.close();
+  }
 });
 
 // Anything older than Product 15 (e.g. the schema 9/10 era) is refused.

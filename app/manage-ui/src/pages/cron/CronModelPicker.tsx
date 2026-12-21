@@ -1,3 +1,4 @@
+import { IconClose } from "../../components/ActionIcons";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { getCronModels } from "../../api/client";
@@ -64,6 +65,7 @@ export function CronTaskModelField({
   allowedBindingIds,
   catalog,
   label,
+  popupBoundary,
 }: {
   backendId: string;
   agentId: string;
@@ -75,6 +77,7 @@ export function CronTaskModelField({
   /** Session-scoped callers provide their own catalog instead of reading task defaults. */
   catalog?: { data: CronModels; error: boolean; refresh: () => void };
   label?: string;
+  popupBoundary?: React.ComponentProps<typeof ChatModelMenu>["popupBoundary"];
   onChange: (value: CronModelChoice | null) => void;
   disabled?: boolean;
 }) {
@@ -152,6 +155,7 @@ export function CronTaskModelField({
             else onChange({ model, provider: source });
           }}
           portalInDialog
+          popupBoundary={popupBoundary}
         />
       </div>
     </div>
@@ -285,7 +289,7 @@ export function OpenClawFallbackPicker({
             onClick={() => remove(reference)}
             aria-label={t("cronForm.modelRemove", { model: reference })}
           >
-            ×
+            <IconClose size={14} />
           </button>
         </span>
       ))}

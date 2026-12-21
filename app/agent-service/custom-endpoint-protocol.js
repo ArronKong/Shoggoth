@@ -31,11 +31,22 @@ function validateCustomEndpointResult(method, value) {
     ) {
       throw new TypeError("Invalid model discovery response");
     }
+    const suggested = value.suggestedModels;
+    if (
+      suggested !== undefined &&
+      (!value.ok ||
+        !strings(suggested) ||
+        new Set(suggested).size !== suggested.length ||
+        !suggested.every((id) => value.models.includes(id)))
+    ) {
+      throw new TypeError("Invalid model suggestions");
+    }
     return {
       ok: value.ok,
       reachable: value.reachable,
       models: [...value.models],
       message: value.message,
+      ...(suggested ? { suggestedModels: [...suggested] } : {}),
       ...(value.code ? { code: value.code } : {}),
     };
   }

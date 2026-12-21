@@ -591,7 +591,14 @@ for (const scenario of ["chat", "model-only", "protected"])
         }
         assert.equal(requests.length, beforeFailure, "missing scope fails before the provider");
         revokeScope = true;
-        await assert.rejects(handle.generateModelOnly({ ...input, operationId: "scope-revoked" }));
+        await assert.rejects(
+          handle.generateModelOnly({ ...input, operationId: "scope-revoked" }),
+          (cause) => {
+            assert.equal(cause.code, "SECRET_MODEL_PROJECTION_UNAVAILABLE");
+            assert.equal(cause.failure?.upstreamCode, "SECRET_MODEL_IDENTITY_UNAVAILABLE");
+            return true;
+          },
+        );
         revokeScope = false;
         assert.equal(
           requests.length,

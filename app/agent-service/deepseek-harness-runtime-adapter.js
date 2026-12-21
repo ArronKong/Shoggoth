@@ -8,6 +8,7 @@ const DEEPSEEK_HARNESS_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
   "session.read": true,
+  "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,

@@ -14,7 +14,7 @@ const { resolveServicePaths } = require("../../app/agent-service/paths");
 const { TranscriptStore } = require("../../app/agent-service/transcript-store");
 
 function contextFixture(options = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-context-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-context-")));
   fs.chmodSync(root, 0o700);
   const paths = resolveServicePaths({
     trustedRoot: root,

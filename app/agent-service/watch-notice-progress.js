@@ -7,6 +7,9 @@ const { isPublishedNoticeEvent } = require("./notice-delivery-controller");
 // Historical facts about one published notice, never a job queue. These codes
 // come from the scheduler, not from model output, email content or display text.
 const stages = {
+  executed: [["assignment_executed"], []],
+  partial: [["assignment_executed"], ["retrieve_remaining_files"]],
+  supplemented: [["remaining_files_delivered"], []],
   match: [["condition_verified"], []],
   digest: [["matches_aggregated"], []],
   reviewed: [["evidence_reviewed"], []],

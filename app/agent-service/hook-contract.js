@@ -109,7 +109,7 @@ const HOOK_PUBLIC_ERROR_CODES = Object.freeze([
   "HOOK_WORKSPACE_REQUIRED",
   "HOOK_WRITE_FORBIDDEN",
 ]);
-const HOOK_SOURCES = Object.freeze(["chat", "cron", "kanban", "inspiration", "proactive"]);
+const HOOK_SOURCES = Object.freeze(["chat", "cron", "kanban", "inspiration", "proactive", "watch"]);
 const HOOK_TOOL_SCOPES = Object.freeze([
   "product",
   "native_mcp",
@@ -320,11 +320,13 @@ function validateDefinition(input, workspace) {
     !["current", "profile"].includes(value.scope.workspace) ||
     !Array.isArray(value.scope.sources) ||
     !value.scope.sources.length ||
-    value.scope.sources.length > 4 ||
+    value.scope.sources.length > HOOK_SOURCES.length ||
     new Set(value.scope.sources).size !== value.scope.sources.length ||
     value.scope.sources.some((source) => !HOOK_SOURCES.includes(source))
   )
     fail();
+  if (value.kind === "action" && value.scope.sources.includes("watch"))
+    fail("HOOK_WRITE_FORBIDDEN");
   keys(value.matcher, [], ["toolScopes", "toolNames", "serverId", "componentId"]);
   if (value.event.startsWith("tool.")) {
     if (
@@ -464,13 +466,24 @@ function glob(pattern, value) {
     "u",
   ).test(value);
 }
+function matchesSource(definition, source) {
+  const { sources } = definition.scope;
+  if (source === "watch" && definition.kind === "action") return false;
+  if (sources.includes(source)) return true;
+  if (!sources.includes("chat")) return false;
+  // Background work inherits the same safety checks. A chat-only observer,
+  // argument rewrite or context provider has no grant for a watch payload.
+  return (
+    source === "proactive" ||
+    (source === "watch" &&
+      (definition.kind === "guard" ||
+        (definition.handler.type === "builtin" && definition.handler.name === "result.redact")))
+  );
+}
 function matches(definition, event) {
   if (
     definition.event !== event.event ||
-    !(
-      definition.scope.sources.includes(event.source) ||
-      (event.source === "proactive" && definition.scope.sources.includes("chat"))
-    ) ||
+    !matchesSource(definition, event.source) ||
     (definition.scope.workspace !== null && definition.scope.workspace !== event.workspace)
   )
     return false;
@@ -518,6 +531,7 @@ module.exports = {
   validateDefinition,
   validateOutput,
   glob,
+  matchesSource,
   matches,
   dataAccess,
 };

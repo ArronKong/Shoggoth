@@ -59,6 +59,65 @@ test("off and read-only stages, non-chat sessions and fake approval inputs fail 
   assert.deepEqual(read.saved, []);
 });
 
+test("cross-thread status requires a user turn, matching workspace and current access to the originating conversation", async (t) => {
+  const { service, session, create, state } = await fixture(t);
+  await create();
+  session.workspace = "/work";
+  const report = { ...session, id: randomUUID(), sessionKey: randomUUID() };
+  service.sessions.getSession = (key) => (key === report.sessionKey ? report : session);
+  service.getRunSessionKey = (run) => run.sourceId;
+  service.sessions.getCronSessionOrigin = (key) =>
+    key === report.sessionKey ? { cronJobId: "report" } : null;
+  const run = {
+    source: "chat",
+    profileId,
+    id: randomUUID(),
+    status: "running",
+    sourceId: report.sessionKey,
+    workspace: report.workspace,
+    idempotencyKey: "shoggoth:chat-send:send-" + "a".repeat(64),
+  };
+  const list = async (overrides = {}) =>
+    (await service.tool("watch_list", {}, { run: { ...run, ...overrides }, assertCurrent() {} }))
+      .otherConversations?.currentTasks;
+  const getEvent = service.transcripts.getEvent;
+  const message = {
+    kind: "user",
+    runId: run.id,
+    content: { operationId: run.idempotencyKey.split(":").at(-1) },
+  };
+  service.transcripts.getEvent = (p, id, eventId) =>
+    id === report.id ? message : getEvent(p, id, eventId);
+  assert.deepEqual(await list(), [{ kind: "gmail_reply", state: "waiting", count: 1 }]);
+  message.contextExcluded = true;
+  assert.equal(await list(), undefined);
+  message.contextExcluded = false;
+  service.recallPolicy = {
+    snapshot: () => ({ isEventVisible: (event) => event.runId === run.id }),
+  };
+  assert.equal(await list(), undefined, "forgetting the commission hides the count");
+  service.recallPolicy = undefined;
+  assert.equal(await list({ id: randomUUID() }), undefined);
+  const original = message.content.operationId;
+  for (const prefix of ["ui-operation", "watch-connect", "mcp-request", "bg-send", "bg-steer"]) {
+    message.content.operationId = prefix + "-" + randomUUID();
+    assert.equal(
+      await list({ idempotencyKey: "shoggoth:chat-send:" + message.content.operationId }),
+      undefined,
+    );
+  }
+  message.content.operationId = original;
+  assert.equal(await list({ idempotencyKey: "shoggoth:cron:example" }), undefined);
+  session.workspace = "/other";
+  assert.equal(await list(), undefined);
+  session.workspace = "/work";
+  state.allowed = false;
+  assert.equal(await list(), undefined);
+  state.allowed = true;
+  state.private = true;
+  assert.equal(await list(), undefined);
+});
+
 test("amending the preview invalidates the old choice, mismatched envelope and ordinary watch creation", async (t) => {
   const h = await fixture(t);
   const one = await h.prepare(h.turn(request));

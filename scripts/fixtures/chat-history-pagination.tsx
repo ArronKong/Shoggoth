@@ -1,4 +1,5 @@
 import { createChatReadStateFixture } from "./chat-read-state";
+import { checkThreadEdges } from "./chat-thread-edges";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
@@ -143,6 +144,15 @@ async function checkHistoryBoundary(label: string, element: HTMLElement = thread
     wheel(element, -10);
     await frame();
     check(!boundaryNote(element), `${label}: near the top is not the boundary`);
+    if (element.matches(".chat-thread")) {
+      element.scrollTop = 16;
+      await frame();
+      checkThreadEdges(
+        element,
+        matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0.5,
+        1,
+      );
+    }
   }
   element.scrollTop = 0;
   element.dispatchEvent(new Event("scroll"));
@@ -167,6 +177,8 @@ async function checkHistoryBoundary(label: string, element: HTMLElement = thread
     !!boundaryNote(element) && element.scrollTop <= 1,
     `${label}: boundary remains visible at the top`,
   );
+  if (element.matches(".chat-thread"))
+    checkThreadEdges(element, 0, element.scrollHeight > element.clientHeight ? 1 : 0);
   wheel(element, 20);
   await frame();
   check(!boundaryNote(element), `${label}: downward input hides the boundary`);
@@ -256,6 +268,7 @@ state.runColdHistoryFixture = async () => {
     () => !!thread()?.querySelector('[data-testid="chat-history-loading"]'),
     "cold start history loader",
   );
+  checkThreadEdges(thread(), 0, 0);
   check(
     !thread().querySelector('[data-testid="chat-history-retry"]'),
     "cold start does not show a history error",
@@ -531,6 +544,7 @@ state.runHistoryFixture = async () => {
     await scrollToTop();
     wheel(thread(), -20);
     await wait(() => pageRetry()?.textContent?.includes("重试"), `${row.id}: retry state`);
+    checkThreadEdges(thread(), 0, 1);
     check(count(row.id) === 100, `${row.id}: failed page erased existing messages`);
     await control(row.key, "retry");
     await earlier(row.id, 150);
@@ -648,6 +662,7 @@ state.runHistoryFixture = async () => {
   await scrollToTop();
   wheel(thread(), -20);
   await wait(() => !!archiveLoading(), "upward scroll shows archive retry loading");
+  checkThreadEdges(thread(), 0, 1);
   check(
     archiveLoading()?.textContent === "载入封存历史…",
     "archive retry exposes its loading status",

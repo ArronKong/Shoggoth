@@ -28,6 +28,8 @@ async function fixture(
     activeMemory = {},
     runtimePool,
     daysAgo = 10,
+    sharedUserProfile = false,
+    secondary = true,
     startMs,
     memorySearch = {},
     features = {},
@@ -69,6 +71,7 @@ async function fixture(
   };
   const service = createAgentService({
     paths,
+    sharedUserProfile,
     prewarmMcpAuth: false,
     memoryCoreConfig: config,
     memorySharingFeatureReady: true,
@@ -100,10 +103,12 @@ async function fixture(
     base = service.productStore.getAgentProfile(A);
   const profile = Object.fromEntries(AGENT_PROFILE_FIELDS.map((field) => [field, base[field]]));
   Object.assign(profile, { id: B, agentId: B, name: B, runtimeProfileId: B, isDefault: false });
-  service.productStore.putAgentProfile(profile);
-  service.agentDefinitionStore.ensureProfile({ profileId: B });
-  owner.store.ensureProfile(B);
-  owner.recallPolicy.assertReady(B);
+  if (secondary) {
+    service.productStore.putAgentProfile(profile);
+    service.agentDefinitionStore.ensureProfile({ profileId: B });
+    owner.store.ensureProfile(B);
+    owner.recallPolicy.assertReady(B);
+  }
   require("./literal-memory-model-control.cjs").installLiteralMemoryModelControl(owner);
   let modelCalls = 0;
   const f = {

@@ -262,13 +262,16 @@ test("external deletion requires a confirmed missing Agent and survives an inter
 });
 
 test("extraction reads only grounded fields; defaults and missing settings are stated, not guessed", () => {
-  const defaults = createDefaultDocuments("Codex");
-  const defaultCard = extractCard(
-    exportRoleDocuments({ identity: defaults.IDENTITY, soul: defaults.SOUL }),
-  );
-  assert.equal(defaultCard.role, null);
-  assert.equal(defaultCard.usesDefaultRole, true);
-  assert.equal(defaultCard.usesDefaultStyle, true);
+  for (const locale of ["en", "zh-CN"]) {
+    const defaults = createDefaultDocuments("Codex", locale);
+    const defaultCard = extractCard(
+      exportRoleDocuments({ identity: defaults.IDENTITY, soul: defaults.SOUL }),
+    );
+    assert.equal(defaultCard.role, null);
+    assert.equal(defaultCard.usesDefaultRole, true);
+    assert.equal(defaultCard.usesDefaultStyle, true);
+    assert.equal(defaultCard.workingStyle, null);
+  }
   const custom = extractCard(
     exportRoleDocuments({ identity: RESEARCH_IDENTITY, soul: "## 风格\n\n说话简洁，\n结论先行。" }),
   );

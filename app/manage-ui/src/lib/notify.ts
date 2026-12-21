@@ -110,6 +110,7 @@ export function chatNotificationFor(message: unknown, sessionKey: string): Notif
       source === "cron" ||
       source === "inspiration" ||
       source === "proactive" ||
+      source === "watch" ||
       meta?.notificationCategory === "proactive" ||
       meta?.proactiveNotice
     )

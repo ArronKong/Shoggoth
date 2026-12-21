@@ -325,6 +325,12 @@ async function startAgentService(options, paths, detachFailureHandler) {
     });
   const service = createAgentService({
     paths,
+    systemLocale: electronApp?.getLocale?.(),
+    sharedUserProfile:
+      options.sharedUserProfile ??
+      (process.env.SHOGGOTH_SHARED_USER_PROFILE === "shadow"
+        ? "shadow"
+        : process.env.SHOGGOTH_SHARED_USER_PROFILE === "1"),
     followUpStage: configuredFollowUpStage,
     followUpAcceptance,
     notificationCoordinationSources,

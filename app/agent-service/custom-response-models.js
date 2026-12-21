@@ -1,10 +1,15 @@
 "use strict";
 
 const { normalizedApiRoot } = require("./codex-provider-service");
-const { declaredReasoningOptions } = require("./model-reasoning-catalog");
+const { customResponseRoot } = require("./codex-runtime-config");
+const { declaredReasoningOptions, responseReasoningOptions } = require("./model-reasoning-catalog");
 
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_MODELS = 500;
+
+function customResponseApiRoot(value) {
+  return customResponseRoot(normalizedApiRoot(value));
+}
 
 function failure(code, reachable = false) {
   return { ok: false, reachable, code, message: "Model catalog could not be read.", models: [] };
@@ -13,15 +18,24 @@ function failure(code, reachable = false) {
 // Discovery only reads the supplied service's catalog. It never saves a key,
 // binds a Profile, or sends a model inference request.
 async function discoverCustomResponseModels(endpoint = {}, request = globalThis.fetch) {
-  const { reasoningOptions: _reasoningOptions, ...discovery } =
-    await readCustomResponseModelCatalog(endpoint, request);
-  return discovery;
+  const { reasoningOptions, ...discovery } = await readCustomResponseModelCatalog(
+    endpoint,
+    request,
+  );
+  if (!discovery.ok) return discovery;
+  // Catalogs can mix chat, audio, image and embedding models. Preselect only
+  // recognized models, keeping the full list available for manual adjustments.
+  const baseUrl = customResponseApiRoot(endpoint.baseUrl.trim());
+  const suggestedModels = discovery.models.filter(
+    (id) => responseReasoningOptions(baseUrl, id, reasoningOptions)?.length,
+  );
+  return suggestedModels.length ? { ...discovery, suggestedModels } : discovery;
 }
 
 async function readCustomResponseModelCatalog(endpoint = {}, request = globalThis.fetch) {
   let baseUrl;
   try {
-    baseUrl = normalizedApiRoot(endpoint.baseUrl?.trim());
+    baseUrl = customResponseApiRoot(endpoint.baseUrl?.trim());
   } catch {
     return failure("invalid_url");
   }
@@ -95,7 +109,9 @@ async function readCustomResponseModelCatalog(endpoint = {}, request = globalThi
         (!key || !model.includes(key))
       ) {
         const options =
-          declaredReasoningOptions(row)?.filter((effort) => !key || !effort.includes(key)) ?? null;
+          declaredReasoningOptions(row, { customResponses: true })?.filter(
+            (effort) => !key || !effort.includes(key),
+          ) ?? null;
         if (
           models.has(model) &&
           JSON.stringify(reasoningOptions.get(model)) !== JSON.stringify(options)
@@ -138,8 +154,19 @@ function createCustomResponseReasoningReader({ readCredential, now = Date.now, r
         try {
           const key = provider.credentialRef ? await readCredential(provider.credentialRef) : "";
           if (!sameProvider() || (provider.credentialRef && !key)) return null;
+          // A remote catalog may be the only source of effort levels. Allow
+          // slower endpoints to answer without penalizing known local fallbacks.
+          const baseUrl = customResponseApiRoot(provider.baseUrl);
+          const needsMetadata = (provider.models ?? [provider.model]).some(
+            (id) => responseReasoningOptions(baseUrl, id) === null,
+          );
           const catalog = await readCustomResponseModelCatalog(
-            { baseUrl: provider.baseUrl, apiKey: key, headers: provider.headers, timeoutMs: 900 },
+            {
+              baseUrl,
+              apiKey: key,
+              headers: provider.headers,
+              timeoutMs: needsMetadata ? 3_000 : 900,
+            },
             request,
           );
           return sameProvider() && catalog.ok ? catalog.reasoningOptions : null;
@@ -163,6 +190,7 @@ function createCustomResponseReasoningReader({ readCredential, now = Date.now, r
 
 module.exports = {
   createCustomResponseReasoningReader,
+  customResponseApiRoot,
   discoverCustomResponseModels,
   readCustomResponseModelCatalog,
   MAX_CATALOG_BYTES,

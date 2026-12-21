@@ -10,9 +10,8 @@ const ACTIVITY_TITLE_SCHEMA = Object.freeze({
   maxLength: MAX_ACTIVITY_TITLE_LENGTH,
 });
 const NATIVE_ACTIVITY_INSTRUCTION = [
-  "For tool-based work, send brief public progress in the user's language at the start, at major milestones, and when asking for a decision. Use public assistant text (commentary when supported), separate from the final answer.",
-  "Keep routine operations, argument corrections, and repeated attempts in tool activity. Use activityTitle on each Shoggoth tool call and the runtime's own action title or description for native tools when supported. A parallel batch can have a distinct title for each concrete subject, source, page or search topic.",
-  "Keep updates concise. Exclude secrets and hidden reasoning, use only supported tool arguments, and claim success after a verified result.",
+  "In interactive tool-based work, share brief public progress in the user's language at the start, major milestones and decision points, separately from the final answer. Private runs delivering only a final result need no progress messages.",
+  "Keep routine steps in tool activity. Use activityTitle on Shoggoth calls and native action titles where supported. Exclude secrets and hidden reasoning. Verify results before claiming success.",
 ].join(" ");
 
 function withActivityTitle(definition) {

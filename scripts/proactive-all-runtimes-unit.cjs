@@ -289,6 +289,10 @@ for (const runtime of RUNTIMES) {
       assert.ok(context.includes(text));
     assert.match(context, /Frozen permission context/u);
     assert.equal(
+      context.match(/Apply thoughtful follow-through\./gu)?.length ?? 0,
+      process.env.SHOGGOTH_THOUGHTFUL_FOLLOW_THROUGH === "0" ? 0 : 1,
+    );
+    assert.equal(
       f.service.contextSnapshotStore.get(f.profileId, first.contextSnapshotId).report.inputOrigin,
       "system",
     );

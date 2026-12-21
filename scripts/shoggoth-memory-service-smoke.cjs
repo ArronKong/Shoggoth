@@ -1031,6 +1031,123 @@ function seedSession(
   return { session, event, workspace };
 }
 
+test("overlapping compaction notes check every citation without rescanning the same transcript per reference", async (t) => {
+  const f = await serviceFixture(t),
+    profileId = f.profileId;
+  const service = await f.open(true, {
+    memoryCoreConfig: { memory: { search: { provider: "none" } } },
+  });
+  const { session, workspace } = seedSession(f, service);
+  const owner = service.memoryEngine,
+    transcripts = service.transcriptStore;
+  const sessionId = session.id,
+    evidence = [],
+    now = Date.now();
+  // A long conversation can generate many flush notes with overlapping tails.
+  for (let i = 0; i < 25; i++) {
+    const text = `Mail reminder ${i}. Follow the specified thread for a reply.`;
+    const event = transcripts.appendEvent({
+      profileId,
+      sessionId,
+      id: `source-${i}`,
+      runId: "flush-run-fixture",
+      kind: "assistant",
+      content: { text: "Summary" },
+      contextContent: { text },
+    });
+    evidence.push({ sessionId, seq: event.seq, hash: sha256(`Assistant: ${text}`) });
+  }
+  const notes = Array.from({ length: 6 }, (_, i) => {
+    return {
+      id: `flush-citation-${i}`,
+      profileId,
+      scope: "agent",
+      type: "semantic",
+      content: `Mail reminder follow up ${i}.`,
+      sourceRefs: [`compaction-flush:${i}`],
+      confidence: 0.5,
+      sensitivity: "normal",
+      status: "active",
+      validFrom: now,
+      validUntil: null,
+      supersedes: null,
+      createdAt: now,
+      updatedAt: now,
+      memoryPath: `memory/2026-11-${10 + Math.floor(i / 3)}.md`,
+      sourceEvidence: evidence.slice(i, i + 20),
+    };
+  });
+  await owner.store.upsertMany(notes);
+  const query = {
+    profileId,
+    workspace,
+    query: "Mail reminder",
+    record: false,
+    minScore: 0,
+    sources: ["memory"],
+  };
+  assert.ok(
+    (await owner.searchMemory(query)).results.some((row) => row.snippet.includes("Mail reminder")),
+  );
+  const lookups = t.mock.method(owner.host(profileId).sessions, "current");
+  const reads = t.mock.method(transcripts, "contextEventView");
+  await owner.withAsyncMemoryReadView(profileId, undefined, (view) => {
+    const items = view
+      .list({ status: "active" })
+      .filter((row) => row.id.startsWith("flush-citation-"));
+    assert.equal(items.length, notes.length);
+    lookups.mock.resetCalls();
+    reads.mock.resetCalls();
+    assert.ok(items.every((item) => owner.visible(item, { workspace })));
+    assert.equal(lookups.mock.callCount(), notes.length, "one session lookup per note suffices");
+    assert.equal(
+      reads.mock.callCount(),
+      evidence.length,
+      "overlapping citations validate immutable body text once per view",
+    );
+    assert.equal(
+      owner.sourceEvidenceVisible(profileId, [{ ...evidence[0], hash: "0".repeat(64) }], workspace),
+      false,
+    );
+    assert.equal(
+      owner.sourceEvidenceVisible(profileId, evidence, path.join(workspace, "other")),
+      false,
+    );
+    const event = transcripts.getEvent(profileId, sessionId, "source-1");
+    const bodyPath = path.join(
+      f.paths.agentsDir,
+      profileId,
+      "transcripts",
+      sessionId,
+      "context-content",
+      `${event.content.contextRef.hash}.json`,
+    );
+    const original = fs.readFileSync(bodyPath);
+    fs.writeFileSync(bodyPath, "corrupt");
+    assert.equal(
+      owner.sourceEvidenceVisible(profileId, evidence, workspace),
+      false,
+      "an invalidated body cannot reuse a cached hash",
+    );
+    fs.writeFileSync(bodyPath, original);
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), true);
+    transcripts.setContextExcluded({
+      profileId,
+      sessionId,
+      eventId: "source-0",
+      contextExcluded: true,
+    });
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), false);
+  });
+  await owner.withAsyncMemoryReadView(profileId, undefined, () => {
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), false);
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence.slice(1), workspace), true);
+  });
+  await owner.forgetSession(profileId, sessionId);
+  assert.equal(owner.sourceEvidenceVisible(profileId, evidence.slice(1), workspace), false);
+  assert.deepEqual((await owner.searchMemory(query)).results, []);
+});
+
 test("Product startup transcript stats use one worker view for more than 64 sessions", async (t) => {
   const f = await serviceFixture(t),
     profileId = f.profileId;

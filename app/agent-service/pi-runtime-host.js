@@ -1,5 +1,6 @@
 const { modelOnlyOutputError } = require("./runtime-model-only");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
 
@@ -144,7 +145,7 @@ function toolCatalogStartupError(stderr, exitCode) {
 
 const MAX_CONTROL_OUTPUT_BYTES = 1024 * 1024;
 const MAX_CREDENTIAL_FILE_BYTES = 1024 * 1024;
-const MAX_ASSISTANT_TEXT_BYTES = 8 * 1024 * 1024;
+const { MESSAGE_BYTES: MAX_ASSISTANT_TEXT_BYTES } = require("./runtime-capacity");
 const MAX_MODELS = 512;
 const PI_CREDENTIAL_ENV_KEYS = Object.freeze([
   "ANTHROPIC_AUTH_TOKEN",
@@ -882,7 +883,9 @@ class PiRuntimeHost {
         hostError("RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "Pi turn acceptance is unknown"),
       );
     }
-    return Promise.resolve({ session: this._projectSession(session, input.includeTurns === true) });
+    return Promise.resolve({
+      session: projectLedgerSession(this.ledger, session, input, this._projectSession.bind(this)),
+    });
   }
 
   sessionList(input = {}) {
@@ -1800,13 +1803,24 @@ class PiRuntimeHost {
       });
       return;
     }
+    if (
+      event.type === "agent_end" &&
+      Array.isArray(event.messages) &&
+      active.promptDispatched &&
+      active.baselineMessageCount > 0 &&
+      !this.deferredWrite
+    ) {
+      // The Pi process owns one prompt. Confirm the exact tail against
+      // get_state after settlement before trusting this shortcut.
+      active.terminalMessages = event.messages;
+    }
     if (event.type === "agent_settled" && !active.commandRpc) {
       active.agentSettled = true;
       if (active.accepted) void this._finishSettled(active);
     }
   }
 
-  async _observeContextUsage(active, state, messages = null) {
+  async _observeContextUsage(active, state, messages = null, lastUsage = null) {
     if (!active.observeContextUsage) return;
     let stats = null;
     try {
@@ -1835,6 +1849,7 @@ class PiRuntimeHost {
         contextWindow,
         this.now(),
         messages,
+        lastUsage,
       ),
     });
   }
@@ -1843,22 +1858,43 @@ class PiRuntimeHost {
     if (active.settled || active.finishing) return;
     active.finishing = true;
     try {
-      const [payload, state] = await Promise.all([
-        active.process.request("get_messages", {}, { timeoutMs: this.requestTimeoutMs }),
-        active.process.request("get_state", {}, { timeoutMs: this.requestTimeoutMs }),
-      ]);
-      if (
-        !plain(payload) ||
-        !Array.isArray(payload.messages) ||
-        !plain(state) ||
-        state.sessionId !== active.remoteSessionId
-      ) {
+      const state = await active.process.request(
+        "get_state",
+        {},
+        { timeoutMs: this.requestTimeoutMs },
+      );
+      if (!plain(state) || state.sessionId !== active.remoteSessionId) {
         throw hostError("PI_RPC_STATE_INVALID", "Pi terminal state is invalid");
       }
       this._recordSessionFile(active.sessionId, state.sessionFile);
-      await this._observeContextUsage(active, state, payload.messages);
-      const turnMessages = payload.messages.slice(active.baselineMessageCount);
+      let turnMessages = active.terminalMessages;
+      active.terminalMessages = null;
+      let history = null;
+      const tailAssistants = turnMessages?.filter((message) => message?.role === "assistant");
+      if (
+        !tailAssistants?.length ||
+        turnMessages[0]?.role !== "user" ||
+        active.baselineMessageCount + turnMessages.length !== state.messageCount ||
+        tailAssistants.length !== active.messageSequence ||
+        !tailAssistants.every(
+          (message, i) =>
+            messageText(message) ===
+            (active.completedMessages.get(`pi-message-${active.turnId}-${i + 1}`) || ""),
+        )
+      ) {
+        const payload = await active.process.request(
+          "get_messages",
+          {},
+          { timeoutMs: this.requestTimeoutMs },
+        );
+        if (!plain(payload) || !Array.isArray(payload.messages)) {
+          throw hostError("PI_RPC_STATE_INVALID", "Pi terminal history is invalid");
+        }
+        history = payload.messages;
+        turnMessages = history.slice(active.baselineMessageCount);
+      }
       const assistants = turnMessages.filter((message) => message?.role === "assistant");
+      await this._observeContextUsage(active, state, history, assistants.at(-1)?.usage);
       let usage = emptyPiUsage();
       for (const message of assistants) usage = addUsage(usage, piUsage(message.usage));
       if (active.deferredId && !active.interruptRequested) {

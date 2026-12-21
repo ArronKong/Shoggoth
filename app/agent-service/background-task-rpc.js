@@ -25,6 +25,27 @@ const BACKGROUND_TASK_SERVICE_METHODS = new Set([
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const OPAQUE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 
+// A group source addresses a roster entry, never its hidden runtime session.
+// Only background RPCs accept it. The Service re-resolves the binding on use.
+function groupSideChatTarget(key) {
+  if (typeof key !== "string" || key.length > 512 || !key.startsWith("agent:")) return null;
+  const parts = key.split(":");
+  if (
+    parts.length !== 7 ||
+    !OPAQUE.test(parts[1]) ||
+    parts[2] !== "group" ||
+    parts[3] !== "ga1" ||
+    !parts.slice(4).every((value) => UUID.test(value))
+  )
+    return null;
+  return {
+    agentId: parts[1],
+    ownerScope: `ga1:${parts[4]}`,
+    groupId: parts[5],
+    memberId: parts[6],
+  };
+}
+
 const ownObject = (value) =>
   !!value &&
   typeof value === "object" &&
@@ -89,7 +110,7 @@ function validateBackgroundTaskParams(method, params) {
   } else ok = false;
   if (
     !ok ||
-    !UUID.test(params.sessionKey) ||
+    !(UUID.test(params.sessionKey) || groupSideChatTarget(params.sessionKey)) ||
     (Object.hasOwn(params, "taskId") && !TASK_ID_PATTERN.test(params.taskId)) ||
     (Object.hasOwn(params, "operationId") && !OPAQUE.test(params.operationId))
   )
@@ -171,7 +192,7 @@ function validateBackgroundTaskResult(method, value) {
         (item) =>
           exact(item, ["profileId", "sessionKey", "taskId"]) &&
           UUID.test(item.profileId) &&
-          UUID.test(item.sessionKey) &&
+          (UUID.test(item.sessionKey) || groupSideChatTarget(item.sessionKey)) &&
           TASK_ID_PATTERN.test(item.taskId),
       );
   else if (method === "background.task.session") {
@@ -243,6 +264,7 @@ function validateBackgroundTaskResult(method, value) {
 
 module.exports = {
   BACKGROUND_TASK_SERVICE_METHODS,
+  groupSideChatTarget,
   validateBackgroundTaskParams,
   validateBackgroundTaskResult,
 };

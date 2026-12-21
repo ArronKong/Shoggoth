@@ -3,7 +3,9 @@
 const { createHash, createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 
 const secrets = new WeakMap();
-const MAX_PAGE_BYTES = 8 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_PAGE_BYTES } = require("../agent-service/runtime-capacity");
+// A request with limit=1 needs a service call per 20 KiB fragment.
+const MAX_CHAT_HISTORY_PAGES = 2048;
 function historyError(code = "CHAT_HISTORY_CURSOR_INVALID") {
   return Object.assign(
     new Error(
@@ -79,6 +81,7 @@ function historyPage(messages, hasMore, nextCursor, sourceId) {
 
 module.exports = {
   MAX_PAGE_BYTES,
+  MAX_CHAT_HISTORY_PAGES,
   historyError,
   historySource,
   historyPageOptions,

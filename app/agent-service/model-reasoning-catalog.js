@@ -3,7 +3,7 @@
 const effortId = (value) => typeof value === "string" && /^[a-z][a-z0-9_-]{0,31}$/u.test(value);
 
 // An explicit empty list and an explicit negative both override local compatibility data.
-function declaredReasoningOptions(model) {
+function declaredReasoningOptions(model, { customResponses = false } = {}) {
   const capability = model?.capabilities;
   const reasoning = capability?.reasoning ?? model?.reasoning;
   if (
@@ -19,7 +19,12 @@ function declaredReasoningOptions(model) {
     model?.supported_efforts ??
     model?.supported_reasoning_efforts ??
     reasoning?.supported_efforts ??
-    model?.supportedReasoningEfforts;
+    model?.supportedReasoningEfforts ??
+    (customResponses
+      ? (capability?.supported_reasoning_efforts ??
+        capability?.supportedReasoningEfforts ??
+        capability?.thinkingOptions)
+      : null);
   if (!Array.isArray(efforts)) return null;
   const canDisable =
     capability?.can_disable_reasoning ??
@@ -28,11 +33,78 @@ function declaredReasoningOptions(model) {
   const required =
     canDisable === false || reasoning?.mandatory === true || model?.mandatory === true;
   const options = [
-    ...new Set(efforts.map((effort) => effort?.reasoningEffort ?? effort).filter(effortId)),
+    ...new Set(
+      efforts
+        .map(
+          (effort) =>
+            effort?.reasoningEffort ??
+            (customResponses ? (effort?.reasoning_effort ?? effort?.effort) : null) ??
+            effort,
+        )
+        .filter(effortId),
+    ),
   ];
   return (
     required ? options.filter((effort) => effort !== "none" && effort !== "off") : options
   ).slice(0, 16);
+}
+
+// OpenAI's /v1/models lists IDs without effort metadata. Only match documented
+// Responses IDs on the official API. A relay can give the same ID different semantics.
+// https://developers.openai.com/api/docs/guides/deployment-checklist
+// https://developers.openai.com/api/docs/models
+const OPENAI_RESPONSES_EFFORTS = new Map();
+const standard = ["low", "medium", "high"];
+const extended = [...standard, "xhigh"];
+const maximum = [...extended, "max"];
+for (const [levels, ids] of [
+  [maximum, ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra"]],
+  [
+    ["none", ...maximum],
+    [
+      "gpt-6.1-terra",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "gpt-5.6",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.6-luna",
+    ],
+  ],
+  [
+    ["none", ...extended],
+    [
+      "gpt-5.5",
+      "gpt-5.5-2026-04-23",
+      "gpt-5.4",
+      "gpt-5.4-2026-03-05",
+      "gpt-5.4-mini",
+      "gpt-5.4-mini-2026-03-17",
+      "gpt-5.4-nano",
+      "gpt-5.4-nano-2026-03-17",
+      "gpt-5.2",
+      "gpt-5.2-2025-12-11",
+    ],
+  ],
+  [extended, ["gpt-5.3-codex"]],
+  [
+    ["none", ...standard],
+    ["gpt-5.1", "gpt-5.1-2025-11-13"],
+  ],
+  [
+    ["minimal", ...standard],
+    [
+      "gpt-5",
+      "gpt-5-2025-08-07",
+      "gpt-5-mini",
+      "gpt-5-mini-2025-08-07",
+      "gpt-5-nano",
+      "gpt-5-nano-2025-08-07",
+    ],
+  ],
+  [standard, ["o3", "o4-mini"]],
+]) {
+  for (const id of ids) OPENAI_RESPONSES_EFFORTS.set(id, levels);
 }
 
 const MIMO_TOGGLE_MODELS = new Set([
@@ -64,6 +136,18 @@ const ARK_EFFORTS = new Map([
   ["doubao-seed-2.1-lite", ["none", "low", "medium", "high"]],
   ["doubao-seed-2-1-lite-260915", ["none", "low", "medium", "high"]],
 ]);
+
+// The built-in Codex Responses transport and the Hermes adapter have
+// different effort support. Only the former uses the OpenAI API table.
+function responseReasoningOptions(baseUrl, model, catalog) {
+  const declared = catalog?.get(model);
+  if (declared != null) return declared;
+  if (baseUrl === "https://api.openai.com/v1") {
+    const options = OPENAI_RESPONSES_EFFORTS.get(model);
+    return options ? [...options] : null;
+  }
+  return knownEndpointReasoningOptions(baseUrl, model);
+}
 
 function knownEndpointReasoningOptions(baseUrl, model, transport = "responses") {
   let url;
@@ -124,4 +208,9 @@ function knownEndpointReasoningOptions(baseUrl, model, transport = "responses") 
   return null;
 }
 
-module.exports = { declaredReasoningOptions, effortId, knownEndpointReasoningOptions };
+module.exports = {
+  declaredReasoningOptions,
+  effortId,
+  knownEndpointReasoningOptions,
+  responseReasoningOptions,
+};

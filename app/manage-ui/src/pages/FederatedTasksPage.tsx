@@ -1,3 +1,5 @@
+import { IconPlus } from "../components/ActionIcons";
+import TaskCommentCount from "./TaskCommentCount";
 import { measureTelemetry } from "../lib/productTelemetry";
 import AgentAvatarView from "../components/AgentAvatar";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -369,7 +371,7 @@ export default function FederatedTasksPage() {
   };
 
   return (
-    <div className={`page management-page tasks-page ${styles.page}`}>
+    <div className={`page management-page tasks-page ${styles.page}`} data-page-scroll="">
       <PageHead
         title={t("tasks.pageTitle")}
         subtitle={
@@ -500,10 +502,11 @@ export default function FederatedTasksPage() {
                       <button
                         type="button"
                         className={styles.columnAdd}
+                        data-icon-button=""
                         onClick={() => openCreate(status)}
                         aria-label={t("tasks.createInColumn")}
                       >
-                        ＋
+                        <IconPlus />
                       </button>
                     )}
                   </header>
@@ -573,12 +576,14 @@ export default function FederatedTasksPage() {
                                 ✓ {task.progress.done}/{task.progress.total}
                               </span>
                             )}
-                            {!!task.commentCount && <span>💬 {task.commentCount}</span>}
+                            {!!task.commentCount && <TaskCommentCount count={task.commentCount} />}
                             {!!task.linkCount &&
                               task.linkCount.parents + task.linkCount.children > 0 && (
                                 <span>↔ {task.linkCount.parents + task.linkCount.children}</span>
                               )}
-                            {!!task.badges?.comments && <span>💬 {task.badges.comments}</span>}
+                            {!!task.badges?.comments && (
+                              <TaskCommentCount count={task.badges.comments} />
+                            )}
                             {!!task.badges?.attempts && <span>↻ {task.badges.attempts}</span>}
                             {!!task.badges?.proof && <span>✓ {task.badges.proof}</span>}
                             {!!task.badges?.artifacts && <span>📎 {task.badges.artifacts}</span>}
@@ -614,7 +619,7 @@ export default function FederatedTasksPage() {
                         className={styles.emptyColumn}
                         onClick={() => openCreate(status)}
                       >
-                        <span>＋</span>
+                        <IconPlus size={14} />
                         {t("tasks.emptyColumnAction")}
                       </button>
                     )}

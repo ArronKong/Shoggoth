@@ -3,7 +3,14 @@
 const { TextDecoder } = require("node:util");
 const { serviceError } = require("./security");
 
-const DEFAULT_MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const { JsonlFrameBuffer } = require("./jsonl-frame-buffer");
+const { fitsEnvelope } = require("./jsonl-result-capacity");
+const {
+  MESSAGE_BYTES: DEFAULT_MAX_FRAME_BYTES,
+  LARGE_RESULT_BYTES,
+  MEDIA_BYTES,
+  fitsToolResult,
+} = require("./runtime-capacity");
 // Streaming peers may run for many turns. Consumed frames do not occupy the
 // decoder's buffer, so only an explicitly bounded caller gets a lifetime cap.
 const DEFAULT_MAX_STREAM_BYTES = null;
@@ -18,6 +25,36 @@ function plain(value) {
     typeof value === "object" &&
     !Array.isArray(value) &&
     Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+function frameTooLarge() {
+  return transportError("DEEPSEEK_HARNESS_FRAME_TOO_LARGE", "DeepSeek frame exceeds its limit");
+}
+
+function extendedLimit(prefix) {
+  const start = prefix.toString("latin1");
+  if (!/"type"\s*:\s*"tool_result"/u.test(start)) return DEFAULT_MAX_FRAME_BYTES;
+  return /"contextOutput"\s*:\s*\[/u.test(start) ? MEDIA_BYTES : LARGE_RESULT_BYTES;
+}
+
+function largeResult(value, wireBytes) {
+  const event = value.event;
+  return (
+    value.type === "event" &&
+    event?.known === true &&
+    event.type === "tool_result" &&
+    event.method === "deepseek-harness/tool_result" &&
+    event.tool?.output != null &&
+    fitsToolResult(wireBytes, event.contextOutput) &&
+    fitsEnvelope({
+      ...value,
+      event: {
+        ...event,
+        contextOutput: undefined,
+        tool: event.contextOutput === undefined ? { ...event.tool, output: undefined } : event.tool,
+      },
+    })
   );
 }
 
@@ -39,7 +76,11 @@ class DeepSeekHarnessJsonlDecoder {
         "DeepSeek decoder limits are invalid",
       );
     }
-    this.buffer = Buffer.alloc(0);
+    this.buffer = new JsonlFrameBuffer(
+      this.maxFrameBytes,
+      frameTooLarge,
+      options.maxFrameBytes == null ? extendedLimit : null,
+    );
     this.totalBytes = 0;
     this.finished = false;
     this.decoder = new TextDecoder("utf-8", { fatal: true });
@@ -57,19 +98,9 @@ class DeepSeekHarnessJsonlDecoder {
         "DeepSeek stream exceeds its limit",
       );
     }
-    this.buffer = Buffer.concat([this.buffer, incoming]);
     const messages = [];
-    let newline;
-    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
-    while ((newline = this.buffer.indexOf(0x0a)) >= 0) {
-      if (newline > this.maxFrameBytes) {
-        throw transportError(
-          "DEEPSEEK_HARNESS_FRAME_TOO_LARGE",
-          "DeepSeek frame exceeds its limit",
-        );
-      }
-      let frame = this.buffer.subarray(0, newline);
-      this.buffer = this.buffer.subarray(newline + 1);
+    this.buffer.push(incoming, (frame) => {
+      const wireBytes = frame.length;
       if (frame.length > 0 && frame[frame.length - 1] === 0x0d) frame = frame.subarray(0, -1);
       if (frame.length === 0) {
         throw transportError("DEEPSEEK_HARNESS_FRAME_INVALID", "DeepSeek emitted an empty frame");
@@ -86,11 +117,9 @@ class DeepSeekHarnessJsonlDecoder {
           "DeepSeek emitted an invalid message",
         );
       }
+      if (wireBytes > this.maxFrameBytes && !largeResult(value, wireBytes)) throw frameTooLarge();
       messages.push(value);
-    }
-    if (this.buffer.length > this.maxFrameBytes) {
-      throw transportError("DEEPSEEK_HARNESS_FRAME_TOO_LARGE", "DeepSeek frame exceeds its limit");
-    }
+    });
     return messages;
   }
 
@@ -98,6 +127,7 @@ class DeepSeekHarnessJsonlDecoder {
     if (this.finished) return [];
     this.finished = true;
     if (this.buffer.length !== 0) {
+      this.buffer.clear();
       throw transportError("DEEPSEEK_HARNESS_FRAME_TRUNCATED", "DeepSeek stream ended mid-frame");
     }
     return [];

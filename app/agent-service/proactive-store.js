@@ -6,6 +6,7 @@ const { openDatabase, transaction } = require("./inspiration-database");
 const { preparePrivateParent, fsyncPrivateParent } = require("./private-file");
 const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const { computeNextOccurrence } = require("./native-cron-store");
+const { optionalHeartbeatFact } = require("./notification-coordination");
 const {
   at,
   id,
@@ -107,6 +108,11 @@ class ProactiveStore {
       this.db.exec(
         "CREATE TABLE IF NOT EXISTS daily_review_documents(occurrence_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)))",
       );
+      // The immutable key holds no user text. A lease bridges this database
+      // and the transcript journal, which commit independently.
+      this.db.exec(`CREATE TABLE IF NOT EXISTS heartbeat_publications(
+        fact TEXT PRIMARY KEY, notice_id TEXT UNIQUE NOT NULL, profile_id TEXT NOT NULL,
+        session_id TEXT NOT NULL, lease_until INTEGER NOT NULL, published_at INTEGER)`);
       for (const row of this.db.prepare("SELECT * FROM review_usage_pending").all()) {
         if (!id(row.monitor_id) || !id(row.run_id) || !at(row.started_at))
           fail("PROACTIVE_STORE_CORRUPT");
@@ -651,12 +657,19 @@ class ProactiveStore {
       const current = this.getMonitor(occurrence.monitorId);
       if (!current?.config.enabled || current.revision !== occurrence.revision || !validate())
         return null;
+      // Apply the ordinary cooldown to the same fact. A new revision (for
+      // example, an added attachment) may be relevant within the same hour.
+      const optional = optionalHeartbeatFact(this.getOccurrence(occurrence.id));
+      const eventKey = (item) =>
+        optional && item.id === "heartbeat-document"
+          ? item.eventKey + ":" + optional.key
+          : item.eventKey;
       if (
         !items.length ||
         items.some(
           (item) =>
             (item.ideaId && !this.ideaEligible(item.ideaId, now)) ||
-            !this.eventEligible(item.eventKey, now, item.ideaId ? IDEA_COOLDOWN_MS : 60 * 60_000),
+            !this.eventEligible(eventKey(item), now, item.ideaId ? IDEA_COOLDOWN_MS : 60 * 60_000),
         )
       )
         return null;
@@ -711,7 +724,7 @@ class ProactiveStore {
           .prepare(
             "INSERT INTO events VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET reminded_at=excluded.reminded_at,notice_id=excluded.notice_id",
           )
-          .run(item.eventKey, now, notice.id);
+          .run(eventKey(item), now, notice.id);
       }
       return notice;
     });
@@ -737,6 +750,99 @@ class ProactiveStore {
     this.#ready();
     return parse(this.db.prepare("SELECT data FROM notices WHERE id=?").get(noticeId));
   }
+  heartbeatReported(key) {
+    this.#ready();
+    return !!this.db
+      .prepare("SELECT 1 FROM heartbeat_publications WHERE fact=? AND published_at IS NOT NULL")
+      .get(key);
+  }
+  claimHeartbeatPublication(noticeId, session, readReceipt) {
+    return this.#write(() => {
+      const notice = this.getNotice(noticeId);
+      if (!notice || !["pending", "publishing"].includes(notice.appState))
+        fail("PROACTIVE_OPERATION_CONFLICT");
+      const occurrence = this.getOccurrence(notice.occurrenceId);
+      const fact = optionalHeartbeatFact(occurrence);
+      const binding = this.getTarget(notice.profileId);
+      const item = notice.items[0];
+      if (
+        !fact ||
+        notice.kind !== "heartbeat" ||
+        notice.target.mode !== "dedicated" ||
+        notice.items.length !== 1 ||
+        item.id !== "heartbeat-document" ||
+        item.evidenceVersion !== occurrence.candidates[0].evidenceVersion ||
+        occurrence.config.profileId !== session.profileId ||
+        notice.profileId !== session.profileId ||
+        binding?.deleted ||
+        binding?.sessionKey !== session.sessionKey
+      )
+        return null;
+      const prior = this.db
+        .prepare("SELECT * FROM heartbeat_publications WHERE fact=?")
+        .get(fact.key);
+      const now = this.now();
+      if (
+        prior?.notice_id === notice.id &&
+        (prior.published_at !== null ||
+          prior.profile_id !== notice.profileId ||
+          prior.session_id !== session.id)
+      )
+        fail("PROACTIVE_OPERATION_CONFLICT");
+      const wait = () => {
+        const pending = {
+          ...notice,
+          appState: "pending",
+          systemReason: "optional_publication_pending",
+        };
+        this.#putNotice(pending);
+        return pending;
+      };
+      if (prior && prior.notice_id !== notice.id) {
+        // Check the exact receipt even before timeout. An append may have
+        // succeeded immediately before the previous process stopped.
+        if (prior.published_at !== null || readReceipt(prior)) {
+          if (prior.published_at === null)
+            this.db
+              .prepare("UPDATE heartbeat_publications SET published_at=? WHERE fact=?")
+              .run(now, fact.key);
+          const duplicate = {
+            ...notice,
+            appState: "suppressed",
+            systemState: "suppressed",
+            systemReason: "duplicate_fact",
+          };
+          this.#putNotice(duplicate);
+          return duplicate;
+        }
+        if (prior.lease_until > now) return wait();
+      }
+      // Give the responsible Agent a short head start only if it is already
+      // checking this same fact. Never start or scan other Agents' checks.
+      if (!prior && notice.monitorId !== fact.owner && now < notice.createdAt + 15_000) {
+        const [owner] = this.history(fact.owner, null, 1);
+        if (
+          owner?.state === "running" &&
+          optionalHeartbeatFact(owner, { beforeReview: true })?.key === fact.key &&
+          this.getMonitor(fact.owner)?.config.enabled
+        )
+          return wait();
+      }
+      this.db
+        .prepare(`INSERT INTO heartbeat_publications VALUES(?,?,?,?,?,NULL)
+        ON CONFLICT(fact) DO UPDATE SET notice_id=excluded.notice_id,profile_id=excluded.profile_id,
+        session_id=excluded.session_id,lease_until=excluded.lease_until WHERE published_at IS NULL`)
+        .run(fact.key, notice.id, notice.profileId, session.id, now + 15_000);
+      const publishing = {
+        ...notice,
+        appState: "publishing",
+        sessionKey: session.sessionKey,
+        systemReason: notice.push ? null : "monitor_push_disabled",
+      };
+      this.#putNotice(publishing);
+      return publishing;
+    });
+  }
   noticeForOccurrence(occurrenceIdValue) {
     this.#ready();
     return parse(
@@ -756,6 +862,13 @@ class ProactiveStore {
       if (!prior) fail("PROACTIVE_NOT_FOUND");
       const notice = { ...prior, ...clone(patch) };
       this.#putNotice(notice);
+      if (patch.appState === "published" && notice.kind === "heartbeat") {
+        this.db
+          .prepare(
+            "UPDATE heartbeat_publications SET published_at=? WHERE notice_id=? AND published_at IS NULL",
+          )
+          .run(this.now(), noticeId);
+      }
       return notice;
     });
   }
@@ -872,6 +985,7 @@ class ProactiveStore {
       for (const notice of notices)
         this.db.prepare("DELETE FROM events WHERE notice_id=?").run(notice.id);
       this.db.prepare("DELETE FROM notices WHERE profile_id=?").run(profileId);
+      this.db.prepare("DELETE FROM heartbeat_publications WHERE profile_id=?").run(profileId);
       this.db
         .prepare("DELETE FROM occurrences WHERE json_extract(data,'$.config.profileId')=?")
         .run(profileId);

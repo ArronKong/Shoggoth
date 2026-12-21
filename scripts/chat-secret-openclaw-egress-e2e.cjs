@@ -28,6 +28,7 @@ const repo = path.resolve(__dirname, ".."),
 const node =
   process.env.SHOGGOTH_TEST_OPENCLAW_NODE ||
   path.join(require("node:os").homedir(), ".local/share/node/v24.21.0/bin/node");
+const cognitionTest = process.argv.includes("--user-cognition");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check, label, timeout = 30000) {
   const end = Date.now() + timeout;
@@ -177,6 +178,10 @@ async function main() {
       safeStorage,
       temporarySecrets: secrets,
       modelSecretGateway: gateway,
+      ...(cognitionTest && {
+        sharedUserProfile: true,
+        memoryCoreConfig: { memory: { search: { provider: "none" } } },
+      }),
       prewarmMcpAuth: false,
       parentEnv: {},
       version: "secret-openclaw-fixture",
@@ -347,6 +352,57 @@ async function main() {
     assert.equal(fs.readFileSync(path.join(execution.workspace, "count"), "utf8"), "1");
     noTool = true;
     await send(sessionA, "Report the saved result without repeating the command.");
+    if (cognitionTest) {
+      const profile = service.memoryEngine.cognition;
+      const actor = { backendId: backend.id, agentId: "main" },
+        fact = "做产品插图时，我喜欢淡蓝荧光线条。";
+      const add = profile.manage({
+        actor,
+        profileId: null,
+        action: "add",
+        operationId: crypto.randomUUID(),
+        expectedRevision: profile.revision,
+        content: fact,
+      });
+      const query = "请给出产品插图的配色建议。";
+      const ask = async () => {
+        const n = calls.length;
+        assert(
+          profile.externalTurns.stage({
+            actor,
+            sessionKey: sessionA,
+            operationId: crypto.randomUUID(),
+            content: query,
+          }),
+        );
+        await send(sessionA, query);
+        assert.equal(calls.length, n + 1);
+        const history = (
+          await backend.request("chat.history", { sessionKey: sessionA, limit: 100 })
+        ).messages;
+        assert(!JSON.stringify(history).includes("淡蓝荧光线条"));
+        return JSON.stringify(calls.at(-1));
+      };
+      assert(
+        (await ask()).includes("淡蓝荧光线条"),
+        "eligible fact should reach the physical request",
+      );
+      profile.manage({
+        actor,
+        profileId: null,
+        action: "delete",
+        operationId: crypto.randomUUID(),
+        expectedRevision: profile.revision,
+        id: add.items[0].id,
+      });
+      assert(
+        !(await ask()).includes("淡蓝荧光线条"),
+        "withdrawn fact cannot reach a resumed request",
+      );
+      console.log(
+        JSON.stringify({ phase: "user-cognition", physicalRequests: 2, persistedCopies: 0 }),
+      );
+    }
     for (let generation = 1; generation <= 2; generation++) {
       const saved = (await backend.request("chat.history", { sessionKey: sessionA, limit: 100 }))
         .messages;

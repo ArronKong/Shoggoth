@@ -292,10 +292,14 @@ class RuntimeExtensionAdapter {
       rpc,
       token = null,
       resolveClosed,
+      rejectClosed,
       stopping = null;
-    const terminated = new Promise((resolve) => {
+    const terminated = new Promise((resolve, reject) => {
       resolveClosed = resolve;
+      rejectClosed = reject;
     });
+    terminated.catch(() => {});
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     const host = (entry.host = {
       ...binding,
@@ -357,7 +361,11 @@ class RuntimeExtensionAdapter {
               host.cleanupIncomplete = false;
               host.state = "stopped";
               if (this.handles.get(entry.key) === entry) this.handles.delete(entry.key);
-              resolveClosed();
+              // Report a size failure only after physical stop, so a reader can
+              // safely reacquire the same binding and verify the original turn.
+              if (rpc?.fatalError?.code === "ACP_FRAME_TOO_LARGE")
+                rejectClosed(error("RUNTIME_OUTPUT_LIMIT_EXCEEDED"));
+              else resolveClosed();
             },
             () => {
               host.cleanupIncomplete = true;
@@ -502,7 +510,7 @@ class RuntimeExtensionAdapter {
       host.child = child;
       rpc = host.rpc = new AcpJsonlClient(child, {
         requestTimeoutMs: 180_000,
-        maxFrameBytes: 8 * 1024 * 1024,
+        runtimePlugin: m.transport !== "acp",
         stderrAuthHints: m.transport !== "acp",
       });
       rpc.terminated.catch(() => {

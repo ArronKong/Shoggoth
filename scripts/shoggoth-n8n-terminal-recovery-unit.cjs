@@ -118,9 +118,9 @@ for (const cut of ["none", "stream", "inbox", "legacy"])
       sessionStatus: "ready",
       threadId: "n8n-recovery-thread",
       threads: [{ id: "n8n-recovery-thread", threadSource: null, turns: [] }],
-      assertSecretSafe: (v) =>
-        !(cut === "stream" && JSON.stringify(v).includes('"errorCode"')) &&
-        !encrypted.matchesPlaintext(JSON.stringify(v)),
+      assertSecretSafe: (value, context) =>
+        !(cut === "stream" && context?.kind === "event" && context.type === "terminal") &&
+        !encrypted.matchesPlaintext(JSON.stringify(value)),
       inboxTransitionFailures: ["inbox", "legacy"].includes(cut)
         ? { completed: "PENDING_COMMAND_COMMIT_UNCERTAIN" }
         : {},

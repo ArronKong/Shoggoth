@@ -22,7 +22,7 @@ export class ChatReplyScroll {
   private lastPosition: { top: number; height: number; viewport: number } | null = null;
 
   get active() {
-    return this.armed;
+    return this.armed && !this.pausedByReader;
   }
   get limited() {
     return this.atLimit;
@@ -40,16 +40,22 @@ export class ChatReplyScroll {
     this.lastPosition = null;
   }
 
+  // Reading earlier text suspends following, but the same turn still owns
+  // its opening when the reader returns to the bottom.
+  pause() {
+    this.pausedByReader = this.armed;
+    this.atLimit = false;
+    this.lastPosition = null;
+  }
+
   cancelForScroll(upward: boolean): boolean {
-    const interrupted = this.armed && (upward || this.atLimit);
-    if (interrupted) {
-      this.reset();
-      this.pausedByReader = true;
-    }
+    const interrupted = this.active && (upward || this.atLimit);
+    if (interrupted) this.pause();
     return interrupted;
   }
 
   follow(thread: HTMLElement): boolean {
+    if (this.pausedByReader) return false;
     const first = this.armed ? thread.querySelector<HTMLElement>(REPLY_BUBBLE) : null;
     const limit = first
       ? Math.max(
@@ -87,17 +93,13 @@ export class ChatReplyScroll {
       return true;
     }
     const gap = scrollHeight - scrollTop - clientHeight;
+    if (!this.armed) return gap < 80;
     // A small deliberate scroll is still an instruction to hold the viewport.
-    if (this.pausedByReader) {
-      if (gap >= 2) return false;
-      this.pausedByReader = false;
+    if (gap >= 2) {
+      this.pause();
+      return false;
     }
-    if (this.atLimit) {
-      this.reset();
-      return gap < 2;
-    }
-    const nearBottom = gap < 80;
-    if (!nearBottom) this.reset();
-    return nearBottom;
+    this.pausedByReader = false;
+    return true;
   }
 }

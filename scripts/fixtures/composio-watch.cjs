@@ -403,6 +403,46 @@ async function checkChat({
   assert.deepEqual(mail.eventDelivery, { mode: "webhook", status: "waiting_for_first_event" });
   await finish(mailRun);
 
+  const reportChat = await session();
+  const statusRun = await directRun(reportChat, "邮件还在帮我盯吗", "send-" + randomUUID());
+  const getOrigin = service.chatSessionStore.getCronSessionOrigin;
+  const groupBound = service.nativeCronStore.isGroupBoundJob;
+  service.chatSessionStore.getCronSessionOrigin = function (key) {
+    return key === reportChat.sessionKey ? { cronJobId: "report" } : getOrigin.call(this, key);
+  };
+  try {
+    const status = await viaHelper(statusRun, "watch_list", {});
+    assert.deepEqual(status.watches, []);
+    assert.deepEqual(
+      status.otherConversations?.currentTasks.filter((item) => item.kind === "gmail"),
+      [{ kind: "gmail", state: "enabled", health: "recovering", count: 1 }],
+    );
+    const unrelated = await viaHelper(statusRun, "watch_list", { query: "unknown@example.org" });
+    assert.deepEqual(
+      unrelated.otherConversations,
+      status.otherConversations,
+      "query cannot probe another chat's content",
+    );
+    for (const hidden of [
+      mail.id,
+      mailChat.sessionKey,
+      criteria,
+      "@example.org",
+      "ti_mail",
+      mailRule.name,
+    ])
+      assert.ok(!JSON.stringify(status).includes(hidden));
+    await assert.rejects(directTool(statusRun, "watch_get", { watchId: mail.id }), {
+      code: "WATCH_NOT_FOUND",
+    });
+    service.nativeCronStore.isGroupBoundJob = (jobId) => jobId === "report";
+    assert.equal((await viaHelper(statusRun, "watch_list", {})).otherConversations, undefined);
+  } finally {
+    service.nativeCronStore.isGroupBoundJob = groupBound;
+    service.chatSessionStore.getCronSessionOrigin = getOrigin;
+    await finish(statusRun);
+  }
+
   const gitQuote = "盯一下 notes 仓库的新提交，发到这里。";
   const gitRun = await directRun(gitChat, gitQuote);
   await assert.rejects(directTool(gitRun, "watch_create", { ...request, sourceQuote: gitQuote }), {
@@ -410,6 +450,7 @@ async function checkChat({
   });
   const gitRule = {
     name: "新提交",
+    action: "agent_review",
     source: {
       kind: "composio_trigger",
       account: "code",
@@ -562,6 +603,7 @@ async function checkChat({
   const prRun = await directRun(prChat, prQuote);
   const prRule = {
     name: "新 PR",
+    action: "agent_review",
     source: {
       kind: "composio_trigger",
       account: "code",

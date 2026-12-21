@@ -1,3 +1,5 @@
+import capacity from "../../../agent-service/runtime-capacity.json";
+
 // Reassemble complete native messages before any delta/final state mutation.
 // This store is per socket and carries no owner, renderer or action authority.
 export function createNativeChatFrameAssembler(now = Date.now) {
@@ -12,7 +14,7 @@ export function createNativeChatFrameAssembler(now = Date.now) {
       expiresAt: number;
     }
   >();
-  const max = 8 * 1024 * 1024;
+  const max = capacity.largeResultMiB * 1024 * 1024;
   return {
     clear() {
       pending.clear();
@@ -34,7 +36,7 @@ export function createNativeChatFrameAssembler(now = Date.now) {
         p.byteLength > max ||
         !Number.isSafeInteger(p.count) ||
         p.count < 2 ||
-        p.count > 256 ||
+        p.count !== Math.ceil(p.byteLength / 32768) ||
         !Number.isSafeInteger(p.index) ||
         p.index < 0 ||
         p.index >= p.count ||
@@ -65,9 +67,14 @@ export function createNativeChatFrameAssembler(now = Date.now) {
         pending.delete(p.transferId);
         throw new Error("交互消息分片身份不一致");
       }
-      const decoded = Uint8Array.from(atob(p.data), (char) => char.charCodeAt(0));
+      const binary = atob(p.data);
+      const decoded = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) decoded[i] = binary.charCodeAt(i);
       record.received += decoded.byteLength;
-      if (decoded.byteLength > 32768 || record.received > record.byteLength) {
+      if (
+        decoded.byteLength !== Math.min(32768, record.byteLength - p.index * 32768) ||
+        record.received > record.byteLength
+      ) {
         pending.delete(p.transferId);
         throw new Error("交互消息分片超出容量");
       }

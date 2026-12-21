@@ -8,7 +8,7 @@ const path = require("node:path");
 const { chromium } = require("playwright");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { startPreview } = require("./shoggoth-background-task-preview.cjs");
+const { startPreview, publishPage } = require("./shoggoth-background-task-preview.cjs");
 const { waitUntil } = require("./fixtures/runtime-bridge-harness.cjs");
 const { visibleBackgroundInstruction } = require("../app/agent-service/background-task-protocol");
 const {
@@ -16,6 +16,993 @@ const {
   parseChatAnnotations,
   readableAnnotationReply,
 } = require("../app/manage-ui/src/lib/chatAnnotations.ts");
+
+async function verifyTextTitle(host, agentName, label = "后台聊天") {
+  const identity = host.locator("[data-chat-agent-title]");
+  await identity.waitFor();
+  assert.deepEqual(await identity.locator(":scope > span").allInnerTexts(), [agentName, label]);
+  assert.equal(
+    await identity.locator("[data-avatar-state]").count(),
+    0,
+    "background chat has no avatar",
+  );
+  assert.ok(
+    await identity.evaluate((el) => el.scrollWidth === el.clientWidth),
+    "agent and chat label fit in the header",
+  );
+}
+
+async function verifyChatMark(button) {
+  const mark = await button.evaluate((el) => ({
+    background: getComputedStyle(el).backgroundColor,
+    shapes: Array.from(el.querySelectorAll("svg > *"), (shape) => [
+      shape.localName,
+      getComputedStyle(shape).fill,
+    ]),
+  }));
+  assert.deepEqual(
+    mark,
+    { background: "rgb(0, 0, 0)", shapes: Array(3).fill(["circle", "rgb(255, 255, 255)"]) },
+    "a black background-chat badge contains only three white dots",
+  );
+}
+
+// Exercise a direct publication and a child task's Page delivered to the parent.
+async function verifyReportSelection(page, preview, immersive, part, eventId) {
+  const pinned = process.env.REPORT_PINNED_ONLY === "1";
+  const mode = (pinned ? "pinned-" : "") + (immersive ? "immersive" : "normal");
+  const output = process.env.REPORT_SELECTION_SHOTS;
+  const capture = async (name, clip) => {
+    if (!output) return;
+    fs.mkdirSync(output, { recursive: true });
+    await page.screenshot({
+      path: path.join(output, mode + "-" + name + ".png"),
+      animations: "disabled",
+      clip,
+    });
+  };
+  const f = preview.fixture;
+  const store = f.service.backgroundTaskStore;
+  const sessionKey = preview.sessionKey.split(":").at(-1);
+  const source = f.service.chatSessionStore.getSession(sessionKey);
+  const allSideChats = () =>
+    store.list({ sourceSessionKey: sessionKey }).filter((item) => item.selection);
+  const initialSideChatCount = allSideChats().length;
+  const sideChats = () => allSideChats().filter((item) => item.selection.eventId === eventId);
+  await page.evaluate(
+    (value) => localStorage.setItem("shoggoth.chat.immersive.v1", value),
+    immersive ? "1" : "0",
+  );
+  await page.reload();
+  const root = immersive ? page.getByTestId("immersive-chat") : page;
+  const card = root.locator('[data-page-artifact="' + part.pageId + '"]:visible');
+  const originalInput = root.locator("[data-chat-composer] textarea:visible").first();
+  const composerStyle = (input) =>
+    input.evaluate((el) => {
+      const card = el.closest("[data-chat-composer]");
+      const style = getComputedStyle(card);
+      const bar = getComputedStyle(card.querySelector(".chat-composer__bar"));
+      return [
+        style.background,
+        style.border,
+        style.borderRadius,
+        style.boxShadow,
+        style.minHeight,
+        style.paddingInline,
+        getComputedStyle(el).minHeight,
+        bar.marginTop,
+        bar.paddingTop,
+      ];
+    });
+  const draft = "请结合《" + part.title + "》解释基础版的价格差异。";
+  await card.waitFor();
+  await originalInput.fill(draft);
+  const chatStyle = !immersive && (await composerStyle(originalInput));
+  await card.getByRole("button", { name: "展开页面 " + part.title }).click();
+  const dialogReader = page.locator('[data-modal-variant="reader"]');
+  if (pinned) {
+    await dialogReader.getByRole("button", { name: "固定到导航栏", exact: true }).click();
+    await dialogReader
+      .locator(":scope > header")
+      .getByRole("button", { name: "关闭", exact: true })
+      .click();
+    await dialogReader.waitFor({ state: "detached" });
+    await page.getByRole("link", { name: part.title, exact: true }).click();
+  }
+  const reader = pinned ? page.locator("[data-pinned-reader]") : dialogReader;
+  // The expanded thread may contain Page thumbnails, including this very report.
+  const frame = reader.locator('iframe[src*="scrollbar=app"]');
+  const body = frame.contentFrame().getByText("这份报告使用本地示例数据。", { exact: true });
+  await body.waitFor();
+  await reader.evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  const originalDocument = await body.evaluateHandle((el) => el.ownerDocument);
+  const verifyReader = async () => {
+    assert.ok(
+      await body.evaluate((el, initial) => el.ownerDocument === initial, originalDocument),
+      "the original report iframe remains loaded throughout chat and side-chat updates",
+    );
+  };
+  const dock = reader.locator("[data-report-chat]");
+  const composer = dock.locator("[data-chat-composer]:visible").first();
+  const input = composer.locator("textarea:visible").first();
+  const chip = composer.locator(".chat-excerpt-open");
+  const thread = dock.locator(".chat-report__main .chat-thread");
+  const toggle = dock.locator("[data-report-toggle]");
+  const identity = dock.locator("[data-chat-agent-title]");
+  const checkIdentity = async (side) => {
+    if (side) {
+      await verifyTextTitle(dock, f.profile.name);
+    } else {
+      assert.equal(await identity.innerText(), f.profile.name);
+      const avatar = identity.locator('[data-avatar-state="loaded"] img');
+      await avatar.waitFor();
+      assert.equal(
+        (await avatar.getAttribute("src")).split("?")[0],
+        "/avatar/" + encodeURIComponent(f.profile.agentId),
+      );
+    }
+    assert.equal(await dock.locator("[data-report-back]:visible").count(), side ? 1 : 0);
+    assert.ok(
+      await identity.evaluate((el) => el.scrollWidth === el.clientWidth),
+      "agent identity fits beside the actions",
+    );
+  };
+  const checkThreadBlur = async () => {
+    const blur = dock.locator(".chat-thread-blur:visible");
+    await blur.waitFor();
+    assert.ok(
+      await blur.evaluate(async (el) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const frame = el.getBoundingClientRect();
+        const viewport = el.previousElementSibling,
+          messages = viewport.getBoundingClientRect();
+        const distances = [
+          viewport.scrollTop,
+          viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        ];
+        const composer = el.parentElement
+          .querySelector("[data-chat-composer]")
+          .getBoundingClientRect();
+        return (
+          frame.height > 0 &&
+          frame.top === messages.top &&
+          frame.bottom === messages.bottom &&
+          frame.bottom <= composer.top &&
+          getComputedStyle(el).pointerEvents === "none" &&
+          el.children.length === 2 &&
+          Array.from(el.children).every(
+            (edge, index) =>
+              edge.children.length === 6 &&
+              Array.from(edge.children).every((layer) => {
+                const style = getComputedStyle(layer);
+                return (
+                  style.backdropFilter.startsWith("blur(") &&
+                  style.maskImage.includes("linear-gradient") &&
+                  (distances[index] > 1 || style.opacity === "0") &&
+                  (distances[index] < 32 || style.opacity === "1")
+                );
+              }),
+          )
+        );
+      }),
+      "both progressive blur layers track the message viewport and leave the composer clear",
+    );
+  };
+  const checkExpanded = async (expanded) => {
+    await reader
+      .locator(
+        '[data-report-chat][data-expanded="' +
+          expanded +
+          '"][data-minimized="false"]:not([data-resizing], [data-revealing])',
+      )
+      .waitFor();
+    await thread.waitFor({ state: expanded ? "visible" : "hidden" });
+    if (!expanded) assert.equal(await dock.locator(".chat-thread-blur:visible").count(), 0);
+    await input.waitFor();
+    await verifyReader();
+  };
+  await checkExpanded(false);
+  assert.equal(await identity.count(), 0, "the compact input has no expanded header");
+  assert.equal(
+    await input.inputValue(),
+    draft,
+    "the reader starts with the existing conversation draft",
+  );
+  assert.deepEqual(
+    await composer.evaluate((el) => {
+      const card = el.getBoundingClientRect();
+      const send = el.querySelector(".chat-send").getBoundingClientRect();
+      return [
+        card.height,
+        getComputedStyle(el).borderRadius,
+        send.width,
+        send.height,
+        send.top - card.top,
+        card.bottom - send.bottom,
+        card.right - send.right,
+      ];
+    }),
+    [56, "28px", 40, 40, 8, 8, 8],
+    "the single-line composer has an even inset around its send button",
+  );
+  const originalComposer = await input.elementHandle();
+  if (chatStyle) assert.equal((await composerStyle(input))[0], chatStyle[0]);
+  assert.equal(
+    await composer.locator(".chat-composer__right .chat-iconbtn:not(.chat-send):visible").count(),
+    0,
+  );
+  await capture("00-reader");
+  const actions = reader.locator(".chat-excerpt-popup.is-actions:visible");
+  const phrase = "本地示例数据";
+  const marks = reader.locator("[data-page-excerpt-marks]");
+  const numbers = marks.locator("button.chat-excerpt-mark:not(.is-chat):visible");
+  const chatMark = marks.locator("button.chat-excerpt-mark.is-chat:visible");
+  const phraseRect = (text = phrase) =>
+    body.evaluate(async (el, text) => {
+      await document.fonts.ready;
+      const node = el.firstChild;
+      const start = node.textContent.indexOf(text);
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, start + text.length);
+      const { left, right, top, bottom, height } = range.getBoundingClientRect();
+      return { left, right, top, bottom, mid: top + height / 2 };
+    }, text);
+  const checkHighlights = async (...expected) => {
+    const documentFrame = await (await frame.elementHandle()).contentFrame();
+    await documentFrame.waitForFunction((texts) => {
+      const highlighted = Array.from(CSS.highlights.get("page-excerpts") || [], (range) =>
+        range.toString(),
+      );
+      return (
+        highlighted.length === texts.length && texts.every((text) => highlighted.includes(text))
+      );
+    }, expected);
+  };
+  const selectReport = async (text = phrase) => {
+    await verifyReader();
+    // Only measure the text here. Real mouse events must cross the iframe boundary.
+    const rect = await phraseRect(text);
+    const box = await frame.boundingBox();
+    await page.mouse.move(box.x + rect.left + 1, box.y + rect.mid);
+    await page.mouse.down();
+    await page.mouse.move(box.x + rect.right - 1, box.y + rect.mid, { steps: 12 });
+    await page.mouse.up();
+    assert.equal(await body.evaluate(() => getSelection()?.toString()), text);
+    await actions.waitFor();
+    assert.deepEqual(await actions.getByRole("button").allInnerTexts(), [
+      "添加到对话",
+      "在后台聊天中提问",
+    ]);
+  };
+  // Measure the actual iframe text independently from the outer reader's buttons.
+  // The selection channel updates asynchronously after scrolling or reopening.
+  const checkBoth = async () => {
+    await chatMark.waitFor();
+    await numbers.waitFor();
+    const rect = await phraseRect();
+    const box = await frame.boundingBox();
+    const anchor = { x: box.x + rect.right, top: box.y + rect.top, bottom: box.y + rect.bottom };
+    await page.waitForFunction(({ x, top, bottom }) => {
+      const buttons = [
+        ...document.querySelectorAll("[data-page-excerpt-marks] button.chat-excerpt-mark"),
+      ].filter((button) => button.getClientRects().length);
+      const position = (chat) =>
+        buttons
+          .find((button) => button.classList.contains("is-chat") === chat)
+          ?.getBoundingClientRect();
+      const ref = position(false),
+        icon = position(true);
+      return (
+        buttons.length === 2 &&
+        ref &&
+        icon &&
+        Math.abs(ref.x + 8 - x) < 2 &&
+        Math.abs(icon.x - ref.x) < 1 &&
+        Math.abs(ref.bottom - top) < 2 &&
+        Math.abs(icon.top - bottom) < 2
+      );
+    }, anchor);
+    assert.equal(await numbers.innerText(), "1");
+    await checkHighlights(phrase);
+    await verifyChatMark(chatMark);
+    const colors = await numbers.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.backgroundColor, style.color];
+    });
+    assert.deepEqual(colors, ["rgb(0, 0, 0)", "rgb(255, 255, 255)"]);
+    return anchor;
+  };
+  const checkScroll = async () => {
+    const initial = await checkBoth();
+    const originalHeight = await body.evaluate(() => {
+      const previous = document.body.style.minHeight;
+      document.body.style.minHeight = "300vh";
+      window.scrollTo({ top: 36, behavior: "instant" });
+      return previous;
+    });
+    const moved = await checkBoth();
+    assert.ok(Math.abs(initial.top - moved.top - 36) < 1, "both markers follow the scrolled text");
+    await body.evaluate(() => window.scrollTo({ top: innerHeight, behavior: "instant" }));
+    assert.ok((await phraseRect()).bottom < 0);
+    await numbers.waitFor({ state: "hidden" });
+    await chatMark.waitFor({ state: "hidden" });
+    await body.evaluate((height) => {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      document.body.style.minHeight = height;
+    }, originalHeight);
+    await checkBoth();
+  };
+  const comment = "这组数据的统计口径是什么？";
+  await selectReport();
+  await capture("01-selection");
+  if (output) {
+    const box = await frame.boundingBox();
+    await capture("01-detail", { x: box.x, y: box.y, width: 400, height: 205 });
+  }
+  await actions.getByRole("button", { name: "添加到对话" }).click();
+  const editor = reader.locator(".chat-excerpt-editor:visible");
+  await editor.getByPlaceholder("添加可选评论…").fill(comment);
+  await capture("02-comment");
+  if (immersive) await editor.getByPlaceholder("添加可选评论…").press("Enter");
+  else await editor.getByRole("button").click();
+  await composer.locator("textarea:focus").waitFor();
+  await input.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  assert.ok(
+    await input.evaluate((el) => document.activeElement === el),
+    "dialog focus recovery must leave the composer active",
+  );
+  await checkExpanded(false);
+  assert.equal(await input.inputValue(), draft);
+  assert.equal(await chip.innerText(), "1 · " + phrase);
+  const notes = await page.evaluate(
+    (key) =>
+      JSON.parse(localStorage.getItem("shoggoth.chat.excerpts.v1:" + key)).filter(
+        (note) => !note.sent,
+      ),
+    preview.sessionKey,
+  );
+  assert.equal(notes.length, 1);
+  assert.equal(
+    notes[0].eventId,
+    eventId,
+    "the draft belongs to the publication in this conversation",
+  );
+  assert.equal(notes[0].part, eventId === part.sourceEventId ? 0 : 1);
+  assert.equal(notes[0].end - notes[0].start, phrase.length);
+  assert.equal(notes[0].comment, comment);
+  assert.equal(notes[0].sent, false);
+  await numbers.waitFor();
+  assert.equal(await numbers.innerText(), "1");
+  assert.equal(await chatMark.count(), 0);
+  await checkHighlights(phrase);
+  await capture("03-draft");
+
+  const previousHeight = await body.evaluate(() => {
+    const height = document.body.style.minHeight;
+    document.body.style.minHeight = "200vh";
+    return height;
+  });
+  const scrollReader = (top) =>
+    body.evaluate(
+      (_, top) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("Page did not scroll to " + top)), 3000);
+          document.addEventListener(
+            "scrollend",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+          window.scrollTo({ top, behavior: "instant" });
+        }),
+      top,
+    );
+  await scrollReader(36);
+  const restore = dock.getByRole("button", { name: "显示消息输入框" });
+  await restore.waitFor();
+  await dock.evaluate((el) =>
+    Promise.all(el.getAnimations().map((animation) => animation.finished)),
+  );
+  const icon = await dock.boundingBox();
+  assert.equal(icon.width, icon.height);
+  assert.ok(
+    icon.width === 48 && !(await input.isVisible()),
+    "scrolling leaves only a compact chat icon",
+  );
+  await capture("03-icon");
+  const reveal = await dock.evaluateHandle((el) => {
+    const result = {
+      expected: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+      animated: false,
+    };
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      result.animated = el.getAnimations().some((animation) => {
+        const frames = animation.effect.getKeyframes();
+        return frames[0].width === "48px" && parseFloat(frames.at(-1).width) > 48;
+      });
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ["data-minimized"] });
+    return result;
+  });
+  if (immersive) await restore.press("Enter");
+  else await restore.hover();
+  await checkExpanded(false);
+  const { animated, expected } = await reveal.jsonValue();
+  assert.equal(animated, expected, "restoring the bar animates its width unless motion is reduced");
+  await reveal.dispose();
+  if (immersive) await composer.locator("textarea:focus").waitFor();
+  await page.mouse.move(icon.x - 20, icon.y - 20);
+  assert.equal(await input.inputValue(), draft);
+  assert.equal(await chip.innerText(), "1 · " + phrase);
+  await scrollReader(0);
+  await restore.waitFor();
+  // Adding a new passage also brings back the existing draft.
+  const second = "这份报告";
+  await selectReport(second);
+  await actions.getByRole("button", { name: "添加到对话" }).click();
+  await editor.getByRole("button").click();
+  await chip.nth(1).waitFor();
+  await composer.locator("textarea:focus").waitFor();
+  await checkExpanded(false);
+  assert.deepEqual(await chip.allInnerTexts(), ["1 · " + phrase, "2 · " + second]);
+  await numbers.nth(1).waitFor();
+  assert.deepEqual((await numbers.allInnerTexts()).sort(), ["1", "2"]);
+  await checkHighlights(phrase, second);
+  await capture("03-multiple");
+  // Leave only the start of the last chip visible, as in a long row of notes.
+  // A locator click would scroll the entire chip into view before opening it.
+  const strip = composer.locator(".chat-excerpt-strip");
+  const edge = await strip.evaluate((el) => {
+    const first = el.firstElementChild;
+    first.style.marginLeft = el.clientWidth - first.offsetWidth - 54 + "px";
+    const rect = el.getBoundingClientRect();
+    return { x: rect.right - 26, y: rect.top + rect.height / 2 };
+  });
+  const originalFrame = await frame.boundingBox();
+  const checkPopup = async (kind) => {
+    const popup = reader.locator(".chat-excerpt-popup.is-" + kind);
+    await popup.waitFor();
+    assert.ok(
+      await popup.evaluate((el) => {
+        const host = el.parentElement,
+          bounds = host.getBoundingClientRect(),
+          box = el.getBoundingClientRect();
+        return (
+          host.scrollLeft === 0 &&
+          host.scrollWidth === host.clientWidth &&
+          box.left >= bounds.left &&
+          box.right <= bounds.right
+        );
+      }),
+      "rightmost excerpt " + kind + " stays inside the reader without horizontal overflow",
+    );
+    assert.deepEqual(await frame.boundingBox(), originalFrame);
+  };
+  await page.mouse.move(edge.x, edge.y);
+  await checkPopup("detail");
+  await page.mouse.click(edge.x, edge.y);
+  await reader.getByRole("button", { name: "编辑评论", exact: true }).click();
+  await editor.locator("input:focus").waitFor();
+  await checkPopup("edit");
+  await page.keyboard.press("Escape");
+  await editor.waitFor({ state: "hidden" });
+  assert.deepEqual(await frame.boundingBox(), originalFrame);
+  await strip.evaluate((el) => el.firstElementChild.style.removeProperty("margin-left"));
+  const composerGeometry = () =>
+    composer.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const card = el.getBoundingClientRect();
+      const send = el.querySelector(".chat-send").getBoundingClientRect();
+      const strip = el.querySelector(".chat-excerpt-strip").getBoundingClientRect();
+      return {
+        padding: style.padding,
+        background: style.background,
+        border: style.border,
+        radius: style.borderRadius,
+        shadow: style.boxShadow,
+        quotes: [strip.x - card.x, strip.y - card.y],
+        send: [send.width, send.height, card.right - send.right, card.bottom - send.bottom],
+      };
+    });
+  const compact = await composerGeometry();
+  assert.deepEqual(
+    await composer.evaluate((el) => {
+      const strip = el.querySelector(".chat-excerpt-strip").getBoundingClientRect();
+      const dock = el.closest("[data-report-chat]");
+      const gap = (selector) =>
+        dock.querySelector(selector).getBoundingClientRect().top - strip.bottom;
+      return [el.getBoundingClientRect().height, gap(".chat-send"), gap("[data-report-toggle]")];
+    }),
+    [100, 10, 10],
+    "the full-width quote strip clears both compact actions",
+  );
+  assert.deepEqual(compact.send.slice(0, 2), [40, 40]);
+  const motion = await composer.evaluate(async (card) => {
+    const dock = card.closest("[data-report-chat]");
+    dock.querySelector("[data-report-toggle]").click();
+    await Promise.resolve();
+    const resizes = (node) =>
+      node.getAnimations().some((animation) => {
+        const frames = animation.effect.getKeyframes();
+        return frames[0].height && frames[0].height !== frames.at(-1).height;
+      });
+    return {
+      enabled: !matchMedia("(prefers-reduced-motion: reduce)").matches,
+      panel: resizes(dock),
+      composer: resizes(card),
+    };
+  });
+  assert.equal(motion.panel, motion.enabled);
+  assert.equal(motion.composer, motion.enabled);
+  await checkExpanded(true);
+  assert.deepEqual(
+    await composerGeometry(),
+    compact,
+    "expansion preserves the composer surface, padding and button insets",
+  );
+  await capture("03-multiple-expanded");
+  await input.press("Escape");
+  await checkExpanded(false);
+  assert.equal(await input.inputValue(), draft);
+  assert.deepEqual(await composerGeometry(), compact);
+  await composer.getByRole("button", { name: "删除引用", exact: true }).nth(1).click();
+  await chip.nth(1).waitFor({ state: "detached" });
+  assert.equal(await chip.innerText(), "1 · " + phrase);
+  await numbers.nth(1).waitFor({ state: "hidden" });
+  assert.equal(await numbers.innerText(), "1");
+  await checkHighlights(phrase);
+  await toggle.click();
+  await checkExpanded(true);
+  await scrollReader(36);
+  await scrollReader(0);
+  await body.evaluate((height) => {
+    document.body.style.minHeight = height;
+  }, previousHeight);
+  await checkExpanded(true);
+  await thread.locator(".chat-group").first().waitFor();
+  assert.ok(
+    await input.evaluate((el, initial) => el === initial, originalComposer),
+    "expansion keeps the same input",
+  );
+  const panel = await dock.boundingBox();
+  const bounds = await frame.boundingBox();
+  assert.ok(
+    panel.width > 508 && panel.height > 574,
+    "the expanded chat has more room for the conversation",
+  );
+  assert.ok(
+    panel.y >= bounds.y && panel.y + panel.height <= bounds.y + bounds.height,
+    "the expanded chat stays below the Page toolbar and inside the reader",
+  );
+  if (chatStyle)
+    assert.deepEqual(
+      await composerStyle(input),
+      chatStyle,
+      "Page uses the main chat composer styling",
+    );
+  await checkThreadBlur();
+  await checkIdentity(false);
+  await capture("03-history");
+  if (!immersive) {
+    // On first open a portal must not take up a row in the reader before measuring its trigger.
+    const checkMenuAnchor = async (button, menu) => {
+      const anchor = await button.boundingBox();
+      const box = await menu.boundingBox();
+      assert.ok(
+        Math.abs(anchor.y - box.y - box.height - 8) < 1,
+        `expected an 8px gap above the composer button, got ${anchor.y - box.y - box.height}px`,
+      );
+      assert.ok(box.x <= anchor.x && box.x + box.width >= anchor.x + anchor.width);
+      assert.deepEqual(
+        await dock.boundingBox(),
+        panel,
+        "opening a menu leaves the chat window in place",
+      );
+    };
+    const permission = composer.locator(".chat-pill--permission");
+    await permission.click();
+    const choices = reader.locator(".permission-menu");
+    await choices.getByRole("menuitemradio").first().waitFor();
+    await checkMenuAnchor(permission, choices);
+    await page.keyboard.press("Escape");
+    await choices.waitFor({ state: "hidden" });
+    await checkExpanded(true);
+    const model = composer.locator(".chat-composer__model-controls button[aria-haspopup=listbox]");
+    await model.click();
+    await reader.locator(".model-menu__search").waitFor();
+    await checkMenuAnchor(model, reader.locator(".model-menu"));
+    await page.keyboard.press("Escape");
+    await reader.locator(".model-menu").waitFor({ state: "hidden" });
+    await checkExpanded(true);
+  }
+  await toggle.click();
+  await checkExpanded(false);
+
+  await selectReport();
+  await actions.getByRole("button", { name: "在后台聊天中提问" }).click();
+  const background = reader.locator("[data-report-background]");
+  const back = reader.locator("[data-report-back]");
+  assert.equal(
+    await background.locator("[data-chat-composer] > .chat-quote-bar").innerText(),
+    phrase,
+  );
+  const question = background.getByPlaceholder("输入你的问题…");
+  assert.equal(await question.inputValue(), "");
+  if (chatStyle)
+    assert.deepEqual(
+      await composerStyle(question),
+      chatStyle,
+      "Page side chats use the same composer card",
+    );
+  await question.fill("这些数据可以用来比较哪几款产品？");
+  await checkIdentity(true);
+  await verifyReader();
+  await capture("04-background");
+  assert.equal(
+    allSideChats().length,
+    initialSideChatCount,
+    "opening and typing a question must not start a chat",
+  );
+  assert.equal(await chatMark.count(), 0, "an unsent question leaves no badge on the Page");
+  await back.click();
+  await background.waitFor({ state: "hidden" });
+  await checkIdentity(false);
+  assert.equal(
+    allSideChats().length,
+    initialSideChatCount,
+    "dismissing the question creates no task",
+  );
+  assert.ok(
+    await input.evaluate((el, initial) => el === initial, originalComposer),
+    "the main input stays mounted behind a side chat",
+  );
+  assert.equal(await input.inputValue(), draft);
+  assert.equal(
+    await chip.innerText(),
+    "1 · " + phrase,
+    "the original draft remains in the same chat",
+  );
+  if ((await dock.getAttribute("data-expanded")) === "true") await toggle.click();
+  await checkExpanded(false);
+
+  const submissions = () =>
+    f.service.transcriptStore
+      .listEvents(source.profileId, source.id)
+      .filter((event) => event.kind === "user" && event.content.text?.includes(draft));
+  assert.equal(submissions().length, 0);
+  await input.press("Enter");
+  await checkExpanded(true);
+  await thread.locator(".chat-group.is-user").filter({ hasText: draft }).waitFor();
+  await waitUntil(
+    () =>
+      submissions().length &&
+      f.service.workRunCoordinator.getRun(submissions()[0].runId)?.status === "running",
+    "report message in the original chat",
+    12_000,
+  );
+  const submitted = submissions()[0];
+  assert.deepEqual(
+    parseChatAnnotations(submitted.content.text),
+    {
+      body: draft,
+      notes: [{ id: notes[0].id, number: 1, text: phrase, comment }],
+    },
+    "the deleted selection is absent from the parent's message",
+  );
+  const reply = "《" + part.title + "》中，B 的基础版每月比 A 便宜 2 元。";
+  await f.complete(f.service.workRunCoordinator.getRun(submitted.runId), reply);
+  await thread.locator(".chat-group.is-assistant").filter({ hasText: reply }).waitFor();
+  await chip.waitFor({ state: "detached" });
+  await numbers.waitFor({ state: "hidden" });
+  await checkHighlights();
+  assert.equal(await input.inputValue(), "");
+  await verifyReader();
+  await capture("04-answer");
+  await toggle.click();
+  await checkExpanded(false);
+  await capture("04-collapsed");
+
+  await selectReport();
+  await actions.getByRole("button", { name: "在后台聊天中提问" }).click();
+  const prompt = "请解释" + part.title + "中的数据";
+  await question.fill(prompt);
+  await toggle.click();
+  assert.equal(await dock.getAttribute("data-expanded"), "false");
+  assert.equal(await question.inputValue(), prompt);
+  assert.equal(await chatMark.count(), 0);
+  await question.press("Enter");
+  await reader.locator('[data-report-chat][data-expanded="true"]').waitFor();
+  const run = () => f.service.workRunCoordinator.getRun(sideChats()[0]?.generations[0].runId);
+  await waitUntil(
+    () => sideChats()[0]?.generations[0].runId && run()?.status === "running",
+    "report side chat",
+    12_000,
+  );
+  assert.equal(sideChats().length, 1);
+  assert.equal(allSideChats().length, initialSideChatCount + 1);
+  assert.deepEqual(sideChats()[0].selection, {
+    eventId,
+    part: notes[0].part,
+    start: notes[0].start,
+    end: notes[0].end,
+  });
+  const answer = "仅在后台解释" + part.title;
+  await f.complete(run(), answer);
+  await background.getByText(answer, { exact: true }).waitFor();
+  await checkThreadBlur();
+  await verifyReader();
+  await capture("04-background-answer");
+  await back.click();
+  await background.waitFor({ state: "hidden" });
+  await verifyReader();
+  if ((await dock.getAttribute("data-expanded")) === "true") await toggle.click();
+  await checkExpanded(false);
+  await chatMark.waitFor();
+  assert.equal(await numbers.count(), 0, "sent notes no longer appear on the Page");
+  // The same passage can be quoted again while its private chat persists.
+  await selectReport();
+  await actions.getByRole("button", { name: "添加到对话" }).click();
+  await editor.getByPlaceholder("添加可选评论…").fill(comment);
+  await editor.getByRole("button").click();
+  await chip.waitFor();
+  const anchor = await checkBoth();
+  await capture("06-both");
+  if (output) {
+    const box = await frame.boundingBox();
+    await capture("06-both-detail", {
+      x: Math.max(box.x, anchor.x - 250),
+      y: Math.max(box.y, anchor.top - 125),
+      width: 400,
+      height: 210,
+    });
+  }
+  await numbers.click();
+  await reader.getByRole("button", { name: "编辑评论", exact: true }).click();
+  const editing = editor.getByPlaceholder("添加可选评论…");
+  await editing.fill("正在编辑的说明");
+  await checkScroll();
+  assert.equal(
+    await editing.inputValue(),
+    "正在编辑的说明",
+    "scrolling away and back preserves unfinished edits",
+  );
+  await editing.press("Escape");
+  await editor.waitFor({ state: "hidden" });
+  const prefix = await body.evaluateHandle((el) => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "以下价格均为每月费用。";
+    el.before(paragraph);
+    return paragraph;
+  });
+  assert.ok(
+    (await checkBoth()).top > anchor.top,
+    "inserting text before the excerpt moves both markers with it",
+  );
+  await prefix.evaluate((el) => el.remove());
+  assert.equal((await checkBoth()).top, anchor.top);
+  const original = await body.elementHandle();
+  await original.evaluate((el) => {
+    el.textContent = "这份报告使用最新统计数据。";
+  });
+  await numbers.waitFor({ state: "hidden" });
+  await chatMark.waitFor({ state: "hidden" });
+  await checkHighlights();
+  await original.evaluate((el) => {
+    el.textContent = "这份报告使用本地示例数据。";
+  });
+  await checkBoth();
+  const detail = reader.locator(".chat-excerpt-popup.is-detail:visible");
+  await numbers.click();
+  await detail.getByText(comment, { exact: true }).waitFor();
+  const blank = await frame.boundingBox();
+  await page.mouse.click(blank.x + blank.width - 60, blank.y + 100);
+  await detail.waitFor({ state: "hidden" });
+  await verifyReader();
+  const verifyRecoveredMarks = async () => {
+    await body.waitFor();
+    await reader.evaluate((el) =>
+      Promise.all(el.getAnimations().map((animation) => animation.finished)),
+    );
+    await chip.waitFor();
+    assert.equal(await chip.innerText(), "1 · " + phrase);
+    await checkBoth();
+    await numbers.click();
+    await detail.getByText(phrase, { exact: true }).waitFor();
+    await detail.getByText(comment, { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await detail.waitFor({ state: "hidden" });
+    if (pinned) await chatMark.press("Space");
+    else await chatMark.click();
+    await background.getByText(answer, { exact: true }).waitFor();
+    await checkIdentity(true);
+    assert.equal(
+      allSideChats().length,
+      initialSideChatCount + 1,
+      "clicking the marker reuses the saved chat",
+    );
+    await capture("07-badge-reopen");
+    await back.click();
+    await background.waitFor({ state: "hidden" });
+    if ((await dock.getAttribute("data-expanded")) === "true") await toggle.click();
+    await composer.getByRole("button", { name: "删除引用", exact: true }).click();
+    await chip.waitFor({ state: "detached" });
+    await numbers.waitFor({ state: "hidden" });
+    await chatMark.waitFor();
+    await checkHighlights();
+  };
+  if (pinned) {
+    assert.ok(page.url().endsWith("/pinned-pages/" + part.pageId));
+    await page.evaluate(() => localStorage.removeItem("shoggoth.chat.lastActive.v1"));
+    await page.reload();
+    await verifyRecoveredMarks();
+    await toggle.click();
+    await thread.locator(".chat-group.is-assistant").filter({ hasText: reply }).waitFor();
+    await page.getByRole("link", { name: "聊天", exact: true }).click();
+  } else {
+    const close = reader
+      .locator(":scope > header")
+      .getByRole("button", { name: "关闭", exact: true });
+    await close.click();
+    await reader.waitFor({ state: "detached" });
+    await card.getByRole("button", { name: "展开页面 " + part.title }).click();
+    await verifyRecoveredMarks();
+    await close.click();
+  }
+  console.log(
+    "PASS " +
+      mode +
+      " Page markers: numbering, removal, submission, positions, colors, scroll, recovery and private chat",
+  );
+  await reader.waitFor({ state: "detached" });
+  assert.equal(await originalInput.inputValue(), "");
+  const verifyOuterChat = async () => {
+    const rows = root.locator(immersive ? "[data-immersive-message]" : ".chat-thread .chat-group");
+    await rows.filter({ hasText: draft }).waitFor();
+    await rows.filter({ hasText: reply }).waitFor();
+    assert.equal(
+      await rows.filter({ hasText: answer }).count(),
+      0,
+      "the side chat's answer stays private",
+    );
+    assert.equal(submissions().length, 1, "the reader sends just one message to the parent");
+  };
+  await verifyOuterChat();
+  await page.reload();
+  await verifyOuterChat();
+  const row = root
+    .locator(immersive ? "[data-immersive-message]" : ".chat-group")
+    .filter({ has: page.locator('[data-page-artifact="' + part.pageId + '"]') });
+  const reopen = row.getByRole("button", { name: "后台聊天 · " + prompt + " · 已完成" });
+  await reopen.scrollIntoViewIfNeeded();
+  await reopen.getByText(phrase, { exact: true }).waitFor();
+  await capture("05-reopened");
+  await reopen.click();
+  const dialog = page.getByRole("dialog", { name: "后台聊天" });
+  await dialog.getByText(answer, { exact: true }).waitFor();
+  await verifyTextTitle(dialog, f.profile.name);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  console.log(
+    "PASS " +
+      mode +
+      " persistent report, excerpts, shared draft and thread, inline side chat, cancel, send and reopen",
+  );
+}
+
+async function verifyReports(page, preview) {
+  const f = preview.fixture;
+  const run = await f.send(preview.sessionKey.split(":").at(-1), "report-source", "出一份定价报告");
+  const direct = await publishPage(f, run, "direct-pricing-report", "定价报告");
+  await f.complete(run, "定价报告已完成。");
+  await verifyReportSelection(page, preview, false, direct, direct.sourceEventId);
+  // The same Page inside its publishing task belongs to that task's chat.
+  await page.getByRole("button", { name: /^后台任务 · 比较产品 A、B、C 的定价/u }).click();
+  const taskDialog = page.getByRole("dialog", { name: /^比较产品 A、B、C 的定价/u });
+  const taskInput = taskDialog.getByPlaceholder("给这个任务补充或纠正要求…");
+  await taskInput.fill("请核对报价。");
+  await taskDialog.getByRole("button", { name: "展开页面 " + preview.pricingPage.title }).click();
+  const reader = page.locator('[data-modal-variant="reader"]');
+  const taskComposer = reader.locator("[data-report-chat] [data-report-background] textarea");
+  assert.equal(await taskComposer.inputValue(), "请核对报价。");
+  await reader.locator("[data-report-toggle]").click();
+  await reader
+    .locator("[data-report-background] .chat-group")
+    .filter({ hasText: "B 最便宜" })
+    .first()
+    .waitFor();
+  await verifyTextTitle(reader, f.profile.name, "后台任务");
+  await taskComposer.fill("报价含税吗？");
+  await reader
+    .locator(":scope > header")
+    .getByRole("button", { name: "关闭", exact: true })
+    .click();
+  await reader.waitFor({ state: "detached" });
+  assert.equal(await taskInput.inputValue(), "报价含税吗？");
+  await taskInput.press("Escape");
+  await taskDialog.waitFor({ state: "hidden" });
+  assert.equal(
+    await page.locator("[data-chat-composer] textarea:visible").first().inputValue(),
+    "",
+  );
+  console.log("PASS opening a Page inside a task keeps its own chat and draft");
+  const task = f.service.backgroundTaskStore.get(preview.tasks.pricing);
+  await verifyReportSelection(
+    page,
+    preview,
+    true,
+    preview.pricingPage,
+    task.generations[0].report.eventId,
+  );
+  if (process.env.REPORT_PINNED_ONLY === "1") await verifyPinnedRecovery(page, preview, direct);
+}
+
+async function verifyPinnedRecovery(page, preview, first) {
+  const f = preview.fixture,
+    sessions = f.service.chatSessionStore;
+  const other = f.createSession();
+  const run = await f.send(other.sessionKey, "other-report", "其他会话的独立报告");
+  const second = await publishPage(f, run, "other-report", "独立报告");
+  await f.complete(run, "独立报告已完成。");
+  const lookup = await fetch(
+    preview.base + "/__api/pages/detail?id=" + second.pageId + "&metadata=1&chat=1&revision=1",
+  );
+  assert.equal(
+    (await lookup.json()).chat?.sessionKey,
+    "agent:" + f.profile.agentId + ":" + other.sessionKey,
+  );
+  const reader = page.locator("[data-pinned-reader]");
+  const composer = reader.locator("[data-report-chat] [data-chat-composer] textarea:visible");
+  const link = (title) => page.getByRole("link", { name: title, exact: true });
+  await page.goto(preview.base + "/#/pinned-pages/" + second.pageId);
+  await reader.getByRole("button", { name: "固定到导航栏", exact: true }).click();
+  await composer.fill("第二个会话的草稿");
+  await reader.locator("[data-report-toggle]").click();
+  await reader.locator(".chat-group").filter({ hasText: "独立报告已完成。" }).waitFor();
+  await link(first.title).click();
+  await reader.getByRole("heading", { name: new RegExp(first.title) }).waitFor();
+  assert.equal(await composer.inputValue(), "");
+  await composer.fill("第一个会话的草稿");
+  await link(second.title).click();
+  await reader.getByRole("heading", { name: new RegExp(second.title) }).waitFor();
+  assert.equal(await composer.inputValue(), "第二个会话的草稿");
+  await link(first.title).click();
+  await reader.getByRole("heading", { name: new RegExp(first.title) }).waitFor();
+  assert.equal(await composer.inputValue(), "第一个会话的草稿");
+  // Remove only the isolated fixture's second session. A previously active
+  // chat with the very same agent must never be used as its substitute.
+  const deletion = sessions.requestDelete(other.sessionKey, "delete-other-report", Date.now());
+  sessions.completeRemoteOperation(deletion.operationId);
+  const before = sessions.listSessions().length;
+  await link(second.title).click();
+  const start = reader.getByRole("button", { name: "用这份报告新建对话" });
+  await start.waitFor();
+  assert.equal(await composer.count(), 0);
+  assert.equal(sessions.listSessions().length, before);
+  await start.click();
+  await reader.locator(".chat-quote-bar__text").filter({ hasText: second.title }).waitFor();
+  assert.equal(await composer.inputValue(), "");
+  await composer.fill("新聊天的草稿");
+  await link(first.title).click();
+  await reader.getByRole("heading", { name: new RegExp(first.title) }).waitFor();
+  assert.equal(await composer.inputValue(), "第一个会话的草稿");
+  await link(second.title).click();
+  await reader.getByRole("heading", { name: new RegExp(second.title) }).waitFor();
+  assert.equal(await composer.inputValue(), "新聊天的草稿");
+  await page.reload();
+  await composer.waitFor();
+  assert.equal(sessions.listSessions().length, before + 1);
+  console.log(
+    "PASS pinned readers isolate drafts and create a replacement only on request, keeping the new binding after reload",
+  );
+}
 
 async function run() {
   const multiline = [
@@ -161,6 +1148,10 @@ app.on('window-all-closed', () => app.quit());`,
     }, preview.sessionKey);
     await page.goto(preview.url);
     await page.reload();
+    if (process.env.REPORT_SELECTION_ONLY === "1" || process.env.REPORT_PINNED_ONLY === "1") {
+      await verifyReports(page, preview);
+      return;
+    }
     const screenshot = async (name, target = page) => {
       if (!screenshots) return;
       fs.mkdirSync(screenshots, { recursive: true });
@@ -286,8 +1277,8 @@ app.on('window-all-closed', () => app.quit());`,
     assert.equal(await confirmComment.count(), 1, "the text editor has only its confirm button");
     assert.equal(
       await confirmComment.locator("svg path").getAttribute("d"),
-      "M12 6v12M6 12h12",
-      "the confirm button shows a bare plus",
+      "M12 4v16M4 12h16",
+      "the confirm button shows the shared bare plus",
     );
     await comment.fill("重开 App 时也会先显示吗？");
     await screenshot("02-comment");
@@ -382,6 +1373,9 @@ app.on('window-all-closed', () => app.quit());`,
     await screenshot("inline-remove", mainComposer);
     const inlineRemovals = mainComposer.getByRole("button", { name: "删除引用", exact: true });
     await inlineRemovals.nth(1).click();
+    await mainComposer.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     assert.equal(
       await page.locator(".chat-excerpt-popup.is-detail").count(),
       0,
@@ -440,6 +1434,7 @@ app.on('window-all-closed', () => app.quit());`,
     await ask.click();
     const dialog = page.getByRole("dialog", { name: "后台聊天" });
     await dialog.waitFor();
+    await verifyTextTitle(dialog, f.profile.name);
     const dialogGeometry = (modal) => {
       const rect = modal.getBoundingClientRect(),
         style = getComputedStyle(modal);
@@ -469,20 +1464,29 @@ app.on('window-all-closed', () => app.quit());`,
       name: `后台聊天 · ${firstQuestion}`,
       exact: true,
     });
-    const verifySideBadgeColors = async () => {
-      const { badge, navigation } = await sideBadge.evaluate((el) => {
-        const style = getComputedStyle(el);
-        const fill = getComputedStyle(document.querySelector(".nav-blob-fill"));
-        const active = getComputedStyle(document.querySelector(".nav-link.active"));
-        return {
-          badge: [style.backgroundColor, style.color],
-          navigation: [fill.backgroundColor, active.color],
-        };
-      });
-      assert.deepEqual(
-        badge,
-        navigation,
-        "the badge matches the active navigation item's background and icon colors",
+    const verifySideBadge = async () => {
+      await verifyChatMark(sideBadge);
+      // The scroll handler lays out marks on the next frame. Compare all three
+      // boxes in a single frame after that pass, including after scrollIntoView.
+      const number = page.locator(".chat-excerpt-mark:not(.is-chat):visible").first();
+      const [reference, chat, text] = await page.evaluate(
+        async (nodes) => {
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          return nodes.map((node) => node.getBoundingClientRect().toJSON());
+        },
+        await Promise.all([number, sideBadge, boldText].map((locator) => locator.elementHandle())),
+      );
+      assert.ok(
+        reference &&
+          chat &&
+          text &&
+          Math.abs(chat.x - reference.x) < 1 &&
+          Math.abs(chat.x + 8 - text.x - text.width) < 2 &&
+          Math.abs(reference.y + reference.height - text.y) < 2 &&
+          Math.abs(chat.y - text.y - text.height) < 2,
+        "the reference sits above and the background chat below the same selection end",
       );
     };
     const questionInput = dialog.getByPlaceholder("输入你的问题…");
@@ -565,6 +1569,7 @@ app.on('window-all-closed', () => app.quit());`,
     const firstQuote = dialog.locator(".chat-quote-ref").filter({ hasText: phrase });
     const verifyFirstMessage = async () => {
       await firstQuote.waitFor();
+      await verifyTextTitle(dialog, f.profile.name);
       const layout = await dialog.evaluate(dialogGeometry);
       assert.ok(
         layout.height >= 800 && layout.footerAtBottom,
@@ -631,24 +1636,11 @@ app.on('window-all-closed', () => app.quit());`,
     const sourceGroup = page.locator(".chat-group").filter({ has: sideCard });
     await sourceGroup.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await sideBadge.waitFor();
-    await verifySideBadgeColors();
+    await verifySideBadge();
     assert.equal(
       await page.locator(".chat-excerpt-mark.is-chat").count(),
       1,
       "only the selected background chat gets a badge",
-    );
-    const referenceMark = await page
-      .locator(".chat-excerpt-mark:not(.is-chat):visible")
-      .first()
-      .boundingBox();
-    const chatMark = await sideBadge.boundingBox();
-    assert.ok(
-      referenceMark &&
-        chatMark &&
-        Math.abs(chatMark.y - referenceMark.y) < 1 &&
-        Math.abs(chatMark.x - referenceMark.x) >= referenceMark.width &&
-        Math.abs(chatMark.x - referenceMark.x) <= referenceMark.width + 2,
-      "badges for the same text sit side by side above the selection",
     );
     await screenshot("36-background-chat-badge", sourceGroup);
     await screenshot("14-side-chat-card", sideCard);
@@ -716,6 +1708,7 @@ app.on('window-all-closed', () => app.quit());`,
     await dialog.getByPlaceholder("添加可选评论…").press("Enter");
     const sideRemove = sideStrip.getByRole("button", { name: "删除引用", exact: true }).first();
     await sideRemove.press("Enter");
+    await sidePreviews.nth(1).waitFor({ state: "detached" });
     assert.deepEqual(await sidePreviews.allInnerTexts(), ["1 · " + sideSource]);
     await addModalNote(dialog, optionalSource);
     const sideChips = ["1 · " + sideSource, "2 · " + optionalSource];
@@ -1170,10 +2163,11 @@ app.on('window-all-closed', () => app.quit());`,
       el.scrollIntoView({ block: "center", behavior: "instant" }),
     );
     await sideBadge.waitFor();
-    await verifySideBadgeColors();
+    await verifySideBadge();
     await screenshot("37-immersive-background-chat-badge", immersiveSideRow);
     await sideBadge.press("Space");
     await dialog.getByText("缓存保存最近读过的会话列表", { exact: false }).first().waitFor();
+    await verifyTextTitle(dialog, f.profile.name);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     await choose("后台健康检查");
@@ -1222,6 +2216,56 @@ app.on('window-all-closed', () => app.quit());`,
       (top) => document.querySelector(".chat-thread")?.scrollTop < top,
       previousScroll,
     );
+    // Center the selected text independently of the height of its task cards.
+    await boldText.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await boldText.hover();
+    await sideBadge.waitFor();
+    await verifySideBadge();
+    // Simulate earlier history settling without a DOM insertion, scroll or window resize.
+    const shifts = await sideBadge.evaluate(
+      async (button, source) => {
+        const viewport = button.closest("[data-chat-media-viewport]");
+        const row = source.closest(".chat-group");
+        const measure = async (padding) => {
+          row.style.paddingTop = padding;
+          for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+          return {
+            text: source.getBoundingClientRect().top,
+            mark: button.getBoundingClientRect().top,
+            visible: button.getClientRects().length > 0,
+            scroll: viewport.scrollTop,
+          };
+        };
+        viewport.style.overflowAnchor = "none";
+        const results = [
+          await measure(""),
+          await measure("60px"),
+          await measure("100vh"),
+          await measure(""),
+        ];
+        viewport.style.overflowAnchor = "";
+        return results;
+      },
+      await boldText.elementHandle(),
+    );
+    const [initial, moved, outside, restored] = shifts;
+    assert.ok(
+      initial.visible &&
+        shifts.every((s) => s.scroll === initial.scroll) &&
+        moved.text - initial.text === 60,
+    );
+    assert.ok(
+      moved.visible && Math.abs(moved.mark - initial.mark - 60) < 1,
+      "the badge follows a reflowed selection",
+    );
+    assert.ok(
+      outside.text > desktopViewport.height && !outside.visible,
+      "an offscreen selection leaves no floating badge",
+    );
+    assert.ok(
+      restored.visible && restored.mark === initial.mark,
+      "the badge returns with its text",
+    );
     const saveNote = async (text, note = "") => {
       await choose(text);
       await add.click();
@@ -1254,9 +2298,23 @@ app.on('window-all-closed', () => app.quit());`,
       metrics.overflow > 80 && metrics.bar === 0 && metrics.style === "none",
       "many chips overflow without a scrollbar gutter",
     );
+    const checkFade = async (left, right) => {
+      await page.waitForFunction(
+        ({ left, right }) => {
+          const el = document.querySelector(".chat-excerpt-strip");
+          return (
+            el?.hasAttribute("data-scrolled") === left && el.hasAttribute("data-more") === right
+          );
+        },
+        { left, right },
+      );
+      assert.match(await strip.evaluate((el) => getComputedStyle(el).maskImage), /linear-gradient/);
+    };
+    await checkFade(false, true);
     await strip.hover();
     await page.mouse.wheel(0, 88);
     await page.waitForFunction(() => document.querySelector(".chat-excerpt-strip")?.scrollLeft > 0);
+    await checkFade(true, true);
     const scrolledLeft = await strip.evaluate((el) => el.scrollLeft);
     await page.mouse.wheel(60, 0);
     await page.waitForFunction(
@@ -1272,6 +2330,7 @@ app.on('window-all-closed', () => app.quit());`,
       }),
       "wheel at the far end is released to its parent",
     );
+    await checkFade(true, false);
     await page.mouse.move(80, 70);
     await page.keyboard.press("Escape");
     await screenshot("08-scroll-strip");
@@ -1590,6 +2649,7 @@ app.on('window-all-closed', () => app.quit());`,
     await hint.waitFor();
     assert.deepEqual(await hint.locator("dd").allTextContents(), ["笔记里写着", "22"]);
     await screenshot("13-immersive-reply");
+    await verifyReports(page, preview);
     console.log(
       "PASS 800px adaptive side-chat dialog, in-dialog selection and comments, exact selection and whole-message copy, successful and failed side-chat sends, child-only replies",
     );
@@ -1603,8 +2663,11 @@ app.on('window-all-closed', () => app.quit());`,
     console.error(error);
     if (page) {
       console.error((await page.locator("body").innerText()).slice(-2700));
-      if (screenshots)
-        await page.screenshot({ path: path.join(screenshots, "failure.png") }).catch(() => {});
+      const failureDir = screenshots || process.env.REPORT_SELECTION_SHOTS;
+      if (failureDir) {
+        fs.mkdirSync(failureDir, { recursive: true });
+        await page.screenshot({ path: path.join(failureDir, "failure.png") }).catch(() => {});
+      }
     }
     throw error;
   } finally {

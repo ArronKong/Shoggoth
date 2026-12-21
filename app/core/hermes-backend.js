@@ -1312,6 +1312,8 @@ class HermesBackend extends AgentBackend {
         readStates: false,
       },
       surfaces: {
+        userCognition: true,
+        userCognitionProjection: true,
         chat: true,
         agents: true,
         models: true,
@@ -1319,6 +1321,7 @@ class HermesBackend extends AgentBackend {
         usage: true,
         oauth: true,
         dashboardRuns: false,
+        dashboardDesign: false,
         agentHarness: false,
         agentReconnect: this._supportsProfileReconnect(),
         cron: { kind: "hermes" },

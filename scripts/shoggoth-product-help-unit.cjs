@@ -68,7 +68,6 @@ test("目录的操作引用真实工具，搜索覆盖中英文别名、自然�
     ["灵感是什么", "inspiration"],
     ["定时执行", "cron"],
     ["scheduled tasks", "cron"],
-    ["Kanban", "kanban"],
     ["API Key", "models"],
     ["长期记忆", "memory"],
     ["你能做什么？", "overview"],
@@ -89,6 +88,32 @@ test("目录的操作引用真实工具，搜索覆盖中英文别名、自然�
   assert.equal(bounded.items.length, 2);
   assert.equal(bounded.truncated, true);
   assert.match(searchProductHelp({ query: "Cron", locale: "en" }).items[0].title, /Scheduled/);
+});
+
+test("中英文帮助及当前工具清单都不提供看板入口", async () => {
+  const f = fixture();
+  const boardEntry = /kanban|看板|任务卡|#\/tasks/iu;
+  assert.doesNotMatch(JSON.stringify(PRODUCT_HELP_CATALOG), boardEntry);
+  for (const locale of ["zh-CN", "en"]) {
+    assert.doesNotMatch(
+      JSON.stringify(await f.service.get({ featureId: "overview", locale }, f.authority)),
+      boardEntry,
+    );
+    for (const query of ["看板", "任务卡", "任务板", "Kanban", "board", "task cards"]) {
+      assert.deepEqual(searchProductHelp({ query, locale }).items, [], query);
+    }
+  }
+  for (const authority of [f.authority, { ...f.authority, federationClient: "hermes" }]) {
+    await assert.rejects(() => f.service.get({ featureId: "kanban" }, authority), {
+      code: "MCP_TOOL_NOT_FOUND",
+    });
+    const capabilities = await f.service.currentCapabilities(authority);
+    assert.ok(capabilities.tools.some((item) => item.tool === "app_state_get"));
+    assert.deepEqual(
+      capabilities.tools.filter((item) => boardEntry.test(item.tool)),
+      [],
+    );
+  }
 });
 
 test("SparkNotes 正式名称、中英文简称、大小写和常用变体命中同一功能", () => {

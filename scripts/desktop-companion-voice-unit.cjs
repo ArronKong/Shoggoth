@@ -551,6 +551,29 @@ function interruptibleMic(duplex = false) {
   const feed = (mic, speaker) => processor.process([[mic], [speaker]]);
   return { sent, feed, control: (data) => processor.port.onmessage({ data }) };
 }
+test("real-time speech ends adaptively while hesitant and duplex speech retain a longer pause", () => {
+  for (const [segments, wait, duplex] of [
+    [[12], 16],
+    [[70], 21],
+    [[10, 10, 10], 26],
+    [[12], 26, true],
+  ]) {
+    const { sent, feed } = interruptibleMic(duplex);
+    const quiet = new Float32Array(320),
+      voice = quiet.map(() => 0.17);
+    segments.forEach((frames, i) => {
+      for (let n = 0; n < frames; n++) feed(i % 2 ? quiet : voice);
+    });
+    for (let i = 0; i < wait - 1; i++) feed(quiet);
+    assert.equal(
+      sent.some((msg) => msg.type === "turn"),
+      false,
+    );
+    feed(quiet);
+    assert.equal(sent.at(-1).type, "turn");
+    assert.equal(sent.at(-1).quietMs, wait * 20);
+  }
+});
 test("barge-in suppresses delayed playback leakage, but hears a different voice during that playback", () => {
   const { sent, feed, control } = interruptibleMic();
   const quiet = new Float32Array(320);
@@ -593,4 +616,27 @@ test("native Live clocks the microphone after local silence and stops transmitti
   control("idle");
   for (let i = 0; i < 30; i++) feed(quiet);
   assert.equal(sent.length, 1);
+});
+
+test("disconnect drops partial user speech and duplex tail without muting the next sentence", () => {
+  for (const duplex of [false, true]) {
+    const { sent, feed, control } = interruptibleMic(duplex);
+    const quiet = new Float32Array(320),
+      voice = quiet.map(() => 0.17);
+    for (let i = 0; i < 15; i++) feed(voice);
+    assert.equal(sent[0].type, "speaking");
+    control("discard");
+    if (duplex) {
+      control("pause");
+      control("resume");
+    }
+    sent.length = 0;
+    for (let i = 0; i < 30; i++) feed(voice);
+    for (let i = 0; i < 3100; i++) feed(quiet);
+    assert.equal(sent.length, 0);
+    for (let i = 0; i < 11; i++) feed(voice);
+    for (let i = 0; i < 28; i++) feed(quiet);
+    assert.equal(sent[0].type, "speaking");
+    assert.equal(sent.filter((m) => m.type === "turn").length, 1);
+  }
 });

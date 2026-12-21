@@ -3,15 +3,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type Ref,
 } from "react";
+import { useComposerMenuPortal } from "../lib/useComposerPopupPosition";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import "./ChatThinkFastMenu.css";
 
-// 与 composer 脸面 .chat-pill--think 的 background-image 同一 15px 脑图标（ChatPage.css）。
 function BrainIcon() {
   return (
     <svg
@@ -20,85 +19,23 @@ function BrainIcon() {
       height="15"
       viewBox="0 0 16 16"
       fill="none"
+      stroke="currentColor"
+      strokeWidth="1.28"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path
-        d="M4.66699 9.33301C3.56243 9.33301 2.66699 10.2284 2.66699 11.333C2.66699 12.4376 3.56243 13.333 4.66699 13.333C4.90075 13.333 5.12514 13.2929 5.33366 13.2192"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M2.84226 10.4032C1.94918 9.97231 1.33301 9.05817 1.33301 8.00017C1.33301 7.19237 1.69216 6.46851 2.2595 5.97949"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M2.28035 5.92514C2.10327 5.6604 2 5.34209 2 4.99967C2 4.0792 2.74619 3.33301 3.66667 3.33301C4.04194 3.33301 4.38825 3.45703 4.66683 3.66634"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M4.82545 3.70989C4.72382 3.49444 4.66699 3.25369 4.66699 2.99967C4.66699 2.0792 5.41319 1.33301 6.33366 1.33301C7.25413 1.33301 8.00033 2.0792 8.00033 2.99967V13.333"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M5.33301 13.333C5.33301 14.0694 5.92996 14.6663 6.66634 14.6663C7.40274 14.6663 7.99967 14.0694 7.99967 13.333"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M8 4.66699C8 5.77156 8.8954 6.66699 10 6.66699"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M11.3337 9.33301C12.4383 9.33301 13.3337 10.2284 13.3337 11.333C13.3337 12.4376 12.4383 13.333 11.3337 13.333C11.0999 13.333 10.8755 13.2929 10.667 13.2192"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M13.1572 10.4032C14.0503 9.97231 14.6665 9.05817 14.6665 8.00017C14.6665 7.19237 14.3073 6.46851 13.74 5.97949"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M13.7195 5.92514C13.8965 5.6604 13.9998 5.34209 13.9998 4.99967C13.9998 4.0792 13.2536 3.33301 12.3331 3.33301C11.9579 3.33301 11.6115 3.45703 11.333 3.66634"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M8 2.99967C8 2.0792 8.7462 1.33301 9.66667 1.33301C10.5871 1.33301 11.3333 2.0792 11.3333 2.99967C11.3333 3.25369 11.2765 3.49444 11.1749 3.70989"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M10.6667 13.333C10.6667 14.0694 10.0697 14.6663 9.33333 14.6663C8.59693 14.6663 8 14.0694 8 13.333"
-        stroke="currentColor"
-        strokeWidth="1.28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <path d="M4.66699 9.33301C3.56243 9.33301 2.66699 10.2284 2.66699 11.333C2.66699 12.4376 3.56243 13.333 4.66699 13.333C4.90075 13.333 5.12514 13.2929 5.33366 13.2192" />
+      <path d="M2.84226 10.4032C1.94918 9.97231 1.33301 9.05817 1.33301 8.00017C1.33301 7.19237 1.69216 6.46851 2.2595 5.97949" />
+      <path d="M2.28035 5.92514C2.10327 5.6604 2 5.34209 2 4.99967C2 4.0792 2.74619 3.33301 3.66667 3.33301C4.04194 3.33301 4.38825 3.45703 4.66683 3.66634" />
+      <path d="M4.82545 3.70989C4.72382 3.49444 4.66699 3.25369 4.66699 2.99967C4.66699 2.0792 5.41319 1.33301 6.33366 1.33301C7.25413 1.33301 8.00033 2.0792 8.00033 2.99967V13.333" />
+      <path d="M5.33301 13.333C5.33301 14.0694 5.92996 14.6663 6.66634 14.6663C7.40274 14.6663 7.99967 14.0694 7.99967 13.333" />
+      <path d="M8 4.66699C8 5.77156 8.8954 6.66699 10 6.66699" />
+      <path d="M11.3337 9.33301C12.4383 9.33301 13.3337 10.2284 13.3337 11.333C13.3337 12.4376 12.4383 13.333 11.3337 13.333C11.0999 13.333 10.8755 13.2929 10.667 13.2192" />
+      <path d="M13.1572 10.4032C14.0503 9.97231 14.6665 9.05817 14.6665 8.00017C14.6665 7.19237 14.3073 6.46851 13.74 5.97949" />
+      <path d="M13.7195 5.92514C13.8965 5.6604 13.9998 5.34209 13.9998 4.99967C13.9998 4.0792 13.2536 3.33301 12.3331 3.33301C11.9579 3.33301 11.6115 3.45703 11.333 3.66634" />
+      <path d="M8 2.99967C8 2.0792 8.7462 1.33301 9.66667 1.33301C10.5871 1.33301 11.3333 2.0792 11.3333 2.99967C11.3333 3.25369 11.2765 3.49444 11.1749 3.70989" />
+      <path d="M10.6667 13.333C10.6667 14.0694 10.0697 14.6663 9.33333 14.6663C8.59693 14.6663 8 14.0694 8 13.333" />
     </svg>
   );
 }
@@ -180,7 +117,7 @@ export default function ChatThinkFastMenu({
   const popupBoltRef = useRef<SVGSVGElement>(null);
   const fastAnimationsRef = useRef<Animation[]>([]);
   const previousFastRef = useRef(fastOn);
-  const [popupStyle, setPopupStyle] = useState<CSSProperties>({});
+  const { popupStyle, host } = useComposerMenuPortal(open, triggerRef, 288);
   const [dragPosition, setDragPosition] = useState<number | null>(null);
   const [pendingLevel, setPendingLevel] = useState<string | null>(null);
   const [animateThumb, setAnimateThumb] = useState(true);
@@ -273,44 +210,22 @@ export default function ChatThinkFastMenu({
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (host) event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, !!host);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, !!host);
     };
-  }, [open]);
+  }, [open, host]);
 
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const position = () => {
-      const rect = triggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const width = Math.min(288, window.innerWidth - 36);
-      setPopupStyle({
-        position: "fixed",
-        left: Math.max(18, Math.min(rect.left, window.innerWidth - width - 18)),
-        bottom: Math.max(18, window.innerHeight - rect.top + 8),
-        maxHeight: Math.max(0, rect.top - 26),
-        width,
-      });
-    };
-    position();
-    window.addEventListener("resize", position);
-    document.addEventListener("scroll", position, true);
-    return () => {
-      window.removeEventListener("resize", position);
-      document.removeEventListener("scroll", position, true);
-    };
-  }, [open]);
 
   if (stepCount === 0 && !fastCapable) return null;
 
@@ -453,11 +368,12 @@ export default function ChatThinkFastMenu({
         aria-expanded={open}
         title={`${t("chat.effortLabel")}: ${faceLabel}${fastOn ? ` · ${t("chat.fastLabel")}` : ""}`}
       >
-        {fastOn && (
-          <span className="chat-pill--think-fast__bolt" aria-hidden="true">
-            <BoltIcon iconRef={faceBoltRef} />
-          </span>
-        )}
+        <span
+          className={`chat-pill--think-fast__icon${fastOn ? " chat-pill--think-fast__bolt" : ""}`}
+          aria-hidden="true"
+        >
+          {fastOn ? <BoltIcon iconRef={faceBoltRef} /> : <BrainIcon />}
+        </span>
         <span className="chat-pill--think-fast__label">{faceLabel}</span>
       </button>
       {open &&
@@ -562,7 +478,7 @@ export default function ChatThinkFastMenu({
               </div>
             )}
           </div>,
-          document.body,
+          host ?? document.body,
         )}
     </span>
   );

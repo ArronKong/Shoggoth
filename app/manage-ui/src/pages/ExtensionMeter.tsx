@@ -498,7 +498,7 @@ export default function ExtensionMeter({ agents, available, revision, version }:
     });
   const choose = (id: string, runId: string | null = null) => setSelection({ id, runId });
   return (
-    <div className={s.page} data-extension-meter="" aria-busy={loading}>
+    <div className={s.page} data-extension-meter="" data-page-scroll="" aria-busy={loading}>
       <div className={s.filters}>
         {agent && (
           <div>

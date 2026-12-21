@@ -2,6 +2,7 @@
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
 
 const { executionTimeoutMs, isExecutionTimeoutMs } = require("../execution-timeout");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 
 const { imageAttachments } = require("./chat-attachments");
@@ -119,8 +120,8 @@ const TOOL_KINDS = new Set([
 const TOOL_STATUSES = new Set(["pending", "in_progress", "completed", "failed"]);
 const PLAN_PRIORITIES = new Set(["high", "medium", "low"]);
 const PLAN_STATUSES = new Set(["pending", "in_progress", "completed"]);
-const MAX_ASSISTANT_MESSAGE_BYTES = 1024 * 1024;
-const MAX_TURN_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+const { MESSAGE_BYTES: MAX_ASSISTANT_MESSAGE_BYTES } = require("./runtime-capacity");
+const MAX_TURN_TRANSCRIPT_BYTES = MAX_ASSISTANT_MESSAGE_BYTES;
 const MAX_TURN_MESSAGES = 1024;
 const SESSION_UPDATE_KINDS = new Set([
   "user_message_chunk",
@@ -2360,7 +2361,9 @@ class GrokBuildRuntimeHost {
         hostError("RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "Grok Build turn acceptance is unknown"),
       );
     }
-    return Promise.resolve({ session: this._projectSession(session, input.includeTurns === true) });
+    return Promise.resolve({
+      session: projectLedgerSession(this.ledger, session, input, this._projectSession.bind(this)),
+    });
   }
 
   sessionList(input = {}) {
@@ -3047,11 +3050,10 @@ class GrokBuildRuntimeHost {
         ? update.messageId
         : `grok-message-${active.turnId}-${active.implicitMessageIndex}`;
       const previous = active.messages.get(itemId) || "";
-      const combined = `${previous}${text}`;
-      const combinedBytes = Buffer.byteLength(combined, "utf8");
-      const nextTotal = active.messageBytes - Buffer.byteLength(previous, "utf8") + combinedBytes;
+      // Each chunk is already validated as well-formed UTF-8. Count each
+      // once, without flattening the full accumulated string per delta.
+      const nextTotal = active.messageBytes + Buffer.byteLength(text, "utf8");
       if (
-        combinedBytes > MAX_ASSISTANT_MESSAGE_BYTES ||
         nextTotal > MAX_TURN_TRANSCRIPT_BYTES ||
         (!active.messages.has(itemId) && active.messageOrder.length >= MAX_TURN_MESSAGES)
       ) {
@@ -3061,7 +3063,7 @@ class GrokBuildRuntimeHost {
         );
       }
       if (!active.messages.has(itemId)) active.messageOrder.push(itemId);
-      active.messages.set(itemId, combined);
+      active.messages.set(itemId, previous + text);
       active.messageBytes = nextTotal;
       this._publish({ ...common, type: "text_delta", itemId, delta: text });
       return;

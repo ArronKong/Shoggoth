@@ -11,6 +11,7 @@ const {
   validateRuntimeContextUsage,
   validateRuntimeContextCapabilities,
 } = require("./runtime-context-usage");
+const { validRunUsageBreakdown } = require("./run-usage-breakdown");
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_ITEM_BYTES = 48 * 1024;
@@ -33,6 +34,7 @@ const WORK_RUN_SOURCES = new Set([
   "inspiration",
   "compaction",
   "proactive",
+  "watch",
   "automation",
 ]);
 const WORK_RUN_STATUSES = new Set([
@@ -506,6 +508,12 @@ function validateChatServiceParams(method, params) {
       ["sessionKey", "cursor", "limit", "startup"],
       (value) => validUuid(value.sessionKey) && validStartupHistoryOwner(value.startup, true),
     );
+  } else if (method === "chat.history" && Object.hasOwn(params || {}, "cronReportRunId")) {
+    validatePageParams(
+      params,
+      ["sessionKey", "cursor", "limit", "cronReportRunId"],
+      (value) => validUuid(value.sessionKey) && validOpaqueId(value.cronReportRunId),
+    );
   } else if (method === "chat.history") {
     validatePageParams(
       params,
@@ -631,7 +639,13 @@ function validateChatServiceParams(method, params) {
             validRunListScope(value.scope))),
     );
   } else if (method === "run.get") {
-    if (!exactObject(params, ["runId"]) || !validOpaqueId(params.runId)) failParams();
+    const withUsage = Object.hasOwn(params || {}, "includeUsage");
+    if (
+      !exactObject(params, withUsage ? ["runId", "includeUsage"] : ["runId"]) ||
+      (withUsage && params.includeUsage !== true) ||
+      !validOpaqueId(params.runId)
+    )
+      failParams();
   } else if (method === "run.subscribe") {
     if (
       !exactObject(params, ["runId", "streamId", "afterSeq", "limit"]) ||
@@ -1513,8 +1527,11 @@ function validateChatServiceResult(method, result) {
   if (method === "run.list")
     return markValidatedChatResult(method, validatePageResult(result, "runs", validateRun));
   if (method === "run.get") {
-    if (!exactObject(result, ["run"])) failResponse();
-    return { run: validateRun(result.run) };
+    const withUsage = Object.hasOwn(result || {}, "usageBreakdown");
+    if (!exactObject(result, withUsage ? ["run", "usageBreakdown"] : ["run"])) failResponse();
+    const usageBreakdown = withUsage && cloneCanonical(result.usageBreakdown);
+    if (withUsage && !validRunUsageBreakdown(usageBreakdown)) failResponse();
+    return { run: validateRun(result.run), ...(withUsage && { usageBreakdown }) };
   }
   if (method === "run.subscribe") return validateRunSubscribeResult(result);
   if (method === "run.approval.respond" || method === "run.input.respond") {

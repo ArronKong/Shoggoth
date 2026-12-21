@@ -115,7 +115,13 @@ function providerConfigAlias(provider) {
   return `shoggoth_${digest}`;
 }
 
+function customResponseRoot(root) {
+  // Also handle providers saved before the official root was normalized on save.
+  return root === "https://api.openai.com" ? OPENAI_RESPONSES_BASE_URL : root;
+}
+
 function runtimeProviderBaseUrl(provider) {
+  if (provider.kind === "custom-responses") return customResponseRoot(provider.baseUrl);
   return provider.kind === "openai-api-key" ? OPENAI_RESPONSES_BASE_URL : provider.baseUrl;
 }
 
@@ -951,6 +957,8 @@ module.exports = {
   MANAGED_CONFIG,
   OPENAI_API_KEY_ENV,
   OPENAI_RESPONSES_BASE_URL,
+  customResponseRoot,
+  runtimeProviderBaseUrl,
   PROVIDER_ENV_PATTERN,
   configOverridesFor,
   mcpBootstrapReceipt,

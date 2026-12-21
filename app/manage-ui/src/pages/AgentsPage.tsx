@@ -1,3 +1,4 @@
+import { IconClose, IconPlus } from "../components/ActionIcons";
 import {
   measureTelemetry,
   runtimeTelemetryType,
@@ -75,6 +76,7 @@ import AgentDefaultModel from "./agents/AgentDefaultModel";
 import { useAgentModelSettings } from "./agents/useAgentModelSettings";
 import AgentMainModelField from "./agents/AgentMainModelField";
 import AgentModelCards from "./agents/AgentModelCards";
+import AgentSetupMarkdown from "./agents/AgentSetupMarkdown";
 import { codexScheduleLabel } from "../lib/codexAutomationSchedule";
 import s from "./AgentsPage.module.css";
 
@@ -103,7 +105,6 @@ const SHOW_HEARTBEAT_SETTINGS = false;
 const SETUP_FILE_ORDER = new Map([
   ["SOUL.MD", 0],
   ["USER.MD", 1],
-  ["HEARTBEAT.MD", 2],
 ]);
 
 // agent 的 model 字段是 "<provider>/<modelId>"（modelId 自身可能还含 "/"，如
@@ -578,6 +579,12 @@ export default function AgentsPage() {
     } finally {
       if (fileRequestGuard.isCurrent(ticket, target)) setFileLoading(false);
     }
+  };
+
+  const cancelFileEdit = () => {
+    if (savingFile) return;
+    setFileContent(fileOrigRef.current);
+    setFileEditing(false);
   };
 
   const saveFile = async () => {
@@ -1429,7 +1436,8 @@ export default function AgentsPage() {
           </p>
           {canCreateAgent ? (
             <button type="button" className="btn-primary" onClick={() => setCreating(true)}>
-              + {createLabel}
+              <IconPlus />
+              {createLabel}
             </button>
           ) : (
             <button type="button" className="btn-primary" onClick={() => void refresh()}>
@@ -1441,7 +1449,7 @@ export default function AgentsPage() {
 
       {/* 首页：横滑卡片列表。closing 时也渲染——收起形变要靠它量出卡片落点 */}
       {(!selectedId || closing) && agents.length > 0 && (
-        <div className={s.deck} ref={deckRef}>
+        <div className={s.deck} ref={deckRef} data-page-scroll="horizontal">
           {agents.map((a, i) => (
             <button
               key={a.id}
@@ -1467,7 +1475,7 @@ export default function AgentsPage() {
               title={createLabel}
             >
               <span className={s.cardNewPlus} aria-hidden="true">
-                +
+                <IconPlus size={24} />
               </span>
               <span className={s.cardNewLabel}>{createLabel}</span>
             </button>
@@ -1533,13 +1541,12 @@ export default function AgentsPage() {
 
             <button
               type="button"
+              data-icon-button=""
               className={s.panelClose}
               onClick={closeDetail}
               aria-label={t("common.close")}
             >
-              <svg viewBox="0 0 32 32" aria-hidden="true">
-                <path d="M10 10 L22 22 M22 10 L10 22" />
-              </svg>
+              <IconClose size={22} />
             </button>
           </header>
 
@@ -1696,7 +1703,7 @@ export default function AgentsPage() {
                                       title={t("agents.fallbackRemove", { model: ref })}
                                       onClick={() => toggleFallback(ref)}
                                     >
-                                      ×
+                                      <IconClose size={14} />
                                     </button>
                                   </span>
                                 </span>
@@ -1860,15 +1867,25 @@ export default function AgentsPage() {
                               <span className={s.suFileDesc}>{fileDesc(activeFile)}</span>
                             </span>
                           </FileHeading>
-                          {fileEditing && !fileReadOnly && (
-                            <button
-                              type="button"
-                              className={s.saveBtn}
-                              onClick={saveFile}
-                              disabled={savingFile || fileLoading}
-                            >
-                              {savingFile ? t("common.saving") : t("common.save")}
-                            </button>
+                          {fileEditing && !fileReadOnly && !fileLoading && (
+                            <div className={s.suActions}>
+                              <button
+                                type="button"
+                                className={s.pillBtnGhost}
+                                onClick={cancelFileEdit}
+                                disabled={savingFile}
+                              >
+                                {t("common.cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                className={s.saveBtn}
+                                onClick={saveFile}
+                                disabled={savingFile}
+                              >
+                                {savingFile ? t("common.saving") : t("common.save")}
+                              </button>
+                            </div>
                           )}
                         </header>
                         {SHOW_HEARTBEAT_SETTINGS &&
@@ -1884,33 +1901,55 @@ export default function AgentsPage() {
                         ) : fileEditing && !fileReadOnly ? (
                           <textarea
                             className={s.suEditor}
+                            aria-label={activeFile}
+                            readOnly={savingFile}
                             value={fileContent}
                             onChange={(e) => setFileContent(e.target.value)}
                             onKeyDown={(e) => {
                               // Esc 放弃本次编辑，回到阅读态
-                              if (e.key === "Escape") {
-                                setFileContent(fileOrigRef.current);
-                                setFileEditing(false);
-                              }
+                              if (e.key === "Escape" && !e.nativeEvent.isComposing)
+                                cancelFileEdit();
                             }}
                             // biome-ignore lint/a11y/noAutofocus: preserve baseline focus behavior
                             autoFocus
                             spellCheck={false}
                           />
                         ) : (
-                          // 阅读态：点击任意处直接进入编辑（设计稿 7046-4605）
+                          // Keep text selection and link clicks in the rendered document.
                           // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
-                          // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
                           <div
                             className={s.suRead}
                             title={
                               fileReadOnly ? t("agents.generatedReadOnly") : t("agents.clickToEdit")
                             }
-                            onClick={() => {
-                              if (!fileReadOnly) setFileEditing(true);
+                            tabIndex={fileReadOnly ? undefined : 0}
+                            aria-keyshortcuts={fileReadOnly ? undefined : "Enter"}
+                            onKeyDown={(event) => {
+                              if (
+                                !fileReadOnly &&
+                                event.target === event.currentTarget &&
+                                event.key === "Enter"
+                              ) {
+                                event.preventDefault();
+                                setFileEditing(true);
+                              }
+                            }}
+                            onClick={(event) => {
+                              if (fileReadOnly || (event.target as Element).closest("a[href]"))
+                                return;
+                              const selection = window.getSelection();
+                              if (
+                                selection &&
+                                !selection.isCollapsed &&
+                                event.currentTarget.contains(selection.anchorNode)
+                              )
+                                return;
+                              setFileEditing(true);
                             }}
                           >
-                            {fileContent || (
+                            {fileContent ? (
+                              <AgentSetupMarkdown file={activeFile} text={fileContent} />
+                            ) : (
                               <span className={s.dim}>
                                 {t(fileReadOnly ? "agents.emptyReadOnlyFile" : "agents.emptyFile")}
                               </span>

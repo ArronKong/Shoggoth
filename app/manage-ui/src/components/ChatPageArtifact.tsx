@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { NativePageArtifactPart } from "../lib/chatUiContent";
+import { ChatReportOpenContext } from "./ChatReport";
+import type { ExcerptSource } from "../lib/chatExcerpts";
 import { postTheme, renderFrame } from "../lib/pageArtifactPreview";
 import { usePageCache } from "../lib/usePageCache";
 import PageReader from "./PageReader";
@@ -11,16 +13,19 @@ export default function ChatPageArtifact({
   part,
   previewScope,
   nestedBackdrop,
+  excerptSource,
 }: {
   part: NativePageArtifactPart;
   previewScope: string;
   nestedBackdrop?: boolean;
+  excerptSource?: ExcerptSource;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [nearViewport, setNearViewport] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
+  const openReport = useContext(ChatReportOpenContext);
   const previewRef = useRef<HTMLIFrameElement>(null);
   const retriedPreview = useRef<string>();
   const { title, revision } = part;
@@ -93,7 +98,11 @@ export default function ChatPageArtifact({
         kind={`${t("chat.pageArtifact.page")} · v${revision}`}
         actionLabel={openLabel}
         actionDescription={`v${revision}`}
-        onOpen={() => setOpen(true)}
+        onOpen={() => {
+          if (openReport && excerptSource && openerRef.current)
+            openReport(part, excerptSource, openerRef.current);
+          else setOpen(true);
+        }}
         data-page-artifact={part.pageId}
         data-page-revision={revision}
         data-page-segment={part.segmentId}

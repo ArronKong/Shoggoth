@@ -212,6 +212,11 @@ class FollowUpService {
       )
         return { reason };
       const { watchNoticeEventId } = require("./notice-delivery-controller");
+      if (
+        row.definition.action === "agent_run" &&
+        this.host.store.event(retryEventId)?.state === "published"
+      )
+        return problem;
       const id = watchNoticeEventId(row.id, "notice-" + retryEventId);
       if (this.host.transcripts.getEvent(profileId, sessionId, id) != null) return { reason };
       return problem;
@@ -220,7 +225,7 @@ class FollowUpService {
     }
   }
 
-  #watchItem(row, agentId, detail = false) {
+  #watchItem(row, agentId, detail = false, cardSession) {
     const { id, revision, target, definition, createdAt, updatedAt, checkpoint } = row;
     const { name, source, predicate } = definition;
     const deadlineAt =
@@ -340,11 +345,13 @@ class FollowUpService {
       eligibility = null,
       shippingCountry = null,
     } = source;
-    const { count, firstAt, lastAt, minAmount, maxAmount, lastAmount } = summarizePriceHistory(
-      checkpoint,
-      definition,
-      this.host.now(),
-    );
+    const {
+      currency: _,
+      shippingCountry: __,
+      ...history
+    } = summarizePriceHistory(checkpoint, definition, this.host.now(), {
+      includePoints: !!cardSession && cardSession === target.sessionKey,
+    });
     return {
       ...summary,
       offer: {
@@ -357,7 +364,7 @@ class FollowUpService {
         shippingCountry,
         op: predicate.op,
         target: predicate.value,
-        history: { count, firstAt, lastAt, minAmount, maxAmount, lastAmount },
+        history,
       },
     };
   }
@@ -553,7 +560,7 @@ class FollowUpService {
 
   // Summaries only contain server-issued actions and a reference to the
   // original chat run. A message body can never select a task or a command.
-  #tracked(row, item, detail = false, messages, cardSession) {
+  #tracked(row, item, detail = false, { messages, cardSession, includeUsage } = {}) {
     const target = row.target;
     const ordinary = !row.followUp && ordinaryWatch(row.definition.source);
     const enabled = row.sequence
@@ -563,6 +570,7 @@ class FollowUpService {
         : ordinary || this.pricesEnabled;
     const actions = taskActions(row, item, enabled, this.host.now());
     const tracking = { group: taskGroup(item), actions };
+    if (row.definition?.action === "agent_run") tracking.action = "agent_run";
     if (!detail && ordinary && row.definition.predicate.op === "missing_daily")
       tracking.condition = { op: "missing_daily" };
     const event = (id) => {
@@ -590,6 +598,13 @@ class FollowUpService {
       if (cardSession && cardSession === target.sessionKey && !row.followUp) {
         const { predicate, intervalMs, confirmation, source } = row.definition;
         tracking.trigger = { op: predicate.op, intervalMs, confirmation };
+        // Connector labels are user-editable. Only a bound source may supply a brand icon.
+        if (
+          source.kind === "connector_event" &&
+          row.binding?.provider === "agently-mail" &&
+          source.slug === "NEW_MAIL"
+        )
+          tracking.trigger.provider = "agently-mail";
         if (source.kind === "product_offer" && ["lt", "lte"].includes(predicate.op)) {
           Object.assign(tracking.trigger, { target: predicate.value, currency: source.currency });
         }
@@ -632,6 +647,42 @@ class FollowUpService {
             .slice(0, 400)
             .join("");
           if (excerpt) tracking.instruction = excerpt;
+        }
+      }
+      if (tracking.action === "agent_run") {
+        const latest = this.host.store.latestExecution(row);
+        if (latest) {
+          const { executionSummary, executionUsage } = require("./watch-agent-execution");
+          const summary = executionSummary(latest);
+          if (tracking.access !== "bound" || !this.host.sanitize(JSON.stringify(summary))) {
+            delete summary.delivered;
+            delete summary.pending;
+          }
+          // Only diagnostic requests read the ledger. Its numeric rows have
+          // separate validation and do not consume the file-name sanitizer budget.
+          if (includeUsage) {
+            const usage = executionUsage(latest, row, this.host.getRunUsage);
+            if (usage) summary.usageBreakdown = usage;
+          }
+          tracking.lastRun = summary;
+        }
+        if (tracking.instruction && tracking.access === "bound") {
+          const update = event(target.updateMessageId)?.content?.text;
+          tracking.assignment = {
+            text: tracking.instruction,
+            messageId: target.sourceMessageIds?.[0] ?? target.messageId,
+          };
+          if (
+            update &&
+            this.host.sanitize(update) &&
+            this.host.projectText(target, update) === update
+          ) {
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character regex
+            const excerpt = Array.from(update.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim())
+              .slice(0, 400)
+              .join("");
+            if (excerpt) tracking.assignment.updates = [excerpt];
+          }
         }
       }
       if (!row.followUp) {
@@ -753,7 +804,11 @@ class FollowUpService {
         throw error;
       }
       const item = offerId(row.id) ? this.#watchItem(row, agentId) : this.#item(row, !!agentId);
-      items.push(agentId ? this.#tracked(row, item, false, messages, filter.sessionKey) : item);
+      items.push(
+        agentId
+          ? this.#tracked(row, item, false, { messages, cardSession: filter.sessionKey })
+          : item,
+      );
     }
     return items.sort(compareTasks);
   }
@@ -949,7 +1004,12 @@ class FollowUpService {
         watch = this.host.store.require(watch.id, watch.target);
       }
       const detail = method === "followUp.detail";
-      const item = this.#tracked(watch, this.#watchItem(watch, args.agentId, detail), detail);
+      const item = this.#tracked(
+        watch,
+        this.#watchItem(watch, args.agentId, detail, args.sessionKey),
+        detail,
+        { includeUsage: args.includeUsage === true },
+      );
       if (
         detail &&
         args.sessionKey &&

@@ -530,15 +530,22 @@ async function main() {
 async function disabledClaudeRelease() {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sg-disabled-"));
   const paths = resolveServicePaths({
+    homeDir: root,
+    trustedRoot: root,
     stateRoot: path.join(root, "state"),
+    profileRoot: path.join(root, "profiles"),
     cacheRoot: path.join(root, "cache"),
   });
-  let service = createAgentService({
-    paths,
-    version: "disabled-claude-proof",
-    builtinCliProfiles: true,
-    builtinCliInstalledAccountIds: FIXTURE_INSTALLED_ACCOUNT_IDS,
-  });
+  let time;
+  const createService = () =>
+    createAgentService({
+      paths,
+      version: "disabled-claude-proof",
+      builtinCliProfiles: true,
+      now: () => time ?? Date.now(),
+      builtinCliInstalledAccountIds: FIXTURE_INSTALLED_ACCOUNT_IDS,
+    });
+  let service = createService();
   try {
     await service.start();
     assert.equal(service.productStore.listAgentProfiles().length, 7);
@@ -592,17 +599,82 @@ async function disabledClaudeRelease() {
     assert.equal(run.status, "skipped");
     assert.equal(run.resultSummary, "CRON_TARGET_DISABLED");
     await service.stop();
-    service = createAgentService({
-      paths,
-      version: "disabled-claude-proof",
-      builtinCliProfiles: true,
-      builtinCliInstalledAccountIds: FIXTURE_INSTALLED_ACCOUNT_IDS,
-    });
+    service = createService();
     await service.start();
     assert.deepEqual(service.productStore.getAgentProfile(saved.id), saved);
     assert.equal(service.nativeCronStore.getJob(job.id).id, job.id);
     console.log(
       "PASS disabled Claude: no new profile, no runtime launch, skipped scheduled work, persisted profile/job preserved on restart",
+    );
+
+    const other = service.productStore.addAgentRuntimeBinding(
+      saved.id,
+      {
+        runtime: "codex",
+        runtimeAccountId: DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME.codex,
+      },
+      { operationId: "saved-codex" },
+    ).binding;
+    const archive = (operationId) =>
+      service.agentLifecycleServiceController.handle("agent.archive", {
+        operationId,
+        profileId: saved.id,
+        expectedUpdatedAt: service.productStore.getAgentProfile(saved.id).updatedAt,
+        createdAt: Date.now(),
+      });
+    const entry = async () =>
+      (
+        await service.agentLifecycleServiceController.handle("agent.lifecycle.list", {
+          backendId: "shoggoth",
+        })
+      ).agents.find((item) => item.profile.id === saved.id);
+    const stops = [];
+    const stop = service.runtimeManager.stop.bind(service.runtimeManager);
+    service.runtimeManager.stop = (binding) => {
+      stops.push(binding.runtimeProfileId);
+      return stop(binding);
+    };
+    const archived = await archive("saved-archive");
+    assert.equal((await entry()).state, "archived");
+    assert.ok(stops.includes(other.runtimeProfileId), "the next runtime must also be stopped");
+    await service.agentLifecycleServiceController.handle("agent.restore", {
+      operationId: "saved-restore",
+      profileId: saved.id,
+      expectedUpdatedAt: archived.profile.updatedAt,
+      createdAt: Date.now(),
+    });
+    assert.equal((await entry()).state, "active");
+
+    // Reproduce an older Service leaving a disabled Profile and a pending archive.
+    service.runtimeManager.stop = (binding) => {
+      if (binding.runtime === spec.runtime)
+        throw Object.assign(new Error("paused"), { code: "RUNTIME_UNSUPPORTED" });
+      return stop(binding);
+    };
+    await assert.rejects(archive("interrupted-archive"), { code: "AGENT_RUNTIME_CLEANUP_FAILED" });
+    assert.equal((await entry()).state, "archive-repair");
+    const deadline = service.agentArchiveRetention.entries[saved.id].deleteAfter;
+    await service.stop();
+    service = createService();
+    await service.start();
+    assert.equal((await entry()).state, "archived");
+    assert.equal(service.agentArchiveRetention.entries[saved.id].deleteAfter, deadline);
+    assert.equal(service.nativeCronStore.getJob(job.id).id, job.id);
+    const sweep = () =>
+      service.agentLifecycleServiceController.runMaintenance(() =>
+        service.agentArchiveRetention.sweep(),
+      );
+    time = deadline - 1;
+    await sweep();
+    assert.ok(service.productStore.getAgentProfile(saved.id));
+    time = deadline;
+    await sweep();
+    assert.equal(service.productStore.getAgentProfile(saved.id), null);
+    assert.equal(service.agentArchiveRetention.has(saved.id), false);
+    assert.ok(service.productStore.getAgentProfile(source.id));
+    assert.ok(service.productStore.getRuntimeAccount(account.id));
+    console.log(
+      "PASS disabled Claude: multi-binding archive, restore, pending archive recovery and original retention deadline",
     );
   } finally {
     await service.stop();

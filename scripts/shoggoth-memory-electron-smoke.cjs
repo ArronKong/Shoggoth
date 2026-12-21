@@ -882,9 +882,8 @@ async function renderer() {
     const files = await evaluate(
       "[...document.querySelector('button[title=\"USER.md\"]').parentElement.querySelectorAll('button')].map(button => button.title)",
     );
-    // Current product policy shows these three setup files. MEMORY.md remains
-    // canonical and readable through the same API; its setup button is hidden.
-    assert.deepEqual(files, ["SOUL.md", "USER.md", "HEARTBEAT.md"]);
+    // Other documents remain accessible to the service outside Setup.
+    assert.deepEqual(files, ["SOUL.md", "USER.md"]);
     await evaluate("document.querySelector('button[title=\"USER.md\"]').click()");
     await until(
       () =>

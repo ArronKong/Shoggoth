@@ -16,16 +16,20 @@ const { createAuthResolver } = require("../app/core/device-auth");
 const { startStaticServer } = require("../app/static-server");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sg-companion-ui-")));
 const out = process.env.COMPANION_PREVIEW_DIR || tmp;
-const voiceTest =
-  process.env.COMPANION_BARGE_IN === "gemini-live"
+const openAIScreen = process.env.COMPANION_OPENAI_SCREEN_SMOKE === "1";
+const voiceTest = openAIScreen
+  ? require("./desktop-companion-openai-screen-fixture.cjs")
+  : process.env.COMPANION_BARGE_IN === "gemini-live"
     ? require("./desktop-companion-barge-in-live.cjs")
-    : process.env.COMPANION_DIRECT_SMOKE === "1"
-      ? require("./desktop-companion-direct-fixture.cjs")
-      : process.env.COMPANION_REALTIME_SMOKE === "1"
-        ? require("./desktop-companion-realtime-fixture.cjs")
-        : process.env.COMPANION_VOICE_SMOKE === "1"
-          ? require("./desktop-companion-voice-fixture.cjs")
-          : null;
+    : process.env.COMPANION_TASK_SMOKE === "1"
+      ? require("./desktop-companion-task-fixture.cjs")
+      : process.env.COMPANION_DIRECT_SMOKE === "1"
+        ? require("./desktop-companion-direct-fixture.cjs")
+        : process.env.COMPANION_REALTIME_SMOKE === "1"
+          ? require("./desktop-companion-realtime-fixture.cjs")
+          : process.env.COMPANION_VOICE_SMOKE === "1"
+            ? require("./desktop-companion-voice-fixture.cjs")
+            : null;
 if (voiceTest) {
   app.commandLine.appendSwitch("mute-audio");
   app.commandLine.appendSwitch("use-fake-device-for-media-stream");
@@ -33,7 +37,7 @@ if (voiceTest) {
 app.setPath("userData", tmp);
 // The system keychain binds the saved voice profile to the product name.
 app.setName(
-  process.env.COMPANION_BARGE_IN === "gemini-live"
+  !openAIScreen && process.env.COMPANION_BARGE_IN === "gemini-live"
     ? require("../package.json").productName
     : "Shoggoth companion test",
 );
@@ -237,7 +241,7 @@ async function focusComposer(view) {
 }
 async function submit(view, text) {
   await focusComposer(view);
-  await evalUI(view, "document.querySelector('textarea').focus()");
+  await evalUI(view, "document.querySelector('textarea').select()");
   await view.webContents.insertText(text);
   await delay(100);
   view.webContents.sendInputEvent({ type: "keyDown", keyCode: "Enter" });
@@ -449,6 +453,7 @@ app
       powerMonitor: power,
       safeStorage: voiceTest?.safeStorage,
       socketFactory: voiceTest?.socketFactory,
+      rtcFactory: voiceTest?.rtcFactory,
       dictation: voiceTest?.dictation,
       Menu: {
         buildFromTemplate(template) {
@@ -462,7 +467,7 @@ app
       },
       getMainWindow: () => main,
       getUiOrigin: () => server.url,
-      getLocale: () => "zh-CN",
+      getLocale: () => configStore.read().locale,
       systemPreferences: {
         getMediaAccessStatus: (type) =>
           type === "microphone" ? voiceTest?.microphone.status : allowed ? "granted" : "denied",
@@ -477,11 +482,19 @@ app
       },
       registry,
       async capture(input) {
+        if (voiceTest?.focus && input.action === "list") {
+          return { windows: [{ id: "window:7:42", app: "备忘录", title: "旅行清单" }] };
+        }
         assert.equal(input.action, "capture");
         // A pre-input target check reads only window metadata, never an image.
         if (!input.metadataOnly) captures++;
         const panel = BrowserWindow.getAllWindows().find((win) => win !== main);
-        assert.equal(input.id, "screen:" + screen.getDisplayMatching(panel.getBounds()).id);
+        assert.equal(
+          input.id,
+          voiceTest?.pinned
+            ? "window:7:42"
+            : "screen:" + screen.getDisplayMatching(panel.getBounds()).id,
+        );
         assert.ok(input.panel > 0);
         if (missing) throw Object.assign(new Error("missing"), { code: "SOURCE" });
         if (input.metadataOnly) {
@@ -489,7 +502,7 @@ app
           return { focus: voiceTest?.focus };
         }
         return {
-          data: frames[Math.min(captures - 1, 1)],
+          data: frames[openAIScreen ? (captures - 1) % frames.length : Math.min(captures - 1, 1)],
           frame: [0, 0, 820, 420],
           ...(input.resolveTarget
             ? {
@@ -584,11 +597,29 @@ app
           configStore,
           history,
           power,
+          registry,
           backend: f.backend,
           captures: () => captures,
           controller,
           proxyUrl: proxy.url,
           finishSearch: f.finishSearch,
+          setScreenPermission(granted) {
+            allowed = granted;
+          },
+          currentPanel: () => BrowserWindow.getAllWindows().find((win) => win !== main),
+          loseSource: () => {
+            missing = true;
+          },
+          async pinWindow() {
+            popup = null;
+            await click(view, "button[aria-label=选择共享窗口或屏幕]");
+            for (let i = 0; i < 50 && !popup; i++) await delay(25);
+            assert.equal(popup?.options.window, view);
+            const item = popup.menu.items.find((it) => it.label === "备忘录 · 旅行清单");
+            assert.ok(item);
+            item.click();
+            voiceTest.pinned = true;
+          },
           attachment: (id) => f.service.inspirationStore.media.read({ id, offset: 0 }).attachment,
           evalUI,
           shot,

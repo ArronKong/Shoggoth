@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import HeartbeatSettings from "../../app/manage-ui/src/pages/agents/HeartbeatSettings";
+import AgentSetupMarkdown from "../../app/manage-ui/src/pages/agents/AgentSetupMarkdown";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import i18n from "../../app/manage-ui/src/i18n";
 import "../../app/manage-ui/src/styles.css";
@@ -61,7 +62,15 @@ window.fetch = async (_url, options) => {
 void i18n.changeLanguage("zh-CN");
 const rules =
   "---\nweb:\n  - kind: fetch\n    url: https://example.com/status\n---\n\n# 发布检查\n只在发布新版本时提醒，并记录已经通知过的版本。";
-createRoot(document.getElementById("root")!).render(
+const root = createRoot(document.getElementById("root")!);
+state.heartbeatFixture.preview = (file: string, text: string) => {
+  root.render(
+    <div className={s.suRead}>
+      <AgentSetupMarkdown file={file} text={text} />
+    </div>,
+  );
+};
+root.render(
   <UiProvider>
     <div className={s.tabPane}>
       <h2>Agent · Setup</h2>

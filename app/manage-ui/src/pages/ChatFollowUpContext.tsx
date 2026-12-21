@@ -11,6 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Menu } from "@base-ui/react/menu";
 import { changeFollowUp, listFollowUps } from "../api/client";
 import { usePageCacheRevision } from "../lib/usePageCache";
 import { formatTrackingSchedule } from "../lib/trackingSchedule";
@@ -19,7 +20,13 @@ import WatchMessageAttribution from "./WatchMessageAttribution";
 import { useTranslation } from "react-i18next";
 import { useConfirm, useToast } from "../components/ui";
 import styles from "./WatchMessageCard.module.css";
-import { WatchSourceCard, CardLoading, CardShell } from "./WatchMessageCard";
+import {
+  WatchSourceCard,
+  CardLoading,
+  CardIcon,
+  SourceIcon,
+  useCardVisibility,
+} from "./WatchMessageCard";
 import { formatMoney } from "./ChatOfferDetail";
 
 const Detail = lazy(() =>
@@ -65,7 +72,6 @@ type Chat = Scope & {
   nativePending: { current: boolean };
   panelId: string | null;
   setPanelId: (id: string | null) => void;
-  onContinue: (scope: Scope, text: string) => void;
   update: (item: FollowUpItem | null, previousNotice?: string) => void;
 };
 const Context = createContext<Chat | null>(null);
@@ -93,7 +99,6 @@ export function FollowUpChatProvider({
   connected,
   messages,
   immersive,
-  onContinue,
   children,
 }: {
   sessionKey: string | null;
@@ -102,7 +107,6 @@ export function FollowUpChatProvider({
   connected: boolean;
   immersive: boolean;
   messages: readonly Anchor[];
-  onContinue: Chat["onContinue"];
   children: ReactNode;
 }) {
   const revision = usePageCacheRevision();
@@ -117,7 +121,7 @@ export function FollowUpChatProvider({
     // arrives, even if the chat keeps focus and no task panel is open.
     const latest = new Map<string, string>();
     for (const { watchDetails: details, proactiveNoticeId: id } of messages) {
-      if (!details || !id) continue;
+      if (!details || !id || details.action === "agent_run") continue;
       const { cardKind, watchId } = details;
       if (!cardKind) latest.set(id, id);
       else if (watchId && cardKind.startsWith("mail_")) {
@@ -138,7 +142,18 @@ export function FollowUpChatProvider({
       }
     return visible.size ? JSON.stringify([...visible]) : "";
   }, [messages, scope]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  // A result may change the anchored task (for example, a partial delivery)
+  // without adding a new foreground turn. Only refresh if the task is visible.
+  const deliveryIds = useMemo(
+    () =>
+      anchors &&
+      messages
+        .filter((message) => message.watchDetails?.action === "agent_run")
+        .map((message) => message.proactiveNoticeId)
+        .join(","),
+    [messages, anchors],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
   const nativePending = useMemo(() => ({ current: false }), [scope]);
   const [panelId, setPanelId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<{
@@ -222,7 +237,7 @@ export function FollowUpChatProvider({
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [scope, ids, anchors, generation, nativePending]);
+  }, [scope, ids, anchors, deliveryIds, generation, nativePending]);
   const update = useCallback(
     (item: FollowUpItem | null, previousNotice?: string) => {
       if (!scope || (!ids && !anchors)) return;
@@ -298,9 +313,8 @@ export function FollowUpChatProvider({
         nativePending,
         panelId,
         setPanelId,
-        onContinue,
       },
-    [scope, snapshot, immersive, update, dismissTask, nativePending, panelId, onContinue],
+    [scope, snapshot, immersive, update, dismissTask, nativePending, panelId],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
@@ -318,20 +332,7 @@ function InlineMail({
   noticeId: string;
   details: WatchMessageDetails;
 }) {
-  const anchor = useRef<HTMLDivElement>(null);
-  const [visible, reveal] = useState(false);
-  useEffect(() => {
-    if (visible || !anchor.current) return;
-    if (typeof IntersectionObserver === "undefined") {
-      reveal(true);
-      return;
-    }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) reveal(true);
-    });
-    observer.observe(anchor.current);
-    return () => observer.disconnect();
-  }, [visible]);
+  const { anchor, visible } = useCardVisibility();
   const denied = () => chat.update(null, noticeId);
   const pending = <CardLoading immersive={chat.immersive} />;
   return (
@@ -367,22 +368,41 @@ export function FollowUpNotice({
   immersive?: boolean;
 }) {
   const chat = useFollowUpChat();
-  if (!noticeId || !chat || chat.immersive !== immersive) {
-    return details.cardKind ? (
-      <WatchMessageAttribution details={details} immersive={immersive} />
-    ) : null;
+  // The ordinary chat stays mounted underneath the immersive conversation.
+  // Only the active surface should render source controls or read records.
+  if (chat && chat.immersive !== immersive) return null;
+  const scope = noticeId ? (chat ?? undefined) : undefined;
+  const key = JSON.stringify([
+    scope?.backendId,
+    scope?.agentId,
+    scope?.sessionKey,
+    noticeId,
+    details.watchId,
+    details.cardKind,
+  ]);
+  // An execution can publish a literal original and files, never a draft approval.
+  if (details.action === "agent_run") {
+    return (
+      <>
+        <WatchMessageAttribution details={details} immersive={immersive} bodyOnly />
+        {!!details.sources.length && (
+          <WatchSourceCard key={key} details={details} scope={scope} immersive={immersive} />
+        )}
+      </>
+    );
   }
-  const item = chat.cards.get(noticeId);
-  const key = JSON.stringify([chat.backendId, chat.agentId, chat.sessionKey, noticeId]);
-  if (item && item.state !== "completed" && item.state !== "canceled") {
-    return <InlineMail key={key} chat={chat} item={item} noticeId={noticeId} details={details} />;
+  const item = noticeId && scope ? scope.cards.get(noticeId) : undefined;
+  if (!details.cardKind && !item)
+    return <WatchMessageAttribution details={details} immersive={immersive} />;
+  if (scope && noticeId && item && item.state !== "completed" && item.state !== "canceled") {
+    return <InlineMail key={key} chat={scope} item={item} noticeId={noticeId} details={details} />;
   }
-  if (!details.cardKind && !item) return null;
   return (
     <WatchSourceCard
       key={key}
       details={details}
-      scope={chat}
+      scope={scope}
+      immersive={immersive}
       outcome={
         item?.reason === "sent" ? "sent" : item?.state === "canceled" ? "canceled" : undefined
       }
@@ -390,26 +410,53 @@ export function FollowUpNotice({
   );
 }
 
+// Only wrap the reply once a real task is attached. Ordinary Markdown keeps its
+// own bubble and memoization while the session's task list is loading.
 export function TrackingCards({
   anchor,
   immersive = false,
+  children,
 }: {
-  anchor?: string;
+  anchor: string;
   immersive?: boolean;
+  children: (cards: ReactNode) => ReactNode;
 }) {
   const chat = useFollowUpChat();
-  if (!anchor || !chat || chat.immersive !== immersive) return null;
-  return (
-    chat.tasks
-      .get(anchor)
-      ?.map((item) => (
-        <TrackingCard
-          key={JSON.stringify([chat.backendId, chat.agentId, chat.sessionKey, item.id])}
-          chat={chat}
-          task={item}
-        />
-      )) ?? null
+  const items = chat?.immersive === immersive ? chat.tasks.get(anchor) : undefined;
+  return children(
+    chat && items?.length
+      ? items.map((item) => (
+          <TrackingCard
+            key={JSON.stringify([chat.backendId, chat.agentId, chat.sessionKey, item.id])}
+            chat={chat}
+            task={item}
+          />
+        ))
+      : null,
   );
+}
+
+export function taskIcon(task: FollowUpItem) {
+  if (!task.kind) return "gmail";
+  if (task.kind === "sequence") return "task";
+  if (task.kind !== "watch") return task.kind;
+  switch (task.sourceKind) {
+    case "gmail":
+    case "product_offer":
+      return task.sourceKind;
+    case "connector_event":
+      return task.tracking?.trigger?.provider ?? "connector";
+    case "composio_trigger":
+      return "connector";
+    case "github_activity":
+      return "github_pr";
+    case "directory":
+    case "log_file":
+    case "heartbeat_file":
+      return "file";
+    default:
+      return "web";
+  }
 }
 
 type QuickAction =
@@ -439,7 +486,12 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
   const ending = watch ? "watch_cancel" : "cancel";
   const toggle = watch ? (paused ? "watch_resume" : "watch_pause") : paused ? "resume" : "pause";
   const actions = task.tracking?.actions ?? [];
-  const retryEventId = watch && actions.includes("watch_retry") ? task.retryEventId : undefined;
+  const retryEventId =
+    watch && actions.includes("watch_retry") && task.tracking?.lastRun?.state !== "uncertain"
+      ? task.retryEventId
+      : undefined;
+  const agentRun = task.tracking?.action === "agent_run";
+  const missing = agentRun && task.reason === "WATCH_MAIL_EVIDENCE" && !!retryEventId;
   const close = () => setOpen(false);
   const invalid = () => {
     close();
@@ -457,7 +509,7 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
           message: t("chat.followUp.cancelHint"),
           confirmLabel: t("chat.followUp.watch.end"),
           focusCancel: true,
-          danger: true,
+          confirmVariant: "dark",
         }))
       )
         return;
@@ -496,16 +548,11 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
     task.kind === "watch" && task.sourceKind === "public_html"
       ? task.tracking?.additionalPage
       : undefined;
-  const badge =
-    task.tracking?.group === "attention"
-      ? t("chat.followUp.state." + task.state)
-      : scheduleChange && task.tracking?.updated
-        ? t("chat.followUp.tracking.updatedBadge")
-        : paused
-          ? t("chat.followUp.state.paused")
-          : task.tracking?.updated
-            ? t("chat.followUp.tracking.updatedBadge")
-            : t("chat.followUp.tracking.createdBadge");
+  const badge = t(
+    task.tracking?.updated
+      ? "chat.followUp.tracking.updatedBadge"
+      : "chat.followUp.tracking.createdBadge",
+  );
   const fields = task.tracking?.changes
     ?.map((k) => t("chat.followUp.tracking.field." + k, { defaultValue: "" }))
     .filter(Boolean);
@@ -519,61 +566,134 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
   const at = task.deadlineAt ?? task.nextCheckAt;
   const label =
     task.deadlineAt != null ? t("chat.followUp.deadline") : t("chat.followUp.nextCheck");
+  const state =
+    task.kind === "sequence" && task.state === "waiting"
+      ? t("chat.followUp.sequence.progress", { done: task.stepsDone, total: task.stepsTotal })
+      : watch && task.state === "waiting"
+        ? t("chat.followUp.watch.active")
+        : t(`chat.followUp.state.${task.state}`);
+  const detailLabel = t(
+    !agentRun && actions.includes("watch_edit")
+      ? "chat.followUp.watch.edit"
+      : "chat.followUp.tracking.viewTask",
+  );
+  const tooltip = [
+    task.name,
+    badge + " · " + state,
+    agentRun && t("chat.followUp.execution.target"),
+    detailLabel,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const summary = [
+    trigger?.intervalMs != null &&
+      t("chat.followUp.watch.every", { minutes: Number((trigger.intervalMs / 60000).toFixed(2)) }),
+    condition && trigger?.op !== "new_event" && [condition, price].filter(Boolean).join(" "),
+    trigger &&
+      trigger.confirmation > 1 &&
+      t("chat.followUp.tracking.confirmations", { count: trigger.confirmation }),
+    at != null &&
+      !paused &&
+      label +
+        " " +
+        new Date(at).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const icon = taskIcon(task);
   return (
-    <div data-tracking-card={task.id} style={{ width: "100%", minWidth: 0 }}>
-      <CardShell
-        kind="task"
-        title={task.name}
-        immersive={chat.immersive}
-        badge={<span className={styles.badge}>{badge}</span>}
-      >
-        <p>
-          {task.kind === "sequence"
-            ? t("chat.followUp.sequence.progress", { done: task.stepsDone, total: task.stepsTotal })
-            : watch && task.state === "waiting"
-              ? t("chat.followUp.watch.active")
-              : t(`chat.followUp.state.${task.state}`)}
-          {at != null && !paused && (
-            <>
-              {" "}
-              · {label}{" "}
-              {new Date(at).toLocaleString(i18n.language, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
-            </>
+    <section
+      data-tracking-card={task.id}
+      data-watch-card="task"
+      data-immersive={chat.immersive || undefined}
+      className={styles.inline}
+      aria-label={task.name}
+    >
+      <div>
+        <div className={styles.rail}>
+          <button
+            type="button"
+            className={styles.origin}
+            disabled={busy || !!chat.panelId}
+            data-tracking-action="detail"
+            onClick={() => setOpen(true)}
+            title={tooltip}
+            aria-label={tooltip}
+            aria-haspopup="dialog"
+          >
+            <SourceIcon kind={icon} />
+            <span className={styles.name} dir="auto">
+              {task.name}
+            </span>
+            <span className={styles.marker} data-state={task.tracking?.group}>
+              {state}
+            </span>
+            <CardIcon name="open" />
+          </button>
+          {retryEventId && (
+            <button
+              type="button"
+              className={styles.pathCopy}
+              disabled={busy || open}
+              data-tracking-action="watch_retry"
+              onClick={() => void submit("watch_retry")}
+            >
+              {t(missing ? "chat.followUp.execution.retry" : "common.retry")}
+            </button>
           )}
-        </p>
-        {trigger && (
-          <div className={styles.record} data-tracking-trigger="">
-            {trigger.intervalMs != null && (
-              <div>
-                {t("chat.followUp.watch.every", {
-                  minutes: Number((trigger.intervalMs / 60000).toFixed(2)),
-                })}
-              </div>
-            )}
-            {condition && (
-              <div>
-                {condition}
-                {price && (
-                  <>
-                    {" "}
-                    <bdi>{price}</bdi>
-                  </>
-                )}
-                {trigger.confirmation > 1 && (
-                  <>
-                    {" "}
-                    · {t("chat.followUp.tracking.confirmations", { count: trigger.confirmation })}
-                  </>
-                )}
-              </div>
-            )}
+          {(actions.includes(toggle) || actions.includes(ending)) && (
+            <Menu.Root modal={false}>
+              <Menu.Trigger
+                className={styles.more}
+                disabled={busy || open}
+                data-tracking-action="more"
+                aria-label={t("chat.followUp.card.more") + " · " + task.name}
+                title={t("chat.followUp.card.more")}
+              >
+                <CardIcon name="more" />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Positioner className="chat-aside__menu-positioner" align="end" sideOffset={5}>
+                  <Menu.Popup
+                    className="chat-ctxmenu ui-floating-surface"
+                    data-tracking-menu={task.id}
+                  >
+                    {actions.includes(toggle) && (
+                      <Menu.Item
+                        className="chat-ctxmenu__item"
+                        data-tracking-action={toggle}
+                        onClick={() => void submit(toggle)}
+                      >
+                        {t(paused ? "chat.followUp.resume" : "chat.followUp.pause")}
+                      </Menu.Item>
+                    )}
+                    {actions.includes(ending) && (
+                      <Menu.Item
+                        className="chat-ctxmenu__item is-danger"
+                        data-tracking-action={ending}
+                        onClick={() => void submit(ending)}
+                      >
+                        {t("chat.followUp.watch.end")}
+                      </Menu.Item>
+                    )}
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
+          )}
+        </div>
+        {missing && (
+          <div className={styles.detail}>
+            {t("chat.followUp.execution.reason.WATCH_MAIL_EVIDENCE")}
+          </div>
+        )}
+        {summary && (
+          <div className={styles.detail} data-tracking-trigger="">
+            {summary}
           </div>
         )}
         {task.kind === undefined && task.state === "waiting" && (
-          <div className={styles.record}>
+          <div className={styles.detail}>
             <div>
               {t("chat.followUp.onReply")} · {t("chat.followUp.reply." + task.onReply)}
             </div>
@@ -583,7 +703,7 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
           </div>
         )}
         {additionalPage && (
-          <div className={styles.record} data-tracking-additional-page="">
+          <div className={styles.detail} data-tracking-additional-page="">
             <div>{t("chat.followUp.tracking.field.additionalPage")}</div>
             <bdi dir="ltr">{additionalPage.url}</bdi>
             {task.state === "waiting" &&
@@ -594,14 +714,14 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
           </div>
         )}
         {(!!fields?.length || scheduleChange) && (
-          <div className={styles.record}>
+          <div className={styles.detail}>
             {!!fields?.length && (
               <>
-                <div>{t("chat.followUp.tracking.kept")}</div>
                 <div>
                   {t("chat.followUp.tracking.changedFields", {
                     fields: fields.join(i18n.language.startsWith("zh") ? "、" : ", "),
-                  })}
+                  })}{" "}
+                  · {t("chat.followUp.tracking.kept")}
                 </div>
               </>
             )}
@@ -615,54 +735,7 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
             )}
           </div>
         )}
-        <footer className={styles.actions}>
-          {actions.includes(ending) && (
-            <button
-              type="button"
-              className={styles.quiet}
-              disabled={busy || open}
-              data-tracking-action={ending}
-              onClick={() => void submit(ending)}
-            >
-              {t("chat.followUp.watch.end")}
-            </button>
-          )}
-          <span className={styles.spacer} />
-          {retryEventId && (
-            <button
-              type="button"
-              disabled={busy || open}
-              data-tracking-action="watch_retry"
-              onClick={() => void submit("watch_retry")}
-            >
-              {t("common.retry")}
-            </button>
-          )}
-          {actions.includes(toggle) && (
-            <button
-              type="button"
-              disabled={busy || open}
-              data-tracking-action={toggle}
-              onClick={() => void submit(toggle)}
-            >
-              {t(paused ? "chat.followUp.resume" : "chat.followUp.pause")}
-            </button>
-          )}
-          <button
-            type="button"
-            className={styles.primary}
-            disabled={busy || !!chat.panelId}
-            data-tracking-action="detail"
-            onClick={() => setOpen(true)}
-          >
-            {t(
-              actions.includes("watch_edit")
-                ? "chat.followUp.watch.edit"
-                : "chat.followUp.tracking.viewTask",
-            )}
-          </button>
-        </footer>
-      </CardShell>
+      </div>
       {open && (
         <Suspense fallback={<CardLoading immersive={chat.immersive} />}>
           <Detail
@@ -678,6 +751,6 @@ function TrackingCard({ chat, task }: { chat: Chat; task: FollowUpItem }) {
           />
         </Suspense>
       )}
-    </div>
+    </section>
   );
 }

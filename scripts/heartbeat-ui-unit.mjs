@@ -16,6 +16,10 @@ try {
     bundle: true,
     format: "esm",
     jsx: "automatic",
+    alias: {
+      react: path.dirname(require.resolve("react/package.json")),
+      "react-dom": path.dirname(require.resolve("react-dom/package.json")),
+    },
     define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
     outfile: path.join(temp, "fixture.js"),

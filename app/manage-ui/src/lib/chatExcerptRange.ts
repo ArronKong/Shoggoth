@@ -124,3 +124,47 @@ export function visibleEnd(range: Range): DOMRect | null {
   }
   return rect;
 }
+
+export interface ExcerptMarkPosition {
+  x: number;
+  y: number;
+  width: number;
+}
+
+// All coordinates are local to the supplied viewport (thread or Page frame).
+export function placeExcerptMark(
+  rect: Pick<DOMRect, "right" | "top" | "bottom">,
+  bounds: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+  width: number,
+  isChat: boolean,
+  positions: ExcerptMarkPosition[],
+  docks: DOMRect[] = [],
+) {
+  const left = Math.max(2, bounds.left + 2),
+    right = Math.max(left, bounds.right - width - 2);
+  const anchorX = Math.max(left, Math.min(right, rect.right - 8));
+  const step = anchorX < (left + right) / 2 ? width + 1 : -width - 1;
+  // Keep the two markers on opposite sides of the same selection end.
+  let x = anchorX,
+    y = isChat ? rect.bottom - 1 : rect.top - 17;
+  while (
+    positions.some(
+      (other) => Math.abs(other.y - y) < 18 && x < other.x + other.width && x + width > other.x,
+    )
+  ) {
+    x += step;
+    if (x < left || x > right) {
+      x = anchorX;
+      y += isChat ? 19 : -19;
+    }
+  }
+  if (y < bounds.top || y + 18 > bounds.bottom) return;
+  if (
+    docks.some(
+      (dock) => x + width > dock.left && x < dock.right && y + 18 > dock.top && y < dock.bottom,
+    )
+  )
+    return;
+  positions.push({ x, y, width });
+  return { x, y };
+}

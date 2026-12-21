@@ -90,7 +90,8 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
         offset: {
           type: "integer",
           minimum: 0,
-          description: "UTF-8 character offset for reading TSX source chunks (default 0).",
+          description:
+            "Continue at nextOffset (list index without pageId, TSX character offset with pageId).",
         },
         maxBytes: {
           type: "integer",
@@ -100,6 +101,26 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
         },
       },
       required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "page_send",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: {
+          type: "string",
+          pattern: PAGE_ID_PATTERN,
+          description: "Existing Page ID from page_read or a chat card.",
+        },
+        revision: {
+          type: "integer",
+          minimum: 1,
+          description: "A specific saved version. Omit for the latest.",
+        },
+      },
+      required: ["pageId"],
       additionalProperties: false,
     },
   },
@@ -134,7 +155,7 @@ const PAGE_MCP_TOOL_DEFINITIONS = Object.freeze([
   },
 ]);
 
-const PAGE_MCP_WRITE_TOOLS = Object.freeze(["page_write", "page_asset_upload"]);
+const PAGE_MCP_WRITE_TOOLS = Object.freeze(["page_write", "page_send", "page_asset_upload"]);
 const PAGE_TOOL_BY_NAME = new Map(PAGE_MCP_TOOL_DEFINITIONS.map((def) => [def.name, def]));
 const PAGE_ID_RE = new RegExp(PAGE_ID_PATTERN, "u");
 const ASSET_NAME_RE = new RegExp(ASSET_NAME_PATTERN, "u");
@@ -232,6 +253,17 @@ function validatePageMcpArguments(name, args) {
       }
     }
     return true;
+  }
+
+  if (name === "page_send") {
+    return (
+      Object.keys(args).every((key) => key === "pageId" || key === "revision") &&
+      Object.hasOwn(args, "pageId") &&
+      validString(args.pageId, { min: 1, max: 64 }) &&
+      PAGE_ID_RE.test(args.pageId) &&
+      (!Object.hasOwn(args, "revision") ||
+        (Number.isSafeInteger(args.revision) && args.revision >= 1))
+    );
   }
 
   if (name === "page_read") {

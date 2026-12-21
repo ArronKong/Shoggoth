@@ -562,7 +562,7 @@ class ConversationCheckpointStore {
     )
       return cached;
     const now = this.now();
-    let freshUntil = null;
+    let freshUntil = this.memoryStore.cognition?.nextBoundary(now) ?? null;
     for (const item of this.memoryStore.list(profileId, { status: "active" })) {
       if (item.validUntil !== null && item.validUntil > now)
         freshUntil = freshUntil === null ? item.validUntil : Math.min(freshUntil, item.validUntil);

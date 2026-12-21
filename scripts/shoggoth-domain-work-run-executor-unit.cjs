@@ -16,6 +16,9 @@ const { createWorkDispatcher } = require(path.join(ROOT, "app", "agent-service",
 const { WorkRunCoordinator } = require(
   path.join(ROOT, "app", "agent-service", "work-run-coordinator.js"),
 );
+const { TranscriptStore } = require("../app/agent-service/transcript-store");
+const { AgentFileStore } = require("../app/agent-service/agent-file-store");
+const { TokenUsageStore } = require("../app/agent-service/token-usage-store");
 const { RunExecutionStore } = require(
   path.join(ROOT, "app", "agent-service", "run-execution-store.js"),
 );
@@ -232,8 +235,16 @@ class FakeHost {
   }
 }
 
+function bindProviderRoutes(coordinator, productStore) {
+  const routes = require("../app/agent-service/execution-provider-route");
+  coordinator.captureExecutionProviderRoute = (profile, modelRef, providerRef) =>
+    routes.captureExecutionProviderRoute({ productStore, profile, modelRef, providerRef });
+  coordinator.assertExecutionProviderRouteCurrent = (contract) =>
+    routes.assertExecutionProviderRouteCurrent(contract, { productStore });
+}
+
 function makeFixture(options = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-domain-executor-"));
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "shoggoth-domain-executor-"));
   roots.add(root);
   const paths = resolveServicePaths({
     trustedRoot: root,
@@ -255,10 +266,42 @@ function makeFixture(options = {}) {
   const dispatcher = createWorkDispatcher({ store: productStore, now: () => clock.value });
   const host = options.host || new FakeHost();
   const runExecutionStore = options.createRunExecutionStore?.(paths) || null;
+  // Cron now requires a durable conversation before a native turn can start.
+  // Keep the empty chat double for the independent watch journal tests.
+  const chatSessionStore = options.watch
+    ? new EmptyChatSessionStore()
+    : new (require("../app/agent-service/chat-session-store").ChatSessionStore)({
+        paths,
+        now: () => clock.value,
+      });
+  chatSessionStore.open?.();
+  const watchStores = options.watch
+    ? {
+        transcriptStore: new TranscriptStore({ paths }),
+        usageStore: new TokenUsageStore({ paths }),
+        agentFileStore: new AgentFileStore({ paths, productStore }),
+      }
+    : {};
+  if (options.watch) {
+    for (const store of Object.values(watchStores)) store.open();
+    chatSessionStore.getSession = (key) =>
+      key === options.watch.target.sessionKey
+        ? {
+            sessionKey: key,
+            id: options.watch.target.sessionId,
+            profileId: profile.id,
+            workspace: fs.realpathSync(root),
+            status: "ready",
+          }
+        : null;
+  }
   const coordinator = new WorkRunCoordinator({
     dispatcher,
     productStore,
-    chatSessionStore: new EmptyChatSessionStore(),
+    chatSessionStore,
+    ...watchStores,
+    assertWatchRunCurrent: options.assertCurrent,
+    onRunInteraction: options.onRunInteraction,
     inbox: new EmptyInbox(),
     runtimePool: {
       async get() {
@@ -276,6 +319,7 @@ function makeFixture(options = {}) {
     terminalRetryDelaysMs: [],
     maxDomainExecutions: options.maxDomainExecutions,
   });
+  if (runExecutionStore) bindProviderRoutes(coordinator, productStore);
   const executor = moduleLoadError ? null : new DomainWorkRunExecutor({ coordinator });
 
   function enqueueRun({
@@ -301,6 +345,8 @@ function makeFixture(options = {}) {
 
   async function close() {
     await coordinator.close().catch(() => {});
+    chatSessionStore.close?.();
+    for (const store of Object.values(watchStores)) await store.close();
     productStore.close();
     fs.rmSync(root, { recursive: true, force: true });
     roots.delete(root);
@@ -315,6 +361,8 @@ function makeFixture(options = {}) {
     host,
     coordinator,
     executor,
+    chatSessionStore,
+    ...watchStores,
     runExecutionStore,
     enqueueRun,
     close,
@@ -346,7 +394,7 @@ function payloadFor(run, overrides = {}) {
 async function completeCurrent(ctx, runId, text) {
   await waitUntil(() => ctx.dispatcher.getRun(runId)?.status === "running", `${runId} running`);
   const running = ctx.dispatcher.getRun(runId);
-  ctx.host.completeTurn(running.codexTurnId, text);
+  ctx.host.completeTurn(running.runtimeTurnRef.turnId, text);
   await waitUntil(() => ctx.dispatcher.getRun(runId)?.status === "completed", `${runId} completed`);
 }
 
@@ -545,7 +593,7 @@ test("Kanban queued Run 复用 Coordinator/Host 执行且不创建 ChatSession/P
   assert.equal(ctx.host.turnStartCalls, 1);
   assert.equal(ctx.host.lastThreadStartParams.cwd, fs.realpathSync(workspace));
   assert.equal(ctx.host.lastTurnStartParams.clientUserMessageId, domainOperationId(run));
-  ctx.host.completeTurn(running.codexTurnId, "kanban result");
+  ctx.host.completeTurn(running.runtimeTurnRef.turnId, "kanban result");
   const terminal = await task;
   assert.equal(terminal.status, "completed");
   assert.equal(terminal.resultSummary, "kanban result");
@@ -737,8 +785,8 @@ test("同生命周期 recover 不重复启动 turn，Host approval/input 继续�
   assert.equal(ctx.host.turnStartCalls, 1);
   const running = ctx.dispatcher.getRun(run.id);
   const approvalResponse = ctx.host.request("item/commandExecution/requestApproval", {
-    threadId: running.codexThreadId,
-    turnId: running.codexTurnId,
+    threadId: running.runtimeSessionRef.sessionId,
+    turnId: running.runtimeTurnRef.turnId,
     itemId: "command-one",
     command: "echo safe",
     cwd: null,
@@ -758,8 +806,8 @@ test("同生命周期 recover 不重复启动 turn，Host approval/input 继续�
   assert.deepEqual(await approvalResponse, { decision: "accept" });
 
   const inputResponse = ctx.host.request("mcpServer/elicitation/request", {
-    threadId: running.codexThreadId,
-    turnId: running.codexTurnId,
+    threadId: running.runtimeSessionRef.sessionId,
+    turnId: running.runtimeTurnRef.turnId,
     serverName: "shoggoth",
     mode: "form",
     message: "Choose",
@@ -836,7 +884,7 @@ test("真实 Cron WorkRun 加密绑定在派发前持久，重建后只读取 co
     ctx.productStore.close();
     // Native completion while the Service is absent: no old subscription can
     // settle ProductStore. The replacement must prove it from native history.
-    ctx.host.completeTurn(running.codexTurnId, "completed while service was stopped");
+    ctx.host.completeTurn(running.runtimeTurnRef.turnId, "completed while service was stopped");
     const replacementHost = new FakeHost();
     replacementHost.threads = clone(ctx.host.threads);
     reopenedProduct = new JsonlProductStore({ paths: ctx.paths, now: () => ctx.clock.value + 1 });
@@ -851,7 +899,7 @@ test("真实 Cron WorkRun 加密绑定在派发前持久，重建后只读取 co
       dispatcher,
       productStore: reopenedProduct,
       runExecutionStore: reopenedExecution,
-      chatSessionStore: new EmptyChatSessionStore(),
+      chatSessionStore: ctx.chatSessionStore,
       inbox: new EmptyInbox(),
       runtimePool: {
         async get() {
@@ -864,6 +912,7 @@ test("真实 Cron WorkRun 加密绑定在派发前持久，重建后只读取 co
       terminalRetryDelaysMs: [],
       recoverOrphanedDomainRuns: true,
     });
+    bindProviderRoutes(replacement, reopenedProduct);
     await replacement.open();
     await waitUntil(
       () => dispatcher.getRun(run.id)?.status === "completed",
@@ -995,6 +1044,7 @@ test("Cron continue 按 Job 复用 thread，new 按 Run 隔离且 occurrence 不
   await firstTask;
   const second = ctx.enqueueRun({
     id: "cron-continue-two",
+    workspace: first.workspace,
     source: "cron",
     sourceId: "job-continue",
     idempotencyKey: "job-continue:20000",
@@ -1011,6 +1061,7 @@ test("Cron continue 按 Job 复用 thread，new 按 Run 隔离且 occurrence 不
 
   const third = ctx.enqueueRun({
     id: "cron-new-three",
+    workspace: first.workspace,
     source: "cron",
     sourceId: "job-continue",
     idempotencyKey: "job-continue:30000",
@@ -1025,21 +1076,24 @@ test("Cron continue 按 Job 复用 thread，new 按 Run 隔离且 occurrence 不
   await ctx.close();
 });
 
-(async () => {
-  let failures = 0;
-  for (const { name, fn } of tests) {
-    try {
-      await fn();
-      process.stdout.write(`PASS ${name}\n`);
-    } catch (error) {
-      failures += 1;
-      process.stderr.write(`FAIL ${name}\n${error.stack || error}\n`);
+module.exports = { makeFixture, FakeHost, EmptyInbox, waitUntil };
+
+if (require.main === module)
+  (async () => {
+    let failures = 0;
+    for (const { name, fn } of tests) {
+      try {
+        await fn();
+        process.stdout.write(`PASS ${name}\n`);
+      } catch (error) {
+        failures += 1;
+        process.stderr.write(`FAIL ${name}\n${error.stack || error}\n`);
+      }
     }
-  }
-  for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
-  if (failures > 0) process.exitCode = 1;
-  else process.stdout.write(`${tests.length} domain executor tests passed\n`);
-})().catch((error) => {
-  process.stderr.write(`${error.stack || error}\n`);
-  process.exitCode = 1;
-});
+    for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+    if (failures > 0) process.exitCode = 1;
+    else process.stdout.write(`${tests.length} domain executor tests passed\n`);
+  })().catch((error) => {
+    process.stderr.write(`${error.stack || error}\n`);
+    process.exitCode = 1;
+  });

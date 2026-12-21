@@ -1,3 +1,4 @@
+import actionIcons from "./helpers/load-action-icons.cjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -94,6 +95,7 @@ async function fixture({
     error: (value) => state.errors.push(value),
   };
   const stubs = {
+    "../components/ActionIcons": actionIcons,
     "../lib/productTelemetry": { measureTelemetry: (_feature, _backend, action) => action() },
     "react-i18next": { useTranslation: () => translation },
     "react-router-dom": {
@@ -402,6 +404,32 @@ async function fixture({
     drop,
     pickNextPaperTone: mod.exports.pickNextPaperTone,
   };
+}
+
+{
+  const f = await fixture({ initialDraft: null, reduced: true });
+  const dock = () => f.renderer.root.findByProps({ "data-dock": true });
+  assert.equal(f.renderer.root.findAllByProps({ "data-inspiration-guide": true }).length, 0);
+  assert.equal(f.input().props.value, "");
+  assert.equal(f.input().props.disabled, false);
+  assert.equal(f.cards().length, 0);
+  f.edit("Plan a spring walk");
+  await f.submit();
+  assert.equal(f.state.calls.length, 1);
+  assert.equal(f.state.calls[0].body, "Plan a spring walk");
+  assert.equal(f.cards().length, 1);
+  act(() => f.cards()[0].findByProps({ "aria-label": "inspiration.start" }).props.onClick());
+  assert.equal(dock().props.active, true);
+  assert.equal(f.state.starts.length, 0);
+  await act(async () => {
+    dock().props.onPick(f.state.agents[1]);
+    await flush();
+  });
+  assert.equal(dock().props.active, false);
+  assert.equal(f.state.starts.length, 1);
+  assert.equal(f.state.starts[0].id, f.state.saved[0].id);
+  assert.equal(f.state.starts[0].input.agentId, "specific");
+  act(() => f.renderer.unmount());
 }
 
 {

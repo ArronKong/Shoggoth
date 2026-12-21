@@ -48,11 +48,13 @@ function summary(rows, source) {
   };
 }
 
-function summarizePriceHistory(checkpoint, definition, now) {
+function summarizePriceHistory(checkpoint, definition, now, { includePoints = false } = {}) {
   const { source } = definition;
-  return enabled(source)
-    ? summary(retained(checkpoint, digest(source), now, money(1, source.currency)), source)
-    : null;
+  if (!enabled(source)) return null;
+  const rows = retained(checkpoint, digest(source), now, money(1, source.currency));
+  const result = summary(rows, source);
+  if (includePoints) result.points = rows.map(({ observedAt, amount }) => ({ observedAt, amount }));
+  return result;
 }
 
 function checkSample(definition, sample, prior, scope, now) {

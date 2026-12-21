@@ -182,8 +182,15 @@ async function fixture(t, stage = "B") {
   const invoke = async (method, args) =>
     follow.validateResult(method, await data.service.followUps.handle(method, args), args);
   const list = async (id = agentId) => (await invoke("followUp.list", { agentId: id })).items;
-  const detail = async (id = agentId) =>
-    (await invoke("followUp.detail", { agentId: id, id: data.id })).item;
+  const detail = async (id = agentId, sessionKey, includeUsage) =>
+    (
+      await invoke("followUp.detail", {
+        agentId: id,
+        id: data.id,
+        ...(sessionKey && { sessionKey }),
+        ...(includeUsage !== undefined && { includeUsage }),
+      })
+    ).item;
   const tick = async (price, advance = 60_000) => {
     data.time += advance;
     data.price = price;

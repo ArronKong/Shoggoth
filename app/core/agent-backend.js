@@ -329,8 +329,8 @@ class AgentBackend {
    *   agentLifecycle: {create: boolean, update: boolean, remove: boolean,
    *     archive: boolean, restore: boolean, readStates: boolean},
    *   surfaces: {chat: boolean, agents: boolean, agentReconnect?: boolean, models: boolean, skills: boolean,
-   *     usage: boolean, oauth: boolean, oauthAccountQuota?: boolean, dashboardRuns: boolean, agentHarness: boolean,
-   *     nativeCapacity?: boolean, nativeMemoryConfig?: boolean, memoryPreferences?: boolean, nativeMemorySharingConfig?: boolean, runtimeBindings?: boolean, runtimeStatus?: boolean,
+   *     usage: boolean, oauth: boolean, oauthAccountQuota?: boolean, dashboardRuns: boolean, dashboardDesign?: boolean, agentHarness: boolean,
+   *     nativeCapacity?: boolean, nativeMemoryConfig?: boolean, memoryPreferences?: boolean, userCognitionOwner?: boolean, userCognition?: boolean, userCognitionProjection?: boolean, nativeMemorySharingConfig?: boolean, runtimeBindings?: boolean, runtimeStatus?: boolean,
    *     durableChatStop?: boolean, conditionWatchActivity?: boolean, followUps?: boolean, nativeExtensions?: boolean, screenCompanion?: boolean,
    *     structuredChatContinuation?: boolean,
    *     cron: null|{kind: "openclaw"|"hermes"|"native"},
@@ -944,13 +944,15 @@ class AgentBackend {
    * Background tasks an Agent dispatched from one exact chat session. A backend
    * declares support with getChatCapabilities(agentId).backgroundTasks === true;
    * every call re-checks that the task belongs to this source session.
+   * A group member's optional backgroundChatKey is a scoped source for these
+   * background APIs only. It must never authorize ordinary chat operations.
    * @returns {Promise<{supported: boolean, tasks: Array<object>}>}
    */
   async listBackgroundTasks(sessionKey) {
     return { supported: false, tasks: [] };
   }
 
-  /** Start a user-initiated private chat at a transcript selection. */
+  /** Start a user-initiated private chat at a transcript or published group selection. */
   async startBackgroundChat(sessionKey, input) {
     throw Object.assign(new Error("此后端不支持后台聊天"), { code: "BACKGROUND_TASK_UNSUPPORTED" });
   }
@@ -1185,6 +1187,8 @@ class AgentBackend {
   }
 
   getChatSecretCapabilities() {
+    if (!require("./chat-privacy.json").enabled)
+      return require("./chat-secret-contract").secretCapability();
     return require("./chat-secret-contract").secretCapability({
       input: !!this._chatSecretOwner,
       productTools: !!this._chatSecretOwner,
@@ -1207,6 +1211,8 @@ class AgentBackend {
   // Automatic sends can continue with their original input on local masking
   // failure. Manual input review remains strict and never claims false success.
   async prepareChatSendInput(agentId, sessionKey, input) {
+    if (!require("./chat-privacy.json").enabled)
+      return { text: input.text, references: [], version: 1 };
     return require("./chat-secret-fallback").processOrOriginal(
       () => this.prepareChatInput(agentId, sessionKey, input),
       { text: input.text, references: [], version: 1 },
@@ -1284,7 +1290,9 @@ class AgentBackend {
   async listPages(opts = {}) {
     return { supported: false };
   }
-  /** An optional positive revision selects that exact publication, including for chunked reads. */
+  /** An optional positive revision selects that exact publication, including for chunked reads.
+   * metadataOnly + includeChat may return a separate chat target for a pinned reader:
+   * { backendId, agentId, sessionKey?, eventId?, part? }. No session means offer creation only. */
   async getPage(id, opts = {}) {
     return { supported: false };
   }
@@ -1817,6 +1825,9 @@ class AgentBackend {
    * so a recurring job's older slots show their own report, not the latest.
    * Returns source "none" when no matching run exists. A backend without per-run
    * transcripts returns summary-only / nulls.
+   * Optional getCronRunResult(id, runId) resolves by exact execution ID.
+   * Private reports use public history. For group runs, only groupChat
+   * identifies a published message; task history may include an audit draft.
    * outputDisposition="silent" or "pending" returns source="none" and no
    * summary/fullText. An explicit run trajectory may still expose audit data.
    * @param {string} id full unified id
@@ -2705,9 +2716,10 @@ class AgentBackend {
   /**
    * Remove an agent according to descriptor.agentLifecycle. Native backends
    * archive for seven days before deleting their owned product data; external
-   * workspace files and shared Runtime accounts are retained. opts: { trash?: boolean }.
+   * workspace files and shared Runtime accounts are retained. Retry unfinished
+   * native cleanup with the original operationId, createdAt and expectedUpdatedAt.
    * @param {string} id
-   * @param {object} [opts]
+   * @param {{trash?: boolean, operationId?: string, createdAt?: number, expectedUpdatedAt?: number}} [opts]
    * @returns {Promise<void>}
    */
   async deleteAgent(id, opts) {
@@ -2861,6 +2873,11 @@ class AgentBackend {
   async getAgentMemoryImportReport(_id, _options) {
     return { supported: false, reason: "unsupported" };
   }
+  // A single product owner serves all bound agents. A backend must explicitly
+  // declare its participation. Never route to a random Agent's USER.md.
+  async userCognition(_request) {
+    return { supported: false };
+  }
   async listMemoryPreferences(_id, _evidenceId) {
     return { enabled: false, items: [] };
   }
@@ -3000,6 +3017,18 @@ class AgentBackend {
    */
   async getDashboardRunDetail(_runId) {
     throw new Error(`${this.id}: getDashboardRunDetail() not supported`);
+  }
+
+  /**
+   * Generate a proposed Dashboard spec with the selected Agent's default model.
+   * No tools, chat session, profile documents or Dashboard data. The renderer
+   * validates the returned text against its component registry before preview.
+   * @param {{agentId:string, request:string, current:object|null, history:Array<{request:string,reply:string}>, language:string}} input
+   * @param {{signal:AbortSignal}} options
+   * @returns {Promise<{text:string}>}
+   */
+  async generateDashboardDesign(input, options) {
+    throw new Error(`${this.id}: generateDashboardDesign() not supported`);
   }
 
   /** Resolve a pending prompt/approval from the dashboard WorkRun surface. */

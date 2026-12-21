@@ -181,7 +181,9 @@ export default function ActivityFeed({
   canOpenRunning,
   getAgentDisplayName,
   onOpenInspiration,
+  initialKind,
 }: {
+  initialKind?: (typeof KIND_FILTERS)[number];
   status: DashboardSectionScope["status"];
   firstPage?: DashboardActivityPage;
   sinceMs: number;
@@ -199,7 +201,11 @@ export default function ActivityFeed({
   onOpenInspiration: (entry: Extract<DashboardActivityEntry, { kind: "inspiration" }>) => void;
 }) {
   const { t } = useTranslation();
-  const [savedBackendFilter, setBackendFilter] = useStickyState("dashboard.backendFilter", "");
+  // The design preview and a custom page must not change the default page's saved filters.
+  const defaultBackend = useStickyState("dashboard.backendFilter", "");
+  const customBackend = useState("");
+  const [savedBackendFilter, setBackendFilter] =
+    initialKind === undefined ? defaultBackend : customBackend;
   const activeBackendIds = useMemo(
     () => new Set(status.filter((backend) => !backend.disabled).map((backend) => backend.id)),
     [status],
@@ -209,10 +215,9 @@ export default function ActivityFeed({
   useEffect(() => {
     if (savedBackendFilter !== backendFilter) setBackendFilter(backendFilter);
   }, [savedBackendFilter, backendFilter, setBackendFilter]);
-  const [savedKindFilter, setKindFilter] = useStickyState<(typeof KIND_FILTERS)[number]>(
-    "dashboard.kindFilter",
-    "",
-  );
+  const defaultKind = useStickyState<(typeof KIND_FILTERS)[number]>("dashboard.kindFilter", "");
+  const customKind = useState<(typeof KIND_FILTERS)[number]>(initialKind ?? "");
+  const [savedKindFilter, setKindFilter] = initialKind === undefined ? defaultKind : customKind;
   // 旧版本保存的「系统」或「看板」筛选回到「全部」，首帧就使用有效分类。
   const kindFilter = KIND_FILTERS.includes(savedKindFilter) ? savedKindFilter : "";
   useEffect(() => {
@@ -226,8 +231,9 @@ export default function ActivityFeed({
   const loadedScope = useRef(queryScope);
 
   // 无筛选时以 summary 首屏为基底；有筛选时以服务端筛选页为基底。
+  const initialPage = filtered ? undefined : firstPage;
   const [entries, setEntries] = useState<DashboardActivityEntry[]>(() =>
-    mergeEntries([], firstPage?.items || []),
+    mergeEntries([], initialPage?.items || []),
   );
   const [openWatch, setOpenWatch] = useState<DashboardActivityWatchHit | null>(null);
   const visibleEntries = useMemo(
@@ -239,9 +245,9 @@ export default function ActivityFeed({
             .filter((entry) => activeBackendIds.has(entry.backendId)),
     [entries, activeBackendIds, loading, unavailable],
   );
-  const [hasMore, setHasMore] = useState(!!firstPage?.hasMore);
-  const [nextCursor, setNextCursor] = useState<string | undefined>(firstPage?.nextCursor);
-  const [busy, setBusy] = useState(false);
+  const [hasMore, setHasMore] = useState(!!initialPage?.hasMore);
+  const [nextCursor, setNextCursor] = useState<string | undefined>(initialPage?.nextCursor);
+  const [busy, setBusy] = useState(filtered);
   const [fetchError, setFetchError] = useState(false);
   const requestGeneration = useRef(0);
   const statusOrder = useRef<string[]>([]);
@@ -265,7 +271,7 @@ export default function ActivityFeed({
     if (dayRef.current !== sinceMs) {
       dayRef.current = sinceMs;
       setBackendFilter("");
-      setKindFilter("");
+      setKindFilter(initialKind ?? "");
     }
     // 下方按 queryScope 重置列表和分页；这里只处理换日筛选。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -290,6 +296,11 @@ export default function ActivityFeed({
       setHasMore(!!firstPage?.hasMore);
       setNextCursor(firstPage?.nextCursor);
     } else {
+      if (scopeChanged) {
+        setEntries([]);
+        setHasMore(false);
+        setNextCursor(undefined);
+      }
       setBusy(true);
       getDashboardActivities({ backend: backendFilter || undefined, kind: queryKind })
         .then((page) => {
@@ -448,6 +459,7 @@ export default function ActivityFeed({
             <DashboardActivitySkeleton />
           ) : (
             !unavailable &&
+            !fetchError &&
             liveRows.length === 0 && <div className="dash-empty">{t("dashboard.feedEmpty")}</div>
           )
         ) : (

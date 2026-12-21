@@ -43,6 +43,29 @@ const RETIRED_TOOLS = Object.freeze([
   "connector_get_action_guide",
   "connector_execute_action",
 ]);
+const canSeeStatus = (server, profileId) =>
+  server?.enabled && !server.disabledProfileIds.includes(profileId);
+const READINESS_ERRORS = new Set([
+  "MCP_AUTH_REQUIRED",
+  "MCP_SIGN_IN_REQUIRED",
+  "MCP_CREDENTIALS_LOCKED",
+  "MCP_API_KEY_INVALID",
+  "MCP_SERVER_CONNECTION_FAILED",
+  "MCP_SERVER_ACCESS_DENIED",
+  "MCP_SERVER_TIMEOUT",
+  "MCP_SERVER_URL_INVALID",
+  ...Object.keys(CONNECTOR_PUBLIC_MESSAGES).filter((code) => code.startsWith("MCP_OAUTH_")),
+]);
+function readinessError(server) {
+  // Probe codes can originate in a third-party process. Only project known
+  // connection errors, never provider text, arbitrary codes or access decisions.
+  const code = server.lastCheck?.errorCode;
+  if (server.status === "signedOut")
+    return code === "MCP_AUTH_REQUIRED" ? code : "MCP_SIGN_IN_REQUIRED";
+  if (server.status === "needsSetup") return "MCP_SETUP_REQUIRED";
+  if (server.status === "failed" && READINESS_ERRORS.has(code)) return code;
+  return "MCP_CONNECTOR_NOT_READY";
+}
 const publicRequest = (r) =>
   Object.fromEntries(
     [
@@ -332,9 +355,12 @@ class McpConnectorController {
   expectRevision(revision) {
     if (revision !== this.store.revision) fail("MCP_REGISTRY_REVISION_CONFLICT");
   }
-  revokeRuns(id, profiles = null) {
+  revokeRuns(id, profiles = null, { keepStatus = false } = {}) {
     for (const snapshot of this.runs.values())
-      if (!profiles || profiles.includes(snapshot.profileId)) snapshot.ids.delete(id);
+      if (!profiles || profiles.includes(snapshot.profileId)) {
+        snapshot.ids.delete(id);
+        if (!keepStatus) snapshot.statusIds.delete(id);
+      }
   }
   invalidate(id) {
     const generation = (this.generations.get(id) || 0) + 1;
@@ -360,7 +386,7 @@ class McpConnectorController {
     )
       return Promise.resolve();
     this.invalidate(event.id);
-    this.revokeRuns(event.id);
+    this.revokeRuns(event.id, null, { keepStatus: true });
     const errorCode =
       event.status === "signedOut"
         ? "MCP_SIGN_IN_REQUIRED"
@@ -454,16 +480,17 @@ class McpConnectorController {
   captureRun(run, { external = false } = {}) {
     if (this.closed || !run?.id) return;
     if (this.runs.has(run.id)) return;
+    // Losing OAuth readiness revokes calls but still lets the authorized Agent
+    // explain the failure. Removing a connector or an Agent grant revokes both.
+    const servers = this.store.list().servers.filter((s) => canSeeStatus(s, run.profileId));
+    const statusIds = new Set(servers.map((s) => s.id));
     const ids = new Set(
-      this.store
-        .list()
-        .servers.filter((s) => this.store.isAvailable(s.id, run.profileId))
-        .map((s) => s.id),
+      servers.filter((s) => this.store.isAvailable(s.id, run.profileId)).map((s) => s.id),
     );
     // Keep virtual servers out of the shared connector registry and federation.
     const extensions = external ? null : this.nativeExtensions;
     extensions?.captureRun(run);
-    this.runs.set(run.id, { profileId: run.profileId, ids, extensions });
+    this.runs.set(run.id, { profileId: run.profileId, ids, statusIds, extensions });
     if (this.runs.size > 512) this.releaseRun(this.runs.keys().next().value);
   }
   releaseRun(id) {
@@ -479,19 +506,50 @@ class McpConnectorController {
       ? snapshot?.extensions
       : null;
   }
-  available(profileId, runId) {
+  availabilityError(server, profileId, snapshot) {
+    if (!canSeeStatus(server, profileId) || (snapshot && !snapshot.statusIds.has(server.id)))
+      return "MCP_CONNECTOR_ACCESS_DENIED";
+    if (!this.store.isAvailable(server.id, profileId)) return readinessError(server);
+    return snapshot && !snapshot.ids.has(server.id) ? "MCP_CONNECTOR_NEXT_RUN" : null;
+  }
+  listForAgent(profileId, runId) {
     this.assertOpen();
     const snapshot = runId ? this.runs.get(runId) : null;
-    if (runId && (!snapshot || snapshot.profileId !== profileId)) return [];
-    return this.store
-      .list()
-      .servers.filter(
-        (s) => this.store.isAvailable(s.id, profileId) && (!snapshot || snapshot.ids.has(s.id)),
-      );
+    const servers = [],
+      unavailable = [];
+    if (runId && (!snapshot || snapshot.profileId !== profileId)) return { servers, unavailable };
+    for (const server of this.store.list().servers) {
+      const errorCode = this.availabilityError(server, profileId, snapshot);
+      if (!errorCode) servers.push(server);
+      else if (errorCode !== "MCP_CONNECTOR_ACCESS_DENIED") {
+        const { id, name, status } = server;
+        try {
+          this.assertSecretSafe(JSON.stringify({ id, name }));
+        } catch {
+          continue;
+        }
+        unavailable.push({
+          id,
+          name,
+          status,
+          errorCode,
+          message: CONNECTOR_PUBLIC_MESSAGES[errorCode],
+        });
+      }
+    }
+    return { servers, unavailable };
+  }
+  available(profileId, runId) {
+    return this.listForAgent(profileId, runId).servers;
   }
   assertAvailable(id, profileId, runId) {
-    if (!this.available(profileId, runId).some((s) => s.id === id))
-      fail("MCP_CONNECTOR_ACCESS_DENIED");
+    this.assertOpen();
+    const snapshot = runId ? this.runs.get(runId) : null;
+    const code =
+      runId && (!snapshot || snapshot.profileId !== profileId)
+        ? "MCP_CONNECTOR_ACCESS_DENIED"
+        : this.availabilityError(this.store.get(id), profileId, snapshot);
+    if (code) throw serviceError(code, CONNECTOR_PUBLIC_MESSAGES[code]);
   }
   async verify(id, { refresh = false } = {}) {
     const { operation } = await this.mutate(() => {

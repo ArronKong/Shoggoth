@@ -13,10 +13,12 @@ const { acquirePrivateWriterLease } = require("./private-writer-lease");
 const {
   HOOK_LIMITS,
   HOOK_EVENTS,
+  HOOK_SOURCES,
   id,
   fail,
   digest,
   safeJson,
+  matchesSource,
   matches,
   dataAccess,
   validateDefinition,
@@ -269,9 +271,7 @@ class HookStore {
           !id(item.profileId) ||
           !id(item.incarnation) ||
           !time(item.createdAt) ||
-          !["chat", "cron", "kanban", "inspiration", "proactive", "compaction"].includes(
-            item.source,
-          ) ||
+          !(HOOK_SOURCES.includes(item.source) || item.source === "compaction") ||
           !(
             item.workspace === null ||
             (typeof item.workspace === "string" &&
@@ -635,8 +635,7 @@ class HookStore {
             }))
             .filter(
               (item) =>
-                (item.definition.scope.sources.includes(run.source) ||
-                  (run.source === "proactive" && item.definition.scope.sources.includes("chat"))) &&
+                matchesSource(item.definition, run.source) &&
                 (item.definition.scope.workspace === null ||
                   item.definition.scope.workspace === run.workspace),
             )

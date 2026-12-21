@@ -33,6 +33,7 @@ const { readClientToken, requestService } = require(
 const { DEFAULT_AGENT_PROFILE_ID } = require(
   path.join(productRoot, "agent-service/product-store.js"),
 );
+const v7Heartbeat = require(path.join(productRoot, "agent-service/data/heartbeat-v7.json"));
 const { ShoggothBackend } = require(path.join(productRoot, "core/shoggoth-backend.js"));
 const { InspirationRuntime } = require("./fixtures/inspiration-runtime.cjs");
 const { seedProactiveAgentContext } = require("./helpers/proactive-native-closure.cjs");
@@ -128,7 +129,16 @@ class ReviewRuntime extends InspirationRuntime {
     return {};
   }
 }
-async function fixture(t, { autoSparkNotes = false, webService, permissionMode } = {}) {
+async function fixture(
+  t,
+  {
+    autoSparkNotes = false,
+    chatPrivacyEnabled,
+    webService,
+    permissionMode,
+    startAt = Date.UTC(2026, 8, 29, 10),
+  } = {},
+) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sg-proactive-ipc-"));
   const paths = resolveServicePaths({
     trustedRoot: root,
@@ -136,7 +146,7 @@ async function fixture(t, { autoSparkNotes = false, webService, permissionMode }
     profileRoot: path.join(root, "profile"),
     cacheRoot: path.join(root, "cache"),
   });
-  const clock = { value: Date.UTC(2026, 8, 29, 10) },
+  const clock = { value: startAt },
     host = new ReviewRuntime(),
     sent = [];
   const safeStorage = {
@@ -148,6 +158,7 @@ async function fixture(t, { autoSparkNotes = false, webService, permissionMode }
     paths,
     now: () => clock.value,
     autoSparkNotes,
+    chatPrivacyEnabled,
     webService,
     proactiveReviewTimeoutMs: 10_000,
     ...(packagedApp === undefined
@@ -235,8 +246,10 @@ async function fixture(t, { autoSparkNotes = false, webService, permissionMode }
     baselineSessions: (await sessions()).length,
   };
 }
-test("native Service IPC initializes current schema, exposes capabilities and restarts without visible empty ticks", async (t) => {
+test("native Service IPC exposes capabilities and leaves deleted heartbeat rules inactive after restart", async (t) => {
   const f = await fixture(t);
+  const file = path.join(f.paths.agentsDir, DEFAULT_AGENT_PROFILE_ID, "HEARTBEAT.md");
+  fs.unlinkSync(file);
   const agents = await f.ipc("proactive.agents.list", { cursor: null, limit: 50 });
   assert.ok(agents.agents.some((agent) => agent.id === DEFAULT_AGENT_PROFILE_ID));
   const targets = await f.ipc("proactive.targets.list", {
@@ -272,12 +285,18 @@ test("native Service IPC initializes current schema, exposes capabilities and re
   await f.service.stop({ notify: false });
   await f.service.start();
   await f.service.proactiveScheduler.waitForIdle();
+  assert.equal(fs.existsSync(file), false);
+  const { document } = await f.ipc("proactive.document.get", {
+    profileId: DEFAULT_AGENT_PROFILE_ID,
+  });
+  assert.equal(document.missing, true);
+  assert.equal(document.content, "");
   assert.equal(f.host.turnStarts, 0);
   assert.equal((await f.sessions()).length, f.baselineSessions);
   assert.equal((await f.monitor()).monitor.revision, 2);
 });
 test("Service schedules defaults for every existing and newly created native Agent without opening settings", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, { startAt: new Date(2026, 8, 29, 10).getTime() });
   const assertMonitor = (profileId) => {
     const monitor = f.service.proactiveStore
       .monitors(profileId)
@@ -301,16 +320,65 @@ test("Service schedules defaults for every existing and newly created native Age
     createdAt: f.clock.value,
   });
   const created = assertMonitor(profile.id);
+  await f.ipc("inspiration.create", { operationId: id(), body: "A saved note" });
+  const profiles = f.service.productStore.listAgentProfiles();
   f.clock.value += 30 * 60_000;
   await f.service.proactiveScheduler.tick();
   await f.service.proactiveScheduler.waitForIdle();
-  assert.equal(f.service.proactiveStore.history(created.config.id).length, 1);
+  for (const p of profiles) {
+    const monitor = f.service.proactiveStore
+      .monitors(p.id)
+      .find((m) => m.config.kind === "heartbeat");
+    assert.equal(f.service.proactiveStore.history(monitor.config.id)[0].reason, "empty_checklist");
+  }
   assert.equal(f.host.turnStarts, 0);
+  assert.equal(f.sent.length, 0);
+  // Users can explicitly restore a Spark Notes check after the one-time reset.
+  for (const p of profiles) {
+    const { document } = await f.ipc("proactive.document.get", { profileId: p.id });
+    await f.ipc("proactive.document.set", {
+      profileId: p.id,
+      content: v7Heartbeat.en.join("\n"),
+      expectedRevision: document.revision,
+    });
+  }
+  f.clock.value += 30 * 60_000;
+  await f.service.proactiveScheduler.tick();
+  // Agents sharing a runtime account may be admitted one at a time.
+  const pending = new Set(profiles.map((p) => p.id));
+  const runs = () => f.service.workDispatcher.listRuns({ source: "proactive" });
+  const running = () =>
+    runs().find((run) => pending.has(run.profileId) && run.status === "running");
+  while (pending.size) {
+    await until(running, () =>
+      JSON.stringify({
+        pending: [...pending],
+        runs: runs().map((r) => [r.profileId, r.status, r.errorCode]),
+        checks: f.service.proactiveStore
+          .monitors()
+          .map((m) => f.service.proactiveStore.history(m.config.id)[0]?.reason),
+      }),
+    );
+    const run = running();
+    pending.delete(run.profileId);
+    const check = f.service.proactiveStore.occurrenceForRun(run.id);
+    assert.equal(check.candidates.length, 1);
+    assert.equal(check.candidates[0].id, "heartbeat-document");
+    assert.equal(check.candidates[0].evidence[0].inspiration.total, 1);
+    assert.deepEqual(check.heartbeat.web, []);
+    f.host.complete(run, "NO_REPLY");
+  }
+  await f.service.proactiveScheduler.waitForIdle();
+  assert.equal(f.service.proactiveStore.history(created.config.id).length, 2);
+  assert.equal(f.service.proactiveStore.history(created.config.id)[0].reason, "model_silent");
+  assert.equal(f.host.turnStarts, profiles.length);
+  assert.equal(f.sent.length, 0);
   await f.service.stop({ notify: false });
   await f.service.start();
   await f.service.proactiveScheduler.waitForIdle();
   assert.equal(f.service.proactiveStore.getMonitor(created.config.id).revision, 1);
-  assert.equal(f.host.turnStarts, 0);
+  assert.equal(f.host.turnStarts, profiles.length);
+  assert.equal(f.sent.length, 0);
 });
 test("a legacy reminder keeps its history as Main, and a new Agent sends its first message in Main", async (t) => {
   const f = await fixture(t);
@@ -463,6 +531,15 @@ test("a scoped real WorkRun uses the normal main session, Agent context and one 
   for (const definition of Object.values(expected.definitions))
     assert.ok(f.host.lastStart.developerInstructions.includes(definition));
   const injected = JSON.stringify(f.host.lastInjectedItems);
+  const trigger = f.service.workRunCoordinator.getProactiveTriggerPrompt(run);
+  assert.match(trigger, /^SYSTEM-INITIATED CHECK\n/u);
+  assert.match(trigger, /Review only the supplied local state/u);
+  assert.doesNotMatch(trigger, /You are reviewing an authorized Shoggoth proactive monitor/u);
+  assert.equal(
+    injected.split("You are reviewing an authorized Shoggoth proactive monitor").length - 1,
+    1,
+  );
+  assert.ok(injected.includes("Current Shoggoth Run ID: " + run.id));
   for (const memory of [expected.user, expected.agent, expected.daily])
     assert.ok(injected.includes(memory));
   assert.ok(!injected.includes(expected.project));
@@ -808,6 +885,7 @@ test("SparkNotes reviews another conversation's pending approval from Main witho
 test("scoped Chat reminders and saved legacy notices open the authoritative composite session key", async (t) => {
   const f = await fixture(t),
     profile = f.service.productStore.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
+  await heartbeatFile(f, "");
   const gatewayKey = await f.backend.createSession(profile.agentId),
     sessionKey = gatewayKey.slice(`agent:${profile.agentId}:`.length);
   const accepted = await f.ipc("chat.send", {
@@ -1194,6 +1272,7 @@ test("normal Apps and product tools remain available while only the final remind
 
 test("SparkNotes initializes and wakes itself without a renderer or monitor configuration call", async (t) => {
   const f = await fixture(t, { autoSparkNotes: true });
+  await heartbeatFile(f, "");
   const initial = (await f.monitor("inspiration")).monitor;
   assert.equal(initial.revision, 1);
   assert.equal(initial.config.enabled, true);
@@ -1250,6 +1329,85 @@ async function startHeartbeat(f) {
     .listRuns({ source: "proactive" })
     .find((run) => run.status === "running");
 }
+test("v7 heartbeat retains ordinary Agent progress after a tool result on an unchanged failure", async (t) => {
+  const f = await fixture(t);
+  await heartbeatFile(f, v7Heartbeat.en.join("\n"));
+  const config = { ...(await f.monitor()).monitor.config, activeHours: null };
+  const note = {
+    id: id(),
+    executionId: id(),
+    title: "Interrupted",
+    status: "interrupted",
+    failure: { owner: config.id, version: "a".repeat(64) },
+  };
+  f.service.proactiveService.reminders.heartbeatStatus = () => ({
+    state: "complete",
+    checked: 1,
+    total: 1,
+    counts: { interrupted: 1 },
+    notes: [note],
+  });
+  await f.save(config);
+  async function finish(run, text) {
+    f.host.complete(run, text);
+    await f.service.proactiveScheduler.waitForIdle();
+    return f.service.proactiveStore.occurrenceForRun(run.id);
+  }
+  const first = await startHeartbeat(f);
+  assert.equal((await finish(first, "The task stopped.")).state, "published");
+  assert.equal(f.service.workRunCoordinator.isProactiveStatusOnly(first.id), true);
+  f.clock.value += 31 * 60000;
+  const repeat = await startHeartbeat(f);
+  assert.equal((await finish(repeat, "This task is still interrupted.")).reason, "duplicate_fact");
+  const progress = await startHeartbeat(f);
+  f.host.emit(
+    normalizeCodexEvent({
+      method: "item/completed",
+      params: {
+        threadId: progress.runtimeSessionRef.sessionId,
+        turnId: progress.runtimeTurnRef.turnId,
+        item: {
+          id: "tool-proof",
+          type: "commandExecution",
+          status: "completed",
+          command: "fixture-read",
+          aggregatedOutput: "PRIVATE_TOOL_RESULT",
+          exitCode: 0,
+        },
+      },
+    }),
+  );
+  const updated = await finish(progress, "The file is back and the deadline moved to Wednesday.");
+  assert.equal(f.service.workRunCoordinator.isProactiveStatusOnly(progress.id), false);
+  assert.equal(updated.response.reason, "agent_final_reply");
+  assert.equal(updated.state, "published");
+  f.clock.value += 31 * 60000;
+  const hidden = await startHeartbeat(f);
+  const thread = f.host.threads.find((item) => item.id === hidden.runtimeSessionRef.sessionId);
+  thread.turns
+    .find((item) => item.id === hidden.runtimeTurnRef.turnId)
+    .items.push({
+      type: "mcpToolCall",
+      server: "example",
+      tool: "fetch",
+      id: "history-only",
+      status: "completed",
+    });
+  assert.equal((await finish(hidden, "I found the missing page.")).state, "published");
+  assert.equal(f.service.workRunCoordinator.isProactiveStatusOnly(hidden.id), false);
+  const sessionKey = f.service.proactiveStore.getTarget(progress.profileId).sessionKey;
+  const history = await f.ipc("chat.history", { sessionKey, cursor: null, limit: 100 });
+  const messages = history.messages.filter(
+    (item) => item.payload.message?.shoggoth?.proactiveNotice,
+  );
+  assert.equal(messages.length, 3);
+  assert.match(JSON.stringify(messages), /deadline moved to Wednesday/u);
+  assert.doesNotMatch(
+    JSON.stringify(messages),
+    /PRIVATE_TOOL_RESULT|still interrupted|statusOnlyRunId/u,
+  );
+  assert.equal(f.sent.length, 3);
+});
 test("scheduled HEARTBEAT reads current unarchived statuses across pages and refuses a stale report", async (t) => {
   const f = await fixture(t),
     store = f.service.inspirationStore;
@@ -1560,7 +1718,7 @@ test("today's new seed reaches the real daily Service flow under frozen edited r
   assert.equal(f.sent.length, 0);
 });
 test("HEARTBEAT and daily SparkNotes share the Main credential scope without crossing conversations", async (t) => {
-  const f = await fixture(t, { autoSparkNotes: true }),
+  const f = await fixture(t, { autoSparkNotes: true, chatPrivacyEnabled: true }),
     observed = [];
   const secrets = f.service.workRunCoordinator.temporarySecrets;
   const project = secrets.projectText.bind(secrets);
@@ -1827,6 +1985,7 @@ test("empty files and daily budgets avoid network and model calls", async (t) =>
       },
     },
   });
+  await heartbeatFile(f, "");
   const base = (await f.monitor()).monitor.config,
     config = {
       ...base,

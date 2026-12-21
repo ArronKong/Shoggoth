@@ -142,6 +142,7 @@ export type GoogleWorkspaceStatus = {
   errorCode?: string;
   enableApisUrl: string;
   workspaceNeedsSetup?: boolean;
+  gmailSendMissing?: boolean;
 };
 export const getGoogleWorkspaceStatus = (signal?: AbortSignal) =>
   jsonFetch<GoogleWorkspaceStatus>("/__api/host/google-workspace", { signal });
@@ -222,7 +223,7 @@ export const completeMcpRequest = (input: {
 }) => write<McpConnectionRequest>("request-complete", input);
 export type ComposioWatchCard = {
   setupId: string;
-  toolkit: "gmail" | "github";
+  toolkit: "gmail" | "github" | "agently-mail";
   status:
     | "ready"
     | "signIn"
@@ -285,9 +286,11 @@ const MCP_ERROR_KEYS: Record<string, string> = {
   CONNECTOR_UNAVAILABLE: "service",
   MCP_COMPOSIO_AUTH_FAILED: "composioWatch.authFailed",
   MCP_COMPOSIO_PROJECT_IN_USE: "composioWatch.projectInUse",
+  MCP_OAUTH_DNS_BLOCKED: "dnsBlocked",
+  MCP_CONNECTOR_NEXT_RUN: "nextRun",
+  MCP_SIGN_IN_REQUIRED: "signInRequired",
   MCP_API_KEY_INVALID: "apiKeyInvalid",
   MCP_AUTH_REQUIRED: "auth",
-  MCP_SIGN_IN_REQUIRED: "auth",
   MCP_OAUTH_CLIENT_REQUIRED: "client",
   MCP_OAUTH_CALLBACK_UNAVAILABLE: "callback",
   MCP_OAUTH_CALLBACK_INVALID: "oauth",

@@ -1,3 +1,4 @@
+import { dashboardDesignResources } from "../dashboardDesignResources";
 import { gwErrors } from "../gatewayErrors.en";
 import { productToolLabels } from "../productToolLabels";
 
@@ -1034,6 +1035,7 @@ const en: Dict & {
     externalApprovalOutcomeWithdrawn: "Request withdrawn",
   },
   dashboard: {
+    design: dashboardDesignResources["en"],
     title: "Dashboard",
     subtitle: "Today's runs, cost, and what needs your attention",
     refresh: "Refresh",
@@ -1097,6 +1099,8 @@ const en: Dict & {
     errorLabel: "Error",
     agentLabel: "Agent",
     fullTextLoading: "Loading full output…",
+    fullTextPreview: "Couldn’t load the full report. Only the summary is shown.",
+    fullTextFailed: "Couldn’t load the full report.",
     fullTextNone: "This entry has no per-run record (from the job's last-run state).",
     runningNow: "Running {{kind}} {{time}}",
     liveTasksTitle: "Running tasks and approvals",
@@ -1560,9 +1564,9 @@ const en: Dict & {
     categories: "Settings categories",
     workspace: {
       personalization: "Personalization",
-      general: "General & notifications",
+      general: "General",
       companion: "Companion mode",
-      connections: "Connections & service",
+      connections: "Connections",
       data: "Storage & privacy",
       privacy: "Privacy & diagnostics",
       about: "About & updates",
@@ -3240,6 +3244,8 @@ const en: Dict & {
         modelsLabel: "Models",
         modelsHint:
           "Models are fetched automatically once the endpoint URL (and API key) are filled in; only selected models appear in the chat model list, and the first selected one is the default.",
+        autoSetupHint:
+          "Models load automatically. Recognized reasoning models are preselected. Save to adjust reasoning effort in chat.",
         modelsHintNoDefault:
           "Models are fetched automatically once the endpoint URL (and API key) are filled in; only selected models appear in the chat model list.",
         fetching: "Fetching models from the endpoint…",
@@ -4110,6 +4116,7 @@ const en: Dict & {
       symbols: "Symbols",
     },
     clickToEdit: "Click the content to edit (Esc to discard)",
+    heartbeatComment: "Comment only · Not executed",
     generatedReadOnly: "This content is synchronized automatically.",
     definitionRevision: "Definition revision {{revision}}",
     definitionHistory: "Revision history",
@@ -4568,6 +4575,12 @@ const en: Dict & {
       "This is a historical record. It cannot authorize a connector or execute the previous plugin.",
     title: "Chat",
     pageArtifact: {
+      message: "Message {{name}}",
+      expandChat: "Expand chat",
+      collapseChat: "Collapse chat",
+      backToChat: "Back to conversation",
+      showComposer: "Show message input",
+      newChat: "Start a new chat with this report",
       page: "Page",
       versions: "Version history",
       latestVersion: "Latest",
@@ -4614,6 +4627,39 @@ const en: Dict & {
       "The requested agent could not be found, or its backend is unavailable.",
     agentPanelCron: "Scheduled tasks",
     followUp: {
+      execution: {
+        target: "I’ll handle each match and share the result here.",
+        once: "Your Agent will handle the first match and report back in the original chat.",
+        repeat: "Your Agent will handle each match and report back in the original chat.",
+        latest: "Latest run",
+        triggered: "Triggered {{time}}",
+        model: "Model used",
+        updates: "Follow-up instructions",
+        delivered: "Delivered",
+        pending: "Outstanding",
+        retry: "Retry missing items",
+        original: "Original message",
+        supplement: "Additional delivery",
+        state: {
+          queued: "Queued",
+          running: "In progress",
+          waiting_approval: "Waiting for approval",
+          waiting_input: "Waiting for your input",
+          delivered: "Delivered",
+          partial: "Partially delivered",
+          silent: "Handled quietly",
+          uncertain: "Outcome unverified",
+          failed: "Run failed",
+          canceled: "Run canceled",
+        },
+        reason: {
+          WATCH_SOURCE_DENIED: "Source permissions have changed. Check your authorization.",
+          WATCH_CONNECTOR_SETUP: "Finish connecting in the original chat.",
+          WATCH_COMPOSIO_SETUP: "Authorize Composio in the original chat.",
+          WATCH_MAIL_EVIDENCE: "Some email content or attachments could not be retrieved.",
+          WATCH_DELIVERY_UNAVAILABLE: "The original chat is temporarily unavailable for delivery.",
+        },
+      },
       tracking: {
         inheritModel: "Use the agent’s default model",
         modelSaved: "Task model updated",
@@ -4638,10 +4684,9 @@ const en: Dict & {
         noMatches: "No matching tasks",
         updatedAt: "Updated {{time}}",
         instruction: "Original request",
-        usage: "Usage · Last 30 days",
+        usage: "Activity · Last 30 days",
         checks: "Checks",
         modelCalls: "Model calls",
-        tokens: "Tokens",
         notRecorded: "Unavailable",
         timing: {
           onlineMs: "Check time",
@@ -4692,6 +4737,8 @@ const en: Dict & {
           stopAfterDelivery: "End after notification",
           deadlineAt: "Deadline",
           action: "Action",
+          delivery: "Delivery contents",
+          reviewFirst: "Review on trigger",
           reviewInstruction: "Review instructions",
           compareOffers: "Offer comparisons",
           steps: "Steps",
@@ -4741,6 +4788,7 @@ const en: Dict & {
         minutes: "Check interval (1–10,080 minutes)",
         changeHint: "To change the source or notification conditions, ask in the original chat.",
         frequency: "Check frequency",
+        notification: "Notifications",
         every: "Every {{minutes}} min",
         once: "End after the first notification",
         repeat: "Notify each time the conditions are met",
@@ -4946,18 +4994,16 @@ const en: Dict & {
         closeFilePreview: "Close file preview",
         filePreview: "File preview",
         filePreviewUnavailable:
-          "This file version is unavailable. Reopen the analysis history to check the latest version.",
-        continueAnalysis: "Continue analysis",
-        continueAnalysisPrompt:
-          "Please continue analyzing the latest changes for this web tracking task.",
-        continueProcessing: "Continue working",
-        continueProcessingPrompt:
-          "Please continue working on this file tracking result and first explain the possible next steps.",
-        adjustTarget: "Change target",
-        adjustTargetPrompt:
-          "I'd like to change the target for this product tracking task. Please confirm the new target conditions with me first.",
-        actionUnavailable:
-          "This action is currently unavailable. Check the tracking task for its latest status.",
+          "This file version is unavailable. Check the latest version in the follow-up details.",
+        more: "More actions",
+        quoteCount: "{{count}} recent quotes",
+        latestPrice: "Latest price",
+        target: "Target",
+        low: "Low",
+        high: "High",
+        updated: "Updated {{time}}",
+        reviewCount: "Reviews: {{count}}",
+        analysisCount: "Analyses: {{count}}",
         copied: "Copied",
         copyFailed: "Copy failed",
         prices: "Price history",
@@ -5187,6 +5233,8 @@ const en: Dict & {
     publishedImageOpen: "View original image · {{name}}",
     publishedVideoPlay: "Play video · {{name}}",
     imageViewer: "Image viewer",
+    previousImage: "Previous image",
+    nextImage: "Next image",
     videoPlayback: "Video player",
     artifactsRevealInFolder: "Reveal in Finder",
     artifactsRevealFailed: "Couldn't reveal file in Finder: {{msg}}",
@@ -5900,6 +5948,7 @@ const en: Dict & {
     startTalk: "Start Talk (voice input)",
     attachImage: "Attach image",
     stopGenerating: "Stop generating",
+    stopping: "Stopping…",
     send: "Send",
     sessionKindMain: "Main",
     nativeMainSession: "Main session",
@@ -6377,6 +6426,7 @@ const en: Dict & {
       page_sdk_reference: "Read Page SDK reference",
       page_write: "Build a Shoggoth Page",
       page_read: "Read a Shoggoth Page",
+      page_send: "Send an existing Page",
       page_asset_upload: "Upload page media asset",
       profile_get: "View current Agent configuration",
       agent_definition: {

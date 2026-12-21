@@ -9,7 +9,7 @@ const { ModelSecretProjection } = require("../app/agent-service/model-secret-pro
 const { ModelSecretGateway, TARGETS } = require("../app/agent-service/model-secret-gateway");
 const SCOPE = { profileId: "fixture-agent", sessionId: "fixture-session" };
 const SYNTHETIC_AUTH = "Bearer synthetic-fixture-auth-not-a-real-credential";
-async function fixture(action) {
+async function fixture(action, { transportOnly = false } = {}) {
   const root = fs.mkdtempSync("/private/tmp/sg-gateway-unit-"),
     received = [],
     diagnostics = [];
@@ -33,7 +33,7 @@ async function fixture(action) {
   await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
   const projection = new ModelSecretProjection({ secrets });
   const gateway = new ModelSecretGateway({
-    projection,
+    projection: transportOnly ? null : projection,
     onDiagnostic: (event) => diagnostics.push(event),
     request(url, options, callback) {
       assert(
@@ -84,6 +84,55 @@ function startRequest(route, body, headers = {}, suffix = "/responses") {
     body: JSON.stringify(body),
   });
 }
+test("transport without chat masking retains authorization, external context and output budgets", async () =>
+  fixture(
+    async ({ gateway, received, respond }) => {
+      const input = {
+        previous_response_id: "synthetic",
+        input: [
+          { type: "function_call", name: "grep", call_id: "grep-1", arguments: "{}" },
+          { type: "function_call_output", call_id: "grep-1", output: "a".repeat(50000) },
+        ],
+      };
+      gateway.getSearchResultWindow = () => 16_000;
+      const route = await gateway.bind({ scope: SCOPE, providerKind: "openai-api-key" });
+      assert.equal((await send(route, input)).status, 200);
+      assert.match(received[0].body.input[1].output, /Output shortened/u);
+      assert.equal(received[0].headers.authorization, SYNTHETIC_AUTH);
+      let current = true;
+      const external = await gateway.bindLocal({
+        scope: SCOPE,
+        projectUserContext: (body) => ({ ...body, context: "session-specific" }),
+        validateRequest: async () => {
+          if (!current) throw Object.assign(Error(), { code: "SECRET_MODEL_IDENTITY_UNAVAILABLE" });
+        },
+      });
+      const prompt = { messages: [{ role: "user", content: "fixture" }] };
+      assert.deepEqual(JSON.parse((await send(external, prompt, {}, "/project")).text), {
+        ...prompt,
+        context: "session-specific",
+      });
+      current = false;
+      const revoked = await send(external, prompt, {}, "/project");
+      assert.equal(revoked.status, 503);
+      assert.equal(JSON.parse(revoked.text).error.code, "model_route_unavailable");
+      assert.equal(received.length, 1);
+      respond((_req, res) => {
+        res.writeHead(400);
+        res.end("private-provider-message");
+      });
+      for (const endpoint of [
+        route,
+        await gateway.bindGrokSession({ providerKind: "grok-cli", resolveScope: () => SCOPE }),
+      ]) {
+        const rejected = await send(endpoint, prompt);
+        assert.equal(rejected.status, 400);
+        assert.equal(JSON.parse(rejected.text).error.code, "model_request_rejected");
+        assert.doesNotMatch(rejected.text, /private-provider-message/u);
+      }
+    },
+    { transportOnly: true },
+  ));
 test("search budgets preserve matched source text and tool identities in the actual model request", async () =>
   fixture(async ({ gateway, received }) => {
     const {
@@ -957,6 +1006,53 @@ test("closing and restarting invalidates every old route", async () =>
     assert.equal(received[0].path, "/backend-api/codex/responses/compact");
   }));
 
+test("local diagnostics expose closed causes only, including wrapped disk failures", async () =>
+  fixture(async ({ gateway, projection, received, diagnostics }) => {
+    const route = await gateway.bindLocalSessions({ resolveScope: () => SCOPE });
+    const canary = "PrivateDiagnosticCanary";
+    for (const [error, reason, status = 503] of [
+      [Object.assign(Error(canary), { code: canary }), "SECRET_MODEL_PROJECTION_FAILED"],
+      [
+        Object.assign(Error(canary), { code: "SECRET_DISCLOSURE_CANCELED" }),
+        "SECRET_DISCLOSURE_CANCELED",
+        400,
+      ],
+      [
+        Object.assign(Error(canary), { code: "SECRET_DISCLOSURE_EXPIRED" }),
+        "SECRET_DISCLOSURE_EXPIRED",
+        400,
+      ],
+      [
+        Object.assign(Error(canary), {
+          code: "SECRET_STORE_UNCERTAIN",
+          cause: { code: "ECONNRESET" },
+        }),
+        "SECRET_STORE_UNCERTAIN",
+      ],
+      [
+        Object.assign(Error(canary), {
+          code: "SECRET_PROCESSING_UNAVAILABLE",
+          cause: { code: "ENOSPC" },
+        }),
+        "ENOSPC",
+      ],
+    ]) {
+      projection.project = async () => {
+        throw error;
+      };
+      const result = await send(
+        route,
+        { sessionId: "fixture", payload: { input: canary } },
+        { "x-shoggoth-projection-retry": "1:" + canary },
+        "/project",
+      );
+      assert.equal(result.status, status);
+      assert.equal(result.headers.get("x-shoggoth-projection-error"), reason);
+      assert(!JSON.stringify([result.text, [...result.headers], diagnostics]).includes(canary));
+    }
+    assert.equal(received.length, 0);
+  }));
+
 test("a local multi-session runtime cannot project unbound sessions or change ownership in flight", async () =>
   fixture(async ({ gateway, secrets, projection, received }) => {
     await secrets.prepare({ scope: SCOPE, operationId: "secret", text: "password: 123456" });
@@ -972,7 +1068,12 @@ test("a local multi-session runtime cannot project unbound sessions or change ow
       send(route, { sessionId: id, payload: { input: "123456" } }, {}, "/project");
     assert(!(await project("native-a")).text.includes("123456"));
     assert.equal(JSON.parse((await project("native-b")).text).input, "123456");
-    assert.equal((await project("forged")).status, 503);
+    const unbound = await project("forged");
+    assert.equal(unbound.status, 503);
+    assert.equal(
+      unbound.headers.get("x-shoggoth-projection-error"),
+      "SECRET_MODEL_IDENTITY_UNAVAILABLE",
+    );
     assert.equal((await send(route, { input: "public" })).status, 503);
     let began, finish;
     const started = new Promise((resolve) => {

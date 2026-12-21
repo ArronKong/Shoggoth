@@ -16,7 +16,15 @@ const string = (s, limit) =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: preserve baseline control-character regex
   !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(s);
 const application = (a) => only(a, ["id", "name"]) && bundle(a.id) && string(a.name, 96);
-const providers = ["gemini-4-live", "gpt-realtime-2.1", "qwen3.8-omni-flash-realtime"];
+const bidiGemini = (model) => model === "gemini-4-live" || model === "gemini-live-1";
+const providers = [
+  "gemini-4-live",
+  "gemini-live-1",
+  "gemini-live-duplex-1",
+  "gpt-live-1.2",
+  "gpt-realtime-2.1",
+  "qwen3.8-omni-flash-realtime",
+];
 // Read legacy choices for compatibility. They are neither grants nor a list
 // to send to the provider. Each operation now has its own target and a short-lived session.
 const validOptions = (o) =>
@@ -117,7 +125,7 @@ function explicitTargets(plan) {
   });
   return { ...plan, steps };
 }
-function actionTools(options, share) {
+function actionTools(options, share, continuous = false) {
   if (!options?.enabled || !validOptions(options)) return [];
   const tools = [];
   tools.push({
@@ -137,14 +145,26 @@ function actionTools(options, share) {
       "Show a temporary pointer on the captured display, without clicking. x and y range from 0 to 1000 relative to the top left of the screen image.",
     parameters: {
       type: "object",
-      properties: { x: { type: "integer" }, y: { type: "integer" } },
+      properties: {
+        x: { type: "integer" },
+        y: { type: "integer" },
+        label: {
+          type: "string",
+          description:
+            "Optional short name of the visible control, in the user's words (max 24 characters).",
+        },
+        step: {
+          type: "integer",
+          description: "Optional current step number, 1 to 9, when guiding through a sequence.",
+        },
+      },
       required: ["x", "y"],
     },
   });
   tools.push({
     name: "desktop",
     description:
-      "Operate a Mac app directly at the user’s request. Use @current for the visible window, including browser UI. Propose up to five ordered steps in ONE call. Enter text with type directly. Use inspect for unknown controls. Launch only on explicit request. Only report what the tool confirms.",
+      "Operate a Mac app directly at the user’s request. Use @current for the visible window, including browser UI. Batch up to five ordered steps when the targets are already known. Enter text with type directly. Use inspect for unknown controls. Launch only on explicit request. Only report what the tool confirms.",
     parameters: {
       type: "object",
       properties: {
@@ -153,6 +173,13 @@ function actionTools(options, share) {
           description:
             "@current for actions in the captured window, @browser to open the default browser, otherwise the exact app name or bundle ID. No paths or URLs.",
         },
+        ...(continuous && {
+          sequenceStep: {
+            type: "integer",
+            description:
+              "Optional, only for a sequence needing new visual evidence. Send one user-requested scroll, named click or literal text entry in @current per call, numbered from 1 to 5. Wait for canContinue before each next call.",
+          },
+        }),
         window: {
           type: "string",
           description:
@@ -197,6 +224,7 @@ module.exports = {
   explicitTargets,
   actionTools,
   providers,
+  bidiGemini,
   string,
   only,
 };

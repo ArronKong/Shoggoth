@@ -63,10 +63,13 @@ const groupContinuationCases = [
   "group-continuation-revoked",
   "group-continuation-other-owner",
 ].map((scenario) => [scenario, "shoggoth"]);
-const stopCases = ["native-stop-confirmed", "native-stop-lost-immersive"].map((scenario) => [
-  scenario,
-  "shoggoth",
-]);
+const stopCases = [
+  "native-stop-fast",
+  "native-stop-fast-immersive",
+  "native-stop-rejected",
+  "native-stop-confirmed",
+  "native-stop-lost-immersive",
+].map((scenario) => [scenario, "shoggoth"]);
 const storageOnly = process.argv.includes("--storage-only");
 const storageCases = ["ws", "rest"].flatMap((channel) =>
   ["", "-immersive"].map((suffix) => [`storage-rejected-${channel}${suffix}`, "shoggoth"]),
@@ -207,6 +210,10 @@ try {
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-send-recovery.tsx")],
     bundle: true,
+    alias: {
+      react: path.dirname(requireUi.resolve("react/package.json")),
+      "react-dom": path.dirname(requireUi.resolve("react-dom/package.json")),
+    },
     format: "esm",
     jsx: "automatic",
     define: {
@@ -284,7 +291,24 @@ const cases=${JSON.stringify(modelHandoffOnly ? modelHandoffCases : groupContinu
 const rows=[];try{for(const [scenario,backend] of cases) {
   const testUrl=${JSON.stringify(url)}+"?scenario="+scenario+"&backend="+backend+"#/chat";
   await window.loadURL(testUrl);let row;
-  try {row=await window.webContents.executeJavaScript("window.runChatSendRecoveryFixture()",true);}
+  try {
+    const run=window.webContents.executeJavaScript("window.runChatSendRecoveryFixture()",true);
+    ${
+      screenshot && stopOnly
+        ? `if (scenario.startsWith("native-stop-fast")) {
+      await window.webContents.executeJavaScript("new Promise(resolve => { const tick = () => document.querySelector('button[aria-busy=true] .ui-activity-indicator') ? requestAnimationFrame(() => resolve(true)) : setTimeout(tick, 30); tick(); setTimeout(resolve, 2500); })");
+      fs.writeFileSync(${JSON.stringify(screenshot)}.replace(/\\.png$/u,"-"+scenario+"-pending.png"),(await window.webContents.capturePage()).toPNG());
+    }`
+        : ""
+    }
+    row=await run;
+    ${
+      screenshot && stopOnly
+        ? `await window.webContents.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    fs.writeFileSync(${JSON.stringify(screenshot)}.replace(/\\.png$/u,"-"+scenario+".png"),(await window.webContents.capturePage()).toPNG());`
+        : ""
+    }
+  }
   catch(error){console.error(JSON.stringify({scenario,backend,diagnostic:await window.webContents.executeJavaScript("({text:document.body.innerText.slice(0,2000),pending:localStorage.getItem('shoggoth.chat.pending-native-sends.v1'),selection:localStorage.getItem('shoggoth.chat.connector-selection.v1')})",true)}));throw error;}
   rows.push(row);console.log(JSON.stringify(row));
   if(scenario.startsWith("native-rejected") || scenario.startsWith("legacy-recovery")) {

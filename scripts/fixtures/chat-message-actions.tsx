@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
 import { MESSAGE_DELETION_ENABLED } from "../../app/manage-ui/src/pages/ChatMessageActions";
+import immersive from "../../app/manage-ui/src/pages/immersive/ImmersiveChat.module.css";
 import { UiProvider } from "../../app/manage-ui/src/components/ui";
 import ScrollbarProvider from "../../app/manage-ui/src/components/ScrollbarProvider";
 import i18n from "../../app/manage-ui/src/i18n";
@@ -135,9 +136,11 @@ state.fetch = async (url: unknown) => {
     ? { backends: [{ id: "openclaw", connected: true }] }
     : pathname.includes("/__api/backends")
       ? { backends: [] }
-      : pathname.includes("/archive")
-        ? { archive: { supported: true, segments: [] } }
-        : {};
+      : pathname.includes("/__api/dashboard/activities")
+        ? { items: [], hasMore: false }
+        : pathname.includes("/archive")
+          ? { archive: { supported: true, segments: [] } }
+          : {};
   return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
 };
 window.addEventListener("error", (event) => {
@@ -156,6 +159,23 @@ const wait = async (predicate: () => unknown, label: string) => {
 };
 const check = (value: unknown, label: string) => {
   if (!value) throw Error(label);
+};
+const checkIconBoxes = (scope: ParentNode, selector: string, frame: number, size: number) => {
+  const controls = scope.querySelectorAll<HTMLElement>(selector);
+  check(controls.length > 0, `missing controls: ${selector}`);
+  for (const control of controls) {
+    const box = control.getBoundingClientRect();
+    const icon = control.querySelector("svg")?.getBoundingClientRect();
+    const name = control.title || selector;
+    check(
+      box.width === frame && box.height === frame,
+      `${name}: expected ${frame}px control, got ${box.width}×${box.height}`,
+    );
+    check(
+      icon?.width === size && icon.height === size,
+      `${name}: expected ${size}px icon, got ${icon?.width}×${icon?.height}`,
+    );
+  }
 };
 const saved = (prefix: string, sessionKey = key): string[] =>
   JSON.parse(localStorage.getItem(prefix + sessionKey) || "[]");
@@ -283,6 +303,7 @@ state.runFixture = async () => {
       "normal model hides after focus leaves",
     );
   }
+  checkIconBoxes(document, ".chat-thread .chat-copybtn[data-chat-footer-icon]", 22, 14);
   const footerScope = '[data-testid="immersive-chat"]';
   document
     .querySelector<HTMLButtonElement>(`button[title="${i18n.t("chat.immersiveEnter")}"]`)!
@@ -320,6 +341,10 @@ state.runFixture = async () => {
       "immersive footers hide delete",
     );
   const immersiveSurface = document.querySelector(footerScope)!;
+  checkIconBoxes(immersiveSurface, `.${immersive.actBtn}`, 26, 13);
+  checkIconBoxes(immersiveSurface, `.${immersive.iconBtn}`, 32, 16);
+  checkIconBoxes(immersiveSurface, `.${immersive.send}`, 40, 18);
+  checkIconBoxes(immersiveSurface, `.${immersive.tool}`, 40, 18);
   const immersiveText = [...immersiveSurface.querySelectorAll("p")].find((p) =>
     p.textContent?.includes(identifiedText),
   )!;
@@ -349,6 +374,16 @@ state.runFixture = async () => {
     immersiveQuoteButton,
   );
   removeQuote(immersiveSurface)!.click();
+  const identity = immersiveSurface.querySelector<HTMLButtonElement>(`.${immersive.identity}`)!;
+  identity.click();
+  await wait(() => immersiveSurface.querySelector(`.${immersive.pickerAction}`), "session picker");
+  checkIconBoxes(immersiveSurface, `.${immersive.pickerAction}`, 32, 15);
+  identity.click();
+  immersiveSurface
+    .querySelector<HTMLButtonElement>(`button[title="${i18n.t("chat.activityToggle")}"]`)!
+    .click();
+  await wait(() => immersiveSurface.querySelector(`.${immersive.capsuleSend}`), "activity capsule");
+  checkIconBoxes(immersiveSurface, `.${immersive.capsuleSend}`, 36, 16);
   document
     .querySelector<HTMLButtonElement>(
       `${footerScope} [aria-label="${i18n.t("chat.immersiveExit")}"]`,
@@ -541,7 +576,7 @@ state.runFixture = async () => {
     passed: true,
     deletionEnabled: MESSAGE_DELETION_ENABLED,
     checks:
-      "model-only footers, focus visibility, footer quote target and composer focus, immersive menu parity, copy, pin controls hidden, archive prepend, saved local presentation and session isolation",
+      "model-only footers, focus visibility, normal and immersive icon dimensions, footer quote target and composer focus, immersive menu parity, copy, pin controls hidden, archive prepend, saved local presentation and session isolation",
   };
 };
 document.getElementById("run-fixture")!.onclick = async () => {

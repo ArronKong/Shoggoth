@@ -112,18 +112,21 @@ const PRODUCT_HELP_CATALOG = [
     {
       title: "Shoggoth 功能概览",
       summary:
-        "Shoggoth 将多个 Agent 和执行 Runtime 放在同一应用中，提供聊天、灵感便签、定时任务、看板、记忆与技能/MCP 管理。",
+        "Shoggoth 将多个 Agent 和执行 Runtime 放在同一应用中，提供聊天、灵感便签、定时任务、记忆与技能/MCP 管理。",
       guide:
         "在聊天中描述目标即可请求 Agent 帮忙。询问功能时可以先了解用途、操作范围和设置入口。Agent 的身份、执行 Runtime、模型和产品所属后端分别管理；目录中存在一个 Agent 不代表它已连接。当前 Agent 能否执行某项操作需要查询权限和状态。",
-      examples: ["灵感便签和看板有什么区别？", "你现在能帮我操作什么？"],
+      examples: ["怎么让 Agent 帮我处理灵感便签？", "你现在能帮我操作什么？"],
     },
     {
       title: "Shoggoth overview",
       summary:
-        "Shoggoth brings Agents and execution Runtimes into one App, with chat, SparkNotes, schedules, Kanban, memory and shared Skills/MCP.",
+        "Shoggoth brings Agents and execution Runtimes into one App, with chat, SparkNotes, schedules, memory and shared Skills/MCP.",
       guide:
         "Describe your goal in chat to request help. Ask about a feature's purpose, available operations and settings entry. Agent identity, execution Runtime, model and product backend are separate. A configured Agent is not evidence of a live connection. Query current permissions and state before promising an operation.",
-      examples: ["How is SparkNotes different from Kanban?", "What can you currently do for me?"],
+      examples: [
+        "How do I assign a note to an Agent in SparkNotes?",
+        "What can you currently do for me?",
+      ],
     },
     [
       action("state", "查看应用状态", "Read App state", "app_state_get"),
@@ -397,49 +400,6 @@ const PRODUCT_HELP_CATALOG = [
         action(id, zh, en, tool, { externalTool: "app_manage", operation: tool }),
       ),
       action("retry", "重试失败的原生执行", "Retry a failed native run", "cron_run_retry", {
-        nativeTarget: true,
-      }),
-    ],
-  ),
-  feature(
-    "kanban",
-    ["看板", "任务卡", "任务板", "Kanban", "board", "task cards"],
-    "#/tasks",
-    {
-      title: "看板",
-      summary: "看板将工作组织成可跟踪的任务卡，保存任务内容、状态、执行历史和产物。",
-      guide:
-        "看板内部页面仍可访问，当前主导航暂时隐藏入口。灵感便签偏向记录想法，看板用于持续跟踪工作状态。可以创建任务卡、编辑内容、移动状态并派发原生执行；跨 Agent 或外部卡片管理走全局管理。创建卡片不会自动证明任务已经执行或完成，完成需要真实执行结果。卡片和运行记录必须按各自所属 Agent 操作。",
-      examples: ["把这个目标拆成任务卡。", "查看任务的执行记录。"],
-    },
-    {
-      title: "Kanban",
-      summary:
-        "Kanban organizes work into trackable task cards with content, status, execution history and artifacts.",
-      guide:
-        "The internal Kanban page remains available while its main navigation entry is hidden. SparkNotes captures ideas; Kanban tracks work over time. Create, edit or move cards and dispatch native execution. Cross-Agent or external card management uses global management. Creating a card does not prove execution or completion; completion needs actual results. Respect the owning Agent of each card and run.",
-      examples: ["Split this goal into task cards.", "Show the task's execution history."],
-    },
-    [
-      action("list", "查看看板与卡片", "Read boards and cards", "kanban_list", {
-        externalTool: "app_state_get",
-      }),
-      action("create", "创建任务卡", "Create a card", "kanban_card_create", {
-        externalTool: "app_manage",
-        operation: "kanban_card_create",
-      }),
-      action("update", "编辑任务卡", "Edit a card", "kanban_card_update", {
-        externalTool: "app_manage",
-        operation: "kanban_card_update",
-      }),
-      action("move", "移动卡片状态", "Move a card", "kanban_card_move", {
-        externalTool: "app_manage",
-        operation: "kanban_card_move",
-      }),
-      action("dispatch", "派发原生卡片执行", "Dispatch a native card", "kanban_run_dispatch", {
-        nativeTarget: true,
-      }),
-      action("history", "查看原生卡片执行历史", "Read native card runs", "kanban_run_list", {
         nativeTarget: true,
       }),
     ],

@@ -988,9 +988,11 @@ async function main() {
       },
     },
   );
-  assert.equal(preview.contextIncomplete, true);
+  const { contextOutput, ...live } = preview;
+  assert.equal(preview.contextIncomplete, undefined);
+  assert.equal(contextOutput, rawSearchText);
   assert.equal(preview.tool.status, "completed");
-  assert.ok(Buffer.byteLength(JSON.stringify(preview)) < 70_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(live)) < 70_000);
   assert.match(preview.tool.output, /Live preview shortened/u);
   const summaryBridge = new BridgeRuntime({
     llm: {

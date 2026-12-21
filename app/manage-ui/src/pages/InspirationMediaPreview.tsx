@@ -1,3 +1,4 @@
+import { IconClose } from "../components/ActionIcons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { revealAttachment } from "../api/client";
@@ -562,7 +563,7 @@ function AttachmentPreview({
           aria-label={t("inspiration.media.remove", { name: item.name })}
           onClick={() => onRemove([item.id, ...(motion ? [motion.id] : [])])}
         >
-          <span aria-hidden="true">×</span>
+          <IconClose />
         </button>
       )}
     </div>

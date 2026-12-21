@@ -132,17 +132,24 @@ function piRuntimeContextUsage(
   contextWindow,
   observedAt = Date.now(),
   messages = null,
+  lastUsage = null,
 ) {
   // stats.tokens is cumulative billing usage in both supported Pi generations.
   // Older versions omit contextUsage. A reported null token count marks the
   // interval after compaction before the first usable assistant response.
   const current = stats?.contextUsage;
   const estimateFromMessages = current?.tokens === undefined && Array.isArray(messages);
+  // A verified Pi tail can avoid loading the entire prior history. On
+  // versions without contextUsage only the last model request is relevant.
+  const estimateFromTail =
+    !estimateFromMessages && current?.tokens === undefined && integer(lastUsage?.totalTokens, 1);
   const usedTokens = integer(current?.tokens)
     ? current.tokens
     : estimateFromMessages
       ? Math.ceil(Buffer.byteLength(JSON.stringify(messages), "utf8") / 3)
-      : null;
+      : estimateFromTail
+        ? lastUsage.totalTokens
+        : null;
   return validateRuntimeContextUsage({
     runtimeSessionId: sessionId,
     usedTokens,
@@ -152,7 +159,7 @@ function piRuntimeContextUsage(
         ? current.contextWindow
         : null,
     quality: usedTokens === null ? "unknown" : "estimated",
-    source: estimateFromMessages ? "estimate" : "session_stats",
+    source: estimateFromMessages || estimateFromTail ? "estimate" : "session_stats",
     observedAt,
   });
 }

@@ -1,3 +1,4 @@
+import ScrollBlur from "../components/ScrollBlur";
 import {
   retainTelemetryOperation,
   startTelemetryOperation,
@@ -27,6 +28,10 @@ import { GroupChatAvatar } from "./GroupChatAvatar";
 export { GroupChatAvatar };
 import { GroupMentionAvatarStack } from "./GroupChatMention";
 import ChatSelectionTools from "./ChatSelectionTools";
+import {
+  useGroupBackgroundChats,
+  type GroupBackgroundChatComponents,
+} from "./GroupBackgroundChats";
 import { markExcerptsSent, readableAnnotationText, useChatExcerpts } from "../lib/chatExcerpts";
 import {
   formatChatAnnotations,
@@ -74,6 +79,7 @@ import {
 } from "./inspiration-media";
 import { onGroupChanged, GROUP_MIN_MEMBERS, type GroupCandidateAgent } from "../lib/groupChat";
 import { createGroupPanelObserver } from "../lib/groupPanelObserver";
+import { ChatReplyScroll } from "../lib/chatReplyScroll";
 import type { GroupPanelCache } from "../lib/groupPanelCache";
 import {
   emptyGroupComposer,
@@ -209,8 +215,10 @@ export default function GroupChatPanel({
   cacheScope,
   searchTarget,
   onSearchTargetHandled,
+  backgroundChat,
 }: {
   groupId: string;
+  backgroundChat?: GroupBackgroundChatComponents;
   agents?: GroupCandidateAgent[];
   backends?: readonly { id: string; name: string }[];
   onArchived(): void;
@@ -328,7 +336,6 @@ export default function GroupChatPanel({
   const filesRef = useRef(files);
   filesRef.current = files;
   const [lightbox, setLightbox] = useState<ChatLightboxMedia | null>(null);
-  const openLightbox = (src: string, kind: ChatLightboxMedia["kind"]) => setLightbox({ src, kind });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const respondOps = useRef(new Map<string, { input: string; id: string }>());
   const lastSeqRef = useRef(0);
@@ -357,7 +364,9 @@ export default function GroupChatPanel({
   const dispatchingRef = useRef(new Set<string>());
   const listRef = useRef<HTMLDivElement>(null);
   const readingPositionRef = useRef<number | null>(null);
-  const stickToBottomRef = useRef(true);
+  const followRef = useRef(true);
+  const replyScroll = useRef(new ChatReplyScroll()).current;
+  const [replyAfterSeq, setReplyAfterSeq] = useState(cached?.replyAfterSeq);
   const [showJump, setShowJump] = useState(false);
   const composerInput = useRef<GroupComposerInputHandle>(null);
   const mentionList = useRef<HTMLDivElement>(null);
@@ -524,9 +533,10 @@ export default function GroupChatPanel({
         hasOlder,
         lastSyncAt,
         messageRevision: messageRevisionRef.current,
+        replyAfterSeq,
       });
     }
-  }, [cache, groupId, view, messages, hasOlder, lastSyncAt]);
+  }, [cache, groupId, view, messages, hasOlder, lastSyncAt, replyAfterSeq]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
@@ -572,7 +582,8 @@ export default function GroupChatPanel({
     messageUpdatesSupportedRef.current = cached?.view.group.messageRevision !== undefined;
     observedOwnerRef.current = cached?.view.ownerScope ?? null;
     ownerScopeRef.current = cached?.view.ownerScope ?? null;
-    stickToBottomRef.current = true;
+    followRef.current = true;
+    setReplyAfterSeq(cached?.replyAfterSeq);
     setShowJump(false);
     const observer = createGroupPanelObserver({
       read: async () => {
@@ -649,6 +660,9 @@ export default function GroupChatPanel({
           mutationRevisionRef.current++;
           cache?.delete(groupId);
           historyReadyRef.current = false;
+          setReplyAfterSeq(undefined);
+          followRef.current = true;
+          readingPositionRef.current = null;
           observedOwnerRef.current = detail.ownerScope ?? null;
           lastSeqRef.current = 0;
           messageRevisionRef.current = 0;
@@ -702,6 +716,13 @@ export default function GroupChatPanel({
         setSyncError(null);
         setLastSyncAt(Date.now());
         if (initialHistory) setHasOlder(page.hasMore);
+        else {
+          const through = page.messages.reduce(
+            (seq, message) => (message.author.kind === "user" ? Math.max(seq, message.seq) : seq),
+            lastSeqRef.current,
+          );
+          if (through > lastSeqRef.current) setReplyAfterSeq(through);
+        }
         append(page.messages);
         append(page.updates ?? [], true);
         if (!initialHistory && (page.hasMore || page.hasMoreUpdates)) void observer.invalidate();
@@ -800,6 +821,15 @@ export default function GroupChatPanel({
   }, []);
   const ownerScope = view?.ownerScope ?? null;
   const excerptScope = ownerScope ? JSON.stringify(["group", ownerScope, groupId]) : null;
+  const sideChats = useGroupBackgroundChats(
+    scopeKey,
+    currentScope,
+    messages,
+    membersById,
+    ownerScope && view?.group.id === groupId && view.group.status === "active"
+      ? backgroundChat
+      : undefined,
+  );
   const excerpts = useChatExcerpts(excerptScope);
   const draftExcerpts = excerpts.filter((item) => !item.sent);
   const annotations = useMemo(() => {
@@ -955,7 +985,35 @@ export default function GroupChatPanel({
     };
   }, [applyComposer, groupId, ownerScope, refreshSendRecords, currentScope]);
 
-  // 动态、草稿和交互卡都属于消息流；只有用户仍在底部时才跟随新的内容。
+  // Opening completed history still goes to the end. A live reply can already
+  // be in the group log when we open it, even before its turn details arrive.
+  useLayoutEffect(() => {
+    if (replyAfterSeq !== undefined || !historyReadyRef.current) return;
+    const streaming = messages.find(
+      (message) => message.author.kind === "member" && message.origin?.streaming,
+    );
+    if (
+      !streaming &&
+      !view?.activeTurns.some((turn) => turn.draft || turn.activity?.textMessages?.length) &&
+      !view?.pendingInteractions?.length
+    )
+      return;
+    const user = [...messages].reverse().find((message) => message.author.kind === "user");
+    setReplyAfterSeq(user?.seq ?? (streaming ? streaming.seq - 1 : (messages.at(-1)?.seq ?? 0)));
+  }, [messages, view, replyAfterSeq]);
+  useLayoutEffect(() => {
+    if (replyAfterSeq === undefined) replyScroll.reset();
+    else replyScroll.start();
+  }, [replyAfterSeq, replyScroll]);
+
+  const followTimeline = useCallback(
+    (list: HTMLElement) => {
+      if (followRef.current) replyScroll.follow(list);
+      setShowJump(list.scrollHeight - list.scrollTop - list.clientHeight >= 80);
+    },
+    [replyScroll],
+  );
+
   const activitySignature = JSON.stringify([
     (view?.activeTurns ?? []).map((turn) => [
       turn.opportunityId,
@@ -979,12 +1037,12 @@ export default function GroupChatPanel({
   useLayoutEffect(() => {
     const list = listRef.current;
     if (list && list.clientHeight > 0 && expandedPanel === null) {
-      if (stickToBottomRef.current) list.scrollTop = list.scrollHeight;
-      else if (readingPositionRef.current !== null) list.scrollTop = readingPositionRef.current;
+      if (!followRef.current && readingPositionRef.current !== null)
+        list.scrollTop = readingPositionRef.current;
       readingPositionRef.current = null;
-      setShowJump(list.scrollHeight - list.scrollTop - list.clientHeight >= 80);
+      followTimeline(list);
     }
-  }, [messages, activitySignature, expandedPanel]);
+  }, [messages, activitySignature, expandedPanel, replyAfterSeq, followTimeline]);
 
   // Match the direct-chat fade boundary and final-message clearance to the composer.
   // The optional jump button floats above this boundary and must not move it.
@@ -1000,12 +1058,11 @@ export default function GroupChatPanel({
         Math.ceil(list.getBoundingClientRect().bottom - composer.getBoundingClientRect().top),
       );
       const fade = `${clearance}px`;
-      if (list.style.getPropertyValue("--chat-fade-bottom") !== fade) {
-        list.style.setProperty("--chat-fade-bottom", fade);
+      if (list.parentElement?.style.getPropertyValue("--chat-fade-bottom") !== fade) {
+        list.parentElement?.style.setProperty("--chat-fade-bottom", fade);
         list.style.setProperty("--chat-thread-bottom", `${clearance + 44}px`);
       }
-      if (stickToBottomRef.current) list.scrollTop = list.scrollHeight;
-      setShowJump(list.scrollHeight - list.scrollTop - list.clientHeight >= 80);
+      followTimeline(list);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -1025,7 +1082,7 @@ export default function GroupChatPanel({
       observer.disconnect();
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [view?.group.id, expandedPanel]);
+  }, [view?.group.id, expandedPanel, followTimeline]);
 
   const jumpToLatest = () => {
     const list = listRef.current;
@@ -1033,9 +1090,9 @@ export default function GroupChatPanel({
     pinJumpRef.current++;
     setPinJumpTarget(null);
     readingPositionRef.current = null;
-    stickToBottomRef.current = true;
-    list.scrollTop = list.scrollHeight;
-    setShowJump(false);
+    replyScroll.reset();
+    followRef.current = true;
+    followTimeline(list);
   };
 
   const loadOlder = async () => {
@@ -1074,7 +1131,8 @@ export default function GroupChatPanel({
       const list = listRef.current;
       const previousHeight = list?.scrollHeight ?? 0;
       const previousTop = list?.scrollTop ?? 0;
-      stickToBottomRef.current = false;
+      followRef.current = false;
+      replyScroll.pause();
       setHasOlder(page.hasMore);
       append(page.messages);
       setOlderLoadState("idle");
@@ -1483,7 +1541,8 @@ export default function GroupChatPanel({
       });
       setMention(null);
     }
-    stickToBottomRef.current = true;
+    setReplyAfterSeq((seq) => Math.max(seq ?? 0, message.seq));
+    followRef.current = true;
     append([message]);
     void pull();
   };
@@ -2400,7 +2459,8 @@ export default function GroupChatPanel({
       jump = ++pinJumpRef.current;
     const alive = () =>
       currentScope() && generationRef.current === generation && pinJumpRef.current === jump;
-    stickToBottomRef.current = false;
+    followRef.current = false;
+    replyScroll.pause();
     let before = messages[0]?.seq,
       more = hasOlder;
     let found = messages.some((message) => message.id === id);
@@ -2496,13 +2556,21 @@ export default function GroupChatPanel({
         {messageAttachments.get(message.id)!.map((item) =>
           item.mimeType.startsWith("image/") ? (
             // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
+            // biome-ignore lint/a11y/useKeyWithClickEvents: preserve baseline click handler
             <img
               key={item.id}
               className="chat-att-thumb"
               src={inspirationMediaUrl(item.id, true)}
               alt={item.name}
               data-chat-attachment={item.id}
-              onClick={() => openLightbox(inspirationMediaUrl(item.id, true), "image")}
+              data-chat-image
+              onClick={(event) =>
+                setLightbox({
+                  src: inspirationMediaUrl(item.id, true),
+                  kind: "image",
+                  trigger: event.currentTarget,
+                })
+              }
             />
           ) : (
             <ChatFileButton
@@ -2552,6 +2620,7 @@ export default function GroupChatPanel({
 
   return (
     <div className={styles.panel}>
+      {sideChats.panel}
       <GroupChatActivityDialog
         key={scopeKey}
         activity={selectedActivity?.activity ?? null}
@@ -2933,13 +3002,15 @@ export default function GroupChatPanel({
           data-chat-media-viewport
           ref={listRef}
           onWheel={(event) => {
+            if (event.deltaY && replyScroll.cancelForScroll(event.deltaY < 0))
+              followRef.current = false;
             if (event.deltaY < 0 && event.currentTarget.scrollTop < 60) void loadOlder();
           }}
           onScroll={(event) => {
             if (expandedPanel !== null || !event.currentTarget.clientHeight) return;
             const el = event.currentTarget;
-            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-            setShowJump(!stickToBottomRef.current);
+            followRef.current = replyScroll.onScroll(el);
+            setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
           }}
         >
           <div className="chat-thread__inner">
@@ -3048,6 +3119,7 @@ export default function GroupChatPanel({
                         <div
                           key={item.id}
                           className={`chat-bubble${item.pending && canAnswer ? " is-streaming" : ""}`}
+                          data-chat-reply-bubble
                           data-group-reply-message={item.id}
                           data-activity-phase={phase}
                           aria-live={item.pending && canAnswer ? "polite" : undefined}
@@ -3133,12 +3205,14 @@ export default function GroupChatPanel({
                     data-group-interaction={item.request.requestId}
                     data-group-member={item.memberId}
                   >
-                    <div className="chat-group__stack">
+                    <div className="chat-group__stack" data-chat-reply-message>
                       {authorHeader(member)}
                       {approval ? (
                         prompt
                       ) : (
-                        <div className={`chat-bubble ${styles.liveBubble}`}>{prompt}</div>
+                        <div className={`chat-bubble ${styles.liveBubble}`} data-chat-reply-bubble>
+                          {prompt}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3226,7 +3300,9 @@ export default function GroupChatPanel({
               }
               const bubbles = groupReplyBubbles(message);
               const watch = groupWatchMessage(message);
+              const inReply = replyAfterSeq !== undefined && message.seq > replyAfterSeq;
               const member = membersById.get(message.author.memberId);
+              const background = sideChats.authors.has(message.id);
               const streaming = Boolean(
                 message.origin?.streaming &&
                   !view.activeTurns.some(
@@ -3248,18 +3324,18 @@ export default function GroupChatPanel({
                   className={`chat-group is-assistant ${styles.msg}`}
                   onContextMenu={(event) => openMessageMenu(event, message)}
                 >
-                  <div className="chat-group__stack">
+                  <div className="chat-group__stack" data-chat-reply-message={inReply || undefined}>
                     {authorHeader(member)}
                     {quoteBlock(message)}
                     {watch ? (
-                      <div className="chat-bubble">
+                      <div className="chat-bubble" data-chat-reply-bubble={inReply || undefined}>
                         <GroupChatMarkdown
                           className="chat-md"
                           text={watch.text}
                           members={view.members}
                           excerptSource={
                             excerptScope
-                              ? { scope: excerptScope, eventId: message.id, part: 0 }
+                              ? { scope: excerptScope, eventId: message.id, part: 0, background }
                               : undefined
                           }
                           replyNotes={annotations.byReply.get(message.id)?.notes}
@@ -3274,7 +3350,7 @@ export default function GroupChatPanel({
                           replyNotes={annotations.byReply.get(message.id)?.notes}
                           excerptSource={
                             excerptScope
-                              ? { scope: excerptScope, eventId: message.id, part }
+                              ? { scope: excerptScope, eventId: message.id, part, background }
                               : undefined
                           }
                           className={`chat-bubble chat-md${streaming ? " is-streaming" : ""}`}
@@ -3285,20 +3361,19 @@ export default function GroupChatPanel({
                       ))
                     )}
                     {publishedFileParts.length > 0 && (
-                      <ChatPublishedMedia
-                        markdownParts={publishedFileParts}
-                        onOpen={openLightbox}
-                      />
+                      <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={setLightbox} />
                     )}
                     {attachmentRow(message)}
                     {fullResultNote}
                     {messageFooter(message)}
+                    {sideChats.cards(message.id)}
                   </div>
                 </div>
               );
             })}
           </div>
         </div>
+        <ScrollBlur className="chat-thread-blur" />
 
         <div className="chat-botdock">
           {showJump && (
@@ -3361,8 +3436,13 @@ export default function GroupChatPanel({
                 </div>
               </div>
             )}
-            {excerptScope && !archived && (
-              <ChatSelectionTools key={excerptScope} scope={excerptScope} items={excerpts} />
+            {excerptScope && !archived && !sideChats.visible && (
+              <ChatSelectionTools
+                key={scopeKey}
+                scope={excerptScope}
+                items={excerpts}
+                {...sideChats.selection}
+              />
             )}
             {replyTo && (
               <div className="chat-quote-bar">
@@ -3414,7 +3494,7 @@ export default function GroupChatPanel({
                       title={t("common.remove")}
                       aria-label={`${t("common.remove")} ${file.name}`}
                     >
-                      {file.preview ? <IconRemoveAttachment /> : <span aria-hidden="true">×</span>}
+                      <IconRemoveAttachment />
                     </button>
                   </div>
                 ))}

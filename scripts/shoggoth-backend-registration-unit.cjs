@@ -151,15 +151,26 @@ test("registry exposes external backends and one native Shoggoth authority", () 
     nativeMemoryConfig: true,
     nativeMemorySharingConfig: true,
     dashboardRuns: true,
+    dashboardDesign: true,
     agentHarness: true,
     nativeCapacity: true,
     runtimeBindings: true,
+    followUps: true,
+    screenCompanion: true,
+    nativeExtensions: true,
+    memoryPreferences: true,
+    userCognition: true,
+    userCognitionOwner: true,
     runtimeStatus: true,
     sessionRuntimeSwitch: true,
     runtimeUsage: true,
     cron: { kind: "native" },
     kanban: { kind: "native" },
   });
+  assert.deepEqual(
+    descriptors.map((row) => row.surfaces.dashboardDesign),
+    [false, false, true],
+  );
   assert.deepEqual(descriptors.find(({ id }) => id === "shoggoth").agentLifecycle, {
     create: true,
     update: true,

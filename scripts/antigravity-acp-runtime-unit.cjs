@@ -1184,7 +1184,7 @@ test("native recovery excludes prior turns and stale or mismatched evidence", as
         if (scenario === "call ID") rows = [nativeRead({ id: "call_different" })];
         if (scenario === "duplicate ID") rows.push(nativeRead({ output: "SECOND EXECUTION" }));
         if (scenario === "malformed") rows[0].payload = Buffer.from([0xff]);
-        if (scenario === "oversized") rows[0].payload = Buffer.alloc(8 * 1024 * 1024 + 1);
+        if (scenario === "oversized") rows[0].payload = Buffer.alloc(32 * 1024 * 1024 + 1);
         const file = nativeStore(ctx, rows);
         if (scenario === "session") {
           const db = new DatabaseSync(file);
@@ -1554,7 +1554,7 @@ test("Antigravity sends an oversized encoded image by its workspace path and kee
     "base64",
   );
   for (const filename of [large, small]) fs.writeFileSync(filename, pixel, { mode: 0o600 });
-  fs.truncateSync(large, 7 * 1024 * 1024);
+  fs.truncateSync(large, 13 * 1024 * 1024);
   const attachments = [large, small].map((filename) => ({
     name: path.basename(filename),
     mimeType: "image/png",

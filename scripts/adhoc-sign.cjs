@@ -263,6 +263,7 @@ exports.default = async function adhocSign(context) {
   const { fileCount } = require("./check-release-private-keys.cjs").scanDirectory(appPath);
   console.log(`  • private-key check passed before signing (${fileCount} files)`);
   verifyPackagedSqlite(appPath);
+  require("./page-compiler-packaged-smoke.cjs").verifyPackagedPageCompiler(appPath);
   const entitlementsPath = path.resolve(__dirname, "..", "build", "entitlements.mac.plist");
   const { identity, keychainPath, mode, distribution, timestamp } = resolveMacSigning();
   if (distribution === "official") {

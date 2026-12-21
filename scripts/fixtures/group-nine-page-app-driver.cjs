@@ -592,11 +592,7 @@ async function run() {
           expectedRevision: before.revision,
         })
       ).document;
-      await until(
-        async () => js(`!!document.querySelector('[data-agent-id="${profile.agentId}"]')`),
-        "review owner's actual Agent card",
-      );
-      await js(`document.querySelector('[data-agent-id="${profile.agentId}"]').click();void 0`);
+      // The model check above already opened this Agent's detail panel.
       await until(
         async () =>
           js("[...document.querySelectorAll('[role=tab]')].some(b=>b.textContent==='设定')"),
@@ -606,8 +602,21 @@ async function run() {
         "[...document.querySelectorAll('[role=tab]')].find(b=>b.textContent==='设定').click();void 0",
       );
       await until(
-        async () => js("!!document.querySelector('button[title=\"HEARTBEAT.md\"]')"),
+        async () =>
+          js(
+            "!!document.querySelector('button[title=\"USER.md\"]') && document.querySelector('main').innerText.includes('SOUL.md')",
+          ),
         "actual settings files rendered",
+      );
+      assert.equal(
+        await js(
+          "!!document.querySelector('button[title=\"HEARTBEAT.md\"], [data-heartbeat-settings]')",
+        ),
+        false,
+      );
+      assert.equal(
+        await js("document.querySelector('main').innerText.includes('HEARTBEAT.md')"),
+        false,
       );
       assert.equal(
         await js("!!document.querySelector('button[title=\"DAILY_REVIEW.md\"]')"),
@@ -620,17 +629,18 @@ async function run() {
         ),
         false,
       );
-      await js("document.querySelector('button[title=\"HEARTBEAT.md\"]').click();void 0");
-      await until(
-        async () => js("!!document.querySelector('[data-heartbeat-settings]')"),
-        "Heartbeat remains visible",
-      );
       mainWindow.setContentSize(760, 850);
       await js(
         "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))",
       );
       await pause(200);
       assert.equal(await js("document.documentElement.scrollWidth<=window.innerWidth+1"), true);
+      assert.equal(
+        await js(
+          "!!document.querySelector('button[title=\"HEARTBEAT.md\"], [data-heartbeat-settings]')",
+        ),
+        false,
+      );
       assert.equal(
         await js("!!document.querySelector('button[title=\"DAILY_REVIEW.md\"]')"),
         false,
@@ -659,7 +669,7 @@ async function run() {
       report.dailyReview = {
         hidden: true,
         backendRulesPreserved: true,
-        heartbeatVisible: true,
+        heartbeatVisible: false,
         narrow: true,
       };
     }

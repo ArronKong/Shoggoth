@@ -45,20 +45,11 @@ const toolTitles = ["检查候选门店", "核对商品规格", "核对订单状
 const answer =
   "订单已创建，待付款。[微信支付二维码](https://qr.fixture/transfer/qrcode?token=fixture-only)";
 const canonical: any[] = [user];
-// Exercise public progress on either side of each input within the inline progress limit.
-const interactionNotes = new Set([2, 3, 5, 6]);
 const rawNote = (index: number) => ({
   id: `note-${index}`,
   role: "assistant",
   timestamp: now + index + 1,
-  content: [
-    {
-      type: "text",
-      text: notes[index],
-      activity: interactionNotes.has(index),
-      segmentId: `note-${index}`,
-    },
-  ],
+  content: [{ type: "text", text: notes[index], activity: true, segmentId: `note-${index}` }],
   shoggoth: { nativeUiVersion: 1, runId, displayId: `native-run:${runId}` },
 });
 notes.forEach((_, index) => {

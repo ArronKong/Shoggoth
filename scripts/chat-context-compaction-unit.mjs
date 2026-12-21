@@ -33,7 +33,12 @@ const ast = ts.createSourceFile(
   true,
   ts.ScriptKind.TSX,
 );
-const names = ["settlePendingAssistant", "retainLiveLayout", "absorbTurnTimelines"];
+const names = [
+  "settlePendingAssistant",
+  "retainLiveLayout",
+  "absorbTurnTimelines",
+  "visibleTimelineSteps",
+];
 const functions = names.map((name) => {
   const node = ast.statements.find(
     (statement) => ts.isFunctionDeclaration(statement) && statement.name?.text === name,

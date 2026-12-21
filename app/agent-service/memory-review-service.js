@@ -29,6 +29,8 @@ const {
 const { readEvents } = require("./transcript-read");
 const { serviceError } = require("./security");
 
+const classification = require("./shoggoth-memory/profile-classification.cjs");
+const { facetsFor } = require("./shoggoth-memory/profile-evidence.cjs");
 const MAX_CHUNK_MESSAGES = 40;
 const MAX_CHUNKS_PER_NIGHT = 3;
 const MAX_INVALID_NIGHTS = 3;
@@ -180,6 +182,7 @@ class MemoryReviewService {
       const day = this.memory.sessionCapture.day(profileId, this.now()).day;
       const dayNumber = Date.parse(`${day}T00:00:00Z`) / 86_400_000;
       const pending = await this.pendingChunks(profileId, combined);
+      if (!pending.length) this.memory.cognition?.count("noReviewBatch");
       sessionKeys.clear();
       for (const chunk of pending) {
         if (chunks >= MAX_CHUNKS_PER_NIGHT) break;
@@ -195,6 +198,8 @@ class MemoryReviewService {
         );
         const previous = await failures.lookup("chunk");
         let skip = previous?.key === key && previous.count >= MAX_INVALID_NIGHTS;
+        if (!skip && previous?.key === key && previous.count)
+          this.memory.cognition?.count("reviewRetry");
         const result = skip
           ? { applied: 0, reason: "invalid-output" }
           : await this.reviewRows({
@@ -202,6 +207,7 @@ class MemoryReviewService {
               workspace: chunk.workspace,
               rows: chunk.rows,
               signal: combined,
+              nightly: true,
             });
         combined.throwIfAborted();
         chunks++;
@@ -437,7 +443,7 @@ class MemoryReviewService {
     }
   }
 
-  async reviewRows({ profileId, workspace, rows, signal }) {
+  async reviewRows({ profileId, workspace, rows, signal, nightly = false }) {
     if (!rows.some((row) => row.kind === "user")) return { applied: 0, reason: "no-user-message" };
     const checkRows = () => this.assertReviewRowsCurrent(profileId, workspace, rows);
     const { known, proof } = await this.withReviewReadView(profileId, signal, (view) => {
@@ -464,15 +470,40 @@ class MemoryReviewService {
       references.push(reference);
     }
     assertCurrent();
+    this.memory.cognition?.count(nightly ? "reviewTriggered" : "tailTriggered");
+    const extra = classification.plan(this.memory, profileId, reviewPrompt(messages, references), {
+      nightly,
+      workspace,
+    });
+    try {
+      return await this.generateAndApply({
+        extra,
+        assertCurrent,
+        profileId,
+        signal,
+        rows,
+        workspace,
+        known: known.slice(0, references.length),
+      });
+    } finally {
+      extra.release?.();
+    }
+  }
+
+  async generateAndApply({ extra, assertCurrent, profileId, signal, rows, workspace, known }) {
     let output;
     try {
       output = await this.generate({
         profileId,
         operationId: `memory-review-${this.randomUUID()}`,
-        prompt: reviewPrompt(messages, references),
+        prompt: extra.prompt,
+        ...(extra.prepareReview && { prepareReview: extra.prepareReview }),
         maxOutputBytes: MAX_OUTPUT_BYTES,
         timeoutMs: TIMEOUT_MS,
-        assertCurrent,
+        assertCurrent: () => {
+          assertCurrent();
+          extra.check?.();
+        },
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
@@ -485,14 +516,40 @@ class MemoryReviewService {
       };
     }
     assertCurrent();
-    const operations = parseOperations(output?.text ?? "");
+    const result = extra.facets ? classification.isolate(output?.text, "operations") : null;
+    const operations = extra.facets
+      ? result?.operations?.slice(0, MAX_OPERATIONS)
+      : parseOperations(output?.text ?? "");
     if (!operations) return { applied: 0, reason: "invalid-output" };
-    const visibleKnown = known.slice(0, references.length);
+    if (extra.facets && !Array.isArray(result?.facets))
+      this.memory.cognition.count("reviewMissing");
+    const visibleKnown = known;
     let applied = 0;
-    for (const operation of operations) {
+    for (const [index, operation] of operations.entries()) {
       signal?.throwIfAborted();
+      if (
+        extra.containsHistory?.(operation?.content) &&
+        !rows.some(
+          (row) => row.eventId === operation.sourceEventId && row.text.includes(operation.content),
+        )
+      )
+        continue;
+      const labels = facetsFor(
+        result?.facets,
+        operation?.sourceQuote,
+        (value) =>
+          value.op === index && value.knownId === undefined && value.sourceEventId === undefined,
+      );
+      if (extra.facets && operation?.sourceQuote) {
+        const n = Array.isArray(result?.facets)
+          ? result.facets.filter((v) => v?.op === index).length
+          : 0;
+        if (!n) this.memory.cognition.count("operationMissing");
+        else if (labels.length < n)
+          this.memory.cognition.count("operationRejected", n - labels.length);
+      }
       try {
-        if (await this.apply(profileId, workspace, operation, rows, visibleKnown, signal))
+        if (await this.apply(profileId, workspace, operation, rows, visibleKnown, signal, labels))
           applied++;
       } catch (error) {
         signal?.throwIfAborted();
@@ -501,6 +558,20 @@ class MemoryReviewService {
           this.onError?.(error);
         } catch {}
       }
+    }
+    signal?.throwIfAborted();
+    // Primary writes and cursor advancement do not depend on optional labels.
+    try {
+      if (extra.facets)
+        classification.annotateKnown(this.memory, profileId, known, rows, result.facets);
+      extra.complete?.(result?.historyFacets);
+      if (extra.complete && result.historyFacets)
+        this.memory.cognition.metrics.additionalOutputTokens +=
+          require("./conversation-context-budget").estimateContextTokens(
+            JSON.stringify(result.historyFacets),
+          );
+    } catch {
+      /* A later scheduled batch can pick up an expired reservation. */
     }
     return { applied, reason: applied ? "saved" : "nothing-saved" };
   }
@@ -526,6 +597,8 @@ class MemoryReviewService {
           !String(item.memoryPath || "").startsWith("memory/") &&
           (["user", "agent"].includes(item.scope) ||
             (["project", "workspace"].includes(item.scope) && matchesWorkspace(item, workspace))) &&
+          (!item.sharedUser ||
+            this.memory.visible(item, { workspace, maxSensitivity: "normal" })) &&
           this.memory.recallPolicy.isMemoryVisible(profileId, item),
       )
       .map((item, index) => ({
@@ -542,7 +615,7 @@ class MemoryReviewService {
   // conversation or message also withdraws the fact. Without a valid citation
   // an Agent note falls back to the latest user message only when all reviewed
   // messages come from one conversation.
-  async apply(profileId, workspace, operation, rows, known, signal) {
+  async apply(profileId, workspace, operation, rows, known, signal, labels = []) {
     if (
       !operation ||
       typeof operation !== "object" ||
@@ -594,13 +667,18 @@ class MemoryReviewService {
       if (expectedRevision === null) return false;
     }
     const id = `memory-review-${this.randomUUID()}`;
+    const verifiedContent = this.memory.cognition && store === "user" ? quote : content;
+    if (Buffer.byteLength(verifiedContent) > MAX_CONTENT_BYTES) return false;
     const item = await this.memory.propose({
       profileId,
       id,
-      content,
+      content: verifiedContent,
       scope: store,
       type: "semantic",
       classification: store === "user" ? "explicit" : "inferred",
+      sourceQuote: quote,
+      labels,
+      review: true,
       sourceRefs: [source.eventId, source.runId].filter(Boolean),
       supersedes: prior?.id ?? null,
       validUntil: null,

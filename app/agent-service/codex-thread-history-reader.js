@@ -10,7 +10,7 @@ const {
   isLegacyBorrowedToolContent,
   sanitizeBorrowedToolContent,
 } = require("./shoggoth-memory/borrowed-memory-provenance.cjs");
-const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_HISTORY_BYTES } = require("./runtime-capacity");
 const MAX_HISTORY_ITEMS = 20_000;
 const MAX_HISTORY_TURNS = 4_096;
 const fail = () => {
@@ -39,16 +39,29 @@ async function readCodexHistoryTurns(host, threadId, options) {
   return turns;
 }
 
-async function* readCodexHistoryItems(host, threadId, sortDirection = "asc", options) {
+async function* readCodexHistoryItems(
+  host,
+  threadId,
+  sortDirection = "asc",
+  options,
+  project = null,
+) {
   let cursor = null,
     bytes = 0,
     count = 0;
   const seen = new Set();
   do {
-    const page = await host.threadItemsList({ threadId, cursor, limit: 4, sortDirection }, options);
-    for (const entry of page.data) {
+    // A single persisted tool result can occupy a whole response. Do not
+    // combine several independently legal results into an unreadable page.
+    const page = await host.threadItemsList({ threadId, cursor, limit: 1, sortDirection }, options);
+    for (const row of page.data) {
+      if (++count > MAX_HISTORY_ITEMS) fail();
+      // Scoped reconciliation consumes unrelated pages without retaining them.
+      // Count their rows for cursor safety, not their discarded response bodies.
+      const entry = project ? project(row) : row;
+      if (project && !entry) continue;
       bytes += Buffer.byteLength(JSON.stringify(entry));
-      if (++count > MAX_HISTORY_ITEMS || bytes > MAX_HISTORY_BYTES) fail();
+      if (bytes > MAX_HISTORY_BYTES) fail();
       yield entry;
     }
     cursor = page.nextCursor;
@@ -78,16 +91,37 @@ async function readCodexOperationThread(
 ) {
   const turns = await readCodexHistoryTurns(host, response.thread.id, options);
   for (const turn of turns.values()) turn.itemsView = turn.id === turnId ? "full" : "notLoaded";
-  for await (const entry of readCodexHistoryItems(host, response.thread.id, "asc", options)) {
-    const turn = turns.get(entry.turnId);
-    if (!turn) fail();
+  const retain = (entry) => {
+    if (!turns.has(entry.turnId) || !entry.item) fail();
+    const { item } = entry;
+    if (entry.turnId !== turnId)
+      return item.type === "userMessage" && item.clientId === operationId ? entry : null;
+    // Operation reconciliation needs tool identity and outcome. The complete
+    // body stays in native history and is delivered on the tool-result event.
+    const field = {
+      commandExecution: "aggregatedOutput",
+      mcpToolCall: "result",
+      dynamicToolCall: "contentItems",
+    }[item.type];
     if (
-      entry.turnId === turnId ||
-      (entry.item.type === "userMessage" && entry.item.clientId === operationId)
+      typeof field === "string" &&
+      item[field] != null &&
+      Buffer.byteLength(JSON.stringify(item[field])) > 64 * 1024
     ) {
-      turn.items.push(entry.item);
-      if (turn.id !== turnId) turn.itemsView = "summary";
+      return { ...entry, item: { ...item, [field]: null, contextIncomplete: true } };
     }
+    return entry;
+  };
+  for await (const entry of readCodexHistoryItems(
+    host,
+    response.thread.id,
+    "asc",
+    options,
+    retain,
+  )) {
+    const turn = turns.get(entry.turnId);
+    turn.items.push(entry.item);
+    if (turn.id !== turnId) turn.itemsView = "summary";
   }
   const historyScope = { operationId, complete: true, turnId };
   if (verifyRolloutTerminal && turnId) {

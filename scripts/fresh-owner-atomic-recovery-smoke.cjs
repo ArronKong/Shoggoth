@@ -97,12 +97,15 @@ for (const kind of [
   "staging-existing-backup",
 ])
   test("fresh recovery preserves and rejects foreign " + kind, async (t) => {
+    // Both localized documents have been staged by the time the owner marker is written.
+    const stagingPhase =
+      kind === "staging-existing-backup" ? "staging-marker-temp" : "staging-user-temp";
     const phase =
         kind === "initial-temp-hardlink"
           ? "initial-temp"
           : kind.startsWith("backup-")
             ? "prepared-published"
-            : "staging-user-temp",
+            : stagingPhase,
       f = crashed(t, phase);
     let artifact;
     if (kind === "initial-temp-hardlink") {

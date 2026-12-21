@@ -1,3 +1,4 @@
+import { IconChevronDown } from "../../components/ActionIcons";
 import AgentAvatarView from "../../components/AgentAvatar";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -123,15 +124,7 @@ export default function CronAgentPicker({
         >
           {selected && <AgentAvatar agent={selected} />}
           <span className={selected ? styles.value : styles.placeholder}>{selectedLabel}</span>
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="m4 6 4 4 4-4"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <IconChevronDown size={12} />
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner

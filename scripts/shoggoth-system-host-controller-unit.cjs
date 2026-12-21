@@ -40,7 +40,7 @@ function localizedAppName(applicationPath, locale, name) {
   );
 }
 
-function fixture() {
+function fixture({ native = false } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-system-host-")));
   fs.chmodSync(root, 0o700);
   const home = path.join(root, "home");
@@ -69,7 +69,7 @@ function fixture() {
     homeDirectory: home,
     applicationRoots: [userApplications, systemApplications],
     folderRoots: [home],
-    readPlist: (target) => JSON.parse(fs.readFileSync(target, "utf8")),
+    readPlist: native ? undefined : (target) => JSON.parse(fs.readFileSync(target, "utf8")),
   });
   return {
     root,
@@ -85,14 +85,14 @@ function fixture() {
   };
 }
 
-test("陪伴应用列表仅包含可唯一定位的应用名称和包标识", () => {
+test("陪伴应用列表仅包含可唯一定位的应用名称和包标识", async () => {
   const value = fixture();
   try {
     appBundle(value.systemApplications, "Safari.app", "com.apple.Safari", "Safari");
     appBundle(value.userApplications, "Other.app", "com.example.Duplicate", "Other");
     appBundle(value.systemApplications, "Test.app", "com.example.Duplicate", "Test");
     appBundle(value.userApplications, "Shoggoth.app", "ai.shoggoth.desktop", "Shoggoth");
-    assert.deepEqual(value.controller.companionApplications(), [
+    assert.deepEqual(await value.controller.companionApplications(), [
       { id: "com.apple.Safari", name: "Safari" },
     ]);
     assert.deepEqual(value.calls, []);
@@ -101,7 +101,7 @@ test("陪伴应用列表仅包含可唯一定位的应用名称和包标识", ()
   }
 });
 
-test("陪伴模式只接受完整且唯一的本地化应用名", () => {
+test("陪伴模式只接受完整且唯一的本地化应用名", async () => {
   const value = fixture();
   try {
     const quark = appBundle(value.userApplications, "Quark.app", "com.quark.desktop", "Quark");
@@ -118,14 +118,114 @@ test("陪伴模式只接受完整且唯一的本地化应用名", () => {
         zh_CN: { CFBundleDisplayName: "备忘录", NSMicrophoneUsageDescription: "录音" },
       }),
     );
-    assert.equal(value.controller.companionAlias("备忘录"), "com.apple.Notes");
-    assert.equal(value.controller.companionAlias("录音"), null);
-    assert.equal(value.controller.companionAlias("夸克浏览器"), "com.quark.desktop");
-    assert.equal(value.controller.companionAlias("夸克"), null);
-    assert.equal(value.controller.companionAlias("重名"), null);
+    assert.equal(await value.controller.companionAlias("备忘录"), "com.apple.Notes");
+    assert.equal(await value.controller.companionAlias("录音"), null);
+    assert.equal(await value.controller.companionAlias("夸克浏览器"), "com.quark.desktop");
+    assert.equal(await value.controller.companionAlias("夸克"), null);
+    assert.equal(await value.controller.companionAlias("重名"), null);
     assert.deepEqual(value.calls, []);
   } finally {
     value.cleanup();
+  }
+});
+
+test("陪伴预读和查找合并，过期重验文件，启动仍查唯一性及授权", async () => {
+  const value = fixture({ native: process.platform === "darwin" });
+  const { controller, userApplications, systemApplications, calls } = value;
+  const now = Date.now;
+  try {
+    const bundleId = "com.example.First";
+    const bundle = appBundle(userApplications, "Example.app", bundleId, "First");
+    localizedAppName(bundle, "zh_CN", "甲应用");
+    fs.symlinkSync(bundle, path.join(systemApplications, "Linked.app"));
+    const task = controller.companionApplications();
+    assert.equal(controller.companionApplications(), task);
+    assert.equal(controller.needsCompanionCatalog(), false);
+    const [rows, alias] = await Promise.all([task, controller.companionAlias("甲应用")]);
+    assert.deepEqual(rows, [{ id: bundleId, name: "First" }]);
+    assert.equal(alias, bundleId);
+    assert.equal(await controller.companionAlias("甲"), null);
+    localizedAppName(bundle, "zh_CN", "乙应用");
+    assert.equal(await controller.companionAlias("乙应用"), null);
+    Date.now = () => now() + 16000;
+    assert.equal(controller.needsCompanionCatalog(), true);
+    assert.equal(await controller.companionAlias("乙应用"), bundleId);
+    assert.equal(await controller.companionAlias("甲应用"), null);
+    await assert.rejects(
+      controller.launch({ bundleId }, () => {
+        throw Error("revoked");
+      }),
+      /revoked/,
+    );
+    let checks = 0;
+    await controller.launch({ bundleId }, () => checks++);
+    appBundle(systemApplications, "Duplicate.app", bundleId, "Second");
+    await assert.rejects(
+      controller.launch({ bundleId }, () => checks++),
+      { code: "SYSTEM_APPLICATION_AMBIGUOUS" },
+    );
+    assert.equal(checks, 1);
+    assert.deepEqual(calls, [["openPath", bundle]]);
+  } finally {
+    Date.now = now;
+    controller.closeCompanionCatalog();
+    value.cleanup();
+  }
+});
+
+test("真实陪伴目录读取放在后台线程，关闭时取消，失败后可再读", async () => {
+  if (process.platform !== "darwin") return;
+  const value = fixture({ native: true });
+  const { controller, systemApplications, calls } = value;
+  try {
+    const bundleId = "com.example.Read";
+    appBundle(systemApplications, "Read.app", bundleId, "Read");
+    const pending = controller.companionApplications();
+    assert.equal(controller.companionScans.size, 1);
+    controller.closeCompanionCatalog();
+    await assert.rejects(pending, { code: "SYSTEM_HOST_FAILED" });
+    assert.equal(controller.needsCompanionCatalog(), true);
+    const next = controller.companionApplications();
+    assert.deepEqual(await next, [{ id: bundleId, name: "Read" }]);
+    assert.equal(await controller.companionAlias("unused"), null);
+    const abort = new AbortController();
+    const opening = controller.launch(
+      { bundleId },
+      () => assert.fail("canceled launch"),
+      abort.signal,
+    );
+    abort.abort();
+    await assert.rejects(opening, { code: "SYSTEM_HOST_FAILED" });
+    assert.equal(controller.companionScans.size, 0);
+    assert.deepEqual(calls, []);
+  } finally {
+    controller.closeCompanionCatalog();
+    value.cleanup();
+  }
+});
+
+test("陪伴启动在目录读取和打开之间拒绝被替换的身份文件或路径", async () => {
+  for (const change of ["replace", "symlink"]) {
+    const value = fixture();
+    try {
+      const bundleId = "com.example.Once";
+      const target = appBundle(value.userApplications, "Once.app", bundleId, "Once");
+      // The fixture reads the directory now. Dispatch must resume after our
+      // replacement and revalidate the exact file from that snapshot.
+      const opening = value.controller.launch({ bundleId }, () => {});
+      if (change === "replace")
+        appBundle(value.userApplications, "Once.app", "com.example.Other", "Other");
+      else {
+        fs.renameSync(target, target + ".old");
+        fs.symlinkSync(target + ".old", target);
+      }
+      await assert.rejects(opening, {
+        code: change === "replace" ? "SYSTEM_APPLICATION_INVALID" : "UNSAFE_SYMLINK",
+      });
+      assert.deepEqual(value.calls, []);
+    } finally {
+      value.cleanup();
+    }
   }
 });
 

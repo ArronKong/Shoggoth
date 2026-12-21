@@ -30,7 +30,26 @@ const RUNTIME_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const RUNTIME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const HASH_PATTERN = /^[a-f0-9]{64}$/u;
 const MAX_EVENT_BYTES = 64 * 1024;
-const MAX_CONTEXT_CONTENT_BYTES = 8 * 1024 * 1024;
+const {
+  MESSAGE_BYTES,
+  LARGE_RESULT_BYTES,
+  MEDIA_BYTES,
+  ENVELOPE_BYTES,
+  fitsToolResult,
+} = require("./runtime-capacity");
+const MAX_CONTEXT_CONTENT_BYTES = MEDIA_BYTES + ENVELOPE_BYTES;
+function fitsContextContent(content, bytes) {
+  if (bytes <= MESSAGE_BYTES) return true;
+  if (content?.transcriptType === "tool.result" && content.tool?.output !== undefined) {
+    return fitsToolResult(bytes - ENVELOPE_BYTES, content.tool.output);
+  }
+  return (
+    bytes <= LARGE_RESULT_BYTES &&
+    typeof content?.text === "string" &&
+    Buffer.byteLength(content.text) <= MESSAGE_BYTES &&
+    Buffer.byteLength(JSON.stringify({ ...content, text: undefined })) <= ENVELOPE_BYTES
+  );
+}
 const MAX_LOG_BYTES = 256 * 1024 * 1024;
 // In-memory caches only; a dropped entry is read and verified again from disk.
 const MAX_CACHED_JOURNAL_BYTES = 256 * 1024 * 1024;
@@ -1339,7 +1358,7 @@ class TranscriptStore {
       content = sanitizeBorrowedToolContent(content);
     }
     const encoded = JSON.stringify(content);
-    if (!encoded || Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES) {
+    if (!encoded || !fitsContextContent(content, Buffer.byteLength(encoded))) {
       throw transcriptError("TRANSCRIPT_EVENT_TOO_LARGE", "可迁移正文超过单个对象容量");
     }
     // Preserve the original conversation for history and context replay. The
@@ -1503,6 +1522,8 @@ class TranscriptStore {
       throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文校验失败");
     }
     const content = JSON.parse(bytes.toString("utf8"));
+    if (!fitsContextContent(content, bytes.length))
+      throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文容量无效");
     if (shared) deepFreeze(content);
     if (shared && identity !== null && ref.bytes <= this.maxCachedContextContentBytes) {
       const previous = this.contextContents.get(file);
@@ -1629,7 +1650,7 @@ class TranscriptStore {
     const items = require("./chat-history-adapter").reassembleHistoryItems(input.items);
     for (const item of items) {
       const encoded = JSON.stringify(item);
-      if (Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES)
+      if (Buffer.byteLength(encoded) > MESSAGE_BYTES)
         throw transcriptError("TRANSCRIPT_IMPORT_INVALID", "Codex history item 超过容量");
       const canonical = JSON.parse(encoded);
       if (

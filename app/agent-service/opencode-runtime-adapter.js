@@ -8,6 +8,7 @@ const OPENCODE_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
   "session.read": true,
+  "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,
@@ -52,26 +53,11 @@ class OpenCodeRuntimeHandle {
   registerServerRequestHandler(method, handler) {
     return this.host.registerServerRequestHandler(method, handler);
   }
-  async bindSecretScope(input, invoke) {
-    const response = await invoke();
-    if (input.modelSecretScope) {
-      if (!this.host.modelSecretRoute?.ready())
-        throw serviceError(
-          "SECRET_MODEL_PROJECTION_UNAVAILABLE",
-          "OpenCode model protection is not ready",
-        );
-      this.host.modelSecretScopes.set(
-        response.session.id,
-        Object.freeze({ ...input.modelSecretScope }),
-      );
-    }
-    return response;
-  }
   sessionStart(input) {
-    return this.bindSecretScope(input, () => this.host.sessionStart(input));
+    return this.host.sessionStart(input);
   }
   sessionResume(input) {
-    return this.bindSecretScope(input, () => this.host.sessionResume(input));
+    return this.host.sessionResume(input);
   }
   sessionRead(input) {
     return this.host.sessionRead(input);

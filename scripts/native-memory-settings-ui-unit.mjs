@@ -49,6 +49,7 @@ function load(relative) {
     Object,
     Error,
     require: (name) => {
+      if (name.endsWith("/components/ActionIcons")) return load("src/components/ActionIcons.tsx");
       if (name.endsWith("/NativeMemorySharingSettings"))
         return { __esModule: true, default: () => null };
       if (name.endsWith("/MemoryProviderAccounts"))

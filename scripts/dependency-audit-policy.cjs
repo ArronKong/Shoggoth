@@ -87,66 +87,122 @@ const LEGACY_SOURCES = Object.freeze({
 });
 
 const GLOB_ADVISORY = "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g";
-const GLOB_REVIEW_EXPIRES = Date.parse("2026-12-21T00:00:00Z");
-// GHSA-c6wh-w8c3-cv3g affects modern glob's TypeScript Ignore.slashRoot rewrite
-// (already overridden to 14.0.6 via "glob@>=9"). Legacy CommonJS glob 7.2.3 is
-// dev-only under electron-builder/@electron/asar@3/rimraf@3 and has no slashRoot
-// or Ignore path-pasting implementation.
+const GLOB_REVIEW_EXPIRES = Date.parse("2027-01-04T00:00:00Z");
+const LEGACY_GLOB_LOCATION = "node_modules/glob";
+const LEGACY_GLOB_INTEGRITY =
+  "sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==";
+// The CommonJS build dependency has neither modern Ignore.slashRoot nor its
+// path construction. Match the reviewed package bytes and exact audited graph.
 const LEGACY_GLOB_SOURCES = Object.freeze({
-  "7.2.3": Object.freeze({
-    "common.js": "b867e089ab5d4ab19a83e5b34da3dd7f4018fdf255fcacc681aab87d41dc77e8",
-    "glob.js": "b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1",
-  }),
+  "package.json": "b00b6d35eda6d4aa6893baf19e53b7d005019ed840e4fa116c926a532ec577cf",
+  "common.js": "b867e089ab5d4ab19a83e5b34da3dd7f4018fdf255fcacc681aab87d41dc77e8",
+  "glob.js": "b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1",
+  "sync.js": "0f61227f4b55297f1ad16798c53e6a6dd55d633856f153133716413b7c5f61ad",
 });
+const LEGACY_GLOB_BUILD_GRAPH = {
+  "@electron/asar": {
+    via: ["glob"],
+    copies: {
+      "node_modules/@electron/asar": "4.3.0",
+      "node_modules/@electron/universal/node_modules/@electron/asar": "3.4.1",
+      "node_modules/app-builder-lib/node_modules/@electron/asar": "3.4.1",
+      "node_modules/electron-winstaller/node_modules/@electron/asar": "3.4.1",
+    },
+  },
+  "@electron/universal": {
+    via: ["@electron/asar"],
+    copies: { "node_modules/@electron/universal": "2.0.3" },
+  },
+  "app-builder-lib": {
+    via: [
+      "@electron/asar",
+      "@electron/universal",
+      "dmg-builder",
+      "electron-builder-squirrel-windows",
+    ],
+    copies: { "node_modules/app-builder-lib": "26.15.3" },
+  },
+  "dmg-builder": { via: ["app-builder-lib"], copies: { "node_modules/dmg-builder": "26.15.3" } },
+  "electron-builder": {
+    via: ["app-builder-lib", "dmg-builder"],
+    copies: { "node_modules/electron-builder": "26.15.3" },
+  },
+  "electron-builder-squirrel-windows": {
+    via: ["app-builder-lib", "electron-winstaller"],
+    copies: { "node_modules/electron-builder-squirrel-windows": "26.15.3" },
+  },
+  "electron-winstaller": {
+    via: ["@electron/asar", "temp"],
+    copies: { "node_modules/electron-winstaller": "5.4.0" },
+  },
+  rimraf: { via: ["glob"], copies: { "node_modules/rimraf": "2.6.3" } },
+  temp: { via: ["rimraf"], copies: { "node_modules/temp": "0.9.4" } },
+};
 
-function reviewedLegacyGlobFinding(record, root, now) {
+function matchesEntries(actual, expected) {
+  return (
+    Array.isArray(actual) &&
+    actual.length === expected.length &&
+    expected.every((item) => actual.includes(item))
+  );
+}
+
+function reviewedLegacyGlobFinding(records, root, now) {
+  const record = records.glob;
   if (
     now >= GLOB_REVIEW_EXPIRES ||
-    record.severity !== "moderate" ||
+    record?.severity !== "moderate" ||
     record.range !== "<=14.0.5" ||
-    record.via.length !== 1 ||
-    !Array.isArray(record.nodes) ||
-    record.nodes.length === 0
+    record.via?.length !== 1 ||
+    !matchesEntries(record.nodes, [LEGACY_GLOB_LOCATION])
   )
     return false;
   const advisory = record.via[0];
   if (
-    !advisory ||
-    typeof advisory !== "object" ||
+    advisory?.source !== 1251594 ||
     advisory.url !== GLOB_ADVISORY ||
     advisory.name !== "glob" ||
+    advisory.dependency !== "glob" ||
     advisory.severity !== "moderate" ||
     advisory.range !== "<=14.0.5"
   )
     return false;
   try {
-    const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
-    return record.nodes.every((location) => {
+    const { packages } = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
+    const entry = packages[LEGACY_GLOB_LOCATION];
+    if (
+      packages[""]?.name !== "shoggoth-desktop" ||
+      entry?.version !== "7.2.3" ||
+      entry.dev !== true ||
+      entry.link ||
+      entry.integrity !== LEGACY_GLOB_INTEGRITY ||
+      entry.resolved !== "https://registry.npmjs.org/glob/-/glob-7.2.3.tgz"
+    )
+      return false;
+    const directory = path.join(fs.realpathSync(root), LEGACY_GLOB_LOCATION);
+    if (fs.realpathSync(directory) !== directory || fs.existsSync(path.join(directory, "dist")))
+      return false;
+    for (const [filename, sha256] of Object.entries(LEGACY_GLOB_SOURCES)) {
+      const file = path.join(directory, filename);
       if (
-        typeof location !== "string" ||
-        !location.startsWith("node_modules/") ||
-        location.split("/").includes("..") ||
-        !location.endsWith("/glob")
+        !fs.lstatSync(file).isFile() ||
+        crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex") !== sha256
       )
         return false;
-      const entry = lock.packages?.[location];
-      const expectedHashes = LEGACY_GLOB_SOURCES[entry?.version];
-      if (!expectedHashes || entry.dev !== true || !entry.integrity?.startsWith("sha512-"))
-        return false;
-      const directory = fs.realpathSync(path.join(root, location));
-      if (!directory.startsWith(fs.realpathSync(root) + path.sep)) return false;
-      const pkg = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
-      if (pkg.name !== "glob" || pkg.version !== entry.version) return false;
-      if (fs.existsSync(path.join(directory, "dist"))) return false;
-      let combined = "";
-      for (const [filename, expectedHash] of Object.entries(expectedHashes)) {
-        const file = path.join(directory, filename);
-        if (!fs.lstatSync(file).isFile()) return false;
-        const source = fs.readFileSync(file);
-        if (crypto.createHash("sha256").update(source).digest("hex") !== expectedHash) return false;
-        combined += source.toString("utf8");
-      }
-      return !/slashRoot|PathScurry|magicalBraces/u.test(combined);
+    }
+    return Object.entries(LEGACY_GLOB_BUILD_GRAPH).every(([name, { via, copies }]) => {
+      const dependent = records[name];
+      return (
+        dependent?.severity === "moderate" &&
+        matchesEntries(dependent.via, via) &&
+        matchesEntries(dependent.nodes, Object.keys(copies)) &&
+        Object.entries(copies).every(
+          ([location, version]) =>
+            packages[location]?.version === version &&
+            packages[location].dev === true &&
+            !packages[location].link,
+        )
+      );
     });
   } catch {
     return false;
@@ -222,6 +278,9 @@ function evaluateAudit(report, { root, now = Date.now() }) {
   const records = Object.fromEntries(
     Object.entries(report.vulnerabilities).filter(([name]) => !patchedBuildRecords.includes(name)),
   );
+  const globRecords = reviewedLegacyGlobFinding(records, root, now)
+    ? new Set(["glob", ...Object.keys(LEGACY_GLOB_BUILD_GRAPH)])
+    : new Set();
   const blocked = new Set();
   const reviewed = new Set();
   const reviewedAdvisories = new Set();
@@ -249,8 +308,7 @@ function evaluateAudit(report, { root, now = Date.now() }) {
           : Math.min(earliestReviewExpires, REVIEW_EXPIRES);
       continue;
     }
-    if (name === "glob" && reviewedLegacyGlobFinding(record, root, now)) {
-      reviewed.add(name);
+    if (globRecords.has(name)) {
       reviewedAdvisories.add(GLOB_ADVISORY);
       earliestReviewExpires =
         earliestReviewExpires === null
@@ -288,7 +346,8 @@ function evaluateAudit(report, { root, now = Date.now() }) {
     }
   } while (changed);
   const unresolved = Object.keys(records).filter(
-    (name) => !low.has(name) && (blocked.has(name) || !reviewed.has(name)),
+    (name) =>
+      !low.has(name) && (blocked.has(name) || (!reviewed.has(name) && !globRecords.has(name))),
   );
   const advisoryList = [...reviewedAdvisories];
   return {
@@ -301,7 +360,9 @@ function evaluateAudit(report, { root, now = Date.now() }) {
           patchReviewExpires: new Date(PICOMATCH_REVIEW_EXPIRES).toISOString(),
         }
       : {}),
-    reviewedBuildRecords: [...reviewed].filter((name) => !blocked.has(name)),
+    reviewedBuildRecords: [...new Set([...reviewed, ...globRecords])].filter(
+      (name) => !blocked.has(name),
+    ),
     reviewedAdvisory:
       advisoryList.length === 1 ? advisoryList[0] : advisoryList.length > 1 ? advisoryList : null,
     reviewExpires:

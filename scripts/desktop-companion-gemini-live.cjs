@@ -46,7 +46,10 @@ app.setPath("userData", root);
 app.setPath("sessionData", root);
 app.setName(require("../package.json").productName);
 app.on("window-all-closed", () => {});
-const model = "gemini-4-live";
+const model = process.env.COMPANION_GEMINI_MODEL || "gemini-4-live";
+const duplex = model === "gemini-live-duplex-1";
+if (duplex ? cases.join() !== "seeing" : !["gemini-live-1", "gemini-4-live"].includes(model))
+  throw new Error("Expected a Gemini Live model");
 async function picture(inBrowser = false, filled = false) {
   const source = new BrowserWindow({
     show: false,
@@ -81,9 +84,11 @@ const spoken = (text) => spokenSample(root, text);
 async function main() {
   const store = createConfigStore(path.join(app.getPath("appData"), "Shoggoth", "config.json"));
   const saved = createCompanionVoice({ configStore: store, safeStorage });
-  if (saved.realtime()?.model !== model || !saved.realtime().enabled)
-    throw Object.assign(new Error(), { code: "VOICE_MODEL" });
-  const { apiKey, voice } = await saved.loadRealtime();
+  const preset = saved.realtimeModels().find((m) => m.model === model)?.saved;
+  if (!preset) throw Object.assign(new Error(), { code: "VOICE_MODEL" });
+  const { apiKey, voice } = await saved.previewProfile(
+    duplex ? { ...preset, voice: "Fola" } : preset,
+  );
   // Do not send the user's actual delivery settings, memory or conversation.
   const profile = { apiKey, model, voice, agentContext: true };
   if (continuous) return runCase("continuous", profile, await picture(), false);
@@ -251,6 +256,22 @@ async function runTurn(
       });
       socket.on("message", (raw) => {
         const e = JSON.parse(raw.toString());
+        if (
+          process.env.COMPANION_DIAGNOSTICS &&
+          !e.event_type &&
+          !e.data &&
+          (e.error ||
+            e.toolCall ||
+            e.serverContent?.turnComplete ||
+            !e.serverContent?.modelTurn?.parts?.some((p) => p.inlineData?.data))
+        ) {
+          console.log(
+            "event",
+            Object.keys(e),
+            Object.keys(e.serverContent ?? {}),
+            e.error?.code ?? "",
+          );
+        }
         if (e.setupComplete) times.ready = ms();
         for (const call of e.toolCall?.functionCalls || []) (stats?.onTool ?? recordTool)(call);
       });
@@ -311,6 +332,7 @@ async function runTurn(
       return result;
     },
     delegate: async () => "测试环境未委派。",
+    onDiagnostic: (stage, status) => console.log("stage", mode, stage, status),
     onPlayable: () => {
       times.audio ??= ms();
     },
@@ -335,7 +357,8 @@ async function runTurn(
       await live.screen(image);
       if (session && audio) await live.screen(image);
     });
-  if (session) await check;
+  if (session || duplex) await check;
+  const video = duplex ? setInterval(() => live.screen(image), 1050) : null;
   if (audio) {
     for (let i = 0; i < audio.length; i += 3200) {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -346,6 +369,7 @@ async function runTurn(
   await check;
   const { error, question, answer } = await end.promise;
   clearTimeout(timer);
+  clearInterval(video);
   times.done = ms();
   if (mode === "web")
     console.log(
@@ -388,7 +412,7 @@ async function runTurn(
   console.log(
     JSON.stringify({ mode, times, calls, proposed, operations, error, matched: !!matched }),
   );
-  if (session) console.log(JSON.stringify({ question, answer }));
+  if (session || duplex) console.log(JSON.stringify({ question, answer }));
   return !error &&
     matched &&
     (!session ||

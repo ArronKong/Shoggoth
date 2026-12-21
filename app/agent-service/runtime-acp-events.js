@@ -2,7 +2,11 @@
 const crypto = require("node:crypto");
 const { unknownRuntimeContextUsage } = require("./runtime-context-usage");
 const { acpData, acpId: id, acpPlain: plain } = require("./runtime-acp-ledger");
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES } = require("./runtime-capacity");
+const { contextToolContent } = require("./context-tool-content");
+const { safeSnapshot } = require("./codex-event-snapshot");
 const { serviceError } = require("./security");
+const textBytes = new WeakMap();
 const fail = () => {
   throw serviceError("RUNTIME_PROTOCOL_INVALID", "ACP update is invalid");
 };
@@ -241,6 +245,9 @@ const boundary = (turn) => {
 function snapshot(value) {
   return JSON.parse(JSON.stringify(acpData(value, 64 * 1024)));
 }
+function toolSnapshot(value, limit) {
+  return safeSnapshot(acpData(value, limit), { maxSnapshotBytes: 64 * 1024 });
+}
 function sealContent(session, turn) {
   if (!turn || !["reasoning", "agentMessage"].includes(turn.segments.openKind)) return [];
   const item = turn.items.find((v) => v.id === turn.segments.openId);
@@ -327,8 +334,16 @@ function projectUpdate(session, turn, update, now = Date.now()) {
   }
   if (!turn) return { diagnostic: true, events: [] };
   if (["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"].includes(kind)) {
-    if (!plain(update.content) || update.content.type !== "text" || !string(update.content.text))
+    if (
+      !plain(update.content) ||
+      update.content.type !== "text" ||
+      !string(update.content.text, MESSAGE_BYTES) ||
+      (update.messageId != null && !id(update.messageId))
+    )
       fail();
+    // loadSession may replay years of text without operation markers.
+    // A local ledger already owns this history. Never merge or echo it.
+    if (turn.skipReplayText) return { events: [] };
     const itemKind =
       kind === "agent_message_chunk"
         ? "agentMessage"
@@ -352,10 +367,17 @@ function projectUpdate(session, turn, update, now = Date.now()) {
             : { id: itemId, type: itemKind, text: "", phase: "final_answer" };
       turn.items.push(item);
     }
+    const added = Buffer.byteLength(update.content.text);
+    const next = (textBytes.get(item) || 0) + added,
+      total = (textBytes.get(turn) || 0) + added;
+    if (next > MESSAGE_BYTES || total > LARGE_RESULT_BYTES) {
+      throw serviceError("RUNTIME_OUTPUT_LIMIT_EXCEEDED", "ACP message exceeds its limit");
+    }
+    textBytes.set(item, next);
+    textBytes.set(turn, total);
     if (itemKind === "reasoning") item.content[0] += update.content.text;
     else if (itemKind === "userMessage") item.content[0].text += update.content.text;
     else item.text += update.content.text;
-    acpData(turn.items);
     return {
       boundary: prior.length > 0,
       events: [
@@ -402,15 +424,16 @@ function projectUpdate(session, turn, update, now = Date.now()) {
       turn.items.push(item);
     }
     if (update.title) item.tool = update.title;
-    if (update.rawInput !== undefined) item.arguments = snapshot(update.rawInput);
+    if (update.rawInput !== undefined)
+      item.arguments = toolSnapshot(update.rawInput, MESSAGE_BYTES);
     const previouslyCompleted = item.status === "completed" || item.status === "failed";
     if (update.status && (!previouslyCompleted || ["completed", "failed"].includes(update.status)))
       item.status = update.status;
     const completed = item.status === "completed" || item.status === "failed";
+    const output = update.rawOutput ?? update.content;
     if (completed) {
       item.success = item.status === "completed";
-      if (update.rawOutput !== undefined || update.content !== undefined)
-        item.contentItems = snapshot(update.rawOutput ?? update.content);
+      if (output !== undefined) item.contentItems = toolSnapshot(output, MEDIA_BYTES);
     }
     const tool = {
       name: item.tool,
@@ -430,9 +453,16 @@ function projectUpdate(session, turn, update, now = Date.now()) {
         : "tool_update";
     turn.segments[startKey] = true;
     if (completed) turn.segments[resultKey] = true;
+    const original =
+      turn.replayOnly || type === "tool_update"
+        ? {}
+        : contextToolContent({
+            ...(update.rawInput !== undefined ? { input: update.rawInput } : {}),
+            ...(completed && output !== undefined ? { output } : {}),
+          });
     return {
       boundary: true,
-      events: [...prior, { ...base, type, itemId, toolCallId: itemId, tool }],
+      events: [...prior, { ...base, type, itemId, toolCallId: itemId, tool, ...original }],
     };
   }
   if (kind === "plan") {

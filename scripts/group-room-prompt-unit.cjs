@@ -215,7 +215,10 @@ test("group automation guidance respects native scope and distinguishes conditio
     position: 0,
   };
   const prompt = renderRoomPrompt({ ...input, readHistory: true });
-  assert.match(prompt, /watch_create.*public conditions.*agent_review.*reviewInstruction/u);
+  assert.match(
+    prompt,
+    /watch_create.*public conditions.*only supplied evidence.*reviewInstruction/u,
+  );
   assert.match(prompt, /direct chat.*cron_create.*watch=true.*sourceQuote.*setupId/u);
   assert.doesNotMatch(prompt, /reviews every hit/u);
   assert.doesNotMatch(renderRoomPrompt(input), /watch_create|cron_create|watch_prepare/u);

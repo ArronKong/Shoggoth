@@ -2,9 +2,11 @@ import { excerptAttributes, type ExcerptSource } from "../../lib/chatExcerpts";
 import { anchorUnreadMessage } from "../../lib/chatUnread";
 import { CHAT_MEDIA_READY_EVENT, ChatReplyScroll } from "../../lib/chatReplyScroll";
 import AgentAvatarView from "../../components/AgentAvatar";
+import { IconChevronDown, IconChevronRight, IconRefresh } from "../../components/ActionIcons";
 import { ChatRunWait } from "../../components/ChatRunWait";
 import ChatFileButton from "../../components/ChatFileButton";
 import ChatPublishedMedia from "../../components/ChatPublishedMedia";
+import type { ChatLightboxMedia } from "../../components/ChatMediaLightbox";
 import FusionLoader from "../../components/FusionLoader";
 import ChatLiveActivityBubble, {
   type ChatLiveActivityBubbleProps,
@@ -34,10 +36,16 @@ import {
   type SessionCategoryRow,
 } from "../../lib/sessionKind";
 import ChatModelMenu, { type ModelMenuChoice } from "../ChatModelMenu";
-import WatchMessageAttribution from "../WatchMessageAttribution";
 import { FollowUpNotice, TrackingCards } from "../ChatFollowUpContext";
 import type { WatchMessageDetails } from "../../types";
-import { ChatTaskDetailsButton, IconQuote, MESSAGE_DELETION_ENABLED } from "../ChatMessageActions";
+import {
+  ChatTaskDetailsButton,
+  IconCopy,
+  IconPin,
+  IconQuote,
+  IconTrash,
+  MESSAGE_DELETION_ENABLED,
+} from "../ChatMessageActions";
 import ChatPermissionMenu from "../ChatPermissionMenu";
 import ChatThinkFastMenu from "../ChatThinkFastMenu";
 import type { ChatPermissionModeOption } from "../../types";
@@ -57,7 +65,6 @@ import {
   IconClip,
   IconRemoveAttachment,
   IconClock,
-  IconArchive,
   IconMic,
   IconStop,
   IconPencil,
@@ -147,7 +154,7 @@ export interface ImmersiveBundle {
   phase: ImmersivePhase;
   /** 本轮流式过程（工具/思考）——轻量状态行的原料；无过程信息时 null。 */
   live: ImmersiveLiveStatus | null;
-  /** Changes when a local send should reveal the latest message. */
+  /** The active session's local reply turn. Zero for unrelated history. */
   sendSeq: number;
   onHistoryInput?: (
     event: WheelEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>,
@@ -173,6 +180,7 @@ export interface ImmersiveBundle {
   sending: boolean;
   abortActive: () => void;
   abortDisabled?: boolean;
+  stopping?: boolean;
   hasActiveSession: boolean;
   canSend: boolean;
   writerHint?: string | null;
@@ -244,7 +252,7 @@ export interface ImmersiveBundle {
   onRenameSubmit: (label: string) => void; // sessions.patch；结果 toast（z 高于本层）可见
   onDelete: () => void;
   // 灯箱：复用 ChatPage 的（其 z-index 高于本层）。kind 缺省 image；视频附件传 "video"。
-  openLightbox: (src: string, kind?: "image" | "video") => void;
+  openLightbox: (media: ChatLightboxMedia) => void;
   revealAttachmentFile?: (file: { name: string; src?: string; path?: string }) => void;
   lightboxOpen: boolean;
   // 回答阻塞式 agent 请求卡（approval/clarify/sudo/secret）→ ChatPage 的 chat.respond
@@ -421,7 +429,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
       : null;
     if (node) {
       stickRef.current = false;
-      replyScroll.reset();
+      replyScroll.pause();
     }
   };
   const [showJump, setShowJump] = useState(false);
@@ -565,13 +573,17 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     prependAnchorRef.current = null;
     previousFirstRef.current = messages[0]?.id;
     cancelUnreadScroll();
-    replyScroll.reset();
+    lastSendSeqRef.current = sendSeq;
+    if (sendSeq) replyScroll.start();
+    else replyScroll.reset();
     setShowJump(false);
     const el = threadRef.current;
-    if (el && (stickRef.current || unreadAnchor?.pending)) el.scrollTop = el.scrollHeight;
+    if (el && (stickRef.current || unreadAnchor?.pending)) replyScroll.follow(el);
     lastScrollHeightRef.current = el?.scrollHeight ?? 0;
+    // Reopening the selected session replaces its transcript and unread anchor
+    // even when the session key stays the same.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSessKey]);
+  }, [activeSessKey, unreadAnchor]);
   // 发送后显示最新消息，浏览历史时保留阅读位置。
   // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
@@ -622,9 +634,11 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
     if (prepended) prependAnchorRef.current = null;
     if (sendSeq !== lastSendSeqRef.current) {
       lastSendSeqRef.current = sendSeq;
-      cancelUnreadScroll();
-      replyScroll.start();
-      stickRef.current = true;
+      if (sendSeq) {
+        cancelUnreadScroll();
+        replyScroll.start();
+        stickRef.current = true;
+      } else replyScroll.reset();
     }
     if (stickRef.current) replyScroll.follow(el);
     setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight >= 80);
@@ -706,6 +720,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
           <button
             type="button"
             className={styles.actBtn}
+            data-icon-button="glass"
             data-chat-footer-icon=""
             onClick={onOpenActivity}
             aria-haspopup="dialog"
@@ -722,17 +737,20 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
           <button
             type="button"
             className={styles.actBtn}
+            data-icon-button="glass"
             data-chat-footer-icon=""
             onClick={m.onCopy}
+            aria-label={t("chat.copy")}
             title={t("chat.copy")}
           >
-            <IconMiniCopy />
+            <IconCopy />
           </button>
         )}
         {onQuote && (
           <button
             type="button"
             className={styles.actBtn}
+            data-icon-button="glass"
             data-chat-footer-icon=""
             onClick={onQuote}
             aria-label={t("chat.quote")}
@@ -746,9 +764,10 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             type="button"
             className={m.pinned ? `${styles.actBtn} ${styles.actBtnOn}` : styles.actBtn}
             onClick={m.onPin}
+            aria-label={m.pinned ? t("chat.unpin") : t("chat.pin")}
             title={m.pinned ? t("chat.unpin") : t("chat.pin")}
           >
-            <IconMiniPin />
+            <IconPin />
           </button>
         )}
         {onDelete && (
@@ -756,9 +775,10 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
             type="button"
             className={`${styles.actBtn} ${styles.actBtnDanger}`}
             onClick={onDelete}
+            aria-label={t("chat.deleteLocal")}
             title={t("chat.deleteLocal")}
           >
-            <IconMiniTrash />
+            <IconTrash />
           </button>
         )}
       </div>
@@ -918,18 +938,22 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 <div className={styles.pickerActions}>
                   <button
                     type="button"
+                    data-icon-button="glass"
                     className={styles.pickerAction}
+                    aria-label={t("common.refresh")}
                     title={t("common.refresh")}
                     onClick={() => {
                       onRefresh();
                       setPickerOpen(false);
                     }}
                   >
-                    <IconClock />
+                    <IconRefresh />
                   </button>
                   <button
                     type="button"
+                    data-icon-button="glass"
                     className={styles.pickerAction}
+                    aria-label={t("chat.renameSession")}
                     title={t("chat.renameSession")}
                     onClick={() => {
                       setPickerOpen(false);
@@ -940,14 +964,16 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                   </button>
                   <button
                     type="button"
+                    data-icon-button="glass"
                     className={styles.pickerAction}
+                    aria-label={t("chat.deleteSession")}
                     title={t("chat.deleteSession")}
                     onClick={() => {
                       setPickerOpen(false);
                       onDelete();
                     }}
                   >
-                    <IconArchive />
+                    <IconTrash />
                   </button>
                 </div>
               </div>
@@ -1104,7 +1130,11 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                   >
                     <span className={styles.syslineIco}>⚙</span>
                     <span className={styles.syslineText}>{m.injectedHead}</span>
-                    <span className={styles.syslineChev}>{open ? "▾" : "▸"}</span>
+                    {open ? (
+                      <IconChevronDown className={styles.syslineChev} size={12} />
+                    ) : (
+                      <IconChevronRight className={styles.syslineChev} size={12} />
+                    )}
                   </button>
                   {open && m.html && (
                     <div className={styles.injectedBody}>
@@ -1148,9 +1178,10 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                         type="button"
                         className={styles.errRetry}
                         onClick={m.onRetry}
+                        aria-label={t("chat.retry")}
                         title={t("chat.retry")}
                       >
-                        ↻
+                        <IconRefresh size={14} />
                       </button>
                     )}
                     {m.onCompact && (
@@ -1181,7 +1212,10 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                       className={styles.attThumb}
                       src={src}
                       alt=""
-                      onClick={() => openLightbox(src)}
+                      data-chat-image
+                      onClick={(event) =>
+                        openLightbox({ src, kind: "image", trigger: event.currentTarget })
+                      }
                       onContextMenu={(event) => m.onAttachmentContextMenu?.(event, "image", i)}
                     />
                   ))}
@@ -1195,7 +1229,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                         key={`f${i}`}
                         className={styles.attVideo}
                         title={f.name}
-                        onClick={() => openLightbox(f.src as string, "video")}
+                        onClick={() => openLightbox({ src: f.src as string, kind: "video" })}
                         onContextMenu={(event) => m.onAttachmentContextMenu?.(event, "file", i)}
                       >
                         <video
@@ -1263,6 +1297,47 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 </div>
               );
             }
+            const renderReply = (cards: ReactNode) =>
+              m.content?.length || m.html || m.watchDetails || cards ? (
+                <div
+                  className={[
+                    styles.asstCard,
+                    m.content?.length
+                      ? styles.contentCard
+                      : kind === "local"
+                        ? styles.localCard
+                        : "",
+                  ].join(" ")}
+                  data-glass-panel
+                  data-watch-bubble={m.watchDetails || cards ? "" : undefined}
+                  data-chat-reply-bubble={m.replyInLatestTurn || undefined}
+                >
+                  {m.content?.length ? (
+                    <div className={styles.md}>{m.content}</div>
+                  ) : (
+                    m.html && (
+                      <div
+                        {...excerptAttributes(m.excerptSource)}
+                        data-selectable-text
+                        className={styles.md}
+                        // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized HTML rendering
+                        dangerouslySetInnerHTML={{ __html: m.html }}
+                      />
+                    )
+                  )}
+                  {m.watchDetails && (
+                    <FollowUpNotice
+                      details={m.watchDetails}
+                      noticeId={m.proactiveNoticeId}
+                      immersive
+                    />
+                  )}
+                  {cards}
+                  {!m.content?.length && m.pending && (
+                    <span className={styles.cursor} aria-hidden="true" />
+                  )}
+                </div>
+              ) : null;
             return (
               // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
               <div
@@ -1287,52 +1362,19 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                     )}
                   </div>
                 )}
-                {m.content?.length ? (
-                  <div
-                    className={`${styles.asstCard} ${styles.contentCard}`}
-                    data-glass-panel
-                    data-chat-reply-bubble={m.replyInLatestTurn || undefined}
-                  >
-                    <div className={styles.md}>{m.content}</div>
-                    {m.watchDetails && !m.watchDetails.cardKind && (
-                      <WatchMessageAttribution details={m.watchDetails} immersive />
-                    )}
-                  </div>
+                {m.trackingAnchor ? (
+                  <TrackingCards anchor={m.trackingAnchor} immersive>
+                    {renderReply}
+                  </TrackingCards>
                 ) : (
-                  m.html && (
-                    <div
-                      className={
-                        kind === "local"
-                          ? `${styles.asstCard} ${styles.localCard}`
-                          : styles.asstCard
-                      }
-                      data-glass-panel
-                      data-chat-reply-bubble={m.replyInLatestTurn || undefined}
-                    >
-                      <div
-                        {...excerptAttributes(m.excerptSource)}
-                        data-selectable-text
-                        className={styles.md}
-                        // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized HTML rendering
-                        dangerouslySetInnerHTML={{ __html: m.html }}
-                      />
-                      {m.watchDetails && !m.watchDetails.cardKind && (
-                        <WatchMessageAttribution details={m.watchDetails} immersive />
-                      )}
-                      {m.pending && <span className={styles.cursor} aria-hidden="true" />}
-                    </div>
-                  )
+                  renderReply(null)
                 )}
-                {m.trackingAnchor && <TrackingCards anchor={m.trackingAnchor} immersive />}
-                {m.watchDetails && (
-                  <FollowUpNotice
-                    details={m.watchDetails}
-                    noticeId={m.proactiveNoticeId}
-                    immersive
+                {(m.publishedFileParts || !!m.watchDetails?.files?.length) && (
+                  <ChatPublishedMedia
+                    markdownParts={m.publishedFileParts ?? []}
+                    attachments={m.watchDetails?.files}
+                    onOpen={openLightbox}
                   />
-                )}
-                {m.publishedFileParts && (
-                  <ChatPublishedMedia markdownParts={m.publishedFileParts} onOpen={openLightbox} />
                 )}
                 {prompts.length > 0 && (
                   <div
@@ -1541,11 +1583,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                       title={t("common.remove")}
                       aria-label={`${t("common.remove")} ${a.name}`}
                     >
-                      {a.kind && a.kind !== "image" && a.kind !== "video" ? (
-                        <span aria-hidden="true">✕</span>
-                      ) : (
-                        <IconRemoveAttachment />
-                      )}
+                      <IconRemoveAttachment />
                     </button>
                   </div>
                 ))}
@@ -1611,9 +1649,9 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
               <div className={styles.barRight}>
                 <button
                   type="button"
-                  className={
-                    listening ? `${styles.iconBtn} ${styles.iconBtnActive}` : styles.iconBtn
-                  }
+                  className={styles.iconBtn}
+                  data-icon-button="glass"
+                  aria-pressed={listening}
                   onClick={toggleTalk}
                   disabled={!sttSupported}
                   title={
@@ -1629,6 +1667,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 {supportsAttachments && (
                   <button
                     type="button"
+                    data-icon-button="glass"
                     className={styles.iconBtn}
                     onClick={onAttachClick}
                     disabled={!hasActiveSession}
@@ -1637,15 +1676,16 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                     <IconClip />
                   </button>
                 )}
-                {sending ? (
+                {sending || props.stopping ? (
                   <button
                     type="button"
                     className={`${styles.send} ${styles.stop}`}
                     onClick={abortActive}
                     disabled={abortDisabled}
-                    title={t("chat.stopGenerating")}
+                    aria-busy={props.stopping}
+                    title={t(props.stopping ? "chat.stopping" : "chat.stopGenerating")}
                   >
-                    <IconStop />
+                    <IconStop pending={props.stopping} />
                   </button>
                 ) : (
                   <button
@@ -1669,55 +1709,5 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
         </div>
       )}
     </div>
-  );
-}
-
-// 悬浮操作条的迷你图标（沉浸层专用；普通模式的同类图标定义在 ChatPage 内部，
-// 反向 import 会构成循环依赖，故此处独立一份）。
-function IconMiniCopy() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="9" y="9" width="11" height="11" rx="2" />
-      <path d="M5 15V5a2 2 0 0 1 2-2h10" />
-    </svg>
-  );
-}
-function IconMiniPin() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M9 4h6l-1 7 3 3H7l3-3-1-7z" />
-      <path d="M12 14v6" />
-    </svg>
-  );
-}
-function IconMiniTrash() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" />
-    </svg>
   );
 }

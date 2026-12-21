@@ -10,8 +10,22 @@ const fail = () => {
 // The user explicitly authorized this local-only OpenClaw/Hermes boundary.
 // The lease cannot resolve credentials or select/forward to a model endpoint.
 class ExternalModelProjection {
-  constructor({ paths, gateway, getOwner, assertHostCurrent, authorize = authorizeAdapter }) {
-    Object.assign(this, { paths, gateway, getOwner, assertHostCurrent, authorize });
+  constructor({
+    paths,
+    gateway,
+    getOwner,
+    assertHostCurrent,
+    projectUserContext,
+    authorize = authorizeAdapter,
+  }) {
+    Object.assign(this, {
+      paths,
+      gateway,
+      getOwner,
+      assertHostCurrent,
+      projectUserContext,
+      authorize,
+    });
     this.leases = new Map();
     this.closed = false;
   }
@@ -77,6 +91,10 @@ class ExternalModelProjection {
       lease.route = await this.gateway.bindLocal({
         scope: expected,
         assertCurrent,
+        projectUserContext: (payload) => {
+          assertCurrent();
+          return this.projectUserContext?.({ identity, owner, payload }) ?? payload;
+        },
         validateRequest: async () => {
           assertCurrent();
           const current = await this.getOwner({

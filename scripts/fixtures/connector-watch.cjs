@@ -16,6 +16,8 @@ async function checkChat({
   tick,
   history,
   waitCheck,
+  until,
+  host,
 }) {
   const socket = createServer();
   await new Promise((res, rej) => socket.once("error", rej).listen(0, "127.0.0.1", res));
@@ -124,6 +126,17 @@ async function checkChat({
   assert.equal(rows.length, 2);
   assert.equal(rows.filter((r) => r.event).length, 1);
   tick();
+  assert.equal(w.definition.action, "agent_run");
+  const executing = await until(() => {
+    const active = service.workDispatcher
+      .listRuns()
+      .find((r) => r.source === "watch" && r.sourceId === w.id);
+    if (active?.errorCode) assert.fail(active.errorCode);
+    return active?.status === "running" && active.runtimeTurnRef && active;
+  }, "native GitHub watch run");
+  assert.equal(executing.profileId, profileId);
+  assert.match(host.lastWatchPrompt, /Native fixture PR/u);
+  host.complete(executing, "Native fixture PR");
   await waitCheck(w.id, (check) => check.event?.state === "published");
   const notice = service.transcriptStore
     .listEvents(profileId, session.id)

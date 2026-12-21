@@ -440,26 +440,31 @@ class GroupNativeExecutor {
     });
   }
 
+  // Older journal previews omit phase and delivery. Read the verified body
+  // before deciding whether a message is public progress or a final answer.
+  _assistantMessages(run, session) {
+    return this.transcriptStore
+      .listEvents(session.profileId, session.id)
+      .filter((event) => event.runId === run.id && event.kind === "assistant")
+      .map(
+        (event) =>
+          this.transcriptStore.displayEvent?.(session.profileId, session.id, event) ?? event,
+      )
+      .filter((event) => event.content?.delivery !== "async");
+  }
+
   publicProgress(run, { includeFinal = false, publishedText = null } = {}) {
     const session = this.chatSessionStore.getSession(run.sourceId);
     if (!session || session.profileId !== run.profileId) return null;
     return redactGrantTokens(
-      this.transcriptStore
-        .listEvents(session.profileId, session.id)
+      this._assistantMessages(run, session)
         .filter(
           (event) =>
-            event.runId === run.id &&
-            event.kind === "assistant" &&
-            (event.content?.phase === "commentary" ||
-              (includeFinal &&
-                (event.content?.phase === "final_answer" || event.content?.phase == null))) &&
-            event.content?.delivery !== "async",
+            event.content?.phase === "commentary" ||
+            (includeFinal &&
+              (event.content?.phase === "final_answer" || event.content?.phase == null)),
         )
-        .map(
-          (event) =>
-            (this.transcriptStore.displayEvent?.(session.profileId, session.id, event) ?? event)
-              .content.text,
-        )
+        .map((event) => event.content.text)
         .filter(
           (text) => validText(text) && text.trim() && !isPassReply(text) && text !== publishedText,
         )
@@ -480,51 +485,33 @@ class GroupNativeExecutor {
 
   finalText(run) {
     const session = this.chatSessionStore.getSession(run.sourceId);
-    if (!session) return null;
-    const messages = this.transcriptStore
-      .listEvents(session.profileId, session.id)
-      .filter(
-        (event) =>
-          event.runId === run.id &&
-          event.kind === "assistant" &&
-          event.content?.delivery !== "async" &&
-          typeof event.content?.text === "string" &&
-          event.content.text.length > 0,
-      );
+    if (!session || session.profileId !== run.profileId) return null;
+    const messages = this._assistantMessages(run, session).filter(
+      (event) => typeof event.content?.text === "string" && event.content.text.length > 0,
+    );
     const selected =
       [...messages].reverse().find((event) => event.content.phase === "final_answer") ||
       [...messages].reverse().find((event) => event.content.phase == null);
-    return selected
-      ? (this.transcriptStore.displayEvent?.(session.profileId, session.id, selected) ?? selected)
-          .content.text
-      : null;
+    return selected?.content.text ?? null;
   }
 
   replyMessages(run) {
     const session = this.chatSessionStore.getSession(run.sourceId);
     if (!session || session.profileId !== run.profileId) return [];
-    const events = this.transcriptStore
-      .listEvents(session.profileId, session.id)
-      .filter(
-        (event) =>
-          event.runId === run.id &&
-          event.kind === "assistant" &&
-          event.content?.delivery !== "async" &&
-          [null, undefined, "commentary", "final_answer"].includes(event.content?.phase) &&
-          validText(event.content?.text) &&
-          event.content.text.trim() &&
-          !isPassReply(event.content.text),
-      );
+    const events = this._assistantMessages(run, session).filter(
+      (event) =>
+        [null, undefined, "commentary", "final_answer"].includes(event.content?.phase) &&
+        validText(event.content?.text) &&
+        event.content.text.trim() &&
+        !isPassReply(event.content.text),
+    );
     const selected =
       events.findLast((event) => event.content.phase === "final_answer") ??
       events.findLast((event) => event.content.phase == null);
     const through = selected ? events.indexOf(selected) + 1 : events.length;
     return events.slice(0, through).map((event, index) => ({
       id: String(event.content.segmentId ?? event.content.itemId ?? event.id ?? `message:${index}`),
-      text: redactGrantTokens(
-        (this.transcriptStore.displayEvent?.(session.profileId, session.id, event) ?? event).content
-          .text,
-      ),
+      text: redactGrantTokens(event.content.text),
       final: event === selected,
     }));
   }

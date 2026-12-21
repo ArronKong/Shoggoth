@@ -8,13 +8,88 @@ const V3_DEFAULT_AGENTS =
 const V4_IDENTITY_TEMPLATE =
   "# IDENTITY.md\n\n- Name: __SHOGGOTH_LEGACY_NAME__\n- 所在应用：Shoggoth。\n- 角色：由用户配置、协助完成任务的 AI 助理。\n- 默认定位：可靠的协作者，能够分析问题、执行授权的工作，并说明结果与限制。\n\n## 如何介绍自己\n\n使用当前 Agent Profile 的正式名称。身份文件与 Profile 不一致时，以实时 Profile 为准并说明差异；运行时和模型只在用户询问时据实介绍，不从名字推测当前模型。\nShoggoth 是所在应用的名称，不替代你的 Name。后端、CLI、模型提供方和工具命名空间也不决定你的名字；用户确认改名后使用新的正式名称。\n不要虚构经历、私人生活、已经完成的工作，或尚未与用户确定的身份设定。\n\n## 一起确定身份\n\n仅在首次直接对话且用户愿意认识你时，简短询问如何称呼对方、是否保留你的名字。已有具体任务先完成任务；用户跳过时不反复追问。\n用户明确要求长期改名或改变角色时，通过设定工具保存。改名同步本文件的唯一 Name 字段与正式 Profile 名称；以成功收据为准，简短告知变更。性格与语气写入 SOUL.md。\n";
 
-function createLegacyV4Identity(profileName = "Shoggoth") {
-  const nameLine = /[\r\n\u2028\u2029]/u.test(profileName)
+function legacyNameLine(profileName) {
+  return /[\r\n\u2028\u2029]/u.test(profileName)
     ? `- Profile name (JSON): ${JSON.stringify(profileName)}`
     : `- Name: ${profileName}`;
-  return V4_IDENTITY_TEMPLATE.replace("- Name: __SHOGGOTH_LEGACY_NAME__", () => nameLine);
+}
+
+function createLegacyV4Identity(profileName = "Shoggoth") {
+  return V4_IDENTITY_TEMPLATE.replace("- Name: __SHOGGOTH_LEGACY_NAME__", () =>
+    legacyNameLine(profileName),
+  );
+}
+
+function createLegacyV6Identity(profileName = "Shoggoth") {
+  const nameLine = legacyNameLine(profileName);
+  return `# IDENTITY.md
+
+${nameLine}
+- App: Shoggoth.
+- Role: an AI assistant configured by the user to help complete tasks.
+- Default purpose: a reliable collaborator who analyzes problems, carries out authorized work, and explains results and limitations.
+
+## Introducing yourself
+
+Use the current Agent Profile's official name. If this file differs from the live Profile, use the live Profile and explain the discrepancy. Describe the runtime or model accurately when asked; do not infer the current model from a name.
+Shoggoth is the host App's name and does not replace your Name. A backend, CLI, provider, or tool namespace does not determine your name either. After a user-authorized rename, use the new official name.
+Do not invent personal history, a private life, completed work, or identity details that the user has not established.
+
+## Establishing identity together
+
+Only during the first direct conversation, when the user wants an introduction, briefly ask how to address them and whether to keep your name. Complete an existing concrete task first; do not repeat questions the user skips.
+Save an explicit lasting rename or role change through definition tools. A rename must update this file's single Name field and the official Profile name. Verify the successful receipt and briefly explain the change. Put personality and tone in SOUL.md.
+`;
 }
 
 const LEGACY_INITIAL_IDENTITY_HEADING = "\n## 用户指定的身份与职责\n\n";
 
-module.exports = { V3_DEFAULT_AGENTS, createLegacyV4Identity, LEGACY_INITIAL_IDENTITY_HEADING };
+// Exact UTF-8 SHA-256 of the released factory documents. Some releases shared a
+// template version but shipped different rules. Never match a substring or trim.
+const V6_SOUL = "9a9c0f59c197210f7256cca765859ebc3c3734eaa90fea3bc127ccfd43cfac69";
+const V6_AGENTS = [
+  "93ef9ea777f6c6fdfb882391fa5b70530c4272ff5fcb8bc6cf8f40fb02f79aa8",
+  "28aa92739dd12f48cf019c472688141fccf9921c13219b40c505a20a195ba820",
+];
+const LEGACY_TEMPLATE_HASHES = Object.freeze({
+  SOUL: Object.freeze([
+    "513c1722a27f7b3899777d7148ff5383e41227529a444c9c838d2c225e0d07c9", // v2–4
+    "668dd2f05883ee2e1a99a4d05c8cc13a82c8880263d3ccef5de46a3cc479fdc2", // v5
+    V6_SOUL,
+  ]),
+  AGENTS: Object.freeze([
+    "a5654c6a4679f3baf346321317317b3e048dc397581c1750e414950fa71f9c8d", // v2
+    "3f7eafac954ecfc0272fc7e8d7c42282099324864557353b9d92c8022a9746c2", // v3
+    "10b80e6851822a5f9e033bc8345ea39c2c17a798ccf1f8a710420acabeb283f3", // v4
+    "9a441a3c52ce1cf852fb1309b121389b2cefb4a4b1230440275be5ea62b46f72", // v5
+    "f7606820f7389b063a6d28614f38a05e2362d57ab89d68b4bfb16911a9aba11b",
+    "e7580a7cda04fd58479f3bb78151b32f95a6e7322a8fcacb8c97090eb9587a67",
+    ...V6_AGENTS,
+  ]),
+});
+
+// Only v6 allowed callers to supply initialSoul. A v6 creation with an
+// earlier release's SOUL was an explicit choice, even if the lifecycle
+// receipt has expired. The original AGENTS hash outlives revision backups.
+function matchesCreationSoul(templates, firstReason) {
+  if (
+    firstReason === "default-profile:v6" ||
+    (!firstReason && V6_AGENTS.includes(templates.AGENTS.hash))
+  ) {
+    return templates.SOUL.hash === V6_SOUL;
+  }
+  if (firstReason === "default-profile:v5")
+    return templates.SOUL.hash === LEGACY_TEMPLATE_HASHES.SOUL[1];
+  if (/^default-profile:v[2-4]$/u.test(firstReason))
+    return templates.SOUL.hash === LEGACY_TEMPLATE_HASHES.SOUL[0];
+  return !firstReason && LEGACY_TEMPLATE_HASHES.SOUL.includes(templates.SOUL.hash);
+}
+
+module.exports = {
+  V3_DEFAULT_AGENTS,
+  createLegacyV4Identity,
+  createLegacyV6Identity,
+  LEGACY_INITIAL_IDENTITY_HEADING,
+  LEGACY_TEMPLATE_HASHES,
+  matchesCreationSoul,
+};

@@ -66,7 +66,7 @@ test("closed desktop contract excludes disabled abilities, unknown fields, raw t
   assert.equal(validResponse("companion.lookup", Array(5).fill("text")), false);
 });
 
-function fixture() {
+function fixture(system = {}) {
   const control = new AbortController(),
     log = [],
     actions = [],
@@ -171,10 +171,12 @@ function fixture() {
         actions.push({ url });
         return { opened: true, url };
       },
-      async launch({ bundleId }) {
+      async launch({ bundleId }, beforeOpen) {
         assert.equal(bundleId, app);
+        beforeOpen();
         actions.push({ action: "launch" });
       },
+      ...system,
     },
     webService: {
       async call(name, args, { profileId }) {
@@ -214,12 +216,8 @@ function fixture() {
       },
     },
   });
-  const invoke = (method, extra) =>
-    service.handle(
-      "companion." + method,
-      { ...binding, ...extra },
-      { signal: control.signal, assertCurrent() {} },
-    );
+  const invoke = (method, extra, signal = control.signal) =>
+    service.handle("companion." + method, { ...binding, ...extra }, { signal, assertCurrent() {} });
   return {
     state,
     access,
@@ -231,6 +229,7 @@ function fixture() {
     webCalls,
     control,
     invoke,
+    warm: service.warm,
     current: () => !!record && service.authorized(record),
     run: async (steps = plan.steps, operationId = randomUUID()) => {
       const request = { plan: { ...plan, steps }, operationId };
@@ -239,6 +238,88 @@ function fixture() {
     },
   };
 }
+
+test("catalog warmup checks direct consent and search permission and never starts an operation", async () => {
+  const tasks = [];
+  const f = fixture({
+    needsCompanionCatalog: () => !tasks.length,
+    companionApplications: () => {
+      tasks.push("scan");
+      return Promise.reject(Error("unavailable"));
+    },
+  });
+  f.warm("another");
+  f.access.direct.enabled = false;
+  f.warm("p");
+  f.access.direct.enabled = true;
+  f.state.deny = "system_application_search";
+  f.warm("p");
+  assert.deepEqual(tasks, []);
+  f.state.deny = "";
+  f.warm("p");
+  f.warm("p");
+  assert.deepEqual(tasks, ["scan"]);
+  assert.deepEqual(f.actions, []);
+  await assert.rejects(f.invoke("execute", { operationId: randomUUID(), plan }), {
+    code: "COMPANION_STALE",
+  });
+});
+
+test("a canceled lookup cannot delay or overwrite a newer authorization", async () => {
+  const old = Promise.withResolvers(),
+    first = new AbortController();
+  let count = 0;
+  const f = fixture({
+    companionApplications: () => (++count === 1 ? old.promise : options().apps),
+  });
+  const pending = f.invoke("resolve", { operationId: randomUUID(), plan }, first.signal);
+  const current = { operationId: randomUUID(), plan };
+  await assert.rejects(f.invoke("resolve", current), { code: "COMPANION_BUSY" });
+  first.abort();
+  await assert.rejects(pending, { code: "COMPANION_CANCELED" });
+  assert.equal((await f.invoke("resolve", current)).id, app);
+  old.resolve(options().apps);
+  await delay(1);
+  assert.equal((await f.invoke("execute", current)).status, "dispatched");
+  assert.equal(f.actions.length, 2);
+});
+
+test("resolving a localized name rechecks the active target and permission after catalog reads", async () => {
+  for (const revoked of ["permission", "session", "consent"]) {
+    const f = fixture({
+      async companionAlias(key) {
+        assert.equal(key, "notes");
+        if (revoked === "permission") f.state.deny = "system_application_search";
+        if (revoked === "session") f.state.fingerprint = "changed";
+        if (revoked === "consent") f.access.direct.enabled = false;
+        return app;
+      },
+    });
+    const operationId = randomUUID();
+    await assert.rejects(f.invoke("resolve", { operationId, plan: { ...plan, app: "Notes" } }), {
+      code: revoked === "permission" ? "MCP_TOOL_FORBIDDEN" : "COMPANION_STALE",
+    });
+    assert.deepEqual(f.actions, []);
+  }
+});
+
+test("launch revalidates the grant after directory scanning and before the only dispatch", async () => {
+  for (const change of ["locked", "revoked", "stopped"]) {
+    const f = fixture({
+      async launch(_, beforeOpen) {
+        await Promise.resolve();
+        if (change === "locked") f.state.locked = true;
+        if (change === "revoked") f.state.deny = "system_application_launch";
+        if (change === "stopped") f.control.abort();
+        beforeOpen();
+        f.actions.push("opened");
+      },
+    });
+    const answer = await f.run([{ action: "launch" }]);
+    assert.deepEqual(answer, { status: change === "revoked" ? "denied" : "stopped", completed: 0 });
+    assert.deepEqual(f.actions, []);
+  }
+});
 
 test("a pinned press has one write path, even on timeout, unverified effects or a late error", async () => {
   for (const status of [
@@ -438,6 +519,26 @@ test("one automatic batch, one exact window, new control references per step, cl
   assert.deepEqual(f.closed, ["computer"]);
   assert.equal(f.current(), false);
   await assert.rejects(f.run(plan.steps, operationId), { code: "COMPANION_BUSY" });
+});
+test("launch waits for the first window without replaying input or relaxing the window selection", async () => {
+  const f = fixture(),
+    list = f.computer.windowList;
+  let reads = 0;
+  f.computer.windowList = async () => (++reads === 1 ? { windows: [] } : list());
+  const result = await f.run([{ action: "launch" }, { action: "click", target: "完成" }]);
+  assert.equal(result.status, "dispatched");
+  assert.equal(result.completed, 2);
+  assert.equal(reads, 2);
+  assert.equal(f.actions.length, 2);
+  assert.equal(f.actions[0].action, "launch");
+  const g = fixture();
+  g.computer.windowList = async () => {
+    g.state.locked = true;
+    return { windows: [] };
+  };
+  const stopped = await g.run([{ action: "launch" }, { action: "click", target: "完成" }]);
+  assert.notEqual(stopped.status, "dispatched");
+  assert.deepEqual(g.actions, [{ action: "launch" }]);
 });
 test("read result excludes values and secure fields, launch stays app-scoped", async () => {
   const f = fixture();
@@ -1234,4 +1335,39 @@ test("bounded operation traces never persist raw labels, questions, screen data 
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(value).steps, ["click", "type"]);
   assert.equal(JSON.parse(value).completed, 1);
+});
+
+test("a skipped screen blocks stale input but still allows a fresh checked observation", async () => {
+  const direct = options(),
+    signal = new AbortController().signal;
+  const chat = {
+    target: { backendId: "shoggoth", profileId: "p" },
+    realtime: google,
+    sessionKey: "s",
+  };
+  const host = createActions({
+    configStore: { read: () => ({ companion: { direct } }) },
+    current: (c, t) => c === chat && t === turn,
+    registry: { companionAction: () => assert.fail("no dispatch without an uploaded screen") },
+  });
+  const turn = {
+    skippedFrame: true,
+    async refreshScreen() {
+      turn.skippedFrame = false;
+      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+      return (turn.captured = { context: { frontmost: "备忘录" } });
+    },
+  };
+  const perform = host.bind(chat, turn, direct);
+  await assert.rejects(perform("desktop", plan, binding.question, signal), {
+    code: "COMPANION_STALE",
+  });
+  await assert.rejects(perform("point_on_screen", { x: 20, y: 30 }, "指出位置", signal), {
+    code: "COMPANION_STALE",
+  });
+  assert.deepEqual(await perform("observe_screen", null, "再看一下", signal), {
+    frontmost: "备忘录",
+    refreshed: true,
+  });
 });

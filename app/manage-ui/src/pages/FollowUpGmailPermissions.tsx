@@ -100,7 +100,7 @@ export default function FollowUpGmailPermissions({
               <button
                 type="button"
                 disabled={busy || (!row.email && !canGrant)}
-                className={row.email ? "btn-secondary btn-md" : "btn-primary btn-md"}
+                className={row.email ? "btn-secondary btn-md" : "btn-dark btn-md"}
                 data-follow-up-scope={scope(row)}
                 data-follow-up-gmail-permission={row.account}
                 onClick={(event) => {
