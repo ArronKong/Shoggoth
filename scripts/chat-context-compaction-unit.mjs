@@ -18,7 +18,7 @@ const { createTimeline, reduceTimeline, stepsFromParts, mergeNativeTurnSteps, tu
 const { withoutPlanSteps } = load("../app/manage-ui/src/lib/chatPlan.ts");
 const source = fs.readFileSync(new URL("../app/manage-ui/src/pages/ChatPage.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("ChatPage.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = ["settlePendingAssistant", "retainLiveLayout", "absorbTurnTimelines"];
+const names = ["settlePendingAssistant", "retainLiveLayout", "absorbTurnTimelines", "visibleTimelineSteps"];
 const functions = names.map(name => {
   const node = ast.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
   assert.ok(node, `Missing ChatPage helper: ${name}`);

@@ -118,7 +118,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -175,7 +175,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -220,7 +220,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -281,7 +281,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -321,12 +321,12 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
       "name": "mcp_server_list",
-      "description": "List ready MCP connectors and native Shoggoth plugins available to this Agent in the current Run. Inspect ext.* plugins with mcp_server_tools and use mcp_server_call without credentials or secret references. New access applies next Run. Disabling or removing revokes access immediately.",
+      "description": "List ready MCP connectors and native Shoggoth plugins available to this Agent in the current Run. Optional unavailable entries explain why permitted connectors cannot be called. Absence alone does not establish that access was disabled. Inspect ext.* plugins with mcp_server_tools and use mcp_server_call without credentials or secret references. New access applies next Run. Disabling or removing revokes access immediately.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -346,7 +346,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -414,7 +414,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -457,7 +457,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -499,7 +499,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -536,7 +536,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     }
   ],
@@ -564,7 +564,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -619,7 +619,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -652,7 +652,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -718,7 +718,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -811,7 +811,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -859,7 +859,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -885,7 +885,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -930,7 +930,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -963,7 +963,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -1022,7 +1022,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -1105,7 +1105,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     },
     {
@@ -1145,7 +1145,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "92bfcb89519245ca6ae710af1a0858385f49aea66e48cccccf0f7ab985275623"
+        "shoggoth/toolRegistryRevision": "5c90552bfe3768736384d71fda630d1e9c50a6751b716df527aecc8ff75207dc"
       }
     }
   ]

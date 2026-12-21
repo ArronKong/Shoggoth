@@ -1,3 +1,4 @@
+import actionIcons from "./helpers/load-action-icons.cjs";
 import assert from 'node:assert/strict';
 import avatarModule from './helpers/load-agent-avatar.cjs';
 import fs from 'node:fs';
@@ -36,6 +37,7 @@ vm.runInNewContext(`(function(require, module, exports) { ${compiled}\n})(requir
     : name === 'react-i18next' ? { useTranslation: () => ({ t: (key, options) => options?.returnObjects ? presetLines
       : key.startsWith('inspiration.chatter.lines.') ? presetLines[Number(key.split('.').at(-1))] : key }) }
       : name === '../api/client' ? { getIdleInspirationAgents: () => read() }
+        : name === '../components/ActionIcons' ? actionIcons
         : name === '../components/AgentAvatar' ? avatarModule : require(name),
   module: mod, document, AbortController, AbortSignal,
   Math: Object.assign(Object.create(Math), { random: () => randomValue }),

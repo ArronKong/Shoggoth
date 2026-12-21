@@ -720,6 +720,53 @@ async function runUiRuntime() {
       }
       root.unmount();
 
+      // Shoggoth can save a new recognized endpoint from URL + key alone.
+      // Editing an endpoint must keep the saved subset, even if discovery has changed.
+      for (const editing of [false, true]) {
+        const saved = endpoint("api-openai-com", { name: "openai api", baseUrl: "https://api.openai.com/v1",
+          models: ["gpt-6.2-sol"], model: "gpt-6.2-sol" });
+        const state = snapshot([saved], { apiOptions: ["openai-responses"], firstModelIsDefault: false });
+        let submitted;
+        const controller = {
+          backend: "shoggoth",
+          validate: async input => {
+            const model = input.baseUrl.includes("other") ? "other" : "gpt-6.3-astra";
+            return { ok: true, models: [model, "gpt-6.2-sol", "embedding"], suggestedModels: [model, "gpt-6.2-sol"] };
+          },
+          save: async (input, session) => {
+            submitted = input;
+            return outcome(session.rootOperationId, { status: "applied", sync: "synced", snapshot: state });
+          },
+        };
+        root = mount();
+        render(root, React.createElement(EndpointModal, { open: true, controller, snapshot: state,
+          endpoint: editing ? saved : null, onClose() {}, onOpenChangeComplete() {}, onSaved() {} }));
+        const dialog = await waitFor(() => document.querySelector('[role="dialog"]'), "Shoggoth endpoint form missing");
+        const changeUrl = url => {
+          const field = dialog.querySelector('input[placeholder="https://api.example.com/v1"]');
+          setNativeInputValue.call(field, url);
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        const chip = id => [...dialog.querySelectorAll("button")].find(btn => btn.textContent.trim() === id);
+        if (!editing) {
+          changeUrl("https://other.test/v1");
+          const before = await waitFor(() => chip("other"), "initial catalog missing");
+          chip("gpt-6.2-sol").click();
+          await waitFor(() => chip("gpt-6.2-sol").getAttribute("aria-pressed") === "false", "cannot adjust auto selection");
+          if (before.getAttribute("aria-pressed") !== "true") throw new Error("initial suggestion not selected");
+          changeUrl(saved.baseUrl);
+        }
+        await waitFor(() => chip("gpt-6.3-astra"), "OpenAI catalog missing");
+        if (chip("other") || chip("embedding").getAttribute("aria-pressed") !== "false"
+          || chip("gpt-6.3-astra").getAttribute("aria-pressed") !== String(!editing)) throw new Error("incorrect suggested models");
+        await clickSave();
+        await waitFor(() => submitted, "Shoggoth submission missing");
+        if (editing ? submitted.creationId || submitted.id !== saved.id || submitted.models.join() !== saved.model
+          : !submitted.creationId || submitted.id !== "api-openai-com-2" || submitted.name !== "api.openai.com 2"
+            || submitted.models.join() !== "gpt-6.3-astra,gpt-6.2-sol") throw new Error("Shoggoth endpoint identity or selection changed");
+        root.unmount();
+      }
+
       // OpenClaw 没有独立端点名称：直接输入 ID 后仍能新增，编辑保留身份和协议。
       for (const editing of [false, true]) {
         const directEndpoint = endpoint("direct-provider", {

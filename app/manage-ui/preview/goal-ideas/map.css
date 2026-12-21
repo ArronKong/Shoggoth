@@ -1,0 +1,64 @@
+.concept-d{--paper:#171d27;--ink:#e4edf6;--shade:#202a36;--muted:#a4b2c3;--line:#2f3948;--key:#88e1c1;--text-key:#142e2e;--round:10px;background:#111721}
+.mapping{height:100%;display:flex;flex-direction:column}
+.mapping header{flex:none;padding:18px 28px;background:#171d27;border-bottom:1px solid var(--line)}
+.mapping header h1{font-size:20px;display:flex;gap:10px;align-items:center;letter-spacing:.1px;font-weight:520;margin-right:20px}
+.mapping header h1 svg{color:var(--key)}
+.mapping header select{background:#202835;border:1px solid #344152;border-radius:10px;max-width:270px;font-size:13px;padding:0 15px;height:36px;color:var(--ink)}
+.mapping header div{margin-left:auto}
+.graphMain{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1fr) clamp(285px,25vw,400px)}
+.canvas{overflow:hidden;position:relative;isolation:isolate;touch-action:none;cursor:grab;background:radial-gradient(#899db43d .9px,transparent 1px) 0 0/19px 19px,radial-gradient(ellipse at 45% 35%,#192431,#101620 78%);user-select:none}
+.canvas:active{cursor:grabbing}
+.nodes{position:absolute;top:50%;left:50%;width:830px;height:484px;margin:-242px 0 0 -415px;transform-origin:center;pointer-events:none}
+.wires{position:absolute;inset:0;z-index:-1}
+.node{pointer-events:auto;position:absolute;text-align:left;flex-direction:column;align-items:stretch;gap:7px;transform:translateY(-50%);border-radius:16px;padding:17px 20px;background:linear-gradient(130deg,#273342,#202a37);box-shadow:0 10px 30px #050a1221;border:1px solid #405061}
+.node:active:not(:disabled){transform:translateY(-50%)}
+.node:hover:not(:disabled){border-color:#89a3b9;filter:brightness(1.1)}
+.node.originNode{width:218px;left:0;top:242px;min-height:150px;background:linear-gradient(135deg,#244c44,#1b3438);border-color:#507f70}
+.originNode .stamp{width:36px;height:36px;margin-bottom:8px}
+.node b,.node strong{font-weight:550;font-size:18px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.node small,.insight small,.graphHint,.graphLegend{font-size:12px;color:var(--muted)}
+.node.part{left:306px;width:246px;min-height:125px}
+.part[aria-pressed=true]{border-color:var(--key);box-shadow:0 0 0 3px #88e1c119}
+.part>span{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.part strong{font-size:14px;color:#95dbce}.part>span small{white-space:nowrap}
+.leadNode{width:187px;left:643px;align-items:center;flex-direction:row;justify-content:space-between;background:#202a37;border-radius:45px;padding:13px 16px}
+.leadNode .agent{gap:10px;font-size:15px}.leadNode .agent img,.leadNode .usericon{width:33px;height:33px}.leadNode>svg{color:var(--muted)}
+.graphLegend,.graphTools{position:absolute;left:25px;display:flex;align-items:center;gap:18px;z-index:1}
+.graphLegend{top:22px}.graphLegend span{display:inline-flex;align-items:center;gap:7px}
+.graphLegend span:before{content:"";width:10px;height:10px;background:var(--key);border-radius:3px}
+.graphLegend span:nth-child(2):before{background:none;border:1px solid #91a5bb}
+.graphLegend span:nth-child(3):before{background:#a3b4c9;border-radius:50%}
+.graphTools{bottom:24px;gap:6px;background:#1d2634;border:1px solid #344051;border-radius:12px;padding:3px 9px;font-size:12px}
+.graphTools button:first-child{font-size:22px}.graphTools button:last-child{padding:0 8px 0 14px;border-left:1px solid #39414d}
+.graphHint{position:absolute;bottom:34px;right:24px}
+.insight{min-width:0;overflow:auto;padding:30px 25px;background:#181f2a;border-left:1px solid var(--line)}
+.insight .row {justify-content:space-between}
+.insight .row>span{font-size:12px;color:#f5cc7e}
+.insight h2{font-size:23px;margin:10px 0 4px;font-weight:520}
+.insight>strong{font-size:26px;color:var(--key);font-weight:490;overflow-wrap:anywhere}
+.insight dl{display:grid;grid-template-columns:87px auto;gap:15px;margin:24px 0 0;padding:23px 0;border-block:1px solid var(--line);font-size:13px}
+.insight dt,.insight p{color:var(--muted)}
+.insight dd{margin:0}.insight h4{margin:20px 0 5px;font-weight:500}
+.insight p{font-size:13px;line-height:1.8}
+.graphActions{margin-top:27px;display:flex;flex-wrap:wrap;gap:8px}
+.graphActions button{flex:1;padding:0 10px;white-space:nowrap}
+.miniDays{display:flex;margin:15px 0 4px;justify-content:space-between;gap:6px}
+.miniDays span{display:grid;gap:9px;font-size:12px;color:var(--muted);text-align:center;flex:1}
+.miniDays i{height:7px;background:#313e50;border-radius:10px}.miniDays [data-s=v]{background:var(--key)}.miniDays [data-s="?"]{background:#f5cc7e}.miniDays [data-s=x]{background:#c47871}
+@media(max-width:850px){.mapping header{padding:14px}.graphMain{display:block}.canvas{height:480px}.insight{overflow:visible;border-top:1px solid var(--line)}.mapping header h1{font-size:18px;margin-right:0}.mapping header select{max-width:43vw}.mapping header .row{gap:7px}.graphHint{display:none}.graphTools{bottom:12px}.graphLegend{top:12px}}
+@media(max-width:540px){.mapping header select{margin-left:auto}.mapping header .row{width:100%}.canvas{height:400px}.graphLegend{left:14px}.graphTools{left:14px}.insight{padding:20px}.mapping header .row button{flex:1}}
+.canvas[data-vertical=true]{height:525px}
+.canvas[data-vertical=true] .nodes{width:360px;height:404px;margin:-202px 0 0 -180px}
+.canvas[data-vertical=true] .originNode{top:33px;width:100%;min-height:65px;padding:13px 12px;align-items:center;flex-direction:row;gap:10px}
+.canvas[data-vertical=true] .originNode b{flex:1;font-size:15px}
+.canvas[data-vertical=true] .originNode small{font-size:11px;white-space:nowrap}
+.canvas[data-vertical=true] .originNode .stamp{width:25px;height:25px;margin:0}
+.canvas[data-vertical=true] .node.part{width:165px;left:43px;padding:10px 12px;gap:3px;min-height:88px;border-radius:12px}
+.canvas[data-vertical=true] .node.part b{font-size:14px}
+.canvas[data-vertical=true] .part strong{font-size:12px}
+.canvas[data-vertical=true] .node.part small{font-size:11px}
+.canvas[data-vertical=true] .leadNode{width:130px;left:230px;padding:10px;gap:4px}
+.canvas[data-vertical=true] .leadNode .agent{font-size:13px;gap:6px}
+.canvas[data-vertical=true] .leadNode img,.canvas[data-vertical=true] .usericon{width:23px;height:23px}
+.canvas[data-vertical=true] .graphLegend{top:14px}
+.canvas[data-vertical=true] .graphTools{bottom:9px}

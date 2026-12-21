@@ -32,7 +32,7 @@ function setup() {
 const scope={runId:RUN_ID,assertCurrent(){}};
 const caller=(n=1,extra={})=>authority({callId:`a0000000-0000-4000-8000-${String(n).padStart(12,"0")}`,confirmation:true,...extra});
 test("new MCP setup tools have strict credential-free schemas and are non-resident",()=>{
-  assert.equal(MCP_PRODUCT_TOOL_NAMES.length,188);
+  assert.equal(MCP_PRODUCT_TOOL_NAMES.length,175);
   for (const name of ["list_actions", "describe_action", "run_action"]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name), false);
   for(const name of RETIRED_CONNECTOR_TOOLS)assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name),false);
   for(const name of MCP_CONNECTOR_TOOL_NAMES){assert.ok(MCP_PRODUCT_TOOL_NAMES.includes(name));assert.equal(RESIDENT_PRODUCT_TOOLS.has(name),false);}
@@ -59,6 +59,60 @@ test("Run freezes existing ready set, new Agent gets all defaults, revocation fe
     s.connector.captureRun({id:"next",profileId:PROFILE_ID});
     assert.deepEqual((await c.handle("mcp_server_list",{},caller(4),{...scope,runId:"next"})).servers.map(x=>x.id),["added-later"]);
   }finally{await s.close();}
+});
+test("Agent receives the connector failure instead of an instruction to enable access", async () => {
+  const s = setup();
+  try {
+    assert.match(MCP_PRODUCT_TOOL_DEFINITIONS.find(tool => tool.name === "mcp_server_list").description, /unavailable/);
+    const c = s.fixture.controller;
+    const request = { serverId: "echo", cursor: 0, limit: 10 };
+    const action = { serverId: "echo", toolName: "echo", arguments: {} };
+    let probes = 0;
+    s.manager.listTools = async () => {
+      probes++;
+      await s.connector.authorizationChanged({ id: "echo", status: "signedOut" });
+      throw Object.assign(Error("provider-private-canary"), { code: "MCP_AUTH_REQUIRED" });
+    };
+    await assert.rejects(c.handle("mcp_server_tools", request, caller(1), scope), { code: "MCP_AUTH_REQUIRED", message: /连接器.*登录/u });
+    await assert.rejects(c.handle("mcp_server_tools", request, caller(2), scope), { code: "MCP_SIGN_IN_REQUIRED", message: /重新授权/u });
+    await assert.rejects(c.handle("mcp_server_call", action, caller(3), scope), { code: "MCP_SIGN_IN_REQUIRED", message: /重新授权/u });
+    const listed = await c.handle("mcp_server_list", {}, caller(4), scope);
+    assert.deepEqual(listed.servers, []);
+    assert.equal(listed.unavailable.length, 1);
+    assert.deepEqual(Object.keys(listed.unavailable[0]).sort(), ["errorCode", "id", "message", "name", "status"]);
+    assert.equal(listed.unavailable[0].errorCode, "MCP_SIGN_IN_REQUIRED");
+    assert.doesNotMatch(JSON.stringify(listed), /已关闭|Agent 设置|provider-private-canary|example\.com/u);
+    s.store.setStatus("echo", "failed", { at: 2, toolCount: 0, errorCode: "MCP_OAUTH_DNS_BLOCKED" });
+    await assert.rejects(c.handle("mcp_server_call", action, caller(5), scope), { code: "MCP_OAUTH_DNS_BLOCKED", message: /DNS.*代理/u });
+    s.store.setStatus("echo", "failed", { at: 3, toolCount: 0, errorCode: "PRIVATE_CANARY" });
+    const generic = await c.handle("mcp_server_list", {}, caller(6), scope);
+    assert.equal(generic.unavailable[0].errorCode, "MCP_CONNECTOR_NOT_READY");
+    assert.doesNotMatch(JSON.stringify(generic), /PRIVATE_CANARY/u);
+    s.store.update({ id: "echo", patch: { disabledProfileIds: [PROFILE_ID] }, expectedRevision: s.store.revision });
+    await assert.rejects(c.handle("mcp_server_tools", request, caller(7), scope), { code: "MCP_CONNECTOR_ACCESS_DENIED" });
+    assert.doesNotMatch(JSON.stringify(await c.handle("mcp_server_list", {}, caller(4), scope)), /echo|unavailable/u);
+    assert.equal(probes, 1);
+    assert.equal(s.calls.length, 0);
+  } finally { await s.close(); }
+});
+test("status diagnostics are bounded and cannot expose a newly added or sensitive connector", async () => {
+  const s = setup();
+  try {
+    for (const id of ["blocked-name", ...Array.from({ length: 17 }, (_, i) => "unready-" + i)]) {
+      s.add(id);
+      s.store.setStatus(id, "needsSetup", null);
+    }
+    s.connector.assertSecretSafe = value => { if (value.includes("blocked-name")) throw Error("private"); };
+    s.connector.captureRun({ id: "diagnostics", profileId: PROFILE_ID });
+    const c = s.fixture.controller;
+    const original = await c.handle("mcp_server_list", {}, caller(1), scope);
+    assert.equal(original.unavailable, undefined);
+    const current = await c.handle("mcp_server_list", {}, caller(2), { ...scope, runId: "diagnostics" });
+    assert.deepEqual(current.servers.map(server => server.id), ["echo"]);
+    assert.equal(current.unavailable.length, 16);
+    assert.ok(current.unavailable.every(server => server.errorCode === "MCP_SETUP_REQUIRED"));
+    assert.doesNotMatch(JSON.stringify(current), /blocked-name/u);
+  } finally { await s.close(); }
 });
 test("Agent calls attribute public endpoints and registry entries without copying instance or tool names", async () => {
   const s = setup();

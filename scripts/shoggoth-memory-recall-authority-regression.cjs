@@ -204,6 +204,52 @@ function mcpRead(f, input, name, args, authority = { profileId: A, callId: crypt
 
 const mcpSearch = (f, input, authority) => mcpRead(f, input, "memory_search", { query: "amber telescope", minScore: 0 }, authority);
 
+for (const change of ["append", "withdrawal", "continued changes", "cancellation"]) {
+  test(`foreground memory search refreshes a stale session proof only when safe: ${change}`, { timeout: 30000 }, async t => {
+    const f = await fixture(t, { secondary: false, memorySearch: { sources: ["sessions"] } });
+    const prior = f.session(), sessions = f.service.chatSessionStore;
+    sessions.requestBinding(prior.sessionKey, "prior-binding", f.now());
+    sessions.completeBinding(prior.sessionKey, "prior-binding", "prior-runtime");
+    await f.finish(f.turn(FACT, prior));
+    const index = f.owner.host(A).searchIndex;
+    index.backgroundSync = false; // Isolate the foreground barrier from independent session reconciliation.
+    await index.sync();
+    const update = f.turn("The amber telescope moves north.", prior);
+    await f.finish(update);
+    const input = f.turn("What do you remember about the amber telescope?");
+    const controller = new AbortController();
+    const sync = t.mock.method(index, "sync"), rank = t.mock.method(index.searchOwner, "search");
+    const executor = index.embeddingExecutor, retain = executor.retainSessionProof.bind(executor);
+    let changes = 0;
+    t.mock.method(executor, "retainSessionProof", descriptors => {
+      // Change the actual transcript while its captured index entry awaits
+      // validation. The production proof check, not a stub, raises the error.
+      if (!changes || change === "continued changes") {
+        changes++;
+        if (change === "withdrawal") {
+          f.service.transcriptStore.setContextExcluded({ profileId: A, sessionId: prior.id, eventId: update.event.id, contextExcluded: true });
+        } else f.noise(prior);
+        if (change === "cancellation") controller.abort(new Error("cancelled lookup"));
+      }
+      return retain(descriptors);
+    });
+    if (change === "append") {
+      const found = await mcpSearch(f, input);
+      assert.ok(found.results.some(row => row.snippet.includes("moves north")), "freshly indexed content reaches the first call");
+    } else if (change === "cancellation") {
+      const memory = f.service.mcpProductToolController.conversationMemoryService;
+      await assert.rejects(memory.searchWithSemantic(A, { source: "chat", sourceId: input.session.sessionKey,
+        query: "amber telescope", minScore: 0 }, input.run, controller.signal), /cancelled lookup/);
+    } else {
+      await assert.rejects(mcpSearch(f, input), { code: change === "withdrawal" ? "MCP_TOOL_STATE_CONFLICT" : "MCP_TOOL_UNAVAILABLE" });
+    }
+    assert.ok(changes);
+    assert.equal(sync.mock.calls.filter(c => c.arguments[0]?.foreground).length, ["append", "continued changes"].includes(change) ? 2 : 1);
+    assert.equal(rank.mock.callCount(), change === "append" ? 1 : 0);
+    await f.finish(input);
+  });
+}
+
 for (const mutation of ["transcript append", "session timestamp", "memory append"]) {
   test(`MCP memory search preserves valid results across ${mutation}`, { timeout: 60000 }, async t => {
     const f = await fixture(t); const saved = await f.saveUser(FACT);

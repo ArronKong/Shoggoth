@@ -1,5 +1,6 @@
-import { defineConfig } from "vite";
+import { defineConfig, normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { IncomingMessage } from "node:http";
 import type { Plugin, ProxyOptions } from "vite";
@@ -117,6 +118,39 @@ function sharedCommonJsDevExports(): Plugin {
   };
 }
 
+// Keep every glob key and publisher identity, but ship identical artwork only
+// once. Choose the first filename deterministically, and leave HMR untouched.
+function sharedBrandArtwork(): Plugin {
+  const aliases = new Map<string, string>();
+  return {
+    name: "shoggoth-shared-brand-artwork",
+    apply: "build",
+    enforce: "pre",
+    buildStart() {
+      aliases.clear();
+      for (const [directory, suffix, query] of [
+        ["mcp-logos", ".png", "?inline"],
+        ["provider-logos", ".svg", "?raw"],
+      ]) {
+        const folder = new URL(`./src/assets/${directory}/`, import.meta.url);
+        const originals = new Map<string, string>();
+        for (const name of readdirSync(folder).sort()) {
+          if (!name.endsWith(suffix)) continue;
+          const file = new URL(name, folder);
+          const bytes = readFileSync(file, "base64");
+          const original = originals.get(bytes);
+          if (original) aliases.set(normalizePath(fileURLToPath(file)) + query, original);
+          else originals.set(bytes, "./" + name + query);
+        }
+      }
+    },
+    load(id) {
+      const original = aliases.get(id);
+      if (original) return `export { default } from ${JSON.stringify(original)};`;
+    },
+  };
+}
+
 // The React control plane is the primary UI, served at the loopback root by
 // static-server.js.
 export default defineConfig(async ({ mode }) => {
@@ -126,7 +160,7 @@ export default defineConfig(async ({ mode }) => {
     : [debugInspectorSource(), devAgentWorkspace(DESKTOP_TARGET)];
   return {
     base: "/",
-    plugins: [dynamicLocaleBundle(), react(), ...plugins, sharedCommonJsDevExports()],
+    plugins: [dynamicLocaleBundle(), react(), ...plugins, sharedCommonJsDevExports(), sharedBrandArtwork()],
     server: {
       host: "127.0.0.1",
       proxy: preview ? undefined : {

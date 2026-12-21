@@ -1,4 +1,6 @@
+import { IconSearch } from "../../components/ActionIcons";
 import { measureTelemetry } from "../../lib/productTelemetry";
+import { endpointDefaults, providerOperationId } from "../../lib/shoggothProvider";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { CustomEndpoint, CustomEndpointInput, CustomEndpointsSnapshot } from "../../types";
@@ -17,16 +19,6 @@ import { getModelOperationRecoverySnapshot, modelOperationRecoveryBlocks, subscr
 import styles from "./CustomEndpointsPanel.module.css";
 import { endpointMutationNotice } from "./endpoint-mutation-state";
 import { useSlowPending } from "./useSlowPending";
-
-function IconSearch() {
-  return (
-    <svg width={16} height={16} viewBox="1 1 14 14" fill="none" stroke="currentColor"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M7 12C9.76142 12 12 9.76142 12 7C12 4.23858 9.76142 2 7 2C4.23858 2 2 4.23858 2 7C2 9.76142 4.23858 12 7 12Z" />
-      <path d="M10.667 11.1133L14.0537 14.5" />
-    </svg>
-  );
-}
 
 const slugify = (raw: string) =>
   raw.trim().replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase();
@@ -89,13 +81,18 @@ export default function EndpointModal({
   const allowPrimaryRemoval = form?.allowPrimaryModelRemoval === true;
   const apiOptions = form?.apiOptions ?? [];
 
-  const [name, setName] = useState(endpoint?.name ?? "");
+  const autoSetup = controller.backend === "shoggoth" && !editing;
+  const [creationId] = useState(() => autoSetup ? providerOperationId("endpoint-create") : undefined);
+  const [baseUrl, setBaseUrl] = useState(endpoint?.baseUrl ?? "");
+  const [nameOverride, setName] = useState(endpoint?.name);
+  const suggestion = autoSetup ? endpointDefaults(baseUrl, snapshot.endpoints) : undefined;
+  const name = nameOverride ?? suggestion?.name ?? "";
   const [id, setId] = useState(endpoint?.id ?? "");
   const [idTouched, setIdTouched] = useState(editing);
-  const providerId = nameIsProviderId || idTouched ? id.trim() : slugify(name);
+  const providerId = nameIsProviderId || idTouched ? id.trim()
+    : slugify(nameOverride ?? "") || suggestion?.id || "";
   const endpointName = nameIsProviderId ? providerId : name.trim();
   const providerIdInvalid = Boolean(providerId) && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(providerId);
-  const [baseUrl, setBaseUrl] = useState(endpoint?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState("");
   const [baseHash] = useState(form?.configRevision);
   const [keyEditing, setKeyEditing] = useState(false);
@@ -106,7 +103,11 @@ export default function EndpointModal({
     endpoint?.api ?? form?.defaultApi ?? apiOptions[0] ?? "",
   );
   const [apiChanged, setApiChanged] = useState(false);
-  const [chosen, setSelected] = useState<string[]>(() => [...new Set(endpoint?.models ?? [])]);
+  // null means follow discovery until the first explicit change, including deselecting all.
+  const [selection, setSelected] = useState<string[] | null>(() =>
+    autoSetup ? null : [...new Set(endpoint?.models ?? [])]);
+  const [suggested, setSuggested] = useState<string[]>([]);
+  const chosen = selection ?? suggested;
   const [fetched, setFetched] = useState<string[]>([]);
   const [fetching, setFetching] = useState(false);
   const [fetchNote, setFetchNote] = useState<string | { translationKey: string } | null>(null);
@@ -139,6 +140,7 @@ export default function EndpointModal({
   const inputForRequest = (): CustomEndpointInput => {
     const input: CustomEndpointInput = {
       id: providerId || undefined,
+      ...(creationId ? { creationId } : {}),
       name: endpointName,
       baseUrl: baseUrl.trim(),
       model: selected[0] ?? "",
@@ -158,6 +160,8 @@ export default function EndpointModal({
   useEffect(() => {
     const epoch = ++fetchEpoch.current;
     setFetched([]);
+    setSuggested([]);
+    if (autoSetup) setSelected(null);
     setFetchNote(null);
     if (!open || form?.configurationDraft || !fetchableUrl(baseUrl)) {
       setFetching(false);
@@ -175,6 +179,7 @@ export default function EndpointModal({
         const result = await controller.validate(request, abort.signal);
         if (epoch !== fetchEpoch.current) return;
         setFetched(result.models ?? []);
+        if (autoSetup && result.ok) setSuggested(result.suggestedModels ?? []);
         if (result.code === "catalog_after_save") {
           setFetchNote({ translationKey: "models.settings.endpoints.fetchCatalogAfterSave" });
         } else if (!result.ok) {
@@ -197,7 +202,7 @@ export default function EndpointModal({
     };
     // name/selected/id 不触发目录探测；它们不改变远端连接身份。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, open, baseUrl, apiKey, api, apiChanged, form?.configurationDraft]);
+  }, [controller, open, baseUrl, apiKey, api, apiChanged, autoSetup, form?.configurationDraft]);
 
   useEffect(() => () => {
     fetchEpoch.current += 1;
@@ -219,16 +224,15 @@ export default function EndpointModal({
 
   const toggle = (model: string) => {
     if (!allowPrimaryRemoval && primaryUsage.some((usage) => usage.modelId === model)) return;
-    setSelected((current) =>
-      current.includes(model)
-        ? current.filter((candidate) => candidate !== model)
-        : [...current, model]);
+    setSelected(chosen.includes(model)
+      ? chosen.filter((candidate) => candidate !== model)
+      : [...chosen, model]);
   };
 
   const addManual = () => {
     const model = manual.trim();
     if (!model) return;
-    setSelected((current) => current.includes(model) ? current : [...current, model]);
+    setSelected(chosen.includes(model) ? chosen : [...chosen, model]);
     setManual("");
   };
 
@@ -292,7 +296,8 @@ export default function EndpointModal({
     && !clearing
     && (recoveryLocked
       ? canRetry
-      : endpointName && !providerIdInvalid && baseUrl.trim() && (selected.length > 0 || form?.allowEmptyModels === true)),
+      : endpointName && (!autoSetup || providerId) && !providerIdInvalid && baseUrl.trim()
+        && (selected.length > 0 || form?.allowEmptyModels === true)),
   );
 
   const confirmBlockedModelRemoval = async (
@@ -654,7 +659,8 @@ export default function EndpointModal({
           )}
         </div>
         <p className={styles.modelsHint}>
-          {t(form?.configurationDraft ? "models.settings.endpoints.nativeModelsHint" : firstModelIsDefault
+          {t(autoSetup ? "models.settings.endpoints.autoSetupHint"
+            : form?.configurationDraft ? "models.settings.endpoints.nativeModelsHint" : firstModelIsDefault
             ? "models.settings.endpoints.modelsHint"
             : "models.settings.endpoints.modelsHintNoDefault")}
         </p>
