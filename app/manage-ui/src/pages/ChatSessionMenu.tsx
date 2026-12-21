@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import FilterTabs from "../components/FilterTabs";
 import type { CodexDesktopWriterState } from "../lib/codexDesktopWriter";
 import { SESSION_CATEGORY_ORDER, isVisibleSession, sessionCategoryOf, type SessionCategory, type SessionCategoryRow } from "../lib/sessionKind";
-import { IconPlus, IconSearch } from "./chatIcons";
+import { IconDeleteGroup, IconPencil, IconPlus, IconSearch } from "./chatIcons";
 import "./ChatModelMenu.css";
 
 export interface SessionMenuRow extends SessionCategoryRow {
   codexDesktopWriter?: CodexDesktopWriterState;
+  /** 显式重命名后的会话标签（sessions.patch）；未设置时为空。 */
+  label?: string;
   /** 已算好的显示名（friendlySessionLabel）。 */
   title: string;
   /** 最近消息仅参与搜索，不在单行列表中显示。 */
@@ -28,12 +30,16 @@ export default function ChatSessionMenu({
   mainSessionKey,
   onSelect,
   onCreate,
+  onRename,
+  onDelete,
 }: {
   sessions: SessionMenuRow[];
   activeKey: string;
   mainSessionKey?: string;
   onSelect: (key: string) => void;
   onCreate: () => void;
+  onRename?: (key: string, label: string) => void;
+  onDelete?: (key: string) => void;
 }) {
   const sessions = useMemo(() => allSessions.filter(isVisibleSession), [allSessions]);
   const { t } = useTranslation();
@@ -200,30 +206,68 @@ export default function ChatSessionMenu({
             {visible.map((s) => {
               const isActive = s.key === activeKey;
               return (
-                <button
+                <div
                   key={s.key}
-                  type="button"
-                  role="option"
-                  aria-selected={isActive}
-                  className={isActive ? "model-menu__item is-active" : "model-menu__item"}
-                  onClick={() => {
-                    onSelect(s.key);
-                    setOpen(false);
-                  }}
-                  title={s.key}
+                  className={isActive ? "model-menu__item session-menu__row is-active" : "model-menu__item session-menu__row"}
                 >
-                  {/* 类型标记（"任务" / "灵感便签" …）：不分组之后，这是一条会话属于哪一类的
-                      唯一线索——排在名字前面，一眼扫得出流水里混着什么。筛到某个 Tab 时整列
-                      同类，标记纯属重复，撤掉把宽度让给标题。 */}
-                  {!kindFilter && (
-                    <span className="session-menu__kind">{t(`chat.sessionFilter.${kindOf.get(s.key) ?? "other"}`)}</span>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    className="session-menu__select"
+                    onClick={() => {
+                      onSelect(s.key);
+                      setOpen(false);
+                    }}
+                    title={s.key}
+                  >
+                    {/* 类型标记（"任务" / "灵感便签" …）：不分组之后，这是一条会话属于哪一类的
+                        唯一线索——排在名字前面，一眼扫得出流水里混着什么。筛到某个 Tab 时整列
+                        同类，标记纯属重复，撤掉把宽度让给标题。 */}
+                    {!kindFilter && (
+                      <span className="session-menu__kind">{t(`chat.sessionFilter.${kindOf.get(s.key) ?? "other"}`)}</span>
+                    )}
+                    <span className="model-menu__name session-menu__name">
+                      <span className="session-menu__title">{s.title}</span>
+                    </span>
+                    {s.unread && <span className="chat-agent__unread-dot" role="img" aria-label={t("chat.unread")} />}
+                  </button>
+                  {(onRename || onDelete) && (
+                    <span className="session-menu__actions">
+                      {onRename && (
+                        <button
+                          type="button"
+                          className="session-menu__action"
+                          title={t("chat.renameSession")}
+                          aria-label={t("chat.renameSession")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setOpen(false);
+                            onRename(s.key, s.label ?? "");
+                          }}
+                        >
+                          <IconPencil />
+                        </button>
+                      )}
+                      {onDelete && (
+                        <button
+                          type="button"
+                          className="session-menu__action session-menu__action--danger"
+                          title={t("chat.deleteSession")}
+                          aria-label={t("chat.deleteSession")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setOpen(false);
+                            onDelete(s.key);
+                          }}
+                        >
+                          <IconDeleteGroup />
+                        </button>
+                      )}
+                    </span>
                   )}
-                  <span className="model-menu__name session-menu__name">
-                    <span className="session-menu__title">{s.title}</span>
-                  </span>
-                  {s.unread && <span className="chat-agent__unread-dot" role="img" aria-label={t("chat.unread")} />}
                   {s.time && <span className="model-menu__price">{s.time}</span>}
-                </button>
+                </div>
               );
             })}
           </div>
