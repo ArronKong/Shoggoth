@@ -175,3 +175,42 @@ test("runtime support reads catalogs beyond 256 models and stops on duplicate cu
   await stuck.read(binding, profile);
   assert.equal(stuckCalls, 2);
 });
+
+test("OpenCode supports PDF attachments with or without capabilityEvidence while keeping fail-closed permission guards", () => {
+  const { runtimeSupportFactsForHandle } = require("../app/agent-service/runtime-support");
+  const { runtimeCapabilityEvidence } = require("../app/agent-service/runtime-capability-evidence");
+  const { nativeAttachmentParts } = require("../app/agent-service/opencode-attachments");
+  const openCodeBinding = { ...binding, runtime: "opencode" };
+  const openCodePolicy = { approvalPolicy: "on-request", sandbox: "danger-full-access" };
+  const fallbackFacts = { ...runtimeSupportFactsForHandle(openCodeBinding, {}), authenticated: true };
+  assert.deepEqual(fallbackFacts.attachmentKinds, ["image", "pdf", "file"]);
+  assert.deepEqual(supports({
+    binding: openCodeBinding,
+    facts: fallbackFacts,
+    requirements: { permissionMode: "auto-review", permissionPolicy: openCodePolicy, workspace: "/tmp", attachmentKinds: ["pdf"] },
+  }), { supported: true });
+  assert.equal(supports({
+    binding: openCodeBinding,
+    facts: fallbackFacts,
+    requirements: { permissionMode: null, permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" }, workspace: "/tmp" },
+  }).code, "PERMISSION_ENFORCEMENT_UNPROVEN");
+  const evidence = runtimeCapabilityEvidence({
+    capabilities: { "session.start": true, "session.list": true, "session.read": true, "turn.start": true, "turn.interrupt": true, events: true },
+    host: { controlInstance: true, permissionPolicy: openCodePolicy },
+  }, {
+    runtime: openCodeBinding.runtime,
+    runtimeProfileId: openCodeBinding.runtimeProfileId,
+    runtimeAccountId: openCodeBinding.runtimeAccountId,
+  }, "opencode-control");
+  const evidencedFacts = { ...runtimeSupportFactsForHandle(openCodeBinding, { capabilityEvidence: evidence }), authenticated: true };
+  assert.deepEqual(evidencedFacts.attachmentKinds, ["image", "pdf", "file"]);
+  assert.deepEqual(supports({
+    binding: openCodeBinding,
+    facts: evidencedFacts,
+    requirements: { permissionMode: "auto-review", permissionPolicy: openCodePolicy, workspace: "/tmp", attachmentKinds: ["pdf"] },
+  }), { supported: true });
+  assert.deepEqual(nativeAttachmentParts([
+    { local: false, mimeType: "application/pdf", path: "/tmp/doc.pdf", name: "doc.pdf" },
+    { local: false, mimeType: "image/png", path: "/tmp/pic.png", name: "pic.png" },
+  ]).map(part => part.mime), ["image/png"]);
+});

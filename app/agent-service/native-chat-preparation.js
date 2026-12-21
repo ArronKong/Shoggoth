@@ -2,6 +2,22 @@
 
 const { readRuntimeAuthenticationState } = require("./runtime-adapter");
 
+const CONTROL_PREWARM_RUNTIMES = new Set(["opencode", "deepseek-harness"]);
+const PREWARM_RUNTIMES = new Set(["codex", ...CONTROL_PREWARM_RUNTIMES]);
+
+function controlHostAcquireOptions(options) {
+  if (!options || typeof options !== "object") return {};
+  const next = { ...options };
+  delete next.workspace;
+  delete next.executionRunId;
+  delete next.modelOnly;
+  if (next.executionContract && typeof next.executionContract === "object") {
+    const { runId: _runId, workspace: _workspace, ...contract } = next.executionContract;
+    next.executionContract = Object.freeze(contract);
+  }
+  return next;
+}
+
 // Speculative work owns no Run, account admission, workspace writer or native
 // session. The ordinary dispatch path revalidates all of those authorities.
 class NativeChatPreparation {
@@ -16,13 +32,16 @@ class NativeChatPreparation {
     if (!target) return { supported: true, state: "unavailable" };
     try { this.warmMemory(target.profileId); } catch {}
     // Execution processes in the other pools are per Run. Keeping those alive
-    // would retain unusable processes rather than accelerate the next turn.
-    if (target.binding.runtime !== "codex") return { supported: true, state: "scheduled" };
+    // would retain unusable processes rather than accelerate the next turn;
+    // OpenCode and DeepSeek warm only their reusable controlInstance host.
+    if (!PREWARM_RUNTIMES.has(target.binding.runtime)) return { supported: true, state: "scheduled" };
+    const acquireOptions = CONTROL_PREWARM_RUNTIMES.has(target.binding.runtime)
+      ? controlHostAcquireOptions(target.options) : target.options;
     const generation = this.generation;
     const key = JSON.stringify([generation, target.binding, target.identity]);
     if (this.pending.has(key)) return this.pending.get(key);
     if (this.pending.size >= 2) return { supported: true, state: "busy" };
-    if (this.recent.get(key) > this.now() && this.runtimeManager.peek?.(target.binding, target.options)) {
+    if (this.recent.get(key) > this.now() && this.runtimeManager.peek?.(target.binding, acquireOptions)) {
       try { target.assertCurrent(); } catch { return { supported: true, state: "unavailable" }; }
       this.runtimeManager.keepWarm?.(target.binding);
       const at = this.now();
@@ -38,8 +57,8 @@ class NativeChatPreparation {
         const action = async () => {
           target.assertCurrent();
           const observed = this.runtimeManager.acquireObserved
-            ? await this.runtimeManager.acquireObserved(target.binding, target.options)
-            : { handle: await this.runtimeManager.acquire(target.binding, target.options), hostState: "unknown" };
+            ? await this.runtimeManager.acquireObserved(target.binding, acquireOptions)
+            : { handle: await this.runtimeManager.acquire(target.binding, acquireOptions), hostState: "unknown" };
           const host = observed.handle;
           hostState = observed.hostState;
           target.assertCurrent();

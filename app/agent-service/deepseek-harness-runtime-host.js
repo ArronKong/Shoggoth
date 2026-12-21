@@ -498,7 +498,7 @@ class DeepSeekHarnessRuntimeHost {
     }
     this._assertInputPermissionPolicy(input.permissionPolicy);
     const permissionMode = input.permissionMode || "workspace-write";
-    if (!["workspace-write", "danger-full-access"].includes(permissionMode)) {
+    if (!["workspace-write", "auto-review", "danger-full-access"].includes(permissionMode)) {
       throw hostError("RUNTIME_PERMISSION_POLICY_INVALID", "DeepSeek permission mode is invalid");
     }
     const cwd = this._sessionCwd(input.cwd);
@@ -557,7 +557,7 @@ class DeepSeekHarnessRuntimeHost {
     }
     this._assertInputPermissionPolicy(input.permissionPolicy);
     const permissionMode = input.permissionMode || "workspace-write";
-    if (!["workspace-write", "danger-full-access"].includes(permissionMode)) {
+    if (!["workspace-write", "auto-review", "danger-full-access"].includes(permissionMode)) {
       throw hostError("RUNTIME_PERMISSION_POLICY_INVALID", "DeepSeek permission mode is invalid");
     }
     const session = this._requireSession(input.sessionId);
@@ -1038,7 +1038,7 @@ class DeepSeekHarnessRuntimeHost {
       cwd: session.cwd,
       developerInstructions: config.developerInstructions,
       model: config.model,
-      permissionMode: config.permissionMode || "workspace-write",
+      permissionMode: config.permissionMode === "danger-full-access" ? "danger-full-access" : "workspace-write",
     });
   }
 
