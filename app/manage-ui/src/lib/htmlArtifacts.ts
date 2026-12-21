@@ -24,6 +24,7 @@
 // message — React rewrites the bubble's innerHTML on every delta — isn't mounted
 // mid-stream and restarted repeatedly.
 
+import i18next from "../i18n";
 import {
   CHAT_WIDGET_MAX_HEIGHT,
   CHAT_WIDGET_PROMPT_RATE_WINDOW_MS,
@@ -170,6 +171,13 @@ function buildPreviewDocument(rawHtml: string, theme: "light" | "dark"): string 
   return `<!doctype html><html><head>${head}</head><body>${rawHtml}${BODY_SCRIPT}</body></html>`;
 }
 
+function syncArtifactLocale(): void {
+  const title = i18next.t("chat.htmlArtifact.previewTitle");
+  document.querySelectorAll<HTMLIFrameElement>(".chat-html-artifact[data-mounted] iframe.chat-html-frame").forEach((frame) => {
+    frame.setAttribute("title", title);
+  });
+}
+
 function mountKey(el: HTMLElement) {
   return JSON.stringify([currentScope, el.dataset.htmlArtifactId ?? el.getAttribute("data-html")]);
 }
@@ -183,7 +191,7 @@ function mount(el: HTMLElement) {
   iframe.className = "chat-html-frame";
   iframe.setAttribute("sandbox", "allow-scripts");
   iframe.setAttribute("loading", "lazy");
-  iframe.setAttribute("title", "HTML preview");
+  iframe.setAttribute("title", i18next.t("chat.htmlArtifact.previewTitle"));
   iframe.style.height = `${INITIAL_H}px`;
   pendingFrames.add(iframe);
   iframe.src = "/__chat-html-preview";
@@ -303,6 +311,9 @@ export function installHtmlArtifacts(): void {
       f.contentWindow?.postMessage({ __chatHtmlArtifact: "theme", theme }, "*");
     });
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  // Live language sync: update mounted iframe titles when locale changes.
+  i18next.on("languageChanged", syncArtifactLocale);
 
   sweep(); // messages already in the DOM (e.g. loaded from history)
 }
