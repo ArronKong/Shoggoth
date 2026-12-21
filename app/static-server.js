@@ -5074,4 +5074,4 @@ function startStaticServer(
   });
 }
 
-module.exports = { startStaticServer };
+module.exports = { startStaticServer, createCliExecutionGate };

@@ -311,6 +311,15 @@ if (process.argv.includes("--gc-fixture")) {
     assert.equal(f.sent[0].args[1].target, "agent:last:main");
   });
 
+  test("untrusted notify callers fail closed without displaying a notification", () => {
+    const f = desktopFixture();
+    const notifyHandler = f.handlers.get("openclaw:notify");
+    assert.equal(notifyHandler({}, payload()), false);
+    assert.equal(notifyHandler({ sender: f.windowFixture().webContents, senderFrame: f.context.mainWindow.webContents.mainFrame }, payload()), false);
+    assert.equal(notifyHandler({ sender: f.context.mainWindow.webContents, senderFrame: { url: "https://untrusted.example/subframe" } }, payload()), false);
+    assert.equal(f.weak.length, 0);
+  });
+
   test("readiness before load completion flushes once; a renderer reload requires a new subscriber", () => {
     const f = desktopFixture(), wc = f.context.mainWindow.webContents;
     wc.loading = true;
