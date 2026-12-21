@@ -21,6 +21,7 @@ const {createManagedProviderTerminalRecoveryGate}=require("./managed-openclaw-pr
 const {matchesManagedConfigRevision}=require("./managed-openclaw-config-revision");
 const {createManagedConfigSourceLedger}=require("./managed-openclaw-config-source-ledger");
 const {runNativeModelMethod}=require("./managed-openclaw-native-config");
+const {reconcileManagedOpenClawToolGrants}=require("./external-plugin-openclaw-tool-policy");
 const {pathToFileURL}=require("node:url");
 const ID = "shoggoth-shared-capabilities";
 const HASH = /^[a-f0-9]{64}$/;
@@ -260,6 +261,7 @@ function createManagedOpenClawHostSupervisor(options={}) {
       const prior=fs.existsSync(configPath)?JSON.parse(readPrivate(configPath)):supplied;
       const config=JSON.parse(JSON.stringify(Object.fromEntries(["models","agents","tools","auth","meta"]
         .filter(key=>Object.hasOwn(prior,key)).map(key=>[key,prior[key]]))));
+      reconcileManagedOpenClawToolGrants(config,supplied);
       const port=await freePort();guard(context);assertFence(context);
       const gatewayToken=crypto.randomBytes(32).toString("hex");const controlToken=crypto.randomBytes(32).toString("hex");
       config.agents={...config.agents,defaults:{...config.agents?.defaults,workspace,skipBootstrap:true}};

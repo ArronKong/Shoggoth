@@ -9,7 +9,7 @@ const { atomicWritePrivateFile } = require("./agent-service/private-file");
 const { ensurePrivateDirectoryTree } = require("./agent-service/security");
 const { ensureCredential } = require("./agent-service/external-host-pairing");
 const { assertAdapterProtocol } = require("./external-plugin-adapter-protocol");
-const { planOpenClawToolGrants } = require("./external-plugin-openclaw-tool-policy");
+const { loadOpenClawPluginTools, planOpenClawToolGrants } = require("./external-plugin-openclaw-tool-policy");
 const { discoverHermesProfiles } = require("./federation-mcp-registrar");
 
 const FILES = Object.freeze({
@@ -20,20 +20,6 @@ const HERMES_PLUGIN = "shoggoth_shared_capabilities";
 const OPENCLAW_PLUGIN = "shoggoth-shared-capabilities";
 const HERMES_PROFILE = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const COMMAND_TIMEOUT_MS = 15_000;
-
-// Building the product tool registry loads the native schemas and validators.
-// Resolve it only when a local adapter needs it, before any registration writes.
-let sharedToolNames;
-function getSharedToolNames() {
-  if (sharedToolNames) return sharedToolNames;
-  const { MCP_PRODUCT_TOOL_DEFINITIONS } = require("./agent-service/mcp-product-tool-controller");
-  sharedToolNames = Object.freeze([
-    "group_member_role_read", "group_messages_read", "group_task", "group_collaborate",
-    "shoggoth_capability_search", "shoggoth_skill_read", "shoggoth_skill_file_read",
-    ...MCP_PRODUCT_TOOL_DEFINITIONS.filter(tool => tool.name.startsWith("mcp_server_")).map(tool => tool.name),
-  ]);
-  return sharedToolNames;
-}
 
 function readPackagedFiles(root, backend) {
   const directory = path.join(root, backend);
@@ -236,7 +222,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         const pluginAllow = await readPluginPolicy();
         const existing = await execute(settings.openclawBin, ["config", "get", "plugins.load.paths", "--json"])
           .then(result => parsePaths(result.stdout), error => parsePaths(String(error.stdout || error.stderr || "")));
-        const toolNames = getSharedToolNames();
+        const toolNames = loadOpenClawPluginTools(settings.resourcesRoot);
         const target = materialize(settings.paths, settings.resourcesRoot, "openclaw");
         const managed = path.join(settings.paths.stateDir, "external-plugin-adapters", "openclaw") + path.sep;
         const paths = [...existing.filter(item => !item.startsWith(managed)), target];
@@ -305,7 +291,7 @@ function createExternalPluginAdapterRegistrar(options = {}) {
         if (!names.includes("default")) names.unshift("default");
         for (const profile of names) {
           try {
-            const expectedTools = settings.reconcileHermesAdapter ? getSharedToolNames() : null;
+            const expectedTools = settings.reconcileHermesAdapter ? loadOpenClawPluginTools(settings.resourcesRoot) : null;
             const target = materialize(settings.paths, settings.resourcesRoot, "hermes");
             const profileHome = profile === "default" ? settings.hermesHome
               : path.join(settings.hermesHome, "profiles", profile);

@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { resolveServicePaths } = require("../app/agent-service/paths");
 const { createExternalPluginAdapterRegistrar, parseToolAllowList } = require("../app/external-plugin-adapter-registrar");
+const { loadOpenClawPluginTools } = require("../app/external-plugin-openclaw-tool-policy");
 const { credentialPath } = require("../app/agent-service/external-plugin-adapter-auth");
 
 async function main() {
@@ -72,11 +73,9 @@ async function main() {
     assert(openclawPaths[1].startsWith(path.join(paths.stateDir, "external-plugin-adapters", "openclaw")));
     assert.deepEqual(pluginPolicy, { allow: ["other-existing-plugin", "shoggoth-shared-capabilities"],
       deny: ["other-blocked-plugin"] });
-    assert.deepEqual(toolAllow, ["other_existing_tool", "group_member_role_read", "group_messages_read", "group_task", "group_collaborate", "shoggoth_capability_search",
-      "shoggoth_skill_read", "shoggoth_skill_file_read",
-      "mcp_server_registry_search", "mcp_server_request_connection", "mcp_server_request_secret",
-      "mcp_server_add", "mcp_server_import",
-      "mcp_server_list", "mcp_server_register", "mcp_server_tools", "mcp_server_call", "mcp_server_remove"]);
+    const canonicalTools = loadOpenClawPluginTools(path.join(__dirname, "../resources/external-plugin-adapters"));
+    assert.equal(canonicalTools.length, 29);
+    assert.deepEqual(toolAllow, ["other_existing_tool", ...canonicalTools]);
     assert.equal(calls.some(args => args.includes("tools.deny") || args.includes("tools.allow")), false);
     const link = path.join(hermesHome, "plugins", "shoggoth_shared_capabilities");
     assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
@@ -159,7 +158,7 @@ async function main() {
       inherited: { tools: { profile: "minimal" } } } };
     const grantResult = await registrar.reconcile();
     assert.equal(grantResult.openclaw, true);
-    assert(agents.entries.main.tools.alsoAllow.includes("mcp_server_call"));
+    assert.deepEqual(agents.entries.main.tools.alsoAllow, ["other_agent_tool", ...canonicalTools]);
     assert.deepEqual(agents.entries.main.tools.deny, ["mcp_server_remove"]);
     assert.deepEqual(agents.entries.inherited, { tools: { profile: "minimal" } });
     toolAllow = ["other_existing_tool"];
@@ -177,7 +176,10 @@ async function main() {
       reconcileHermesAdapter: async spec => { refreshCalls.push(spec); return { state: "ready" }; } };
     assert.equal((await createExternalPluginAdapterRegistrar(refreshOptions).reconcile()).hermesRuntime.default.state, "ready");
     assert.equal(refreshCalls[0].forceRefresh, false);
+    assert.deepEqual(refreshCalls[0].expectedTools, canonicalTools);
+    assert.equal(refreshCalls[0].expectedTools.length, 29);
     assert.equal(refreshCalls[0].expectedTools.filter(name => name.startsWith("mcp_server_")).length, 10);
+    assert.equal(refreshCalls[0].expectedTools.filter(name => /^apple_(?:calendar|reminders)_/u.test(name)).length, 12);
     assert(refreshCalls[0].expectedTools.includes("mcp_server_add"));
     assert(refreshCalls[0].expectedTools.includes("mcp_server_import"));
     const upgradedResources = path.join(root, "upgraded-resources");

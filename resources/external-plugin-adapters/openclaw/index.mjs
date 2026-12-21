@@ -50,6 +50,9 @@ function groupArgumentProblems(name, args) {
 }
 
 const NAMES=new Set([...GROUP_NAMES,...MCP_TOOLS.keys()]);
+const PLUGIN_MANIFEST=JSON.parse(fs.readFileSync(new URL("./openclaw.plugin.json",import.meta.url),"utf8"));
+const MANIFEST_TOOLS=PLUGIN_MANIFEST?.contracts?.tools;
+if(!Array.isArray(MANIFEST_TOOLS)||MANIFEST_TOOLS.length!==NAMES.size||new Set(MANIFEST_TOOLS).size!==NAMES.size||MANIFEST_TOOLS.some(name=>!NAMES.has(name)))throw Error("Shoggoth OpenClaw plugin manifest tool contract mismatch");
 export function createAdapter({requestService=request,credential=readCredential,now=Date.now,instanceId=crypto.randomUUID(),setInterval:scheduleInterval=globalThis.setInterval,clearInterval:cancelInterval=globalThis.clearInterval}={}){
   const pending=new Map(),active=new Map();
   const keyOf=(sessionId,callId)=>`${sessionId}\0${callId}`;

@@ -3,6 +3,7 @@ const fs=require("node:fs");const path=require("node:path");const crypto=require
 const {workerData,MessagePort,receiveMessageOnPort}=require("node:worker_threads");
 const {createManagedPluginHostRuntimeManager,createManagedHostRuntimeAuthority}=require("./managed-plugin-host-runtime");
 const {createManagedOpenClawHostSupervisor}=require("./managed-openclaw-host-supervisor");
+const {reconcileManagedOpenClawToolGrants}=require("./external-plugin-openclaw-tool-policy");
 const {_protocol:p}=require("./managed-openclaw-host-client");
 const pins=require("./managed-openclaw-runtime-pins.json");
 const failure=code=>Object.assign(new Error(code),{code});
@@ -33,7 +34,8 @@ const supervisor=createManagedOpenClawHostSupervisor({stateDir:hostState,adapter
   getGatewayConfiguration:()=>configuration,serviceUserDataRoot:init.serviceUserDataRoot});
 function preserveConfiguration(){const file=path.join(supervisor.getStatus().dataRoot,'openclaw.json');
   if(fs.existsSync(file)){const current=readOwnedConfig(file);configuration=p.clone(Object.fromEntries(['models','agents','tools']
-    .filter(key=>Object.hasOwn(current,key)).map(key=>[key,current[key]])));}}
+    .filter(key=>Object.hasOwn(current,key)).map(key=>[key,current[key]])));
+    reconcileManagedOpenClawToolGrants(configuration,init.gatewayConfiguration);}}
 // Hash/copy work is synchronous inside this Worker. Pull cancellation frames at
 // every effect boundary so queued microtasks cannot start a retired operation
 // before the event loop delivers its normal MessagePort callbacks.
