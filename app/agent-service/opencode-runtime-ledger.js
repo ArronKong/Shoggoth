@@ -2,12 +2,13 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { atomicWritePrivateFile, readPrivateFile, statIfExists } = require("./private-file");
+const { readPrivateFile, statIfExists } = require("./private-file");
 const { validRuntimeAccountId, validRuntimeProfileId } = require("./runtime-adapter");
 const { ensurePrivateDirectoryTree, serviceError } = require("./security");
 
 const SCHEMA_VERSION = 1;
-const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_LEDGER_BYTES } = require("./runtime-capacity");
+const { validLedgerText, writeLedger, retryBodyCleanup } = require("./runtime-ledger-content");
 const STATUS = new Set(["inProgress", "completed", "failed", "interrupted", "canceled"]);
 const ACCEPTANCE = new Set(["unknown", "accepted", "failed"]);
 const safe = (value, max = 512) => typeof value === "string" && value.length > 0 && value.isWellFormed()
@@ -49,7 +50,7 @@ function validateLedger(value, profileId, accountId, shardId) {
         || turn.updatedAt < turn.createdAt
         || !Array.isArray(turn.assistantMessages) || turn.assistantMessages.length > 1024
         || !turn.assistantMessages.every(message => message && safe(message.id)
-          && typeof message.text === "string" && Buffer.byteLength(message.text, "utf8") <= 8 * 1024 * 1024)
+          && validLedgerText(message.text))
         || operationIds.has(turn.operationId) || turnIds.has(turn.id) || messageIds.has(turn.messageId)) throw fail();
       operationIds.add(turn.operationId); turnIds.add(turn.id); messageIds.add(turn.messageId);
     }
@@ -93,6 +94,7 @@ class OpenCodeRuntimeLedger {
         runtimeAccountId: this.runtimeAccountId, workspaceShardId: this.workspaceShardId, sessions: [] };
       this.#write(this.data);
     }
+    retryBodyCleanup(this);
     return this;
   }
 
@@ -103,14 +105,11 @@ class OpenCodeRuntimeLedger {
     const result = mutator(next);
     validateLedger(next, this.runtimeProfileId, this.runtimeAccountId, this.workspaceShardId);
     this.#write(next);
-    this.data = next;
     return result;
   }
 
   #write(data) {
-    const serialized = `${JSON.stringify(data)}\n`;
-    if (Buffer.byteLength(serialized, "utf8") > MAX_LEDGER_BYTES) throw fail();
-    atomicWritePrivateFile(this.file, serialized, { fs: this.fs, trustedRoot: this.trustedRoot });
+    writeLedger(this, data, () => fail());
   }
 }
 

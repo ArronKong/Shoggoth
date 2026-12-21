@@ -7,6 +7,7 @@ const { literalText } = require("./condition-watch-probe");
 const { connectStream } = require("./composio-connect-stream");
 
 const { SLUG, isGmail, mailId, normalizeMail, GmailReader } = require("./composio-gmail-watch");
+const { gmailResource, MAIL_RESPONSE_BYTES } = require("./watch-mail-resource");
 
 const CONFIG_REF = "condition-watch.composio";
 const WEBHOOK_PATH = "/webhooks/composio";
@@ -291,7 +292,7 @@ class ComposioWatch {
     return result;
   }
 
-  async #request(config, path, { body, signal } = {}) {
+  async #request(config, path, { body, signal, responseLimit = 2 * 1024 * 1024 } = {}) {
     const signals = [AbortSignal.timeout(8000), this.lifetime.signal];
     if (signal) signals.push(signal);
     let response;
@@ -311,7 +312,7 @@ class ComposioWatch {
       let size = 0;
       for await (const chunk of response.body) {
         size += chunk.length;
-        if (size > 2 * 1024 * 1024) fail("WATCH_SOURCE_INVALID");
+        if (size > responseLimit) fail("WATCH_SOURCE_INVALID");
         chunks.push(chunk);
       }
       const json = JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
@@ -366,27 +367,24 @@ class ComposioWatch {
     });
   }
 
-  // A/B can supplement one already-authorized scan. No caller supplies a
-  // URL, search, body, headers, user, format or HTTP verb to the proxy.
-  followUpMetadataReader(watch, signal, reader, originalId) {
+  // Paths are built only by the metadata reader or the MIME reader. This
+  // remains a private, account-bound GET, never a general model tool.
+  #gmailProxy(watch, signal, assertCurrent, responseLimit) {
     const config = this.config;
     const { accountId, userId, scope } = watch.binding;
     const verify = () => {
+      assertCurrent?.();
       if (signal?.aborted || config !== this.config || this.closed) fail("WATCH_CANCELED");
       const account = this.#account(watch.target.profileId, watch.definition.source.account);
       if (!isGmail(watch.definition.source) || account.toolkit !== "gmail" || this.#route(account).scope !== scope
         || account.connectedAccountId !== accountId || account.userId !== userId) fail("WATCH_SOURCE_DENIED");
     };
     verify();
-    const get = async (resource, id) => {
-      if (!["messages","threads"].includes(resource) || !mailId(id)) fail("WATCH_SOURCE_DENIED");
+    return async path => {
       verify();
-      const messageFields = "id,threadId,labelIds,historyId,internalDate,payload(headers)";
-      const selection = resource === "messages" ? messageFields : "id,messages(" + messageFields + ")";
-      const endpoint = "https://gmail.googleapis.com/gmail/v1/users/me/" + resource + "/" + id
-        + "?format=metadata&fields=" + selection;
-      const result = await this.#api("tools/execute/proxy", { signal, body: {
-        connected_account_id: accountId, user_id: userId, method: "GET", endpoint,
+      const result = await this.#api("tools/execute/proxy", { signal, responseLimit, body: {
+        connected_account_id: accountId, user_id: userId, method: "GET",
+        endpoint: "https://gmail.googleapis.com/gmail/v1/users/me/" + path,
       } });
       verify();
       if ([401,403].includes(result?.status)) fail("WATCH_COMPOSIO_SETUP");
@@ -395,6 +393,16 @@ class ComposioWatch {
       if (result?.status !== 200 || result.successful === false || result.error != null
         || !isRecord(result.data) || result.data.error != null) fail("WATCH_MAIL_EVIDENCE");
       return result.data;
+    };
+  }
+
+  followUpMetadataReader(watch, signal, reader, originalId) {
+    const request = this.#gmailProxy(watch, signal);
+    const get = async (resource, id) => {
+      if (!["messages","threads"].includes(resource) || !mailId(id)) fail("WATCH_SOURCE_DENIED");
+      const messageFields = "id,threadId,labelIds,historyId,internalDate,payload(headers)";
+      const selection = resource === "messages" ? messageFields : "id,messages(" + messageFields + ")";
+      return request(resource + "/" + id + "?format=metadata&fields=" + selection);
     };
     return require("./follow-up-gmail-evidence").createMetadataReader({ reader, get, originalId, mail: watch.mailSync });
   }
@@ -408,6 +416,12 @@ class ComposioWatch {
     if (watch.mailSync?.email && mailbox.email !== watch.mailSync.email) fail("WATCH_SOURCE_DENIED");
     if (!this.authorized(watch)) fail("WATCH_SOURCE_DENIED");
     return mailbox;
+  }
+
+  async readWatchMail(watch, id, signal, verify) {
+    const get = this.#gmailProxy(watch, signal, verify, MAIL_RESPONSE_BYTES);
+    await this.verifyGmailAccess(watch, signal);
+    return gmailResource(id, get, verify, watch.definition.source.mail?.readBody !== false);
   }
 
   gmail(watch, signal, route = watch.binding) {

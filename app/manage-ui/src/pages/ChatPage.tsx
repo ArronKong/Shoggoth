@@ -1,3 +1,4 @@
+import ScrollBlur from "../components/ScrollBlur";
 import { backendTelemetryType, measureTelemetry, restoreChatTelemetryOperation, retainTelemetryOperation, runtimeTelemetryType, startTelemetryOperation,
   telemetryCount, telemetryList, telemetryModel, useTelemetryOperations, useTelemetrySnapshot, type TelemetryOperation } from "../lib/productTelemetry";
 import { Fragment, Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type CSSProperties, type Dispatch, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SetStateAction, type WheelEvent } from "react";
@@ -21,6 +22,8 @@ import { contextRepliesSinceBoundary, fmtTokens, latestContextReply, sessionCont
 import ChatServiceRecoveryNotice from "../components/ChatServiceRecoveryNotice";
 import ChatStatusNotice from "../components/ChatStatusNotice";
 import ChatToast, { type ChatToastNotice } from "../components/ChatToast";
+import { ChatReportOpenContext, ReportChatSurface, useChatReport } from "../components/ChatReport";
+import type { PinnedReportHost } from "../components/PinnedReportSlot";
 import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
 import { useSessionRuntimeModels } from "../lib/useSessionRuntimeModels";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
@@ -32,7 +35,7 @@ import { listBackgroundTaskApprovals, listBackgroundTasks } from "../api/client"
 import type { BackgroundTask, BackgroundTaskReportMeta, BackgroundTaskStatus } from "../types";
 import BackgroundTaskCard from "./chat-background-task/BackgroundTaskCard";
 import ChatSelectionTools from "./ChatSelectionTools";
-import { useChatExcerpts, readChatExcerpts, markExcerptsSent, readableAnnotationText, restoreExcerptDraft, type ExcerptSource } from "../lib/chatExcerpts";
+import { useChatExcerpts, readChatExcerpts, markExcerptsSent, readableAnnotationText, restoreExcerptDraft, excerptAttributes, type AskAboutExcerpt, type ExcerptSource } from "../lib/chatExcerpts";
 import { displayExcerptText, formatChatAnnotations, parseChatAnnotations, readableAnnotationReply, type AnnotatedMessage, type ChatAnnotation } from "../lib/chatAnnotations";
 import type { ChatSelectionAnchor } from "../types";
 import type { BackgroundTaskConversationProps } from "./chat-background-task/BackgroundTaskModal";
@@ -40,7 +43,7 @@ const BackgroundTaskModal = lazy(() => import("./chat-background-task/Background
 import { connectBackgroundChat, type BackgroundChatConnection, type BackgroundChatEvent } from "./chat-background-task/backgroundTaskChat";
 import { publishSystemIssue } from "../lib/system-issues";
 import { setInspirationChatSession } from "../lib/inspiration-navigation";
-import { toSanitizedMarkdownHtml, separateChatHtmlCards, formatReasoningMarkdown, inspirationCitations, type InspirationCitation, type HtmlArtifactPolicy } from "../lib/markdown";
+import { toSanitizedMarkdownHtml, separateChatHtmlCards, formatReasoningMarkdown, hasSessionImageLinkCandidate, inspirationCitations, type InspirationCitation, type HtmlArtifactPolicy } from "../lib/markdown";
 import ChatMarkdown, { ChatInspirationOpenContext } from "../components/ChatMarkdown";
 import ChatPublishedMedia from "../components/ChatPublishedMedia";
 import type { ChatLightboxMedia } from "../components/ChatMediaLightbox";
@@ -185,7 +188,7 @@ import { getTurnProcessStats, TurnProcessSummary } from "../components/TurnTimel
 import TurnTimeline from "../components/TurnTimeline/TurnTimeline";
 import { IconTrajectory } from "../components/TurnTimeline/trajectoryIcons";
 import {
-  createTimeline, reduceTimeline, stepsFromParts, mergeNativeTurnSteps as mergeObservedTurnSteps, activityOnlyProgress,
+  createTimeline, reduceTimeline, stepsFromParts, mergeNativeTurnSteps as mergeObservedTurnSteps,
   mergeToolArgs, toolActivityTitle, toolResultFailed, turnElapsedMs,
   type TurnTiming, type TimelinePartLike, type TurnEvent, type TurnStep, type TurnTimelineState,
 } from "../lib/turnTimeline";
@@ -219,6 +222,7 @@ import ChatThinkFastMenu from "./ChatThinkFastMenu";
 import { localizePermissionMode } from "../lib/permissionModeText";
 import type { ImmersivePhase } from "./immersive/immersiveBg";
 import type { ImmersiveLiveStatus, ImmersiveLiveTool } from "./immersive/ImmersiveStatusLine";
+import { IconChevronDown, IconChevronRight, IconClose, IconRefresh } from "../components/ActionIcons";
 import { IconSend, IconClip, IconRemoveAttachment, IconSearch, IconPlus, IconStop } from "./chatIcons";
 import ChatComposerTextarea from "./ChatComposerTextarea";
 import ChatComposerQuote from "./ChatComposerQuote";
@@ -227,7 +231,6 @@ import "./ChatPage.css";
 import { GroupChatAvatar } from "./GroupChatAvatar";
 const GroupChatPanel = lazy(() => import("./GroupChatPanel"));
 import { GroupMemberConnectionContext } from "./GroupMemberAvatar";
-import WatchMessageAttribution from "./WatchMessageAttribution";
 import { FollowUpChatProvider, FollowUpNotice, TrackingCards, trackingAnchor } from "./ChatFollowUpContext";
 import { watchMessage } from "../lib/watchMessage";
 import type { WatchMessageDetails } from "../types";
@@ -249,6 +252,7 @@ import type {
   GlobalGroupChatSearchHit,
   GroupChatMember,
   GroupChatMessage,
+  InteractiveRequestV1,
   OpenClawProgressCard,
   OpenClawQuestion,
   OpenClawQuestionPromptEntry,
@@ -677,6 +681,7 @@ type ContinuationReference = { kind: "user_message" | "assistant_message"; event
 interface ChatMsg {
   role: "user" | "assistant" | "toolResult" | "system";
   parts: Part[];
+  agentGreeting?: boolean;
   nativeDisplayId?: string;
   nativeRunId?: string;
   turnStartId?: string; // display action identity of this reply's saved process
@@ -776,10 +781,10 @@ function renderActivityBubble(activity: ChatTurnActivity | undefined, openTimeli
   return <TurnTimeline steps={activity.steps} status={activity.live ? "running" : "done"} onOpenPreview={() => openTimeline(activity)} />;
 }
 
-// Absorbed timelines contain only the progress omitted from the thread.
-function visibleTimelineSteps(steps: TurnStep[], projected = false) {
+// Chat renders every public progress message in its own text bubble.
+function visibleTimelineSteps(steps: TurnStep[]) {
   return withoutPlanSteps(steps).filter(step =>
-    step.kind !== "user" && step.kind !== "final" && (step.kind !== "text" || projected && step.activity)
+    step.kind !== "user" && step.kind !== "final" && step.kind !== "text"
     && (step.kind !== "thinking" || !!step.text?.trim()));
 }
 
@@ -810,6 +815,7 @@ function inheritedModelChoice(
 const DUP_SEND_WINDOW_MS = 15_000;
 const pendingChatSendStore = createPendingChatSendStore(() => localStorage);
 const pendingNativeChatStopStore = createPendingNativeChatStopStore(() => localStorage);
+const STOP_NOTICE_DELAY_MS = 5_000;
 const readPendingTrackedSends = pendingChatSendStore.read;
 const rememberPendingTrackedSend = pendingChatSendStore.remember;
 const hasPendingTrackedSend = pendingChatSendStore.has;
@@ -1398,6 +1404,16 @@ function isUnreadReply(key: string, m: ChatMsg): boolean {
     && !m.pending && !isNoiseForPreview(m)
     && !!(!isHeartbeatAckText(lastText(m.parts)) || m.parts.some(p => p.type === "canvas" || p.type === "page_artifact" || p.type === "html_attachment") || m.images?.length || m.files?.length);
 }
+function latestUserIndex(messages: ChatMsg[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user" && !isInjectedPrompt(messages[i])) return i;
+  }
+  return -1;
+}
+function isTurnReply(message: ChatMsg): boolean {
+  return message.role === "assistant" && !message.local && !message.automation
+    && !message.proactiveNoticeId && !message.backgroundReport;
+}
 function latestUnreadReplyTime(key: string, messages: ChatMsg[]): number {
   return messages.reduce((latest, m) => isUnreadReply(key, m) ? Math.max(latest, m.ts ?? 0) : latest, 0);
 }
@@ -1405,6 +1421,7 @@ function latestHistoryPreview(messages: ChatMsg[]): { text: string; ts: number }
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if ((m.role !== "user" && m.role !== "assistant") || isNoiseForPreview(m)) continue;
+    if (m.agentGreeting) return { text: msgText(m), ts: m.ts ?? 0 };
     const raw = lastText(m.parts);
     const replyPart = m.role === "assistant" && /(?:注释|Annotation)\s*\d/iu.test(raw) ? lastTextPart(m.parts) : undefined;
     const text = stripPreviewMd(m.role === "user" ? readableAnnotationText(raw)
@@ -1658,6 +1675,15 @@ function normalize(raw: any): ChatMsg {
   // assistant: split the content array into typed parts
   const content = raw?.content;
   const blocks = Array.isArray(content) ? content : content?.type === "attachment" ? [content] : null;
+  // Keep the canonical message ID for read state, pins and history. Only the
+  // native welcome event uses blank lines as bubble boundaries.
+  if (base.canonicalSourceEventId === "agent-greeting" && base.id === base.canonicalSourceEventId
+    && blocks?.length === 1 && blocks[0]?.type === "text" && typeof blocks[0].text === "string"
+    && blocks[0].text.includes("\n\n")) {
+    base.agentGreeting = true;
+    base.parts = blocks[0].text.split("\n\n").map((text: string) => ({ type: "text", text }));
+    return base;
+  }
   if (blocks) {
     for (const c of blocks) {
       const cc = c as { type?: string; id?: unknown; toolCallId?: unknown; text?: string; thinking?: string; toolName?: string; name?: string; arguments?: unknown; args?: unknown; input?: unknown; is_error?: boolean; durationS?: unknown; planEntries?: unknown; pluginAppCallId?: unknown };
@@ -1712,7 +1738,7 @@ function normalize(raw: any): ChatMsg {
   if (role === "assistant" && watch?.kind === "condition_watch" && base.proactiveNoticeId) {
     const part = base.parts.find(p => p.type === "text" && typeof p.text === "string");
     if (part?.text) {
-      const presented = watchMessage(part.text, watch);
+      const presented = watchMessage(part.text, watch, raw.shoggoth.watchFiles);
       part.text = presented.text;
       base.watchDetails = presented.details;
     }
@@ -1919,8 +1945,7 @@ function applyToolStream(prev: ChatMsg[], tools: ToolEntry[], thinking = "", pla
   return [...out, { role: "assistant", parts: composePendingParts(tools, "", thinking, plan, prompts), pending: true }];
 }
 function settlePendingAssistant(prev: ChatMsg[], liveSteps?: TurnStep[], nativeRunId?: string): ChatMsg[] {
-  const terminalSteps = liveSteps ? withoutPlanSteps(liveSteps)
-    .filter((step) => step.kind !== "user" && step.kind !== "final" && (step.kind !== "text" || step.activity))
+  const terminalSteps = liveSteps ? visibleTimelineSteps(liveSteps)
     .map((step) => ["running", "pending"].includes(step.status) ? { ...step, status: "aborted" as const } : step) : undefined;
   let boundary = -1;
   prev.forEach((message, index) => { if (message.role === "user") boundary = index; });
@@ -2199,14 +2224,16 @@ function collapseErrorRuns(msgs: ChatMsg[]): ChatMsg[] {
 function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   // A Page can be revised while the same Run is still streaming. History and
   // live output can both contain its publication events, even across a user
-  // input boundary. Select one revision per Run and Page for display.
+  // input boundary. Only fold drafts. Explicit sends may compare versions.
+  const keyFor = (runId: string, page: NativePageArtifactPart) =>
+    `${runId}\0${page.pageId}${page.segmentId?.startsWith("page-send:") ? `:${page.revision}` : ""}`;
   const latest = new Map<string, { revision: number; messageIndex: number; partIndex: number }>();
   let hasRevisions = false;
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== "assistant" || !message.nativeRunId) continue;
     for (const [partIndex, { pageArtifact }] of message.parts.entries()) {
       if (!pageArtifact) continue;
-      const key = `${message.nativeRunId}\0${pageArtifact.pageId}`;
+      const key = keyFor(message.nativeRunId, pageArtifact);
       const previous = latest.get(key);
       if (previous) hasRevisions = true;
       if (!previous || pageArtifact.revision >= previous.revision) {
@@ -2218,7 +2245,7 @@ function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   return messages.map((message, messageIndex) => {
     if (message.role !== "assistant" || !message.nativeRunId) return message;
     const parts = message.parts.filter(({ pageArtifact }, partIndex) => {
-      const publication = pageArtifact && latest.get(`${message.nativeRunId}\0${pageArtifact.pageId}`);
+      const publication = pageArtifact && latest.get(keyFor(message.nativeRunId!, pageArtifact));
       return !publication || (publication.messageIndex === messageIndex && publication.partIndex === partIndex);
     });
     return parts.length === message.parts.length ? message : { ...message, parts };
@@ -2344,8 +2371,7 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
   const nativePending = (m: ChatMsg) => !!observedRun && m.nativeRunId === observedRun && m.pending === true;
   const isBoundary = (x: ChatMsg) => x.role === "user" || !!x.divider || (!!x.notice && !inlineCompaction(x)) || !!x.proactiveNoticeId || !!x.backgroundReport
     || x.local === true || (x.pending === true && !nativePending(x));
-  const isProcessPart = (p: Part) => p.type === "thinking" || p.type === "toolCall" || p.type === "toolResult" || p.type === "plan"
-    || (p.type === "text" && p.activity === true);
+  const isProcessPart = (p: Part) => p.type === "thinking" || p.type === "toolCall" || p.type === "toolResult" || p.type === "plan";
   const out: ChatMsg[] = [];
   const trackCalls = (open: Set<string>, message: ChatMsg) => {
     for (const part of message.parts) if (part.toolCallId) {
@@ -2393,22 +2419,7 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
     const live = !!snapshot && snapshot.status !== "done" && snapshot.status !== "error" && seg.some(nativePending);
     // 带上「这个 part 属于哪条消息」的时间戳,供下面推算耗时(R350)。
     const partSeq: (TimelinePartLike & { ts?: number })[] = [];
-    const interactionProgress = new Set<string>();
-    let latestProgressId: string | undefined;
-    let followsInput = false;
     for (const sm of seg) {
-      if (sm.role === "user") {
-        if (sm.promptResponse && latestProgressId) interactionProgress.add(latestProgressId);
-        latestProgressId = undefined;
-        followsInput = true;
-      }
-      if (sm.role === "assistant" && sm.promptRequestId && latestProgressId) interactionProgress.add(latestProgressId);
-      for (const part of sm.parts) {
-        if (part.type !== "text" || !part.activity || !part.segmentId) continue;
-        latestProgressId = `progress:${part.segmentId}`;
-        if (followsInput) interactionProgress.add(latestProgressId);
-        followsInput = false;
-      }
       if (inlineCompaction(sm)) {
         partSeq.push({ type: "contextCompacted", segmentId: sm.id, ts: sm.ts });
       } else if (!snapshot || (!sm.pending && (!sm.keepLiveLayout || sm.id || sm.canonicalSourceEventId))) {
@@ -2417,8 +2428,7 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
     }
     // A stopped turn can have both older history and a retained live snapshot.
     const settledSnapshot = seg.flatMap((message) => message.parts).find((part) => part.type === "timeline" && part.steps?.length);
-    const observed = (snapshot?.steps ?? settledSnapshot?.steps ?? []).filter(step => !["user", "final", "plan"].includes(step.kind)
-      && (step.kind !== "text" || step.activity))
+    const observed = visibleTimelineSteps(snapshot?.steps ?? settledSnapshot?.steps ?? [])
       .map(step => !live && ["running", "pending"].includes(step.status) ? { ...step, status: "aborted" as const } : step);
     if ((!partSeq.length && !observed.length) || !seg.some(sm => sm.role === "assistant" && !sm.notice)) {
       out.push(...seg);
@@ -2444,14 +2454,6 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
     const recoveredSteps = snapshot || settledSnapshot ? stepsFromParts(partSeq, { live }) : undefined;
     const steps = recoveredSteps ? mergeObservedTurnSteps(recoveredSteps, observed)
       : stepsFromParts(partSeq);
-    const foldedProgress = activityOnlyProgress(steps, interactionProgress);
-    const processSteps = (items: TurnStep[]) => items.filter(step => step.kind !== "text" || foldedProgress.has(step.id));
-    const isFoldedProgress = (part: Part) => part.type === "text" && part.activity && part.segmentId
-      && foldedProgress.has(`progress:${part.segmentId}`);
-    const foldedSourceIds = foldedProgress.size ? seg.flatMap(message => message.parts.flatMap(part => {
-      const id = part.sourceEventId ?? message.id;
-      return id && isFoldedProgress(part) ? [id] : [];
-    })) : [];
     // Legacy transports may only have message times. Use the input and reply
     // at the boundaries of this same turn, never the first and last tool.
     const reply = seg.at(-1);
@@ -2468,13 +2470,11 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
     let attached = false;
     for (const sm of seg) {
       if (sm.role === "toolResult" || inlineCompaction(sm)) continue; // 内容已进 steps
-      const rest = sm.parts.filter(p => p.type === "text" ? !isFoldedProgress(p)
-        : !isProcessPart(p) && (!(snapshot || settledSnapshot) || p.type !== "timeline"));
+      const rest = sm.parts.filter(p => !isProcessPart(p) && (!(snapshot || settledSnapshot) || p.type !== "timeline"));
       if (!attached && sm.role === "assistant") {
         out.push({ ...sm, turnStartId,
-          ...(foldedSourceIds.length ? { sourceEventIds: [...new Set([...(sm.sourceEventIds ?? []), ...foldedSourceIds])] } : {}),
-          parts: [{ type: "timeline", steps: processSteps(steps), liveTimeline: live, turnTiming: timing,
-          recoveredSteps: live && recoveredSteps ? processSteps(recoveredSteps) : undefined,
+          parts: [{ type: "timeline", steps, liveTimeline: live, turnTiming: timing,
+          recoveredSteps: live ? recoveredSteps : undefined,
           ...(sm.nativeRunId ? { segmentId: `native-activity:${sm.nativeRunId}` } : {}) }, ...rest] });
         attached = true;
       } else if (rest.length || sm.images?.length || sm.files?.length) {
@@ -2487,7 +2487,7 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
   // 内存里 → 工具数吻合时,把线程里最后一条 timeline 换成富数据版(user/final/text
   // 步滤掉,与吸收版口径一致)。数目不吻合(转录截断/口径漂移)就保持降级,不硬贴。
   if (lastLiveSteps?.length) {
-    const rich = withoutPlanSteps(lastLiveSteps).filter((s) => s.kind !== "user" && s.kind !== "final" && s.kind !== "text");
+    const rich = visibleTimelineSteps(lastLiveSteps);
     const richTools = rich.filter((s) => s.kind === "tool").length;
     if (richTools > 0) {
       for (let j = out.length - 1; j >= 0; j--) {
@@ -2495,7 +2495,6 @@ function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[], native
         if (ti < 0) continue;
         if (out[j].nativeRunId) break; // Native activity is reconciled only with its exact Run.
         const absorbed = out[j].parts[ti].steps ?? [];
-        if (absorbed.some(step => step.activity)) break;
         if (absorbed.filter((s) => s.kind === "tool").length === richTools) {
           const parts = out[j].parts.slice();
           parts[ti] = { ...parts[ti], steps: rich };
@@ -2544,9 +2543,11 @@ function quoteTextOfParts(parts: Part[], group: Group): string {
 }
 function messageExcerptSource(scope: string | null | undefined, message: ChatMsg, part: Part, index: number): ExcerptSource | undefined {
   if (!scope || message.local || !["user", "assistant"].includes(message.role)) return;
-  const canonical = part.sourceEventId ?? message.canonicalSourceEventId;
+  // Reports posted back to this thread contain Pages published in a different session.
+  const partEvent = message.backgroundReport ? undefined : part.sourceEventId;
+  const canonical = partEvent ?? message.canonicalSourceEventId;
   const eventId = canonical ?? message.id ?? message.actionId;
-  if (eventId) return { scope, eventId, part: part.sourceEventId ? 0 : index, background: !!canonical && !message.pending };
+  if (eventId) return { scope, eventId, part: partEvent ? 0 : index, background: !!canonical && !message.pending };
 }
 
 function QuotedMessageRefs({ message, quotes, jumpToQuoted }: {
@@ -2785,7 +2786,7 @@ function Card({
         <span className="chat-card__ico">{icon}</span>
         <span className="chat-card__name">{name}</span>
         {status && <span className="chat-card__status">{status}</span>}
-        {expandable && <span className="chat-card__chevron">›</span>}
+        {expandable && <IconChevronRight className="chat-card__chevron" size={14} />}
       </button>
       {open && expandable && (
         <div className="chat-card__bodywrap">
@@ -2870,7 +2871,7 @@ function InjectedRow({ text }: { text: string }) {
       >
         <span className="chat-sysline__ico">⚙</span>
         <span className="chat-sysline__text">{head.length > 96 ? `${head.slice(0, 96)}…` : head}</span>
-        <span className="chat-sysline__chev">{open ? "▾" : "▸"}</span>
+        {open ? <IconChevronDown className="chat-sysline__chev" size={12} /> : <IconChevronRight className="chat-sysline__chev" size={12} />}
       </button>
       {open && (
         <ChatMarkdown
@@ -2882,16 +2883,8 @@ function InjectedRow({ text }: { text: string }) {
   );
 }
 
-function IconRetry() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />
-    </svg>
-  );
-}
-
 // header tools + composer icons (Figma 6377:264 — drawn to match, wired only where the feature exists)。
-// 与沉浸模式共用的那批（Send/Clip/Search/Clock/Archive/Mic/Command/Stop/Pencil）在 ./chatIcons.tsx。
+// 与沉浸模式共用的那批（Send/Clip/Search/Clock/Mic/Command/Stop/Pencil）在 ./chatIcons.tsx。
 function IconBulb() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -2932,8 +2925,15 @@ function IconFork() {
 
 // Per-command icons for the slash palette. The keys mirror OpenClaw's icon names
 // (slash-commands.ts COMMAND_ICON_OVERRIDES); unknown keys fall back to a terminal
-// glyph. One <svg> wrapper, body switched by key, to avoid 16 separate components.
+// glyph. Reuse the shared actions and keep command-specific artwork here.
 function SlashIcon({ name }: { name: string }) {
+  switch (name) {
+    case "refresh": return <IconRefresh />;
+    case "plus": return <IconPlus />;
+    case "trash": return <IconTrash />;
+    case "x": return <IconClose />;
+    case "send": return <IconSend />;
+  }
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       {slashIconBody(name)}
@@ -2944,14 +2944,8 @@ function slashIconBody(name: string) {
   switch (name) {
     case "stop":
       return <rect x="6" y="6" width="12" height="12" rx="2" />;
-    case "refresh":
-      return <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />;
-    case "plus":
-      return <path d="M12 5v14M5 12h14" />;
     case "loader":
       return <path d="M12 3v3M12 18v3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M3 12h3M18 12h3M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />;
-    case "trash":
-      return <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13a1 1 0 001 1h8a1 1 0 001-1l1-13" />;
     case "brain":
       return <path d="M12 5a3 3 0 00-5 2 3 3 0 00-1.5 5.5A3 3 0 008 18a3 3 0 004 1.5M12 5a3 3 0 015 2 3 3 0 011.5 5.5A3 3 0 0116 18a3 3 0 01-4 1.5M12 5v14" />;
     case "zap":
@@ -2968,10 +2962,6 @@ function slashIconBody(name: string) {
       return <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />;
     case "monitor":
       return <path d="M4 5h16v11H4zM9 20h6M12 16v4" />;
-    case "x":
-      return <path d="M6 6l12 12M18 6L6 18" />;
-    case "send":
-      return <path d="M4 12l16-8-6 16-3-7-7-1z" />;
     case "terminal":
     default:
       return <path d="M5 7l4 4-4 4M12 15h7" />;
@@ -2985,21 +2975,29 @@ function hasMediaLinkCandidate(text: string | undefined): text is string {
 function keyThreadGroups(groups: ReturnType<typeof keyedChatGroups<Group>>, htmlPolicy: HtmlArtifactPolicy = "source") {
   return groups.map(group => {
     const messages = keyedChatMessages(group.item.msgs).map(message => {
-      const preview = htmlPolicy !== "source" && message.item.role === "assistant"
+      const preview = htmlPolicy !== "source" && message.item.role === "assistant" && !message.item.agentGreeting && !message.item.watchDetails?.quotedBody
         && !message.item.local && !isErrorTurn(message.item);
       const parts = keyedChatChildren(message.item, "part", message.item.parts).map(part => ({ ...part,
         htmlAttachment: preview ? part.item.htmlAttachment : undefined,
         htmlLayout: preview && part.item.type === "text" && part.item.text ? separateChatHtmlCards(part.item.text) : null,
         annotations: group.item.annotations.sent.get(part.item),
         replyNotes: group.item.annotations.replies.get(part.item) }));
+      // Put a task on the last reply paragraph, even when files or tool results follow.
+      const anchor = trackingAnchor(message.item);
+      const trackingPart = anchor ? parts.filter(p => p.item.type === "text" && (p.htmlLayout?.prose ?? p.item.text)?.trim()
+        && !p.annotations && !p.item.segmentId?.endsWith(":terminal-error")).at(-1)?.item : undefined;
       return {
         ...message,
+        anchor, trackingPart,
         images: message.item.images?.length ? keyedChatChildren(message.item, "image", message.item.images) : [],
         files: message.item.files?.length ? keyedChatChildren(message.item, "file", message.item.files) : [],
         parts,
-        publishedFileParts: message.item.role === "assistant" && !message.item.pending && !message.item.local
+        publishedFileParts: message.item.role === "assistant" && !message.item.agentGreeting && !message.item.pending && !message.item.local
           && !message.item.isError && message.item.stopReason !== "error"
-          ? message.item.parts.flatMap(part => part.type === "text" && hasMediaLinkCandidate(part.text) ? [part.text] : []) : [],
+          ? message.item.parts.flatMap(part => {
+            const text = message.item.watchDetails?.quotedBody?.intro ?? part.text;
+            return part.type === "text" && hasMediaLinkCandidate(text) ? [text] : [];
+          }) : [],
       };
     });
     return { ...group, messages };
@@ -3017,10 +3015,12 @@ function renderChatHtmlCards(parts: ReturnType<typeof keyThreadGroups>[number]["
   });
 }
 
-function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, nestedBackdrop?: boolean) {
-  return parts.flatMap(({ item, key }) => item.type === "page_artifact" && item.pageArtifact
+function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, message: ChatMsg,
+  excerptScope?: string | null, nestedBackdrop?: boolean) {
+  return parts.flatMap(({ item, key }, index) => item.type === "page_artifact" && item.pageArtifact
     ? [<Suspense key={key} fallback={null}>
-      <ChatPageArtifact part={item.pageArtifact} previewScope={previewScope} nestedBackdrop={nestedBackdrop} />
+      <ChatPageArtifact part={item.pageArtifact} previewScope={previewScope} nestedBackdrop={nestedBackdrop}
+        excerptSource={messageExcerptSource(excerptScope, message, item, index)} />
     </Suspense>]
     : []);
 }
@@ -3079,7 +3079,6 @@ const ChatThreadView = memo(function ChatThreadView({
 }: ChatThreadViewProps) {
   const livePending = liveTurn?.pending;
   const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
-  const openPublishedMedia = useCallback((src: string, kind: ChatLightboxMedia["kind"], alt?: string) => setLightbox?.({ src, kind, alt }), [setLightbox]);
   return keyedThreadGroups.map(({ item: g, key: groupRenderKey, messages: keyedMessages }) => {
     if (g.msgs.length === 1 && g.msgs[0].divider) {
       const d = g.msgs[0].divider;
@@ -3167,8 +3166,9 @@ const ChatThreadView = memo(function ChatThreadView({
           <div className="chat-group__stack">
             {/* display:contents 包装不产生盒子（stack 的 flex/gap 不受影响），
                 只为右键菜单提供 data-mi 落点定位（R154 按气泡引用） */}
-            {keyedMessages.map(({ item: m, key: messageRenderKey, images: keyedImages, files: keyedFiles, parts: keyedParts, publishedFileParts }, mi) => (
+            {keyedMessages.map(({ item: m, key: messageRenderKey, images: keyedImages, files: keyedFiles, parts: keyedParts, publishedFileParts, anchor, trackingPart }, mi) => (
               <div key={messageRenderKey} data-mi={mi} data-message-key={messageRenderKey} data-chat-message-id={m.actionId}
+                data-agent-greeting={m.agentGreeting ? (keyedThreadGroups.length === 1 && g.msgs.length === 1 ? "opening" : "history") : undefined}
                 data-chat-reply-message={latestReplyMessages?.has(m) || undefined} style={{ display: "contents" }}>
                 {m.images?.length ? (
                   <div className="chat-att-row">
@@ -3176,10 +3176,11 @@ const ChatThreadView = memo(function ChatThreadView({
                       <img
                         key={imageRenderKey}
                         className="chat-att-thumb"
+                        data-chat-image
                         src={src}
                         alt=""
                         onContextMenu={e => openMenu?.(e, g, undefined, messageImage(m, src, imageIndex))}
-                        onClick={() => setLightbox?.({ src, kind: "image" })}
+                        onClick={event => setLightbox?.({ src, kind: "image", trigger: event.currentTarget })}
                       />
                     ))}
                   </div>
@@ -3234,6 +3235,9 @@ const ChatThreadView = memo(function ChatThreadView({
                   </div>
                 )}
                 {keyedParts.map(({ item: p, key: k, annotations, replyNotes, htmlLayout }, pi) => {
+                // Agent names are literal text, even if they look like Markdown.
+                if (m.agentGreeting) return <div key={k} className="chat-bubble" data-qp={pi} data-selectable-text
+                  {...excerptAttributes(messageExcerptSource(excerptScope, m, p, pi))}>{p.text}</div>;
                 const visibleText = htmlLayout?.prose ?? p.text;
                 if (htmlLayout && !visibleText && !m.watchDetails) return null;
                 if (p.type === "timeline") {
@@ -3387,14 +3391,12 @@ const ChatThreadView = memo(function ChatThreadView({
                   );
                 }
                 if (m.watchDetails && p === m.parts.find(part => part.type === "text")) {
-                  return <Fragment key={k}>
-                    <div className="chat-bubble" data-qp={pi}>
-                      {visibleText && <ChatMarkdown className="chat-md" text={visibleText} replyNotes={replyNotes}
-                        excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
-                      {!m.watchDetails.cardKind && <WatchMessageAttribution details={m.watchDetails} />}
-                    </div>
+                  const intro = m.watchDetails.quotedBody?.intro ?? visibleText;
+                  return <div key={k} className="chat-bubble" data-watch-bubble="" data-qp={pi}>
+                    {intro && <ChatMarkdown className="chat-md" text={intro} replyNotes={replyNotes}
+                      excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
                     <FollowUpNotice details={m.watchDetails} noticeId={m.proactiveNoticeId} />
-                  </Fragment>;
+                  </div>;
                 }
                 if (!p.text?.trim()) return null;
                 // System-injected automation prompt (cron/heartbeat envelope) →
@@ -3431,6 +3433,19 @@ const ChatThreadView = memo(function ChatThreadView({
                   m.role === "assistant"
                     ? extractAgentMedia(visibleText ?? "", imageContext)
                     : { text: p.text, srcs: [] as string[] };
+                const bubbleClass = `chat-bubble${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`;
+                const renderReply = (cards: ReactNode) => {
+                  const text = media.text.trim() ? (
+                    <ChatMarkdown
+                      className={cards ? "chat-md" : `${bubbleClass} chat-md`}
+                      data-qp={pi}
+                      excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={media.text} replyNotes={replyNotes}
+                      inspirationSources={p.inspirationCitations}
+                      htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
+                    />
+                  ) : null;
+                  return cards ? <div className={bubbleClass} data-watch-bubble="" data-qp={pi}>{text}{cards}</div> : text;
+                };
                 return (
                   <Fragment key={k}>
                     {media.srcs.length ? (
@@ -3439,37 +3454,32 @@ const ChatThreadView = memo(function ChatThreadView({
                           <img
                         key={mediaRenderKey}
                         className="chat-att-thumb"
+                        data-chat-image
                         src={src}
                         alt=""
-                        onClick={() => setLightbox?.({ src, kind: "image" })}
+                        onClick={event => setLightbox?.({ src, kind: "image", trigger: event.currentTarget })}
                       />
                         ))}
                       </div>
                     ) : null}
-                    {media.text.trim() ? (
-                      <ChatMarkdown
-                        className={`chat-bubble chat-md${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`}
-                        data-qp={pi} /* R154：右键引用按这条气泡取文 */
-                        excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={media.text} replyNotes={replyNotes}
-                        inspirationSources={p.inspirationCitations}
-                        htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
-                      />
-                    ) : null}
+                    {anchor && p === trackingPart ? <TrackingCards anchor={anchor}>{renderReply}</TrackingCards> : renderReply(null)}
                   </Fragment>
                 );
                 })}
                 {renderChatHtmlCards(keyedParts, activeLegacyHtmlPolicy, activeBackend, nestedPageReader)}
-                {setLightbox && publishedFileParts.length > 0 && (
-                  <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openPublishedMedia} />
+                {setLightbox && (publishedFileParts.length > 0 || !!m.watchDetails?.files?.length) && (
+                  <ChatPublishedMedia markdownParts={publishedFileParts} attachments={m.watchDetails?.files} onOpen={setLightbox} />
                 )}
-                {m.nativeRunId && <TrackingCards anchor={trackingAnchor(m)} />}
+                {anchor && !trackingPart && <TrackingCards anchor={anchor}>
+                  {cards => cards && <div className="chat-bubble" data-watch-bubble="">{cards}</div>}
+                </TrackingCards>}
                 {renderGroupContinuation?.(m)}
               </div>
             ))}
             {g === liveTurn?.group && liveBubble && <ChatLiveActivityBubble className="chat-bubble" {...liveBubble} />}
             {/* The publication event can precede the final answer in the transcript. */}
-            {keyedMessages.map(({ key, parts }, mi) => {
-              const cards = renderPageArtifactCards(parts, pagePreviewScope, nestedPageReader);
+            {keyedMessages.map(({ item, key, parts }, mi) => {
+              const cards = renderPageArtifactCards(parts, pagePreviewScope, item, excerptScope, nestedPageReader);
               return cards.length ? <div key={key} data-mi={mi} style={{ display: "contents" }}>{cards}</div> : null;
             })}
           </div>
@@ -3490,7 +3500,7 @@ const ChatThreadView = memo(function ChatThreadView({
                 disabled={sending}
                 onClick={() => retryErrorGroup(g)}
               >
-                <IconRetry />
+                <IconRefresh />
               </button>
             )}
             {!recovery && !last.pending && isErrorTurn(last) && offersCompactContext(last) && compactContext && (
@@ -3635,8 +3645,13 @@ export function updateChatThreadRun(previous: ChatThreadRun, { event, payload }:
     live.text = "";
     live.nativeReply = undefined;
     live.finalReply = undefined;
-    if (!state.recent.some(item => item.nativeRunId === id && msgText(item) === text)) {
-      live.recent = [...state.recent.slice(-49), { ...canonical, nativeRunId: canonical.nativeRunId ?? id, interimReply: true }];
+    // This buffer belongs to one run. Replayed segments share an ID, but
+    // distinct progress messages can have identical wording.
+    const replay = state.recent.some(item => item.nativeRunId === id && (progress?.segmentId
+      ? item.parts.some(part => part.activity && part.segmentId === progress.segmentId)
+      : msgText(item) === text));
+    if (!replay) {
+      live.recent = [...state.recent, { ...canonical, nativeRunId: canonical.nativeRunId ?? id, interimReply: true }];
     }
     step = { kind: "interim", text, activity: progress?.activity, activityId: progress?.segmentId };
   } else if (kind === "final" || kind === "aborted" || kind === "error") {
@@ -3675,7 +3690,7 @@ function projectThreadRun(normalized: ChatMsg[], run: ChatThreadRun, timing?: Tu
   for (const group of groups) for (const message of group.msgs) {
     const owner = activityOwnerOf(message);
     const part = message.parts.find(part => part.type === "timeline" && part.steps?.length);
-    if (part?.steps) owners.set(owner, { steps: visibleTimelineSteps(part.steps, true), runId: message.nativeRunId, timing: part.turnTiming,
+    if (part?.steps) owners.set(owner, { steps: visibleTimelineSteps(part.steps), runId: message.nativeRunId, timing: part.turnTiming,
       live: part.liveTimeline });
     if (!message.pending && group.role !== "user" && message.parts.some(part => part.type === "text" && !part.activity && part.text?.trim()))
       footerGroups.set(owner, group);
@@ -3685,7 +3700,7 @@ function projectThreadRun(normalized: ChatMsg[], run: ChatThreadRun, timing?: Tu
     ? chatRunWaitActivity(run.wait) : undefined;
   const activity = livePending && !livePending.finalReplyStreaming ? {
     steps: withStartupWait(owners.get(activityOwnerOf(livePending))?.steps
-      ?? visibleTimelineSteps(run.timeline.steps, true), maintenanceWait), runId, live: true, timing,
+      ?? visibleTimelineSteps(run.timeline.steps), maintenanceWait), runId, live: true, timing,
   } : undefined;
   const keyed = keyedChatGroups(groups).map(group => turnKey && group.item === pendingGroup
     ? { ...group, key: `group:live-activity:${turnKey}` } : group);
@@ -3802,6 +3817,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     const textKey = (item: ChatMsg, text: string) => `${item.nativeRunId ?? ""}:\0${text.trim()}`;
     const savedText = new Set<string>();
     const savedSourceIds = new Set<string>();
+    const savedProgressIds = new Set<string>();
     const terminalKey = (item: ChatMsg) => item.nativeRunId && item.errorCode
       ? `${item.nativeRunId}\0${item.errorCode}` : undefined;
     const seenErrors = new Set<string>();
@@ -3814,6 +3830,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       for (const part of item.parts) {
         if (part.type === "text") savedText.add(textKey(item, part.text ?? ""));
         if (part.sourceEventId) savedSourceIds.add(part.sourceEventId);
+        if (history && item.nativeRunId === run.id && part.activity && part.segmentId) savedProgressIds.add(part.segmentId);
       }
     }
     const nativeReplyParts = (item: ChatMsg) => item.parts.filter(part => {
@@ -3833,6 +3850,8 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
         return [item];
       }
       if (item.parts.some(part => part.pageArtifact)) return [{ ...item, parts: nativeReplyParts(item) }];
+      const progressId = item.interimReply && item.parts.find(part => part.activity)?.segmentId;
+      if (progressId && savedProgressIds.size) return savedProgressIds.has(progressId) ? [] : [item];
       return savedText.has(textKey(item, msgText(item))) ? [] : [item];
     });
     // Keep the opening instruction in the turn reducer so activity follows its run.
@@ -3936,7 +3955,7 @@ function useChatMarkdownImages(setLightbox: (value: ChatLightboxMedia) => void) 
       const image = (event.target as HTMLElement)?.closest?.("img.markdown-inline-image") as HTMLImageElement | null;
       if (image) {
         event.preventDefault();
-        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image", alt: image.alt || undefined });
+        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image", alt: image.alt || undefined, trigger: image });
         return;
       }
     };
@@ -3959,7 +3978,7 @@ interface CompanionLayout {
   setDraft: Dispatch<SetStateAction<string>>;
   inputRef: { current: HTMLTextAreaElement | null };
   send(text: string): Promise<boolean>;
-  renderComposer(actions: { submit(): void; stop(): void; running: boolean; waiting: boolean }): ReactNode;
+  renderComposer(actions: { submit(): void; stop(): void; running: boolean; stopping: boolean; waiting: boolean }): ReactNode;
 }
 
 // Show the question immediately, then hand it off to Chat by its transcript
@@ -3989,8 +4008,8 @@ export function CompanionChatThread(props: CompanionLayout) {
 
 // ---- main ---------------------------------------------------------------
 
-function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
-  serviceNeedsApplicationsFolder: boolean; companion?: CompanionLayout;
+function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }: {
+  serviceNeedsApplicationsFolder: boolean; companion?: CompanionLayout; pinnedReport?: PinnedReportHost | null;
 }) {
   const fixedKey = companion?.state.sessionKey;
   const panel = companion?.state;
@@ -4032,6 +4051,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     pendingNativeChatStopStore.read().map(entry => [entry.key, entry])));
   const nativeStopsRef = useRef(pendingNativeStops);
   const stopRequestsRef = useRef(new Set<string>());
+  // Keep the display deadline across topic switches, outside the durable stop identity.
+  const stopNoticeDeadlines = useRef(new WeakMap<PendingNativeChatStop, number>());
+  const [overdueStop, setOverdueStop] = useState<PendingNativeChatStop>();
   const observedNativeRunBySessionRef = useRef(new Map<string, string>());
   const inFlightRef = useRef<Set<string>>(new Set([
     ...readPendingTrackedSends().filter(entry => entry.terminalObserved !== true).map(entry => entry.key),
@@ -4168,10 +4190,12 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   // 沉浸 composer 的 textarea + 沉浸态镜像 ref：focusComposer / type-anywhere 在沉浸打开时
   // 必须落焦沉浸层的输入框——普通 composer 被覆盖层盖住，聚焦它等于把键击打进看不见的框。
   const immersiveInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [latestSend, setLatestSend] = useState<{ key: string; sequence: number }>();
-  const sendSeq = latestSend?.sequence ?? 0;
+  // Keep only the current local turn per session. A second conversation can
+  // send and finish while the first one is still streaming.
+  const replyTurns = useRef(new Map<string, { sequence: number; userKey?: string }>()).current;
+  const nextSendSeq = useRef(0);
+  const [sendSeq, setSendSeq] = useState(0);
   const immersiveRef = useRef(immersive);
-  immersiveRef.current = immersive;
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [citedIdea, setCitedIdea] = useState<InspirationCitation | null>(null);
   const [citedIdeaOpen, setCitedIdeaOpen] = useState(false);
@@ -4184,6 +4208,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   // 记下打开群时的 activeKey——任何入口切换到别的会话都会自动回到普通聊天。
   const [openGroup, setOpenGroup] = useState<{
     groupId: string; activeKey: string | null; searchTarget?: { ownerScope: string; message?: GroupChatMessage };
+    backgroundApproval?: { sessionKey: string; taskId: string };
     continuationOwnerScope?: string;
     fromLink?: boolean;
   } | null>(null);
@@ -4192,6 +4217,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     { kind: "agent"; backendId: string } | { kind: "group"; initial?: GroupCandidateAgent } | null
   >(null);
   const { groups: allGroupChats, enabled: groupChatEnabled, refresh: refreshGroupChats } = useGroupChats(!fixedKey);
+  // 群成员在群里用的内部会话不进入普通会话列表（原生的由服务端过滤，外部后端的在这里排除）。
+  const groupInternalKeys = useMemo(() => new Set(allGroupChats.flatMap((gc) => Array.isArray(gc.internalSessionKeys)
+    ? gc.internalSessionKeys : [])), [allGroupChats]);
   const [groupPanelCache] = useState(createGroupPanelCache);
   // 群功能关闭时不显示群，但内部会话的排除仍按全部群计算（见 groupInternalKeys）。
   const groupChats = useMemo(() => (groupChatEnabled ? allGroupChats : []), [groupChatEnabled, allGroupChats]);
@@ -4554,30 +4582,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     setUnreadState(prev => observeSessionReply(prev, key, at));
     return true;
   }, []);
-  // Suppress the viewed session immediately, including during history loading.
-  // Read acknowledgements below still require focused, authoritative content.
-  const viewedSessionKey = shouldRefreshChatAvatars(routerLocation.pathname) && !activeGroupId ? activeKey : null;
-  const showSessionUnread = useCallback((row: SessionRow) => unreadReady && row.key !== viewedSessionKey
-    && !runningKeys.has(row.key) && !isSessionReplyPending(row)
-    && supportsSessionUnread(row.key, row.kind) && hasUnreadReply(unreadState, row.key, row.kind),
-  [unreadReady, viewedSessionKey, runningKeys, unreadState]);
-  useEffect(() => {
-    const markVisible = () => {
-      if (!unreadReady || !shouldRefreshChatAvatars(routerLocation.pathname) || !activeKey || activeGroupId || !historyVisible || !historyLoaded || unreadLandingRef.current?.pending || document.visibilityState === "hidden" || !document.hasFocus()) return;
-      // Live frames may carry a proxy emission clock. Only acknowledge through a
-      // canonical reply that is also covered by the visible history/stream.
-      const through = Math.min(latestUnreadReplyTime(activeKey, messages), unreadState.replies[activeKey] ?? 0);
-      setUnreadState(prev => readSessionThrough(prev, activeKey, through, sessionsRef.current.find(row => row.key === activeKey)?.kind));
-    };
-    markVisible();
-    window.addEventListener("focus", markVisible);
-    document.addEventListener("visibilitychange", markVisible);
-    return () => {
-      window.removeEventListener("focus", markVisible);
-      document.removeEventListener("visibilitychange", markVisible);
-    };
-  }, [unreadReady, activeKey, activeGroupId, historyVisible, historyLoaded, messages, routerLocation.pathname, unreadState.replies, unreadAnchor]);
-  const [error, setError] = useState<string | { sessionKey: string; message: string } | null>(null);
+  const [error, setError] = useState<string | { sessionKey: string; message: string; stopFailed?: true } | null>(null);
   const [backendModels, setModels] = useState<UnifiedModel[]>([]);
   const [backendModelsLoading, setModelsLoading] = useState(false);
   const [backendModelsError, setModelsError] = useState(false);
@@ -4659,6 +4664,56 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   const [backgroundApprovals, setBackgroundApprovals] = useState(() => new Map<string, string>());
   const [newSideChat, setNewSideChat] = useState<{ key: string; selection: ChatSelectionAnchor; text: string } | null>(null);
   const [openBackgroundTask, setOpenBackgroundTask] = useState<{ key: string; taskId: string; sideChat?: boolean } | null>(null);
+  const report = useChatReport(!activeGroupId && !companion ? activeKey : null);
+  const taskReport = useChatReport(activeKey && openBackgroundTask?.key === activeKey
+    ? JSON.stringify(["backgroundChat", activeKey, openBackgroundTask.taskId]) : null);
+  // Portal the one live thread only after session ownership and the history
+  // switch agree. Never flash the previous conversation in a new document.
+  const [createdReportChat, setCreatedReportChat] = useState<{ host: PinnedReportHost; key: string }>();
+  const [creatingReportChat, setCreatingReportChat] = useState(false);
+  const replacementKey = pinnedReport && `shoggoth.reportChat.v1:${pinnedReport.backendId}:${pinnedReport.agentId}:${pinnedReport.pageId}`;
+  const savedReportKey = useMemo(() => {
+    if (!replacementKey) return null;
+    try { return localStorage.getItem(replacementKey); } catch { return null; }
+  }, [replacementKey, pinnedReport]);
+  const createdKey = createdReportChat && createdReportChat.host === pinnedReport ? createdReportChat.key : null;
+  const [checkedReport, setCheckedReport] = useState<PinnedReportHost | null>(null);
+  const reportSessionKey = (key?: string | null) => key && pinnedReport && listLive ? sessions.find(row => row.key === key
+    && row.backendId === pinnedReport.backendId && agentOf(row.key) === pinnedReport.agentId
+    && !row.agentOffline && !groupInternalKeys.has(row.key))?.key : undefined;
+  const originalKey = reportSessionKey(pinnedReport?.sessionKey);
+  const needsReportRefresh = !!pinnedReport?.sessionKey && !originalKey && checkedReport !== pinnedReport;
+  const pinnedKey = originalKey ?? (!needsReportRefresh ? reportSessionKey(createdKey ?? savedReportKey) : undefined);
+  const pinned = pinnedReport && pinnedKey && activeKey === pinnedKey && !activeGroupId
+    ? { ...pinnedReport, sessionKey: pinnedKey, eventId: pinnedKey === pinnedReport.sessionKey ? pinnedReport.eventId : undefined }
+    : undefined;
+  const inReport = !!report.current || !!pinned;
+  const viewingPinnedChat = !!pinned && report.expanded && newSideChat?.key !== activeKey && openBackgroundTask?.key !== activeKey;
+  // Suppress the viewed session immediately, including during history loading.
+  // Read acknowledgements below still require focused, authoritative content.
+  const viewedSessionKey = (shouldRefreshChatAvatars(routerLocation.pathname) || viewingPinnedChat) && !activeGroupId ? activeKey : null;
+  const showSessionUnread = useCallback((row: SessionRow) => unreadReady && row.key !== viewedSessionKey
+    && !runningKeys.has(row.key) && !isSessionReplyPending(row)
+    && supportsSessionUnread(row.key, row.kind) && hasUnreadReply(unreadState, row.key, row.kind),
+  [unreadReady, viewedSessionKey, runningKeys, unreadState]);
+  useEffect(() => {
+    const markVisible = () => {
+      if (!unreadReady || !viewedSessionKey || !activeKey || !historyVisible || !historyLoaded || unreadLandingRef.current?.pending || document.visibilityState === "hidden" || !document.hasFocus()) return;
+      // Live frames may carry a proxy emission clock. Only acknowledge through a
+      // canonical reply that is also covered by the visible history/stream.
+      const through = Math.min(latestUnreadReplyTime(activeKey, messages), unreadState.replies[activeKey] ?? 0);
+      setUnreadState(prev => readSessionThrough(prev, activeKey, through, sessionsRef.current.find(row => row.key === activeKey)?.kind));
+    };
+    markVisible();
+    window.addEventListener("focus", markVisible);
+    document.addEventListener("visibilitychange", markVisible);
+    return () => {
+      window.removeEventListener("focus", markVisible);
+      document.removeEventListener("visibilitychange", markVisible);
+    };
+  }, [unreadReady, activeKey, viewedSessionKey, historyVisible, historyLoaded, messages, unreadState.replies, unreadAnchor]);
+  const normalComposer = !immersive || inReport;
+  immersiveRef.current = !normalComposer;
   useEffect(() => {
     if (!connected) return;
     const controller = new AbortController();
@@ -4769,6 +4824,17 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   // remains the synchronous source used by stream rendering; this map only
   // makes pending approval/input visible even when its session is not active.
   const [promptAttentionByKey, setPromptAttentionByKey] = useState<Record<string, ChatPromptAttention>>({});
+  // Detached runs share the original conversation but never take over its
+  // live turn, its cancellation control, or a foreground approval.
+  const [watchPrompts, setWatchPrompts] = useState<Array<InteractiveRequestV1 & { id: string; sessionKey: string }>>([]);
+  const attentionByKey = useMemo(() => {
+    if (!watchPrompts.length) return promptAttentionByKey;
+    const attention = { ...promptAttentionByKey };
+    for (const entry of watchPrompts) {
+      if (attention[entry.sessionKey] !== "approval") attention[entry.sessionKey] = entry.fields.length ? "input" : "approval";
+    }
+    return attention;
+  }, [promptAttentionByKey, watchPrompts]);
   const replacePendingPrompts = useCallback((sessionKey: string, entries: ChatPromptEntry[]) => {
     if (entries.length) pendingPromptsRef.current.set(sessionKey, entries);
     else pendingPromptsRef.current.delete(sessionKey);
@@ -4863,6 +4929,20 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   const latestMessagePartsRef = useRef<Element[]>([]);
   const lastScrolledSendSeqRef = useRef(sendSeq);
   const replyScroll = useRef(new ChatReplyScroll()).current;
+  const beginReplyTurn = (key: string) => {
+    const sequence = ++nextSendSeq.current;
+    replyTurns.set(key, { sequence });
+    if (activeKeyRef.current === key) {
+      setSendSeq(sequence);
+      if (inReport) report.setExpanded(true);
+    }
+  };
+  const forgetReplyTurn = useCallback((key: string) => {
+    replyTurns.delete(key);
+    if (activeKeyRef.current !== key) return;
+    setSendSeq(0);
+    replyScroll.reset();
+  }, [replyScroll, replyTurns]);
   // Per-session composer drafts: switching agents preserves the half-typed message.
   const inputRef = useRef("");
   const draftsRef = useRef<Map<string, string>>(new Map());
@@ -5131,9 +5211,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     const session = sessionsRef.current.find(row => row.key === key);
     if (!visibleInView(session || { key })) return;
     const prevKey = activeKeyRef.current;
-    // Reselecting the current session is an explicit latest-message request.
-    // Running sessions also need their live tail: a local snapshot deliberately
-    // suppresses canonical commits, so waiting for historyLoaded would never land.
+    // A running session can restore a live snapshot without a canonical
+    // commit. Apply its reading limit as soon as that snapshot mounts.
     const landOnUnread = !fixedKey && prevKey !== key && pendingSearchJumpKeyRef.current !== key
       && !inFlightRef.current.has(key) && !isSessionReplyPending(session);
     unreadLandingRef.current = landOnUnread
@@ -5184,7 +5263,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     // selected Agent. Its new DOM needs an initial landing even for the same key.
     settledKeyRef.current = null;
     atBottomRef.current = true;
-    replyScroll.reset();
+    const sequence = replyTurns.get(key)?.sequence ?? 0;
+    lastScrolledSendSeqRef.current = sequence;
+    setSendSeq(sequence);
+    if (sequence) replyScroll.start();
+    else replyScroll.reset();
     activeKeyRef.current = key;
     stoppedScrollKeyRef.current = null;
     setActiveKey(key);
@@ -5210,7 +5293,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     writeLastActive(key);
     rememberChosen(key);
     setSending(inFlightRef.current.has(key));
-  }, [decorateHistoryWithLiveState, historyPager, rememberChosen, replyScroll, visibleInView]);
+  }, [decorateHistoryWithLiveState, historyPager, rememberChosen, replyScroll, replyTurns, visibleInView]);
 
   const chatHistoryController = useMemo(() => createHistoryController<ChatMsg>({
     backendOfSession,
@@ -5244,6 +5327,17 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       const provisional = historyPager.isProvisional(raw);
       if (!historyPager.commit(raw)) return;
       setLiveReports(null);
+      // Bind to the saved user turn only after the optimistic snapshot has
+      // settled. A newer turn from another client must not inherit this one.
+      const turn = replyTurns.get(key);
+      if (turn && !provisional && !inFlightRef.current.has(key)) {
+        const user = msgs[latestUserIndex(msgs)];
+        if (user) {
+          const userKey = user.nativeRunId ?? user.id ?? user.idempotencyKey ?? keyedChatMessages([user])[0].key;
+          if (turn.userKey && turn.userKey !== userKey) forgetReplyTurn(key);
+          else turn.userKey = userKey;
+        }
+      }
       if (previousSource && previousSource !== historyPager.current?.sourceId) clearArchiveForSource(key);
       commitCanonicalHistory(key, msgs);
       if (provisional) historyControllerRef.current?.markNeedsRevalidate(key);
@@ -5256,7 +5350,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       if (activeKeyRef.current !== key || historyLoadedRef.current) return;
       setHistoryError(error instanceof Error ? error.message : String(error));
     },
-  }), [clearArchiveForSource, commitCanonicalHistory, commitOpenedHistory, historyPager, prepareHistoryMessages]);
+  }), [clearArchiveForSource, commitCanonicalHistory, commitOpenedHistory, forgetReplyTurn, historyPager, prepareHistoryMessages, replyTurns]);
   historyControllerRef.current = chatHistoryController;
 
   useEffect(() => () => chatHistoryController.cancelInitialReadRetry(), [chatHistoryController]);
@@ -5469,7 +5563,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   }, [send, markInFlight, loadHistory, backendOfSession, timelineFeed, updateSessionMessages, replacePendingPrompts, clearNativeStop]);
   verifyTrackedSendRef.current = verifyPendingTrackedSends;
 
-  const requestNativeStop = useCallback(async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<void> {
+  const requestNativeStop = useCallback(async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<"failed" | void> {
     const { key, backendId, ...identity } = target;
     if (nativeStopsRef.current.get(key) !== target || stopRequestsRef.current.has(key)
       || backendOfSession(key) !== backendId || !sessionSupportsDurableStop(key)) return;
@@ -5500,7 +5594,17 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         if (activeKeyRef.current === key) setSending(false);
       }
       if (activeKeyRef.current === key) void loadHistory(key, { refresh: true });
-    } catch {
+    } catch (error) {
+      // Only a definite rejection of the initial action permits another Stop.
+      const failure = error as { requestNotSent?: boolean; receiptUncertain?: boolean; code?: string };
+      if (!observeOnly && !failure?.receiptUncertain
+        && (failure?.requestNotSent || failure?.code === "WORK_RUN_CONTROL_MISMATCH")
+        && clearNativeStop(target)) {
+        setError({ sessionKey: key, stopFailed: true, message: tRef.current("chat.stopFailed", {
+          msg: tRef.current(failure.requestNotSent ? "chat.notConnected" : "chat.stopTargetUnavailable"),
+        }) });
+        return "failed";
+      }
       // A failed transport response does not prove the original turn stopped.
       // Keep its identity for a live terminal event, reconnect or manual check.
     } finally {
@@ -5983,6 +6087,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         subagentActivity.connect(null);
         execApprovals.connect(null);
         setGatewayContract(null);
+        setWatchPrompts([]);
         setConnected(false);
         if (!closed) retryTimer = setTimeout(connect, 3000);
       };
@@ -6203,6 +6308,19 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         // 同时复查连通状态：分批启动的后端刚从 starting 翻成 connected，靠这次探测
         // 让灰点立刻转绿，不必等 15s 轮询。
         void refreshStatusRef.current?.();
+        return;
+      }
+      if (f.type === "event" && f.event === "watch.interaction") {
+        const { sessionKey, runId, state, prompt, requestId } = f.payload ?? {};
+        if (typeof sessionKey !== "string" || typeof runId !== "string") return;
+        if (state === "prompt" && prompt?.version === 1 && prompt.runId === runId
+          && typeof prompt.requestId === "string" && Array.isArray(prompt.fields)) {
+          const id = JSON.stringify([sessionKey, runId, prompt.requestId]);
+          setWatchPrompts(entries => [...entries.filter(entry => entry.id !== id), { ...prompt, sessionKey, id }]);
+        } else if (state === "promptExpire" && typeof requestId === "string") {
+          const id = JSON.stringify([sessionKey, runId, requestId]);
+          setWatchPrompts(entries => entries.filter(entry => entry.id !== id));
+        }
         return;
       }
       if (f.type === "event" && f.event === "chat.operation.accepted") {
@@ -7070,8 +7188,10 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       const provisional = historyPager.isProvisional(raw);
       if (activeKeyRef.current !== key || earlierHistoryRef.current !== loading || !historyPager.commit(raw)) return;
       if (provisional) historyControllerRef.current?.markNeedsRevalidate(key);
-      if (!unreadLandingRef.current?.pending) preserveAnchor?.();
-      cancelInitialScroll(); atBottomRef.current = false; replyScroll.reset();
+      if (!unreadLandingRef.current?.pending) {
+        preserveAnchor?.();
+        cancelInitialScroll(); atBottomRef.current = false; replyScroll.pause();
+      }
       if (!sameSource) clearArchiveForSource(key);
       if (index < 0) commitCanonicalHistory(key, prepared);
       else {
@@ -7125,7 +7245,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         if (!earlierHistory.loading && !earlierHistory.error) void loadEarlierHistory();
         return;
       }
-      const id = first ? first.item.id || `local:${first.key}` : null;
+      // If the local reply finished while away, its opening is already the
+      // reading target. Preserve the unread landing for earlier conversations.
+      const userIndex = sendSeq && first ? latestUserIndex(messages) : -1;
+      const unreadInReply = first && isTurnReply(first.item) && userIndex >= 0 && messages.indexOf(first.item) > userIndex;
+      const id = first && !unreadInReply ? first.item.id || `local:${first.key}` : null;
       landing.pending = false;
       setUnreadAnchor({ key: activeKey, messageId: id, pending: false });
       if (id) {
@@ -7176,15 +7300,15 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     }
     const initialLoad = settledKeyRef.current !== activeKey;
     if (initialLoad && messages.length > 0) settledKeyRef.current = activeKey;
-    const sent = lastScrolledSendSeqRef.current !== sendSeq;
+    const sent = sendSeq > 0 && lastScrolledSendSeqRef.current !== sendSeq;
     lastScrolledSendSeqRef.current = sendSeq;
-    if (sent && latestSend?.key === activeKey) replyScroll.start();
+    if (sent) replyScroll.start();
     if (initialLoad || sent) {
       scrollThreadToBottom();
     } else {
       followNewContent();
     }
-  }, [messages, latestSend, sendSeq, activeKey, historyLoaded, historyVisible, unreadReady, unreadLoading, unreadState.installationId, earlierHistory, hiddenIds, loadEarlierHistory, cancelInitialScroll, scrollThreadToBottom, followNewContent, replyScroll, runWaitBySession, searchJumpInActiveSession]);
+  }, [messages, sendSeq, activeKey, historyLoaded, historyVisible, unreadReady, unreadLoading, unreadState.installationId, earlierHistory, hiddenIds, loadEarlierHistory, cancelInitialScroll, scrollThreadToBottom, followNewContent, replyScroll, runWaitBySession, searchJumpInActiveSession]);
 
   const maybeLoadArchive = () => {
     const key = activeKeyRef.current;
@@ -7503,6 +7627,32 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     return opening;
   }, [chatHistoryController, cancelInitialScroll, visibleInView]);
 
+  useLayoutEffect(() => {
+    if (!pinnedReport) return;
+    report.setExpanded(false);
+    return () => {
+      setNewSideChat(null);
+      setOpenBackgroundTask(null);
+      setCreatedReportChat(undefined);
+      setCheckedReport(null);
+    };
+  }, [pinnedReport, report.setExpanded]);
+  // The page lookup can discover a session that was published after this
+  // window loaded. Refresh its real row before offering to start a new chat.
+  useEffect(() => {
+    if (!needsReportRefresh || !connected || !listLive || !pinnedReport) return;
+    let disposed = false;
+    void refreshSessions().then(() => {
+      if (!disposed) setCheckedReport(pinnedReport);
+    }).catch(() => {});
+    return () => { disposed = true; };
+  }, [needsReportRefresh, connected, listLive, pinnedReport, refreshSessions]);
+  useEffect(() => {
+    if (!pinnedKey) return;
+    setOpenGroup(null);
+    if (activeKeyRef.current !== pinnedKey || openingSessionRef.current) void openSession(pinnedKey).catch(() => {});
+  }, [pinnedKey, openSession]);
+
   // 会话深链 #/chat?session=<key>（工作板「打开会话」/官方 onOpenSession 语义）。
   // ChatPage 是保活常驻页（App.tsx 只挂一次且在 Router 内），react-router 的跳转走
   // History API 不触发 hashchange，所以用 useLocation 接路由变化；消费后立刻
@@ -7563,7 +7713,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     const rawDeepLinkBackend = params.get("backend")?.trim() || "";
     const deepLinkBackend = rawDeepLinkBackend;
     if (!key) return;
-    if ((deepLinkBackend || backendOfSession(key)) === "shoggoth" && !connected) return;
+    const nativeSessionLink = (deepLinkBackend || backendOfSession(key)) === "shoggoth";
+    if (nativeSessionLink && !connected) return;
     // StrictMode 会重放同一 location 的 effect；ref 在首次执行中同步落闸，避免第二次
     // openSession 清掉刚设置的 quote。新导航即便 URL 相同也有新的 location.key。
     const locationIdentity = `${routerLocation.key}:${routerLocation.search}`;
@@ -7588,6 +7739,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       refreshSessions: refreshList,
       isCurrent: () => handledSessionLocationRef.current === locationIdentity && activeKeyRef.current === key,
       onOpened: () => {
+        const assignment = routerLocation.state?.watchAssignment;
+        if (assignment?.session === key && assignment.agentId === agentOf(key) && deepLinkBackend && nativeSessionLink
+          && typeof assignment.messageId === "string" && assignment.messageId.length > 0) {
+          setImmersive(false);
+          setSessionBoardViewMode("chat");
+          setPinnedOnly(false);
+          const target = seed ?? sessionsRef.current.find(row => row.key === key);
+          pendingSearchJumpKeyRef.current = key;
+          searchJumpRequestTokenRef.current = null;
+          setPendingSearchJump({ key, messageId: assignment.messageId, agentId: assignment.agentId, sessionId: target?.sessionId,
+            backendId: deepLinkBackend, agentName: target?.agentName ?? "", ts: null, snippet: "", query: "", token: ++searchJumpTokenRef.current });
+        }
         if (!handoff && !draftText) return;
         if (draftText) setInput(current => current ? current + "\n" + draftText : draftText);
         if (handoff) setQuote({ key, text: handoff.report });
@@ -7599,7 +7762,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     });
     const known = sessionsRef.current.find(row => row.key === key);
     if (!isVisibleSession(known || { key })) return;
-    if (!known && (deepLinkBackend || backendOfSession(key)) === "shoggoth") {
+    if (!known && nativeSessionLink) {
       // Check source before creating a placeholder: automatic selection and
       // preview probes must never treat an undiscovered Desktop link as App.
       const openIntent = sessionOpenIntentRef.current;
@@ -7935,7 +8098,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     // finishes. updatedAt alone cannot override an already learned realTimes entry.
     advanceRealActivity(key, nowTs);
     stoppedScrollKeyRef.current = null;
-    setLatestSend(previous => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+    beginReplyTurn(key);
     restoredRecoveryRef.current = null;
     const nextMessages: ChatMsg[] = [
       ...previousMessages.map((message) => message.keepLiveLayout || message.settledPending
@@ -8083,7 +8246,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       const nextMessages = appendSteeringMessage(messagesRef.current, text, nativeRunId);
       messagesRef.current = nextMessages;
       setMessages(nextMessages);
-      setLatestSend(previous => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+      beginReplyTurn(key);
     } catch (error) {
       text = restoreExcerptDraft(key, text);
       if (activeKeyRef.current === key) {
@@ -8443,6 +8606,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         }
         return true;
       case "clear":
+        forgetReplyTurn(key);
         optimisticHistoryRef.current.forget(key);
         openclawPreamblesRef.current.forget(key);
         localSlashHistoryRef.current.forget(key);
@@ -8626,6 +8790,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         setToast(resetToast);
         try {
           await send("sessions.reset", { key, reason: "reset" });
+          forgetReplyTurn(key);
           optimisticHistoryRef.current.forget(key);
           openclawPreamblesRef.current.forget(key);
           localSlashHistoryRef.current.forget(key);
@@ -8894,10 +9059,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       showPayloadLimit("chat.sendPayloadTooLarge", payloadBudget.payloadBytes, payloadBudget.maxPayload);
       return;
     }
-    if (nativeStopsRef.current.has(key)) {
-      setToast({ text: t("chat.stopVerificationNoticeTitle"), kind: "error" });
-      return;
-    }
+    // Retain the draft while the Stop button (and, if overdue, its notice) shows progress.
+    if (nativeStopsRef.current.has(key)) return;
     if (hasPendingTrackedSend(key) && (verificationKeys.has(key)
       || runStatusBySessionRef.current.get(key) === "needs_verification")) {
       setToast({ text: t(chatVerificationNoticeKey(readPendingTrackedSends().find(entry => entry.key === key))), kind: "error" });
@@ -9119,10 +9282,12 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       if (!target) {
         if (!inFlightRef.current.has(key)) return "idle";
         void loadHistory(key, { refresh: true });
-        setError(t("chat.stopTargetUnavailable"));
+        setError({ sessionKey: key, stopFailed: true, message: t("chat.stopTargetUnavailable") });
         return "unavailable";
       }
       if (wsRef.current?.readyState !== WebSocket.OPEN) return "disconnected";
+      setError(previous => typeof previous !== "string" && previous?.stopFailed && previous.sessionKey === key ? null : previous);
+      stopNoticeDeadlines.current.set(target, performance.now() + STOP_NOTICE_DELAY_MS);
       const next = new Map(nativeStopsRef.current).set(key, target);
       nativeStopsRef.current = next;
       setPendingNativeStops(next);
@@ -9130,8 +9295,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       stoppedScrollKeyRef.current = key;
       const thread = threadRef.current;
       thread?.scrollTo({ top: thread.scrollTop, behavior: "instant" });
-      await requestNativeStop(target, false);
-      return "requested";
+      return (await requestNativeStop(target, false)) || "requested";
     }
     const previousScrollKey = stoppedScrollKeyRef.current;
     stoppedScrollKeyRef.current = key;
@@ -9211,6 +9375,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       return;
     }
     await chatHistoryController.delete(key);
+    forgetReplyTurn(key);
     optimisticHistoryRef.current.forget(key);
     openclawPreamblesRef.current.forget(key);
     localSlashHistoryRef.current.forget(key);
@@ -9380,7 +9545,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         setTimeout(() => setToast(null), 3200);
       }
       if (action === "model") {
-        const button = (immersive ? immersiveModelButtonRef : modelButtonRef).current;
+        const button = (immersiveRef.current ? immersiveModelButtonRef : modelButtonRef).current;
         if (button && !button.disabled) {
           setModelRecovery(message.requiredInputTokens === undefined ? null : { key: activeKey, tokens: message.requiredInputTokens });
           if (button.getAttribute("aria-expanded") !== "true") button.click();
@@ -9441,7 +9606,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     setQuote({ key, text: text || attachmentQuoteText(media), media });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
   };
-  const quotePage = ({ key, part }: { key: string; part: NativePageArtifactPart }) => {
+  const quotePage = ({ key, part }: { key: string; part: Pick<NativePageArtifactPart, "pageId" | "revision" | "title"> }) => {
     setMenu(null);
     if (activeKeyRef.current !== key || backendOfSession(key) !== "shoggoth") return;
     const attachment: ChatAttachment = {
@@ -9450,6 +9615,30 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     };
     setQuote({ key, text: part.title, media: [{ kind: "file", name: part.title, original: attachment }] });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
+  };
+  const startReportChat = async () => {
+    if (!pinnedReport || !replacementKey || creatingReportChat || !connected) return;
+    const { agentId, backendId, slot } = pinnedReport;
+    setCreatingReportChat(true);
+    try {
+      // No parent: the previously active agent's model and permissions must not leak into this chat.
+      const res = await send("sessions.create", { agentId });
+      const key = res?.payload?.key;
+      if (typeof key !== "string" || agentOf(key) !== agentId) throw new Error(t("chat.createSessionNoKey"));
+      try { localStorage.setItem(replacementKey, key); } catch { /* Still usable in this view. */ }
+      if (!slot.isConnected) return;
+      ensureSessionRow(key, Date.now(), { backendId, agentId, kind: "direct", permissionMode: res.payload.permissionMode });
+      setOpenGroup(null);
+      await openSession(key);
+      if (!slot.isConnected || activeKeyRef.current !== key) return;
+      // Only expose the binding after the history switch commits. A second
+      // open during that switch would clear the initial Page quote.
+      setCreatedReportChat({ host: pinnedReport, key });
+      report.setExpanded(true);
+      quotePage({ key, part: pinnedReport });
+    } catch (error) {
+      if (slot.isConnected) appToast.error(t("chat.createSessionFailed", { msg: error instanceof Error ? error.message : String(error) }));
+    } finally { setCreatingReportChat(false); }
   };
   // Scroll a pinned message into view (the carousel thumbnail click).
   const scrollToMessage = (id: string) => {
@@ -10239,7 +10428,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   const activeRunInFlight = sending || (activeKey ? runningKeys.has(activeKey) : false);
   const activeAgentId = activeKey ? agentOf(activeKey) : null;
   const followUpsConnected = connected && (connectedBackends == null || connectedBackends.has(activeBackend))
-    && !activeGroupId && (!!fixedKey || routerLocation.pathname === "/chat" || routerLocation.pathname === "/");
+    && !activeGroupId && (!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat" || routerLocation.pathname === "/");
   const agentHeaderScope = JSON.stringify([activeBackend, activeKey]);
   const activeAgentHeaderPanel = agentHeaderPanel?.scope === agentHeaderScope && !immersive
     ? agentHeaderPanel.kind : null;
@@ -10291,7 +10480,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   useLayoutEffect(() => {
     const conversation = threadRef.current?.parentElement;
     const header = conversation?.querySelector<HTMLElement>(".chat-header");
-    if (!conversation || !header || immersive) return;
+    if (!conversation || !header || immersive || inReport) return;
     const measure = () => {
       const inset = parseFloat(getComputedStyle(header).marginTop);
       const height = `${Math.max(66, conversation.clientHeight - inset * 2)}px`;
@@ -10307,7 +10496,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     });
     observer.observe(conversation);
     return () => { observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame); };
-  }, [activeKey, activeBackend, immersive]);
+  }, [activeKey, activeBackend, immersive, inReport]);
   useEffect(() => {
     if (!activeAgentHeaderPanel) return;
     // Base UI dialogs omit aria-modal. Toasts explicitly set it false and must not block Escape.
@@ -10479,6 +10668,17 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   ) : recoveryNotice ? <ChatServiceRecoveryNotice action={recoveryAction} /> : null;
   const activePendingSend = activeKey ? readPendingTrackedSends().find(entry => entry.key === activeKey) : undefined;
   const activePendingStop = activeKey ? pendingNativeStops.get(activeKey) : undefined;
+  useEffect(() => {
+    if (!activePendingStop) {
+      setOverdueStop(undefined);
+      return;
+    }
+    const deadlines = stopNoticeDeadlines.current;
+    const deadline = deadlines.get(activePendingStop) ?? performance.now() + STOP_NOTICE_DELAY_MS;
+    deadlines.set(activePendingStop, deadline);
+    const timer = window.setTimeout(() => setOverdueStop(activePendingStop), Math.ceil(Math.max(0, deadline - performance.now())));
+    return () => window.clearTimeout(timer);
+  }, [activePendingStop]);
   const nativeReceiptId = activePendingSend && (!activePendingSend.backendId || activePendingSend.backendId === "shoggoth")
     ? activePendingSend.idem : undefined;
   const observerUncertain = !!activeKey && !activePendingSend && verificationKeys.has(activeKey);
@@ -10506,7 +10706,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     return () => { canceled = true; clearTimeout(timer); };
   }, [connected, activeKey, activeGroupId, activeBackend, activeRecoveryRequired, nativeReceiptId, activePendingStop,
     observerUncertain, verifyPendingTrackedSends, requestNativeStop, loadHistory, backendOfSession]);
-  const stopNotice = activePendingStop && !activeRecoveryRequired ? (
+  const stopNotice = activePendingStop && overdueStop === activePendingStop && !activeRecoveryRequired ? (
     <ChatStatusNotice title={t("chat.stopVerificationNoticeTitle")} tone="warning" className="chat-banner chat-verification-banner"
       testId="chat-stop-verification-notice" action={<button type="button" disabled={!connected || serviceRecoveryBusy}
         onClick={() => void requestNativeStop(activePendingStop, true)}>{t("chat.verifyOriginalSend")}</button>}>
@@ -10650,7 +10850,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   useLayoutEffect(() => {
     const thread = threadRef.current;
     const dock = thread?.parentElement?.querySelector<HTMLElement>(".chat-botdock");
-    if (!thread || !dock || immersive) return;
+    if (!thread || !dock || !normalComposer) return;
     const headerRow = thread.parentElement?.querySelector<HTMLElement>(".chat-header__row");
     // Exclude the optional jump pill: its visibility must not move its own measurement boundary.
     const measure = () => {
@@ -10668,9 +10868,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       const top = (requests ?? plan ?? input).getBoundingClientRect().top;
       const clearance = Math.max(0, Math.ceil(bounds.bottom - top));
       const value = `${clearance}px`;
-      if (thread.style.getPropertyValue("--chat-fade-bottom") === value) return;
+      if (thread.parentElement?.style.getPropertyValue("--chat-fade-bottom") === value) return;
       const wasAtBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32;
-      thread.style.setProperty("--chat-fade-bottom", value);
+      thread.parentElement?.style.setProperty("--chat-fade-bottom", value);
       if (wasAtBottom || (atBottomRef.current && replyScroll.limited)) replyScroll.follow(thread);
       updateJumpVisibility();
     };
@@ -10684,7 +10884,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     observer.observe(thread);
     if (headerRow) observer.observe(headerRow);
     return () => { observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame); };
-  }, [activeKey, immersive, sessionBoardViewMode, replyScroll, updateJumpVisibility]);
+  }, [activeKey, normalComposer, inReport, report.expanded, sessionBoardViewMode, replyScroll, updateJumpVisibility]);
   const groups = useMemo(
     () => {
       const grouped = groupMessages(
@@ -10758,7 +10958,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         if (ownsLiveActivity) pendingActivityOwners.add(owner);
         for (const part of message.parts) {
           if (part.type !== "timeline" || !part.steps?.length) continue;
-          const visibleSteps = visibleTimelineSteps(part.steps, true);
+          const visibleSteps = visibleTimelineSteps(part.steps);
           if (!visibleSteps.length) continue;
           // The reducer already has process data carried by local interim bubbles.
           if (ownsLiveActivity && !nativeRun && (!message.keepLiveLayout || message.id || message.canonicalSourceEventId)) {
@@ -10768,7 +10968,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           const steps = subagentActivity.project(activeKey || "", visibleSteps, runId);
           // A native turn's process can precede a steering user bubble.
           if (!activityByOwner.has(owner) || part.liveTimeline) activityByOwner.set(owner, { steps, live: part.liveTimeline,
-            runId, timing: part.turnTiming, recoveredSteps: part.recoveredSteps && visibleTimelineSteps(part.recoveredSteps, true) });
+            runId, timing: part.turnTiming, recoveredSteps: part.recoveredSteps && visibleTimelineSteps(part.recoveredSteps) });
         }
       }
     }
@@ -10814,16 +11014,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   const modalTimeline = timelineModal?.sessionKey === activeKey ? timelineModal : null;
   const modalRecoveredSteps = modalTimeline?.timeline?.activityId !== undefined && modalTimeline.timeline.activityId === liveTurn?.id
     ? liveTurn.activity?.recoveredSteps ?? modalTimeline.recoveredSteps : modalTimeline?.recoveredSteps;
-  const modalNativeRunId = modalTimeline?.timeline?.nativeRunId;
-  const modalNativeActivity = modalNativeRunId ? [...activityByOwner.values()].find(activity => activity.runId === modalNativeRunId) : undefined;
-  const modalProgressIds = new Set((modalNativeActivity?.steps ?? modalTimeline?.steps ?? [])
-    .filter(step => step.activity).map(step => step.id));
-  const showModalStep = (step: TurnStep) => !step.activity || modalProgressIds.has(step.id);
   const modalSteps = modalTimeline ? subagentActivity.project(modalTimeline.sessionKey,
     modalTimeline.timeline ? withStartupWait(mergeObservedTurnSteps(
-      (modalRecoveredSteps ?? []).filter(showModalStep), visibleTimelineSteps(modalTimeline.timeline.steps, true).filter(showModalStep)),
+      modalRecoveredSteps ?? [], visibleTimelineSteps(modalTimeline.timeline.steps)),
       modalTimeline.timeline === liveTimelinesRef.current.get(modalTimeline.sessionKey)
-        ? runWaitBySession[modalTimeline.sessionKey] : undefined) : visibleTimelineSteps(modalTimeline.steps, true), modalTimeline.runId) : [];
+        ? runWaitBySession[modalTimeline.sessionKey] : undefined) : visibleTimelineSteps(modalTimeline.steps), modalTimeline.runId) : [];
   const modalStatus = modalTimeline?.timeline?.status ?? "done";
   const modalTiming = modalTimeline?.timeline?.timing ?? modalTimeline?.timing;
   // A part key hashes its complete structured payload, including hidden tool
@@ -10834,18 +11029,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   const keyedThreadGroups = useMemo(() => keyThreadGroups(keyedShownGroups, activeLegacyHtmlPolicy), [keyedShownGroups, activeLegacyHtmlPolicy]);
   const latestReplyMessages = useMemo(() => {
     const replies = new Set<ChatMsg>();
-    if (latestSend?.key !== activeKey) return replies;
+    if (!sendSeq) return replies;
     for (let index = keyedShownGroups.length - 1; index >= 0; index--) {
       const { item: group } = keyedShownGroups[index];
       if (group.role === "user" && group.msgs.some(message => !isInjectedPrompt(message))) return replies;
       if (group.role === "assistant") {
         for (const message of group.msgs) {
-          if (!message.local && !message.automation && !message.proactiveNoticeId && !message.backgroundReport) replies.add(message);
+          if (isTurnReply(message)) replies.add(message);
         }
       }
     }
     return new Set<ChatMsg>();
-  }, [activeKey, keyedShownGroups, latestSend]);
+  }, [keyedShownGroups, sendSeq]);
   const showMessageNavigator = !!(activeKey && historyVisible && !activeGroupId && !immersive && !activeAgentHeaderPanel
     && (!showSessionBoard || sessionBoardViewMode === "chat"));
   const messageNavigation = useMemo(() => {
@@ -10991,7 +11186,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       if (frame !== null) cancelAnimationFrame(frame);
       latestMessagePartsRef.current = [];
     };
-  }, [activeKey, keyedThreadGroups, immersive, sessionBoardViewMode, followNewContent, replyScroll, updateJumpVisibility]);
+  }, [activeKey, keyedThreadGroups, immersive, inReport, report.expanded, sessionBoardViewMode, followNewContent, replyScroll, updateJumpVisibility]);
 
   // Older hits can fall outside the current history page. Exact search IDs
   // allow the legacy history lookup to recover the message.
@@ -11106,6 +11301,14 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       onOpen={() => openTaskDetails(task.taskId, Boolean(task.selection))} />),
   [activeKey, openTaskDetails]);
 
+  const askAboutExcerpt = useCallback<AskAboutExcerpt>((selection, text) => {
+    if (activeKey && activeKey === activeKeyRef.current && !activeGroupIdRef.current) {
+      setNewSideChat({ key: activeKey, selection, text });
+    }
+  }, [activeKey]);
+  const onAsk = activeCaps?.backgroundChat && (active?.kind === "direct" || active?.kind === "cron")
+    ? askAboutExcerpt : undefined;
+  const excerptScope = activeGroupId ? null : activeKey;
   const immersiveMessages = useMemo(() => {
     if (!immersive) return [];
     const out: ImmersiveMessage[] = [];
@@ -11134,7 +11337,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         continue;
       }
       // 逐条分类：错误 / 本地 slash 结果 / 注入伪 user 各自成段，普通对话连续消息并成一段
-      type Seg = { cls: "chat" | "injected" | "error" | "local"; msgs: ChatMsg[] };
+      type Seg = { cls: "chat" | "injected" | "error" | "local"; msgs: ChatMsg[]; hasImages: boolean };
       const segs: Seg[] = [];
       const annotationsByPart = new Map(keyedMessages.flatMap(message => message.parts.flatMap(part =>
         part.annotations ? [[part.item, part.annotations] as const] : [])));
@@ -11154,11 +11357,17 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                 ? "injected"
                 : "chat";
         const lastSeg = segs[segs.length - 1];
+        // Merging two image replies would put both sets in a single viewer.
+        const hasImages = !!m.images?.length || m.parts.some(part => part.type === "text" && part.text
+          && (/!\[|^[ \t]*MEDIA:|\/managed-files\//im.test(part.text) || hasSessionImageLinkCandidate(part.text)));
         if (lastSeg && lastSeg.cls === "chat" && cls === "chat" && m.actionId !== unreadAnchor?.messageId
+          && !(hasImages && lastSeg.hasImages)
           && !htmlByMessage.has(m) && !htmlByMessage.has(lastSeg.msgs[lastSeg.msgs.length - 1])
           && !hasAnnotations(m) && !hasAnnotations(lastSeg.msgs[lastSeg.msgs.length - 1])
-          && !m.parts.some(part => part.type === "timeline")) lastSeg.msgs.push(m);
-        else segs.push({ cls, msgs: [m] });
+          && !m.parts.some(part => part.type === "timeline")) {
+          lastSeg.msgs.push(m);
+          lastSeg.hasImages ||= hasImages;
+        } else segs.push({ cls, msgs: [m], hasImages });
       }
       // 时间常显，模型随消息操作显隐；挂在组的最后一个保留段上。
       const last = g.msgs[g.msgs.length - 1];
@@ -11171,7 +11380,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
 
       const entries: ImmersiveMessage[] = [];
       const pageCards = g.msgs.flatMap(message => message.parts.some(part => part.type === "page_artifact")
-        ? renderPageArtifactCards(keyedChatChildren(message, "part", message.parts), pagePreviewScope)
+        ? renderPageArtifactCards(keyedChatChildren(message, "part", message.parts), pagePreviewScope, message, excerptScope)
         : []);
       const lastChatSegment = segs.filter(seg => seg.cls === "chat" || seg.cls === "local").at(-1);
       segs.forEach((seg, si) => {
@@ -11226,8 +11435,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         }
         // chat / local：assistant 的 MEDIA:<path/url> 指令行 → 图片（与普通模式同一解析）
         const htmlCards = htmlByMessage.get(m0);
-        const visibleText = htmlCards ? m0.parts.filter(p => p.type === "text")
-          .map(p => htmlProse.get(p) ?? readableGroupPart(g, p)).join("\n").trim() : segText;
+        const visibleText = m0.watchDetails?.quotedBody?.intro ?? (htmlCards ? m0.parts.filter(p => p.type === "text")
+          .map(p => htmlProse.get(p) ?? readableGroupPart(g, p)).join("\n").trim() : segText);
         const media = g.role === "assistant" && seg.cls === "chat" ? extractAgentMedia(visibleText, imageContext) : { text: segText, srcs: [] as string[] };
         const segImages = seg.msgs.flatMap(m => m.images ?? []);
         const segFiles = seg.msgs.flatMap(m => m.files ?? []);
@@ -11276,8 +11485,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           activityBubble,
           html: !richContent && media.text.trim() ? toSanitizedMarkdownHtml(media.text, true, imageContext,
             g.role === "assistant" && seg.cls === "chat" ? activeLegacyHtmlPolicy : "source") : "",
-          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && hasMediaLinkCandidate(segText)
-            ? [segText] : undefined,
+          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && hasMediaLinkCandidate(visibleText)
+            ? [visibleText] : undefined,
           images: [...segImages, ...media.srcs],
           files: segFiles.length ? segFiles : undefined,
           connectorSelectionLabel: seg.msgs.some(m => m.connectorSelection?.length)
@@ -11293,7 +11502,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                 if (p.type !== "text" || !p.text) return [];
                 const quoted = quotedParts.get(p);
                 const sentNotes = annotationsByPart.get(p)?.notes;
-                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(htmlProse.get(p) ?? p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
+                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(m.watchDetails?.quotedBody?.intro ?? htmlProse.get(p) ?? p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
                 if (!body.trim() && !quoted && !sentNotes?.length) return [];
                 return [<Fragment key={key}>
                   {quoted && <QuotedMessageRefs message={m} quotes={quoted.quotes} jumpToQuoted={jumpToQuoted} />}
@@ -11331,6 +11540,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         e.kind !== "chat" && e.kind !== "local"
           ? true
           : !!e.activityBubble || !!e.liveActivity || !!e.loadingReply || !!e.html || e.content?.some(Boolean) || !!e.pageCards?.length
+            || !!e.watchDetails?.quotedBody || !!e.watchDetails?.files?.length
             || e.images.length > 0 || (e.files?.length ?? 0) > 0 || (e.prompts?.length ?? 0) > 0,
       );
       const backgroundCards = g.msgs.flatMap(renderBackgroundTasks);
@@ -11340,7 +11550,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       out.push(...kept);
     }
     return out;
-  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
+  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails, excerptScope]);
   // 沉浸模式的 agent 状态相位（背景媒体层 + 轻量状态行共用）。判据全部是「事件到没到」，
   // 零后端特判（铁律 1）：OpenClaw 不发 thinking/prompt 事件 → 对应相位自然不出现，由
   // 素材回退链兜退化。这是未滞回的原始相位——防抖/最短展示在 ImmersiveBackdrop 内做
@@ -11601,9 +11811,6 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     recordHistoryPreview(activeKey, messages);
   }, [activeKey, historyLoaded, messages, recordHistoryPreview]);
 
-  // 群成员在群里用的内部会话不进入普通会话列表（原生的由服务端过滤，外部后端的在这里排除）。
-  const groupInternalKeys = useMemo(() => new Set(allGroupChats.flatMap((gc) => Array.isArray(gc.internalSessionKeys)
-    ? gc.internalSessionKeys : [])), [allGroupChats]);
   // Let the first open conversation paint before background previews compete
   // for the same socket. A slow or unavailable selection must not stall the sidebar.
   const [sidebarReadsStarted, setSidebarReadsStarted] = useState(false);
@@ -11724,12 +11931,12 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       const latestKey = latestKeyOf(g);
       // Approvals outrank input and previews. Foreground prompts keep their
       // existing route, and background approvals open their own task details.
-      const approvalKey = g.statusSessions.find((s) => promptAttentionByKey[s.key] === "approval")?.key;
-      const backgroundApprovalKey = approvalKey ? undefined : g.statusSessions.find((s) => backgroundApprovals.has(s.key))?.key;
-      const inputKey = g.statusSessions.find((s) => promptAttentionByKey[s.key] === "input")?.key;
+      const approvalKey = g.statusSessions.find((s) => attentionByKey[s.key] === "approval")?.key;
+      const backgroundApprovalKey = approvalKey ? undefined : g.sessions.find((s) => backgroundApprovals.has(s.key))?.key;
+      const inputKey = g.statusSessions.find((s) => attentionByKey[s.key] === "input")?.key;
       const attentionKey = approvalKey || backgroundApprovalKey || inputKey || "";
       const backgroundTaskId = backgroundApprovalKey ? backgroundApprovals.get(backgroundApprovalKey) : undefined;
-      const attention = backgroundTaskId ? "approval" : promptAttentionByKey[attentionKey];
+      const attention = backgroundTaskId ? "approval" : attentionByKey[attentionKey];
       const runningKey = g.statusSessions.filter((s) => isSessionRunning(s.key))
         .sort((a, b) => activityOf(b) - activityOf(a) || a.key.localeCompare(b.key))[0]?.key;
       const unreadKey = g.sessions.filter(showSessionUnread)
@@ -11748,7 +11955,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     // 网关一重启整组 agent 当场蒸发，是「聊着聊着 AI 全没了」的最后一刀。
     // 正在启动（startingBackends）本来就不该隐藏，现在天然涵盖。
     return disabledBackends.size ? ranked.filter(g => !disabledBackends.has(backendOfSession(g.sessions[0].key))) : ranked;
-  }, [sessions, agentRoster, groupInternalKeys, disabledBackends, realTimes, realTimeBounds, activeKey, activeGroupId, previewTimes, activeRealPreview, chosenSessions, unreadState, promptAttentionByKey, backgroundApprovals, showSessionUnread, isSessionRunning]);
+  }, [sessions, agentRoster, groupInternalKeys, disabledBackends, realTimes, realTimeBounds, activeKey, activeGroupId, previewTimes, activeRealPreview, chosenSessions, unreadState, attentionByKey, backgroundApprovals, showSessionUnread, isSessionRunning]);
   // 单聊与群聊共用按最新消息倒序的列表。群资料修改不推进排序；无消息的群以创建时间兜底。
   const chatList = useMemo(() => [
     ...groupChats.map((group) => ({ kind: "group" as const, group, key: "group:" + group.group.id,
@@ -11856,7 +12063,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   // activeKey becomes non-null after the first pick, so it never re-selects
   // (selection stays sticky when the list reorders/refreshes).
   useEffect(() => {
-    if (activeKeyRef.current) return;
+    if (activeKeyRef.current || pinnedReport) return;
     if (fixedKey) {
       void chatHistoryController.bootstrap(fixedKey);
       return;
@@ -11872,7 +12079,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     const first = restorableSessions[0];
     const main = restorableSessions.find(session => session.mainSession && agentOf(session.key) === agentOf(first.key));
     void chatHistoryController.bootstrap(restorable ? (last as string) : (main ?? first).key);
-  }, [agents, activeKey, chatHistoryController, fixedKey]);
+  }, [agents, activeKey, chatHistoryController, fixedKey, pinnedReport]);
 
   // One-shot hand-off from a CLICKED chat desktop notification: the app-level
   // <Notifier/> stashed the session key in sessionStorage and navigated to
@@ -12117,8 +12324,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   const selectionTools = activeKey && !activeGroupId && !backgroundModalOpen ? <ChatSelectionTools key={activeKey} scope={activeKey} items={excerpts}
     backgroundTasks={backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined}
     onOpenBackgroundChat={taskId => openTaskDetails(taskId, true)}
-    onAsk={activeCaps?.backgroundChat && active && active.kind === "direct" && !active.inspirationId
-      ? (selection, text) => setNewSideChat({ key: activeKey, selection, text }) : undefined} /> : null;
+    onAsk={onAsk} /> : null;
   const menuForkEntryId = messageMenu
     ? forkEntryIdAt(messageMenu.group.msgs, messageMenu.msgIndex, activeAdvancedMethods)
     : null;
@@ -12238,7 +12444,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
       liveTurn={liveTurn} liveBubble={liveBubble} runWait={activeRunInFlight && activeKey ? runWaitBySession[activeKey] : undefined}
       agentName={active ? sessionName(active) : undefined} groupRefs={groupRefs} openMenu={openMenu}
       setLightbox={setLightbox} revealAttachmentFile={revealAttachmentFile}
-      activeBackend={activeBackend} activeKey={activeKey}
+      activeBackend={activeBackend} activeKey={activeKey} excerptScope={excerptScope}
       activeLegacyHtmlPolicy={activeLegacyHtmlPolicy}
       sendCanvasWidgetPrompt={sendCanvasWidgetPrompt} canPinActiveCanvas={canPinActiveCanvas}
       pinnedSessionBoardWidgets={pinnedSessionBoardWidgets} sessionBoardMutating={sessionBoardMutating} pinCanvasWidget={pinCanvasWidget}
@@ -12251,62 +12457,117 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
   );
   const approvalTarget = activePluginConversation && <McpApprovalTarget conversation={activePluginConversation}
     agentName={active ? sessionName(active) : undefined}
-    enabled={(!!fixedKey || routerLocation.pathname === "/chat") && !activeGroupId && !immersive && historyVisible
+    enabled={(!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat") && !activeGroupId && normalComposer && historyVisible
       && (!showSessionBoard || sessionBoardViewMode === "chat")} />;
+  const sessionPrompts = connected && !activeGroupId && activeKey ? watchPrompts.filter(entry => entry.sessionKey === activeKey) : [];
+  const watchRequests = sessionPrompts.length > 0 && <div data-watch-interaction="" className="chat-watch-request">
+    {sessionPrompts.map(entry => (
+      <ChatPromptCard key={entry.id} entry={entry} agentName={active ? sessionName(active) : undefined} compactApproval compactInput
+        onRespond={async (_, data) => {
+          if (activeKeyRef.current !== entry.sessionKey || document.hidden) throw new Error(t("chat.requestFailed"));
+          try {
+            const result = await send("chat.respond", { sessionKey: entry.sessionKey, requestId: entry.requestId, ...data });
+            if (result?.payload?.run?.id !== entry.runId || result.payload.requestId !== entry.requestId
+              || result.payload.state !== "responded") throw new Error(t("chat.requestFailed"));
+            acknowledgeDashboardPrompt({ backendId: activeBackend, runId: entry.runId, requestId: entry.requestId });
+            setWatchPrompts(entries => entries.filter(item => item.id !== entry.id));
+          } catch (error) {
+            appToast.error(t("chat.promptRespondFailed", { msg: t("chat.requestFailed") }));
+            throw error;
+          }
+        }} />
+    ))}
+  </div>;
   const conversationDock = <>
-    {!immersive && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
+    {normalComposer && watchRequests}
+    {normalComposer && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
       <Suspense fallback={null}>
-        <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={!immersive && !activeGroupId && (!!fixedKey || routerLocation.pathname === "/chat")} />
+        <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={normalComposer && !activeGroupId && (!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat")} />
       </Suspense>
     )}
-    {!immersive && planDock}
+    {normalComposer && planDock}
   </>;
   const quoteBar = quote && <ChatComposerQuote text={quote.text} onRemove={() => setQuote(null)}>
     <QuoteImages media={quote.media} />
   </ChatComposerQuote>;
   const log = companion && conversation && companionLog(keyedThreadGroups, conversation.turns, renderThread, companion.state.locale === "zh-CN");
   const submitPanel = async () => {
-    if (!companion || !input.trim() || panel?.question || activeRunInFlight) return;
+    if (!companion || !input.trim() || panel?.question || activeRunInFlight || activePendingStop) return;
     // Explicit attachment/page quotes use the regular attachment transport.
     if (quote?.media?.length || attachments.length || draftExcerpts.length) return submit();
     const text = quote && quote.key === fixedKey ? prependChatQuote(input, quote.text) : input;
     if (await companion.send(text)) setQuote(null);
   };
 
-  return (
-    <ChatInspirationOpenContext.Provider value={openCitedIdea}>
-    <ChatCronProvider backendScope={chatBackendScopeKey} enabled={connected && (!!fixedKey || (sidebarReadsStarted
-      && (routerLocation.pathname === "/chat" || routerLocation.pathname === "/")))
-      && enabledChatBackends.some(id => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)}>
-    <FollowUpChatProvider sessionKey={activeKey} backendId={activeBackend} agentId={activeAgentId}
-      connected={followUpsConnected} messages={messages} immersive={immersive}
-      onContinue={({ sessionKey, backendId, agentId }, text) => {
-        if (document.hidden || activeKeyRef.current !== sessionKey || activeGroupIdRef.current
-          || backendOfSession(sessionKey) !== backendId || agentOf(sessionKey) !== agentId) return;
-        setInput(current => current ? current + "\n\n" + text : text);
-        focusComposer();
-      }}>
-    <ChatMediaContext.Provider value={imageContext}>
-    {citedIdea && <Suspense fallback={null}>
-      <ChatInspirationDetail key={citedIdea.id} id={citedIdea.id} citedRevision={citedIdea.revision} open={citedIdeaOpen}
-        onClose={() => setCitedIdeaOpen(false)} onOpenChangeComplete={open => { if (!open) setCitedIdea(null); }} />
-    </Suspense>}
-    {newSideChat && newSideChat.key === activeKey && !activeGroupId && <Suspense fallback={null}><BackgroundTaskModal key={`new:${activeKey}`}
+  const messageActions = <>
+    {menu && "selectedText" in menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
+      onCopy={() => copyText(menu.selectedText)} />}
+    {messageMenu && <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y} onClose={closeMenu}
+      onCopy={messageMenu.copyText || messageMenu.media.length ? () => copyText(messageMenu.copyText, messageMenu.media) : undefined}
+      onCopyContinuation={messageMenu.continuation && messageMenu.continuation.sessionKey === activeKey && !activeGroupId ? () => {
+        const source = messageMenu.continuation;
+        if (source && source.sessionKey === activeKeyRef.current && !activeGroupIdRef.current) copyText(JSON.stringify(source.reference));
+      } : undefined}
+      onQuote={messageMenu.pageTarget ? () => quotePage(messageMenu.pageTarget!)
+        : messageMenu.media.length || groupSnippet(messageMenu.group) ? () => quoteGroup(messageMenu.group, messageMenu.msgIndex, messageMenu.partIndex, messageMenu.attachmentTarget) : undefined}
+      onOpenTaskDetails={menuBackgroundTask && menuBackgroundTask.key === activeKey
+        ? () => openTaskDetails(menuBackgroundTask.taskId) : undefined}
+      onPin={messageMenu.group.msgs.some(message => message.actionId) ? () => pinGroup(messageMenu.group) : undefined}
+      pinned={messageMenu.group.msgs.some(message => message.actionId && pinnedIds.has(message.actionId))}
+      onDelete={messageMenu.group.msgs.some(message => message.actionId) ? () => deleteGroup(messageMenu.group) : undefined}
+      extra={SHOW_SESSION_FORK && menuForkEntryId && activeKey ? <button type="button" role="menuitem"
+        className="chat-ctxmenu__item" disabled={runningKeys.has(activeKey)}
+        onClick={() => { closeMenu(); void forkFromEntry(activeKey, menuForkEntryId); }}>
+        <IconFork /><span>{t("chat.advanced.forkHere")}</span>
+      </button> : undefined} />}
+  </>;
+  const chatAgent = activeKey ? {
+    id: agentOf(activeKey), name: active ? sessionName(active) : chatAgentDisplayName(agentOf(activeKey)), avatarVersion,
+  } : null;
+  const showTaskReply = taskReport.current ? () => taskReport.setExpanded(true)
+    : inReport ? () => report.setExpanded(true) : undefined;
+  const backgroundPanel = backgroundModalOpen && !activeGroupId ? (
+    <ChatReportOpenContext.Provider value={taskReport.openReport}>
+    {newSideChat && newSideChat.key === activeKey ? <Suspense fallback={null}><BackgroundTaskModal inline={inReport} onSend={showTaskReply} key={`new:${activeKey}`}
       sessionKey={newSideChat.key} taskId="" opening={newSideChat} initialFocus revision={0} Conversation={BackgroundTaskConversation}
+      agentName={chatAgent?.name}
       onStarted={task => {
         setNewSideChat(null); setBackgroundPoll(value => value + 1);
         openTaskDetails(task.taskId, true);
-      }} onClose={() => setNewSideChat(null)} /></Suspense>}
-    {openBackgroundTask && openBackgroundTask.key === activeKey && !activeGroupId ? (
+      }} onClose={() => setNewSideChat(null)} /></Suspense> : openBackgroundTask && openBackgroundTask.key === activeKey ? (
       <Suspense fallback={null}>
         <BackgroundTaskModal key={openBackgroundTask.taskId} sessionKey={openBackgroundTask.key} taskId={openBackgroundTask.taskId} sideChat={openBackgroundTask.sideChat}
-          agentName={chatAgentDisplayName(agentOf(openBackgroundTask.key))} revision={backgroundRevision} Conversation={BackgroundTaskConversation}
+          agentName={chatAgent?.name} revision={backgroundRevision} Conversation={BackgroundTaskConversation}
+          inline={inReport || !!taskReport.current} onSend={showTaskReply}
+          renderInline={taskReport.current ? content => (
+            <ReportChatSurface report={taskReport} agent={chatAgent}
+              contextLabel={t(openBackgroundTask.sideChat ? "excerpt.background" : "backgroundTask.detailTitle")}>
+              {content}
+            </ReportChatSurface>
+          ) : undefined}
           onChanged={() => {
             setBackgroundPoll(value => value + 1);
             setBackgroundApprovalRevision(value => value + 1);
           }} onClose={() => setOpenBackgroundTask(null)} />
       </Suspense>
     ) : null}
+    </ChatReportOpenContext.Provider>
+  ) : null;
+
+  return (
+    <ChatReportOpenContext.Provider value={report.openReport}>
+    <ChatInspirationOpenContext.Provider value={openCitedIdea}>
+    <ChatCronProvider backendScope={chatBackendScopeKey} enabled={connected && (!!fixedKey || viewingPinnedChat || (sidebarReadsStarted
+      && (routerLocation.pathname === "/chat" || routerLocation.pathname === "/")))
+      && enabledChatBackends.some(id => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)}>
+    <FollowUpChatProvider sessionKey={activeKey} backendId={activeBackend} agentId={activeAgentId}
+      connected={followUpsConnected} messages={messages} immersive={immersive}>
+    <ChatMediaContext.Provider value={imageContext}>
+    {citedIdea && <Suspense fallback={null}>
+      <ChatInspirationDetail key={citedIdea.id} id={citedIdea.id} citedRevision={citedIdea.revision} open={citedIdeaOpen}
+        onClose={() => setCitedIdeaOpen(false)} onOpenChangeComplete={open => { if (!open) setCitedIdea(null); }} />
+    </Suspense>}
+    {!inReport && backgroundPanel}
     {advancedProbe && advancedProbe.key === activeKey && advancedModalOpen ? (
       <Suspense fallback={null}>
         <SessionAdvancedModal
@@ -12467,7 +12728,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         </div>
       </div>
       {companion.renderComposer({ submit: () => void submitPanel(), running: activeRunInFlight, stop: () => void abortActive(),
-        waiting: !!activeKey && !!promptAttentionByKey[activeKey] })}
+        stopping: !!activePendingStop, waiting: !!activeKey && !!promptAttentionByKey[activeKey] })}
     </> : <div className="chat-shell">
       <aside className="chat-aside">
         <div className="chat-aside__head">
@@ -12485,7 +12746,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                 <IconSearch />
               </button>
               <Menu.Root modal={false}>
-                <Menu.Trigger className="chat-aside__action" title={t("common.create")} aria-label={t("common.create")}>
+                <Menu.Trigger className="chat-aside__action" data-icon-button="" title={t("common.create")} aria-label={t("common.create")}>
                   <IconPlus />
                 </Menu.Trigger>
                 <Menu.Portal>
@@ -12513,11 +12774,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           {chatList.map((item) => {
             if (item.kind === "group") {
               const gc = item.group;
+              let backgroundApproval: { sessionKey: string; taskId: string } | undefined;
+              if (backgroundApprovals.size) for (const member of gc.members) {
+                if (member.state !== "active") continue;
+                const sessionKey = `agent:${member.agentId}:group:${gc.ownerScope}:${gc.group.id}:${member.id}`;
+                const taskId = backgroundApprovals.get(sessionKey);
+                if (taskId) { backgroundApproval = { sessionKey, taskId }; break; }
+              }
               return (
                 <button
                   key={item.key}
                   className={activeGroupId === gc.group.id ? "chat-agent is-active" : "chat-agent"}
-                  onClick={() => setOpenGroup({ groupId: gc.group.id, activeKey })}
+                  onClick={() => setOpenGroup({ groupId: gc.group.id, activeKey, backgroundApproval })}
                   title={gc.group.name}
                 >
                   <GroupChatAvatar view={gc} className="chat-agent__avatar" />
@@ -12527,7 +12795,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                       <span className="chat-agent__time">{relTime(item.time, t("chat.justNow"))}</span>
                     </span>
                     <span className="chat-agent__sub">
-                      {groupChatActivity(gc) === "running" ? (
+                      {backgroundApproval ? (
+                        <span className="chat-agent__subtext is-attention">{t("backgroundTask.sidebarApproval")}</span>
+                      ) : groupChatActivity(gc) === "running" ? (
                         <ChatTypingText className="chat-agent__subtext" text={t("chat.liveStatus.running")} />
                       ) : (
                         <span className="chat-agent__subtext">{groupChatPreview(gc, t)}</span>
@@ -12606,6 +12876,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         <section className="chat-conv">
           <Suspense fallback={<div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div>}>
             <GroupChatPanel key={`${groupCacheScope}:${activeGroupId}`} groupId={activeGroupId} cache={groupPanelCache} cacheScope={groupCacheScope}
+              backgroundChat={{ Conversation: BackgroundTaskConversation, Card: BackgroundTaskCard, Modal: BackgroundTaskModal,
+                approval: currentGroup?.backgroundApproval }}
               backends={chatBackendCatalog}
               onArchived={() => { setOpenGroup(null); void refreshGroupChats(); }}
               searchTarget={currentGroup?.searchTarget}
@@ -12619,7 +12891,15 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           {recoveryCard && <div className="chat-status-notices">{recoveryCard}</div>}
         </section>
       )}
-      <section className={`chat-conv is-board-${showSessionBoard ? sessionBoardViewMode : "chat"}`} data-native-ui-surface
+      {pinnedReport && !needsReportRefresh && !pinnedKey && listLive && connected
+        && !disabledBackends.has(pinnedReport.backendId) && !degradedBackendsRef.current.has(pinnedReport.backendId)
+        && createPortal(<button className="chat-report chat-report--start" type="button" disabled={creatingReportChat}
+          onClick={startReportChat}>{t(creatingReportChat ? "chat.creatingSession" : "chat.pageArtifact.newChat")}</button>, pinnedReport.slot)}
+      <ReportChatSurface report={report} pinned={pinned} agent={chatAgent} onAsk={onAsk}
+        backgroundTasks={backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined}
+        onOpenBackgroundChat={taskId => openTaskDetails(taskId, true)}
+        background={backgroundPanel} onBack={() => { setNewSideChat(null); setOpenBackgroundTask(null); }}>
+      <section className={`chat-conv is-board-${!inReport && showSessionBoard ? sessionBoardViewMode : "chat"}`} data-native-ui-surface
         style={activeGroupId ? { display: "none" } : undefined}>
         {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
         {!active ? (
@@ -12668,7 +12948,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                 ) : (
                   <div className="chat-header__meta" title={sessionSub(active)}>{friendlySessionLabel(active, t)}</div>
                 )}
-                {!immersive && viewedSessionKey && (activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
+                {normalComposer && viewedSessionKey && (activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
                   <ChatCronStatus key={active.key} placement="header" backendId={activeBackend}
                     agentId={agentOf(active.key)} agentName={sessionName(active)} />
                 )}
@@ -12760,14 +13040,16 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
               </div>
             </div>
 
-            {messageNavigation.length >= 7 && <ChatMessageNavigator
+            <ScrollBlur className="chat-thread-blur" />
+
+            {!inReport && messageNavigation.length >= 7 && <ChatMessageNavigator
               key={JSON.stringify([activeKey, historyPager.current?.sourceId])} threadRef={threadRef}
               entries={messageNavigation} onSelect={locateChatMessage}
               loadEarlier={earlierHistory.key === activeKey && earlierHistory.cursor && searchHistoryWindowKeyRef.current !== activeKey
                 ? loadEarlierHistory : undefined}
               loadingEarlier={earlierHistory.loading} earlierFailed={earlierHistory.error} />}
 
-            {showSessionBoard && sessionBoardViewMode !== "chat" ? (
+            {!inReport && showSessionBoard && sessionBoardViewMode !== "chat" ? (
               <div className="chat-board-pane">
                 <Suspense fallback={null}>
                   <SessionBoardView
@@ -12804,9 +13086,9 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
               onDrop={supportsActiveAttachments ? onDropFiles : undefined}
               onDragOver={supportsActiveAttachments ? (e) => e.preventDefault() : undefined}
             >
-              {!immersive && slashMenuNode}
-              {!immersive && queuedMessages}
-              {!immersive && selectionTools}
+              {normalComposer && slashMenuNode}
+              {normalComposer && queuedMessages}
+              {normalComposer && selectionTools}
               {activeCaps?.runtimeFeatures?.resume === "unsupported" && <RuntimeResumeNotice />}
               {quoteBar}
               {attachments.length > 0 && (
@@ -12833,7 +13115,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                       )}
                       <button type="button" className="chat-att-x" onClick={() => removeAttachment(a.id)}
                         title={t("common.remove")} aria-label={`${t("common.remove")} ${a.name}`}>
-                        {a.kind && a.kind !== "image" && a.kind !== "video" ? <span aria-hidden="true">✕</span> : <IconRemoveAttachment />}
+                        <IconRemoveAttachment />
                       </button>
                     </div>
                   ))}
@@ -12842,7 +13124,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
               <ChatComposerTextarea
                 ref={composerRef}
                 value={input}
-                placeholder={activeWriterHint || turnPlaceholder || t("chat.composerPlaceholder", { name: sessionName(active) })}
+                placeholder={activeWriterHint || turnPlaceholder || t(inReport && !report.expanded ? "chat.pageArtifact.message" : "chat.composerPlaceholder", { name: sessionName(active) })}
                 aria-describedby={activeWriterHint ? "chat-codex-writer-status" : undefined}
                 onPaste={supportsActiveAttachments ? onPasteImages : undefined}
                 onChange={(e) => composerChange(e.target.value)}
@@ -12866,6 +13148,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
 
                     <span className={listLive ? undefined : "is-stale"}>
                       <ChatModelMenu
+                        portalInDialog={inReport}
+                        portalTo={pinned && !report.current ? "[data-pinned-reader]" : undefined}
                         buttonRef={modelButtonRef}
                         models={usesRuntimeModelPicker ? selectableModels.map(model => ({ ...model, disabled: !!runtimeModels.data && !runtimeModels.data.selection.canSwitch
                           && (model as import("../types").SessionRuntimeModel).bindingId !== runtimeModels.data?.selection.bindingId })) : selectableModels}
@@ -12879,7 +13163,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                         loadError={usesRuntimeModelPicker ? runtimeModels.error : modelsError}
                         onRefresh={refreshModelMenu}
                         disabled={nativeModelSelectionDisabled}
-                        recoveryRequiredTokens={immersive ? undefined : recoveryRequiredTokens}
+                        recoveryRequiredTokens={normalComposer ? recoveryRequiredTokens : undefined}
                         onDismissRecovery={dismissModelRecovery}
                       />
                     </span>
@@ -12892,28 +13176,29 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
                       onSelect={(option) => { void changePermissionMode(option); }}
                       disabled={!connected}
                     />
-                    {!immersive && contextIndicator}
+                    {normalComposer && contextIndicator}
                   </div>
                 </div>
                 <div className="chat-composer__right">
                   {supportsActiveAttachments && (
                     <button
-                      className="chat-iconbtn"
+                      className="chat-iconbtn" data-icon-button=""
                       onClick={() => fileInputRef.current?.click()}
                       title={t(activeCaps?.attachments.file || activeCaps?.attachments.pdf ? "chat.attachFile" : "chat.attachImage")}
                     >
                       <IconClip />
                     </button>
                   )}
-                  {activeRunInFlight ? (
+                  {activeRunInFlight || activePendingStop ? (
                     <button
                       type="button"
                       className="chat-iconbtn chat-send chat-stop"
                       onClick={abortActive}
                       disabled={activeRecoveryRequired || serviceRecoveryBusy || !!activePendingStop || (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)}
-                      title={t("chat.stopGenerating")}
+                      aria-busy={!!activePendingStop}
+                      title={t(activePendingStop ? "chat.stopping" : "chat.stopGenerating")}
                     >
-                      <IconStop />
+                      <IconStop pending={!!activePendingStop} />
                     </button>
                   ) : (
                     <button
@@ -12933,8 +13218,10 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
             </div>
           </>
         )}
-        {!immersive && statusNotices && <div className="chat-status-notices">{statusNotices}</div>}
+        {normalComposer && statusNotices && <div className="chat-status-notices">{statusNotices}</div>}
       </section>
+      {inReport && messageActions}
+      </ReportChatSurface>
     </div>}
     </GroupMemberConnectionContext.Provider>
     {/* 右键菜单：提升到 Fragment 顶层（.chat-shell 外）供普通/沉浸两模式共用——
@@ -12977,27 +13264,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
         />
       </Suspense>
     )}
-    {menu && "selectedText" in menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
-      onCopy={() => copyText(menu.selectedText)} />}
-    {messageMenu && <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y} onClose={closeMenu}
-      onCopy={messageMenu.copyText || messageMenu.media.length ? () => copyText(messageMenu.copyText, messageMenu.media) : undefined}
-      onCopyContinuation={messageMenu.continuation && messageMenu.continuation.sessionKey === activeKey && !activeGroupId ? () => {
-        const source = messageMenu.continuation;
-        if (source && source.sessionKey === activeKeyRef.current && !activeGroupIdRef.current) copyText(JSON.stringify(source.reference));
-      } : undefined}
-      onQuote={messageMenu.pageTarget ? () => quotePage(messageMenu.pageTarget!)
-        : messageMenu.media.length || groupSnippet(messageMenu.group) ? () => quoteGroup(messageMenu.group, messageMenu.msgIndex, messageMenu.partIndex, messageMenu.attachmentTarget) : undefined}
-      onOpenTaskDetails={menuBackgroundTask && menuBackgroundTask.key === activeKey
-        ? () => openTaskDetails(menuBackgroundTask.taskId) : undefined}
-      onPin={messageMenu.group.msgs.some(message => message.actionId) ? () => pinGroup(messageMenu.group) : undefined}
-      pinned={messageMenu.group.msgs.some(message => message.actionId && pinnedIds.has(message.actionId))}
-      onDelete={messageMenu.group.msgs.some(message => message.actionId) ? () => deleteGroup(messageMenu.group) : undefined}
-      extra={SHOW_SESSION_FORK && menuForkEntryId && activeKey ? <button type="button" role="menuitem"
-        className="chat-ctxmenu__item" disabled={runningKeys.has(activeKey)}
-        onClick={() => { closeMenu(); void forkFromEntry(activeKey, menuForkEntryId); }}>
-        <IconFork /><span>{t("chat.advanced.forkHere")}</span>
-      </button> : undefined} />}
-
+    {!inReport && messageActions}
     {immersive && (
       <Suspense fallback={null}>
         <ImmersiveChat
@@ -13008,7 +13275,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           onHistoryInput={onThreadHistoryInput}
           onLeaveHistoryTop={() => setHistoryBoundaryKey(null)}
           historyControl={historyControl}
-          approvalTarget={activePluginConversation && <McpApprovalTarget immersive conversation={activePluginConversation}
+          approvalTarget={!inReport && activePluginConversation && <McpApprovalTarget immersive conversation={activePluginConversation}
             agentName={active ? sessionName(active) : undefined}
             enabled={routerLocation.pathname === "/chat" && !activeGroupId && historyVisible} />}
           unreadAnchor={unreadAnchor ?? undefined}
@@ -13023,20 +13290,24 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           }}
           sending={activeRunInFlight}
           abortActive={abortActive}
+          stopping={!!activePendingStop}
           hasActiveSession={!!active}
           canSend={activeSendReady}
           writerHint={activeWriterHint}
           turnPlaceholder={turnPlaceholder}
           queuedMessages={queuedMessages}
-          selectionTools={selectionTools}
+          selectionTools={inReport ? null : selectionTools}
           hasExcerpts={draftExcerpts.length > 0}
           recoveryNotice={recoveryNotice}
           statusNotices={statusNotices}
           abortDisabled={activeRecoveryRequired || serviceRecoveryBusy || !!activePendingStop || (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)}
-          slashMenu={slashMenuNode}
-          planDock={planDock}
+          slashMenu={inReport ? null : slashMenuNode}
+          planDock={inReport ? null : planDock}
           slashOpen={slashOpen}
-          connectionRequests={activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) ? <Suspense fallback={null}><ChatConnectionRequests key={`immersive:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={immersive && !activeGroupId && routerLocation.pathname === "/chat"} /></Suspense> : null}
+          connectionRequests={<>
+            {immersive && watchRequests}
+            {activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) ? <Suspense fallback={null}><ChatConnectionRequests key={`immersive:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={immersive && !activeGroupId && routerLocation.pathname === "/chat"} /></Suspense> : null}
+          </>}
           attachments={attachments}
           removeAttachment={removeAttachment}
           quoteText={quote && quote.key === activeKey ? quote.text : null}
@@ -13059,7 +13330,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           sessionLabel={active?.label ?? ""}
           onRenameSubmit={(label) => void renameSessionTo(label)}
           onDelete={deleteActiveSession}
-          openLightbox={(src: string, kind?: "image" | "video", alt?: string) => setLightbox({ src, kind: kind ?? "image", alt })}
+          openLightbox={setLightbox}
           revealAttachmentFile={revealAttachmentFile}
           lightboxOpen={!!lightbox}
           onRespondPrompt={respondPrompt}
@@ -13085,7 +13356,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
           permissionSelectionDisabled={!connected}
           listLive={listLive}
           thinkingControl={effortControl ? { key: effortControlKey, props: effortControl } : undefined}
-          contextIndicator={contextIndicator}
+          contextIndicator={inReport ? null : contextIndicator}
           listening={listening}
           toggleTalk={toggleTalk}
           sttSupported={sttSupported}
@@ -13098,6 +13369,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion }: {
     </FollowUpChatProvider>
     </ChatCronProvider>
     </ChatInspirationOpenContext.Provider>
+    </ChatReportOpenContext.Provider>
   );
 }
 
@@ -13523,9 +13795,10 @@ export function createChatPageTestFixture(options: {
   return fixture;
 }
 
-export default function ChatPage({ testDeps, serviceNeedsApplicationsFolder = false }: {
+export default function ChatPage({ testDeps, serviceNeedsApplicationsFolder = false, pinnedReport }: {
   testDeps?: ChatPageTestDeps;
   serviceNeedsApplicationsFolder?: boolean;
+  pinnedReport?: PinnedReportHost | null;
 } = {}) {
-  return testDeps ? <ChatPageHistoryFixture deps={testDeps} /> : <ChatPageApp serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} />;
+  return testDeps ? <ChatPageHistoryFixture deps={testDeps} /> : <ChatPageApp serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} pinnedReport={pinnedReport} />;
 }

@@ -1,5 +1,6 @@
 import { useLayoutEffect, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
+import { IconClose } from "../../components/ActionIcons";
 import { useTranslation } from "react-i18next";
 import styles from "./ImmersiveOverlay.module.css";
 
@@ -42,7 +43,7 @@ export default function ImmersiveOverlay({ title, heading, onClose, children }: 
               <Dialog.Title className={styles.title}>{title}</Dialog.Title>
             )}
             <Dialog.Close className={styles.close} aria-label={t("common.close")} title={t("common.close")}>
-              <span aria-hidden="true">×</span>
+              <IconClose size={18} />
             </Dialog.Close>
           </div>
           <div className={heading ? `${styles.body} ${styles.tabbed}` : styles.body}>{children}</div>
