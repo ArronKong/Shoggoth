@@ -96,11 +96,14 @@ test("notification follows journal fsync, manifest commit and current file ident
       target.fsyncSync(fd);
       const file = descriptors.get(fd);
       if (file?.endsWith("events.jsonl")) trace.push("journal-fsync");
-      if (file?.endsWith(path.join("transcripts", "session-1"))) trace.push("manifest-parent-fsync");
+      if (file?.endsWith(path.join("transcripts", "session-1"))) {
+        trace.push(trace.includes("usage-summary-rename") ? "usage-summary-parent-fsync" : "manifest-parent-fsync");
+      }
     };
     if (key === "renameSync") return (from, to) => {
       target.renameSync(from, to);
       if (to.endsWith("manifest.json")) trace.push("manifest-rename");
+      if (to.endsWith("usage-summary.json")) trace.push("usage-summary-rename");
     };
     return Reflect.get(target, key);
   } });
@@ -122,7 +125,14 @@ test("notification follows journal fsync, manifest commit and current file ident
     append(store);
     assert.equal(changes.length, 0, "listeners run after the append caller returns");
     await drain();
-    assert.deepEqual(trace, ["journal-fsync", "manifest-rename", "manifest-parent-fsync", "listener"]);
+    assert.deepEqual(trace, [
+      "journal-fsync",
+      "manifest-rename",
+      "manifest-parent-fsync",
+      "usage-summary-rename",
+      "usage-summary-parent-fsync",
+      "listener",
+    ]);
     assert.equal(changes.length, 1);
     assert.deepEqual(Object.keys(changes[0]).sort(),
       ["eventId", "lastEventSeq", "profileId", "revision", "sessionId", "sourceIdentity", "type"]);
