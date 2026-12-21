@@ -20,7 +20,9 @@ export default function AgentAvatar(props: AgentAvatarProps) {
 }
 
 function AvatarImage({ className, loading, grayscale, src }: AgentAvatarProps & { src: string }) {
-  const [state, setState] = useState<"loading" | "loaded" | "fallback">(src ? "loading" : "fallback");
+  const [state, setState] = useState<"loading" | "loaded" | "fallback">(
+    src ? "loading" : "fallback",
+  );
   const imageRef = useRef<HTMLImageElement>(null);
   useLayoutEffect(() => {
     // Cached images can be ready at mount; avoid painting a fallback over them.

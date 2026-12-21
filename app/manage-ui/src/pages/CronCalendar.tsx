@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { UnifiedCronJob } from "../types";
-import { occurrencesOnDay, hourlyOccurrencesOnDay, type DayOccurrences } from "../lib/cronOccurrences";
+import {
+  occurrencesOnDay,
+  hourlyOccurrencesOnDay,
+  type DayOccurrences,
+} from "../lib/cronOccurrences";
 
 const VISIBLE_CHIPS = 3; // month-view chips per day before "+N"
 const MAX_PER_CELL = 5; // week-view event rows per hour-cell before folding
@@ -35,7 +39,8 @@ export function startOfMonth(d: Date): Date {
 // 日历自身，导出成纯函数由 CronPage 驱动受控的 cursor。
 export function shiftCalendarCursor(cursor: Date, mode: CalendarMode, delta: number): Date {
   if (mode === "month") return new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1);
-  if (mode === "week") return new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + delta * 7);
+  if (mode === "week")
+    return new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + delta * 7);
   return new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + delta);
 }
 
@@ -44,11 +49,19 @@ export function calendarRangeTitle(cursor: Date, mode: CalendarMode, t: TFunctio
     return t("cron.calMonthTitle", { year: cursor.getFullYear(), month: cursor.getMonth() + 1 });
   }
   if (mode === "week") {
-    const start = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - cursor.getDay());
+    const start = new Date(
+      cursor.getFullYear(),
+      cursor.getMonth(),
+      cursor.getDate() - cursor.getDay(),
+    );
     const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
     return `${start.getMonth() + 1}.${start.getDate()} - ${end.getMonth() + 1}.${end.getDate()}`;
   }
-  return t("cron.calDayTitle", { year: cursor.getFullYear(), month: cursor.getMonth() + 1, day: cursor.getDate() });
+  return t("cron.calDayTitle", {
+    year: cursor.getFullYear(),
+    month: cursor.getMonth() + 1,
+    day: cursor.getDate(),
+  });
 }
 function sameDay(a: Date, b: Date): boolean {
   return (
@@ -96,6 +109,7 @@ function hourBuckets(cell: DayCell): Map<number, JobGroup[]> {
   for (const e of cell.entries) {
     for (const [h, { first, count }] of hourlyOccurrencesOnDay(e.job, cell.date)) {
       let groups = byHour.get(h);
+      // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
       if (!groups) byHour.set(h, (groups = []));
       groups.push({ job: e.job, time: first, count });
     }
@@ -188,14 +202,26 @@ export default function CronCalendar({
       const offset = first.getDay(); // Sunday-start grid
       const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - offset);
       for (let i = 0; i < 42; i += 1) {
-        const date = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+        const date = new Date(
+          gridStart.getFullYear(),
+          gridStart.getMonth(),
+          gridStart.getDate() + i,
+        );
         out.push(buildCell(date, date.getMonth() === cursor.getMonth()));
       }
     } else if (mode === "week") {
       const offset = cursor.getDay();
-      const gridStart = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - offset);
+      const gridStart = new Date(
+        cursor.getFullYear(),
+        cursor.getMonth(),
+        cursor.getDate() - offset,
+      );
       for (let i = 0; i < 7; i += 1) {
-        const date = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+        const date = new Date(
+          gridStart.getFullYear(),
+          gridStart.getMonth(),
+          gridStart.getDate() + i,
+        );
         out.push(buildCell(date, true));
       }
     } else if (mode === "day") {
@@ -205,12 +231,10 @@ export default function CronCalendar({
   }, [jobs, cursor, mode]);
 
   // Per-day hour buckets for the time views.
-  const dayBuckets = useMemo(
-    () => (mode === "month" ? [] : cells.map(hourBuckets)),
-    [cells, mode],
-  );
+  const dayBuckets = useMemo(() => (mode === "month" ? [] : cells.map(hourBuckets)), [cells, mode]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve baseline hook dependencies
   useLayoutEffect(() => {
-    setExpanded((previous) => previous.size ? new Set() : previous);
+    setExpanded((previous) => (previous.size ? new Set() : previous));
     const viewport = scrollRef.current;
     if (mode === "month" || !viewport) return;
     const rows = viewport.querySelectorAll<HTMLElement>(".cal-hrow");
@@ -220,7 +244,11 @@ export default function CronCalendar({
       if (!viewport.clientHeight) return;
       // 窗口变高时浏览器会自动收紧滚动上限。只在用户已滚离上次定位时停止居中。
       const limit = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-      if (lastScrollTop !== undefined && Math.abs(viewport.scrollTop - Math.min(lastScrollTop, limit)) > 1) return;
+      if (
+        lastScrollTop !== undefined &&
+        Math.abs(viewport.scrollTop - Math.min(lastScrollTop, limit)) > 1
+      )
+        return;
       const time = nowRef.current;
       const row = rows[time.getHours()].getBoundingClientRect();
       const line = row.top + row.height * (time.getMinutes() / 60);
@@ -233,7 +261,9 @@ export default function CronCalendar({
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(centerNow);
     observer.observe(viewport);
-    rows.forEach((row) => observer.observe(row));
+    rows.forEach((row) => {
+      observer.observe(row);
+    });
     return () => observer.disconnect();
   }, [mode, cursor]);
 
@@ -268,7 +298,9 @@ export default function CronCalendar({
       const fit = (h: number) => Math.max(1, Math.floor((h + gap) / (chipH + gap)));
       const next = { full: fit(box), withMore: fit(box - moreH - gap) };
       // 值没变就返回同一引用，避免 ResizeObserver → setState → 布局 的自激循环。
-      setChipFit((prev) => (prev.full === next.full && prev.withMore === next.withMore ? prev : next));
+      setChipFit((prev) =>
+        prev.full === next.full && prev.withMore === next.withMore ? prev : next,
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -287,6 +319,7 @@ export default function CronCalendar({
   // tooltip; the ×N badge stays for jobs that fire several times within the hour.
   const renderEvent = (g: JobGroup) => (
     <button
+      type="button"
       key={`${g.job.id}-${g.time}`}
       className={
         `cal-ev cal-ev-${g.job.backendId}` +
@@ -324,31 +357,48 @@ export default function CronCalendar({
               (sameDay(cell.date, today) ? " cal-today" : "");
             return (
               <div key={cell.date.toISOString()} className={cls}>
+                {/* biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure */}
                 <div
                   className="cal-day"
                   role="button"
                   tabIndex={0}
                   title={t("cron.calViewDay")}
                   onClick={() => goToDay(cell.date)}
-                  onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); goToDay(cell.date); } }}
+                  onKeyDown={(ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                      ev.preventDefault();
+                      goToDay(cell.date);
+                    }
+                  }}
                 >
                   {cell.date.getDate()}
                 </div>
                 <div className="cal-chips">
                   {visible.map((e) => (
+                    // biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure
                     <span
                       key={e.job.id}
                       className={
                         `cal-chip cal-chip-${e.job.backendId}` +
                         (e.job.enabled ? "" : " cal-chip-off") +
                         (e.first < today.getTime() ? " is-past" : "") +
-                        (nextUp && e.job.id === nextUp.id && sameDay(cell.date, new Date(nextUp.at)) ? " is-next" : "")
+                        (nextUp && e.job.id === nextUp.id && sameDay(cell.date, new Date(nextUp.at))
+                          ? " is-next"
+                          : "")
                       }
                       title={chipTitle(e, t)}
                       role="button"
                       tabIndex={0}
-                      onClick={(ev) => { ev.stopPropagation(); onJobClick?.(e.job, e.first); }}
-                      onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onJobClick?.(e.job, e.first); } }}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        onJobClick?.(e.job, e.first);
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" || ev.key === " ") {
+                          ev.preventDefault();
+                          onJobClick?.(e.job, e.first);
+                        }
+                      }}
                     >
                       <span className="cal-chip-time">{fmtHM(e.first)}</span>
                       <span className="cal-chip-name">{e.job.name}</span>
@@ -356,13 +406,19 @@ export default function CronCalendar({
                     </span>
                   ))}
                   {extra > 0 && (
+                    // biome-ignore lint/a11y/useSemanticElements: preserve baseline DOM element structure
                     <span
                       className="cal-more"
                       role="button"
                       tabIndex={0}
                       title={t("cron.calViewDay")}
                       onClick={() => goToDay(cell.date)}
-                      onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); goToDay(cell.date); } }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" || ev.key === " ") {
+                          ev.preventDefault();
+                          goToDay(cell.date);
+                        }
+                      }}
                     >
                       +{extra}
                     </span>
@@ -402,19 +458,34 @@ export default function CronCalendar({
                     const isNow = sameDay(cell.date, today) && h === nowHour;
                     return (
                       <div
+                        // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
                         key={ci}
                         className={"cal-hcell" + (isNow ? " is-now" : "")}
                         // 当前时间线按分钟落在小时格内的比例定位（CSS 画线，这里只给位置）。
-                        style={isNow ? ({ "--cal-now-at": `${(today.getMinutes() / 60) * 100}%` } as CSSProperties) : undefined}
+                        style={
+                          isNow
+                            ? ({
+                                "--cal-now-at": `${(today.getMinutes() / 60) * 100}%`,
+                              } as CSSProperties)
+                            : undefined
+                        }
                       >
                         {shown.map(renderEvent)}
                         {hidden > 0 && (
-                          <button className="cal-hmore" onClick={() => toggleCell(key)}>
+                          <button
+                            type="button"
+                            className="cal-hmore"
+                            onClick={() => toggleCell(key)}
+                          >
                             {t("cron.calMorePlus", { count: hidden })}
                           </button>
                         )}
                         {isOpen && groups.length > MAX_PER_CELL && (
-                          <button className="cal-hless" onClick={() => toggleCell(key)}>
+                          <button
+                            type="button"
+                            className="cal-hless"
+                            onClick={() => toggleCell(key)}
+                          >
                             {t("cron.calCollapse")}
                           </button>
                         )}

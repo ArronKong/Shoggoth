@@ -8,14 +8,16 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const { atomicWritePrivateFile } = require(path.join(ROOT, "app", "agent-service", "private-file.js"));
+const { atomicWritePrivateFile } = require(
+  path.join(ROOT, "app", "agent-service", "private-file.js"),
+);
 
 let AccountAuthStateStore;
 let moduleLoadError = null;
 try {
-  ({ AccountAuthStateStore } = require(path.join(
-    ROOT, "app", "agent-service", "account-auth-state-store.js",
-  )));
+  ({ AccountAuthStateStore } = require(
+    path.join(ROOT, "app", "agent-service", "account-auth-state-store.js"),
+  ));
 } catch (error) {
   moduleLoadError = error;
 }
@@ -23,9 +25,9 @@ let AccountAuthManager;
 let stableAccountRead;
 let managerLoadError = null;
 try {
-  ({ AccountAuthManager, stableAccountRead } = require(path.join(
-    ROOT, "app", "agent-service", "account-auth-manager.js",
-  )));
+  ({ AccountAuthManager, stableAccountRead } = require(
+    path.join(ROOT, "app", "agent-service", "account-auth-manager.js"),
+  ));
 } catch (error) {
   managerLoadError = error;
 }
@@ -33,7 +35,9 @@ try {
 const tests = [];
 const fixtureRoots = new Set();
 const pendingFixtureRoots = new Set();
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixturePaths(prefix = "shoggoth-account-auth-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -51,7 +55,10 @@ test("AccountAuthStateStore 模块与固定非敏感状态路径可用", () => {
   assert.ifError(moduleLoadError);
   assert.equal(typeof AccountAuthStateStore, "function");
   const paths = fixturePaths();
-  assert.equal(paths.accountAuthStateV2Path, path.join(paths.stateDir, "account-auth-state-v2.json"));
+  assert.equal(
+    paths.accountAuthStateV2Path,
+    path.join(paths.stateDir, "account-auth-state-v2.json"),
+  );
 });
 
 function waitingSession(runtimeAccountId = "runtime-auth") {
@@ -73,14 +80,23 @@ test("状态容器仅保存严格非敏感摘要并以 0600 原子跨重启恢�
   assert.deepEqual(first.put(waitingSession()), waitingSession());
   assert.equal(fs.statSync(paths.accountAuthStateV2Path).mode & 0o777, 0o600);
   const serialized = fs.readFileSync(paths.accountAuthStateV2Path, "utf8");
-  for (const forbidden of ["loginId", "authUrl", "verificationUrl", "userCode", "email", "token", "apiKey"]) {
+  for (const forbidden of [
+    "loginId",
+    "authUrl",
+    "verificationUrl",
+    "userCode",
+    "email",
+    "token",
+    "apiKey",
+  ]) {
     assert.equal(serialized.includes(forbidden), false, forbidden);
   }
   const canary = "account-state-secret-canary";
   assert.throws(
     () => first.put({ ...waitingSession(), authUrl: `https://example.test/${canary}` }),
-    (error) => error.code === "AUTH_STATE_INVALID"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
+    (error) =>
+      error.code === "AUTH_STATE_INVALID" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(canary),
   );
   assert.equal(fs.readFileSync(paths.accountAuthStateV2Path, "utf8").includes(canary), false);
 
@@ -143,15 +159,13 @@ test("close 持久化 active→interrupted 若提交不确定则 poison 当前 S
   });
   store.open();
   store.put(waitingSession("runtime-close"));
-  await assert.rejects(
-    store.close(),
-    (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN",
-  );
+  await assert.rejects(store.close(), (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN");
   for (const action of [
     () => store.get("runtime-close"),
     () => store.list(),
     () => store.put(waitingSession("runtime-after-poison")),
-  ]) assert.throws(action, (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN");
+  ])
+    assert.throws(action, (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN");
 });
 
 test("AccountAuthManager 模块可用", () => {
@@ -160,13 +174,16 @@ test("AccountAuthManager 模块可用", () => {
 });
 
 test("Bedrock account 摘要统一使用 usesCodexManagedCredentials boolean", () => {
-  assert.deepEqual(stableAccountRead({
-    account: { type: "amazonBedrock", usesCodexManagedCredentials: true },
-    requiresOpenaiAuth: false,
-  }), {
-    account: { type: "amazonBedrock", usesCodexManagedCredentials: true },
-    requiresOpenaiAuth: false,
-  });
+  assert.deepEqual(
+    stableAccountRead({
+      account: { type: "amazonBedrock", usesCodexManagedCredentials: true },
+      requiresOpenaiAuth: false,
+    }),
+    {
+      account: { type: "amazonBedrock", usesCodexManagedCredentials: true },
+      requiresOpenaiAuth: false,
+    },
+  );
 });
 
 class FakeAuthHost {
@@ -213,7 +230,11 @@ class FakeAuthHost {
 
   emitAuth(event) {
     for (const listener of this.authListeners) {
-      try { listener(event); } catch (error) { this.authSubscriberErrors.push(error); }
+      try {
+        listener(event);
+      } catch (error) {
+        this.authSubscriberErrors.push(error);
+      }
     }
   }
 
@@ -327,22 +348,29 @@ test("Manager 核心按 Account key 且两个 Profile facade 共享同一登录�
     updatedAt: 900,
     errorCode: null,
   });
-  assert.deepEqual((await manager.read({ runtimeAccountId: "account-shared" })).login,
-    (await manager.readForProfile({ runtimeProfileId: "profile-a" })).login);
-  assert.deepEqual(await manager.loginCancelForProfile({
-    runtimeProfileId: "profile-b",
-    requestId: "request-shared",
-  }), { requestId: "request-shared", status: "canceled" });
+  assert.deepEqual(
+    (await manager.read({ runtimeAccountId: "account-shared" })).login,
+    (await manager.readForProfile({ runtimeProfileId: "profile-a" })).login,
+  );
+  assert.deepEqual(
+    await manager.loginCancelForProfile({
+      runtimeProfileId: "profile-b",
+      requestId: "request-shared",
+    }),
+    { requestId: "request-shared", status: "canceled" },
+  );
   assert.deepEqual(pool.stopCalls, ["profile-canonical"]);
-  assert.deepEqual(stateStore.list(), [{
-    requestId: "request-shared",
-    runtimeAccountId: "account-shared",
-    mode: "browser",
-    status: "canceled",
-    createdAt: 900,
-    updatedAt: 900,
-    errorCode: null,
-  }]);
+  assert.deepEqual(stateStore.list(), [
+    {
+      requestId: "request-shared",
+      runtimeAccountId: "account-shared",
+      mode: "browser",
+      status: "canceled",
+      createdAt: 900,
+      updatedAt: 900,
+      errorCode: null,
+    },
+  ]);
   const serialized = fs.readFileSync(paths.accountAuthStateV2Path, "utf8");
   assert.equal(serialized.includes("profile-a"), false);
   assert.equal(serialized.includes("profile-b"), false);
@@ -368,7 +396,10 @@ test("Manager 启动浏览器/设备码登录并只返回与持久化稳定非 P
   });
   manager.open();
 
-  const browser = await manager.loginStart({ runtimeProfileId: "runtime-browser", mode: "browser" });
+  const browser = await manager.loginStart({
+    runtimeProfileId: "runtime-browser",
+    mode: "browser",
+  });
   assert.deepEqual(browser, {
     requestId: "request-browser",
     mode: "browser",
@@ -376,7 +407,10 @@ test("Manager 启动浏览器/设备码登录并只返回与持久化稳定非 P
     loginId: "login-1",
     authUrl: "https://auth.example.test/login",
   });
-  const device = await manager.loginStart({ runtimeProfileId: "runtime-device", mode: "deviceCode" });
+  const device = await manager.loginStart({
+    runtimeProfileId: "runtime-device",
+    mode: "deviceCode",
+  });
   assert.deepEqual(device, {
     requestId: "request-device",
     mode: "deviceCode",
@@ -399,9 +433,15 @@ test("Manager 启动浏览器/设备码登录并只返回与持久化稳定非 P
 
   const serialized = fs.readFileSync(paths.accountAuthStateV2Path, "utf8");
   for (const forbidden of [
-    "login-1", "login-2", "auth.example.test", "ABCD-EFGH",
-    "private@example.test", "Private Person", "account-token-canary",
-  ]) assert.equal(serialized.includes(forbidden), false, forbidden);
+    "login-1",
+    "login-2",
+    "auth.example.test",
+    "ABCD-EFGH",
+    "private@example.test",
+    "Private Person",
+    "account-token-canary",
+  ])
+    assert.equal(serialized.includes(forbidden), false, forbidden);
   await manager.close();
   await stateStore.close();
 });
@@ -546,7 +586,10 @@ test("Manager 将 active Host crash 明确持久化为 interrupted", async () =>
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(stateStore.get("runtime-crash").status, "interrupted");
   assert.equal(stateStore.get("runtime-crash").errorCode, "HOST_TERMINATED");
-  assert.equal(fs.readFileSync(paths.accountAuthStateV2Path, "utf8").includes(crash.message), false);
+  assert.equal(
+    fs.readFileSync(paths.accountAuthStateV2Path, "utf8").includes(crash.message),
+    false,
+  );
   await manager.close();
   await stateStore.close();
 });
@@ -574,12 +617,14 @@ test("account/updated 只触发重新 read 并发布稳定有界摘要", async (
     unknownRaw: "notification-secret-canary",
   });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(events, [{
-    type: "auth.updated",
-    runtimeAccountId: "runtime-update",
-    account: { type: "chatgpt", planType: "plus" },
-    requiresOpenaiAuth: true,
-  }]);
+  assert.deepEqual(events, [
+    {
+      type: "auth.updated",
+      runtimeAccountId: "runtime-update",
+      account: { type: "chatgpt", planType: "plus" },
+      requiresOpenaiAuth: true,
+    },
+  ]);
   assert.equal(JSON.stringify(events).includes("private@example.test"), false);
   assert.equal(JSON.stringify(events).includes("notification-secret-canary"), false);
   assert.equal(host.calls.filter(([method]) => method === "read").length, 1);
@@ -594,7 +639,9 @@ test("登录成功在解绑 Host 后失效 RuntimeAccount，完成前不释放 a
   const host = new FakeAuthHost();
   const admission = new FakeRuntimeAccountAdmission();
   let releaseInvalidation;
-  const invalidationGate = new Promise((resolve) => { releaseInvalidation = resolve; });
+  const invalidationGate = new Promise((resolve) => {
+    releaseInvalidation = resolve;
+  });
   const invalidations = [];
   const manager = new AccountAuthManager({
     stateStore,
@@ -627,21 +674,29 @@ test("登录成功在解绑 Host 后失效 RuntimeAccount，完成前不释放 a
   assert.equal(manager.active.size, 0);
   assert.equal(manager.bindings.size, 0);
   assert.notEqual(admission.mutation, null);
-  assert.deepEqual(admission.calls.map(([method]) => method), ["begin"]);
-  assert.deepEqual(invalidations, [{
-    runtimeAccountId: "account-login-invalidate",
-    binding: {
-      runtime: "codex",
-      runtimeProfileId: "profile-canonical",
+  assert.deepEqual(
+    admission.calls.map(([method]) => method),
+    ["begin"],
+  );
+  assert.deepEqual(invalidations, [
+    {
       runtimeAccountId: "account-login-invalidate",
+      binding: {
+        runtime: "codex",
+        runtimeProfileId: "profile-canonical",
+        runtimeAccountId: "account-login-invalidate",
+      },
+      reason: "login-succeeded",
     },
-    reason: "login-succeeded",
-  }]);
+  ]);
 
   releaseInvalidation();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(admission.mutation, null);
-  assert.deepEqual(admission.calls.map(([method]) => method), ["begin", "finish"]);
+  assert.deepEqual(
+    admission.calls.map(([method]) => method),
+    ["begin", "finish"],
+  );
   assert.equal(stateStore.get("account-login-invalidate").status, "succeeded");
   await manager.close();
   await stateStore.close();
@@ -666,8 +721,9 @@ test("登录成功后的 RuntimeAccount 失效失败会 poison 且保留 admissi
   manager.open();
   const terminated = assert.rejects(
     manager.terminated,
-    (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN"
-      && !error.message.includes("private invalidation detail"),
+    (error) =>
+      error.code === "AUTH_STATE_COMMIT_UNCERTAIN" &&
+      !error.message.includes("private invalidation detail"),
   );
   await manager.loginStart({
     runtimeProfileId: "runtime-login-invalidate-failure",
@@ -683,15 +739,19 @@ test("登录成功后的 RuntimeAccount 失效失败会 poison 且保留 admissi
 
   assert.equal(stateStore.get("runtime-login-invalidate-failure").status, "succeeded");
   assert.notEqual(admission.mutation, null);
-  assert.deepEqual(admission.calls.map(([method]) => method), ["begin"]);
+  assert.deepEqual(
+    admission.calls.map(([method]) => method),
+    ["begin"],
+  );
   await assert.rejects(
     manager.read({ runtimeProfileId: "runtime-login-invalidate-failure" }),
     (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN",
   );
   await assert.rejects(
     manager.close(),
-    (error) => error.code === "AUTH_MANAGER_CLOSE_FAILED"
-      && error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
+    (error) =>
+      error.code === "AUTH_MANAGER_CLOSE_FAILED" &&
+      error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
   );
   await stateStore.close();
 });
@@ -701,7 +761,9 @@ test("start response 未到时 cancel 终止 Host 且晚到 response 不复活�
   const stateStore = new AccountAuthStateStore({ paths, now: () => 7_000 });
   stateStore.open();
   let releaseStart;
-  const startGate = new Promise((resolve) => { releaseStart = resolve; });
+  const startGate = new Promise((resolve) => {
+    releaseStart = resolve;
+  });
   const host = new FakeAuthHost({ startHook: () => startGate });
   const pool = new FakeRuntimePool(host);
   pool.stopHook = () => host.resolveTerminated();
@@ -712,15 +774,24 @@ test("start response 未到时 cancel 终止 Host 且晚到 response 不复活�
     randomUUID: () => "request-start-cancel",
   });
   manager.open();
-  const starting = manager.loginStart({ runtimeProfileId: "runtime-start-cancel", mode: "browser" });
-  const startingRejected = assert.rejects(starting, (error) => error.code === "AUTH_LOGIN_CANCELED");
+  const starting = manager.loginStart({
+    runtimeProfileId: "runtime-start-cancel",
+    mode: "browser",
+  });
+  const startingRejected = assert.rejects(
+    starting,
+    (error) => error.code === "AUTH_LOGIN_CANCELED",
+  );
   while (stateStore.get("runtime-start-cancel")?.status !== "starting") {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  assert.deepEqual(await manager.loginCancel({
-    runtimeProfileId: "runtime-start-cancel",
-    requestId: "request-start-cancel",
-  }), { requestId: "request-start-cancel", status: "canceled" });
+  assert.deepEqual(
+    await manager.loginCancel({
+      runtimeProfileId: "runtime-start-cancel",
+      requestId: "request-start-cancel",
+    }),
+    { requestId: "request-start-cancel", status: "canceled" },
+  );
   assert.deepEqual(pool.stopCalls, ["runtime-start-cancel"]);
   assert.equal(host.listeners.size, 0);
   assert.equal(host.authListeners.size, 0);
@@ -737,7 +808,9 @@ test("login/start 永不返回时有界 stop Host，晚 response 不复活且不
   const stateStore = new AccountAuthStateStore({ paths, now: () => 7_500 });
   stateStore.open();
   let releaseStart;
-  const startGate = new Promise((resolve) => { releaseStart = resolve; });
+  const startGate = new Promise((resolve) => {
+    releaseStart = resolve;
+  });
   const host = new FakeAuthHost({ startHook: () => startGate });
   const pool = new FakeRuntimePool(host);
   pool.stopHook = () => host.resolveTerminated();
@@ -752,10 +825,15 @@ test("login/start 永不返回时有界 stop Host，晚 response 不复活且不
       timeoutCallback = callback;
       return { unref() {} };
     },
-    clearTimeout() { clears += 1; },
+    clearTimeout() {
+      clears += 1;
+    },
   });
   manager.open();
-  const starting = manager.loginStart({ runtimeProfileId: "runtime-start-timeout", mode: "deviceCode" });
+  const starting = manager.loginStart({
+    runtimeProfileId: "runtime-start-timeout",
+    mode: "deviceCode",
+  });
   const startingRejected = assert.rejects(starting, (error) => error.code === "AUTH_LOGIN_TIMEOUT");
   while (stateStore.get("runtime-start-timeout")?.status !== "starting") {
     await new Promise((resolve) => setImmediate(resolve));
@@ -799,7 +877,9 @@ test("terminal 写与 stop 双失败仍在 start 前和已有 loginId 路径解�
       },
     };
     let releaseStart;
-    const startGate = new Promise((resolve) => { releaseStart = resolve; });
+    const startGate = new Promise((resolve) => {
+      releaseStart = resolve;
+    });
     const host = new FakeAuthHost({ startHook: holdStart ? () => startGate : null });
     const pool = new FakeRuntimePool(host);
     pool.stopHook = async () => {
@@ -842,7 +922,10 @@ test("terminal 写与 stop 双失败仍在 start 前和已有 loginId 路径解�
       assert.equal(error instanceof AggregateError, true);
       assert.equal(error.code, "AUTH_STATE_COMMIT_UNCERTAIN");
       assert.equal(error.errors[0]?.code, "AUTH_STATE_COMMIT_UNCERTAIN");
-      assert.equal(error.errors.some((entry) => entry.code === "AUTH_HOST_CLEANUP_FAILED"), true);
+      assert.equal(
+        error.errors.some((entry) => entry.code === "AUTH_HOST_CLEANUP_FAILED"),
+        true,
+      );
       assert.equal(JSON.stringify(error).includes("private detail"), false);
       return true;
     });
@@ -858,8 +941,9 @@ test("terminal 写与 stop 双失败仍在 start 前和已有 loginId 路径解�
     }
     await assert.rejects(
       manager.close(),
-      (error) => error.code === "AUTH_MANAGER_CLOSE_FAILED"
-        && error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
+      (error) =>
+        error.code === "AUTH_MANAGER_CLOSE_FAILED" &&
+        error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
     );
     rejectTerminal = false;
     await realStore.close();
@@ -892,13 +976,17 @@ test("terminal poison 后 stop 拒绝 pending login/start 时 cancel 与原 star
     },
   };
   let rejectStart;
-  const startGate = new Promise((resolve, reject) => { rejectStart = reject; });
+  const startGate = new Promise((resolve, reject) => {
+    rejectStart = reject;
+  });
   const host = new FakeAuthHost({ startHook: () => startGate });
   const pool = new FakeRuntimePool(host);
   pool.stopHook = () => {
-    rejectStart(Object.assign(new Error("rpc terminated private detail"), {
-      code: "CODEX_RPC_TERMINATED",
-    }));
+    rejectStart(
+      Object.assign(new Error("rpc terminated private detail"), {
+        code: "CODEX_RPC_TERMINATED",
+      }),
+    );
   };
   const manager = new AccountAuthManager({
     stateStore,
@@ -932,8 +1020,9 @@ test("terminal poison 后 stop 拒绝 pending login/start 时 cancel 与原 star
         runtimeProfileId: "runtime-start-stop-poison",
         requestId: "request-start-stop-poison",
       }),
-      (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN"
-        && !JSON.stringify(error).includes("private detail"),
+      (error) =>
+        error.code === "AUTH_STATE_COMMIT_UNCERTAIN" &&
+        !JSON.stringify(error).includes("private detail"),
     );
     const [{ error: startError }, { error: terminationError }] = await Promise.all([
       startOutcome,
@@ -950,8 +1039,9 @@ test("terminal poison 后 stop 拒绝 pending login/start 时 cancel 与原 star
     assert.deepEqual(unhandled, []);
     await assert.rejects(
       manager.close(),
-      (error) => error.code === "AUTH_MANAGER_CLOSE_FAILED"
-        && error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
+      (error) =>
+        error.code === "AUTH_MANAGER_CLOSE_FAILED" &&
+        error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
     );
     rejectTerminal = false;
     await realStore.close();
@@ -973,8 +1063,12 @@ test("logout 先取消 active login 且重复调用保持幂等", async () => {
   });
   manager.open();
   await manager.loginStart({ runtimeProfileId: "runtime-logout", mode: "browser" });
-  assert.deepEqual(await manager.logout({ runtimeProfileId: "runtime-logout" }), { loggedOut: true });
-  assert.deepEqual(await manager.logout({ runtimeProfileId: "runtime-logout" }), { loggedOut: true });
+  assert.deepEqual(await manager.logout({ runtimeProfileId: "runtime-logout" }), {
+    loggedOut: true,
+  });
+  assert.deepEqual(await manager.logout({ runtimeProfileId: "runtime-logout" }), {
+    loggedOut: true,
+  });
   assert.equal(stateStore.get("runtime-logout").status, "canceled");
   assert.equal(host.calls.filter(([method]) => method === "cancel").length, 1);
   assert.equal(host.calls.filter(([method]) => method === "logout").length, 2);
@@ -989,7 +1083,9 @@ test("logout 提交后先失效 RuntimeAccount 全部 Host，再释放 admission
   const host = new FakeAuthHost();
   const admission = new FakeRuntimeAccountAdmission();
   let releaseInvalidation;
-  const invalidationGate = new Promise((resolve) => { releaseInvalidation = resolve; });
+  const invalidationGate = new Promise((resolve) => {
+    releaseInvalidation = resolve;
+  });
   const invalidations = [];
   const manager = new AccountAuthManager({
     stateStore,
@@ -1013,21 +1109,29 @@ test("logout 提交后先失效 RuntimeAccount 全部 Host，再释放 admission
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(host.calls.filter(([method]) => method === "logout").length, 1);
   assert.notEqual(admission.mutation, null);
-  assert.deepEqual(admission.calls.map(([method]) => method), ["begin"]);
-  assert.deepEqual(invalidations, [{
-    runtimeAccountId: "account-logout-invalidate",
-    binding: {
-      runtime: "codex",
-      runtimeProfileId: "profile-canonical",
+  assert.deepEqual(
+    admission.calls.map(([method]) => method),
+    ["begin"],
+  );
+  assert.deepEqual(invalidations, [
+    {
       runtimeAccountId: "account-logout-invalidate",
+      binding: {
+        runtime: "codex",
+        runtimeProfileId: "profile-canonical",
+        runtimeAccountId: "account-logout-invalidate",
+      },
+      reason: "logout",
     },
-    reason: "logout",
-  }]);
+  ]);
 
   releaseInvalidation();
   assert.deepEqual(await logout, { loggedOut: true });
   assert.equal(admission.mutation, null);
-  assert.deepEqual(admission.calls.map(([method]) => method), ["begin", "finish"]);
+  assert.deepEqual(
+    admission.calls.map(([method]) => method),
+    ["begin", "finish"],
+  );
   await manager.close();
   await stateStore.close();
 });
@@ -1051,8 +1155,9 @@ test("logout 后 RuntimeAccount 失效失败会 poison 且不假装释放 admiss
   manager.open();
   const terminated = assert.rejects(
     manager.terminated,
-    (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN"
-      && !error.message.includes("private logout invalidation detail"),
+    (error) =>
+      error.code === "AUTH_STATE_COMMIT_UNCERTAIN" &&
+      !error.message.includes("private logout invalidation detail"),
   );
   await assert.rejects(
     manager.logout({ runtimeProfileId: "runtime-logout-invalidate-failure" }),
@@ -1060,41 +1165,51 @@ test("logout 后 RuntimeAccount 失效失败会 poison 且不假装释放 admiss
   );
   await terminated;
   assert.notEqual(admission.mutation, null);
-  assert.deepEqual(admission.calls.map(([method]) => method), ["begin"]);
+  assert.deepEqual(
+    admission.calls.map(([method]) => method),
+    ["begin"],
+  );
   await assert.rejects(
     manager.close(),
-    (error) => error.code === "AUTH_MANAGER_CLOSE_FAILED"
-      && error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
+    (error) =>
+      error.code === "AUTH_MANAGER_CLOSE_FAILED" &&
+      error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
   );
   await stateStore.close();
 });
 
 test("Service 默认 auth invalidator 会停止共享 RuntimeAccount 且不波及本机 Codex", async () => {
-  const { createAgentService } = require(path.join(
-    ROOT, "app", "agent-service", "server.js",
-  ));
-  const { ensureBuiltinCliAgentProfiles } = require(path.join(
-    ROOT, "app", "agent-service", "builtin-cli-profiles.js",
-  ));
-  const { DEFAULT_AGENT_PROFILE_ID, JsonlProductStore } = require(path.join(
-    ROOT, "app", "agent-service", "product-store.js",
-  ));
+  const { createAgentService } = require(path.join(ROOT, "app", "agent-service", "server.js"));
+  const { ensureBuiltinCliAgentProfiles } = require(
+    path.join(ROOT, "app", "agent-service", "builtin-cli-profiles.js"),
+  );
+  const { DEFAULT_AGENT_PROFILE_ID, JsonlProductStore } = require(
+    path.join(ROOT, "app", "agent-service", "product-store.js"),
+  );
   const paths = fixturePaths("shoggoth-account-server-invalidate-");
   const productStore = new JsonlProductStore({ paths, now: () => 8_300 });
   const stopCalls = [];
   const acquireCalls = [];
   const host = {
     terminated: new Promise(() => {}),
-    subscribe() { return () => {}; },
-    subscribeAccountAuth() { return () => {}; },
-    async accountLogout() { return {}; },
+    subscribe() {
+      return () => {};
+    },
+    subscribeAccountAuth() {
+      return () => {};
+    },
+    async accountLogout() {
+      return {};
+    },
   };
   const runtimeManager = {
     async acquire(binding) {
       acquireCalls.push(structuredClone(binding));
       return host;
     },
-    async stop(binding) { stopCalls.push(structuredClone(binding)); },
+    async stop(binding) {
+      stopCalls.push(structuredClone(binding));
+    },
     async stopAll() {},
   };
   const service = createAgentService({ paths, productStore, runtimeManager, now: () => 8_300 });
@@ -1103,11 +1218,24 @@ test("Service 默认 auth invalidator 会停止共享 RuntimeAccount 且不波�
   service.accountAuthStateStore.open();
   service.accountAuthManager.open();
   try {
-    ensureBuiltinCliAgentProfiles(productStore, new Set(Object.values(
-      require("../app/agent-service/runtime-account").DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME)), { isSeeded: () => false, markSeeded() {} });
+    ensureBuiltinCliAgentProfiles(
+      productStore,
+      new Set(
+        Object.values(
+          require("../app/agent-service/runtime-account")
+            .DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME,
+        ),
+      ),
+      { isSeeded: () => false, markSeeded() {} },
+    );
     const defaultProfile = productStore.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
-    const nativeCodexProfile = productStore.listAgentProfiles().find((profile) => profile.runtimeAccountId
-      === require("../app/agent-service/runtime-account").NATIVE_CODEX_RUNTIME_ACCOUNT_ID);
+    const nativeCodexProfile = productStore
+      .listAgentProfiles()
+      .find(
+        (profile) =>
+          profile.runtimeAccountId ===
+          require("../app/agent-service/runtime-account").NATIVE_CODEX_RUNTIME_ACCOUNT_ID,
+      );
     assert.ok(nativeCodexProfile);
     const peer = productStore.putAgentProfile({
       ...defaultProfile,
@@ -1118,24 +1246,31 @@ test("Service 默认 auth invalidator 会停止共享 RuntimeAccount 且不波�
       isDefault: false,
     });
 
-    assert.deepEqual(await service.accountAuthManager.logout({
-      runtimeAccountId: defaultProfile.runtimeAccountId,
-    }), { loggedOut: true });
-    assert.deepEqual(acquireCalls, [{
-      runtime: defaultProfile.runtime,
-      runtimeProfileId: defaultProfile.runtimeProfileId,
-      runtimeAccountId: defaultProfile.runtimeAccountId,
-    }]);
+    assert.deepEqual(
+      await service.accountAuthManager.logout({
+        runtimeAccountId: defaultProfile.runtimeAccountId,
+      }),
+      { loggedOut: true },
+    );
+    assert.deepEqual(acquireCalls, [
+      {
+        runtime: defaultProfile.runtime,
+        runtimeProfileId: defaultProfile.runtimeProfileId,
+        runtimeAccountId: defaultProfile.runtimeAccountId,
+      },
+    ]);
     assert.deepEqual(
       stopCalls.map((binding) => binding.runtimeProfileId).sort(),
       [defaultProfile.runtimeProfileId, peer.runtimeProfileId].sort(),
     );
-    assert.equal(stopCalls.every((binding) => (
-      binding.runtimeAccountId === defaultProfile.runtimeAccountId
-    )), true);
-    assert.equal(stopCalls.some((binding) => (
-      binding.runtimeProfileId === nativeCodexProfile.runtimeProfileId
-    )), false);
+    assert.equal(
+      stopCalls.every((binding) => binding.runtimeAccountId === defaultProfile.runtimeAccountId),
+      true,
+    );
+    assert.equal(
+      stopCalls.some((binding) => binding.runtimeProfileId === nativeCodexProfile.runtimeProfileId),
+      false,
+    );
   } finally {
     await service.accountAuthManager.close();
     await service.accountAuthStateStore.close();
@@ -1149,7 +1284,9 @@ test("并发 cancel/logout/timeout 复用单一收敛且 Host terminated 竞态�
   const stateStore = new AccountAuthStateStore({ paths, now: () => 9_000 });
   stateStore.open();
   let releaseCancel;
-  const cancelGate = new Promise((resolve) => { releaseCancel = resolve; });
+  const cancelGate = new Promise((resolve) => {
+    releaseCancel = resolve;
+  });
   const host = new FakeAuthHost({ cancelHook: () => cancelGate });
   let timeoutCallback;
   const manager = new AccountAuthManager({
@@ -1182,7 +1319,9 @@ test("并发 cancel/logout/timeout 复用单一收敛且 Host terminated 竞态�
   const raceStore = new AccountAuthStateStore({ paths: racePaths, now: () => 9_100 });
   raceStore.open();
   const raceHost = new FakeAuthHost({
-    cancelHook(currentHost) { currentHost.resolveTerminated(); },
+    cancelHook(currentHost) {
+      currentHost.resolveTerminated();
+    },
   });
   const raceManager = new AccountAuthManager({
     stateStore: raceStore,
@@ -1192,10 +1331,13 @@ test("并发 cancel/logout/timeout 复用单一收敛且 Host terminated 竞态�
   });
   raceManager.open();
   await raceManager.loginStart({ runtimeProfileId: "runtime-cancel-terminated", mode: "browser" });
-  assert.deepEqual(await raceManager.loginCancel({
-    runtimeProfileId: "runtime-cancel-terminated",
-    requestId: "request-cancel-terminated",
-  }), { requestId: "request-cancel-terminated", status: "interrupted" });
+  assert.deepEqual(
+    await raceManager.loginCancel({
+      runtimeProfileId: "runtime-cancel-terminated",
+      requestId: "request-cancel-terminated",
+    }),
+    { requestId: "request-cancel-terminated", status: "interrupted" },
+  );
   assert.equal(raceStore.get("runtime-cancel-terminated").status, "interrupted");
   await manager.close();
   await stateStore.close();
@@ -1224,7 +1366,8 @@ test("Manager 只用完整 opaque loginId 关联 100/128/256B 完成通知", asy
     stateStore,
     runtimePool: new FakeRuntimePool(host),
     now: () => 9_500,
-    randomUUID: () => `request-opaque-${idCounter += 1}`,
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    randomUUID: () => `request-opaque-${(idCounter += 1)}`,
   });
   manager.open();
   for (let index = 0; index < loginIds.length; index += 1) {
@@ -1266,8 +1409,12 @@ test("Manager close singleflight 聚合持久化失败并 finally 清理全部 e
       const ids = ["request-close-a", "request-close-b"];
       return () => ids.shift();
     })(),
-    setTimeout() { return { unref() {} }; },
-    clearTimeout() { clearCalls += 1; },
+    setTimeout() {
+      return { unref() {} };
+    },
+    clearTimeout() {
+      clearCalls += 1;
+    },
   });
   manager.open();
   await manager.loginStart({ runtimeProfileId: "runtime-close-a", mode: "browser" });
@@ -1300,7 +1447,9 @@ test("account/updated 异步 read 在 binding 终止或 Manager close 后不得�
   const stateStore = new AccountAuthStateStore({ paths, now: () => 9_900 });
   stateStore.open();
   let releaseRead;
-  const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  const readGate = new Promise((resolve) => {
+    releaseRead = resolve;
+  });
   const host = new FakeAuthHost({ readHook: () => readGate });
   const events = [];
   const manager = new AccountAuthManager({
@@ -1334,7 +1483,9 @@ test("实时 terminal 写失败使 Manager poison，零 unhandled 且 close 仍�
     get: (...args) => realStore.get(...args),
     put(value) {
       if (value.status === "succeeded") {
-        throw Object.assign(new Error("terminal write private detail"), { code: "AUTH_STATE_WRITE_FAILED" });
+        throw Object.assign(new Error("terminal write private detail"), {
+          code: "AUTH_STATE_WRITE_FAILED",
+        });
       }
       return realStore.put(value);
     },
@@ -1353,8 +1504,9 @@ test("实时 terminal 写失败使 Manager poison，零 unhandled 且 close 仍�
     manager.open();
     const terminated = assert.rejects(
       manager.terminated,
-      (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN"
-        && !error.message.includes("terminal write private detail"),
+      (error) =>
+        error.code === "AUTH_STATE_COMMIT_UNCERTAIN" &&
+        !error.message.includes("terminal write private detail"),
     );
     await manager.loginStart({ runtimeProfileId: "runtime-terminal-poison", mode: "browser" });
     host.emitAuth({
@@ -1371,16 +1523,22 @@ test("实时 terminal 写失败使 Manager poison，零 unhandled 且 close 仍�
     for (const action of [
       () => manager.read({ runtimeProfileId: "runtime-terminal-poison" }),
       () => manager.loginStart({ runtimeProfileId: "runtime-new", mode: "browser" }),
-      () => manager.loginCancel({
-        runtimeProfileId: "runtime-terminal-poison", requestId: "request-terminal-poison",
-      }),
+      () =>
+        manager.loginCancel({
+          runtimeProfileId: "runtime-terminal-poison",
+          requestId: "request-terminal-poison",
+        }),
       () => manager.logout({ runtimeProfileId: "runtime-terminal-poison" }),
     ]) {
       await assert.rejects(action(), (error) => error.code === "AUTH_STATE_COMMIT_UNCERTAIN");
     }
     const closing = manager.close();
-    await assert.rejects(closing, (error) => error.code === "AUTH_MANAGER_CLOSE_FAILED"
-      && error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"));
+    await assert.rejects(
+      closing,
+      (error) =>
+        error.code === "AUTH_MANAGER_CLOSE_FAILED" &&
+        error.errors.some((entry) => entry.code === "AUTH_STATE_COMMIT_UNCERTAIN"),
+    );
     assert.equal(host.listeners.size, 0);
     assert.equal(host.authListeners.size, 0);
     await realStore.close();
@@ -1406,7 +1564,9 @@ test("read/start/cancel/logout 每次 await 后拒绝 stale generation 且 pool.
     manager.open();
     await prepare({ manager, host, pool, stateStore });
     let release;
-    const gate = new Promise((resolve) => { release = resolve; });
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
     pool.getHook = () => gate;
     const pending = invoke({ manager, host, pool, stateStore });
     const rejected = assert.rejects(pending, (error) => error.code === "AUTH_MANAGER_CLOSED");
@@ -1419,19 +1579,28 @@ test("read/start/cancel/logout 每次 await 后拒绝 stale generation 且 pool.
     await stateStore.close();
   }
 
-  await pendingPoolCase("read", ({ manager }) => manager.read({ runtimeProfileId: "runtime-stale-read" }));
-  await pendingPoolCase("start", ({ manager }) => manager.loginStart({
-    runtimeProfileId: "runtime-stale-start", mode: "browser",
-  }));
-  await pendingPoolCase("logout", ({ manager }) => manager.logout({
-    runtimeProfileId: "runtime-stale-logout",
-  }));
+  await pendingPoolCase("read", ({ manager }) =>
+    manager.read({ runtimeProfileId: "runtime-stale-read" }),
+  );
+  await pendingPoolCase("start", ({ manager }) =>
+    manager.loginStart({
+      runtimeProfileId: "runtime-stale-start",
+      mode: "browser",
+    }),
+  );
+  await pendingPoolCase("logout", ({ manager }) =>
+    manager.logout({
+      runtimeProfileId: "runtime-stale-logout",
+    }),
+  );
 
   const paths = fixturePaths("shoggoth-account-manager-stale-cancel-");
   const stateStore = new AccountAuthStateStore({ paths, now: () => 10_200 });
   stateStore.open();
   let releaseCancel;
-  const cancelGate = new Promise((resolve) => { releaseCancel = resolve; });
+  const cancelGate = new Promise((resolve) => {
+    releaseCancel = resolve;
+  });
   const host = new FakeAuthHost({ cancelHook: () => cancelGate });
   const manager = new AccountAuthManager({
     stateStore,
@@ -1442,7 +1611,8 @@ test("read/start/cancel/logout 每次 await 后拒绝 stale generation 且 pool.
   manager.open();
   await manager.loginStart({ runtimeProfileId: "runtime-stale-cancel", mode: "browser" });
   const pendingCancel = manager.loginCancel({
-    runtimeProfileId: "runtime-stale-cancel", requestId: "request-stale-cancel",
+    runtimeProfileId: "runtime-stale-cancel",
+    requestId: "request-stale-cancel",
   });
   const cancelRejected = assert.rejects(
     pendingCancel,
@@ -1481,7 +1651,8 @@ test("read/start/cancel/logout 每次 await 后拒绝 stale generation 且 pool.
       }
     }
   }
-  for (const root of fixtureRoots) assert.equal(fs.existsSync(root), false, `残留 auth fixture: ${root}`);
+  for (const root of fixtureRoots)
+    assert.equal(fs.existsSync(root), false, `残留 auth fixture: ${root}`);
   if (failed > 0) process.exitCode = 1;
   else process.stdout.write(`PASS codex account auth unit (${tests.length})\n`);
 })();

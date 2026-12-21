@@ -58,22 +58,46 @@ check("BackendRegistry 同步/异步 getter 失败保持逐后端 fail-soft", as
   const { AgentBackend } = require(path.join(ROOT, "app/core/agent-backend.js"));
 
   class SyncBadBackend extends AgentBackend {
-    get id() { return "sync-bad"; }
-    ownsAgentId() { throw new Error("sync owns failure"); }
-    getAgents() { throw new Error("sync agents failure"); }
-    getModelChoices() { throw new Error("sync models failure"); }
+    get id() {
+      return "sync-bad";
+    }
+    ownsAgentId() {
+      throw new Error("sync owns failure");
+    }
+    getAgents() {
+      throw new Error("sync agents failure");
+    }
+    getModelChoices() {
+      throw new Error("sync models failure");
+    }
   }
   class AsyncBadBackend extends AgentBackend {
-    get id() { return "async-bad"; }
-    ownsAgentId() { return Promise.reject(new Error("async owns failure")); }
-    getAgents() { return Promise.reject(new Error("async agents failure")); }
-    getModelChoices() { return Promise.reject(new Error("async models failure")); }
+    get id() {
+      return "async-bad";
+    }
+    ownsAgentId() {
+      return Promise.reject(new Error("async owns failure"));
+    }
+    getAgents() {
+      return Promise.reject(new Error("async agents failure"));
+    }
+    getModelChoices() {
+      return Promise.reject(new Error("async models failure"));
+    }
   }
   class HealthyBackend extends AgentBackend {
-    get id() { return "healthy"; }
-    ownsAgentId(agentId) { return agentId === "healthy-agent"; }
-    getAgents() { return [{ id: "healthy-agent", name: "Healthy" }]; }
-    getModelChoices() { return [{ id: "healthy-model", name: "Healthy", provider: "test" }]; }
+    get id() {
+      return "healthy";
+    }
+    ownsAgentId(agentId) {
+      return agentId === "healthy-agent";
+    }
+    getAgents() {
+      return [{ id: "healthy-agent", name: "Healthy" }];
+    }
+    getModelChoices() {
+      return [{ id: "healthy-model", name: "Healthy", provider: "test" }];
+    }
   }
 
   const registry = new BackendRegistry();
@@ -82,9 +106,15 @@ check("BackendRegistry 同步/异步 getter 失败保持逐后端 fail-soft", as
   const healthy = new HealthyBackend();
   registry.register(healthy);
 
-  assert.equal(registry.route("healthy-agent"), healthy, "坏 backend 的 ownsAgentId 不得阻断健康路由");
+  assert.equal(
+    registry.route("healthy-agent"),
+    healthy,
+    "坏 backend 的 ownsAgentId 不得阻断健康路由",
+  );
   assert.deepEqual(registry.aggregateAgents(), [{ id: "healthy-agent", name: "Healthy" }]);
-  assert.deepEqual(registry.aggregateModels(), [{ id: "healthy-model", name: "Healthy", provider: "test" }]);
+  assert.deepEqual(registry.aggregateModels(), [
+    { id: "healthy-model", name: "Healthy", provider: "test" },
+  ]);
   // 让 production 给意外 thenable 挂上的 rejection handler 有机会执行；不得产生
   // unhandledRejection，也不能把异步返回误当作同步 truthy ownership。
   await new Promise((resolve) => setImmediate(resolve));
@@ -94,27 +124,31 @@ check("#31 spawn error/exit exactly-once 终止并允许安全重启", async () 
   const source = fs.readFileSync(path.join(ROOT, "app/core/acp-client.js"), "utf8");
   const children = [];
   const module = { exports: {} };
-  vm.runInNewContext(source, {
-    module,
-    exports: module.exports,
-    require(id) {
-      if (id === "node:child_process") {
-        return {
-          spawn() {
-            const child = createFakeAcpProcess();
-            children.push(child);
-            return child;
-          },
-        };
-      }
-      return require(id);
+  vm.runInNewContext(
+    source,
+    {
+      module,
+      exports: module.exports,
+      require(id) {
+        if (id === "node:child_process") {
+          return {
+            spawn() {
+              const child = createFakeAcpProcess();
+              children.push(child);
+              return child;
+            },
+          };
+        }
+        return require(id);
+      },
+      Buffer,
+      console,
+      // AcpClient 的初始化 deadline 使用标准定时器；VM mock 必须提供同一运行时能力。
+      setTimeout,
+      clearTimeout,
     },
-    Buffer,
-    console,
-    // AcpClient 的初始化 deadline 使用标准定时器；VM mock 必须提供同一运行时能力。
-    setTimeout,
-    clearTimeout,
-  }, { filename: "app/core/acp-client.js" });
+    { filename: "app/core/acp-client.js" },
+  );
 
   const { AcpClient } = module.exports;
   const exitEvents = [];
@@ -139,7 +173,12 @@ check("#31 spawn error/exit exactly-once 终止并允许安全重启", async () 
   assert.equal(client.proc, second, "旧进程迟到 error/exit 不得清掉新进程");
   assert.equal(exitEvents.length, 1, "旧进程迟到事件不得触发新一轮终止回调");
   const initialize = JSON.parse(second.stdin.writes[0]);
-  second.stdout.emit("data", Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: initialize.id, result: { agentCapabilities: {} } })}\n`));
+  second.stdout.emit(
+    "data",
+    Buffer.from(
+      `${JSON.stringify({ jsonrpc: "2.0", id: initialize.id, result: { agentCapabilities: {} } })}\n`,
+    ),
+  );
   await secondStart;
   assert.equal(client.pending.size, 0, "新进程 initialize 完成后不得遗留 pending");
   second.emit("exit", 0);
@@ -166,8 +205,12 @@ check("#32 JSON body 按 UTF-8 字节限流且溢出 Promise 有界结算", asyn
   const req = new EventEmitter();
   req.destroyCount = 0;
   req.resumeCount = 0;
-  req.destroy = function destroy() { this.destroyCount += 1; };
-  req.resume = function resume() { this.resumeCount += 1; };
+  req.destroy = function destroy() {
+    this.destroyCount += 1;
+  };
+  req.resume = function resume() {
+    this.resumeCount += 1;
+  };
   let rejectionCount = 0;
   const bodyPromise = context.result(req).catch((error) => {
     rejectionCount += 1;
@@ -203,10 +246,13 @@ check("#32 真实 HTTP PUT 超限请求在有界时间返回 413", async () => {
   const registry = { backends: new Map() };
   const configStore = {
     read: () => ({ gatewayUrl: "ws://127.0.0.1:18792" }),
-    write(value) { writes += 1; return value; },
+    write(value) {
+      writes += 1;
+      return value;
+    },
   };
   const server = await startStaticServer(0, { registry, configStore });
-  const payload = Buffer.alloc((1024 * 1024) + 100, 0x61);
+  const payload = Buffer.alloc(1024 * 1024 + 100, 0x61);
   try {
     const requestResult = new Promise((resolve) => {
       let finished = false;
@@ -215,20 +261,23 @@ check("#32 真实 HTTP PUT 超限请求在有界时间返回 413", async () => {
         finished = true;
         resolve(value);
       };
-      const req = http.request({
-        hostname: "127.0.0.1",
-        port: server.port,
-        path: "/__api/config",
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": payload.length,
-          Connection: "close",
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: server.port,
+          path: "/__api/config",
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": payload.length,
+            Connection: "close",
+          },
         },
-      }, (res) => {
-        res.resume();
-        res.once("end", () => finish({ kind: "response", status: res.statusCode }));
-      });
+        (res) => {
+          res.resume();
+          res.once("end", () => finish({ kind: "response", status: res.statusCode }));
+        },
+      );
       req.once("error", (error) => finish({ kind: "error", error }));
       req.end(payload);
     });
@@ -253,7 +302,8 @@ check("#33 原生菜单更新 locale 后同步 appliedConfig 快照", () => {
     menuBuilds: 0,
     reloads: 0,
   };
-  vm.runInNewContext(`
+  vm.runInNewContext(
+    `
     let appliedConfig = globalThis.appliedConfig;
     const SUPPORTED_LOCALES = globalThis.SUPPORTED_LOCALES;
     const readConfig = () => globalThis.stored;
@@ -263,9 +313,15 @@ check("#33 原生菜单更新 locale 后同步 appliedConfig 快照", () => {
     ${fn}
     setLocaleAndApply("en");
     globalThis.result = { appliedConfig, stored: globalThis.stored };
-  `, context);
+  `,
+    context,
+  );
   assert.equal(context.result.stored.locale, "en");
-  assert.equal(context.result.appliedConfig.locale, "en", "appliedConfig 必须与刚写入的 locale 同步");
+  assert.equal(
+    context.result.appliedConfig.locale,
+    "en",
+    "appliedConfig 必须与刚写入的 locale 同步",
+  );
 });
 
 check("#35 remote profile 按最终 Hermes agent identity 保留首个合法项", () => {
@@ -303,7 +359,11 @@ check("#35 config remote identity 与 Hermes agentIdForProfile 完全一致", ()
     "!!!",
     "",
   ]) {
-    assert.equal(remoteProfileIdentity(profile), agentIdForProfile(profile), `profile=${JSON.stringify(profile)}`);
+    assert.equal(
+      remoteProfileIdentity(profile),
+      agentIdForProfile(profile),
+      `profile=${JSON.stringify(profile)}`,
+    );
   }
 });
 
@@ -325,21 +385,43 @@ check("#36 manage-serve 实时配置与 model recovery 启动顺序", async () =
   const hermesModelChangeAdapter = { getCapabilities() {}, preview() {}, apply() {}, recover() {} };
   const store = { ensure() {}, read: () => config };
   class HermesBackend {
-    constructor(options) { this.options = options; }
-    get id() { return "hermes"; }
-    attachModelChangeAdapter(value) { this.modelChangeAdapter = value; }
-    async start() { lifecycle.push("hermes.start"); return true; }
+    constructor(options) {
+      this.options = options;
+    }
+    get id() {
+      return "hermes";
+    }
+    attachModelChangeAdapter(value) {
+      this.modelChangeAdapter = value;
+    }
+    async start() {
+      lifecycle.push("hermes.start");
+      return true;
+    }
     stop() {}
   }
   class OpenClawBackend {
-    get id() { return "openclaw"; }
-    attachModelRuntimeApply(value) { this.runtimeApply = value; }
-    attachModelChangeAdapter(value) { this.modelChangeAdapter = value; }
-    async start() { lifecycle.push("openclaw.start"); return true; }
+    get id() {
+      return "openclaw";
+    }
+    attachModelRuntimeApply(value) {
+      this.runtimeApply = value;
+    }
+    attachModelChangeAdapter(value) {
+      this.modelChangeAdapter = value;
+    }
+    async start() {
+      lifecycle.push("openclaw.start");
+      return true;
+    }
   }
   class BackendRegistry {
-    constructor() { this.backends = new Map(); }
-    register(backend) { this.backends.set(backend.id, backend); }
+    constructor() {
+      this.backends = new Map();
+    }
+    register(backend) {
+      this.backends.set(backend.id, backend);
+    }
     setDisabledBackendsProvider() {}
     attachDashboardJournal() {}
     async start() {
@@ -347,16 +429,25 @@ check("#36 manage-serve 实时配置与 model recovery 启动顺序", async () =
       for (const backend of this.backends.values()) await backend.start();
       return new Map();
     }
-    startDashboardHealthSampler() { lifecycle.push("health.start"); }
+    startDashboardHealthSampler() {
+      lifecycle.push("health.start");
+    }
   }
   class ModelChangeCoordinator {
     constructor(options) {
       coordinatorOptions = options;
       this.ready = false;
     }
-    async recoverPending() { lifecycle.push("coordinator.recoverPending"); }
-    markReady() { this.ready = true; lifecycle.push("coordinator.markReady"); }
-    isReady() { return this.ready; }
+    async recoverPending() {
+      lifecycle.push("coordinator.recoverPending");
+    }
+    markReady() {
+      this.ready = true;
+      lifecycle.push("coordinator.markReady");
+    }
+    isReady() {
+      return this.ready;
+    }
   }
   const processStub = {
     env: { MANAGE_SERVE_PORT: "0", MANAGE_PROXY_PORT: "0" },
@@ -375,31 +466,53 @@ check("#36 manage-serve 实时配置与 model recovery 启动顺序", async () =
       if (id === "../app/core/hermes-backend") return { HermesBackend };
       if (id === "../app/core/openclaw-backend") return { OpenClawBackend };
       if (id === "../app/core/backend-registry") return { BackendRegistry };
-      if (id === "../app/core/proxy-gateway") return { startProxyGateway: async (opts) => { proxyOptions = opts; return { close: async () => {} }; } };
-      if (id === "../app/static-server") return { startStaticServer: async (_port, opts) => {
-        staticOptions = opts;
-        lifecycle.push("static.start");
-        return { url: "http://127.0.0.1:1", close: async () => {} };
-      } };
+      if (id === "../app/core/proxy-gateway")
+        return {
+          startProxyGateway: async (opts) => {
+            proxyOptions = opts;
+            return { close: async () => {} };
+          },
+        };
+      if (id === "../app/static-server")
+        return {
+          startStaticServer: async (_port, opts) => {
+            staticOptions = opts;
+            lifecycle.push("static.start");
+            return { url: "http://127.0.0.1:1", close: async () => {} };
+          },
+        };
       if (id === "../app/core/config-store") return { createConfigStore: () => store };
       if (id === "../app/core/dashboard-journal") return { createDashboardJournal: () => ({}) };
-      if (id === "../app/core/model-change-journal") return { createModelChangeJournal: (filePath) => ({ filePath }) };
+      if (id === "../app/core/model-change-journal")
+        return { createModelChangeJournal: (filePath) => ({ filePath }) };
       if (id === "../app/core/model-change-coordinator") return { ModelChangeCoordinator };
-      if (id === "../app/core/work-admission-gate") return { createWorkAdmissionGate: () => sharedGate };
-      if (id === "../app/openclaw-host") return { createOpenclawHostController: () => hostController };
-      if (id === "../app/core/openclaw-runtime-apply") return { createOpenClawRuntimeApply: (options) => {
-        runtimeOptions = options;
-        return runtimeApply;
-      } };
-      if (id === "../app/core/openclaw-model-change") return { createOpenClawModelChange: (options) => {
-        modelChangeOptions = options;
-        return modelChangeAdapter;
-      } };
-      if (id === "../app/core/hermes-model-mutation") return { createHermesModelMutationGate: () => hermesMutationGate };
-      if (id === "../app/core/hermes-model-change") return { createHermesModelChange: (options) => {
-        hermesModelChangeOptions = options;
-        return hermesModelChangeAdapter;
-      } };
+      if (id === "../app/core/work-admission-gate")
+        return { createWorkAdmissionGate: () => sharedGate };
+      if (id === "../app/openclaw-host")
+        return { createOpenclawHostController: () => hostController };
+      if (id === "../app/core/openclaw-runtime-apply")
+        return {
+          createOpenClawRuntimeApply: (options) => {
+            runtimeOptions = options;
+            return runtimeApply;
+          },
+        };
+      if (id === "../app/core/openclaw-model-change")
+        return {
+          createOpenClawModelChange: (options) => {
+            modelChangeOptions = options;
+            return modelChangeAdapter;
+          },
+        };
+      if (id === "../app/core/hermes-model-mutation")
+        return { createHermesModelMutationGate: () => hermesMutationGate };
+      if (id === "../app/core/hermes-model-change")
+        return {
+          createHermesModelChange: (options) => {
+            hermesModelChangeOptions = options;
+            return hermesModelChangeAdapter;
+          },
+        };
       if (id === "../app/core/device-auth") return { createAuthResolver: () => ({}) };
       return require(id);
     },
@@ -411,19 +524,47 @@ check("#36 manage-serve 实时配置与 model recovery 启动顺序", async () =
   assert.ok(proxyOptions, "dev harness 必须启动 proxy");
   assert.equal(proxyOptions.getUpstreamUrl(), "ws://127.0.0.1:19991");
   config = { gatewayUrl: "ws://127.0.0.1:19992", disabledBackends: [] };
-  assert.equal(proxyOptions.getUpstreamUrl(), "ws://127.0.0.1:19992", "getter 必须读取最新 configStore");
-  assert.ok(coordinatorOptions?.journal?.filePath.endsWith(".shoggoth-dev-model-change-journal.json"));
+  assert.equal(
+    proxyOptions.getUpstreamUrl(),
+    "ws://127.0.0.1:19992",
+    "getter 必须读取最新 configStore",
+  );
+  assert.ok(
+    coordinatorOptions?.journal?.filePath.endsWith(".shoggoth-dev-model-change-journal.json"),
+  );
   assert.equal(staticOptions?.modelChangeCoordinator instanceof ModelChangeCoordinator, true);
   assert.equal(runtimeOptions?.admissionGate, sharedGate, "runtime 必须使用组合根单例 gate");
   assert.equal(runtimeOptions?.supervisor, hostController, "runtime 必须使用显式 host controller");
-  assert.equal(modelChangeOptions?.runtimeApply, runtimeApply, "model-change 必须复用已注入的 runtime");
-  assert.equal(modelChangeOptions?.backend?.modelChangeAdapter, modelChangeAdapter, "model-change 必须注入同一 backend");
-  assert.equal(hermesModelChangeOptions?.mutationGate, hermesMutationGate, "Hermes adapter 必须复用组合根 mutation gate");
-  assert.equal(hermesModelChangeOptions?.backend?.modelChangeAdapter, hermesModelChangeAdapter, "Hermes adapter 必须注入同一 backend");
+  assert.equal(
+    modelChangeOptions?.runtimeApply,
+    runtimeApply,
+    "model-change 必须复用已注入的 runtime",
+  );
+  assert.equal(
+    modelChangeOptions?.backend?.modelChangeAdapter,
+    modelChangeAdapter,
+    "model-change 必须注入同一 backend",
+  );
+  assert.equal(
+    hermesModelChangeOptions?.mutationGate,
+    hermesMutationGate,
+    "Hermes adapter 必须复用组合根 mutation gate",
+  );
+  assert.equal(
+    hermesModelChangeOptions?.backend?.modelChangeAdapter,
+    hermesModelChangeAdapter,
+    "Hermes adapter 必须注入同一 backend",
+  );
   assert.equal(proxyOptions?.workAdmissionGate, sharedGate, "proxy 必须共享同一 gate");
   assert.equal(staticOptions?.workAdmissionGate, sharedGate, "REST 必须共享同一 gate");
   assert.equal(coordinatorOptions?.workAdmissionGate, sharedGate, "coordinator 必须共享同一 gate");
-  const ordered = ["static.start", "registry.start", "coordinator.recoverPending", "coordinator.markReady", "health.start"];
+  const ordered = [
+    "static.start",
+    "registry.start",
+    "coordinator.recoverPending",
+    "coordinator.markReady",
+    "health.start",
+  ];
   assert.deepEqual(
     lifecycle.filter((event) => ordered.includes(event)),
     ordered,
@@ -434,15 +575,21 @@ check("#36 manage-serve 实时配置与 model recovery 启动顺序", async () =
 // 发起真实 HTTP 请求并收集 JSON，验证路径边界在 REST 层表现为 400。
 function getJson(url) {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(chunk));
-      res.on("end", () => {
-        let body = null;
-        try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { /* 非 JSON 由断言报告 */ }
-        resolve({ status: res.statusCode, body });
-      });
-    }).on("error", reject);
+    http
+      .get(url, (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          let body = null;
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          } catch {
+            /* 非 JSON 由断言报告 */
+          }
+          resolve({ status: res.statusCode, body });
+        });
+      })
+      .on("error", reject);
   });
 }
 
@@ -457,17 +604,22 @@ async function unknownUpgradeClosed(port, pathname) {
     socket.once("close", () => resolve(true));
     socket.once("end", () => resolve(true));
   });
-  socket.write([
-    `GET ${pathname} HTTP/1.1`,
-    `Host: 127.0.0.1:${port}`,
-    "Connection: Upgrade",
-    "Upgrade: websocket",
-    "Sec-WebSocket-Version: 13",
-    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", // gitleaks:allow -- synthetic test fixture; not a usable credential
-    "",
-    "",
-  ].join("\r\n"));
-  const result = await Promise.race([closed, new Promise((resolve) => setTimeout(() => resolve(false), 120))]);
+  socket.write(
+    [
+      `GET ${pathname} HTTP/1.1`,
+      `Host: 127.0.0.1:${port}`,
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", // gitleaks:allow -- synthetic test fixture; not a usable credential
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  const result = await Promise.race([
+    closed,
+    new Promise((resolve) => setTimeout(() => resolve(false), 120)),
+  ]);
   socket.destroy();
   await new Promise((resolve) => setTimeout(resolve, 10));
   return result;
@@ -496,7 +648,9 @@ check("#37/#38 双 broker 后统一销毁未知 upgrade，已知 kanban 路径�
     });
     knownOpened = await new Promise((resolve) => {
       let didOpen = false;
-      known.once("open", () => { didOpen = true; });
+      known.once("open", () => {
+        didOpen = true;
+      });
       known.once("close", () => resolve(didOpen));
       known.once("error", () => resolve(didOpen));
       setTimeout(() => resolve(didOpen), 300);
@@ -537,10 +691,11 @@ check("static server 持有活跃 chat/kanban WebSocket 时仍有界关闭", asy
   const origin = { headers: { Origin: server.url } };
   const chat = new WebSocket(`${server.url.replace("http:", "ws:")}/__chatws`, origin);
   const kanban = new WebSocket(`${server.url.replace("http:", "ws:")}/__kanbanws`, origin);
-  const opened = (socket) => new Promise((resolve, reject) => {
-    socket.once("open", resolve);
-    socket.once("error", reject);
-  });
+  const opened = (socket) =>
+    new Promise((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
   let closing;
   try {
     await Promise.all([opened(chat), opened(kanban)]);
@@ -565,8 +720,10 @@ check("static server 持有活跃 chat/kanban WebSocket 时仍有界关闭", asy
     assert.equal(closedInTime, true, "active WS 不得让 static server.close 永久等待");
     assert.equal(server.close(), closing, "重复 close 必须复用同一个 shutdown Promise");
     const clientCloseDeadline = Date.now() + 150;
-    while ((chat.readyState !== WebSocket.CLOSED || kanban.readyState !== WebSocket.CLOSED)
-      && Date.now() < clientCloseDeadline) {
+    while (
+      (chat.readyState !== WebSocket.CLOSED || kanban.readyState !== WebSocket.CLOSED) &&
+      Date.now() < clientCloseDeadline
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.equal(chat.readyState, WebSocket.CLOSED);
@@ -578,8 +735,16 @@ check("static server 持有活跃 chat/kanban WebSocket 时仍有界关闭", asy
     assert.equal(upstreamSockets.size, 0, "static server.close 必须释放两个 broker 的 upstream");
   } finally {
     if (!closing) {
-      try { chat.terminate(); } catch { /* ignore */ }
-      try { kanban.terminate(); } catch { /* ignore */ }
+      try {
+        chat.terminate();
+      } catch {
+        /* ignore */
+      }
+      try {
+        kanban.terminate();
+      } catch {
+        /* ignore */
+      }
       await server.close();
     }
     for (const socket of upstreamSockets) socket.terminate();
@@ -600,7 +765,9 @@ check("Task B #10 非法 agent id 与路径边界错误在 REST 层映射 400", 
       }
       return { supported: true, segments: [] };
     },
-    async searchChat() { return { supported: true, results: [] }; },
+    async searchChat() {
+      return { supported: true, results: [] };
+    },
   };
   const server = await startStaticServer(0, { registry });
   try {

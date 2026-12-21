@@ -63,12 +63,14 @@ const BUILTIN_CLI_AGENT_PROFILES = Object.freeze([
   }),
 ]);
 function identityMatches(profile, spec) {
-  return profile.id === spec.id
-    && profile.backendId === spec.backendId
-    && profile.agentId === spec.agentId
-    && (profile.defaultBindingId || (profile.runtime === spec.runtime
-      && profile.runtimeProfileId === spec.runtimeProfileId))
-    && profile.isDefault === false;
+  return (
+    profile.id === spec.id &&
+    profile.backendId === spec.backendId &&
+    profile.agentId === spec.agentId &&
+    (profile.defaultBindingId ||
+      (profile.runtime === spec.runtime && profile.runtimeProfileId === spec.runtimeProfileId)) &&
+    profile.isDefault === false
+  );
 }
 
 function createProfile(spec) {
@@ -93,20 +95,30 @@ function createProfile(spec) {
 // Each built-in CLI Agent is created at most once. `state` records the ones
 // already created, so an Agent the user deleted is not created again.
 function planBuiltinCliAgentProfiles(productStore, installedRuntimeAccountIds, state) {
-  if (!productStore || typeof productStore.getAgentProfile !== "function"
-    || typeof productStore.listAgentProfiles !== "function"
-    || typeof productStore.putAgentProfile !== "function"
-    || !(installedRuntimeAccountIds instanceof Set)
-    || typeof state?.isSeeded !== "function" || typeof state.markSeeded !== "function") {
-    throw new TypeError("ProductStore, installed RuntimeAccount IDs and built-in Agent state are required");
+  if (
+    !productStore ||
+    typeof productStore.getAgentProfile !== "function" ||
+    typeof productStore.listAgentProfiles !== "function" ||
+    typeof productStore.putAgentProfile !== "function" ||
+    !(installedRuntimeAccountIds instanceof Set) ||
+    typeof state?.isSeeded !== "function" ||
+    typeof state.markSeeded !== "function"
+  ) {
+    throw new TypeError(
+      "ProductStore, installed RuntimeAccount IDs and built-in Agent state are required",
+    );
   }
   // Preflight every fixed identity before writing any profile. A conflict in a
   // later built-in must not leave an earlier one partially bootstrapped.
   const profiles = productStore.listAgentProfiles();
   for (const spec of BUILTIN_CLI_AGENT_PROFILES) {
     const existing = productStore.getAgentProfile(spec.id);
-    if (!existing && (state.isSeeded(spec.id)
-      || !installedRuntimeAccountIds.has(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[spec.runtime]))) continue;
+    if (
+      !existing &&
+      (state.isSeeded(spec.id) ||
+        !installedRuntimeAccountIds.has(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[spec.runtime]))
+    )
+      continue;
     if (existing) {
       if (!identityMatches(existing, spec)) {
         throw serviceError(
@@ -115,12 +127,21 @@ function planBuiltinCliAgentProfiles(productStore, installedRuntimeAccountIds, s
         );
       }
     }
-    const occupied = profiles.find((profile) => profile.id !== spec.id
-      && (profile.agentId === spec.agentId
-        || (productStore.getAgentRuntimeBindings
-          ? productStore.getAgentRuntimeBindings(profile.id).bindings.some((binding) => binding.runtime === spec.runtime
-            && binding.runtimeProfileId === spec.runtimeProfileId)
-          : profile.runtime === spec.runtime && profile.runtimeProfileId === spec.runtimeProfileId)));
+    const occupied = profiles.find(
+      (profile) =>
+        profile.id !== spec.id &&
+        (profile.agentId === spec.agentId ||
+          (productStore.getAgentRuntimeBindings
+            ? productStore
+                .getAgentRuntimeBindings(profile.id)
+                .bindings.some(
+                  (binding) =>
+                    binding.runtime === spec.runtime &&
+                    binding.runtimeProfileId === spec.runtimeProfileId,
+                )
+            : profile.runtime === spec.runtime &&
+              profile.runtimeProfileId === spec.runtimeProfileId)),
+    );
     if (occupied) {
       throw serviceError(
         "BUILTIN_AGENT_PROFILE_CONFLICT",
@@ -141,17 +162,31 @@ function planBuiltinCliAgentProfiles(productStore, installedRuntimeAccountIds, s
     const existing = productStore.getAgentProfile(spec.id);
     if (existing?.enabled) record.push(spec.id);
     else if (existing) pending.push(spec);
-    else if (installedRuntimeAccountIds.has(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[spec.runtime])) build.push(spec);
+    else if (
+      installedRuntimeAccountIds.has(DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[spec.runtime])
+    )
+      build.push(spec);
   }
   return { record, build, pending };
 }
 
 // Service startup path: later startup steps initialize every enabled Profile.
 // Pending Agents wait for the runtime path, which can read archive retention.
-function ensureBuiltinCliAgentProfiles(productStore, installedRuntimeAccountIds, state, { beforeCreate } = {}) {
-  const { record, build } = planBuiltinCliAgentProfiles(productStore, installedRuntimeAccountIds, state);
+function ensureBuiltinCliAgentProfiles(
+  productStore,
+  installedRuntimeAccountIds,
+  state,
+  { beforeCreate } = {},
+) {
+  const { record, build } = planBuiltinCliAgentProfiles(
+    productStore,
+    installedRuntimeAccountIds,
+    state,
+  );
   for (const spec of BUILTIN_CLI_AGENT_PROFILES) {
-    const existing = isRuntimeAvailable(spec.runtime) ? productStore.getAgentProfile(spec.id) : null;
+    const existing = isRuntimeAvailable(spec.runtime)
+      ? productStore.getAgentProfile(spec.id)
+      : null;
     if (spec.runtime === "deepseek-harness" && existing?.name === "DeepSeek Harness") {
       productStore.putAgentProfile({ ...existing, name: spec.name });
     }

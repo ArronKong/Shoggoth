@@ -14,8 +14,11 @@ class RuntimeStartupGate {
   acquire(runId) {
     const config = this.getConfig();
     if (!config.flags.runtimeAdmissionV1) return true;
-    if (!Number.isSafeInteger(config.startupConcurrency)
-      || config.startupConcurrency < 1 || config.startupConcurrency > 16) {
+    if (
+      !Number.isSafeInteger(config.startupConcurrency) ||
+      config.startupConcurrency < 1 ||
+      config.startupConcurrency > 16
+    ) {
       throw serviceError("NATIVE_RUNTIME_CONFIG_INVALID", "原生启动并发配置无效");
     }
     if (this.active.has(runId)) return true;
@@ -25,7 +28,8 @@ class RuntimeStartupGate {
   }
 
   wait(runId, signal) {
-    if (signal?.aborted) return Promise.reject(serviceError("RUNTIME_STARTUP_CANCELED", "运行时启动已取消"));
+    if (signal?.aborted)
+      return Promise.reject(serviceError("RUNTIME_STARTUP_CANCELED", "运行时启动已取消"));
     if (this.acquire(runId)) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const abort = () => {
@@ -33,7 +37,10 @@ class RuntimeStartupGate {
         reject(serviceError("RUNTIME_STARTUP_CANCELED", "运行时启动已取消"));
       };
       signal?.addEventListener("abort", abort, { once: true });
-      this.waiters.set(runId, () => { signal?.removeEventListener("abort", abort); resolve(); });
+      this.waiters.set(runId, () => {
+        signal?.removeEventListener("abort", abort);
+        resolve();
+      });
     });
   }
 
@@ -50,8 +57,12 @@ class RuntimeStartupGate {
     this.drain();
     return released;
   }
-  clear() { this.active.clear(); }
-  read() { return { active: this.active.size, limit: this.getConfig().startupConcurrency }; }
+  clear() {
+    this.active.clear();
+  }
+  read() {
+    return { active: this.active.size, limit: this.getConfig().startupConcurrency };
+  }
 }
 
 module.exports = { RuntimeStartupGate };

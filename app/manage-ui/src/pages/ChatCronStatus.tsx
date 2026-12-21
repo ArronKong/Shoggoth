@@ -1,4 +1,12 @@
-import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { DashboardRunningItem } from "../types";
 import { formatTurnElapsed, turnElapsedMs } from "../lib/turnTimeline";
@@ -14,8 +22,14 @@ const CronContext = createContext<{
 
 // Poll once for the visible chat page. Only status labels consume this snapshot,
 // so a timer tick never re-renders the transcript or changes session selection.
-export function ChatCronProvider({ enabled, backendScope, children }: {
-  enabled: boolean; backendScope: string; children: ReactNode;
+export function ChatCronProvider({
+  enabled,
+  backendScope,
+  children,
+}: {
+  enabled: boolean;
+  backendScope: string;
+  children: ReactNode;
 }) {
   const { work, refresh } = useDashboardLiveWork(null, backendScope, enabled ? "chat-cron" : null);
   const value = useMemo(() => {
@@ -23,9 +37,15 @@ export function ChatCronProvider({ enabled, backendScope, children }: {
     for (const section of work?.running || []) {
       if (!section.supported) continue;
       for (const item of section.items) {
-        if (item.kind !== "cron" || !item.chatVisible || !item.agentId || !item.runId
-          || (item.backendId && item.backendId !== section.backend)
-          || !["starting", "running", "waiting_approval", "waiting_input"].includes(item.status || "")) continue;
+        if (
+          item.kind !== "cron" ||
+          !item.chatVisible ||
+          !item.agentId ||
+          !item.runId ||
+          (item.backendId && item.backendId !== section.backend) ||
+          !["starting", "running", "waiting_approval", "waiting_input"].includes(item.status || "")
+        )
+          continue;
         const key = keyOf(section.backend, item.agentId);
         const list = runs.get(key) || [];
         list.push({ ...item, backendId: section.backend });
@@ -37,9 +57,18 @@ export function ChatCronProvider({ enabled, backendScope, children }: {
   return <CronContext.Provider value={value}>{children}</CronContext.Provider>;
 }
 
-export function ChatCronStatus({ backendId, agentId, agentName, placement, children }: {
-  backendId: string; agentId: string; agentName?: string;
-  placement: "sidebar" | "header" | "immersive"; children?: ReactNode;
+export function ChatCronStatus({
+  backendId,
+  agentId,
+  agentName,
+  placement,
+  children,
+}: {
+  backendId: string;
+  agentId: string;
+  agentName?: string;
+  placement: "sidebar" | "header" | "immersive";
+  children?: ReactNode;
 }) {
   const { t } = useTranslation();
   const live = useContext(CronContext)!;
@@ -50,22 +79,59 @@ export function ChatCronStatus({ backendId, agentId, agentName, placement, child
   if (!run && !detail) return <>{children}</>;
   const title = run?.title || t("dashboard.kindCron");
   const elapsed = turnElapsedMs(run?.createdAt ?? run?.startedAt, Date.now());
-  const status = run?.status && run.status !== "running" ? t(`dashboardRun.status.${run.status}`) : t("turnLab.running");
-  const label = runs && run ? <>
-    <span className="status-dot chat-status--running" aria-hidden="true" />
-    <span className="chat-cron-status__label">{status} · {title}</span>
-    {runs.length > 1 && <span>+{runs.length - 1}</span>}
-    {placement !== "sidebar" && elapsed !== undefined && <span>{formatTurnElapsed(elapsed)}</span>}
-  </> : null;
-  if (placement !== "header") return label
-    ? <span className="chat-cron-status" data-chat-cron={placement} title={title}>{label}</span>
-    : <>{children}</>;
-  return <>
-    {label && <button type="button" className="chat-cron-status" data-chat-cron="header"
-      title={t("dashboardRun.subtitle")} onClick={() => { setDetail(run); setOpen(true); }}>{label}</button>}
-    {detail && <Suspense fallback={null}>
-      <RunDetailModal item={detail} agentName={agentName || agentId} open={open}
-        onClose={() => setOpen(false)} onClosed={() => setDetail(undefined)} onFinished={live.refresh} />
-    </Suspense>}
-  </>;
+  const status =
+    run?.status && run.status !== "running"
+      ? t(`dashboardRun.status.${run.status}`)
+      : t("turnLab.running");
+  const label =
+    runs && run ? (
+      <>
+        <span className="status-dot chat-status--running" aria-hidden="true" />
+        <span className="chat-cron-status__label">
+          {status} · {title}
+        </span>
+        {runs.length > 1 && <span>+{runs.length - 1}</span>}
+        {placement !== "sidebar" && elapsed !== undefined && (
+          <span>{formatTurnElapsed(elapsed)}</span>
+        )}
+      </>
+    ) : null;
+  if (placement !== "header")
+    return label ? (
+      <span className="chat-cron-status" data-chat-cron={placement} title={title}>
+        {label}
+      </span>
+    ) : (
+      <>{children}</>
+    );
+  return (
+    <>
+      {label && (
+        <button
+          type="button"
+          className="chat-cron-status"
+          data-chat-cron="header"
+          title={t("dashboardRun.subtitle")}
+          onClick={() => {
+            setDetail(run);
+            setOpen(true);
+          }}
+        >
+          {label}
+        </button>
+      )}
+      {detail && (
+        <Suspense fallback={null}>
+          <RunDetailModal
+            item={detail}
+            agentName={agentName || agentId}
+            open={open}
+            onClose={() => setOpen(false)}
+            onClosed={() => setDetail(undefined)}
+            onFinished={live.refresh}
+          />
+        </Suspense>
+      )}
+    </>
+  );
 }

@@ -1,11 +1,27 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { BackgroundTask, ChatSelectionAnchor } from "../types";
 import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
 import { removeExcerpt, saveExcerpt, type ChatExcerpt } from "../lib/chatExcerpts";
 import { useScrollFade } from "../lib/useScrollFade";
-import { matchesExcerpt, placeExcerptMark, rangeAt, type ExcerptMarkPosition, selectedExcerpt, visibleEnd, type SelectedExcerpt } from "../lib/chatExcerptRange";
+import {
+  matchesExcerpt,
+  placeExcerptMark,
+  rangeAt,
+  type ExcerptMarkPosition,
+  selectedExcerpt,
+  visibleEnd,
+  type SelectedExcerpt,
+} from "../lib/chatExcerptRange";
 import { IconBackgroundChatMark, IconExcerptMessage, IconRemoveAttachment } from "./chatIcons";
 import { CommentInput, ExcerptActions, ExcerptDetail } from "./ExcerptActions";
 
@@ -26,15 +42,29 @@ const highlights = () => (CSS as unknown as { highlights?: Map<string, unknown> 
 function ExcerptStrip({ children, label }: { children: React.ReactNode; label: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const { ref: observe, ...fade } = useScrollFade(true, children, false, "horizontal");
-  const attach = useCallback((strip: HTMLDivElement | null) => {
-    ref.current = strip;
-    observe(strip);
-  }, [observe]);
+  const attach = useCallback(
+    (strip: HTMLDivElement | null) => {
+      ref.current = strip;
+      observe(strip);
+    },
+    [observe],
+  );
   useEffect(() => {
     const strip = ref.current!;
     const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? strip.clientWidth : 1;
+      if (
+        event.ctrlKey ||
+        event.shiftKey ||
+        !event.deltaY ||
+        Math.abs(event.deltaX) >= Math.abs(event.deltaY)
+      )
+        return;
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? strip.clientWidth
+            : 1;
       const before = strip.scrollLeft;
       strip.scrollLeft += event.deltaY * unit;
       if (strip.scrollLeft !== before) event.preventDefault();
@@ -42,10 +72,29 @@ function ExcerptStrip({ children, label }: { children: React.ReactNode; label: s
     strip.addEventListener("wheel", wheel, { passive: false });
     return () => strip.removeEventListener("wheel", wheel);
   }, []);
-  return <div ref={attach} {...fade} className="chat-excerpt-strip" data-scrollbar="hidden" data-excerpt-ui aria-label={label}>{children}</div>;
+  return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
+    <div
+      ref={attach}
+      {...fade}
+      className="chat-excerpt-strip"
+      data-scrollbar="hidden"
+      data-excerpt-ui
+      aria-label={label}
+    >
+      {children}
+    </div>
+  );
 }
 
-export default function ChatSelectionTools({ scope, items, scrollContainer, backgroundTasks, onOpenBackgroundChat, onAsk }: Props) {
+export default function ChatSelectionTools({
+  scope,
+  items,
+  scrollContainer,
+  backgroundTasks,
+  onOpenBackgroundChat,
+  onAsk,
+}: Props) {
   const { t } = useTranslation();
   const popupContainer = useContext(ChatPopupContainerContext);
   const [popup, setPopup] = useState<Popup | null>(null);
@@ -53,19 +102,30 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
   const viewport = scrollContainer ?? threadViewport;
   const markLayer = useRef<HTMLDivElement>(null);
   const markNodes = useRef(new Map<string, HTMLButtonElement>());
-  const drafts = useMemo(() => items.filter(item => !item.sent), [items]);
-  const backgroundChats = useMemo(() => backgroundTasks?.filter(
-    (task): task is BackgroundTask & { selection: ChatSelectionAnchor } => !!task.selection,
-  ) ?? [], [backgroundTasks]);
+  const drafts = useMemo(() => items.filter((item) => !item.sent), [items]);
+  const backgroundChats = useMemo(
+    () =>
+      backgroundTasks?.filter(
+        (task): task is BackgroundTask & { selection: ChatSelectionAnchor } => !!task.selection,
+      ) ?? [],
+    [backgroundTasks],
+  );
   const panel = useRef<HTMLDivElement>(null);
   const removalPoint = useRef<{ x: number; y: number }>();
   const leaveTimer = useRef<ReturnType<typeof setTimeout>>();
   const cancelLeave = () => clearTimeout(leaveTimer.current);
   const close = useCallback(() => setPopup(null), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const selection = () => {
       const next = selectedExcerpt(scope);
-      setPopup(prior => prior && prior.kind !== "actions" ? prior : next ? { kind: "actions", selected: next } : null);
+      setPopup((prior) =>
+        prior && prior.kind !== "actions"
+          ? prior
+          : next
+            ? { kind: "actions", selected: next }
+            : null,
+      );
     };
     const outside = (event: PointerEvent) => {
       if (!(event.target as Element)?.closest?.("[data-excerpt-ui]")) close();
@@ -73,7 +133,9 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
     const key = (event: KeyboardEvent) => {
       if (event.key === "Shift" || (event.shiftKey && event.key.startsWith("Arrow"))) selection();
     };
-    const pointerUp = (event: PointerEvent) => { if (event.button === 0) selection(); };
+    const pointerUp = (event: PointerEvent) => {
+      if (event.button === 0) selection();
+    };
     document.addEventListener("pointerup", pointerUp);
     document.addEventListener("keyup", key);
     document.addEventListener("pointerdown", outside, true);
@@ -88,8 +150,10 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
     if (!popup) return;
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.isComposing) {
-        event.preventDefault(); event.stopImmediatePropagation();
-        window.getSelection()?.removeAllRanges(); close();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        window.getSelection()?.removeAllRanges();
+        close();
       }
     };
     window.addEventListener("keydown", key, true);
@@ -104,19 +168,40 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
       frame = 0;
       const roots = new Map<string, HTMLElement>();
       for (const root of (popupContainer ?? document).querySelectorAll<HTMLElement>(selector)) {
-        if (root.getClientRects().length) roots.set(JSON.stringify([root.dataset.excerptEvent, Number(root.dataset.excerptPart)]), root);
+        if (root.getClientRects().length)
+          roots.set(
+            JSON.stringify([root.dataset.excerptEvent, Number(root.dataset.excerptPart)]),
+            root,
+          );
       }
-      const thread = scrollContainer ?? roots.values().next().value?.closest<HTMLElement>("[data-chat-media-viewport]") ?? null;
+      const thread =
+        scrollContainer ??
+        roots.values().next().value?.closest<HTMLElement>("[data-chat-media-viewport]") ??
+        null;
       if (!scrollContainer && thread !== threadViewport) setThreadViewport(thread);
       const origin = markLayer.current?.getBoundingClientRect();
       const box = thread?.getBoundingClientRect();
-      const bounds = box && { top: box.top, bottom: box.bottom, left: box.left, right: Math.min(innerWidth, box.right) };
-      const docks = Array.from(thread?.parentElement?.querySelectorAll(
-        ":scope > .chat-topdock, :scope > .chat-botdock, :scope > [data-native-ui-clip-edge]") ?? [],
-        dock => dock.getBoundingClientRect());
-      const positions: ExcerptMarkPosition[] = [], ranges: Range[] = [];
+      const bounds = box && {
+        top: box.top,
+        bottom: box.bottom,
+        left: box.left,
+        right: Math.min(innerWidth, box.right),
+      };
+      const docks = Array.from(
+        thread?.parentElement?.querySelectorAll(
+          ":scope > .chat-topdock, :scope > .chat-botdock, :scope > [data-native-ui-clip-edge]",
+        ) ?? [],
+        (dock) => dock.getBoundingClientRect(),
+      );
+      const positions: ExcerptMarkPosition[] = [],
+        ranges: Range[] = [];
       const shown = new Set<string>();
-      const add = (id: string, anchor: ChatSelectionAnchor, width: number, excerptText?: string) => {
+      const add = (
+        id: string,
+        anchor: ChatSelectionAnchor,
+        width: number,
+        excerptText?: string,
+      ) => {
         const root = roots.get(JSON.stringify([anchor.eventId, anchor.part]));
         if (!root || !bounds || !thread?.contains(root)) return;
         // Don't force text layout inside skipped, offscreen history bubbles.
@@ -134,21 +219,32 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
         if (!point) return;
         const { x, y } = point;
         shown.add(id);
-        button.hidden = false; button.style.left = x - origin.left + "px"; button.style.top = y - origin.top + "px";
+        button.hidden = false;
+        button.style.left = x - origin.left + "px";
+        button.style.top = y - origin.top + "px";
       };
-      for (const item of drafts) add(item.id, item, Math.max(20, String(item.number).length * 7 + 8), item.text);
+      for (const item of drafts)
+        add(item.id, item, Math.max(20, String(item.number).length * 7 + 8), item.text);
       for (const chat of backgroundChats) add(`chat:${chat.taskId}`, chat.selection, 20);
       for (const [id, node] of markNodes.current) if (!shown.has(id)) node.hidden = true;
       const Highlight = (window as HighlightWindow).Highlight;
       if (Highlight) {
         highlights()?.set("chat-excerpts", new Highlight(...ranges));
-        if (popup && "selected" in popup) highlights()?.set("chat-excerpt-active", new Highlight(popup.selected.range));
+        if (popup && "selected" in popup)
+          highlights()?.set("chat-excerpt-active", new Highlight(popup.selected.range));
       }
       const el = panel.current;
       if (!el || !popup) return;
-      const rect = "selected" in popup ? visibleEnd(popup.selected.range)
-        : popup.trigger.getClientRects().length ? popup.trigger.getBoundingClientRect() : null;
-      if (!rect) { if (popup.kind === "actions" || popup.kind === "detail") close(); return; }
+      const rect =
+        "selected" in popup
+          ? visibleEnd(popup.selected.range)
+          : popup.trigger.getClientRects().length
+            ? popup.trigger.getBoundingClientRect()
+            : null;
+      if (!rect) {
+        if (popup.kind === "actions" || popup.kind === "detail") close();
+        return;
+      }
       // Reader popups are clipped by their portal host. Clamp in its coordinates
       // even when part of the trigger is outside the horizontal excerpt strip.
       const originBox = popupContainer?.getBoundingClientRect();
@@ -158,14 +254,29 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
       const top = rect.top - (originBox?.top ?? 0);
       const { width, height } = el.getBoundingClientRect();
       el.style.left = Math.max(6, Math.min(maxWidth - width - 6, center - width / 2)) + "px";
-      el.style.top = Math.max(5, Math.min(maxHeight - height - 5,
-        top >= height + 12 ? top - height - 7 : top + rect.height + 7)) + "px";
+      el.style.top =
+        Math.max(
+          5,
+          Math.min(
+            maxHeight - height - 5,
+            top >= height + 12 ? top - height - 7 : top + rect.height + 7,
+          ),
+        ) + "px";
     };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(layout); };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(layout);
+    };
     layout();
-    const observer = new MutationObserver(records => {
-      if (records.some(record => !(record.target instanceof Element ? record.target : record.target.parentElement)
-        ?.closest("[data-excerpt-ui]"))) schedule();
+    const observer = new MutationObserver((records) => {
+      if (
+        records.some(
+          (record) =>
+            !(
+              record.target instanceof Element ? record.target : record.target.parentElement
+            )?.closest("[data-excerpt-ui]"),
+        )
+      )
+        schedule();
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     const resize = new ResizeObserver(schedule);
@@ -178,22 +289,52 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
     window.addEventListener("resize", schedule);
     document.addEventListener("scroll", schedule, true);
     return () => {
-      cancelAnimationFrame(frame); observer.disconnect(); resize.disconnect();
-      window.removeEventListener("resize", schedule); document.removeEventListener("scroll", schedule, true);
-      highlights()?.delete("chat-excerpts"); highlights()?.delete("chat-excerpt-active");
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      resize.disconnect();
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("scroll", schedule, true);
+      highlights()?.delete("chat-excerpts");
+      highlights()?.delete("chat-excerpt-active");
     };
-  }, [scope, drafts, backgroundChats, popup, close, viewport, threadViewport, scrollContainer, popupContainer]);
+  }, [
+    scope,
+    drafts,
+    backgroundChats,
+    popup,
+    close,
+    viewport,
+    threadViewport,
+    scrollContainer,
+    popupContainer,
+  ]);
 
   const detail = (item: ChatExcerpt, trigger: HTMLElement, pinned: boolean) => {
     cancelLeave();
-    setPopup(old => {
-      if (old?.kind === "detail" && old.item === item && old.trigger === trigger && (old.pinned || !pinned)) return old;
-      if (!pinned && old && (old.kind === "edit" || old.kind === "comment" || old.kind === "detail" && old.pinned)) return old;
+    setPopup((old) => {
+      if (
+        old?.kind === "detail" &&
+        old.item === item &&
+        old.trigger === trigger &&
+        (old.pinned || !pinned)
+      )
+        return old;
+      if (
+        !pinned &&
+        old &&
+        (old.kind === "edit" || old.kind === "comment" || (old.kind === "detail" && old.pinned))
+      )
+        return old;
       return { kind: "detail", item, trigger, pinned };
     });
   };
-  const leave = () => { cancelLeave(); leaveTimer.current = setTimeout(() => setPopup(old =>
-    old?.kind === "detail" && !old.pinned ? null : old), 160); };
+  const leave = () => {
+    cancelLeave();
+    leaveTimer.current = setTimeout(
+      () => setPopup((old) => (old?.kind === "detail" && !old.pinned ? null : old)),
+      160,
+    );
+  };
   const triggers = (item: ChatExcerpt) => ({
     onMouseEnter: (e: React.MouseEvent<HTMLButtonElement>) => {
       // Removing a chip can slide its neighbour under a stationary pointer.
@@ -203,7 +344,8 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
       detail(item, e.currentTarget, false);
     },
     onFocus: (e: React.FocusEvent<HTMLButtonElement>) => detail(item, e.currentTarget, false),
-    onMouseLeave: leave, onBlur: leave,
+    onMouseLeave: leave,
+    onBlur: leave,
     onClick: (e: React.MouseEvent<HTMLButtonElement>) => detail(item, e.currentTarget, true),
   });
   const setMarkNode = (id: string, node: HTMLButtonElement | null) => {
@@ -215,51 +357,128 @@ export default function ChatSelectionTools({ scope, items, scrollContainer, back
     if (event.key === " ") event.stopPropagation();
   };
   const removeLabel = t("excerpt.remove");
-  return <>
-    {drafts.length > 0 && <ExcerptStrip label={t("excerpt.add")}>
-      {drafts.map(item => <div key={item.id} className="chat-excerpt-chip">
-        <button type="button" className="chat-excerpt-open" {...triggers(item)}>
-          <IconExcerptMessage /><span id={`chat-excerpt-preview-${item.id}`}>{item.number} · {item.text}</span>
-        </button>
-        <button type="button" className="chat-excerpt-remove" title={removeLabel} aria-label={removeLabel}
-          aria-describedby={`chat-excerpt-preview-${item.id}`} onClick={event => {
-            removalPoint.current = event.detail ? { x: event.clientX, y: event.clientY } : undefined;
-            removeExcerpt(scope, item.id);
-            close();
-          }}
-          onKeyDown={keepButtonSpace}>
-          <IconRemoveAttachment />
-        </button>
-      </div>)}
-    </ExcerptStrip>}
-    {viewport && createPortal(<div className="chat-excerpt-mark-layer" ref={markLayer} data-excerpt-ui>
-      {drafts.map(item => <button type="button" className="chat-excerpt-mark" data-excerpt-ui
-        key={item.id} hidden ref={el => setMarkNode(item.id, el)}
-        aria-label={t("excerpt.number", { n: item.number })} {...triggers(item)}>{item.number}</button>)}
-      {backgroundChats.map(chat => {
-        const id = `chat:${chat.taskId}`;
-        return <button type="button" className="chat-excerpt-mark is-chat" key={id} hidden ref={el => setMarkNode(id, el)}
-          aria-label={`${t("excerpt.background")} · ${chat.title}`} title={chat.title}
-          onClick={() => onOpenBackgroundChat?.(chat.taskId)} onKeyDown={keepButtonSpace}>
-          <IconBackgroundChatMark />
-        </button>;
-      })}
-    </div>, viewport)}
-    {popup && createPortal(<div ref={panel} className={`chat-excerpt-popup is-${popup.kind}`} role={popup.kind === "actions" ? "toolbar" : "dialog"}
-        aria-label={t(popup.kind === "actions" ? "excerpt.actions" : "excerpt.comment")} data-excerpt-ui
-        style={popupContainer ? { position: "absolute" } : undefined}
-        onMouseEnter={cancelLeave} onMouseLeave={leave} onFocus={cancelLeave} onBlur={leave}>
-        {popup.kind === "actions" && <ExcerptActions onAdd={() => setPopup({ kind: "comment", selected: popup.selected })}
-          onAsk={onAsk && popup.selected.background ? () => {
-            onAsk(popup.selected.anchor, popup.selected.text); window.getSelection()?.removeAllRanges(); close();
-          } : undefined} />}
-        {(popup.kind === "comment" || popup.kind === "edit") && <CommentInput
-          initial={"item" in popup ? popup.item.comment : ""} onSave={value => {
-            if ("item" in popup) saveExcerpt(scope, popup.item, popup.item.text, value, popup.item.id);
-            else saveExcerpt(scope, popup.selected.anchor, popup.selected.text, value);
-            window.getSelection()?.removeAllRanges(); close();
-          }} />}
-        {popup.kind === "detail" && <ExcerptDetail item={popup.item} onEdit={() => setPopup({ ...popup, kind: "edit" })} />}
-      </div>, popupContainer ?? document.body)}
-  </>;
+  return (
+    <>
+      {drafts.length > 0 && (
+        <ExcerptStrip label={t("excerpt.add")}>
+          {drafts.map((item) => (
+            <div key={item.id} className="chat-excerpt-chip">
+              <button type="button" className="chat-excerpt-open" {...triggers(item)}>
+                <IconExcerptMessage />
+                <span id={`chat-excerpt-preview-${item.id}`}>
+                  {item.number} · {item.text}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="chat-excerpt-remove"
+                title={removeLabel}
+                aria-label={removeLabel}
+                aria-describedby={`chat-excerpt-preview-${item.id}`}
+                onClick={(event) => {
+                  removalPoint.current = event.detail
+                    ? { x: event.clientX, y: event.clientY }
+                    : undefined;
+                  removeExcerpt(scope, item.id);
+                  close();
+                }}
+                onKeyDown={keepButtonSpace}
+              >
+                <IconRemoveAttachment />
+              </button>
+            </div>
+          ))}
+        </ExcerptStrip>
+      )}
+      {viewport &&
+        createPortal(
+          <div className="chat-excerpt-mark-layer" ref={markLayer} data-excerpt-ui>
+            {drafts.map((item) => (
+              <button
+                type="button"
+                className="chat-excerpt-mark"
+                data-excerpt-ui
+                key={item.id}
+                hidden
+                ref={(el) => setMarkNode(item.id, el)}
+                aria-label={t("excerpt.number", { n: item.number })}
+                {...triggers(item)}
+              >
+                {item.number}
+              </button>
+            ))}
+            {backgroundChats.map((chat) => {
+              const id = `chat:${chat.taskId}`;
+              return (
+                <button
+                  type="button"
+                  className="chat-excerpt-mark is-chat"
+                  key={id}
+                  hidden
+                  ref={(el) => setMarkNode(id, el)}
+                  aria-label={`${t("excerpt.background")} · ${chat.title}`}
+                  title={chat.title}
+                  onClick={() => onOpenBackgroundChat?.(chat.taskId)}
+                  onKeyDown={keepButtonSpace}
+                >
+                  <IconBackgroundChatMark />
+                </button>
+              );
+            })}
+          </div>,
+          viewport,
+        )}
+      {popup &&
+        createPortal(
+          // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
+          <div
+            ref={panel}
+            className={`chat-excerpt-popup is-${popup.kind}`}
+            role={popup.kind === "actions" ? "toolbar" : "dialog"}
+            aria-label={t(popup.kind === "actions" ? "excerpt.actions" : "excerpt.comment")}
+            data-excerpt-ui
+            style={popupContainer ? { position: "absolute" } : undefined}
+            onMouseEnter={cancelLeave}
+            onMouseLeave={leave}
+            onFocus={cancelLeave}
+            onBlur={leave}
+          >
+            {popup.kind === "actions" && (
+              <ExcerptActions
+                onAdd={() => setPopup({ kind: "comment", selected: popup.selected })}
+                onAsk={
+                  onAsk && popup.selected.background
+                    ? () => {
+                        onAsk(popup.selected.anchor, popup.selected.text);
+                        window.getSelection()?.removeAllRanges();
+                        close();
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {(popup.kind === "comment" || popup.kind === "edit") && (
+              <CommentInput
+                initial={"item" in popup ? popup.item.comment : ""}
+                onSave={(value) => {
+                  if ("item" in popup)
+                    saveExcerpt(scope, popup.item, popup.item.text, value, popup.item.id);
+                  else saveExcerpt(scope, popup.selected.anchor, popup.selected.text, value);
+                  window.getSelection()?.removeAllRanges();
+                  close();
+                }}
+              />
+            )}
+            {popup.kind === "detail" && (
+              <ExcerptDetail
+                item={popup.item}
+                onEdit={() => setPopup({ ...popup, kind: "edit" })}
+              />
+            )}
+          </div>,
+          popupContainer ?? document.body,
+        )}
+    </>
+  );
 }

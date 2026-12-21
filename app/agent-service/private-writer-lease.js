@@ -15,7 +15,12 @@ const { serviceError } = require("./security");
 const WRITER_LEASE_VERSION = 1;
 const MAX_WRITER_LEASE_BYTES = 4096;
 const LEASE_FIELDS = Object.freeze([
-  "version", "pid", "startIdentity", "nonce", "candidateBasename", "createdAt",
+  "version",
+  "pid",
+  "startIdentity",
+  "nonce",
+  "candidateBasename",
+  "createdAt",
 ]);
 
 function leaseError(code, message) {
@@ -23,10 +28,14 @@ function leaseError(code, message) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function sameFile(left, right) {
@@ -73,16 +82,27 @@ function releaseQuarantineBasename(record) {
 }
 
 function validateLeaseRecord(value, lockBasename) {
-  const candidate = typeof value?.candidateBasename === "string" && lockBasename
-    ? candidatePattern(lockBasename).exec(value.candidateBasename)
-    : null;
-  if (!exactObject(value, LEASE_FIELDS) || value.version !== WRITER_LEASE_VERSION
-    || !Number.isSafeInteger(value.pid) || value.pid <= 0
-    || typeof value.startIdentity !== "string" || value.startIdentity.length === 0
-    || value.startIdentity.length > 256 || value.startIdentity.includes("\0")
-    || typeof value.nonce !== "string" || !/^[a-f0-9]{64}$/u.test(value.nonce)
-    || !candidate || Number(candidate[1]) !== value.pid || candidate[2] !== value.nonce
-    || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0) {
+  const candidate =
+    typeof value?.candidateBasename === "string" && lockBasename
+      ? candidatePattern(lockBasename).exec(value.candidateBasename)
+      : null;
+  if (
+    !exactObject(value, LEASE_FIELDS) ||
+    value.version !== WRITER_LEASE_VERSION ||
+    !Number.isSafeInteger(value.pid) ||
+    value.pid <= 0 ||
+    typeof value.startIdentity !== "string" ||
+    value.startIdentity.length === 0 ||
+    value.startIdentity.length > 256 ||
+    value.startIdentity.includes("\0") ||
+    typeof value.nonce !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(value.nonce) ||
+    !candidate ||
+    Number(candidate[1]) !== value.pid ||
+    candidate[2] !== value.nonce ||
+    !Number.isSafeInteger(value.createdAt) ||
+    value.createdAt < 0
+  ) {
     throw leaseError("WRITER_LEASE_CORRUPT", "writer lease 记录损坏");
   }
   return Object.fromEntries(LEASE_FIELDS.map((field) => [field, value[field]]));
@@ -124,8 +144,11 @@ function readLeasePath(target, lockBasename, fileSystem, allowedLinks = [1, 2]) 
     if (!sameFile(before, opened)) {
       throw leaseError("WRITER_LEASE_CHANGED", "writer lease 在打开期间变化");
     }
-    if (!Number.isSafeInteger(opened.size) || opened.size < 1
-      || opened.size > MAX_WRITER_LEASE_BYTES) {
+    if (
+      !Number.isSafeInteger(opened.size) ||
+      opened.size < 1 ||
+      opened.size > MAX_WRITER_LEASE_BYTES
+    ) {
       throw leaseError("WRITER_LEASE_CORRUPT", "writer lease 记录损坏");
     }
     const bytes = fileSystem.readFileSync(fd);
@@ -174,18 +197,23 @@ function restoreQuarantinedReplacement(quarantinePath, target, identity, fileSys
 
 // 删除前先隔离并核对 inode；若路径在 rename 前被替换，绝不删除替换物。
 function quarantineObservedPath(target, observed, context) {
-  const {
-    parent, lockBasename, pid, randomBytes, fileSystem, kind,
-  } = context;
+  const { parent, lockBasename, pid, randomBytes, fileSystem, kind } = context;
   const quarantinePath = uniqueEvidencePath(
-    parent, lockBasename, `quarantine-${kind}`, pid, randomBytes, fileSystem,
+    parent,
+    lockBasename,
+    `quarantine-${kind}`,
+    pid,
+    randomBytes,
+    fileSystem,
   );
   fileSystem.renameSync(target, quarantinePath);
-  const quarantined = validateLeaseStat(fileSystem.lstatSync(quarantinePath), quarantinePath, [1, 2]);
+  const quarantined = validateLeaseStat(
+    fileSystem.lstatSync(quarantinePath),
+    quarantinePath,
+    [1, 2],
+  );
   if (!sameFile(quarantined, observed)) {
-    const restored = restoreQuarantinedReplacement(
-      quarantinePath, target, quarantined, fileSystem,
-    );
+    const restored = restoreQuarantinedReplacement(quarantinePath, target, quarantined, fileSystem);
     const error = leaseError(
       "WRITER_LEASE_RECOVERY_RACE",
       restored
@@ -210,8 +238,11 @@ function ownerIsActive(record, processIsAlive, getProcessIdentity) {
 function acquirePrivateWriterLease(options = {}) {
   const lockPath = options.lockPath;
   const trustedRoot = options.trustedRoot;
-  if (typeof lockPath !== "string" || typeof trustedRoot !== "string"
-    || path.dirname(lockPath) === lockPath) {
+  if (
+    typeof lockPath !== "string" ||
+    typeof trustedRoot !== "string" ||
+    path.dirname(lockPath) === lockPath
+  ) {
     throw leaseError("WRITER_LEASE_PATH_REQUIRED", "writer lease 路径无效");
   }
   const fileSystem = options.fs || fs;
@@ -224,8 +255,12 @@ function acquirePrivateWriterLease(options = {}) {
   const lockBasename = path.basename(lockPath);
   const pattern = candidatePattern(lockBasename);
   const startIdentity = getProcessIdentity(pid);
-  if (typeof startIdentity !== "string" || startIdentity.length === 0
-    || startIdentity.length > 256 || startIdentity.includes("\0")) {
+  if (
+    typeof startIdentity !== "string" ||
+    startIdentity.length === 0 ||
+    startIdentity.length > 256 ||
+    startIdentity.includes("\0")
+  ) {
     throw leaseError("WRITER_LEASE_IDENTITY_UNAVAILABLE", "无法确认 writer 进程启动身份");
   }
   const context = { parent, lockBasename, pid, randomBytes, fileSystem };
@@ -245,9 +280,11 @@ function acquirePrivateWriterLease(options = {}) {
   function validateCandidateForRecord(record, expectedIdentity = null) {
     const candidatePath = path.join(parent, record.candidateBasename);
     const candidate = readLeasePath(candidatePath, lockBasename, fileSystem, [1, 2]);
-    if (candidate.record.candidateBasename !== record.candidateBasename
-      || !candidate.bytes.equals(Buffer.from(`${JSON.stringify(record)}\n`, "utf8"))
-      || (expectedIdentity && !sameFile(candidate.identity, expectedIdentity))) {
+    if (
+      candidate.record.candidateBasename !== record.candidateBasename ||
+      !candidate.bytes.equals(Buffer.from(`${JSON.stringify(record)}\n`, "utf8")) ||
+      (expectedIdentity && !sameFile(candidate.identity, expectedIdentity))
+    ) {
       throw leaseError("WRITER_LEASE_CORRUPT", "writer lease candidate 不匹配");
     }
     return { ...candidate, path: candidatePath };
@@ -256,9 +293,11 @@ function acquirePrivateWriterLease(options = {}) {
   function validateReleaseEvidenceForRecord(record, expectedIdentity = null) {
     const evidencePath = path.join(parent, releaseQuarantineBasename(record));
     const evidence = readLeasePath(evidencePath, lockBasename, fileSystem, [1, 2]);
-    if (evidence.record.candidateBasename !== record.candidateBasename
-      || !evidence.bytes.equals(Buffer.from(`${JSON.stringify(record)}\n`, "utf8"))
-      || (expectedIdentity && !sameFile(evidence.identity, expectedIdentity))) {
+    if (
+      evidence.record.candidateBasename !== record.candidateBasename ||
+      !evidence.bytes.equals(Buffer.from(`${JSON.stringify(record)}\n`, "utf8")) ||
+      (expectedIdentity && !sameFile(evidence.identity, expectedIdentity))
+    ) {
       throw leaseError("WRITER_LEASE_CORRUPT", "writer lease release evidence 不匹配");
     }
     return { ...evidence, path: evidencePath };
@@ -268,7 +307,8 @@ function acquirePrivateWriterLease(options = {}) {
     const topology = validateLeaseStat(fileSystem.lstatSync(lockPath), lockPath, [1, 2]);
     if (topology.nlink === 2) {
       const releasePrefix = `.quarantine-release-${lockBasename}.candidate-`;
-      const matching = fileSystem.readdirSync(parent)
+      const matching = fileSystem
+        .readdirSync(parent)
         .filter((name) => pattern.test(name) || name.startsWith(releasePrefix))
         .map((name) => fileSystem.lstatSync(path.join(parent, name)))
         .filter((stat) => sameFile(stat, topology));
@@ -282,11 +322,15 @@ function acquirePrivateWriterLease(options = {}) {
     const candidateStat = statIfExists(fileSystem, candidatePath);
     const releaseStat = statIfExists(fileSystem, releasePath);
     if (candidateStat && releaseStat) {
-      throw leaseError("WRITER_LEASE_CORRUPT", "writer lease 同时存在 candidate 与 release evidence");
+      throw leaseError(
+        "WRITER_LEASE_CORRUPT",
+        "writer lease 同时存在 candidate 与 release evidence",
+      );
     }
     let companion = null;
     if (candidateStat) companion = validateCandidateForRecord(existing.record, existing.identity);
-    if (releaseStat) companion = validateReleaseEvidenceForRecord(existing.record, existing.identity);
+    if (releaseStat)
+      companion = validateReleaseEvidenceForRecord(existing.record, existing.identity);
     if (existing.identity.nlink === 2) {
       if (!companion || companion.identity.nlink !== 2) {
         throw leaseError("UNSAFE_HARDLINK", "writer lease 缺少自有 candidate/release evidence");
@@ -303,7 +347,8 @@ function acquirePrivateWriterLease(options = {}) {
       throw leaseError("WRITER_LEASE_CHANGED", "writer lease 在回收前变化");
     }
     const fixedMoved = quarantineObservedPath(lockPath, confirm.identity, {
-      ...context, kind: "fixed",
+      ...context,
+      kind: "fixed",
     });
     try {
       const companionPath = confirm.companion?.path || null;
@@ -314,7 +359,8 @@ function acquirePrivateWriterLease(options = {}) {
           throw leaseError("WRITER_LEASE_RECOVERY_RACE", "writer lease candidate 已被替换");
         }
         const candidateMoved = quarantineObservedPath(companionPath, companionStat, {
-          ...context, kind: "candidate",
+          ...context,
+          kind: "candidate",
         });
         fileSystem.unlinkSync(candidateMoved.quarantinePath);
       } else if (confirm.identity.nlink === 2) {
@@ -324,10 +370,15 @@ function acquirePrivateWriterLease(options = {}) {
       fsyncParent(parent, fileSystem);
     } catch (error) {
       try {
-        if (!statIfExists(fileSystem, lockPath)
-          && statIfExists(fileSystem, fixedMoved.quarantinePath)) {
+        if (
+          !statIfExists(fileSystem, lockPath) &&
+          statIfExists(fileSystem, fixedMoved.quarantinePath)
+        ) {
           restoreQuarantinedReplacement(
-            fixedMoved.quarantinePath, lockPath, fixedMoved.identity, fileSystem,
+            fixedMoved.quarantinePath,
+            lockPath,
+            fixedMoved.identity,
+            fileSystem,
           );
         }
       } catch {}
@@ -369,7 +420,10 @@ function acquirePrivateWriterLease(options = {}) {
       const fixed = statIfExists(fileSystem, lockPath);
       if (fixed) {
         if (!sameFile(fixed, evidence.identity)) {
-          throw leaseError("WRITER_LEASE_RECOVERY_RACE", "writer lease release evidence 与 fixed 不匹配");
+          throw leaseError(
+            "WRITER_LEASE_RECOVERY_RACE",
+            "writer lease release evidence 与 fixed 不匹配",
+          );
         }
         continue;
       }
@@ -377,7 +431,10 @@ function acquirePrivateWriterLease(options = {}) {
         throw leaseError("UNSAFE_HARDLINK", "孤立 writer lease release evidence link 数量无效");
       }
       if (ownerIsActive(evidence.record, processIsAlive, getProcessIdentity)) {
-        throw leaseError("WRITER_LEASE_HELD", `writer release cleanup 仍活跃 (pid ${evidence.record.pid})`);
+        throw leaseError(
+          "WRITER_LEASE_HELD",
+          `writer release cleanup 仍活跃 (pid ${evidence.record.pid})`,
+        );
       }
       removeQuarantined(evidencePath, evidence.identity, "orphan-release");
     }
@@ -400,14 +457,17 @@ function acquirePrivateWriterLease(options = {}) {
     const nonce = randomBytes(32).toString("hex");
     const candidateBasename = `${lockBasename}.candidate-${pid}-${nonce}`;
     const candidatePath = path.join(parent, candidateBasename);
-    const ownRecord = validateLeaseRecord({
-      version: WRITER_LEASE_VERSION,
-      pid,
-      startIdentity,
-      nonce,
-      candidateBasename,
-      createdAt: now(),
-    }, lockBasename);
+    const ownRecord = validateLeaseRecord(
+      {
+        version: WRITER_LEASE_VERSION,
+        pid,
+        startIdentity,
+        nonce,
+        candidateBasename,
+        createdAt: now(),
+      },
+      lockBasename,
+    );
     const serialized = `${JSON.stringify(ownRecord)}\n`;
     const noFollow = fileSystem.constants.O_NOFOLLOW || 0;
     let fd;
@@ -416,8 +476,10 @@ function acquirePrivateWriterLease(options = {}) {
     try {
       fd = fileSystem.openSync(
         candidatePath,
-        fileSystem.constants.O_CREAT | fileSystem.constants.O_EXCL
-          | fileSystem.constants.O_WRONLY | noFollow,
+        fileSystem.constants.O_CREAT |
+          fileSystem.constants.O_EXCL |
+          fileSystem.constants.O_WRONLY |
+          noFollow,
         0o600,
       );
       fileSystem.fchmodSync(fd, 0o600);
@@ -442,7 +504,11 @@ function acquirePrivateWriterLease(options = {}) {
       }
       claimed = true;
       const fixed = validateLeaseStat(fileSystem.lstatSync(lockPath), lockPath, [2]);
-      const linkedCandidate = validateLeaseStat(fileSystem.lstatSync(candidatePath), candidatePath, [2]);
+      const linkedCandidate = validateLeaseStat(
+        fileSystem.lstatSync(candidatePath),
+        candidatePath,
+        [2],
+      );
       if (!sameFile(fixed, ownIdentity) || !sameFile(linkedCandidate, ownIdentity)) {
         throw leaseError("WRITER_LEASE_CHANGED", "writer lease claim identity 无效");
       }
@@ -483,7 +549,10 @@ function acquirePrivateWriterLease(options = {}) {
               fileSystem.renameSync(candidatePath, releaseEvidencePath);
               const evidence = validateReleaseEvidenceForRecord(ownRecord, ownIdentity);
               if (evidence.identity.nlink !== 2) {
-                throw leaseError("WRITER_LEASE_REPLACED", "writer lease release evidence topology 无效");
+                throw leaseError(
+                  "WRITER_LEASE_REPLACED",
+                  "writer lease release evidence topology 无效",
+                );
               }
               fileSystem.unlinkSync(releaseEvidencePath);
               fsyncParent(parent, fileSystem);
@@ -531,7 +600,9 @@ function acquirePrivateWriterLease(options = {}) {
       });
     } catch (error) {
       if (fd !== undefined) {
-        try { fileSystem.closeSync(fd); } catch {}
+        try {
+          fileSystem.closeSync(fd);
+        } catch {}
       }
       if (!claimed && ownIdentity) {
         try {

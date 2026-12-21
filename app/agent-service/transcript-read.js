@@ -6,7 +6,8 @@
 // Callers must not modify what these return.
 function readEvents(store, profileId, sessionId) {
   return typeof store.eventsView === "function"
-    ? store.eventsView(profileId, sessionId) : store.listEvents(profileId, sessionId);
+    ? store.eventsView(profileId, sessionId)
+    : store.listEvents(profileId, sessionId);
 }
 
 // The store's reader for a model-context body, or null when it has none.

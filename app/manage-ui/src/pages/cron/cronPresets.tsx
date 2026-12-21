@@ -26,7 +26,8 @@ export function cronToHuman(expr: string, t: Translate): string {
   const parts = (expr || "").trim().split(/\s+/);
   if (parts.length !== 5) return "";
   const [min, hour, dom, mon, dow] = parts;
-  const inRange = (s: string, max: number, min = 0) => /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max;
+  const inRange = (s: string, max: number, min = 0) =>
+    /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max;
   const hhmm = `${String(hour).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
   if (hour === "*" && dom === "*" && mon === "*" && dow === "*") {
     if (min === "*") return t("cronForm.intervalMinutes", { count: 1 });
@@ -42,7 +43,8 @@ export function cronToHuman(expr: string, t: Translate): string {
   if (inRange(min, 59) && inRange(hour, 23) && dom === "*" && mon === "*") {
     if (dow === "*") return t("cronForm.humanDaily", { time: hhmm });
     if (dow === "1-5") return t("cronForm.humanWeekdays", { time: hhmm });
-    if (/^[0-7]$/.test(dow)) return t("cronForm.humanWeekly", { day: t(WEEKDAY_KEYS[Number(dow) % 7]), time: hhmm });
+    if (/^[0-7]$/.test(dow))
+      return t("cronForm.humanWeekly", { day: t(WEEKDAY_KEYS[Number(dow) % 7]), time: hhmm });
   }
   if (inRange(min, 59) && inRange(hour, 23) && inRange(dom, 31, 1) && mon === "*" && dow === "*")
     return t("cronForm.humanMonthly", { day: dom, time: hhmm });
@@ -51,7 +53,8 @@ export function cronToHuman(expr: string, t: Translate): string {
 
 export function intervalLabel(minutes: number, t: Translate): string {
   const seconds = minutes * 60;
-  if (minutes < 1 && Number.isInteger(seconds)) return t("cronForm.intervalSeconds", { count: seconds });
+  if (minutes < 1 && Number.isInteger(seconds))
+    return t("cronForm.intervalSeconds", { count: seconds });
   if (minutes < 60) return t("cronForm.intervalMinutes", { count: minutes });
   if (minutes % 10080 === 0) return t("cronForm.intervalWeeks", { count: minutes / 10080 });
   if (minutes % 1440 === 0) return t("cronForm.intervalDays", { count: minutes / 1440 });
@@ -64,8 +67,12 @@ export function formatCronTime(value: number | string | null | undefined, locale
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return "—";
   return new Intl.DateTimeFormat(locale, {
-    year: "numeric", month: "short", day: "numeric",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
     ...(date.getSeconds() ? { second: "2-digit" as const } : {}),
   }).format(date);
 }
@@ -90,8 +97,13 @@ export function scheduleText(job: UnifiedCronJob, t: Translate, locale: string):
   let text = cronToHuman(schedule.expr, t) || t("cron.customSchedule");
   if (schedule.tz) {
     try {
-      const zone = new Intl.DateTimeFormat(locale, { timeZone: schedule.tz, timeZoneName: "longGeneric" });
-      if (zone.resolvedOptions().timeZone !== new Intl.DateTimeFormat().resolvedOptions().timeZone) {
+      const zone = new Intl.DateTimeFormat(locale, {
+        timeZone: schedule.tz,
+        timeZoneName: "longGeneric",
+      });
+      if (
+        zone.resolvedOptions().timeZone !== new Intl.DateTimeFormat().resolvedOptions().timeZone
+      ) {
         text += ` · ${zone.formatToParts().find((part) => part.type === "timeZoneName")?.value || schedule.tz}`;
       }
     } catch {

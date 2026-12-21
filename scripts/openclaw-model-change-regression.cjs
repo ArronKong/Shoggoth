@@ -94,11 +94,21 @@ function createModelChangeContext(operationId = "model-change-test") {
     context: {
       operationId,
       journalEntry: { fingerprints: {} },
-      assertProviderLease() { events.push("lease-check"); },
-      async recordStage(stage, patch = {}) { events.push(["stage", stage, patch]); },
-      async recordStep(step) { events.push(["step", step.store, step.referenceKey, step.writeStatus]); },
-      async markCommitting(patch = {}) { events.push(["committing", patch]); },
-      async markCommitted(patch = {}) { events.push(["committed", patch]); },
+      assertProviderLease() {
+        events.push("lease-check");
+      },
+      async recordStage(stage, patch = {}) {
+        events.push(["stage", stage, patch]);
+      },
+      async recordStep(step) {
+        events.push(["step", step.store, step.referenceKey, step.writeStatus]);
+      },
+      async markCommitting(patch = {}) {
+        events.push(["committing", patch]);
+      },
+      async markCommitted(patch = {}) {
+        events.push(["committed", patch]);
+      },
     },
   };
 }
@@ -121,13 +131,19 @@ function openClawRecoveryEntry({
     stage: commitState === "precommit" ? "stage-target" : "commit",
     source: sourceModelId ? { provider: "alpha", modelId: sourceModelId } : null,
     target: targetModelId ? { provider: "alpha", modelId: targetModelId } : null,
-    modelDiff: targetModelId ? {
-      before: sourceModelId ? { id: sourceModelId, provider: "alpha", backendId: "openclaw" } : null,
-      after: { id: targetModelId, name: "New", provider: "alpha", backendId: "openclaw" },
-    } : sourceModelId ? {
-      before: { id: sourceModelId, provider: "alpha", backendId: "openclaw" },
-      after: null,
-    } : null,
+    modelDiff: targetModelId
+      ? {
+          before: sourceModelId
+            ? { id: sourceModelId, provider: "alpha", backendId: "openclaw" }
+            : null,
+          after: { id: targetModelId, name: "New", provider: "alpha", backendId: "openclaw" },
+        }
+      : sourceModelId
+        ? {
+            before: { id: sourceModelId, provider: "alpha", backendId: "openclaw" },
+            after: null,
+          }
+        : null,
     createdProvider: false,
     secretStep: "not_required",
     fingerprints: { config: "crashed-process" },
@@ -146,10 +162,18 @@ function openClawRecoveryContext(entry, recoveryMode = "resolve-commit") {
       recoveryMode,
       forwardOnly: recoveryMode === "forward-only",
       assertProviderLease() {},
-      async recordStage(stage) { events.push(stage); },
-      async recordStep(step) { events.push(`${step.writeStatus}:${step.referenceKey}`); },
-      async markCommitting() { events.push("committing"); },
-      async markCommitted() { events.push("committed"); },
+      async recordStage(stage) {
+        events.push(stage);
+      },
+      async recordStep(step) {
+        events.push(`${step.writeStatus}:${step.referenceKey}`);
+      },
+      async markCommitting() {
+        events.push("committing");
+      },
+      async markCommitted() {
+        events.push("committed");
+      },
     },
   };
 }
@@ -181,7 +205,12 @@ function createModelChangeHarness({
     runtimeConverged: 0,
     leaseRuns: 0,
   };
-  const byKey = new Map(references.map((reference) => [reference.referenceKey, JSON.parse(JSON.stringify(reference.before))]));
+  const byKey = new Map(
+    references.map((reference) => [
+      reference.referenceKey,
+      JSON.parse(JSON.stringify(reference.before)),
+    ]),
+  );
   const backend = {
     async request(method, params = {}) {
       if (method === "config.get") {
@@ -189,7 +218,8 @@ function createModelChangeHarness({
       }
       if (method === "config.patch") {
         state.patchCalls.push(JSON.parse(JSON.stringify(params)));
-        if (params.baseHash !== state.hash) throw Object.assign(new Error("changed since last load"), { code: "conflict" });
+        if (params.baseHash !== state.hash)
+          throw Object.assign(new Error("changed since last load"), { code: "conflict" });
         state.config = mergeConfigPatch(state.config, JSON.parse(params.raw));
         state.hash = `hash-${state.patchCalls.length + 1}`;
         return {};
@@ -201,10 +231,13 @@ function createModelChangeHarness({
     id: `openclaw.${store === "config" ? "config.v2" : `${store}.v1`}`,
     store,
     async enumerate() {},
-    async read(_backend, reference) { return JSON.parse(JSON.stringify(byKey.get(reference.referenceKey))); },
+    async read(_backend, reference) {
+      return JSON.parse(JSON.stringify(byKey.get(reference.referenceKey)));
+    },
     async write(_backend, reference) {
       state.referenceWrites.push(reference.referenceKey);
-      if (reference.referenceKey === failWriteKey) throw Object.assign(new Error("injected"), { code: "injected" });
+      if (reference.referenceKey === failWriteKey)
+        throw Object.assign(new Error("injected"), { code: "injected" });
       byKey.set(reference.referenceKey, JSON.parse(JSON.stringify(reference.after)));
       return {};
     },
@@ -221,20 +254,39 @@ function createModelChangeHarness({
     const source = safeSpec.sourceModelId;
     const provider = state.config.models?.providers?.[safeSpec.providerKey];
     const rows = Array.isArray(provider?.models) ? provider.models : [];
-    const activeReferences = references.filter((reference) => (
+    const activeReferences = references.filter((reference) =>
       reference.store === "config"
-        ? JSON.stringify(getConfigPath(state.config, reference.referenceKey)) === JSON.stringify(reference.before)
-        : JSON.stringify(byKey.get(reference.referenceKey)) === JSON.stringify(reference.before)
-    ));
-    const configReplacePaths = [...new Set(activeReferences
-      .filter((reference) => reference.store === "config" && typeof reference.replacePath === "string")
-      .map((reference) => reference.replacePath))].sort();
+        ? JSON.stringify(getConfigPath(state.config, reference.referenceKey)) ===
+          JSON.stringify(reference.before)
+        : JSON.stringify(byKey.get(reference.referenceKey)) === JSON.stringify(reference.before),
+    );
+    const configReplacePaths = [
+      ...new Set(
+        activeReferences
+          .filter(
+            (reference) =>
+              reference.store === "config" && typeof reference.replacePath === "string",
+          )
+          .map((reference) => reference.replacePath),
+      ),
+    ].sort();
     return {
       scannerVersion: 2,
       stores: {
-        config: { complete: true, fingerprint: state.hash, baseHash: state.hash, replacePaths: configReplacePaths },
-        sessions: { complete: true, fingerprint: `sessions-${activeReferences.filter((ref) => ref.store === "sessions").length}` },
-        cron: { complete: true, fingerprint: `cron-${activeReferences.filter((ref) => ref.store === "cron").length}` },
+        config: {
+          complete: true,
+          fingerprint: state.hash,
+          baseHash: state.hash,
+          replacePaths: configReplacePaths,
+        },
+        sessions: {
+          complete: true,
+          fingerprint: `sessions-${activeReferences.filter((ref) => ref.store === "sessions").length}`,
+        },
+        cron: {
+          complete: true,
+          fingerprint: `cron-${activeReferences.filter((ref) => ref.store === "cron").length}`,
+        },
       },
       fingerprints: {
         scannerVersion: 2,
@@ -256,20 +308,38 @@ function createModelChangeHarness({
     async release() {},
   });
   const runtimeApply = {
-    async inspect() { return { mode: runtimeMode, safeApply: true, verified: true }; },
+    async inspect() {
+      return { mode: runtimeMode, safeApply: true, verified: true };
+    },
     async acquireForApply() {
       state.runtimeAcquires += 1;
       return {
         mode: runtimeMode,
         checkpoint() {},
-        async verifyTarget() { state.runtimeVerified += 1; return true; },
-        async convergeAfterRetire() { state.runtimeConverged += 1; return true; },
-        async release() { state.runtimeReleases += 1; },
+        async verifyTarget() {
+          state.runtimeVerified += 1;
+          return true;
+        },
+        async convergeAfterRetire() {
+          state.runtimeConverged += 1;
+          return true;
+        },
+        async release() {
+          state.runtimeReleases += 1;
+        },
       };
     },
-    async recoverLease() { return this.acquireForApply(); },
+    async recoverLease() {
+      return this.acquireForApply();
+    },
   };
-  const adapter = createOpenClawModelChange({ backend, scanners, runtimeApply, scan, acquireLeases });
+  const adapter = createOpenClawModelChange({
+    backend,
+    scanners,
+    runtimeApply,
+    scan,
+    acquireLeases,
+  });
   return { adapter, backend, scanners, runtimeApply, scan, state, byKey };
 }
 
@@ -304,9 +374,18 @@ function createFakeRpc({ config = baseConfig(), capabilities = {}, handler, acqu
 }
 
 /** 创建 Task 9 的 fake backend，记录 tasks/verify 调用与连接身份。 */
-function createRuntimeBackend({ mode = "unknown", verified = false, tasks = [], verify = [true] } = {}) {
+function createRuntimeBackend({
+  mode = "unknown",
+  verified = false,
+  tasks = [],
+  verify = [true],
+} = {}) {
   const state = {
-    identity: { gatewayVersion: "2026.7.1", upstreamUrl: "ws://127.0.0.1:18792", connectionGeneration: 1 },
+    identity: {
+      gatewayVersion: "2026.7.1",
+      upstreamUrl: "ws://127.0.0.1:18792",
+      connectionGeneration: 1,
+    },
     mode,
     verified,
     tasks,
@@ -316,8 +395,12 @@ function createRuntimeBackend({ mode = "unknown", verified = false, tasks = [], 
   };
   return {
     state,
-    getModelRuntimeIdentity() { return { ...state.identity }; },
-    async getModelRuntimeApplyCapabilities() { return { mode: state.mode, verified: state.verified }; },
+    getModelRuntimeIdentity() {
+      return { ...state.identity };
+    },
+    async getModelRuntimeApplyCapabilities() {
+      return { mode: state.mode, verified: state.verified };
+    },
     async listModelRuntimeTasks() {
       state.taskCalls += 1;
       return { supported: true, tasks: state.tasks, truncated: false };
@@ -342,7 +425,12 @@ function createRuntimeSupervisor({ topology = "local", capabilities, tasksLeaseT
     healthyTokens: [],
     held: null,
   };
-  const caps = capabilities || { drain: true, recoverDrain: true, restartPaused: true, waitHealthy: true };
+  const caps = capabilities || {
+    drain: true,
+    recoverDrain: true,
+    restartPaused: true,
+    waitHealthy: true,
+  };
   const makeLease = (operationId, token = `drain-${operationId}`) => {
     const lease = { token, operationId, expiresAt: Date.now() + tasksLeaseTtlMs };
     state.held = lease;
@@ -373,7 +461,9 @@ function createRuntimeSupervisor({ topology = "local", capabilities, tasksLeaseT
     },
     async recoverDrain({ operationId }) {
       state.recovered += 1;
-      return state.held?.operationId === operationId ? makeLease(operationId, state.held.token) : null;
+      return state.held?.operationId === operationId
+        ? makeLease(operationId, state.held.token)
+        : null;
     },
     async restartPaused({ token }) {
       state.restarted += 1;
@@ -392,18 +482,25 @@ function requestJson(method, url, body) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = http.request({
-      hostname: target.hostname,
-      port: target.port,
-      path: `${target.pathname}${target.search}`,
-      method,
-      headers: payload ? { "content-type": "application/json", "content-length": payload.length } : undefined,
-    }, (res) => {
-      let raw = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => { raw += chunk; });
-      res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(raw) }));
-    });
+    const req = http.request(
+      {
+        hostname: target.hostname,
+        port: target.port,
+        path: `${target.pathname}${target.search}`,
+        method,
+        headers: payload
+          ? { "content-type": "application/json", "content-length": payload.length }
+          : undefined,
+      },
+      (res) => {
+        let raw = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          raw += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(raw) }));
+      },
+    );
     req.on("error", reject);
     if (payload) req.write(payload);
     req.end();
@@ -438,7 +535,7 @@ function createOpenClawEndpointBackend({
   deepFreezeFixture(authProfileIds);
   deepFreezeFixture(keyDigests);
   const backend = new OpenClawBackend({
-    getUpstreamUrl: () => local ? "ws://127.0.0.1:18792" : "wss://gateway.example.test",
+    getUpstreamUrl: () => (local ? "ws://127.0.0.1:18792" : "wss://gateway.example.test"),
   });
   // This fixture supplies legacy auth readers in memory. Never select the host's
   // installed CLI/version and accidentally consult its real canonical auth store.
@@ -489,9 +586,15 @@ function createOpenClawEndpointBackend({
         updateProvider: canUpdateProvider,
       };
     },
-    async preview() { throw new Error("endpoint mapper 不应 preview"); },
-    async apply() { throw new Error("endpoint mapper 不应 apply"); },
-    async recover() { throw new Error("endpoint mapper 不应 recover"); },
+    async preview() {
+      throw new Error("endpoint mapper 不应 preview");
+    },
+    async apply() {
+      throw new Error("endpoint mapper 不应 apply");
+    },
+    async recover() {
+      throw new Error("endpoint mapper 不应 recover");
+    },
   });
   return { backend, reads, getWrites: () => writes };
 }
@@ -508,13 +611,19 @@ test("scanner registry 固定版本、精确路径并强制五能力", () => {
     "agents.entries.*.modelPolicy.allow[*]",
     "agents.defaults.subagents.model",
   ]);
-  assert.deepEqual(MODEL_REFERENCE_SCANNERS.map(({ id, store }) => ({ id, store })), [
-    { id: "openclaw.config.v2", store: "config" },
-    { id: "openclaw.sessions.v1", store: "sessions" },
-    { id: "openclaw.cron.v1", store: "cron" },
-  ]);
+  assert.deepEqual(
+    MODEL_REFERENCE_SCANNERS.map(({ id, store }) => ({ id, store })),
+    [
+      { id: "openclaw.config.v2", store: "config" },
+      { id: "openclaw.sessions.v1", store: "sessions" },
+      { id: "openclaw.cron.v1", store: "cron" },
+    ],
+  );
   assert.throws(
-    () => validateReferenceScanners([{ id: "broken", store: "config", enumerate() {}, read() {}, write() {}, verify() {} }]),
+    () =>
+      validateReferenceScanners([
+        { id: "broken", store: "config", enumerate() {}, read() {}, write() {}, verify() {} },
+      ]),
     (error) => error?.code === "invalid_reference_scanner" && /undo/.test(error.message),
   );
 });
@@ -539,16 +648,19 @@ test("config scanner 覆盖声明路径并为每个引用提供可补偿元数�
   const rpc = createFakeRpc({ config });
   const result = await scanOpenClawReferences(rpc, renameSpec());
   const configRefs = result.references.filter((reference) => reference.store === "config");
-  assert.deepEqual(configRefs.map((reference) => reference.referenceKey), [
-    "models.providers.alpha.models[0].id",
-    "agents.defaults.model.primary",
-    "agents.defaults.model.fallbacks[0]",
-    "agents.defaults.modelPolicy.allow[0]",
-    "agents.entries.main.model.primary",
-    "agents.entries.main.model.fallbacks[0]",
-    "agents.entries.main.modelPolicy.allow[1]",
-    "agents.defaults.subagents.model",
-  ]);
+  assert.deepEqual(
+    configRefs.map((reference) => reference.referenceKey),
+    [
+      "models.providers.alpha.models[0].id",
+      "agents.defaults.model.primary",
+      "agents.defaults.model.fallbacks[0]",
+      "agents.defaults.modelPolicy.allow[0]",
+      "agents.entries.main.model.primary",
+      "agents.entries.main.model.fallbacks[0]",
+      "agents.entries.main.modelPolicy.allow[1]",
+      "agents.defaults.subagents.model",
+    ],
+  );
   for (const reference of configRefs) {
     assert.equal(reference.scannerId, "openclaw.config.v2");
     assert.equal(typeof reference.fingerprint, "string");
@@ -571,21 +683,27 @@ test("config scanner 覆盖声明路径并为每个引用提供可补偿元数�
 });
 
 test("config scanner 对 legacy list 与畸形 canonical roster fail-closed", async () => {
-  const legacy = await scanOpenClawReferences(createFakeRpc({
-    config: {
-      models: { providers: { alpha: { models: [{ id: "old" }] } } },
-      agents: { defaults: {}, list: [{ id: "main" }] },
-    },
-  }), renameSpec());
+  const legacy = await scanOpenClawReferences(
+    createFakeRpc({
+      config: {
+        models: { providers: { alpha: { models: [{ id: "old" }] } } },
+        agents: { defaults: {}, list: [{ id: "main" }] },
+      },
+    }),
+    renameSpec(),
+  );
   assert.equal(legacy.stores.config.complete, false);
   assert.ok(legacy.blockers.some((item) => item.code === "legacy_agent_list_requires_migration"));
 
-  const malformed = await scanOpenClawReferences(createFakeRpc({
-    config: {
-      models: { providers: { alpha: { models: [{ id: "old" }] } } },
-      agents: { defaults: {}, entries: { main: { id: "main" } } },
-    },
-  }), renameSpec());
+  const malformed = await scanOpenClawReferences(
+    createFakeRpc({
+      config: {
+        models: { providers: { alpha: { models: [{ id: "old" }] } } },
+        agents: { defaults: {}, entries: { main: { id: "main" } } },
+      },
+    }),
+    renameSpec(),
+  );
   assert.equal(malformed.stores.config.complete, false);
   assert.ok(malformed.blockers.some((item) => item.code === "agent_entry_id_forbidden"));
 });
@@ -620,14 +738,22 @@ test("delete-provider 扫描全部精确/wildcard policy ref，但不把 models 
       "agents.entries.main.modelPolicy.allow[0]",
     ],
   );
-  assert.equal(result.references.some((item) => item.referenceKey.includes("defaults.models")), false);
+  assert.equal(
+    result.references.some((item) => item.referenceKey.includes("defaults.models")),
+    false,
+  );
   assert.deepEqual(config.agents.defaults.models, aliases);
 });
 
 test("同名模型的 Provider 定义已有明确归属，不阻断端点删除或改名", async () => {
-  const config = baseConfig({ models: { providers: {
-    alpha: { models: [{ id: "old" }] }, beta: { models: [{ id: "old" }] },
-  } } });
+  const config = baseConfig({
+    models: {
+      providers: {
+        alpha: { models: [{ id: "old" }] },
+        beta: { models: [{ id: "old" }] },
+      },
+    },
+  });
   const result = await scanOpenClawReferences(createFakeRpc({ config }), renameSpec());
   assert.deepEqual(result.blockers, []);
   const definitions = result.references.filter((reference) => reference.definition);
@@ -636,13 +762,27 @@ test("同名模型的 Provider 定义已有明确归属，不阻断端点删除�
   assert.equal(definitions[0].before, "old");
   assert.equal(definitions[0].after, "new");
   assert.equal(config.models.providers.beta.models[0].id, "old");
-  const adapter = createOpenClawModelChange({ backend: createFakeRpc({ config }), runtimeApply: {
-    async inspect() { return { mode: "unsupported", safeApply: false }; },
-    async acquireForApply() { throw new Error("preview must not write"); },
-    async recoverLease() {},
-  } });
-  const deletion = await adapter.preview({ kind: "delete-provider", providerKey: "alpha", sourceModelId: null });
-  assert.deepEqual(deletion.blockers.map((item) => item.code), ["runtime_apply_unsupported"]);
+  const adapter = createOpenClawModelChange({
+    backend: createFakeRpc({ config }),
+    runtimeApply: {
+      async inspect() {
+        return { mode: "unsupported", safeApply: false };
+      },
+      async acquireForApply() {
+        throw new Error("preview must not write");
+      },
+      async recoverLease() {},
+    },
+  });
+  const deletion = await adapter.preview({
+    kind: "delete-provider",
+    providerKey: "alpha",
+    sourceModelId: null,
+  });
+  assert.deepEqual(
+    deletion.blockers.map((item) => item.code),
+    ["runtime_apply_unsupported"],
+  );
   assert.deepEqual(deletion.references, []);
 });
 
@@ -674,16 +814,24 @@ test("同 ID 多 Provider 时不迁移裸引用，schema 外模型路径 fail-cl
 });
 
 test("Session sampling timestamp 不改变 store fingerprint，完整引用及条件版本仍保留", async () => {
-  const row = { ...sessionRows(1)[0], snapshotAt: 1, updatedAt: 50, activitySummary: { status: "idle" } };
-  const rpc = createFakeRpc({ capabilities: { conditionalVersions: { sessions: true } },
-    handler(method) { if (method === "sessions.list") return { sessions: [row], hasMore: false }; },
+  const row = {
+    ...sessionRows(1)[0],
+    snapshotAt: 1,
+    updatedAt: 50,
+    activitySummary: { status: "idle" },
+  };
+  const rpc = createFakeRpc({
+    capabilities: { conditionalVersions: { sessions: true } },
+    handler(method) {
+      if (method === "sessions.list") return { sessions: [row], hasMore: false };
+    },
   });
   const first = await scanOpenClawReferences(rpc, renameSpec());
   row.snapshotAt = 2;
   const second = await scanOpenClawReferences(rpc, renameSpec());
   assert.equal(first.fingerprints.sessions, second.fingerprints.sessions);
   assert.deepEqual(first.blockers, []);
-  const reference = first.references.find(value => value.store === "sessions");
+  const reference = first.references.find((value) => value.store === "sessions");
   assert.equal(reference.before.snapshotAt, 1);
   assert.equal(reference.after.snapshotAt, 1);
   assert.equal(reference.expectedVersion, "v-0");
@@ -693,34 +841,73 @@ test("Session sampling timestamp 不改变 store fingerprint，完整引用及�
     expectedFingerprints: first.fingerprints,
     rescan: () => scanOpenClawReferences(rpc, renameSpec()),
   });
-  await lease.run(async () => { writes += 1; });
-  assert.equal(writes, 1, "a later sampling-only read may enter the existing conditional-write boundary");
+  await lease.run(async () => {
+    writes += 1;
+  });
+  assert.equal(
+    writes,
+    1,
+    "a later sampling-only read may enter the existing conditional-write boundary",
+  );
   assert.equal(rpc.writes.length, 0, "enumeration/recheck must not write to the gateway");
 });
 
 test("Session fingerprint 仅豁免顶层有效 snapshotAt，业务字段、未知字段与嵌套时间仍阻止首写", async () => {
-  const baseline = { ...sessionRows(1)[0], snapshotAt: 1, updatedAt: 50, activitySummary: { status: "idle", snapshotAt: 1 } };
+  const baseline = {
+    ...sessionRows(1)[0],
+    snapshotAt: 1,
+    updatedAt: 50,
+    activitySummary: { status: "idle", snapshotAt: 1 },
+  };
   const mutations = {
-    key: row => { row.key += "-changed"; },
-    version: row => { row.version = "v-next"; },
-    revision: row => { row.revision = 2; },
-    etag: row => { row.etag = "other"; },
-    updatedAt: row => { row.updatedAt += 1; },
-    modelOverride: row => { row.modelOverride = "other"; },
-    providerOverride: row => { row.providerOverride = "other"; },
-    model: row => { row.model = "alpha/other"; },
-    activity: row => { row.activitySummary.status = "running"; },
-    nestedSampling: row => { row.activitySummary.snapshotAt = 2; },
-    unknown: row => { row.futureVersionField = "must-remain-guarded"; },
-    malformedSampling: row => { row.snapshotAt = "unrecognized"; },
+    key: (row) => {
+      row.key += "-changed";
+    },
+    version: (row) => {
+      row.version = "v-next";
+    },
+    revision: (row) => {
+      row.revision = 2;
+    },
+    etag: (row) => {
+      row.etag = "other";
+    },
+    updatedAt: (row) => {
+      row.updatedAt += 1;
+    },
+    modelOverride: (row) => {
+      row.modelOverride = "other";
+    },
+    providerOverride: (row) => {
+      row.providerOverride = "other";
+    },
+    model: (row) => {
+      row.model = "alpha/other";
+    },
+    activity: (row) => {
+      row.activitySummary.status = "running";
+    },
+    nestedSampling: (row) => {
+      row.activitySummary.snapshotAt = 2;
+    },
+    unknown: (row) => {
+      row.futureVersionField = "must-remain-guarded";
+    },
+    malformedSampling: (row) => {
+      row.snapshotAt = "unrecognized";
+    },
   };
   for (const [name, mutate] of Object.entries(mutations)) {
     let row = JSON.parse(JSON.stringify(baseline));
-    const rpc = createFakeRpc({ capabilities: { conditionalVersions: { sessions: true } },
-      handler(method) { if (method === "sessions.list") return { sessions: [row], hasMore: false }; },
+    const rpc = createFakeRpc({
+      capabilities: { conditionalVersions: { sessions: true } },
+      handler(method) {
+        if (method === "sessions.list") return { sessions: [row], hasMore: false };
+      },
     });
     const first = await scanOpenClawReferences(rpc, renameSpec());
-    row.snapshotAt = 2; mutate(row);
+    row.snapshotAt = 2;
+    mutate(row);
     const changed = await scanOpenClawReferences(rpc, renameSpec());
     assert.notEqual(first.fingerprints.sessions, changed.fingerprints.sessions, name);
     let writes = 0;
@@ -728,7 +915,13 @@ test("Session fingerprint 仅豁免顶层有效 snapshotAt，业务字段、未�
       expectedFingerprints: first.fingerprints,
       rescan: () => scanOpenClawReferences(rpc, renameSpec()),
     });
-    await assert.rejects(lease.run(async () => { writes += 1; }), error => error.code === "reference_fingerprint_changed", name);
+    await assert.rejects(
+      lease.run(async () => {
+        writes += 1;
+      }),
+      (error) => error.code === "reference_fingerprint_changed",
+      name,
+    );
     assert.equal(writes, 0, `${name}: real changes must block before the first write`);
   }
 });
@@ -826,7 +1019,10 @@ test("Session 分页不前进、协议切换、未知 shape 与重复页均 fail
 });
 
 test("旧网关 legacy-single 只有小于声明上限且无截断信号才完整", async () => {
-  for (const [count, complete] of [[199, true], [200, false]]) {
+  for (const [count, complete] of [
+    [199, true],
+    [200, false],
+  ]) {
     const rpc = createFakeRpc({
       capabilities: { sessionsPagination: "legacy-single", sessionsPageLimit: 200 },
       handler(method) {
@@ -844,9 +1040,10 @@ test("Session/Cron 末页的 null continuation 不表示截断", async () => {
   for (const continuation of [{ nextOffset: null }, { nextCursor: null }]) {
     const rpc = createFakeRpc({
       handler(method) {
-        const rows = method === "sessions.list"
-          ? sessionRows(99, 0, "beta/unused")
-          : Array.from({ length: 62 }, (_, index) => ({ id: `cron-${index}` }));
+        const rows =
+          method === "sessions.list"
+            ? sessionRows(99, 0, "beta/unused")
+            : Array.from({ length: 62 }, (_, index) => ({ id: `cron-${index}` }));
         if (!["sessions.list", "cron.list"].includes(method)) return undefined;
         return {
           [method === "sessions.list" ? "sessions" : "jobs"]: rows,
@@ -858,7 +1055,11 @@ test("Session/Cron 末页的 null continuation 不表示截断", async () => {
     });
     const result = await scanOpenClawReferences(rpc, renameSpec());
     for (const store of ["sessions", "cron"]) {
-      assert.equal(result.stores[store].complete, true, `${store}: ${JSON.stringify(continuation)}`);
+      assert.equal(
+        result.stores[store].complete,
+        true,
+        `${store}: ${JSON.stringify(continuation)}`,
+      );
       assert.equal(result.stores[store].endReached, true);
     }
     assert.deepEqual(result.blockers, []);
@@ -867,13 +1068,19 @@ test("Session/Cron 末页的 null continuation 不表示截断", async () => {
 });
 
 test("Session/Cron 的 null continuation 不能掩盖真实截断信号", async () => {
-  for (const signal of [{ hasMore: true }, { truncated: true }, { total: 2 }, { nextOffset: 1 }, { nextCursor: "next" }]) {
+  for (const signal of [
+    { hasMore: true },
+    { truncated: true },
+    { total: 2 },
+    { nextOffset: 1 },
+    { nextCursor: "next" },
+  ]) {
     const rpc = createFakeRpc({
       handler(method) {
         if (!["sessions.list", "cron.list"].includes(method)) return undefined;
         return {
-          [method === "sessions.list" ? "sessions" : "jobs"]: method === "sessions.list"
-            ? sessionRows(1, 0, "beta/unused") : [{ id: "cron-0" }],
+          [method === "sessions.list" ? "sessions" : "jobs"]:
+            method === "sessions.list" ? sessionRows(1, 0, "beta/unused") : [{ id: "cron-0" }],
           hasMore: false,
           nextOffset: null,
           nextCursor: null,
@@ -884,7 +1091,12 @@ test("Session/Cron 的 null continuation 不能掩盖真实截断信号", async 
     const result = await scanOpenClawReferences(rpc, renameSpec());
     for (const store of ["sessions", "cron"]) {
       assert.equal(result.stores[store].complete, false, `${store}: ${JSON.stringify(signal)}`);
-      assert.ok(result.blockers.some((item) => item.code === `${store === "sessions" ? "session" : "cron"}_enumeration_incomplete`));
+      assert.ok(
+        result.blockers.some(
+          (item) =>
+            item.code === `${store === "sessions" ? "session" : "cron"}_enumeration_incomplete`,
+        ),
+      );
     }
     assert.deepEqual(rpc.writes, []);
   }
@@ -946,12 +1158,14 @@ test("Session verify 通过真实 sessions.list 分页精确回读且不混入 m
   const targetKey = "agent:main:session-target";
   const pages = [
     sessionRows(2),
-    [{
-      key: targetKey,
-      providerOverride: "alpha",
-      modelOverride: "new",
-      version: "session-v2",
-    }],
+    [
+      {
+        key: targetKey,
+        providerOverride: "alpha",
+        modelOverride: "new",
+        version: "session-v2",
+      },
+    ],
   ];
   const rpc = createFakeRpc({
     capabilities: {
@@ -977,7 +1191,10 @@ test("Session verify 通过真实 sessions.list 分页精确回读且不混入 m
     after: { providerOverride: "alpha", modelOverride: "new" },
   };
   assert.equal(await scanner.verify(rpc, reference, { token: "lease-secret" }), true);
-  assert.equal(rpc.calls.some(({ method }) => method === "sessions.get"), false);
+  assert.equal(
+    rpc.calls.some(({ method }) => method === "sessions.get"),
+    false,
+  );
 });
 
 test("Session scanner 只认显式 providerOverride/modelOverride，不迁移派生 model/fallbacks", async () => {
@@ -1007,12 +1224,18 @@ test("Session scanner 只认显式 providerOverride/modelOverride，不迁移派
     },
   });
   const scanned = await scanOpenClawReferences(rpc, renameSpec());
-  assert.equal(scanned.references.some((item) => item.store === "sessions"), false);
+  assert.equal(
+    scanned.references.some((item) => item.store === "sessions"),
+    false,
+  );
   assert.equal(
     scanned.blockers.some((item) => item.code === "ambiguous_model_reference"),
     true,
   );
-  assert.equal(rpc.calls.some(({ method }) => method === "sessions.patch"), false);
+  assert.equal(
+    rpc.calls.some(({ method }) => method === "sessions.patch"),
+    false,
+  );
 });
 
 test("OpenClaw runtime verifier 必须校验目标普通字段内容而非仅模型 ID", async () => {
@@ -1020,8 +1243,15 @@ test("OpenClaw runtime verifier 必须校验目标普通字段内容而非仅模
   const backend = {
     runtimeIdentity: { endpoint: "local", generation: 1 },
     async request(method) {
-      const model = { id: "new", name: "New", contextWindow: state.contextWindow, maxTokens: 1024, reasoning: true };
-      if (method === "config.get") return { parsed: { models: { providers: { alpha: { models: [model] } } } } };
+      const model = {
+        id: "new",
+        name: "New",
+        contextWindow: state.contextWindow,
+        maxTokens: 1024,
+        reasoning: true,
+      };
+      if (method === "config.get")
+        return { parsed: { models: { providers: { alpha: { models: [model] } } } } };
       if (method === "models.list") return { models: [{ ...model, provider: "alpha" }] };
       throw new Error(`unexpected method: ${method}`);
     },
@@ -1082,7 +1312,11 @@ test("Cron cursor-v1 翻页并保持协议", async () => {
       if (method !== "cron.list") return undefined;
       return params.cursor
         ? { jobs: [{ id: "job-2", payload: { model: "other" } }], hasMore: false }
-        : { jobs: [{ id: "job-1", payload: { model: "other" } }], hasMore: true, nextCursor: "next" };
+        : {
+            jobs: [{ id: "job-1", payload: { model: "other" } }],
+            hasMore: true,
+            nextCursor: "next",
+          };
     },
   });
   const result = await scanOpenClawReferences(rpc, renameSpec());
@@ -1098,26 +1332,26 @@ test("Cron cursor-v1 翻页并保持协议", async () => {
 test("Session/Cron mutation 携带并发参数，Session verify 只使用分页读取参数", async () => {
   for (const store of ["sessions", "cron"]) {
     const scanner = MODEL_REFERENCE_SCANNERS.find((candidate) => candidate.store === store);
-    const reference = store === "sessions"
-      ? {
-          referenceKey: `${store}-one`,
-          before: { key: `${store}-one`, providerOverride: "alpha", modelOverride: "old" },
-          after: { key: `${store}-one`, providerOverride: "alpha", modelOverride: "new" },
-          undo: { key: `${store}-one`, providerOverride: "alpha", modelOverride: "old" },
-          expectedVersion: "version-one",
-        }
-      : {
-          referenceKey: `${store}-one`,
-          before: { id: "before" },
-          after: { id: "after" },
-          undo: { id: "before" },
-          expectedVersion: "version-one",
-        };
+    const reference =
+      store === "sessions"
+        ? {
+            referenceKey: `${store}-one`,
+            before: { key: `${store}-one`, providerOverride: "alpha", modelOverride: "old" },
+            after: { key: `${store}-one`, providerOverride: "alpha", modelOverride: "new" },
+            undo: { key: `${store}-one`, providerOverride: "alpha", modelOverride: "old" },
+            expectedVersion: "version-one",
+          }
+        : {
+            referenceKey: `${store}-one`,
+            before: { id: "before" },
+            after: { id: "after" },
+            undo: { id: "before" },
+            expectedVersion: "version-one",
+          };
     const calls = [];
     const rpc = {
-      capabilities: store === "sessions"
-        ? { sessionsPagination: "offset-v1", sessionsPageLimit: 200 }
-        : {},
+      capabilities:
+        store === "sessions" ? { sessionsPagination: "offset-v1", sessionsPageLimit: 200 } : {},
       async request(method, params) {
         calls.push({ method, params });
         if (method === "sessions.list") return { sessions: [reference.after], hasMore: false };
@@ -1153,7 +1387,9 @@ test("Cron 截断不明与引用并发能力缺失都成为显式 blocker", asyn
   const result = await scanOpenClawReferences(rpc, renameSpec());
   assert.equal(result.stores.cron.complete, false);
   assert.ok(result.blockers.some((blocker) => blocker.code === "cron_enumeration_incomplete"));
-  assert.ok(result.blockers.some((blocker) => blocker.code === "reference_concurrency_unsupported"));
+  assert.ok(
+    result.blockers.some((blocker) => blocker.code === "reference_concurrency_unsupported"),
+  );
 });
 
 test("仅声明条件版本的 Session 引用无需申请 mutation lease 也能安全写入", async () => {
@@ -1161,9 +1397,24 @@ test("仅声明条件版本的 Session 引用无需申请 mutation lease 也能�
     scannerId: "openclaw.sessions.v1",
     store: "sessions",
     referenceKey: "conditional-session",
-    before: { key: "conditional-session", providerOverride: "alpha", modelOverride: "old", version: "v1" },
-    after: { key: "conditional-session", providerOverride: "alpha", modelOverride: "new", version: "v2" },
-    undo: { key: "conditional-session", providerOverride: "alpha", modelOverride: "old", version: "v1" },
+    before: {
+      key: "conditional-session",
+      providerOverride: "alpha",
+      modelOverride: "old",
+      version: "v1",
+    },
+    after: {
+      key: "conditional-session",
+      providerOverride: "alpha",
+      modelOverride: "new",
+      version: "v2",
+    },
+    undo: {
+      key: "conditional-session",
+      providerOverride: "alpha",
+      modelOverride: "old",
+      version: "v1",
+    },
     expectedVersion: "v1",
   };
   const rpc = createFakeRpc({
@@ -1186,32 +1437,38 @@ test("仅声明条件版本的 Session 引用无需申请 mutation lease 也能�
   });
   const bundle = await acquireReferenceMutationLeases(rpc, [reference], {
     expectedFingerprints: { sessions: "session-fingerprint" },
-    async rescan() { return { fingerprints: { sessions: "session-fingerprint" } }; },
+    async rescan() {
+      return { fingerprints: { sessions: "session-fingerprint" } };
+    },
   });
   const scanner = MODEL_REFERENCE_SCANNERS.find((candidate) => candidate.store === "sessions");
   await bundle.run(async (contexts) => scanner.write(rpc, reference, contexts.sessions));
   assert.equal(reference.expectedVersion, "v2");
-  assert.equal(rpc.calls.some(({ method }) => method.startsWith("references.lease.")), false);
+  assert.equal(
+    rpc.calls.some(({ method }) => method.startsWith("references.lease.")),
+    false,
+  );
 });
 
 test("Session/Cron 条件写成功后推进版本，逆序补偿使用最新 expectedVersion", async () => {
   for (const store of ["sessions", "cron"]) {
     const scanner = MODEL_REFERENCE_SCANNERS.find((candidate) => candidate.store === store);
-    const reference = store === "sessions"
-      ? {
-          store,
-          referenceKey: "versioned-session",
-          after: { key: "versioned-session", providerOverride: "alpha", modelOverride: "new" },
-          undo: { key: "versioned-session", providerOverride: "alpha", modelOverride: "old" },
-          expectedVersion: "v1",
-        }
-      : {
-          store,
-          referenceKey: "versioned-cron",
-          after: { id: "versioned-cron", payload: { model: "alpha/new" } },
-          undo: { id: "versioned-cron", payload: { model: "alpha/old" } },
-          expectedVersion: "v1",
-        };
+    const reference =
+      store === "sessions"
+        ? {
+            store,
+            referenceKey: "versioned-session",
+            after: { key: "versioned-session", providerOverride: "alpha", modelOverride: "new" },
+            undo: { key: "versioned-session", providerOverride: "alpha", modelOverride: "old" },
+            expectedVersion: "v1",
+          }
+        : {
+            store,
+            referenceKey: "versioned-cron",
+            after: { id: "versioned-cron", payload: { model: "alpha/new" } },
+            undo: { id: "versioned-cron", payload: { model: "alpha/old" } },
+            expectedVersion: "v1",
+          };
     const mutationMethod = store === "sessions" ? "sessions.patch" : "cron.update";
     const seenVersions = [];
     const rpc = createFakeRpc({
@@ -1242,7 +1499,9 @@ test("mutation lease 重扫 fingerprint 变化时零写并在 finally 释放", a
       token: "lease-token",
       expiresAt: Date.now() + 100,
       async renew() {},
-      async release() { released += 1; },
+      async release() {
+        released += 1;
+      },
     }),
   });
   const bundle = await acquireReferenceMutationLeases(
@@ -1251,11 +1510,15 @@ test("mutation lease 重扫 fingerprint 变化时零写并在 finally 释放", a
     {
       ttlMs: 90,
       expectedFingerprints: { sessions: "before" },
-      async rescan() { return { fingerprints: { sessions: "changed" } }; },
+      async rescan() {
+        return { fingerprints: { sessions: "changed" } };
+      },
     },
   );
   await assert.rejects(
-    bundle.run(async () => { writes += 1; }),
+    bundle.run(async () => {
+      writes += 1;
+    }),
     (error) => error?.code === "reference_fingerprint_changed",
   );
   assert.equal(writes, 0);
@@ -1276,8 +1539,13 @@ test("mutation lease TTL/3 心跳阻止第二 writer，回调结束后逆序释�
     held.set(store, lease);
     return {
       ...lease,
-      async renew() { lease.expiresAt = Date.now() + ttlMs; },
-      async release() { held.delete(store); releaseOrder.push(store); },
+      async renew() {
+        lease.expiresAt = Date.now() + ttlMs;
+      },
+      async release() {
+        held.delete(store);
+        releaseOrder.push(store);
+      },
     };
   };
   const rpc = createFakeRpc({
@@ -1288,13 +1556,18 @@ test("mutation lease TTL/3 心跳阻止第二 writer，回调结束后逆序释�
   const bundle = await acquireReferenceMutationLeases(rpc, references, {
     ttlMs: 30,
     expectedFingerprints: { sessions: "s", cron: "c" },
-    async rescan() { return { fingerprints: { sessions: "s", cron: "c" } }; },
+    async rescan() {
+      return { fingerprints: { sessions: "s", cron: "c" } };
+    },
   });
   await bundle.run(async (context) => {
     assert.equal(context.sessions.token, "sessions-token");
     assert.equal(context.cron.token, "cron-token");
     await new Promise((resolve) => setTimeout(resolve, 55));
-    await assert.rejects(acquireLease("sessions", { ttlMs: 30 }), (error) => error?.code === "reference_lease_busy");
+    await assert.rejects(
+      acquireLease("sessions", { ttlMs: 30 }),
+      (error) => error?.code === "reference_lease_busy",
+    );
   });
   assert.deepEqual(releaseOrder, ["cron", "sessions"]);
   const next = await acquireLease("sessions", { ttlMs: 30 });
@@ -1307,7 +1580,10 @@ test("runtime 已验证 hot 时只等待目录收敛，不调用 supervisor rest
   const runtime = createOpenClawRuntimeApply({ backend, admissionGate, hotWaitMs: 20, pollMs: 2 });
   assert.equal((await runtime.inspect()).mode, "hot");
   const lease = await runtime.acquireForApply({ operationId: "hot-one" });
-  assert.throws(() => admissionGate.enter("openclaw", "chat.send"), (error) => error?.code === "gateway_draining");
+  assert.throws(
+    () => admissionGate.enter("openclaw", "chat.send"),
+    (error) => error?.code === "gateway_draining",
+  );
   assert.equal(await lease.verifyTarget(renameSpec(), {}), true);
   await lease.release();
   const leave = admissionGate.enter("openclaw", "chat.send");
@@ -1361,7 +1637,9 @@ test("慢 tasks.list 跨过 lease TTL 时仍由提前启动的心跳持续持锁
 
 test("active task、drain 不支持、远程无认证 restart、unknown 能力不完整都在首写前阻断", async () => {
   const failingTaskBackend = createRuntimeBackend({ mode: "restart-required" });
-  failingTaskBackend.listModelRuntimeTasks = async () => { throw new Error("tasks timeout"); };
+  failingTaskBackend.listModelRuntimeTasks = async () => {
+    throw new Error("tasks timeout");
+  };
   const scenarios = [
     {
       name: "tasks-probe-timeout",
@@ -1378,7 +1656,14 @@ test("active task、drain 不支持、远程无认证 restart、unknown 能力�
     {
       name: "runtime_drain_unsupported",
       backend: createRuntimeBackend({ mode: "restart-required" }),
-      supervisor: createRuntimeSupervisor({ capabilities: { drain: false, recoverDrain: false, restartPaused: false, waitHealthy: false } }),
+      supervisor: createRuntimeSupervisor({
+        capabilities: {
+          drain: false,
+          recoverDrain: false,
+          restartPaused: false,
+          waitHealthy: false,
+        },
+      }),
       code: "runtime_drain_unsupported",
     },
     {
@@ -1386,14 +1671,26 @@ test("active task、drain 不支持、远程无认证 restart、unknown 能力�
       backend: createRuntimeBackend({ mode: "restart-required" }),
       supervisor: createRuntimeSupervisor({
         topology: "remote",
-        capabilities: { drain: true, recoverDrain: false, restartPaused: false, waitHealthy: false },
+        capabilities: {
+          drain: true,
+          recoverDrain: false,
+          restartPaused: false,
+          waitHealthy: false,
+        },
       }),
       code: "runtime_restart_unavailable",
     },
     {
       name: "unknown-incomplete",
       backend: createRuntimeBackend({ mode: "unknown" }),
-      supervisor: createRuntimeSupervisor({ capabilities: { drain: true, recoverDrain: false, restartPaused: false, waitHealthy: false } }),
+      supervisor: createRuntimeSupervisor({
+        capabilities: {
+          drain: true,
+          recoverDrain: false,
+          restartPaused: false,
+          waitHealthy: false,
+        },
+      }),
       code: "runtime_drain_unsupported",
     },
   ];
@@ -1443,12 +1740,21 @@ test("生产 controller 的 unknown 路径零 patch、零 restart、零 catalog 
   });
   const capabilities = await modelChange.getCapabilities();
   assert.deepEqual(
-    [capabilities.supported, capabilities.create, capabilities.update, capabilities.rename, capabilities.delete],
+    [
+      capabilities.supported,
+      capabilities.create,
+      capabilities.update,
+      capabilities.rename,
+      capabilities.delete,
+    ],
     [false, false, false, false, false],
   );
   assert.deepEqual(capabilities.blockers, ["runtime_apply_unsupported"]);
   const preview = await modelChange.preview(renameSpec());
-  assert.equal(preview.blockers.some((item) => item.code === "runtime_apply_unsupported"), true);
+  assert.equal(
+    preview.blockers.some((item) => item.code === "runtime_apply_unsupported"),
+    true,
+  );
   await assert.rejects(
     (async () => {
       await runtime.acquireForApply({ operationId: "production-blocked" });
@@ -1458,7 +1764,10 @@ test("生产 controller 的 unknown 路径零 patch、零 restart、零 catalog 
     })(),
     (error) => error?.code === "runtime_drain_unsupported",
   );
-  assert.deepEqual({ patchCalls, restartCalls, broadcasts }, { patchCalls: 0, restartCalls: 0, broadcasts: 0 });
+  assert.deepEqual(
+    { patchCalls, restartCalls, broadcasts },
+    { patchCalls: 0, restartCalls: 0, broadcasts: 0 },
+  );
 });
 
 test("畸形 supervisor lease 仍释放原始 token，capability 方法缺失稳定阻断", async () => {
@@ -1467,7 +1776,9 @@ test("畸形 supervisor lease 仍释放原始 token，capability 方法缺失稳
   const malformed = createRuntimeSupervisor();
   malformed.acquireDrain = async () => ({
     token: "malformed",
-    async release() { rawReleased += 1; },
+    async release() {
+      rawReleased += 1;
+    },
     // 缺 renew，必须在 normalize 阶段拒绝。
   });
   const malformedRuntime = createOpenClawRuntimeApply({
@@ -1568,8 +1879,12 @@ test("journal recovery 复用同 operationId supervisor lease；恢复失败保�
   await recovered.release();
 
   const blockedSupervisor = createRuntimeSupervisor();
-  blockedSupervisor.recoverDrain = async () => { throw Object.assign(new Error("lost"), { code: "lost" }); };
-  blockedSupervisor.acquireDrain = async () => { throw Object.assign(new Error("busy"), { code: "busy" }); };
+  blockedSupervisor.recoverDrain = async () => {
+    throw Object.assign(new Error("lost"), { code: "lost" });
+  };
+  blockedSupervisor.acquireDrain = async () => {
+    throw Object.assign(new Error("busy"), { code: "busy" });
+  };
   const blockedRuntime = createOpenClawRuntimeApply({
     backend,
     admissionGate: createWorkAdmissionGate(),
@@ -1597,9 +1912,13 @@ test("OpenClawBackend 连接代际变化主动失效注入的 runtime cache", ()
   const backend = new OpenClawBackend({ getUpstreamUrl: () => "ws://127.0.0.1:18792" });
   let invalidations = 0;
   backend.attachModelRuntimeApply({
-    async inspect() { return { mode: "unknown" }; },
+    async inspect() {
+      return { mode: "unknown" };
+    },
     async acquireForApply() {},
-    invalidateConnectionGeneration() { invalidations += 1; },
+    invalidateConnectionGeneration() {
+      invalidations += 1;
+    },
   });
   const before = backend.getModelRuntimeIdentity();
   backend._advanceModelRuntimeGeneration();
@@ -1613,17 +1932,29 @@ test("coordinator 与 REST preview 原样公开 scannerVersion/stores", async ()
   const scanned = await scanOpenClawReferences(createFakeRpc(), renameSpec());
   const backend = {
     id: "openclaw",
-    async getModelChangeCapabilities() { return { supported: true, rename: true }; },
-    async previewModelChange() { return { ...scanned, runtimeApply: "hot" }; },
+    async getModelChangeCapabilities() {
+      return { supported: true, rename: true };
+    },
+    async previewModelChange() {
+      return { ...scanned, runtimeApply: "hot" };
+    },
   };
   const registry = {
     backends: new Map([[backend.id, backend]]),
-    _activeGet(id) { return id === backend.id ? backend : null; },
-    async listModelsSnapshot() { return { models: [], catalogRevision: "a".repeat(64) }; },
+    _activeGet(id) {
+      return id === backend.id ? backend : null;
+    },
+    async listModelsSnapshot() {
+      return { models: [], catalogRevision: "a".repeat(64) };
+    },
   };
   const journal = {
-    async withExclusiveLock(run) { return run(); },
-    async withProviderLock(_backendId, _providerKey, run) { return run({ checkpoint() {} }); },
+    async withExclusiveLock(run) {
+      return run();
+    },
+    async withProviderLock(_backendId, _providerKey, run) {
+      return run({ checkpoint() {} });
+    },
   };
   const coordinator = new ModelChangeCoordinator({ registry, journal });
   coordinator.markReady();
@@ -1727,7 +2058,10 @@ test("OpenClaw 自定义端点只纳入目录外有效 config provider 并保持
   const snapshot = await backend.listCustomEndpoints();
 
   assert.equal(snapshot.supported, true);
-  assert.deepEqual(snapshot.endpoints.map((endpoint) => endpoint.id), ["alpha", "manual-only"]);
+  assert.deepEqual(
+    snapshot.endpoints.map((endpoint) => endpoint.id),
+    ["alpha", "manual-only"],
+  );
   assert.deepEqual(snapshot.form, {
     apiOptions: [
       "openai-completions",
@@ -1773,24 +2107,36 @@ test("OpenClaw 自定义端点只纳入目录外有效 config provider 并保持
   assert.deepEqual(catalog, before.catalog, "只读 mapper 不得改写生成/手工目录分类");
   assert.deepEqual(authProviders, before.authProviders, "只读 mapper 不得改写 auth provider 输入");
   assert.deepEqual(keyDigests, before.keyDigests, "只读 mapper 不得改写 key 摘要输入");
-  assert.equal(Object.values(reads).every((count) => count > 0), true);
+  assert.equal(
+    Object.values(reads).every((count) => count > 0),
+    true,
+  );
   assert.equal(getWrites(), 0);
 });
 
 test("OpenClaw 端点模型用途包含默认和多助理主模型，不把回退或歧义裸 ID 当作主模型", async () => {
-  const { backend } = createOpenClawEndpointBackend({ parsed: {
-    models: { providers: {
-      alpha: { baseUrl: "https://fixture.test/v1", models: [{ id: "old" }, { id: "new" }, { id: "shared" }] },
-      beta: { baseUrl: "https://fixture.test/v1", models: [{ id: "shared" }] },
-    } },
-    agents: {
-      defaults: { model: { primary: "alpha/new", fallbacks: ["alpha/shared"] } },
-      entries: {
-        main: { model: { primary: "alpha/old" } }, sara: { model: { primary: "old" } },
-        travelplanner: { model: { primary: "beta/shared" } }, ambiguous: { model: { primary: "shared" } },
+  const { backend } = createOpenClawEndpointBackend({
+    parsed: {
+      models: {
+        providers: {
+          alpha: {
+            baseUrl: "https://fixture.test/v1",
+            models: [{ id: "old" }, { id: "new" }, { id: "shared" }],
+          },
+          beta: { baseUrl: "https://fixture.test/v1", models: [{ id: "shared" }] },
+        },
+      },
+      agents: {
+        defaults: { model: { primary: "alpha/new", fallbacks: ["alpha/shared"] } },
+        entries: {
+          main: { model: { primary: "alpha/old" } },
+          sara: { model: { primary: "old" } },
+          travelplanner: { model: { primary: "beta/shared" } },
+          ambiguous: { model: { primary: "shared" } },
+        },
       },
     },
-  } });
+  });
   const snapshot = await backend.listCustomEndpoints();
   assert.deepEqual(snapshot.endpoints[0].primaryModelUsage, [
     { modelId: "old", isDefault: false, agentIds: ["main", "sara"] },
@@ -1811,31 +2157,62 @@ test("OpenClaw 端点加载走实时 Gateway 授权摘要，模型回读缓存�
   backend.getModelChangeCapabilities = async () => ({ supported: true, updateProvider: true });
   let authReads = 0;
   let profiles = [{ id: "custom:default", provider: "custom", type: "api_key" }];
-  backend._runModelAuthCli = async () => { throw new Error("page loads must not launch the CLI"); };
+  backend._runModelAuthCli = async () => {
+    throw new Error("page loads must not launch the CLI");
+  };
   backend.request = async (method, params) => {
     assert.equal(method, "models.authStatus");
     assert.deepEqual(params, { agentId: backend._modelAuthAgentId(), refresh: true });
     authReads++;
-    return { providers: [{ provider: "custom", profiles: profiles.map(profile => ({
-      profileId: profile.id, type: profile.type, key: "must-not-leak",
-    })) }] };
+    return {
+      providers: [
+        {
+          provider: "custom",
+          profiles: profiles.map((profile) => ({
+            profileId: profile.id,
+            type: profile.type,
+            key: "must-not-leak",
+          })),
+        },
+      ],
+    };
   };
-  const config = { models: { providers: { custom: { baseUrl: "https://example.test/v1", models: [{ id: "one" }] } } } };
+  const config = {
+    models: {
+      providers: { custom: { baseUrl: "https://example.test/v1", models: [{ id: "one" }] } },
+    },
+  };
   backend._configSnapshot = async () => ({ parsed: structuredClone(config) });
   let snapshot = await backend.listCustomEndpoints({ refreshAuth: false });
-  assert.equal(authReads, 1, "cold read queries the official Gateway without starting a CLI process");
+  assert.equal(
+    authReads,
+    1,
+    "cold read queries the official Gateway without starting a CLI process",
+  );
   assert.equal(snapshot.endpoints[0].hasApiKey, true);
   assert.equal(snapshot.endpoints[0].canRevealApiKey, true);
   assert.equal(snapshot.endpoints[0].canClearApiKey, true);
   assert.equal(JSON.stringify(snapshot).includes("must-not-leak"), false);
-  assert.equal(backend._canonicalAuthProfiles, null, "Gateway status must not replace the CLI profile inventory");
+  assert.equal(
+    backend._canonicalAuthProfiles,
+    null,
+    "Gateway status must not replace the CLI profile inventory",
+  );
   config.models.providers.custom.models.push({ id: "two" });
   snapshot = await backend.listCustomEndpoints({ refreshAuth: false });
-  assert.deepEqual(snapshot.endpoints[0].models, ["one", "two"], "config must never come from the auth cache");
+  assert.deepEqual(
+    snapshot.endpoints[0].models,
+    ["one", "two"],
+    "config must never come from the auth cache",
+  );
   assert.equal(authReads, 1);
   profiles = [];
   snapshot = await backend.listCustomEndpoints();
-  assert.equal(authReads, 2, "normal loads and credential edits require a fresh authorization list");
+  assert.equal(
+    authReads,
+    2,
+    "normal loads and credential edits require a fresh authorization list",
+  );
   assert.equal(snapshot.endpoints[0].hasApiKey, false);
   backend._modelAuthAgentIdsOverride = ["another-owner"];
   await backend.listCustomEndpoints({ refreshAuth: false });
@@ -1846,11 +2223,17 @@ test("OpenClaw 端点加载走实时 Gateway 授权摘要，模型回读缓存�
   backend._getUpstreamUrl = () => "ws://127.0.0.1:28792";
   await backend.listCustomEndpoints({ refreshAuth: false });
   assert.equal(authReads, 5, "credential metadata cannot cross Gateway URLs");
-  profiles = [{ id: "custom:team", provider: "custom", type: "api_key" },
-    { id: "custom:default", provider: "custom", type: "oauth" }];
+  profiles = [
+    { id: "custom:team", provider: "custom", type: "api_key" },
+    { id: "custom:default", provider: "custom", type: "oauth" },
+  ];
   snapshot = await backend.listCustomEndpoints();
   assert.equal(snapshot.endpoints[0].hasApiKey, true);
-  assert.equal(snapshot.endpoints[0].canRevealApiKey, false, "named profiles must not expose a default-key action");
+  assert.equal(
+    snapshot.endpoints[0].canRevealApiKey,
+    false,
+    "named profiles must not expose a default-key action",
+  );
   assert.equal(snapshot.endpoints[0].canClearApiKey, false);
 });
 
@@ -1864,24 +2247,37 @@ test("OpenClaw 端点授权 RPC 不兼容时回退官方 CLI，双重失败不�
     cliReads++;
     return { profiles: [{ id: "custom:default", provider: "custom", type: "api_key" }] };
   };
-  for (const response of [null, { providers: [], unavailable: { code: "not_ready" } },
-    { providers: [{ provider: "custom", profiles: [{ type: "api_key" }] }] }]) {
+  for (const response of [
+    null,
+    { providers: [], unavailable: { code: "not_ready" } },
+    { providers: [{ provider: "custom", profiles: [{ type: "api_key" }] }] },
+  ]) {
     backend.request = async () => response;
     const profiles = await backend._loadEndpointAuthKeyProfiles();
     assert.equal(profiles.get("custom").has("custom:default"), true);
   }
   assert.equal(cliReads, 3, "each normal load checks fresh official credentials even on fallback");
-  backend.request = async () => { throw new Error("unknown method"); };
-  backend._runModelAuthCli = async () => { throw new Error("official auth read failed"); };
+  backend.request = async () => {
+    throw new Error("unknown method");
+  };
+  backend._runModelAuthCli = async () => {
+    throw new Error("official auth read failed");
+  };
   await assert.rejects(backend._loadEndpointAuthKeyProfiles(), /official auth read failed/);
   backend._isLocalGateway = () => false;
-  assert.equal((await backend._loadEndpointAuthKeyProfiles()).size, 0, "remote Gateways must not consult local credentials");
+  assert.equal(
+    (await backend._loadEndpointAuthKeyProfiles()).size,
+    0,
+    "remote Gateways must not consult local credentials",
+  );
 });
 
 test("OpenClaw 已知 Gateway 版本满足规范时不额外启动 CLI 探测版本", () => {
   const backend = new OpenClawBackend();
   backend._gatewayVersion = "2026.9.1";
-  backend._localOpenClawVersion = () => { throw new Error("unnecessary CLI version probe"); };
+  backend._localOpenClawVersion = () => {
+    throw new Error("unnecessary CLI version probe");
+  };
   assert.equal(backend._usesCanonicalModelAuthCli(), true);
 });
 
@@ -1916,7 +2312,8 @@ test("OpenClaw 自定义端点严格过滤畸形模型 ID 且过滤后为空时�
 
   assert.deepEqual(snapshot.endpoints, []);
   assert.equal(
-    JSON.stringify(snapshot).includes("[object Object]") || JSON.stringify(snapshot).includes('"true"'),
+    JSON.stringify(snapshot).includes("[object Object]") ||
+      JSON.stringify(snapshot).includes('"true"'),
     false,
   );
   assert.equal(getWrites(), 0);
@@ -1938,7 +2335,10 @@ test("OpenClaw clear Key 能力接受完整或 config-only updateProvider 并在
     parsed,
     canUpdateProvider: false,
   }).backend;
-  configOnly.getModelConfigWriteCapabilities = async () => ({ supported: true, updateProvider: true });
+  configOnly.getModelConfigWriteCapabilities = async () => ({
+    supported: true,
+    updateProvider: true,
+  });
   assert.equal((await configOnly.listCustomEndpoints()).endpoints[0].canClearApiKey, true);
 
   const fullUnavailable = createOpenClawEndpointBackend({
@@ -1948,7 +2348,10 @@ test("OpenClaw clear Key 能力接受完整或 config-only updateProvider 并在
   fullUnavailable.getModelChangeCapabilities = async () => {
     throw new Error("full capabilities unavailable");
   };
-  fullUnavailable.getModelConfigWriteCapabilities = async () => ({ supported: true, updateProvider: true });
+  fullUnavailable.getModelConfigWriteCapabilities = async () => ({
+    supported: true,
+    updateProvider: true,
+  });
   assert.equal((await fullUnavailable.listCustomEndpoints()).endpoints[0].canClearApiKey, true);
 
   const unavailable = createOpenClawEndpointBackend({
@@ -1958,7 +2361,10 @@ test("OpenClaw clear Key 能力接受完整或 config-only updateProvider 并在
   unavailable.getModelChangeCapabilities = async () => {
     throw new Error("full capabilities unavailable");
   };
-  unavailable.getModelConfigWriteCapabilities = async () => ({ supported: false, updateProvider: false });
+  unavailable.getModelConfigWriteCapabilities = async () => ({
+    supported: false,
+    updateProvider: false,
+  });
   assert.equal((await unavailable.listCustomEndpoints()).endpoints[0].canClearApiKey, false);
 });
 
@@ -2009,7 +2415,11 @@ test("OpenClaw Provider 目录按真实写能力投影 Key 清理按钮", async 
     },
   }).backend;
   const namedDirectory = await named.getProviderDirectory();
-  assert.equal(namedDirectory.providers[0].key.clearable, false, "非 default profile 不能误报可清理");
+  assert.equal(
+    namedDirectory.providers[0].key.clearable,
+    false,
+    "非 default profile 不能误报可清理",
+  );
 
   const remote = createOpenClawEndpointBackend({
     local: false,
@@ -2022,7 +2432,11 @@ test("OpenClaw Provider 目录按真实写能力投影 Key 清理按钮", async 
     },
   }).backend;
   const remoteDirectory = await remote.getProviderDirectory();
-  assert.equal(remoteDirectory.providers[0].key.clearable, false, "远程 auth profile 不能误报可清理");
+  assert.equal(
+    remoteDirectory.providers[0].key.clearable,
+    false,
+    "远程 auth profile 不能误报可清理",
+  );
 });
 
 test("OpenClaw 命名 auth Key 只报告存在，默认 auth Key 才允许当前 reveal 与 clear", async () => {
@@ -2158,14 +2572,28 @@ test("静态服务 clearApiKey 只透传 ModelChangeCoordinator 且不调用 bac
   let coordinatorCall = null;
   const backend = {
     id: "openclaw",
-    async updateModelProvider() { directWrites += 1; throw new Error("不得直写 backend"); },
-    async addModelConfig() { directWrites += 1; throw new Error("不得直写 backend"); },
-    async removeModelConfig() { directWrites += 1; throw new Error("不得直写 backend"); },
-    async removeModelProvider() { directWrites += 1; throw new Error("不得直写 backend"); },
+    async updateModelProvider() {
+      directWrites += 1;
+      throw new Error("不得直写 backend");
+    },
+    async addModelConfig() {
+      directWrites += 1;
+      throw new Error("不得直写 backend");
+    },
+    async removeModelConfig() {
+      directWrites += 1;
+      throw new Error("不得直写 backend");
+    },
+    async removeModelProvider() {
+      directWrites += 1;
+      throw new Error("不得直写 backend");
+    },
   };
   const registry = { backends: new Map([[backend.id, backend]]) };
   const coordinator = {
-    isReady() { return true; },
+    isReady() {
+      return true;
+    },
     async updateProviderCompat(backendId, providerKey, patch, options) {
       coordinatorCalls += 1;
       const allowedPatchKeys = new Set([
@@ -2226,26 +2654,54 @@ test("静态服务 clearApiKey 只透传 ModelChangeCoordinator 且不调用 bac
 test("model-change adapter 暴露固定四方法且 backend 只做委托", async () => {
   const calls = [];
   const adapter = {
-    async getCapabilities() { calls.push("capabilities"); return { supported: true }; },
-    async preview(spec) { calls.push(["preview", spec]); return { references: [], blockers: [] }; },
-    async apply(spec, context, secret) { calls.push(["apply", spec, context, secret]); return { status: "applied" }; },
-    async recover(entry, context) { calls.push(["recover", entry, context]); return { status: "applied" }; },
+    async getCapabilities() {
+      calls.push("capabilities");
+      return { supported: true };
+    },
+    async preview(spec) {
+      calls.push(["preview", spec]);
+      return { references: [], blockers: [] };
+    },
+    async apply(spec, context, secret) {
+      calls.push(["apply", spec, context, secret]);
+      return { status: "applied" };
+    },
+    async recover(entry, context) {
+      calls.push(["recover", entry, context]);
+      return { status: "applied" };
+    },
   };
   const backend = new OpenClawBackend({ getUpstreamUrl: () => "ws://127.0.0.1:18792" });
   backend.attachModelChangeAdapter(adapter);
   // capabilities = adapter 委托 + 静态能力位并入（providerDirectory 恒真，铁律 6：
   // 静态事实放运行时探测之外，一次读取失败不得翻转页面形态）
-  assert.deepEqual(await backend.getModelChangeCapabilities(), { supported: true, providerDirectory: true, manageAuthProfiles: true });
-  assert.deepEqual(await backend.previewModelChange({ kind: "create" }), { references: [], blockers: [] });
-  assert.deepEqual(await backend.applyModelChange({ kind: "create" }, { operationId: "delegate" }, null), { status: "applied" });
-  assert.deepEqual(await backend.recoverModelChange({ operationId: "delegate" }, {}), { status: "applied" });
-  assert.deepEqual(calls.map((call) => Array.isArray(call) ? call[0] : call), [
-    "capabilities", "preview", "apply", "recover",
-  ]);
+  assert.deepEqual(await backend.getModelChangeCapabilities(), {
+    supported: true,
+    providerDirectory: true,
+    manageAuthProfiles: true,
+  });
+  assert.deepEqual(await backend.previewModelChange({ kind: "create" }), {
+    references: [],
+    blockers: [],
+  });
+  assert.deepEqual(
+    await backend.applyModelChange({ kind: "create" }, { operationId: "delegate" }, null),
+    { status: "applied" },
+  );
+  assert.deepEqual(await backend.recoverModelChange({ operationId: "delegate" }, {}), {
+    status: "applied",
+  });
+  assert.deepEqual(
+    calls.map((call) => (Array.isArray(call) ? call[0] : call)),
+    ["capabilities", "preview", "apply", "recover"],
+  );
 });
 
 test("授权 profile 管理只属于本地 OpenClaw，能力探测失败不改变静态边界", async () => {
-  for (const [url, expected] of [["ws://127.0.0.1:18792", true], ["wss://gateway.example.test", false]]) {
+  for (const [url, expected] of [
+    ["ws://127.0.0.1:18792", true],
+    ["wss://gateway.example.test", false],
+  ]) {
     const backend = new OpenClawBackend({ getUpstreamUrl: () => url });
     const unavailable = await backend.getModelChangeCapabilities();
     assert.equal(unavailable.supported, false);
@@ -2256,9 +2712,10 @@ test("授权 profile 管理只属于本地 OpenClaw，能力探测失败不改�
 
 test("OpenClaw Provider 摘要在哈希前剥离 URL userinfo 与 query 凭据", () => {
   const backend = new OpenClawBackend({ getUpstreamUrl: () => "ws://127.0.0.1:18792" });
-  const digestOf = (baseUrl) => backend._modelConfigRowsFromParsed({
-    models: { providers: { alpha: { baseUrl, api: "openai", models: [{ id: "model-a" }] } } },
-  })[0].providerConfigDigest;
+  const digestOf = (baseUrl) =>
+    backend._modelConfigRowsFromParsed({
+      models: { providers: { alpha: { baseUrl, api: "openai", models: [{ id: "model-a" }] } } },
+    })[0].providerConfigDigest;
   const safeDigest = digestOf("https://example.test/v1");
   assert.equal(
     digestOf("https://user:password@example.test/v1?api_key=top-secret#fragment"),
@@ -2274,7 +2731,10 @@ test("OpenClaw Provider 摘要在哈希前剥离 URL userinfo 与 query 凭据",
 test("直接 legacy 模型写入口无 coordinator capability 时稳定零写拒绝", async () => {
   const backend = new OpenClawBackend({ getUpstreamUrl: () => "ws://127.0.0.1:18792" });
   let configRpcCalls = 0;
-  backend.request = async () => { configRpcCalls += 1; return {}; };
+  backend.request = async () => {
+    configRpcCalls += 1;
+    return {};
+  };
   const cases = [
     () => backend.addModelConfig({ providerKey: "alpha", model: { id: "new" } }),
     () => backend.updateModelProvider("alpha", { baseUrl: "https://example.test" }),
@@ -2297,14 +2757,28 @@ test("model-change factory 在 runtime 与 scanner 能力缺失时 fail-closed",
 test("delete preview 不把 source 配置定义误报为未来引用", async () => {
   const backend = createFakeRpc();
   const runtimeApply = {
-    async inspect() { return { mode: "hot", safeApply: true, verified: true }; },
-    async acquireForApply() { throw new Error("preview 不应 acquire"); },
+    async inspect() {
+      return { mode: "hot", safeApply: true, verified: true };
+    },
+    async acquireForApply() {
+      throw new Error("preview 不应 acquire");
+    },
     async recoverLease() {},
   };
   const adapter = createOpenClawModelChange({ backend, runtimeApply });
-  const result = await adapter.preview({ kind: "delete-model", providerKey: "alpha", sourceModelId: "old" });
-  assert.equal(result.references.some((reference) => reference.definition === true), false);
-  assert.equal(result.blockers.some((item) => item.code === "references_exist"), false);
+  const result = await adapter.preview({
+    kind: "delete-model",
+    providerKey: "alpha",
+    sourceModelId: "old",
+  });
+  assert.equal(
+    result.references.some((reference) => reference.definition === true),
+    false,
+  );
+  assert.equal(
+    result.blockers.some((item) => item.code === "references_exist"),
+    false,
+  );
 });
 
 test("delete-provider 聚合多模型扫描时 policy ref 去重并阻断悬空可见性", async () => {
@@ -2318,18 +2792,31 @@ test("delete-provider 聚合多模型扫描时 policy ref 去重并阻断悬空�
     },
   });
   const runtimeApply = {
-    async inspect() { return { mode: "hot", safeApply: true, verified: true }; },
-    async acquireForApply() { throw new Error("preview 不应 acquire"); },
+    async inspect() {
+      return { mode: "hot", safeApply: true, verified: true };
+    },
+    async acquireForApply() {
+      throw new Error("preview 不应 acquire");
+    },
     async recoverLease() {},
   };
   const adapter = createOpenClawModelChange({ backend, runtimeApply });
-  const result = await adapter.preview({ kind: "delete-provider", providerKey: "alpha", sourceModelId: null });
-  const policyRefs = result.references.filter((item) => item.referenceKey.includes("modelPolicy.allow"));
-  assert.deepEqual(policyRefs.map((item) => item.referenceKey), [
-    "agents.defaults.modelPolicy.allow[0]",
-    "agents.defaults.modelPolicy.allow[1]",
-    "agents.entries.main.modelPolicy.allow[0]",
-  ]);
+  const result = await adapter.preview({
+    kind: "delete-provider",
+    providerKey: "alpha",
+    sourceModelId: null,
+  });
+  const policyRefs = result.references.filter((item) =>
+    item.referenceKey.includes("modelPolicy.allow"),
+  );
+  assert.deepEqual(
+    policyRefs.map((item) => item.referenceKey),
+    [
+      "agents.defaults.modelPolicy.allow[0]",
+      "agents.defaults.modelPolicy.allow[1]",
+      "agents.entries.main.modelPolicy.allow[0]",
+    ],
+  );
   assert.equal(new Set(policyRefs.map((item) => item.referenceKey)).size, policyRefs.length);
   assert.ok(result.blockers.some((item) => item.code === "references_exist"));
 });
@@ -2337,19 +2824,38 @@ test("delete-provider 聚合多模型扫描时 policy ref 去重并阻断悬空�
 test("delete preview 在确认之前识别默认或助理主模型，回退引用仍可确认清理", async () => {
   for (const holder of ["defaults", "agent", "fallback"]) {
     const model = holder === "fallback" ? { fallbacks: ["alpha/old"] } : { primary: "alpha/old" };
-    const backend = createFakeRpc({ config: {
-      models: { providers: { alpha: { models: [{ id: "old" }] } } },
-      agents: holder === "agent" ? { entries: { writer: { model } } } : { defaults: { model } },
-    } });
-    const adapter = createOpenClawModelChange({ backend, runtimeApply: {
-      async inspect() { return { mode: "unsupported", safeApply: false }; },
-      async acquireForApply() { throw new Error("preview 不应 acquire"); },
-      async recoverLease() {},
-    } });
+    const backend = createFakeRpc({
+      config: {
+        models: { providers: { alpha: { models: [{ id: "old" }] } } },
+        agents: holder === "agent" ? { entries: { writer: { model } } } : { defaults: { model } },
+      },
+    });
+    const adapter = createOpenClawModelChange({
+      backend,
+      runtimeApply: {
+        async inspect() {
+          return { mode: "unsupported", safeApply: false };
+        },
+        async acquireForApply() {
+          throw new Error("preview 不应 acquire");
+        },
+        async recoverLease() {},
+      },
+    });
     for (const kind of ["delete-model", "delete-provider"]) {
-      const result = await adapter.preview({ kind, providerKey: "alpha", sourceModelId: kind === "delete-model" ? "old" : null });
-      assert.equal(result.blockers.some(item => item.code === "references_exist"), true);
-      assert.equal(result.blockers.some(item => item.code === "primary_model_in_use"), holder !== "fallback");
+      const result = await adapter.preview({
+        kind,
+        providerKey: "alpha",
+        sourceModelId: kind === "delete-model" ? "old" : null,
+      });
+      assert.equal(
+        result.blockers.some((item) => item.code === "references_exist"),
+        true,
+      );
+      assert.equal(
+        result.blockers.some((item) => item.code === "primary_model_in_use"),
+        holder !== "fallback",
+      );
     }
   }
 });
@@ -2380,41 +2886,79 @@ test("models alias 与 modelPolicy visibility 都不能伪装成模型存在性"
     sourceModelId: null,
     model: { id: "new" },
   });
-  assert.equal(create.blockers.some((item) => item.code === "target_conflict"), false);
+  assert.equal(
+    create.blockers.some((item) => item.code === "target_conflict"),
+    false,
+  );
 });
 
 test("rename 用唯一 config.patch 原子加入 target、保留 source 并迁移 config Agent 引用", async () => {
   const references = [
     {
-      scannerId: "openclaw.config.v2", store: "config", referenceKey: "agents.defaults.model.primary",
-      before: "alpha/old", after: "alpha/new", undo: "alpha/old", fingerprint: "config-ref",
+      scannerId: "openclaw.config.v2",
+      store: "config",
+      referenceKey: "agents.defaults.model.primary",
+      before: "alpha/old",
+      after: "alpha/new",
+      undo: "alpha/old",
+      fingerprint: "config-ref",
     },
     {
-      scannerId: "openclaw.config.v2", store: "config", referenceKey: "agents.defaults.model.fallbacks[0]",
-      before: "old", after: "new", undo: "old", fingerprint: "config-fallback-ref",
+      scannerId: "openclaw.config.v2",
+      store: "config",
+      referenceKey: "agents.defaults.model.fallbacks[0]",
+      before: "old",
+      after: "new",
+      undo: "old",
+      fingerprint: "config-fallback-ref",
       replacePath: "agents.defaults.model.fallbacks",
     },
     {
-      scannerId: "openclaw.config.v2", store: "config", referenceKey: "agents.entries.writer.model.primary",
-      before: "old", after: "new", undo: "old", fingerprint: "config-agent-ref",
+      scannerId: "openclaw.config.v2",
+      store: "config",
+      referenceKey: "agents.entries.writer.model.primary",
+      before: "old",
+      after: "new",
+      undo: "old",
+      fingerprint: "config-agent-ref",
     },
     {
-      scannerId: "openclaw.config.v2", store: "config", referenceKey: "agents.defaults.modelPolicy.allow[0]",
-      before: "alpha/old", after: "alpha/new", undo: "alpha/old", fingerprint: "config-default-policy-ref",
+      scannerId: "openclaw.config.v2",
+      store: "config",
+      referenceKey: "agents.defaults.modelPolicy.allow[0]",
+      before: "alpha/old",
+      after: "alpha/new",
+      undo: "alpha/old",
+      fingerprint: "config-default-policy-ref",
       replacePath: "agents.defaults.modelPolicy.allow",
     },
     {
-      scannerId: "openclaw.config.v2", store: "config", referenceKey: "agents.entries.writer.modelPolicy.allow[1]",
-      before: "alpha/old", after: "alpha/new", undo: "alpha/old", fingerprint: "config-agent-policy-ref",
+      scannerId: "openclaw.config.v2",
+      store: "config",
+      referenceKey: "agents.entries.writer.modelPolicy.allow[1]",
+      before: "alpha/old",
+      after: "alpha/new",
+      undo: "alpha/old",
+      fingerprint: "config-agent-policy-ref",
       replacePath: "agents.entries.writer.modelPolicy.allow",
     },
     {
-      scannerId: "openclaw.sessions.v1", store: "sessions", referenceKey: "session-1",
-      before: { model: "alpha/old" }, after: { model: "alpha/new" }, undo: { model: "alpha/old" }, fingerprint: "session-ref",
+      scannerId: "openclaw.sessions.v1",
+      store: "sessions",
+      referenceKey: "session-1",
+      before: { model: "alpha/old" },
+      after: { model: "alpha/new" },
+      undo: { model: "alpha/old" },
+      fingerprint: "session-ref",
     },
     {
-      scannerId: "openclaw.cron.v1", store: "cron", referenceKey: "cron-1",
-      before: { model: "old", fallbacks: [] }, after: { model: "new", fallbacks: [] }, undo: { model: "old", fallbacks: [] }, fingerprint: "cron-ref",
+      scannerId: "openclaw.cron.v1",
+      store: "cron",
+      referenceKey: "cron-1",
+      before: { model: "old", fallbacks: [] },
+      after: { model: "new", fallbacks: [] },
+      undo: { model: "old", fallbacks: [] },
+      fingerprint: "cron-ref",
     },
   ];
   const aliases = {
@@ -2452,7 +2996,11 @@ test("rename 用唯一 config.patch 原子加入 target、保留 source 并迁�
   context.journalEntry.fingerprints = preview.fingerprints;
   const result = await harness.adapter.apply(spec, context, null);
   assert.equal(result.status, "applied", JSON.stringify(result));
-  assert.equal(harness.state.patchCalls.length, 2, "stage 与 retire 各一次，config 引用不能二次 patch");
+  assert.equal(
+    harness.state.patchCalls.length,
+    2,
+    "stage 与 retire 各一次，config 引用不能二次 patch",
+  );
   const staged = JSON.parse(harness.state.patchCalls[0].raw);
   assert.deepEqual(harness.state.patchCalls[0].replacePaths, [
     "agents.defaults.model.fallbacks",
@@ -2461,7 +3009,10 @@ test("rename 用唯一 config.patch 原子加入 target、保留 source 并迁�
     "models.providers.alpha.models",
   ]);
   assert.equal(harness.state.patchCalls[0].replacePaths.includes("agents.list"), false);
-  assert.deepEqual(staged.models.providers.alpha.models.map((model) => model.id), ["old", "new"]);
+  assert.deepEqual(
+    staged.models.providers.alpha.models.map((model) => model.id),
+    ["old", "new"],
+  );
   assert.equal(staged.agents.defaults.model.primary, "alpha/new");
   assert.deepEqual(staged.agents.defaults.modelPolicy.allow, ["alpha/new", "alpha/*", "fast"]);
   assert.deepEqual(staged.agents.entries.writer.modelPolicy.allow, ["beta/other", "alpha/new"]);
@@ -2479,7 +3030,10 @@ test("rename 用唯一 config.patch 原子加入 target、保留 source 并迁�
     "alpha/old": null,
     "alpha/new": { alias: "writer-fast", streaming: true, codeMode: true },
   });
-  assert.equal(harness.state.config.models.providers.alpha.models.some((model) => model.id === "old"), false);
+  assert.equal(
+    harness.state.config.models.providers.alpha.models.some((model) => model.id === "old"),
+    false,
+  );
   assert.equal(Object.hasOwn(harness.state.config.agents.defaults.models, "alpha/old"), false);
   assert.deepEqual(harness.state.config.agents.defaults.models["alpha/new"], {
     alias: "fast",
@@ -2487,17 +3041,31 @@ test("rename 用唯一 config.patch 原子加入 target、保留 source 并迁�
     streaming: false,
     codeMode: true,
   });
-  assert.equal(Object.hasOwn(harness.state.config.agents.entries.writer.models, "alpha/old"), false);
+  assert.equal(
+    Object.hasOwn(harness.state.config.agents.entries.writer.models, "alpha/old"),
+    false,
+  );
   assert.equal(harness.byKey.get("session-1").model, "alpha/new");
   assert.equal(harness.byKey.get("cron-1").model, "new");
   assert.deepEqual(harness.state.referenceWrites, ["session-1", "cron-1"]);
   assert.equal(harness.state.runtimeVerified, 1);
   assert.equal(harness.state.runtimeConverged, 1);
   assert.equal(harness.state.runtimeReleases, 1);
-  const phaseEvents = events.filter((event) => Array.isArray(event) && ["stage", "committing", "committed"].includes(event[0]));
-  assert.deepEqual(phaseEvents.map((event) => event[0] === "stage" ? event[1] : event[0]), [
-    "preflight", "stage-target", "migrate-references", "verify-ready", "committing", "committed", "commit-retire",
-  ]);
+  const phaseEvents = events.filter(
+    (event) => Array.isArray(event) && ["stage", "committing", "committed"].includes(event[0]),
+  );
+  assert.deepEqual(
+    phaseEvents.map((event) => (event[0] === "stage" ? event[1] : event[0])),
+    [
+      "preflight",
+      "stage-target",
+      "migrate-references",
+      "verify-ready",
+      "committing",
+      "committed",
+      "commit-retire",
+    ],
+  );
 });
 
 test("target 冲突与 apply 前 fingerprint/baseHash 变化均在首写前阻断", async () => {
@@ -2508,7 +3076,10 @@ test("target 冲突与 apply 前 fingerprint/baseHash 变化均在首写前阻�
     }),
   });
   const conflict = await conflictHarness.adapter.preview(renameSpec());
-  assert.equal(conflict.blockers.some((item) => item.code === "target_conflict"), true);
+  assert.equal(
+    conflict.blockers.some((item) => item.code === "target_conflict"),
+    true,
+  );
   assert.equal(conflictHarness.state.patchCalls.length, 0);
 
   const staleHarness = createModelChangeHarness();
@@ -2526,17 +3097,32 @@ test("target 冲突与 apply 前 fingerprint/baseHash 变化均在首写前阻�
 test("rename precommit 引用失败按逆序补偿且始终保留 source", async () => {
   const references = [
     {
-      scannerId: "openclaw.config.v2", store: "config", referenceKey: "agents.defaults.modelPolicy.allow[0]",
-      before: "alpha/old", after: "alpha/new", undo: "alpha/old", fingerprint: "config-policy",
+      scannerId: "openclaw.config.v2",
+      store: "config",
+      referenceKey: "agents.defaults.modelPolicy.allow[0]",
+      before: "alpha/old",
+      after: "alpha/new",
+      undo: "alpha/old",
+      fingerprint: "config-policy",
       replacePath: "agents.defaults.modelPolicy.allow",
     },
     {
-      scannerId: "openclaw.sessions.v1", store: "sessions", referenceKey: "session-ok",
-      before: { model: "old" }, after: { model: "new" }, undo: { model: "old" }, fingerprint: "session-ok",
+      scannerId: "openclaw.sessions.v1",
+      store: "sessions",
+      referenceKey: "session-ok",
+      before: { model: "old" },
+      after: { model: "new" },
+      undo: { model: "old" },
+      fingerprint: "session-ok",
     },
     {
-      scannerId: "openclaw.cron.v1", store: "cron", referenceKey: "cron-fail",
-      before: { model: "old" }, after: { model: "new" }, undo: { model: "old" }, fingerprint: "cron-fail",
+      scannerId: "openclaw.cron.v1",
+      store: "cron",
+      referenceKey: "cron-fail",
+      before: { model: "old" },
+      after: { model: "new" },
+      undo: { model: "old" },
+      fingerprint: "cron-fail",
     },
   ];
   const aliases = { "alpha/old": { alias: "fast" }, "beta/keep": { alias: "keep" } };
@@ -2560,9 +3146,19 @@ test("rename precommit 引用失败按逆序补偿且始终保留 source", async
   assert.equal(result.status, "compensated");
   assert.deepEqual(harness.state.referenceUndos, ["session-ok"]);
   assert.equal(harness.byKey.get("session-ok").model, "old");
-  assert.equal(harness.state.config.models.providers.alpha.models.some((model) => model.id === "old"), true);
-  assert.equal(harness.state.config.models.providers.alpha.models.some((model) => model.id === "new"), false);
-  assert.deepEqual(harness.state.config.agents.defaults.modelPolicy.allow, ["alpha/old", "alpha/*", "fast"]);
+  assert.equal(
+    harness.state.config.models.providers.alpha.models.some((model) => model.id === "old"),
+    true,
+  );
+  assert.equal(
+    harness.state.config.models.providers.alpha.models.some((model) => model.id === "new"),
+    false,
+  );
+  assert.deepEqual(harness.state.config.agents.defaults.modelPolicy.allow, [
+    "alpha/old",
+    "alpha/*",
+    "fast",
+  ]);
   assert.deepEqual(harness.state.config.agents.defaults.models, aliases);
   assert.equal(Object.hasOwn(harness.state.config.agents.defaults.models, "alpha/new"), false);
   const undoPatch = harness.state.patchCalls.at(-1);
@@ -2575,11 +3171,23 @@ test("rename precommit 引用失败按逆序补偿且始终保留 source", async
 test("create/update/delete/update-provider 使用独立阶段，不误走 rename retire", async () => {
   const cases = [
     {
-      spec: { kind: "create", providerMode: "existing", providerKey: "alpha", sourceModelId: null, model: { id: "created" } },
+      spec: {
+        kind: "create",
+        providerMode: "existing",
+        providerKey: "alpha",
+        sourceModelId: null,
+        model: { id: "created" },
+      },
       expected: ["preflight", "stage-target", "verify-ready", "committing", "committed"],
     },
     {
-      spec: { kind: "update", providerMode: "existing", providerKey: "alpha", sourceModelId: "old", model: { id: "old", name: "Updated" } },
+      spec: {
+        kind: "update",
+        providerMode: "existing",
+        providerKey: "alpha",
+        sourceModelId: "old",
+        model: { id: "old", name: "Updated" },
+      },
       expected: ["preflight", "stage-target", "verify-ready", "committing", "committed"],
     },
     {
@@ -2587,7 +3195,12 @@ test("create/update/delete/update-provider 使用独立阶段，不误走 rename
       expected: ["preflight", "committing", "committed", "commit-retire"],
     },
     {
-      spec: { kind: "update-provider", providerKey: "alpha", sourceModelId: null, patch: { baseUrl: "https://new.example" } },
+      spec: {
+        kind: "update-provider",
+        providerKey: "alpha",
+        sourceModelId: null,
+        patch: { baseUrl: "https://new.example" },
+      },
       expected: ["preflight", "stage-target", "verify-ready", "committing", "committed"],
     },
   ];
@@ -2599,26 +3212,38 @@ test("create/update/delete/update-provider 使用独立阶段，不误走 rename
     const result = await harness.adapter.apply(spec, context, null);
     assert.equal(result.status, "applied", spec.kind);
     const phases = events
-      .filter((event) => Array.isArray(event) && ["stage", "committing", "committed"].includes(event[0]))
-      .map((event) => event[0] === "stage" ? event[1] : event[0]);
+      .filter(
+        (event) => Array.isArray(event) && ["stage", "committing", "committed"].includes(event[0]),
+      )
+      .map((event) => (event[0] === "stage" ? event[1] : event[0]));
     assert.deepEqual(phases, expected, spec.kind);
-    if (spec.kind !== "delete-model") assert.equal(phases.includes("commit-retire"), false, spec.kind);
+    if (spec.kind !== "delete-model")
+      assert.equal(phases.includes("commit-retire"), false, spec.kind);
   }
 });
 
 test("create 补交凭证兼容旧 full journal 的 Session/Cron fingerprints", async () => {
   for (const status of ["needs_secret", "partial"]) {
     const harness = createModelChangeHarness();
-    const adapter = createOpenClawModelChange({ backend: harness.backend, runtimeApply: harness.runtimeApply });
+    const adapter = createOpenClawModelChange({
+      backend: harness.backend,
+      runtimeApply: harness.runtimeApply,
+    });
     const spec = {
-      kind: "create", providerMode: "new", providerKey: "beta", sourceModelId: null,
-      baseUrl: "https://endpoint.example.test/v1", model: { id: "created" },
+      kind: "create",
+      providerMode: "new",
+      providerKey: "beta",
+      sourceModelId: null,
+      baseUrl: "https://endpoint.example.test/v1",
+      model: { id: "created" },
     };
     const preview = await adapter.preview(spec);
     assert.deepEqual(preview.blockers, []);
     const { context, events } = createModelChangeContext(`legacy-create-${status}`);
     context.journalEntry = {
-      mode: "full", status, secretStep: "pending",
+      mode: "full",
+      status,
+      secretStep: "pending",
       fingerprints: {
         ...preview.fingerprints,
         sessions: "legacy-session-metadata",
@@ -2631,22 +3256,34 @@ test("create 补交凭证兼容旧 full journal 的 Session/Cron fingerprints", 
     assert.equal(harness.state.config.models.providers.beta.models[0].id, "created", status);
     assert.equal(harness.state.config.models.providers.beta.apiKey, "fake-test-key", status);
     assert.deepEqual(harness.state.referenceWrites, [], status);
-    assert.ok(events.some((event) => Array.isArray(event) && event[0] === "committed"), status);
+    assert.ok(
+      events.some((event) => Array.isArray(event) && event[0] === "committed"),
+      status,
+    );
   }
 });
 
 test("create 旧 full journal 仍拒绝真实配置变化和 scanner 版本变化", async () => {
   for (const drift of ["config", "scannerVersion"]) {
     const harness = createModelChangeHarness();
-    const adapter = createOpenClawModelChange({ backend: harness.backend, runtimeApply: harness.runtimeApply });
+    const adapter = createOpenClawModelChange({
+      backend: harness.backend,
+      runtimeApply: harness.runtimeApply,
+    });
     const spec = {
-      kind: "create", providerMode: "new", providerKey: "beta", sourceModelId: null,
-      baseUrl: "https://endpoint.example.test/v1", model: { id: "created" },
+      kind: "create",
+      providerMode: "new",
+      providerKey: "beta",
+      sourceModelId: null,
+      baseUrl: "https://endpoint.example.test/v1",
+      model: { id: "created" },
     };
     const preview = await adapter.preview(spec);
     const { context } = createModelChangeContext(`legacy-create-drift-${drift}`);
     context.journalEntry = {
-      mode: "full", status: "needs_secret", secretStep: "pending",
+      mode: "full",
+      status: "needs_secret",
+      secretStep: "pending",
       fingerprints: {
         ...preview.fingerprints,
         sessions: "legacy-session-metadata",
@@ -2668,27 +3305,44 @@ test("create 旧 full journal 仍拒绝真实配置变化和 scanner 版本变�
 });
 
 test("字段编辑续提兼容旧动态指纹，但仍严格检查配置与 scanner 版本", async () => {
-  for (const kind of ["update", "update-provider"]) for (const drift of [null, "config", "scannerVersion"]) {
-    const harness = createModelChangeHarness();
-    const adapter = createOpenClawModelChange({ backend: harness.backend, runtimeApply: harness.runtimeApply });
-    const spec = kind === "update"
-      ? { kind, providerKey: "alpha", sourceModelId: "old", model: { id: "old", name: "Edited" } }
-      : { kind, providerKey: "alpha", patch: { baseUrl: "https://changed.example.test/v1" } };
-    const preview = await adapter.preview(spec);
-    const { context } = createModelChangeContext(`legacy-${kind}-${drift}`);
-    context.journalEntry = { mode: "full", status: "needs_secret", secretStep: "pending", fingerprints: {
-      ...preview.fingerprints, sessions: "legacy-session-metadata", cron: "legacy-cron-metadata",
-    } };
-    if (drift === "config") {
-      harness.state.config.models.providers.alpha.models[0].name = "Concurrent edit";
-      harness.state.hash = "concurrently-changed-config";
-    } else if (drift === "scannerVersion") context.journalEntry.fingerprints.scannerVersion++;
-    const result = await adapter.apply(spec, context, { apiKey: "fake-test-key" });
-    assert.equal(result.status, drift ? "blocked" : "applied", `${kind}: ${drift}`);
-    assert.equal(harness.state.patchCalls.length, drift ? 0 : 1);
-    assert.deepEqual(harness.state.referenceWrites, []);
-    if (drift) assert.equal(result.code, "reference_fingerprint_changed");
-  }
+  for (const kind of ["update", "update-provider"])
+    for (const drift of [null, "config", "scannerVersion"]) {
+      const harness = createModelChangeHarness();
+      const adapter = createOpenClawModelChange({
+        backend: harness.backend,
+        runtimeApply: harness.runtimeApply,
+      });
+      const spec =
+        kind === "update"
+          ? {
+              kind,
+              providerKey: "alpha",
+              sourceModelId: "old",
+              model: { id: "old", name: "Edited" },
+            }
+          : { kind, providerKey: "alpha", patch: { baseUrl: "https://changed.example.test/v1" } };
+      const preview = await adapter.preview(spec);
+      const { context } = createModelChangeContext(`legacy-${kind}-${drift}`);
+      context.journalEntry = {
+        mode: "full",
+        status: "needs_secret",
+        secretStep: "pending",
+        fingerprints: {
+          ...preview.fingerprints,
+          sessions: "legacy-session-metadata",
+          cron: "legacy-cron-metadata",
+        },
+      };
+      if (drift === "config") {
+        harness.state.config.models.providers.alpha.models[0].name = "Concurrent edit";
+        harness.state.hash = "concurrently-changed-config";
+      } else if (drift === "scannerVersion") context.journalEntry.fingerprints.scannerVersion++;
+      const result = await adapter.apply(spec, context, { apiKey: "fake-test-key" });
+      assert.equal(result.status, drift ? "blocked" : "applied", `${kind}: ${drift}`);
+      assert.equal(harness.state.patchCalls.length, drift ? 0 : 1);
+      assert.deepEqual(harness.state.referenceWrites, []);
+      if (drift) assert.equal(result.code, "reference_fingerprint_changed");
+    }
 });
 
 test("delete-model/provider 只清理精确 stale settings key 并保留其它 alias/wildcard", async () => {
@@ -2721,11 +3375,20 @@ test("delete-model/provider 只清理精确 stale settings key 并保留其它 a
   modelContext.journalEntry.fingerprints = modelPreview.fingerprints;
   assert.equal((await modelHarness.adapter.apply(modelSpec, modelContext, null)).status, "applied");
   assert.equal(Object.hasOwn(modelHarness.state.config.agents.defaults.models, "alpha/old"), false);
-  assert.equal(Object.hasOwn(modelHarness.state.config.agents.entries.main.models, "alpha/old"), false);
-  assert.deepEqual(modelHarness.state.config.agents.defaults.models["alpha/keep"], { alias: "keep-alias" });
-  assert.deepEqual(modelHarness.state.config.agents.defaults.models["alpha/*"], { params: { temperature: 0.1 } });
+  assert.equal(
+    Object.hasOwn(modelHarness.state.config.agents.entries.main.models, "alpha/old"),
+    false,
+  );
+  assert.deepEqual(modelHarness.state.config.agents.defaults.models["alpha/keep"], {
+    alias: "keep-alias",
+  });
+  assert.deepEqual(modelHarness.state.config.agents.defaults.models["alpha/*"], {
+    params: { temperature: 0.1 },
+  });
   assert.deepEqual(modelHarness.state.config.agents.defaults.models.fast, { alias: "bare" });
-  assert.deepEqual(modelHarness.state.config.agents.entries.main.models["beta/keep"], { alias: "beta" });
+  assert.deepEqual(modelHarness.state.config.agents.entries.main.models["beta/keep"], {
+    alias: "beta",
+  });
 
   const providerHarness = createModelChangeHarness({
     config: {
@@ -2747,7 +3410,10 @@ test("delete-model/provider 只清理精确 stale settings key 并保留其它 a
   const providerPreview = await providerHarness.adapter.preview(providerSpec);
   const { context: providerContext } = createModelChangeContext("delete-provider-settings");
   providerContext.journalEntry.fingerprints = providerPreview.fingerprints;
-  assert.equal((await providerHarness.adapter.apply(providerSpec, providerContext, null)).status, "applied");
+  assert.equal(
+    (await providerHarness.adapter.apply(providerSpec, providerContext, null)).status,
+    "applied",
+  );
   assert.deepEqual(providerHarness.state.config.agents.defaults.models, {
     "alpha/*": { streaming: false },
     "beta/keep": { alias: "beta" },
@@ -2758,7 +3424,16 @@ test("delete-model/provider 只清理精确 stale settings key 并保留其它 a
 test("OpenClaw crash recovery 在 source+target 并存时完成 rename retire", async () => {
   const harness = createModelChangeHarness({
     config: baseConfig({
-      models: { providers: { alpha: { models: [{ id: "old", name: "Old" }, { id: "new", name: "New" }] } } },
+      models: {
+        providers: {
+          alpha: {
+            models: [
+              { id: "old", name: "Old" },
+              { id: "new", name: "New" },
+            ],
+          },
+        },
+      },
     }),
   });
   const entry = openClawRecoveryEntry({ operationId: "recover-rename-staged" });
@@ -2836,7 +3511,11 @@ test("OpenClaw delete recovery 在模型已退役但 settings tombstone 未收�
 
 test("OpenClaw Provider 更新恢复只在 fresh 摘要命中 after 时声明 applied", async () => {
   const harness = createModelChangeHarness();
-  const spec = { kind: "update-provider", providerKey: "alpha", patch: { baseUrl: "https://new.example/v1" } };
+  const spec = {
+    kind: "update-provider",
+    providerKey: "alpha",
+    patch: { baseUrl: "https://new.example/v1" },
+  };
   const preview = await harness.adapter.preview(spec);
   const beforeEntry = openClawRecoveryEntry({
     operationId: "recover-provider-before",
@@ -2846,7 +3525,10 @@ test("OpenClaw Provider 更新恢复只在 fresh 摘要命中 after 时声明 ap
     targetModelId: null,
   });
   beforeEntry.providerDiff = preview.providerDiff;
-  const before = await harness.adapter.recover(beforeEntry, openClawRecoveryContext(beforeEntry).value);
+  const before = await harness.adapter.recover(
+    beforeEntry,
+    openClawRecoveryContext(beforeEntry).value,
+  );
   assert.equal(before.status, "needs_secret");
   assert.equal(before.code, "recovery_input_required");
 

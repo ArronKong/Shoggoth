@@ -27,10 +27,16 @@ function requestJson(method, url) {
       (res) => {
         let raw = "";
         res.setEncoding("utf8");
-        res.on("data", (chunk) => { raw += chunk; });
+        res.on("data", (chunk) => {
+          raw += chunk;
+        });
         res.on("end", () => {
           let body = raw;
-          try { body = JSON.parse(raw); } catch { /* 由断言报告非 JSON */ }
+          try {
+            body = JSON.parse(raw);
+          } catch {
+            /* 由断言报告非 JSON */
+          }
           resolve({ status: res.statusCode, body, raw });
         });
       },
@@ -56,7 +62,9 @@ function makeHermes(getConfig) {
 
   try {
     class UnsupportedBackend extends AgentBackend {
-      get id() { return "unsupported"; }
+      get id() {
+        return "unsupported";
+      }
     }
     assert.equal(
       typeof new UnsupportedBackend().getChatCacheScope,
@@ -78,7 +86,11 @@ function makeHermes(getConfig) {
 
     process.env.HERMES_HOME = homeAlias;
     const localAlias = makeHermes(() => ({ hermesMode: "local", hermesRemotes: [] }));
-    assert.equal(localAlias.getChatCacheScope(), localScopeA, "本地 home 以 realpath 解析，符号链接不换 scope");
+    assert.equal(
+      localAlias.getChatCacheScope(),
+      localScopeA,
+      "本地 home 以 realpath 解析，符号链接不换 scope",
+    );
 
     process.env.HERMES_HOME = homeB;
     const localB = makeHermes(() => ({ hermesMode: "local", hermesRemotes: [] }));
@@ -89,15 +101,21 @@ function makeHermes(getConfig) {
       { profile: "bull", baseUrl: "https://bull.example.test", token: "secret-bull" },
     ];
     const remoteReordered = [...remoteOne].reverse();
-    const remoteTokenChanged = remoteOne.map((row) => (
-      row.profile === "owl" ? { ...row, token: "secret-owl-b" } : row
-    ));
-    const remoteScopeA = makeHermes(() => ({ hermesMode: "remote", hermesRemotes: remoteOne }))
-      .getChatCacheScope();
-    const remoteScopeReordered = makeHermes(() => ({ hermesMode: "remote", hermesRemotes: remoteReordered }))
-      .getChatCacheScope();
-    const remoteScopeTokenB = makeHermes(() => ({ hermesMode: "remote", hermesRemotes: remoteTokenChanged }))
-      .getChatCacheScope();
+    const remoteTokenChanged = remoteOne.map((row) =>
+      row.profile === "owl" ? { ...row, token: "secret-owl-b" } : row,
+    );
+    const remoteScopeA = makeHermes(() => ({
+      hermesMode: "remote",
+      hermesRemotes: remoteOne,
+    })).getChatCacheScope();
+    const remoteScopeReordered = makeHermes(() => ({
+      hermesMode: "remote",
+      hermesRemotes: remoteReordered,
+    })).getChatCacheScope();
+    const remoteScopeTokenB = makeHermes(() => ({
+      hermesMode: "remote",
+      hermesRemotes: remoteTokenChanged,
+    })).getChatCacheScope();
     assert.match(remoteScopeA, /^[0-9a-f]{64}$/, "remote scope 是 SHA-256 hex");
     assert.equal(remoteScopeReordered, remoteScopeA, "远程配置按 profile/baseUrl/token 排序后稳定");
     assert.notEqual(remoteScopeTokenB, remoteScopeA, "远程 token 变化会隔离旧历史");
@@ -118,17 +136,28 @@ function makeHermes(getConfig) {
     const registry = new BackendRegistry();
     registry.register(apiBackend);
     registry.register(new UnsupportedBackend());
-    assert.deepEqual(registry.getChatCacheScope("hermes"), {
-      backendId: "hermes",
-      cacheScope: localScopeA,
-    }, "registry 只转发 backend id 与摘要");
+    assert.deepEqual(
+      registry.getChatCacheScope("hermes"),
+      {
+        backendId: "hermes",
+        cacheScope: localScopeA,
+      },
+      "registry 只转发 backend id 与摘要",
+    );
     assert.equal(registry.getChatCacheScope("missing"), null, "registry 对未知后端 fail closed");
-    assert.equal(registry.getChatCacheScope("unsupported"), null, "registry 对未声明能力的后端 fail closed");
+    assert.equal(
+      registry.getChatCacheScope("unsupported"),
+      null,
+      "registry 对未声明能力的后端 fail closed",
+    );
 
     const server = await startStaticServer(0, { registry });
     try {
       const first = await requestJson("GET", `${server.url}/__api/chat/cache-scope?backend=hermes`);
-      const repeated = await requestJson("GET", `${server.url}/__api/chat/cache-scope?backend=hermes`);
+      const repeated = await requestJson(
+        "GET",
+        `${server.url}/__api/chat/cache-scope?backend=hermes`,
+      );
       assert.equal(first.status, 200);
       assert.deepEqual(Object.keys(first.body).sort(), ["backendId", "cacheScope"]);
       assert.deepEqual(first.body, { backendId: "hermes", cacheScope: localScopeA });
@@ -139,23 +168,47 @@ function makeHermes(getConfig) {
       }
 
       apiConfig = { hermesMode: "remote", hermesRemotes: remoteOne };
-      const remoteResponse = await requestJson("GET", `${server.url}/__api/chat/cache-scope?backend=hermes`);
+      const remoteResponse = await requestJson(
+        "GET",
+        `${server.url}/__api/chat/cache-scope?backend=hermes`,
+      );
       assert.deepEqual(remoteResponse.body, { backendId: "hermes", cacheScope: remoteScopeA });
-      for (const secret of ["owl.example.test", "bull.example.test", "secret-owl-a", "secret-bull"]) {
+      for (const secret of [
+        "owl.example.test",
+        "bull.example.test",
+        "secret-owl-a",
+        "secret-bull",
+      ]) {
         assert.equal(remoteResponse.raw.includes(secret), false, `远程响应不泄漏 ${secret}`);
       }
       assert.equal(statusReads, 0, "远程 scope API 同样不探测 dashboard");
 
-      const unknown = await requestJson("GET", `${server.url}/__api/chat/cache-scope?backend=missing`);
-      const unsupported = await requestJson("GET", `${server.url}/__api/chat/cache-scope?backend=unsupported`);
-      const wrongMethod = await requestJson("POST", `${server.url}/__api/chat/cache-scope?backend=hermes`);
+      const unknown = await requestJson(
+        "GET",
+        `${server.url}/__api/chat/cache-scope?backend=missing`,
+      );
+      const unsupported = await requestJson(
+        "GET",
+        `${server.url}/__api/chat/cache-scope?backend=unsupported`,
+      );
+      const wrongMethod = await requestJson(
+        "POST",
+        `${server.url}/__api/chat/cache-scope?backend=hermes`,
+      );
       assert.equal(unknown.status, 404, "未知后端 fail closed");
       assert.equal(unsupported.status, 404, "无 scope 能力的后端 fail closed");
       assert.equal(wrongMethod.status, 405, "scope API 只读");
 
       registry.setDisabledBackendsProvider(() => ["hermes"]);
-      assert.equal(registry.getChatCacheScope("hermes"), null, "disabled backend registry fail closed");
-      const disabled = await requestJson("GET", `${server.url}/__api/chat/cache-scope?backend=hermes`);
+      assert.equal(
+        registry.getChatCacheScope("hermes"),
+        null,
+        "disabled backend registry fail closed",
+      );
+      const disabled = await requestJson(
+        "GET",
+        `${server.url}/__api/chat/cache-scope?backend=hermes`,
+      );
       assert.equal(disabled.status, 404, "disabled backend API fail closed");
       assert.equal(statusReads, 0, "disabled 路径也不探测 dashboard");
     } finally {

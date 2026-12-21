@@ -38,7 +38,8 @@ function validateDirectoryStat(stat, target) {
   if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
     throw serviceError("UNSAFE_OWNER", `目录不属于当前用户: ${target}`);
   }
-  if ((stat.mode & 0o077) !== 0) throw serviceError("UNSAFE_PERMISSIONS", `目录权限过宽: ${target}`);
+  if ((stat.mode & 0o077) !== 0)
+    throw serviceError("UNSAFE_PERMISSIONS", `目录权限过宽: ${target}`);
   return stat;
 }
 
@@ -67,7 +68,8 @@ function openExistingPrivateFile(target, flags, fileSystem = fs) {
     return fd;
   } catch (error) {
     if (fd !== undefined) fileSystem.closeSync(fd);
-    if (error?.code === "ELOOP") throw serviceError("UNSAFE_SYMLINK", `拒绝符号链接文件: ${target}`);
+    if (error?.code === "ELOOP")
+      throw serviceError("UNSAFE_SYMLINK", `拒绝符号链接文件: ${target}`);
     throw error;
   }
 }
@@ -91,8 +93,11 @@ function openPrivateRead(target, options) {
 function readPrivateFile(target, options = {}) {
   const fileSystem = options.fs || fs;
   const fd = openPrivateRead(target, options);
-  try { return fileSystem.readFileSync(fd); }
-  finally { fileSystem.closeSync(fd); }
+  try {
+    return fileSystem.readFileSync(fd);
+  } finally {
+    fileSystem.closeSync(fd);
+  }
 }
 
 // Pin and validate the same descriptor as the synchronous reader. Only the
@@ -101,9 +106,12 @@ async function readPrivateFileAsync(target, options = {}) {
   const fileSystem = options.fs || fs;
   const fd = openPrivateRead(target, options);
   try {
-    return await new Promise((resolve, reject) => fileSystem.readFile(fd,
-      (error, bytes) => error ? reject(error) : resolve(bytes)));
-  } finally { fileSystem.closeSync(fd); }
+    return await new Promise((resolve, reject) =>
+      fileSystem.readFile(fd, (error, bytes) => (error ? reject(error) : resolve(bytes))),
+    );
+  } finally {
+    fileSystem.closeSync(fd);
+  }
 }
 
 function fsyncPrivateParent(parent, fileSystem = fs) {
@@ -123,7 +131,9 @@ function recoverInterruptedPrivateFile(target, options = {}) {
   const basename = path.basename(target);
   const prefix = `${basename}.backup-`;
   const names = fileSystem.readdirSync(parent).filter((name) => name.startsWith(prefix));
-  const pattern = new RegExp(`^${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.backup-[1-9][0-9]*-[a-f0-9]{16}$`);
+  const pattern = new RegExp(
+    `^${basename.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.backup-[1-9][0-9]*-[a-f0-9]{16}$`,
+  );
   if (names.length > 1 || (names.length === 1 && !pattern.test(names[0]))) {
     throw serviceError("PRIVATE_FILE_RECOVERY_AMBIGUOUS", "私有文件 backup 恢复证据不唯一");
   }
@@ -133,9 +143,15 @@ function recoverInterruptedPrivateFile(target, options = {}) {
   // bytes. With no such evidence a post-rename backup remains ambiguous.
   const replacement = options.replacement;
   function matches(file, stat, expected, hashes) {
-    if (stat.nlink !== 1 || stat.size > (hashes ? options.maxBytes ?? 0 : Buffer.byteLength(expected))) return false;
+    if (
+      stat.nlink !== 1 ||
+      stat.size > (hashes ? (options.maxBytes ?? 0) : Buffer.byteLength(expected))
+    )
+      return false;
     const bytes = readPrivateFile(file, { fs: fileSystem, maxBytes: stat.size });
-    return hashes ? hashes.has(crypto.createHash("sha256").update(bytes).digest("hex")) : bytes.equals(Buffer.from(expected));
+    return hashes
+      ? hashes.has(crypto.createHash("sha256").update(bytes).digest("hex"))
+      : bytes.equals(Buffer.from(expected));
   }
   if (names.length === 0) {
     if (!tempStat) return "none";
@@ -143,31 +159,49 @@ function recoverInterruptedPrivateFile(target, options = {}) {
     validatePrivateStat(tempStat, tempPath);
     // Power loss can leave an empty file or an incomplete UTF-8 sequence
     // before the first fsync. Compare the byte prefix that actually exists.
-    if (replacement && !matches(tempPath, tempStat, Buffer.from(replacement.after).subarray(0, tempStat.size))) {
+    if (
+      replacement &&
+      !matches(tempPath, tempStat, Buffer.from(replacement.after).subarray(0, tempStat.size))
+    ) {
       return "uncertain";
     }
     fileSystem.unlinkSync(tempPath);
     fsyncPrivateParent(parent, fileSystem);
     return "discarded";
   }
-  if (replacement && tempStat && !matches(tempPath, tempStat, replacement.after)) return "uncertain";
+  if (replacement && tempStat && !matches(tempPath, tempStat, replacement.after))
+    return "uncertain";
   const backupPath = path.join(parent, names[0]);
   const targetStat = statIfExists(fileSystem, target);
   const backupStat = statIfExists(fileSystem, backupPath);
-  const safeRecoveryStat = (stat) => stat && !stat.isSymbolicLink?.() && stat.isFile?.()
-    && (typeof process.getuid !== "function" || stat.uid === process.getuid())
-    && (stat.mode & 0o077) === 0;
+  const safeRecoveryStat = (stat) =>
+    stat &&
+    !stat.isSymbolicLink?.() &&
+    stat.isFile?.() &&
+    (typeof process.getuid !== "function" || stat.uid === process.getuid()) &&
+    (stat.mode & 0o077) === 0;
   if (!safeRecoveryStat(targetStat) || !safeRecoveryStat(backupStat)) {
     throw serviceError("PRIVATE_FILE_RECOVERY_UNSAFE", "私有文件 backup 恢复证据不安全");
   }
-  if (targetStat.dev !== backupStat.dev || targetStat.ino !== backupStat.ino
-    || targetStat.nlink !== 2 || backupStat.nlink !== 2) {
-    if (!replacement || tempStat || targetStat.dev !== backupStat.dev
-      || !matches(backupPath, backupStat, replacement.before, replacement.beforeHashes)
-      || !matches(target, targetStat, replacement.after)) return "uncertain";
+  if (
+    targetStat.dev !== backupStat.dev ||
+    targetStat.ino !== backupStat.ino ||
+    targetStat.nlink !== 2 ||
+    backupStat.nlink !== 2
+  ) {
+    if (
+      !replacement ||
+      tempStat ||
+      targetStat.dev !== backupStat.dev ||
+      !matches(backupPath, backupStat, replacement.before, replacement.beforeHashes) ||
+      !matches(target, targetStat, replacement.after)
+    )
+      return "uncertain";
     const unchanged = (file, stat) => {
       const current = validatePrivateStat(fileSystem.lstatSync(file), file);
-      return ["dev", "ino", "size", "mtimeMs", "ctimeMs"].every(key => current[key] === stat[key]);
+      return ["dev", "ino", "size", "mtimeMs", "ctimeMs"].every(
+        (key) => current[key] === stat[key],
+      );
     };
     if (!unchanged(target, targetStat) || !unchanged(backupPath, backupStat)) return "uncertain";
     fsyncPrivateParent(parent, fileSystem);
@@ -205,10 +239,13 @@ function atomicWritePrivateFile(target, value, options = {}) {
   // Optional CAS for a caller that read and validated an encrypted container
   // before a slow external operation. The subsequent backup pins this inode.
   const assertExpectedIdentity = (stat) => {
-    if (options.expectedIdentity && (!stat
-      || ["dev", "ino", "size", "mtimeMs"].some((field) => (
-        stat[field] !== options.expectedIdentity[field]
-      )))) {
+    if (
+      options.expectedIdentity &&
+      (!stat ||
+        ["dev", "ino", "size", "mtimeMs"].some(
+          (field) => stat[field] !== options.expectedIdentity[field],
+        ))
+    ) {
       throw serviceError("PRIVATE_FILE_COMPARE_FAILED", "私有文件在提交前已变化");
     }
   };
@@ -220,8 +257,11 @@ function atomicWritePrivateFile(target, value, options = {}) {
   }
 
   const noFollow = fileSystem.constants.O_NOFOLLOW || 0;
-  const flags = fileSystem.constants.O_CREAT | fileSystem.constants.O_EXCL
-    | fileSystem.constants.O_WRONLY | noFollow;
+  const flags =
+    fileSystem.constants.O_CREAT |
+    fileSystem.constants.O_EXCL |
+    fileSystem.constants.O_WRONLY |
+    noFollow;
   let fd;
   let createdIdentity = null;
   let renamed = false;
@@ -233,13 +273,18 @@ function atomicWritePrivateFile(target, value, options = {}) {
     fsyncPrivateParent(parent, fileSystem);
   };
   const validateBackup = (stat, expectedLinks) => {
-    if (stat?.isSymbolicLink?.()) throw serviceError("UNSAFE_SYMLINK", `拒绝符号链接 backup: ${backupPath}`);
+    if (stat?.isSymbolicLink?.())
+      throw serviceError("UNSAFE_SYMLINK", `拒绝符号链接 backup: ${backupPath}`);
     if (!stat?.isFile?.()) throw serviceError("UNSAFE_PATH", `backup 不是普通文件: ${backupPath}`);
     if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
       throw serviceError("UNSAFE_OWNER", `backup 不属于当前用户: ${backupPath}`);
     }
-    if ((stat.mode & 0o077) !== 0 || stat.dev !== backupIdentity.dev
-      || stat.ino !== backupIdentity.ino || stat.nlink !== expectedLinks) {
+    if (
+      (stat.mode & 0o077) !== 0 ||
+      stat.dev !== backupIdentity.dev ||
+      stat.ino !== backupIdentity.ino ||
+      stat.nlink !== expectedLinks
+    ) {
       throw serviceError("UNSAFE_PATH", `backup identity 无效: ${backupPath}`);
     }
     return stat;
@@ -248,7 +293,8 @@ function atomicWritePrivateFile(target, value, options = {}) {
     try {
       fd = fileSystem.openSync(tempPath, flags, 0o600);
     } catch (error) {
-      if (error?.code === "ELOOP") throw serviceError("UNSAFE_SYMLINK", `拒绝符号链接 temp: ${tempPath}`);
+      if (error?.code === "ELOOP")
+        throw serviceError("UNSAFE_SYMLINK", `拒绝符号链接 temp: ${tempPath}`);
       throw error;
     }
     const opened = validatePrivateStat(fileSystem.fstatSync(fd), tempPath);
@@ -275,8 +321,11 @@ function atomicWritePrivateFile(target, value, options = {}) {
       fileSystem.linkSync(target, backupPath);
       validateBackup(fileSystem.lstatSync(backupPath), 2);
       const linkedTarget = fileSystem.lstatSync(target);
-      if (linkedTarget.dev !== backupIdentity.dev || linkedTarget.ino !== backupIdentity.ino
-        || linkedTarget.nlink !== 2) {
+      if (
+        linkedTarget.dev !== backupIdentity.dev ||
+        linkedTarget.ino !== backupIdentity.ino ||
+        linkedTarget.nlink !== 2
+      ) {
         throw serviceError("UNSAFE_PATH", `私有文件 backup 建立时 identity 变化: ${target}`);
       }
       assertExpectedIdentity(linkedTarget);
@@ -310,10 +359,14 @@ function atomicWritePrivateFile(target, value, options = {}) {
         fsyncParent();
       } catch {
         preserveEvidence = true;
-        const uncertain = new AggregateError([
-          serviceError("PRIVATE_FILE_COMMIT_FAILED", "私有文件目录提交失败"),
-          serviceError("PRIVATE_FILE_ROLLBACK_FAILED", "私有文件回滚失败"),
-        ], "私有文件提交状态不确定", { cause: error });
+        const uncertain = new AggregateError(
+          [
+            serviceError("PRIVATE_FILE_COMMIT_FAILED", "私有文件目录提交失败"),
+            serviceError("PRIVATE_FILE_ROLLBACK_FAILED", "私有文件回滚失败"),
+          ],
+          "私有文件提交状态不确定",
+          { cause: error },
+        );
         uncertain.code = "PRIVATE_FILE_COMMIT_UNCERTAIN";
         uncertain.committedUncertain = true;
         throw uncertain;
@@ -328,9 +381,11 @@ function atomicWritePrivateFile(target, value, options = {}) {
         fsyncParent();
       } catch (error) {
         preserveEvidence = true;
-        const committed = new AggregateError([
-          serviceError("PRIVATE_FILE_BACKUP_CLEANUP_FAILED", "已提交文件的 backup 清理失败"),
-        ], "私有文件已提交但清理不完整", { cause: error });
+        const committed = new AggregateError(
+          [serviceError("PRIVATE_FILE_BACKUP_CLEANUP_FAILED", "已提交文件的 backup 清理失败")],
+          "私有文件已提交但清理不完整",
+          { cause: error },
+        );
         committed.code = "PRIVATE_FILE_COMMITTED_WITH_CLEANUP_FAILURE";
         committed.committed = true;
         throw committed;
@@ -341,9 +396,14 @@ function atomicWritePrivateFile(target, value, options = {}) {
     if (!renamed && createdIdentity) {
       try {
         const temp = statIfExists(fileSystem, tempPath);
-        if (temp && temp.dev === createdIdentity.dev && temp.ino === createdIdentity.ino
-          && temp.isFile() && temp.nlink === 1
-          && (typeof process.getuid !== "function" || temp.uid === process.getuid())) {
+        if (
+          temp &&
+          temp.dev === createdIdentity.dev &&
+          temp.ino === createdIdentity.ino &&
+          temp.isFile() &&
+          temp.nlink === 1 &&
+          (typeof process.getuid !== "function" || temp.uid === process.getuid())
+        ) {
           fileSystem.unlinkSync(tempPath);
         }
       } catch {}
@@ -351,9 +411,14 @@ function atomicWritePrivateFile(target, value, options = {}) {
     if (backupPath && !preserveEvidence && backupIdentity) {
       try {
         const backup = statIfExists(fileSystem, backupPath);
-        if (backup && backup.dev === backupIdentity.dev && backup.ino === backupIdentity.ino
-          && backup.isFile() && (backup.nlink === 1 || backup.nlink === 2)
-          && (typeof process.getuid !== "function" || backup.uid === process.getuid())) {
+        if (
+          backup &&
+          backup.dev === backupIdentity.dev &&
+          backup.ino === backupIdentity.ino &&
+          backup.isFile() &&
+          (backup.nlink === 1 || backup.nlink === 2) &&
+          (typeof process.getuid !== "function" || backup.uid === process.getuid())
+        ) {
           fileSystem.unlinkSync(backupPath);
         }
       } catch {}

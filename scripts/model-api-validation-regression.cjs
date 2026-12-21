@@ -141,7 +141,10 @@ test("work admission drain 等待已有入口退出，且并发 token 全释放�
   });
 
   firstDrain.release();
-  assert.throws(() => gate.enter("openclaw", "agent"), (error) => error?.code === "gateway_draining");
+  assert.throws(
+    () => gate.enter("openclaw", "agent"),
+    (error) => error?.code === "gateway_draining",
+  );
   secondDrain.release();
   const resumedLeave = gate.enter("openclaw", "agent");
   resumedLeave();
@@ -155,7 +158,10 @@ test("optional string helper 保留字符串兼容并拒绝数组或对象强转
   assert.equal(normalizeOptionalString(undefined, "baseUrl"), "");
   assert.equal(normalizeOptionalString(null, "baseUrl"), "");
   assert.equal(normalizeOptionalString("", "baseUrl"), "");
-  assert.equal(normalizeOptionalString("  https://api.example.com/v1  ", "baseUrl"), "https://api.example.com/v1");
+  assert.equal(
+    normalizeOptionalString("  https://api.example.com/v1  ", "baseUrl"),
+    "https://api.example.com/v1",
+  );
   for (const value of [["https://array.example/v1"], { url: "https://object.example/v1" }]) {
     assert.throws(
       () => normalizeOptionalString(value, "baseUrl"),
@@ -251,13 +257,13 @@ test("Hermes add 非法显式 baseUrl 在任何配置读写前拒绝", async () 
   };
 
   await assert.rejects(
-    backend._withModelChangeCoordinatorContext("api-invalid-add", () => (
+    backend._withModelChangeCoordinatorContext("api-invalid-add", () =>
       backend.addModelConfig({
         providerKey: "custom",
         baseUrl: "file:///tmp/model.sock",
         model: { id: "new-model" },
-      })
-    )),
+      }),
+    ),
     /baseUrl|HTTP/i,
   );
   assert.equal(readCalls, 0);
@@ -278,12 +284,12 @@ test("Hermes update 非法 baseUrl 在任何配置读写前拒绝", async () => 
   };
 
   await assert.rejects(
-    backend._withModelChangeCoordinatorContext("api-invalid-update", () => (
+    backend._withModelChangeCoordinatorContext("api-invalid-update", () =>
       backend.updateModelProvider("custom", {
         baseUrl: "ssh://example.com/model",
         api: "openai-completions",
-      })
-    )),
+      }),
+    ),
     /baseUrl|HTTP/i,
   );
   assert.equal(readCalls, 0);
@@ -311,12 +317,12 @@ test("Hermes 已有 provider 不传 baseUrl 时仍可只新增模型", async () 
     writes.push(args);
   };
 
-  await backend._withModelChangeCoordinatorContext("api-add-existing", () => (
+  await backend._withModelChangeCoordinatorContext("api-add-existing", () =>
     backend.addModelConfig({
       providerKey: "custom",
       model: { id: "new-model" },
-    })
-  ));
+    }),
+  );
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], dash);
   assert.equal(writes[0][1], "custom");
@@ -372,21 +378,41 @@ test("OpenClaw fresh 双来源只读一次配置与原始目录，并保留配�
   const sources = await backend.getModelCatalogSources({ fresh: true });
   assert.equal(configReads, 1);
   assert.equal(runtimeReads, 1);
-  assert.deepEqual(sources.models.map(({ id }) => id), ["kept", "config-only", "builtin"]);
   assert.deepEqual(
-    sources.models.filter(({ provider }) => provider === "alpha").map((model) => ({
-      id: model.id,
-      name: model.name,
-      contextWindow: model.contextWindow,
-      maxTokens: model.maxTokens,
-      reasoning: model.reasoning,
-    })),
+    sources.models.map(({ id }) => id),
+    ["kept", "config-only", "builtin"],
+  );
+  assert.deepEqual(
+    sources.models
+      .filter(({ provider }) => provider === "alpha")
+      .map((model) => ({
+        id: model.id,
+        name: model.name,
+        contextWindow: model.contextWindow,
+        maxTokens: model.maxTokens,
+        reasoning: model.reasoning,
+      })),
     [
-      { id: "kept", name: "Configured Kept", contextWindow: 8192, maxTokens: 1024, reasoning: true },
-      { id: "config-only", name: "config-only", contextWindow: undefined, maxTokens: 512, reasoning: false },
+      {
+        id: "kept",
+        name: "Configured Kept",
+        contextWindow: 8192,
+        maxTokens: 1024,
+        reasoning: true,
+      },
+      {
+        id: "config-only",
+        name: "config-only",
+        contextWindow: undefined,
+        maxTokens: 512,
+        reasoning: false,
+      },
     ],
   );
-  assert.deepEqual(sources.runtime.map(({ id }) => id), ["stale", "kept", "builtin"]);
+  assert.deepEqual(
+    sources.runtime.map(({ id }) => id),
+    ["stale", "kept", "builtin"],
+  );
   assert.deepEqual(
     sources.config.map(({ id, provider, contextWindow, maxTokens, reasoning }) => ({
       id,
@@ -420,7 +446,9 @@ test("OpenClaw fresh 双来源只读一次配置与原始目录，并保留配�
   assert.match(sources.config[0].providerConfigDigest, /^[0-9a-f]{64}$/);
   assert.equal(sources.config[0].providerConfigDigest, sources.config[1].providerConfigDigest);
   const changedEndpoint = backend._modelConfigRowsFromParsed({
-    models: { providers: { alpha: { baseUrl: "https://changed.example/v1", models: [{ id: "kept" }] } } },
+    models: {
+      providers: { alpha: { baseUrl: "https://changed.example/v1", models: [{ id: "kept" }] } },
+    },
   });
   assert.notEqual(changedEndpoint[0].providerConfigDigest, sources.config[0].providerConfigDigest);
   assert.equal(JSON.stringify(changedEndpoint).includes("changed.example"), false);
@@ -500,7 +528,10 @@ test("GET /__api/models fresh 返回稳定内容 revision，且配置或运行�
     const wrongMethod = await requestJson("POST", `${server.url}/__api/models?backend=missing`);
     assert.equal(wrongMethod.status, 405);
     assert.equal(sourceCalls.length, 5);
-    assert.equal(sourceCalls.every((options) => options?.fresh === true), true);
+    assert.equal(
+      sourceCalls.every((options) => options?.fresh === true),
+      true,
+    );
   } finally {
     await server.close();
   }
@@ -511,7 +542,9 @@ test("GET /__api/models 显式 disabled backend 返回 404 且不触达 sources"
   const backend = {
     id: "disabled",
     name: "Disabled",
-    getBackendDescriptor() { return { id: "disabled", name: "Disabled", disconnectable: true }; },
+    getBackendDescriptor() {
+      return { id: "disabled", name: "Disabled", disconnectable: true };
+    },
     async getModelCatalogSources() {
       sourceCalls += 1;
       return { models: [], config: [], runtime: [] };
@@ -697,14 +730,14 @@ test("聚合模型快照稳定排序并跳过失败后端，显式后端失败�
     const first = await requestJson("GET", `${server.url}/__api/models`);
     const repeated = await requestJson("GET", `${server.url}/__api/models`);
     assert.equal(first.status, 200);
-    assert.deepEqual(first.body.models.map(({ id }) => id), ["a", "b"]);
+    assert.deepEqual(
+      first.body.models.map(({ id }) => id),
+      ["a", "b"],
+    );
     assert.deepEqual(repeated.body.models, first.body.models);
     assert.equal(repeated.body.catalogRevision, first.body.catalogRevision);
 
-    const explicitFailure = await requestJson(
-      "GET",
-      `${server.url}/__api/models?backend=failed`,
-    );
+    const explicitFailure = await requestJson("GET", `${server.url}/__api/models?backend=failed`);
     assert.equal(explicitFailure.status, 500);
     assert.equal(Object.prototype.hasOwnProperty.call(explicitFailure.body, "models"), false);
     assert.match(String(explicitFailure.body?.error || ""), /catalog unavailable/);
@@ -717,39 +750,57 @@ test("models/config 新旧写路由全部进入 ready coordinator，blocked 删�
   const bareWrites = { add: 0, update: 0, removeModel: 0, removeProvider: 0 };
   const backend = {
     id: "openclaw",
-    async getModelConfig() { return { providers: [] }; },
-    async addModelConfig() { bareWrites.add += 1; },
-    async updateModelProvider() { bareWrites.update += 1; },
-    async removeModelConfig() { bareWrites.removeModel += 1; },
-    async removeModelProvider() { bareWrites.removeProvider += 1; },
+    async getModelConfig() {
+      return { providers: [] };
+    },
+    async addModelConfig() {
+      bareWrites.add += 1;
+    },
+    async updateModelProvider() {
+      bareWrites.update += 1;
+    },
+    async removeModelConfig() {
+      bareWrites.removeModel += 1;
+    },
+    async removeModelProvider() {
+      bareWrites.removeProvider += 1;
+    },
   };
   const calls = [];
   const final = {
     status: "applied",
     stage: "verify-ready",
-    catalog: { models: [{ id: "applied", provider: "alpha", backendId: "openclaw" }], catalogRevision: "a".repeat(64) },
+    catalog: {
+      models: [{ id: "applied", provider: "alpha", backendId: "openclaw" }],
+      catalogRevision: "a".repeat(64),
+    },
   };
   const coordinator = {
     isReady: () => true,
     requireReady() {},
     listPending(backendId) {
-      return [{
-        operationId: "pending-op",
-        backendId,
-        providerKey: "alpha",
-        kind: "update-provider",
-        status: "needs_secret",
-        stage: "stage-target",
-        source: null,
-        target: { provider: "alpha" },
-      }];
+      return [
+        {
+          operationId: "pending-op",
+          backendId,
+          providerKey: "alpha",
+          kind: "update-provider",
+          status: "needs_secret",
+          stage: "stage-target",
+          source: null,
+          target: { provider: "alpha" },
+        },
+      ];
     },
     async preview(backendId, spec) {
       calls.push({ method: "preview", backendId, spec });
       return {
         previewToken: "signed-preview",
         capabilities: { supported: true, create: true },
-        references: [], blockers: [], runtimeApply: "hot", fingerprints: { config: "one" },
+        references: [],
+        blockers: [],
+        runtimeApply: "hot",
+        fingerprints: { config: "one" },
       };
     },
     async apply(backendId, spec, options) {
@@ -767,7 +818,12 @@ test("models/config 新旧写路由全部进入 ready coordinator，blocked 删�
     async deleteCompat(backendId, ref, options) {
       calls.push({ method: "deleteCompat", backendId, ref, options });
       if (ref.providerKey === "referenced") {
-        return { status: "blocked", code: "references_exist", stage: "preflight", references: [{ store: "cron" }] };
+        return {
+          status: "blocked",
+          code: "references_exist",
+          stage: "preflight",
+          references: [{ store: "cron" }],
+        };
       }
       return final;
     },
@@ -775,41 +831,96 @@ test("models/config 新旧写路由全部进入 ready coordinator，blocked 删�
   const registry = { backends: new Map([[backend.id, backend]]) };
   const server = await startStaticServer(0, { registry, modelChangeCoordinator: coordinator });
   try {
-    const pending = await requestJson("GET", `${server.url}/__api/models/config/pending?backend=openclaw`);
+    const pending = await requestJson(
+      "GET",
+      `${server.url}/__api/models/config/pending?backend=openclaw`,
+    );
     assert.equal(pending.status, 200);
-    assert.deepEqual(pending.body.operations.map((entry) => entry.operationId), ["pending-op"]);
+    assert.deepEqual(
+      pending.body.operations.map((entry) => entry.operationId),
+      ["pending-op"],
+    );
 
-    const preview = await requestJson("POST", `${server.url}/__api/models/config/preview?backend=openclaw`, {
-      providerKey: "alpha", model: { id: "new-model" },
-    });
+    const preview = await requestJson(
+      "POST",
+      `${server.url}/__api/models/config/preview?backend=openclaw`,
+      {
+        providerKey: "alpha",
+        model: { id: "new-model" },
+      },
+    );
     assert.equal(preview.status, 200);
     assert.deepEqual(Object.keys(preview.body).sort(), [
-      "blockers", "capabilities", "fingerprints", "previewToken", "references", "runtimeApply",
+      "blockers",
+      "capabilities",
+      "fingerprints",
+      "previewToken",
+      "references",
+      "runtimeApply",
     ]);
 
-    const missing = await requestJson("PUT", `${server.url}/__api/models/config/model?backend=openclaw`, {
-      providerKey: "alpha", model: { id: "new-model" },
-    });
+    const missing = await requestJson(
+      "PUT",
+      `${server.url}/__api/models/config/model?backend=openclaw`,
+      {
+        providerKey: "alpha",
+        model: { id: "new-model" },
+      },
+    );
     assert.equal(missing.status, 400);
     assert.equal(calls.filter((call) => call.method === "apply").length, 0);
 
-    const applied = await requestJson("PUT", `${server.url}/__api/models/config/model?backend=openclaw`, {
-      providerKey: "alpha",
-      model: { id: "new-model" },
-      previewToken: "signed-preview",
-      operationId: "operation-new-model",
-    });
+    const applied = await requestJson(
+      "PUT",
+      `${server.url}/__api/models/config/model?backend=openclaw`,
+      {
+        providerKey: "alpha",
+        model: { id: "new-model" },
+        previewToken: "signed-preview",
+        operationId: "operation-new-model",
+      },
+    );
     assert.equal(applied.status, 200);
     assert.equal(applied.body.catalog.catalogRevision, "a".repeat(64));
 
-    assert.equal((await requestJson("POST", `${server.url}/__api/models/config?backend=openclaw`, {
-      providerKey: "alpha", model: { id: "compat-model" }, operationId: "model-add-op",
-    })).status, 200);
-    assert.equal((await requestJson("PUT", `${server.url}/__api/models/config?backend=openclaw`, {
-      providerKey: "alpha", baseUrl: "https://api.example.com/v2", operationId: "provider-put-op",
-    })).status, 200);
-    assert.equal((await requestJson("DELETE", `${server.url}/__api/models/config?backend=openclaw&provider=alpha&id=compat-model&operationId=model-delete-op`)).status, 200);
-    assert.equal((await requestJson("DELETE", `${server.url}/__api/models/config?backend=openclaw&provider=alpha&operationId=provider-delete-op`)).status, 200);
+    assert.equal(
+      (
+        await requestJson("POST", `${server.url}/__api/models/config?backend=openclaw`, {
+          providerKey: "alpha",
+          model: { id: "compat-model" },
+          operationId: "model-add-op",
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await requestJson("PUT", `${server.url}/__api/models/config?backend=openclaw`, {
+          providerKey: "alpha",
+          baseUrl: "https://api.example.com/v2",
+          operationId: "provider-put-op",
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await requestJson(
+          "DELETE",
+          `${server.url}/__api/models/config?backend=openclaw&provider=alpha&id=compat-model&operationId=model-delete-op`,
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await requestJson(
+          "DELETE",
+          `${server.url}/__api/models/config?backend=openclaw&provider=alpha&operationId=provider-delete-op`,
+        )
+      ).status,
+      200,
+    );
 
     const referenced = await requestJson(
       "DELETE",
@@ -818,27 +929,53 @@ test("models/config 新旧写路由全部进入 ready coordinator，blocked 删�
     assert.equal(referenced.status, 409);
     assert.equal(referenced.body.code, "references_exist");
     assert.deepEqual(bareWrites, { add: 0, update: 0, removeModel: 0, removeProvider: 0 });
-    assert.deepEqual(calls.map((call) => call.method), [
-      "preview", "apply", "applyCompat", "updateProviderCompat", "deleteCompat", "deleteCompat", "deleteCompat",
-    ]);
+    assert.deepEqual(
+      calls.map((call) => call.method),
+      [
+        "preview",
+        "apply",
+        "applyCompat",
+        "updateProviderCompat",
+        "deleteCompat",
+        "deleteCompat",
+        "deleteCompat",
+      ],
+    );
     const applyCall = calls.find((call) => call.method === "apply");
     assert.equal("previewToken" in applyCall.spec, false);
-    assert.deepEqual(applyCall.options, { previewToken: "signed-preview", operationId: "operation-new-model" });
+    assert.deepEqual(applyCall.options, {
+      previewToken: "signed-preview",
+      operationId: "operation-new-model",
+    });
     const compatApplyCall = calls.find((call) => call.method === "applyCompat");
     assert.equal("operationId" in compatApplyCall.spec, false);
     assert.deepEqual(compatApplyCall.options, { operationId: "model-add-op" });
-    assert.deepEqual(calls.find((call) => call.method === "updateProviderCompat").options, { operationId: "provider-put-op" });
-    assert.deepEqual(calls.filter((call) => call.method === "deleteCompat").slice(0, 2).map((call) => call.options), [
-      { operationId: "model-delete-op", force: false },
-      { operationId: "provider-delete-op", force: false },
-    ]);
+    assert.deepEqual(calls.find((call) => call.method === "updateProviderCompat").options, {
+      operationId: "provider-put-op",
+    });
+    assert.deepEqual(
+      calls
+        .filter((call) => call.method === "deleteCompat")
+        .slice(0, 2)
+        .map((call) => call.options),
+      [
+        { operationId: "model-delete-op", force: false },
+        { operationId: "provider-delete-op", force: false },
+      ],
+    );
     // force=1 透传为 deleteCompat 的 force:true（UI 确认框知情后带上）
-    assert.equal((await requestJson(
-      "DELETE",
-      `${server.url}/__api/models/config?backend=openclaw&provider=alpha&id=compat-model&operationId=model-force-op&force=1`,
-    )).status, 200);
+    assert.equal(
+      (
+        await requestJson(
+          "DELETE",
+          `${server.url}/__api/models/config?backend=openclaw&provider=alpha&id=compat-model&operationId=model-force-op&force=1`,
+        )
+      ).status,
+      200,
+    );
     assert.deepEqual(calls.filter((call) => call.method === "deleteCompat").at(-1).options, {
-      operationId: "model-force-op", force: true,
+      operationId: "model-force-op",
+      force: true,
     });
   } finally {
     await server.close();
@@ -849,16 +986,32 @@ test("models/config coordinator 缺失或恢复中时所有 mutation 返回 503�
   let bareWrites = 0;
   const backend = {
     id: "openclaw",
-    async getModelConfig() { return { providers: [{ key: "readable" }] }; },
-    async addModelConfig() { bareWrites += 1; },
-    async updateModelProvider() { bareWrites += 1; },
-    async removeModelConfig() { bareWrites += 1; },
-    async removeModelProvider() { bareWrites += 1; },
+    async getModelConfig() {
+      return { providers: [{ key: "readable" }] };
+    },
+    async addModelConfig() {
+      bareWrites += 1;
+    },
+    async updateModelProvider() {
+      bareWrites += 1;
+    },
+    async removeModelConfig() {
+      bareWrites += 1;
+    },
+    async removeModelProvider() {
+      bareWrites += 1;
+    },
   };
   const registry = { backends: new Map([[backend.id, backend]]) };
-  const recovering = { isReady: () => false, requireReady() {
-    throw new ModelChangeError("model_change_recovering", "恢复中", { stage: "recovery", status: 503 });
-  } };
+  const recovering = {
+    isReady: () => false,
+    requireReady() {
+      throw new ModelChangeError("model_change_recovering", "恢复中", {
+        stage: "recovery",
+        status: 503,
+      });
+    },
+  };
   for (const coordinator of [undefined, recovering]) {
     const server = await startStaticServer(0, { registry, modelChangeCoordinator: coordinator });
     try {
@@ -866,11 +1019,27 @@ test("models/config coordinator 缺失或恢复中时所有 mutation 返回 503�
       assert.equal(get.status, 200);
       assert.equal(get.body.providers[0].key, "readable");
       for (const [method, route, body] of [
-        ["POST", "/__api/models/config?backend=openclaw", { providerKey: "alpha", model: { id: "m" } }],
-        ["PUT", "/__api/models/config?backend=openclaw", { providerKey: "alpha", baseUrl: "https://api.example.com" }],
+        [
+          "POST",
+          "/__api/models/config?backend=openclaw",
+          { providerKey: "alpha", model: { id: "m" } },
+        ],
+        [
+          "PUT",
+          "/__api/models/config?backend=openclaw",
+          { providerKey: "alpha", baseUrl: "https://api.example.com" },
+        ],
         ["DELETE", "/__api/models/config?backend=openclaw&provider=alpha&id=m", undefined],
-        ["POST", "/__api/models/config/preview?backend=openclaw", { providerKey: "alpha", model: { id: "m" } }],
-        ["PUT", "/__api/models/config/model?backend=openclaw", { providerKey: "alpha", model: { id: "m" }, previewToken: "p", operationId: "o" }],
+        [
+          "POST",
+          "/__api/models/config/preview?backend=openclaw",
+          { providerKey: "alpha", model: { id: "m" } },
+        ],
+        [
+          "PUT",
+          "/__api/models/config/model?backend=openclaw",
+          { providerKey: "alpha", model: { id: "m" }, previewToken: "p", operationId: "o" },
+        ],
       ]) {
         const response = await requestJson(method, `${server.url}${route}`, body);
         assert.equal(response.status, 503, `${method} ${route} 必须在恢复期返回 503`);
@@ -889,7 +1058,10 @@ test("Hermes auxiliary 路由直达后端并透传 profile；不支持的后端�
   const calls = [];
   const backend = {
     id: "hermes",
-    async getAuxiliaryModels(opts) { calls.push(["get", opts?.profile]); return { slots: [], main: {} }; },
+    async getAuxiliaryModels(opts) {
+      calls.push(["get", opts?.profile]);
+      return { slots: [], main: {} };
+    },
     async setAuxiliaryModel(task, provider, model, opts) {
       calls.push(["set", task, provider, model, opts?.profile]);
       return { ok: true };
@@ -897,31 +1069,60 @@ test("Hermes auxiliary 路由直达后端并透传 profile；不支持的后端�
   };
   const rejecting = {
     id: "openclaw",
-    async getAuxiliaryModels() { return { slots: [], main: {} }; },
-    async setAuxiliaryModel() { throw new Error("openclaw: setAuxiliaryModel() not supported"); },
+    async getAuxiliaryModels() {
+      return { slots: [], main: {} };
+    },
+    async setAuxiliaryModel() {
+      throw new Error("openclaw: setAuxiliaryModel() not supported");
+    },
   };
-  const registry = { backends: new Map([[backend.id, backend], [rejecting.id, rejecting]]) };
+  const registry = {
+    backends: new Map([
+      [backend.id, backend],
+      [rejecting.id, rejecting],
+    ]),
+  };
 
   // 无 coordinator（恢复期）也不影响 auxiliary——它已不属于条件写域。
   const server = await startStaticServer(0, { registry });
   try {
-    const get = await requestJson("GET", `${server.url}/__api/models/auxiliary?backend=hermes&profile=bull`);
+    const get = await requestJson(
+      "GET",
+      `${server.url}/__api/models/auxiliary?backend=hermes&profile=bull`,
+    );
     assert.equal(get.status, 200);
     const ok = await requestJson("POST", `${server.url}/__api/models/auxiliary?backend=hermes`, {
-      task: "vision", provider: "alpha", model: "m", profile: "bull",
+      task: "vision",
+      provider: "alpha",
+      model: "m",
+      profile: "bull",
     });
     assert.equal(ok.status, 200);
     assert.deepEqual(ok.body, { ok: true });
-    const missingTask = await requestJson("POST", `${server.url}/__api/models/auxiliary?backend=hermes`, {
-      provider: "alpha", model: "m",
-    });
+    const missingTask = await requestJson(
+      "POST",
+      `${server.url}/__api/models/auxiliary?backend=hermes`,
+      {
+        provider: "alpha",
+        model: "m",
+      },
+    );
     assert.equal(missingTask.status, 400);
-    const denied = await requestJson("POST", `${server.url}/__api/models/auxiliary?backend=openclaw`, {
-      task: "vision", provider: "alpha", model: "m",
-    });
+    const denied = await requestJson(
+      "POST",
+      `${server.url}/__api/models/auxiliary?backend=openclaw`,
+      {
+        task: "vision",
+        provider: "alpha",
+        model: "m",
+      },
+    );
     assert.equal(denied.status, 500);
     assert.match(denied.body.error, /not supported/);
-    assert.deepEqual(calls, [["get", "bull"], ["set", "vision", "alpha", "m", "bull"]]);
+    assert.deepEqual(calls, [
+      ["get", "bull"],
+      ["set", "vision", "alpha", "m", "bull"],
+    ]);
   } finally {
     await server.close();
   }
@@ -934,7 +1135,10 @@ test("models/config 只映射受信模型错误并白名单输出 details，普�
     requireReady() {},
     async preview(backendId) {
       if (backendId === "missing") {
-        throw new ModelChangeError("unknown_backend", "未找到 backend", { stage: "validate", status: 404 });
+        throw new ModelChangeError("unknown_backend", "未找到 backend", {
+          stage: "validate",
+          status: 404,
+        });
       }
       throw new Error("backend unavailable");
     },
@@ -942,7 +1146,10 @@ test("models/config 只映射受信模型错误并白名单输出 details，普�
       throw new ModelChangeJournalError("operation_reused", "operationId 已绑定不同请求", {
         stage: "journal",
         status: 409,
-        details: { operations: [{ operationId: "safe-op", code: "operation_reused" }], apiKey: secret },
+        details: {
+          operations: [{ operationId: "safe-op", code: "operation_reused" }],
+          apiKey: secret,
+        },
       });
     },
     async applyCompat() {
@@ -954,34 +1161,72 @@ test("models/config 只映射受信模型错误并白名单输出 details，普�
       });
     },
   };
-  const registry = { backends: new Map([["openclaw", { id: "openclaw", async getModelConfig() { return { providers: [] }; } }]]) };
+  const registry = {
+    backends: new Map([
+      [
+        "openclaw",
+        {
+          id: "openclaw",
+          async getModelConfig() {
+            return { providers: [] };
+          },
+        },
+      ],
+    ]),
+  };
   const server = await startStaticServer(0, { registry, modelChangeCoordinator: coordinator });
   try {
-    const unknown = await requestJson("POST", `${server.url}/__api/models/config/preview?backend=missing`, {
-      providerKey: "alpha", model: { id: "m" },
-    });
+    const unknown = await requestJson(
+      "POST",
+      `${server.url}/__api/models/config/preview?backend=missing`,
+      {
+        providerKey: "alpha",
+        model: { id: "m" },
+      },
+    );
     assert.equal(unknown.status, 404);
-    assert.deepEqual(unknown.body, { error: "未找到 backend", code: "unknown_backend", stage: "validate" });
-
-    const reused = await requestJson("PUT", `${server.url}/__api/models/config/model?backend=openclaw`, {
-      providerKey: "alpha", model: { id: "m" }, previewToken: "p", operationId: "same-op",
+    assert.deepEqual(unknown.body, {
+      error: "未找到 backend",
+      code: "unknown_backend",
+      stage: "validate",
     });
+
+    const reused = await requestJson(
+      "PUT",
+      `${server.url}/__api/models/config/model?backend=openclaw`,
+      {
+        providerKey: "alpha",
+        model: { id: "m" },
+        previewToken: "p",
+        operationId: "same-op",
+      },
+    );
     assert.equal(reused.status, 409);
     assert.equal(reused.body.code, "operation_reused");
-    assert.deepEqual(reused.body.details, { operations: [{ operationId: "safe-op", code: "operation_reused" }] });
+    assert.deepEqual(reused.body.details, {
+      operations: [{ operationId: "safe-op", code: "operation_reused" }],
+    });
     assert.equal(JSON.stringify(reused.body).includes(secret), false);
 
     const badUrl = await requestJson("POST", `${server.url}/__api/models/config?backend=openclaw`, {
-      providerKey: "alpha", baseUrl: `ftp://user:${secret}@example.com`, apiKey: secret, model: { id: "m" },
+      providerKey: "alpha",
+      baseUrl: `ftp://user:${secret}@example.com`,
+      apiKey: secret,
+      model: { id: "m" },
     });
     assert.equal(badUrl.status, 400);
     assert.equal(badUrl.body.field, "baseUrl");
     assert.deepEqual(badUrl.body.details, { reason: "protocol" });
     assert.equal(JSON.stringify(badUrl.body).includes(secret), false);
 
-    const ordinary = await requestJson("POST", `${server.url}/__api/models/config/preview?backend=faulty`, {
-      providerKey: "alpha", model: { id: "m" },
-    });
+    const ordinary = await requestJson(
+      "POST",
+      `${server.url}/__api/models/config/preview?backend=faulty`,
+      {
+        providerKey: "alpha",
+        model: { id: "m" },
+      },
+    );
     assert.equal(ordinary.status, 500);
     assert.equal(ordinary.body.error, "backend unavailable");
     assert.equal("code" in ordinary.body, false);
@@ -1012,7 +1257,10 @@ test("OpenClaw drain 拒绝 Cron 与 Workboard 启动动作，Hermes 和只读�
   const openclaw = createBackend("openclaw");
   const hermes = createBackend("hermes");
   const registry = {
-    backends: new Map([[openclaw.id, openclaw], [hermes.id, hermes]]),
+    backends: new Map([
+      [openclaw.id, openclaw],
+      [hermes.id, hermes],
+    ]),
     routeByCronId(jobId) {
       return jobId.startsWith("hermes/") ? hermes : openclaw;
     },
@@ -1062,11 +1310,14 @@ test("OpenClaw drain 拒绝 Cron 与 Workboard 启动动作，Hermes 和只读�
     assert.equal(hermesCron.status, 200);
     assert.equal(hermesRun.status, 200);
     assert.equal(hermesDispatch.status, 200);
-    assert.deepEqual(calls.map(({ backendId, kind }) => ({ backendId, kind })), [
-      { backendId: "hermes", kind: "cron.run" },
-      { backendId: "hermes", kind: "task.run" },
-      { backendId: "hermes", kind: "task.dispatch" },
-    ]);
+    assert.deepEqual(
+      calls.map(({ backendId, kind }) => ({ backendId, kind })),
+      [
+        { backendId: "hermes", kind: "cron.run" },
+        { backendId: "hermes", kind: "task.run" },
+        { backendId: "hermes", kind: "task.dispatch" },
+      ],
+    );
   } finally {
     drain.release();
     await server.close();
@@ -1084,21 +1335,38 @@ test("完整能力被 runtime 阻断而 configWrite 可用时，REST 保存降�
   const state = { configOnlyCalls: 0, fullApplyCalls: 0, activateCalls: 0 };
   const backend = {
     id: "openclaw",
-    async getModelConfig() { return { providers: [] }; },
+    async getModelConfig() {
+      return { providers: [] };
+    },
     async getModelChangeCapabilities() {
-      return { supported: false, create: false, update: false, rename: false, delete: false, updateProvider: false, blockers: ["runtime_apply_unsupported"] };
+      return {
+        supported: false,
+        create: false,
+        update: false,
+        rename: false,
+        delete: false,
+        updateProvider: false,
+        blockers: ["runtime_apply_unsupported"],
+      };
     },
     async getModelConfigWriteCapabilities() {
       return {
-        supported: true, create: true, update: true, delete: true, updateProvider: true,
+        supported: true,
+        create: true,
+        update: true,
+        delete: true,
+        updateProvider: true,
         activation: { kind: "gateway_restart", available: true },
-        bypassBlockerCodes: ["runtime_apply_unsupported"], blockers: [],
+        bypassBlockerCodes: ["runtime_apply_unsupported"],
+        blockers: [],
       };
     },
     async previewModelChange(safeSpec) {
       return {
         references: [],
-        blockers: [{ code: "runtime_apply_unsupported", store: "runtime", message: "运行时变更能力不可用" }],
+        blockers: [
+          { code: "runtime_apply_unsupported", store: "runtime", message: "运行时变更能力不可用" },
+        ],
         runtimeApply: "blocked",
         fingerprints: { config: `config:${safeSpec.providerKey}` },
       };
@@ -1118,25 +1386,43 @@ test("完整能力被 runtime 阻断而 configWrite 可用时，REST 保存降�
   };
   const registry = {
     backends: new Map([[backend.id, backend]]),
-    _activeGet(backendId) { return backendId === backend.id ? backend : null; },
+    _activeGet(backendId) {
+      return backendId === backend.id ? backend : null;
+    },
     async listModelsSnapshot(backendId) {
-      return { models: [{ id: "m-co", provider: "alpha", backendId }], catalogRevision: "b".repeat(64) };
+      return {
+        models: [{ id: "m-co", provider: "alpha", backendId }],
+        catalogRevision: "b".repeat(64),
+      };
     },
   };
   const journal = createModelChangeJournal(path.join(directory, "journal.json"));
-  const coordinator = new ModelChangeCoordinator({ registry, journal, tokenSecret: Buffer.alloc(32, 9) });
+  const coordinator = new ModelChangeCoordinator({
+    registry,
+    journal,
+    tokenSecret: Buffer.alloc(32, 9),
+  });
   coordinator.markReady();
   const server = await startStaticServer(0, { registry, modelChangeCoordinator: coordinator });
   try {
-    const capability = await requestJson("GET", `${server.url}/__api/models/config/capabilities?backend=openclaw`);
+    const capability = await requestJson(
+      "GET",
+      `${server.url}/__api/models/config/capabilities?backend=openclaw`,
+    );
     assert.equal(capability.status, 200);
     assert.equal(capability.body.supported, false);
     assert.equal(capability.body.configWrite?.supported, true);
-    assert.deepEqual(capability.body.configWrite?.activation, { kind: "gateway_restart", available: true });
+    assert.deepEqual(capability.body.configWrite?.activation, {
+      kind: "gateway_restart",
+      available: true,
+    });
 
     const saved = await requestJson("POST", `${server.url}/__api/models/config?backend=openclaw`, {
-      providerKey: "alpha", providerMode: "new", baseUrl: "https://api.example.com/v1",
-      model: { id: "m-co" }, operationId: "rest-co-op",
+      providerKey: "alpha",
+      providerMode: "new",
+      baseUrl: "https://api.example.com/v1",
+      model: { id: "m-co" },
+      operationId: "rest-co-op",
     });
     assert.equal(saved.status, 200);
     assert.equal(saved.body.status, "applied");
@@ -1144,12 +1430,18 @@ test("完整能力被 runtime 阻断而 configWrite 可用时，REST 保存降�
     assert.equal(state.configOnlyCalls, 1);
     assert.equal(state.fullApplyCalls, 0);
 
-    const activated = await requestJson("POST", `${server.url}/__api/models/config/activate?backend=openclaw`);
+    const activated = await requestJson(
+      "POST",
+      `${server.url}/__api/models/config/activate?backend=openclaw`,
+    );
     assert.equal(activated.status, 200);
     assert.deepEqual(activated.body, { ok: true, restarted: true });
     assert.equal(state.activateCalls, 1);
 
-    const missing = await requestJson("POST", `${server.url}/__api/models/config/activate?backend=missing`);
+    const missing = await requestJson(
+      "POST",
+      `${server.url}/__api/models/config/activate?backend=missing`,
+    );
     assert.equal(missing.status, 404);
   } finally {
     await server.close();
@@ -1173,14 +1465,29 @@ test("preview 不带 providerDiff 时 Provider PUT 仍落地，journal 记 null"
     id: "openclaw",
     async getModelConfig() {
       return {
-        providers: [{
-          key: "alpha", name: "alpha", baseUrl: state.baseUrl, hasApiKey: true,
-          source: "config", editable: true, models: [],
-        }],
+        providers: [
+          {
+            key: "alpha",
+            name: "alpha",
+            baseUrl: state.baseUrl,
+            hasApiKey: true,
+            source: "config",
+            editable: true,
+            models: [],
+          },
+        ],
       };
     },
     async getModelChangeCapabilities() {
-      return { supported: true, create: true, update: true, rename: true, delete: true, updateProvider: true, blockers: [] };
+      return {
+        supported: true,
+        create: true,
+        update: true,
+        rename: true,
+        delete: true,
+        updateProvider: true,
+        blockers: [],
+      };
     },
     async previewModelChange() {
       return { references: [], blockers: [], runtimeApply: "hot", fingerprints: { config: "one" } };
@@ -1196,9 +1503,14 @@ test("preview 不带 providerDiff 时 Provider PUT 仍落地，journal 记 null"
   };
   const registry = {
     backends: new Map([[backend.id, backend]]),
-    _activeGet(backendId) { return backendId === backend.id ? backend : null; },
+    _activeGet(backendId) {
+      return backendId === backend.id ? backend : null;
+    },
     async listModelsSnapshot(backendId) {
-      return { models: [{ id: "m-alpha", provider: "alpha", backendId }], catalogRevision: "c".repeat(64) };
+      return {
+        models: [{ id: "m-alpha", provider: "alpha", backendId }],
+        catalogRevision: "c".repeat(64),
+      };
     },
   };
   const journalPath = path.join(directory, "journal.json");
@@ -1211,7 +1523,9 @@ test("preview 不带 providerDiff 时 Provider PUT 仍落地，journal 记 null"
   const server = await startStaticServer(0, { registry, modelChangeCoordinator: coordinator });
   try {
     const updated = await requestJson("PUT", `${server.url}/__api/models/config?backend=openclaw`, {
-      providerKey: "alpha", baseUrl: "https://api.example.com/v2", operationId: "diffless-op",
+      providerKey: "alpha",
+      baseUrl: "https://api.example.com/v2",
+      operationId: "diffless-op",
     });
     assert.equal(updated.status, 200);
     assert.equal(updated.body.status, "applied");

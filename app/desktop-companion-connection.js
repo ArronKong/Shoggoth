@@ -15,8 +15,12 @@ function serviceFailure(status) {
 function transportFailure(error) {
   const code = error?.code;
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "VOICE_DNS";
-  if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT"
-      || error?.message === "Opening handshake has timed out") return "VOICE_TIMEOUT";
+  if (
+    code === "ETIMEDOUT" ||
+    code === "ESOCKETTIMEDOUT" ||
+    error?.message === "Opening handshake has timed out"
+  )
+    return "VOICE_TIMEOUT";
   if (/CERT|ERR_TLS_|ERR_SSL_|UNABLE_TO_VERIFY/.test(code)) return "VOICE_TLS";
   return "VOICE_NETWORK";
 }
@@ -34,8 +38,16 @@ function closeFailure(code, reason) {
   return "VOICE_NETWORK";
 }
 
-const retryable = new Set(["VOICE_NETWORK", "VOICE_DNS", "VOICE_TIMEOUT", "VOICE_SERVICE",
-  "VOICE_IDLE", "VOICE_ENDED", "VOICE_CONGESTED", "VOICE_RESUME"]);
+const retryable = new Set([
+  "VOICE_NETWORK",
+  "VOICE_DNS",
+  "VOICE_TIMEOUT",
+  "VOICE_SERVICE",
+  "VOICE_IDLE",
+  "VOICE_ENDED",
+  "VOICE_CONGESTED",
+  "VOICE_RESUME",
+]);
 const delays = [300, 900, 2100, 4500, 9000];
 function retryDelay(code, attempts) {
   if (!retryable.has(code) || attempts >= delays.length) return;

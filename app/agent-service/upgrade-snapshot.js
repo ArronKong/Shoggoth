@@ -3,15 +3,8 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const {
-  atomicWritePrivateFile,
-  readPrivateFile,
-  statIfExists,
-} = require("./private-file");
-const {
-  createAuthorityBackup,
-  verifyAuthorityBackup,
-} = require("./authority-backup");
+const { atomicWritePrivateFile, readPrivateFile, statIfExists } = require("./private-file");
+const { createAuthorityBackup, verifyAuthorityBackup } = require("./authority-backup");
 const { serviceError } = require("./security");
 
 const UPGRADE_SNAPSHOT_VERSION = 2;
@@ -19,36 +12,61 @@ const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/u;
 const HASH_PATTERN = /^[a-f0-9]{64}$/u;
 const COMPONENTS = Object.freeze([
-  "product", "definition", "memory", "transcript", "toolPolicy", "skill", "browser", "computer",
+  "product",
+  "definition",
+  "memory",
+  "transcript",
+  "toolPolicy",
+  "skill",
+  "browser",
+  "computer",
   "runtimeHome",
 ]);
 
-function upgradeError(code, message) { return serviceError(code, message); }
+function upgradeError(code, message) {
+  return serviceError(code, message);
+}
 function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stable(value[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
-function sha256(value) { return crypto.createHash("sha256").update(value).digest("hex"); }
+function sha256(value) {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
 function componentFor(relativePath) {
-  if (relativePath === "state.snapshot.json" || relativePath === "events.jsonl"
-    || relativePath === "chat-sessions.json" || relativePath === "runtime-switch.json"
-    || relativePath.startsWith("agent-create-definitions/")
-    || relativePath.startsWith("kanban/")
-    || relativePath.startsWith("cron/")) return "product";
-  if (/^agents\/[^/]+\/(?:manifest\.json|definition\/|generated\/|proposals\/)/u.test(relativePath)) return "definition";
+  if (
+    relativePath === "state.snapshot.json" ||
+    relativePath === "events.jsonl" ||
+    relativePath === "chat-sessions.json" ||
+    relativePath === "runtime-switch.json" ||
+    relativePath.startsWith("agent-create-definitions/") ||
+    relativePath.startsWith("kanban/") ||
+    relativePath.startsWith("cron/")
+  )
+    return "product";
+  if (/^agents\/[^/]+\/(?:manifest\.json|definition\/|generated\/|proposals\/)/u.test(relativePath))
+    return "definition";
   if (relativePath.startsWith("agents/.recall-policy-installations/")) return "memory";
-  if (/^agents\/[^/]+\/(?:memory\/|recall-policy-installed\.json$)/u.test(relativePath)) return "memory";
+  if (/^agents\/[^/]+\/(?:memory\/|recall-policy-installed\.json$)/u.test(relativePath))
+    return "memory";
   if (/^agents\/[^/]+\/transcripts\//u.test(relativePath)) return "transcript";
   if (relativePath === "tool-permissions.json") return "toolPolicy";
-  if (relativePath.startsWith("skills/") || /^agents\/[^/]+\/skills\//u.test(relativePath)) return "skill";
+  if (relativePath.startsWith("skills/") || /^agents\/[^/]+\/skills\//u.test(relativePath))
+    return "skill";
   if (relativePath.startsWith("browser/")) return "browser";
   if (relativePath.startsWith("computer/")) return "computer";
-  if (relativePath.startsWith("runtime-accounts/")
-    || relativePath.startsWith("runtime-integration/")
-    || relativePath.startsWith("runtime-ledgers/")) return "runtimeHome";
+  if (
+    relativePath.startsWith("runtime-accounts/") ||
+    relativePath.startsWith("runtime-integration/") ||
+    relativePath.startsWith("runtime-ledgers/")
+  )
+    return "runtimeHome";
   return null;
 }
 function buildComponents(authorityManifest, componentNames = COMPONENTS) {
@@ -56,18 +74,26 @@ function buildComponents(authorityManifest, componentNames = COMPONENTS) {
   for (const entry of authorityManifest.entries) {
     if (entry.type !== "file") continue;
     const name = componentFor(entry.path);
-    if (name && grouped[name]) grouped[name].push({
-      path: entry.path, size: entry.size, sha256: entry.sha256,
-    });
+    if (name && grouped[name])
+      grouped[name].push({
+        path: entry.path,
+        size: entry.size,
+        sha256: entry.sha256,
+      });
   }
-  return Object.fromEntries(componentNames.map((name) => {
-    const files = grouped[name].sort((left, right) => left.path.localeCompare(right.path));
-    return [name, {
-      present: files.length > 0,
-      files,
-      digest: sha256(stable(files)),
-    }];
-  }));
+  return Object.fromEntries(
+    componentNames.map((name) => {
+      const files = grouped[name].sort((left, right) => left.path.localeCompare(right.path));
+      return [
+        name,
+        {
+          present: files.length > 0,
+          files,
+          digest: sha256(stable(files)),
+        },
+      ];
+    }),
+  );
 }
 function manifestBody(manifest) {
   return {
@@ -81,17 +107,26 @@ function manifestBody(manifest) {
 }
 function validateManifest(value, expected, authorityManifest) {
   const componentNames = COMPONENTS;
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).join(",") !== "schemaVersion,generationId,backupId,createdAt,authorityRootDigest,components,checksum"
-    || value.schemaVersion !== UPGRADE_SNAPSHOT_VERSION
-    || value.generationId !== expected.generationId || value.backupId !== expected.backupId
-    || !Number.isSafeInteger(value.createdAt) || value.createdAt < 0
-    || value.authorityRootDigest !== authorityManifest.rootDigest
-    || !value.components || typeof value.components !== "object" || Array.isArray(value.components)
-    || Object.keys(value.components).join(",") !== componentNames.join(",")
-    || !HASH_PATTERN.test(value.checksum)
-    || value.checksum !== sha256(stable(manifestBody(value)))) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Object.keys(value).join(",") !==
+      "schemaVersion,generationId,backupId,createdAt,authorityRootDigest,components,checksum" ||
+    value.schemaVersion !== UPGRADE_SNAPSHOT_VERSION ||
+    value.generationId !== expected.generationId ||
+    value.backupId !== expected.backupId ||
+    !Number.isSafeInteger(value.createdAt) ||
+    value.createdAt < 0 ||
+    value.authorityRootDigest !== authorityManifest.rootDigest ||
+    !value.components ||
+    typeof value.components !== "object" ||
+    Array.isArray(value.components) ||
+    Object.keys(value.components).join(",") !== componentNames.join(",") ||
+    !HASH_PATTERN.test(value.checksum) ||
+    value.checksum !== sha256(stable(manifestBody(value)))
+  ) {
     throw upgradeError("UPGRADE_SNAPSHOT_CORRUPT", "升级快照 generation manifest 无效");
   }
   const expectedComponents = buildComponents(authorityManifest, componentNames);
@@ -106,15 +141,22 @@ function ids(generationId) {
   }
   return { generationId, backupId: `upgrade-${generationId}` };
 }
-function generationPath(backupPath) { return path.join(backupPath, "generation.json"); }
+function generationPath(backupPath) {
+  return path.join(backupPath, "generation.json");
+}
 
 function verifyUpgradeSnapshot({ paths, generationId }) {
   const identity = ids(generationId);
   const verified = verifyAuthorityBackup({ paths, backupId: identity.backupId });
   const target = generationPath(verified.backupPath);
   const stat = statIfExists(fs, target);
-  if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1
-    || stat.size > MAX_MANIFEST_BYTES) {
+  if (
+    !stat ||
+    !stat.isFile() ||
+    stat.isSymbolicLink() ||
+    stat.nlink !== 1 ||
+    stat.size > MAX_MANIFEST_BYTES
+  ) {
     throw upgradeError("UPGRADE_SNAPSHOT_INCOMPLETE", "升级快照 generation manifest 缺失");
   }
   let parsed;

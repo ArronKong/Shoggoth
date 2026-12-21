@@ -15,7 +15,8 @@ const ui = process.argv.includes("--ui");
 async function exerciseApi(url) {
   const request = async (action, body, status = 200, headers = {}) => {
     const res = await fetch(url + "/__api/extensions/" + action, {
-      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      method: body ? "POST" : "GET",
+      body: body && JSON.stringify(body),
       headers: { origin: url, "content-type": "application/json", ...headers },
     });
     const data = await res.json();
@@ -29,39 +30,84 @@ async function exerciseApi(url) {
   assert.equal(list.agents.length, 2);
   const grant = [list.agents[0].id];
   const initial = { manifest, expectedRevision: 0 };
-  assert.equal((await fetch(url + "/__api/extensions/install", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(initial),
-  })).status, 403);
+  assert.equal(
+    (
+      await fetch(url + "/__api/extensions/install", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(initial),
+      })
+    ).status,
+    403,
+  );
   await request("install", initial, 403, { "sec-fetch-site": "same-site" });
   await request("install", initial, 403, { origin: "http://127.0.0.1:1" });
   await request("install", initial, 403, { "content-type": "text/plain" });
   await request("list?bad=1", null, 400);
   await request("unknown", null, 404);
   for (const change of [
-    { schemaVersion: 2 }, { id: "../plugin" }, { version: "01.2.3" }, { permissions: ["network"] },
-    { tools: [...manifest.tools, manifest.tools[0]] }, { tools: [{ ...manifest.tools[0], source: "x".repeat(16384) }] },
-    { tools: [{ ...manifest.tools[0], inputSchema: { ...manifest.tools[0].inputSchema, additionalProperties: true } }] },
+    { schemaVersion: 2 },
+    { id: "../plugin" },
+    { version: "01.2.3" },
+    { permissions: ["network"] },
+    { tools: [...manifest.tools, manifest.tools[0]] },
+    { tools: [{ ...manifest.tools[0], source: "x".repeat(16384) }] },
+    {
+      tools: [
+        {
+          ...manifest.tools[0],
+          inputSchema: { ...manifest.tools[0].inputSchema, additionalProperties: true },
+        },
+      ],
+    },
   ]) {
-    assert.equal((await request("install", { ...initial, manifest: { ...manifest, ...change } }, 400)).code, "EXTENSION_INVALID");
+    assert.equal(
+      (await request("install", { ...initial, manifest: { ...manifest, ...change } }, 400)).code,
+      "EXTENSION_INVALID",
+    );
   }
   const installed = await request("install", initial);
   assert.deepEqual(installed.items[0].manifest, manifest);
   assert.deepEqual(installed.items[0].profileIds, []);
   const base = { id, expectedRevision: installed.revision };
   assert.equal((await request("install", initial, 409)).code, "EXTENSION_REVISION_CONFLICT");
-  assert.equal((await request("install", { manifest, expectedRevision: installed.revision }, 409)).code, "EXTENSION_VERSION_CONFLICT");
-  assert.equal((await request("assign", { ...base, profileIds: ["missing"] }, 409)).code, "EXTENSION_PROFILE_INVALID");
-  assert.equal((await request("test", { ...base, toolName: "count_text", arguments: { text: 9 } }, 400)).code, "EXTENSION_ARGUMENTS_INVALID");
-  assert.deepEqual(await request("test", { ...base, toolName: "count_text", arguments: { text: "你好\n🍎" } }),
-    { output: { characters: 4, han: 2, lines: 2 } });
-  assert.deepEqual(await request("test", { ...base, toolName: "tidy_text", arguments: { text: "hello   \n\n\nworld \n" } }),
-    { output: "hello\n\nworld" });
+  assert.equal(
+    (await request("install", { manifest, expectedRevision: installed.revision }, 409)).code,
+    "EXTENSION_VERSION_CONFLICT",
+  );
+  assert.equal(
+    (await request("assign", { ...base, profileIds: ["missing"] }, 409)).code,
+    "EXTENSION_PROFILE_INVALID",
+  );
+  assert.equal(
+    (await request("test", { ...base, toolName: "count_text", arguments: { text: 9 } }, 400)).code,
+    "EXTENSION_ARGUMENTS_INVALID",
+  );
+  assert.deepEqual(
+    await request("test", { ...base, toolName: "count_text", arguments: { text: "你好\n🍎" } }),
+    { output: { characters: 4, han: 2, lines: 2 } },
+  );
+  assert.deepEqual(
+    await request("test", {
+      ...base,
+      toolName: "tidy_text",
+      arguments: { text: "hello   \n\n\nworld \n" },
+    }),
+    { output: "hello\n\nworld" },
+  );
   const assigned = await request("assign", { ...base, profileIds: grant });
   assert.deepEqual(assigned.items[0].profileIds, grant);
-  const updated = await request("install", { manifest: newer, expectedRevision: assigned.revision });
+  const updated = await request("install", {
+    manifest: newer,
+    expectedRevision: assigned.revision,
+  });
   assert.deepEqual(updated.items[0].profileIds, []);
   assert.equal(updated.items[0].previousVersion, manifest.version);
-  const assignedAgain = await request("assign", { id, expectedRevision: updated.revision, profileIds: grant });
+  const assignedAgain = await request("assign", {
+    id,
+    expectedRevision: updated.revision,
+    profileIds: grant,
+  });
   const rolledBack = await request("rollback", { id, expectedRevision: assignedAgain.revision });
   assert.deepEqual(rolledBack.items[0], installed.items[0]);
   const removed = await request("remove", { id, expectedRevision: rolledBack.revision });
@@ -72,20 +118,29 @@ async function exerciseApi(url) {
 async function exerciseUi(url) {
   const { chromium } = require("playwright");
   const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  const browser = await chromium.launch({ headless: true, ...(fs.existsSync(chrome) ? { executablePath: chrome } : {}) });
-  const page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1220, height: 848 }, colorScheme: "light" });
+  const browser = await chromium.launch({
+    headless: true,
+    ...(fs.existsSync(chrome) ? { executablePath: chrome } : {}),
+  });
+  const page = await browser.newPage({
+    locale: "zh-CN",
+    viewport: { width: 1220, height: 848 },
+    colorScheme: "light",
+  });
   const errors = [];
   page.setDefaultTimeout(8000);
-  page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", route => new URL(route.request().url()).origin === url ? route.continue() : route.abort());
-  const button = name => page.getByRole("button", { name, exact: true });
-  const click = name => button(name).click();
-  const tab = name => page.getByRole("link", { name, exact: true });
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === url ? route.continue() : route.abort(),
+  );
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const click = (name) => button(name).click();
+  const tab = (name) => page.getByRole("link", { name, exact: true });
   const hiddenFromNav = async () => {
     assert.equal(await page.locator('.nav-link[href="#/extensions"]').count(), 0);
     assert.equal(await tab("插件").count(), 0);
   };
-  const active = async name => {
+  const active = async (name) => {
     await page.locator(".nav-link[aria-current=page]").and(tab(name)).waitFor();
     assert.equal(await page.locator(".nav-link.active").count(), 1);
     await page.waitForFunction(() => {
@@ -94,7 +149,7 @@ async function exerciseUi(url) {
       return Math.abs(top + height / 2 - blob.top - blob.height / 2) < 1;
     });
   };
-  const shot = async name => {
+  const shot = async (name) => {
     const out = process.env.EXTENSION_SCREENSHOTS;
     if (!out) return;
     fs.mkdirSync(out, { recursive: true });
@@ -103,16 +158,20 @@ async function exerciseUi(url) {
     await page.screenshot({ path: path.join(out, name + ".png"), animations: "disabled" });
   };
   const state = async () => (await fetch(url + "/__api/extensions/list")).json();
-  const tablePreview = page.locator("article").filter({ hasText: tableKit.name })
+  const tablePreview = page
+    .locator("article")
+    .filter({ hasText: tableKit.name })
     .getByRole("button", { name: "预览安装", exact: true });
   const form = page.locator("#extension-test");
   const input = form.locator("textarea");
   const result = form.locator("[data-extension-result]");
-  const toolTab = name => page.getByRole("tab", { name, exact: true });
+  const toolTab = (name) => page.getByRole("tab", { name, exact: true });
   const sw = page.locator("[role=dialog][data-modal-variant]").getByRole("switch").first();
   let executions = 0;
-  page.on("request", req => { if (req.url() === url + "/__api/extensions/test") executions++; });
-  const appPage = async plugin => {
+  page.on("request", (req) => {
+    if (req.url() === url + "/__api/extensions/test") executions++;
+  });
+  const appPage = async (plugin) => {
     await page.waitForURL(url + "/#/extensions/" + plugin.id);
     await page.locator("[role=dialog][data-modal-variant]").waitFor({ state: "hidden" });
     await button("插件管理").waitFor();
@@ -124,7 +183,11 @@ async function exerciseUi(url) {
   const pick = async (label, value) => {
     const chooser = page.waitForEvent("filechooser");
     await click(label);
-    await (await chooser).setFiles({ name: value.id + ".shoggoth.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)) });
+    await (await chooser).setFiles({
+      name: value.id + ".shoggoth.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(value)),
+    });
   };
   try {
     await page.goto(url + "/#/connectors");
@@ -139,7 +202,9 @@ async function exerciseUi(url) {
     await shot("01-start");
     await page.setViewportSize({ width: 420, height: 500 });
     await hiddenFromNav();
-    const boxes = await page.locator(".nav-link").evaluateAll(links => links.map(a => a.getBoundingClientRect().toJSON()));
+    const boxes = await page
+      .locator(".nav-link")
+      .evaluateAll((links) => links.map((a) => a.getBoundingClientRect().toJSON()));
     assert.ok(boxes.every((box, i) => box.top >= (boxes[i - 1]?.bottom || 0) && box.bottom <= 500));
     await shot("06-compact");
     await page.setViewportSize({ width: 1220, height: 848 });
@@ -152,7 +217,10 @@ async function exerciseUi(url) {
     assert.deepEqual(JSON.parse(fs.readFileSync(await (await download).path(), "utf8")), manifest);
     await click("预览示例");
     await page.getByText("查看参数和源码").first().click();
-    await page.getByText(/module.exports/).first().waitFor();
+    await page
+      .getByText(/module.exports/)
+      .first()
+      .waitFor();
     assert.equal((await state()).revision, 0);
     await click("取消");
     await pick("导入 JSON", manifest);
@@ -250,9 +318,21 @@ async function exerciseUi(url) {
     assert.equal(executions, 2);
     await click("计算合计");
     await result.waitFor();
-    assert.match(await result.textContent(), /816\.00.*5 条记录.*小红书.*399\.00.*官网.*218\.00.*微信.*199\.00/s);
-    assert.deepEqual(await result.locator("tbody td").allTextContents(),
-      ["小红书", "2", "399.00", "官网", "2", "218.00", "微信", "1", "199.00"]);
+    assert.match(
+      await result.textContent(),
+      /816\.00.*5 条记录.*小红书.*399\.00.*官网.*218\.00.*微信.*199\.00/s,
+    );
+    assert.deepEqual(await result.locator("tbody td").allTextContents(), [
+      "小红书",
+      "2",
+      "399.00",
+      "官网",
+      "2",
+      "218.00",
+      "微信",
+      "1",
+      "199.00",
+    ]);
     await shot("table-totals");
     const checkTable = async (table, expected, action = "计算合计") => {
       await input.fill(table);
@@ -277,7 +357,11 @@ async function exerciseUi(url) {
     await toolTab("分组汇总").click();
     assert.equal(await input.inputValue(), csv.replaceAll("\r\n", "\n"));
     assert.match(await result.textContent(), amounts);
-    assert.equal(executions, calls, "Switching tools must restore results without running the plugin again");
+    assert.equal(
+      executions,
+      calls,
+      "Switching tools must restore results without running the plugin again",
+    );
     await checkTable("渠道,金额\n官网,4.50\n门店,待确认", /第 3 行.*未计算合计/);
     await result.getByRole("alert").waitFor();
     await checkTable("渠道,金额\n官网,4.50,2", /第 2 行列数/);
@@ -304,14 +388,23 @@ async function exerciseUi(url) {
     console.error(page.url(), errors, (await page.locator("body").innerText()).slice(-700));
     await shot("failure");
     throw error;
-  } finally { await browser.close(); }
+  } finally {
+    await browser.close();
+  }
 }
 
-test(ui ? "real renderer: preview, import, test, grant, reload, upgrade, rollback, revoke and remove" :
-  "real management REST: origin, schema, secret-free execution and version lifecycle", {
-  skip: process.platform !== "darwin", timeout: 90000,
-}, async t => {
-  const f = await startInspirationFixture({ isolatedHome: true, agentCount: 2, nativeOnly: true, tempDir: "/private/tmp" });
+test(ui
+  ? "real renderer: preview, import, test, grant, reload, upgrade, rollback, revoke and remove"
+  : "real management REST: origin, schema, secret-free execution and version lifecycle", {
+  skip: process.platform !== "darwin",
+  timeout: 90000,
+}, async (t) => {
+  const f = await startInspirationFixture({
+    isolatedHome: true,
+    agentCount: 2,
+    nativeOnly: true,
+    tempDir: "/private/tmp",
+  });
   t.after(() => f.close());
   await (ui ? exerciseUi : exerciseApi)(new URL(f.url).origin);
 });

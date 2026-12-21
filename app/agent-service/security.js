@@ -40,7 +40,8 @@ function validatePrivateFileStat(stat, target) {
   if (!stat?.isFile()) throw serviceError("UNSAFE_PATH", `路径不是普通文件: ${target}`);
   assertOwned(stat, target);
   rejectHardlink(stat, target);
-  if ((stat.mode & 0o077) !== 0) throw serviceError("UNSAFE_PERMISSIONS", `文件权限过宽: ${target}`);
+  if ((stat.mode & 0o077) !== 0)
+    throw serviceError("UNSAFE_PERMISSIONS", `文件权限过宽: ${target}`);
   return stat;
 }
 
@@ -48,7 +49,8 @@ function assertPrivateDirectory(target) {
   const stat = rejectSymlink(target);
   if (!stat?.isDirectory()) throw serviceError("UNSAFE_PATH", `路径不是目录: ${target}`);
   assertOwned(stat, target);
-  if ((stat.mode & 0o077) !== 0) throw serviceError("UNSAFE_PERMISSIONS", `目录权限过宽: ${target}`);
+  if ((stat.mode & 0o077) !== 0)
+    throw serviceError("UNSAFE_PERMISSIONS", `目录权限过宽: ${target}`);
   return stat;
 }
 
@@ -93,7 +95,12 @@ function ensurePrivateDirectoryTree(target, trustedRoot) {
   const resolvedTarget = path.resolve(target);
   const resolvedRoot = path.resolve(trustedRoot);
   const relative = path.relative(resolvedRoot, resolvedTarget);
-  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw serviceError("UNSAFE_PATH", `安全目录不在 trusted root 内: ${resolvedTarget}`);
   }
   const rootStat = rejectSymlink(resolvedRoot);

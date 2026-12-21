@@ -21,7 +21,9 @@ class FakeBackend extends AgentBackend {
     this.statusReads = 0;
   }
 
-  get id() { return this.fixtureId; }
+  get id() {
+    return this.fixtureId;
+  }
 
   getBackendDescriptor() {
     return { disconnectable: true, surfaces: { agentReconnect: this.capable } };
@@ -29,19 +31,28 @@ class FakeBackend extends AgentBackend {
 
   async getStatus(options) {
     this.statusReads++;
-    assert.equal(options?.retryStart, false, "a scoped retry must suppress backend-wide auto-start");
+    assert.equal(
+      options?.retryStart,
+      false,
+      "a scoped retry must suppress backend-wide auto-start",
+    );
     await this.beforeStatus?.();
-    return { id: this.id, name: this.name, connected: this.connected, info: {
-      readyAgentIds: this.readyIds,
-      reconnectableAgentIds: this.retryIds,
-      connectingAgentIds: this.connectingIds,
-    } };
+    return {
+      id: this.id,
+      name: this.name,
+      connected: this.connected,
+      info: {
+        readyAgentIds: this.readyIds,
+        reconnectableAgentIds: this.retryIds,
+        connectingAgentIds: this.connectingIds,
+      },
+    };
   }
 
   async reconnectAgent(id) {
     this.calls.push(id);
     if (id === "unavailable") throw new Error("fixture secret /private/home/dashboard");
-    this.retryIds = this.retryIds.filter(candidate => candidate !== id);
+    this.retryIds = this.retryIds.filter((candidate) => candidate !== id);
     this.readyIds = [...this.readyIds, id];
     return { connected: true, token: "must not escape" };
   }
@@ -58,12 +69,25 @@ async function main() {
     let disabled = [];
     for (const backend of [first, second, unsupported]) registry.register(backend);
     registry.setDisabledBackendsProvider(() => disabled);
-    server = await startStaticServer(0, { registry, homeDir: root, userDataRoot: path.join(root, "data") });
+    server = await startStaticServer(0, {
+      registry,
+      homeDir: root,
+      userDataRoot: path.join(root, "data"),
+    });
 
-    const endpoint = (id = "target", query = "backend=first") => `/__api/agents/${id}/reconnect?${query}`;
+    const endpoint = (id = "target", query = "backend=first") =>
+      `/__api/agents/${id}/reconnect?${query}`;
     const request = async (pathname, { method = "POST", origin = server.url, body } = {}) => {
-      const response = await fetch(server.url + pathname, { method, headers: origin ? { Origin: origin } : {}, body });
-      return { status: response.status, allow: response.headers.get("allow"), body: await response.json() };
+      const response = await fetch(server.url + pathname, {
+        method,
+        headers: origin ? { Origin: origin } : {},
+        body,
+      });
+      return {
+        status: response.status,
+        allow: response.headers.get("allow"),
+        body: await response.json(),
+      };
     };
     const failure = async (pathname, status, code) => {
       const result = await request(pathname);
@@ -77,7 +101,13 @@ async function main() {
     assert.equal(get.allow, "POST");
     assert.equal((await request(endpoint(), { origin: null })).status, 403);
     assert.equal((await request(endpoint(), { body: "{}" })).status, 400);
-    for (const query of ["", "backend=", "backend=first&backend=second", "backend=first&force=1", "backend=%2Ffirst"]) {
+    for (const query of [
+      "",
+      "backend=",
+      "backend=first&backend=second",
+      "backend=first&force=1",
+      "backend=%2Ffirst",
+    ]) {
       await failure(endpoint("target", query), 400, "AGENT_RECONNECT_INVALID");
     }
     await failure(endpoint("target%2Fready"), 400, "AGENT_RECONNECT_INVALID");
@@ -96,13 +126,19 @@ async function main() {
     await failure(endpoint(), 404, "AGENT_RECONNECT_UNAVAILABLE");
     assert.equal(first.statusReads, beforeDisabled);
     disabled = [];
-    first.beforeStatus = () => { disabled = ["first"]; };
+    first.beforeStatus = () => {
+      disabled = ["first"];
+    };
     await failure(endpoint(), 404, "AGENT_RECONNECT_UNAVAILABLE");
     first.beforeStatus = null;
     disabled = [];
-    registry.setDisabledBackendsProvider(() => { throw new Error("fixture private config path"); });
-    assert.deepEqual((await failure(endpoint(), 503, "AGENT_RECONNECT_FAILED")).body,
-      { code: "AGENT_RECONNECT_FAILED", error: "Agent reconnect failed" });
+    registry.setDisabledBackendsProvider(() => {
+      throw new Error("fixture private config path");
+    });
+    assert.deepEqual((await failure(endpoint(), 503, "AGENT_RECONNECT_FAILED")).body, {
+      code: "AGENT_RECONNECT_FAILED",
+      error: "Agent reconnect failed",
+    });
     assert.deepEqual(first.calls, []);
     registry.setDisabledBackendsProvider(() => disabled);
 
@@ -115,7 +151,10 @@ async function main() {
     await failure(endpoint(), 409, "AGENT_RECONNECT_BUSY");
 
     const failed = await failure(endpoint("unavailable"), 503, "AGENT_RECONNECT_FAILED");
-    assert.deepEqual(failed.body, { code: "AGENT_RECONNECT_FAILED", error: "Agent reconnect failed" });
+    assert.deepEqual(failed.body, {
+      code: "AGENT_RECONNECT_FAILED",
+      error: "Agent reconnect failed",
+    });
     assert.deepEqual(first.calls, ["target", "unavailable"]);
     assert.deepEqual(second.calls, []);
     const offlineBackend = await request(endpoint("other-target", "backend=second"));
@@ -130,4 +169,8 @@ async function main() {
 }
 
 module.exports = { run: main };
-if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module)
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

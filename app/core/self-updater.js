@@ -55,9 +55,9 @@ class SelfUpdater {
     }
     const snapshot = { ...this._state };
     if (
-      this._adopted
-      && snapshot.running
-      && Date.now() - (snapshot.startedAt || 0) >= HARD_TIMEOUT_MS
+      this._adopted &&
+      snapshot.running &&
+      Date.now() - (snapshot.startedAt || 0) >= HARD_TIMEOUT_MS
     ) {
       snapshot.staleLive = true;
     }
@@ -140,7 +140,11 @@ class SelfUpdater {
     try {
       // env 继承 process.env：main.js 启动时已灌入 login-shell PATH。
       // detached：让子进程自成进程组，兜底超时才杀得掉整棵树（见下）。
-      proc = spawn(cmd, args, { env: process.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      proc = spawn(cmd, args, {
+        env: process.env,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+      });
     } catch (err) {
       this._state = {
         running: false,
@@ -164,7 +168,11 @@ class SelfUpdater {
       try {
         process.kill(-proc.pid, "SIGKILL");
       } catch {
-        try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          /* already gone */
+        }
       }
     }, HARD_TIMEOUT_MS);
     // spawn ENOENT 走 error（无 exit）；正常结束走 exit。settled 防双写。

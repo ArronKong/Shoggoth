@@ -10,13 +10,20 @@ export function UsageChartSkeleton({ bars = false }: { bars?: boolean }) {
         <div className={bars ? styles.bars : styles.lines}>
           {bars
             ? barHeights.map((height, index) => (
-                <SkeletonShape className={styles.bar} style={{ height: `${height}%` }} key={index} />
+                <SkeletonShape
+                  className={styles.bar}
+                  style={{ height: `${height}%` }}
+                  // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                  key={index}
+                />
               ))
             : [0, 1, 2].map((index) => <SkeletonShape className={styles.line} key={index} />)}
         </div>
       </div>
       <div className={styles.ticks}>
-        {[0, 1, 2, 3].map((index) => <SkeletonShape style={{ width: "2em", height: 7 }} key={index} />)}
+        {[0, 1, 2, 3].map((index) => (
+          <SkeletonShape style={{ width: "2em", height: 7 }} key={index} />
+        ))}
       </div>
     </SkeletonStatus>
   );
@@ -24,6 +31,7 @@ export function UsageChartSkeleton({ bars = false }: { bars?: boolean }) {
 
 export function UsageRankSkeleton({ agent = false }: { agent?: boolean }) {
   const rows = (agent ? [46, 37, 52, 31] : [52, 39, 46]).map((width, index) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
     <div key={index}>
       <div className={agent ? "arank-head" : "rank-head"}>
         {agent && <SkeletonShape style={{ width: 16, height: 16, borderRadius: "50%" }} />}

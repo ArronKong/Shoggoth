@@ -6,8 +6,12 @@ const { CHANNELS, registerDesktopComputerIpc } = require("../app/desktop-compute
 async function main() {
   const handlers = new Map();
   const ipcMain = {
-    handle(channel, handler) { handlers.set(channel, handler); },
-    removeHandler(channel) { handlers.delete(channel); },
+    handle(channel, handler) {
+      handlers.set(channel, handler);
+    },
+    removeHandler(channel) {
+      handlers.delete(channel);
+    },
   };
   const mainFrame = {};
   const webContents = { mainFrame, isDestroyed: () => false };
@@ -16,8 +20,14 @@ async function main() {
   let permissions = { accessibility: false, screenRecording: false };
   let unavailable = false;
   let unknownStatus = false;
-  const state = () => ({ available: !unknownStatus, ...(unknownStatus ? { reason: "COMPUTER_DRIVER_UNAVAILABLE" } : {}), driverVersion: "0.22.0", contractVersion: "0.7.0",
-    permissions: { ...permissions }, sessions: [] });
+  const state = () => ({
+    available: !unknownStatus,
+    ...(unknownStatus ? { reason: "COMPUTER_DRIVER_UNAVAILABLE" } : {}),
+    driverVersion: "0.22.0",
+    contractVersion: "0.7.0",
+    permissions: { ...permissions },
+    sessions: [],
+  });
   const dispose = registerDesktopComputerIpc({
     ipcMain,
     getMainWindow: () => window,
@@ -30,11 +40,14 @@ async function main() {
         calls.push("gui-request");
         return { accessibility: true, screenRecording: true };
       },
-      openMacOsScreenRecordingSettings() { calls.push("settings"); },
+      openMacOsScreenRecordingSettings() {
+        calls.push("settings");
+      },
     }),
     serviceRequest: async (method, params) => {
       assert.deepEqual(params, {});
-      if (unavailable) throw Object.assign(new Error("private detail"), { code: "SERVICE_UNAVAILABLE" });
+      if (unavailable)
+        throw Object.assign(new Error("private detail"), { code: "SERVICE_UNAVAILABLE" });
       calls.push(method);
       if (method === "computer.permissions.request") {
         permissions = { accessibility: true, screenRecording: false };
@@ -47,7 +60,9 @@ async function main() {
       calls.push("restart");
       permissions = { accessibility: true, screenRecording: true };
     },
-    openSettings: async (kind) => { calls.push(`settings:${kind}`); },
+    openSettings: async (kind) => {
+      calls.push(`settings:${kind}`);
+    },
   });
   const trusted = { sender: webContents, senderFrame: mainFrame };
   const denied = await handlers.get(CHANNELS.request)({ sender: {}, senderFrame: mainFrame });
@@ -57,32 +72,53 @@ async function main() {
   console.log("ok 1 - untrusted renderer cannot trigger macOS permission prompts");
 
   assert.deepEqual(await handlers.get(CHANNELS.status)(trusted), {
-    ok: true, value: { accessibility: false, screenRecording: false },
+    ok: true,
+    value: { accessibility: false, screenRecording: false },
   });
   console.log("ok 2 - GUI grants cannot replace the executing Service's permission state");
   assert.deepEqual(await handlers.get(CHANNELS.request)(trusted), {
-    ok: true, value: { accessibility: true, screenRecording: false },
+    ok: true,
+    value: { accessibility: true, screenRecording: false },
   });
   assert.deepEqual(await handlers.get(CHANNELS.state)(trusted), {
-    ok: true, value: { supported: true, ...state() },
+    ok: true,
+    value: { supported: true, ...state() },
   });
   assert.deepEqual(await handlers.get(CHANNELS.openScreenRecording)(trusted), {
-    ok: true, value: { opened: true },
+    ok: true,
+    value: { opened: true },
   });
   assert.deepEqual(await handlers.get(CHANNELS.openAccessibility)(trusted), {
-    ok: true, value: { opened: true },
+    ok: true,
+    value: { opened: true },
   });
   assert.deepEqual(await handlers.get(CHANNELS.reload)(trusted), {
-    ok: true, value: { supported: true, ...state(), permissions: { accessibility: true, screenRecording: true } },
+    ok: true,
+    value: {
+      supported: true,
+      ...state(),
+      permissions: { accessibility: true, screenRecording: true },
+    },
   });
-  assert.deepEqual(calls, ["computer.status", "computer.permissions.request", "computer.status",
-    "settings:screenRecording", "settings:accessibility", "restart", "computer.status"]);
-  console.log("ok 3 - permission requests and reloads use the executing Service; settings links are fixed");
+  assert.deepEqual(calls, [
+    "computer.status",
+    "computer.permissions.request",
+    "computer.status",
+    "settings:screenRecording",
+    "settings:accessibility",
+    "restart",
+    "computer.status",
+  ]);
+  console.log(
+    "ok 3 - permission requests and reloads use the executing Service; settings links are fixed",
+  );
 
   for (const handler of handlers.values()) {
     const before = calls.length;
-    assert.equal((await handler({ sender: webContents, senderFrame: {} })).error.code,
-      "PRIVILEGED_RENDERER_REQUIRED");
+    assert.equal(
+      (await handler({ sender: webContents, senderFrame: {} })).error.code,
+      "PRIVILEGED_RENDERER_REQUIRED",
+    );
     assert.equal((await handler(trusted, { command: "unexpected" })).error.code, "INVALID_PARAMS");
     assert.equal(calls.length, before);
   }
@@ -99,7 +135,10 @@ async function main() {
   unknownStatus = true;
   permissions = { accessibility: null, screenRecording: null };
   assert.deepEqual((await handlers.get(CHANNELS.state)(trusted)).value.permissions, permissions);
-  assert.equal((await handlers.get(CHANNELS.status)(trusted)).error.code, "COMPUTER_PERMISSION_STATUS_FAILED");
+  assert.equal(
+    (await handlers.get(CHANNELS.status)(trusted)).error.code,
+    "COMPUTER_PERMISSION_STATUS_FAILED",
+  );
   console.log("ok 6 - unknown grants stay unknown and legacy status reports a read failure");
 
   dispose();

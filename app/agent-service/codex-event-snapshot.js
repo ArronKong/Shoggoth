@@ -35,18 +35,33 @@ function jsonBytes(value) {
 function protectedObjectKey(root, path, key) {
   if (path.length === 0) {
     const identity = new Set([
-      "known", "type", "method", "requestId", "threadId", "turnId", "itemId", "toolCallId",
+      "known",
+      "type",
+      "method",
+      "requestId",
+      "threadId",
+      "turnId",
+      "itemId",
+      "toolCallId",
     ]);
     if (identity.has(key)) return true;
     if (root.type === "prompt") {
       return new Set([
-        "questions", "message", "requestedSchema", "serverName", "mode", "url", "elicitationId", "isBlocking",
+        "questions",
+        "message",
+        "requestedSchema",
+        "serverName",
+        "mode",
+        "url",
+        "elicitationId",
+        "isBlocking",
       ]).has(key);
     }
     return root.type === "approval" && key === "command";
   }
-  return path[0] === "questions" && path.length === 2
-    && new Set(["id", "header", "question"]).has(key);
+  return (
+    path[0] === "questions" && path.length === 2 && new Set(["id", "header", "question"]).has(key)
+  );
 }
 
 function pruneOneCollection(root, value, path = []) {
@@ -108,11 +123,15 @@ function safeSnapshot(value, rawOptions = {}) {
   const registeredSecrets = validateRegisteredSecrets(rawOptions.registeredSecrets || []);
   // Only the normalizer's known conversation text opts in. Identity fields,
   // tools, approval payloads and unknown diagnostics retain normal redaction.
-  const preserveConversationText = rawOptions.preserveConversationText === true
-    && value?.known === true && ["text", "text_delta"].includes(value.type);
+  const preserveConversationText =
+    rawOptions.preserveConversationText === true &&
+    value?.known === true &&
+    ["text", "text_delta"].includes(value.type);
   const configuredMax = rawOptions.maxSnapshotBytes ?? DEFAULT_MAX_SNAPSHOT_BYTES;
   if (!Number.isSafeInteger(configuredMax) || configuredMax < MIN_MAX_SNAPSHOT_BYTES) {
-    const error = new Error(`Codex normalized event byte limit must be at least ${MIN_MAX_SNAPSHOT_BYTES}`);
+    const error = new Error(
+      `Codex normalized event byte limit must be at least ${MIN_MAX_SNAPSHOT_BYTES}`,
+    );
     error.code = "CODEX_EVENT_SNAPSHOT_LIMIT_INVALID";
     throw error;
   }
@@ -168,16 +187,25 @@ function safeSnapshot(value, rawOptions = {}) {
       const output = [];
       for (let index = 0; index < count; index += 1) {
         let child;
-        try { child = visit(input[index], depth + 1); } catch { child = "[Unreadable]"; }
+        try {
+          child = visit(input[index], depth + 1);
+        } catch {
+          child = "[Unreadable]";
+        }
         output.push(child === undefined ? null : child);
       }
-      if (count < input.length && state.arrayItems < limits.maxArrayItems) output.push("[Truncated]");
+      if (count < input.length && state.arrayItems < limits.maxArrayItems)
+        output.push("[Truncated]");
       return output;
     }
 
     const output = {};
     let keys;
-    try { keys = Object.keys(input); } catch { return "[Unreadable]"; }
+    try {
+      keys = Object.keys(input);
+    } catch {
+      return "[Unreadable]";
+    }
     for (const rawKey of keys) {
       if (state.keys >= limits.maxKeys) break;
       state.keys += 1;
@@ -186,16 +214,25 @@ function safeSnapshot(value, rawOptions = {}) {
       let child;
       try {
         const entry = input[rawKey];
-        child = preserveConversationText && depth === 0 && ["text", "delta"].includes(rawKey) && typeof entry === "string"
-          ? stringSnapshot(entry, MAX_SINGLE_STRING_BYTES, true) : visit(entry, depth + 1);
-      } catch { child = "[Unreadable]"; }
+        child =
+          preserveConversationText &&
+          depth === 0 &&
+          ["text", "delta"].includes(rawKey) &&
+          typeof entry === "string"
+            ? stringSnapshot(entry, MAX_SINGLE_STRING_BYTES, true)
+            : visit(entry, depth + 1);
+      } catch {
+        child = "[Unreadable]";
+      }
       if (child !== undefined) output[key] = child;
     }
     return output;
   }
 
   const snapshot = enforceSnapshotByteLimit(visit(value, 0), maxSnapshotBytes);
-  const metadata = preserveConversationText ? { ...snapshot, text: undefined, delta: undefined } : snapshot;
+  const metadata = preserveConversationText
+    ? { ...snapshot, text: undefined, delta: undefined }
+    : snapshot;
   return containsRegisteredSecret(JSON.stringify(metadata), registeredSecrets) ? {} : snapshot;
 }
 

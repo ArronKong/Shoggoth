@@ -12,8 +12,10 @@ function memoryFixture(options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-memory-"));
   fs.chmodSync(root, 0o700);
   const paths = resolveServicePaths({
-    stateRoot: path.join(root, "state"), profileRoot: path.join(root, "profile"),
-    cacheRoot: path.join(root, "cache"), trustedRoot: root,
+    stateRoot: path.join(root, "state"),
+    profileRoot: path.join(root, "profile"),
+    cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
   });
   let clock = options.now ?? 1_000;
   let id = 0;
@@ -27,10 +29,25 @@ function memoryFixture(options = {}) {
   const engine = new MemoryEngine({ store, definitionStore: definitions, now, randomUUID });
   engine.open(["profile-1"]);
   return {
-    root, paths, definitions, store, engine,
-    setNow(value) { clock = value; },
-    close() { engine.close(); store.close(); definitions.close(); },
-    cleanup() { try { this.close(); } catch {} fs.rmSync(root, { recursive: true, force: true }); },
+    root,
+    paths,
+    definitions,
+    store,
+    engine,
+    setNow(value) {
+      clock = value;
+    },
+    close() {
+      engine.close();
+      store.close();
+      definitions.close();
+    },
+    cleanup() {
+      try {
+        this.close();
+      } catch {}
+      fs.rmSync(root, { recursive: true, force: true });
+    },
   };
 }
 

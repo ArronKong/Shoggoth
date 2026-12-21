@@ -13,7 +13,9 @@ const loadings = new Set<string>();
 const listeners = new Set<() => void>();
 
 function notifyAll(): void {
-  listeners.forEach((notify) => notify());
+  listeners.forEach((notify) => {
+    notify();
+  });
 }
 
 // useSyncExternalStore 的 subscribe 必须是稳定引用，否则每次渲染都要退订重订。

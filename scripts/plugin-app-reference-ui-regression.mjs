@@ -14,18 +14,30 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-plugin-app-referenc
 const outputDir = path.join(root, ".artifacts/plugin-app-reference-ui-fixture");
 fs.mkdirSync(outputDir, { recursive: true });
 try {
-  await build({ entryPoints: [path.join(root, "scripts/fixtures/plugin-app-reference.tsx")], bundle: true,
-    format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+  await build({
+    entryPoints: [path.join(root, "scripts/fixtures/plugin-app-reference.tsx")],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
     alias: {
       react: path.dirname(uiRequire.resolve("react/package.json")),
       "react-dom": path.dirname(uiRequire.resolve("react-dom/package.json")),
     },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
-    outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent" });
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+  });
   const page = path.join(temp, "index.html");
-  fs.writeFileSync(page, '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>');
+  fs.writeFileSync(
+    page,
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const {app,BrowserWindow,session}=require("electron");
+  fs.writeFileSync(
+    main,
+    `const {app,BrowserWindow,session}=require("electron");
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 if(process.platform==="linux")app.disableHardwareAcceleration();
@@ -59,12 +71,17 @@ app.whenReady().then(async()=>{
     console.error(await w.webContents.executeJavaScript("JSON.stringify({errors:window.fixtureErrors,writes:window.fixtureWrites,text:document.body.innerText})"));
     fs.writeFileSync(path.join(outputDir,"failure.png"),(await w.webContents.capturePage()).toPNG());
   } finally {clearTimeout(timeout);w.destroy();app.exit(passed?0:1);}
-}).catch(error=>{console.error(error);app.exit(1)});`);
+}).catch(error=>{console.error(error);app.exit(1)});`,
+  );
   const result = spawnSync(createRequire(path.join(root, "package.json"))("electron"), [main], {
-    encoding: "utf8", timeout: 35_000, env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+    encoding: "utf8",
+    timeout: 35_000,
+    env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
   });
   process.stdout.write(result.stdout || "");
   if (result.status !== 0) process.stderr.write(result.stderr || String(result.error || ""));
   assert.equal(result.status, 0, "App reference Electron rendered regression failed");
   assert.match(result.stdout, /"verified":true/u);
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

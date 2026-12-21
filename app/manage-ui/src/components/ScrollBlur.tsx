@@ -5,11 +5,13 @@ import "./ScrollBlur.css";
 const layers = [0.65, 1.1, 1.9, 3.3, 5.5, 9].map((radius, index) => (
   <span
     key={radius}
-    style={{
-      "--blur-radius": `${radius}px`,
-      "--blur-from": `${index * 15}%`,
-      "--blur-to": `${index * 15 + 25}%`,
-    } as CSSProperties}
+    style={
+      {
+        "--blur-radius": `${radius}px`,
+        "--blur-from": `${index * 15}%`,
+        "--blur-to": `${index * 15 + 25}%`,
+      } as CSSProperties
+    }
   />
 ));
 

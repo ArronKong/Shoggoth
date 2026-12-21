@@ -11,16 +11,22 @@ const DREAMING_EVENTS = new Set([
 function isOpenClawSystemCronJob(job) {
   if (job?.systemManaged === true) return true;
   const declaration = job?.declarationKey;
-  if (typeof declaration === "string" && (
-    declaration === "memory-core:memory-dreaming-promotion"
-    || declaration.startsWith("heartbeat:")
-    || declaration.startsWith("skill-collection-review:")
-  )) return true;
+  if (
+    typeof declaration === "string" &&
+    (declaration === "memory-core:memory-dreaming-promotion" ||
+      declaration.startsWith("heartbeat:") ||
+      declaration.startsWith("skill-collection-review:"))
+  )
+    return true;
   // heartbeat-task: declarations can belong to imported user tasks.
   const payload = job?.payload;
   if (payload?.kind === "heartbeat" || payload?.kind === "skillCollectionReview") return true;
-  const token = payload?.kind === "agentTurn" ? payload.message
-    : payload?.kind === "systemEvent" ? payload.text : undefined;
+  const token =
+    payload?.kind === "agentTurn"
+      ? payload.message
+      : payload?.kind === "systemEvent"
+        ? payload.text
+        : undefined;
   return typeof token === "string" && DREAMING_EVENTS.has(token.trim());
 }
 

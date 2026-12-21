@@ -17,29 +17,45 @@ const store = new PluginStore({ paths }).open();
 try {
   const installer = new PluginPackageInstaller({ store });
   const planner = new PluginMcpLaunchPlanner({ store });
-  function install(source, operationId) {
+  const install = function install(source, operationId) {
     const preview = installer.preview(source);
-    const installed = installer.install({ sourcePath: source, previewDigest: preview.contentDigest,
-      operationId, expectedRevision: 0 });
-    store.setInstallationDesiredState({ installationId: installed.installationId,
-      desiredState: "enabled", expectedRevision: installed.revision });
-    const components = new PluginComponentCatalog({ store }).list()
+    const installed = installer.install({
+      sourcePath: source,
+      previewDigest: preview.contentDigest,
+      operationId,
+      expectedRevision: 0,
+    });
+    store.setInstallationDesiredState({
+      installationId: installed.installationId,
+      desiredState: "enabled",
+      expectedRevision: installed.revision,
+    });
+    const components = new PluginComponentCatalog({ store })
+      .list()
       .find((item) => item.installationId === installed.installationId).components;
     const input = (name) => {
       const component = components.find((item) => item.localName === name);
-      return { installationId: installed.installationId, releaseDigest: installed.releaseDigest,
-        componentId: component.componentId, descriptorDigest: component.descriptorDigest };
+      return {
+        installationId: installed.installationId,
+        releaseDigest: installed.releaseDigest,
+        componentId: component.componentId,
+        descriptorDigest: component.descriptorDigest,
+      };
     };
     return { installed, input };
-  }
+  };
 
   const nonExecutable = path.join(temp, "non-executable");
   fs.cpSync(fixture, nonExecutable, { recursive: true });
   const first = install(nonExecutable, "launch-non-executable");
-  assert.throws(() => planner.planStdio(first.input("local-issues")),
-    (error) => error.code === "DEPENDENCY_MISSING");
-  assert.throws(() => planner.planStdio(first.input("remote-issues")),
-    (error) => error.code === "MCP_SERVER_TRANSPORT_UNSUPPORTED");
+  assert.throws(
+    () => planner.planStdio(first.input("local-issues")),
+    (error) => error.code === "DEPENDENCY_MISSING",
+  );
+  assert.throws(
+    () => planner.planStdio(first.input("remote-issues")),
+    (error) => error.code === "MCP_SERVER_TRANSPORT_UNSUPPORTED",
+  );
 
   const executable = path.join(temp, "executable");
   fs.cpSync(fixture, executable, { recursive: true });
@@ -52,8 +68,10 @@ try {
   assert.equal(plan.cwd, "${PLUGIN_ROOT}");
   assert.deepEqual(plan.args, ["--data", "${PLUGIN_DATA}/issues"]);
   fs.chmodSync(plan.command, 0o600);
-  assert.throws(() => planner.planStdio(second.input("local-issues")),
-    (error) => error.code === "PACKAGE_CHANGED");
+  assert.throws(
+    () => planner.planStdio(second.input("local-issues")),
+    (error) => error.code === "PACKAGE_CHANGED",
+  );
 
   const bare = path.join(temp, "bare-command");
   fs.cpSync(fixture, bare, { recursive: true });
@@ -62,8 +80,10 @@ try {
   mcp.mcpServers["local-issues"].command = "node";
   fs.writeFileSync(mcpPath, JSON.stringify(mcp));
   const third = install(bare, "launch-bare");
-  assert.throws(() => planner.planStdio(third.input("local-issues")),
-    (error) => error.code === "DEPENDENCY_PREPARATION_REQUIRED");
+  assert.throws(
+    () => planner.planStdio(third.input("local-issues")),
+    (error) => error.code === "DEPENDENCY_PREPARATION_REQUIRED",
+  );
   console.log("plugin MCP launch planner: PASS");
 } finally {
   store.close();

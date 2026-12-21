@@ -4,19 +4,41 @@ const crypto = require("node:crypto");
 const { MAX_PROMPT_BYTES } = require("./pending-command-inbox");
 const { WORK_RUN_FIELDS, validateWorkRun } = require("./product-store");
 
-const DOMAIN_SOURCES = new Set(["kanban", "cron", "inspiration", "proactive", "watch", "automation"]);
+const DOMAIN_SOURCES = new Set([
+  "kanban",
+  "cron",
+  "inspiration",
+  "proactive",
+  "watch",
+  "automation",
+]);
 const WATCH_PAYLOAD_FIELDS = Object.freeze(["run", "watch", "prompt", "operationId", "recovered"]);
-const PROACTIVE_PAYLOAD_FIELDS = Object.freeze(["run", "monitor", "prompt", "scheduledAt", "recovered"]);
+const PROACTIVE_PAYLOAD_FIELDS = Object.freeze([
+  "run",
+  "monitor",
+  "prompt",
+  "scheduledAt",
+  "recovered",
+]);
 const INSPIRATION_PAYLOAD_FIELDS = Object.freeze(["run", "execution", "prompt", "recovered"]);
 const KANBAN_PAYLOAD_FIELDS = Object.freeze([
-  "run", "card", "prompt", "recovered", "onStateChange",
+  "run",
+  "card",
+  "prompt",
+  "recovered",
+  "onStateChange",
 ]);
 const CRON_PAYLOAD_FIELDS = Object.freeze([
-  "run", "job", "prompt", "scheduledAt", "operationId", "threadPolicy", "threadId", "recovered",
+  "run",
+  "job",
+  "prompt",
+  "scheduledAt",
+  "operationId",
+  "threadPolicy",
+  "threadId",
+  "recovered",
 ]);
-const TERMINAL_STATUSES = new Set([
-  "completed", "failed", "canceled", "interrupted", "skipped",
-]);
+const TERMINAL_STATUSES = new Set(["completed", "failed", "canceled", "interrupted", "skipped"]);
 
 function executorError(code, message) {
   const error = new Error(message);
@@ -29,21 +51,31 @@ function sha256(value) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validOpaqueId(value, maxLength = 128) {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(value)
+  );
 }
 
 function assertDomainRun(run) {
   try {
-    if (!exactObject(run, WORK_RUN_FIELDS)
-      || WORK_RUN_FIELDS.some((field) => run[field] === undefined)) {
+    if (
+      !exactObject(run, WORK_RUN_FIELDS) ||
+      WORK_RUN_FIELDS.some((field) => run[field] === undefined)
+    ) {
       throw new Error("WorkRun shape invalid");
     }
     const validated = validateWorkRun(run, run?.source === "automation" ? "automation" : null);
@@ -56,33 +88,52 @@ function assertDomainRun(run) {
 }
 
 function assertDomainPayload(payload, run) {
-  const fields = run.source === "watch" ? WATCH_PAYLOAD_FIELDS
-    : run.source === "proactive" ? PROACTIVE_PAYLOAD_FIELDS : run.source === "inspiration" ? INSPIRATION_PAYLOAD_FIELDS
-    : run.source === "kanban" ? KANBAN_PAYLOAD_FIELDS : CRON_PAYLOAD_FIELDS;
-  const validCommon = exactObject(payload, fields)
-    && validPrompt(payload.prompt)
-    && typeof payload.recovered === "boolean";
-  const validDomain = run.source === "watch"
-    ? payload.watch?.id === run.sourceId && payload.watch.target?.kind === "chat"
-      && payload.watch.target.profileId === run.profileId && payload.operationId === run.idempotencyKey
-      && run.id === require("./watch-work-run").watchRunId(run.sourceId, run.idempotencyKey)
-    : run.source === "proactive"
-    ? payload.monitor?.id === run.sourceId && payload.monitor.profileId === run.profileId
-      && Number.isSafeInteger(payload.scheduledAt) && payload.scheduledAt >= 0
-    : run.source === "inspiration"
-    ? payload.execution && payload.execution.ideaId === run.sourceId
-      && payload.execution.runId === run.id && payload.execution.profileId === run.profileId
-      && payload.execution.workspace === run.workspace && validOpaqueId(payload.execution.sessionKey)
-    : run.source === "kanban"
-    ? payload.card && typeof payload.card === "object"
-      && payload.card.id === run.sourceId
-      && typeof payload.onStateChange === "function"
-    : payload.job && typeof payload.job === "object"
-      && payload.job.id === run.sourceId
-      && Number.isSafeInteger(payload.scheduledAt) && payload.scheduledAt >= 0
-      && payload.operationId === run.idempotencyKey
-      && ["new", "continue"].includes(payload.threadPolicy)
-      && (payload.threadId === null || validOpaqueId(payload.threadId, 256));
+  const fields =
+    run.source === "watch"
+      ? WATCH_PAYLOAD_FIELDS
+      : run.source === "proactive"
+        ? PROACTIVE_PAYLOAD_FIELDS
+        : run.source === "inspiration"
+          ? INSPIRATION_PAYLOAD_FIELDS
+          : run.source === "kanban"
+            ? KANBAN_PAYLOAD_FIELDS
+            : CRON_PAYLOAD_FIELDS;
+  const validCommon =
+    exactObject(payload, fields) &&
+    validPrompt(payload.prompt) &&
+    typeof payload.recovered === "boolean";
+  const validDomain =
+    run.source === "watch"
+      ? payload.watch?.id === run.sourceId &&
+        payload.watch.target?.kind === "chat" &&
+        payload.watch.target.profileId === run.profileId &&
+        payload.operationId === run.idempotencyKey &&
+        run.id === require("./watch-work-run").watchRunId(run.sourceId, run.idempotencyKey)
+      : run.source === "proactive"
+        ? payload.monitor?.id === run.sourceId &&
+          payload.monitor.profileId === run.profileId &&
+          Number.isSafeInteger(payload.scheduledAt) &&
+          payload.scheduledAt >= 0
+        : run.source === "inspiration"
+          ? payload.execution &&
+            payload.execution.ideaId === run.sourceId &&
+            payload.execution.runId === run.id &&
+            payload.execution.profileId === run.profileId &&
+            payload.execution.workspace === run.workspace &&
+            validOpaqueId(payload.execution.sessionKey)
+          : run.source === "kanban"
+            ? payload.card &&
+              typeof payload.card === "object" &&
+              payload.card.id === run.sourceId &&
+              typeof payload.onStateChange === "function"
+            : payload.job &&
+              typeof payload.job === "object" &&
+              payload.job.id === run.sourceId &&
+              Number.isSafeInteger(payload.scheduledAt) &&
+              payload.scheduledAt >= 0 &&
+              payload.operationId === run.idempotencyKey &&
+              ["new", "continue"].includes(payload.threadPolicy) &&
+              (payload.threadId === null || validOpaqueId(payload.threadId, 256));
   if (!validCommon || !validDomain) {
     throw executorError("DOMAIN_WORK_RUN_PAYLOAD_INVALID", "Domain WorkRun executor payload 无效");
   }
@@ -102,14 +153,21 @@ function domainThreadSource(run, threadPolicy = "new") {
 }
 
 function validPrompt(value) {
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= MAX_PROMPT_BYTES;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= MAX_PROMPT_BYTES
+  );
 }
 
 class DomainWorkRunExecutor {
   constructor(options = {}) {
-    if ((!options.coordinator || typeof options.coordinator.executeDomainRun !== "function")
-      && typeof options.getCoordinator !== "function") {
+    if (
+      (!options.coordinator || typeof options.coordinator.executeDomainRun !== "function") &&
+      typeof options.getCoordinator !== "function"
+    ) {
       throw executorError(
         "DOMAIN_WORK_RUN_EXECUTOR_DEPENDENCY_REQUIRED",
         "DomainWorkRunExecutor 需要 WorkRunCoordinator",
@@ -133,19 +191,30 @@ class DomainWorkRunExecutor {
     assertDomainRun(run);
     assertDomainPayload(payload, run);
     const coordinator = this.getCoordinator();
-    if (!coordinator || ["executeDomainRun", "getRun", "subscribeRun", "waitForTerminal"].some(
-      (method) => typeof coordinator[method] !== "function",
-    )) {
+    if (
+      !coordinator ||
+      ["executeDomainRun", "getRun", "subscribeRun", "waitForTerminal"].some(
+        (method) => typeof coordinator[method] !== "function",
+      )
+    ) {
       throw executorError(
         "DOMAIN_WORK_RUN_EXECUTOR_DEPENDENCY_REQUIRED",
         "DomainWorkRunExecutor 的 Coordinator 不可用",
       );
     }
     const current = coordinator.getRun(run.id);
-    if (!current || current.source !== run.source || current.sourceId !== run.sourceId
-      || current.idempotencyKey !== run.idempotencyKey || current.profileId !== run.profileId
-      || current.workspace !== run.workspace) {
-      throw executorError("DOMAIN_WORK_RUN_BINDING_INVALID", "Domain executor 的 durable Run binding 不匹配");
+    if (
+      !current ||
+      current.source !== run.source ||
+      current.sourceId !== run.sourceId ||
+      current.idempotencyKey !== run.idempotencyKey ||
+      current.profileId !== run.profileId ||
+      current.workspace !== run.workspace
+    ) {
+      throw executorError(
+        "DOMAIN_WORK_RUN_BINDING_INVALID",
+        "Domain executor 的 durable Run binding 不匹配",
+      );
     }
 
     const notify = () => {
@@ -195,14 +264,25 @@ class DomainWorkRunExecutor {
       await coordinator.executeDomainRun({
         runId: run.id,
         operationId,
-        prompt: run.source === "cron" && payload.recovered && payload.job.groupDelivery && this.recoverGroupCronPrompt
-          ? this.recoverGroupCronPrompt({ run, job: payload.job, prompt: payload.prompt, operationId }) : payload.prompt,
+        prompt:
+          run.source === "cron" &&
+          payload.recovered &&
+          payload.job.groupDelivery &&
+          this.recoverGroupCronPrompt
+            ? this.recoverGroupCronPrompt({
+                run,
+                job: payload.job,
+                prompt: payload.prompt,
+                operationId,
+              })
+            : payload.prompt,
         threadSource: domainThreadSource(run, run.source === "cron" ? payload.threadPolicy : "new"),
-        threadId: run.source === "cron" && payload.threadPolicy === "continue"
-          ? payload.threadId : null,
+        threadId:
+          run.source === "cron" && payload.threadPolicy === "continue" ? payload.threadId : null,
         ...(run.source === "watch" ? { modelSelection: payload.watch.modelSelection ?? null } : {}),
         ...(run.source === "cron" && payload.job.modelSelection !== undefined
-          ? { modelSelection: payload.job.modelSelection } : {}),
+          ? { modelSelection: payload.job.modelSelection }
+          : {}),
       });
       const lifecycleWaiter = coordinator.waitForTerminal(run.id);
       void lifecycleWaiter.then(

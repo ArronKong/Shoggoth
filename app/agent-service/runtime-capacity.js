@@ -18,15 +18,27 @@ function inlineMediaBytes(output) {
   function part(block) {
     const item = block?.type === "content" ? block.content : block;
     if (!item || typeof item !== "object") return;
-    if (item.type === "file" && typeof item.mime === "string" && mime.test(item.mime)
-      && typeof item.url === "string" && item.url.startsWith(`data:${item.mime};base64,`)) {
+    if (
+      item.type === "file" &&
+      typeof item.mime === "string" &&
+      mime.test(item.mime) &&
+      typeof item.url === "string" &&
+      item.url.startsWith(`data:${item.mime};base64,`)
+    ) {
       const data = item.url.slice(item.url.indexOf(",") + 1);
       if (data.length % 4 === 0 && encoded.test(data)) bytes += data.length;
     } else if (["image", "audio", "video"].includes(item.type)) {
       const source = item.source?.type === "base64" ? item.source : item;
       const type = source.media_type ?? source.mimeType;
-      if (typeof type === "string" && type.startsWith(item.type + "/") && mime.test(type) && typeof source.data === "string"
-        && source.data.length % 4 === 0 && encoded.test(source.data)) bytes += source.data.length;
+      if (
+        typeof type === "string" &&
+        type.startsWith(item.type + "/") &&
+        mime.test(type) &&
+        typeof source.data === "string" &&
+        source.data.length % 4 === 0 &&
+        encoded.test(source.data)
+      )
+        bytes += source.data.length;
     }
   }
   if (Array.isArray(output)) output.forEach(part);
@@ -39,16 +51,27 @@ function inlineMediaBytes(output) {
 }
 
 function fitsToolResult(bytes, output) {
-  return bytes <= LARGE_RESULT_BYTES || (bytes <= MEDIA_BYTES && bytes - inlineMediaBytes(output) <= LARGE_RESULT_BYTES);
+  return (
+    bytes <= LARGE_RESULT_BYTES ||
+    (bytes <= MEDIA_BYTES && bytes - inlineMediaBytes(output) <= LARGE_RESULT_BYTES)
+  );
 }
 
 // Only for an event already checked by validateRuntimeEvent. Its ordinary
 // fields and the media portion of a tool result have separate checks there.
 function pluginEventLimit(event) {
   if (event.type === "tool_result" && event.contextTool) return MEDIA_BYTES;
-  if (["text", "text_delta", "reasoning", "reasoning_delta"].includes(event.type)) return MESSAGE_BYTES + ENVELOPE_BYTES;
+  if (["text", "text_delta", "reasoning", "reasoning_delta"].includes(event.type))
+    return MESSAGE_BYTES + ENVELOPE_BYTES;
   return MESSAGE_BYTES;
 }
 
-module.exports = Object.freeze({ MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, ENVELOPE_BYTES,
-  inlineMediaBytes, fitsToolResult, pluginEventLimit });
+module.exports = Object.freeze({
+  MESSAGE_BYTES,
+  LARGE_RESULT_BYTES,
+  MEDIA_BYTES,
+  ENVELOPE_BYTES,
+  inlineMediaBytes,
+  fitsToolResult,
+  pluginEventLimit,
+});

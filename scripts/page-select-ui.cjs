@@ -29,7 +29,10 @@ async function main() {
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
-    for (const [width, theme] of [[960, "light"], [320, "dark"]]) {
+    for (const [width, theme] of [
+      [960, "light"],
+      [320, "dark"],
+    ]) {
       await page.setViewportSize({ width, height: 640 });
       await page.setContent(buildSandboxPageHtml({ compiledJs: result.compiledJs, theme }));
       const menu = page.locator(".spk-select-popup[data-open]");
@@ -40,12 +43,21 @@ async function main() {
         const box = await menu.boundingBox();
         assert.ok(box.x >= 0 && box.x + box.width <= width, name);
         assert.ok(box.width >= (await trigger.boundingBox()).width - 1, name);
-        assert.ok(await menu.evaluate(el => el.scrollWidth <= el.clientWidth), name);
-        const rows = await menu.locator(".spk-select-item").evaluateAll(items =>
-          items.map(item => item.firstElementChild.offsetHeight / parseFloat(getComputedStyle(item).lineHeight)));
+        assert.ok(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth), name);
+        const rows = await menu
+          .locator(".spk-select-item")
+          .evaluateAll((items) =>
+            items.map(
+              (item) =>
+                item.firstElementChild.offsetHeight / parseFloat(getComputedStyle(item).lineHeight),
+            ),
+          );
         assert.equal(rows.length, count, name);
         if (name === "超长") assert.ok(rows.pop() > 1, "unbroken text wraps within the popup");
-        assert.ok(rows.every(lines => lines === 1), name);
+        assert.ok(
+          rows.every((lines) => lines === 1),
+          name,
+        );
         if (select) {
           await menu.getByText(select, { exact: true }).click();
           assert.equal(await trigger.innerText(), select);
@@ -57,12 +69,23 @@ async function main() {
       };
       await inspect("往返", 2);
       const before = await inspect("路线", 3, "途经特克斯再前往昭苏县城");
-      assert.equal(await inspect("路线", 3), before, "selecting the longest route does not resize the popup");
+      assert.equal(
+        await inspect("路线", 3),
+        before,
+        "selecting the longest route does not resize the popup",
+      );
       await inspect("超长", 2);
       await inspect("整行", 2);
     }
-    console.log("PASS Page Select labels, check column, full-width fields and edge collision in light and dark");
-  } finally { await browser.close(); }
+    console.log(
+      "PASS Page Select labels, check column, full-width fields and edge collision in light and dark",
+    );
+  } finally {
+    await browser.close();
+  }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

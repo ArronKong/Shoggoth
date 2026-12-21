@@ -8,7 +8,9 @@ const { checkedVoiceText } = require("./desktop-companion-context");
 // tool response instead of requiring a second audio request.
 function createTaskReply({ signal, graceMs = 350, report }) {
   const reply = Promise.withResolvers();
-  let pending = false, complete = false, timer;
+  let pending = false,
+    complete = false,
+    timer;
   const stop = () => {
     clearTimeout(timer);
     complete = true;
@@ -22,7 +24,9 @@ function createTaskReply({ signal, graceMs = 350, report }) {
       if (timer || complete) return;
       timer = setTimeout(() => {
         pending = true;
-        reply.resolve("The task is running in the background. Briefly acknowledge it, then keep talking with the user. Its result will arrive separately. Do not claim success yet.");
+        reply.resolve(
+          "The task is running in the background. Briefly acknowledge it, then keep talking with the user. Its result will arrive separately. Do not claim success yet.",
+        );
       }, graceMs);
     },
     settle(text) {
@@ -38,8 +42,13 @@ function createTaskReply({ signal, graceMs = 350, report }) {
 
 function reportText(answer, apiKey) {
   try {
-    return checkedVoiceText(Array.from(spokenParts(answer).join(" ")).slice(0, 1200).join(""), apiKey);
-  } catch { return ""; }
+    return checkedVoiceText(
+      Array.from(spokenParts(answer).join(" ")).slice(0, 1200).join(""),
+      apiKey,
+    );
+  } catch {
+    return "";
+  }
 }
 
 module.exports = { createTaskReply, reportText };

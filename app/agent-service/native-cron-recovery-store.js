@@ -8,14 +8,22 @@ const ONE_SHOT_GRACE_MS = 120_000;
 const RECOVERY_REASONS = new Set(["catch-up", "missed", "expired"]);
 
 function validScheduleRecovery(value) {
-  return value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === 4
-    && ["reason", "decidedAt", "coalescedCount", "countCapped"].every(key => Object.hasOwn(value, key))
-    && RECOVERY_REASONS.has(value.reason)
-    && Number.isSafeInteger(value.decidedAt) && value.decidedAt >= 0
-    && Number.isSafeInteger(value.coalescedCount) && value.coalescedCount >= 0
-    && typeof value.countCapped === "boolean"
-    && (value.reason !== "expired" || (value.coalescedCount === 0 && !value.countCapped));
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === 4 &&
+    ["reason", "decidedAt", "coalescedCount", "countCapped"].every((key) =>
+      Object.hasOwn(value, key),
+    ) &&
+    RECOVERY_REASONS.has(value.reason) &&
+    Number.isSafeInteger(value.decidedAt) &&
+    value.decidedAt >= 0 &&
+    Number.isSafeInteger(value.coalescedCount) &&
+    value.coalescedCount >= 0 &&
+    typeof value.countCapped === "boolean" &&
+    (value.reason !== "expired" || (value.coalescedCount === 0 && !value.countCapped))
+  );
 }
 
 class NativeCronRecoveryStore {
@@ -74,8 +82,11 @@ class NativeCronRecoveryStore {
   }
 
   oneShotExpired(job, now) {
-    return job.schedule.kind === "at" && now - job.nextRunAt > ONE_SHOT_GRACE_MS
-      && !this.legacyJob.get(job.id, job.createdAt);
+    return (
+      job.schedule.kind === "at" &&
+      now - job.nextRunAt > ONE_SHOT_GRACE_MS &&
+      !this.legacyJob.get(job.id, job.createdAt)
+    );
   }
 
   record(run, scheduledAt, recovery) {
@@ -85,8 +96,16 @@ class NativeCronRecoveryStore {
     // Write before enqueue, under NativeCronStore's writer lease. Only an
     // exact durable WorkRun can expose this decision in history.
     const { reason, decidedAt, coalescedCount, countCapped } = recovery;
-    this.putDecision.run(run.sourceId, scheduledAt, run.id, run.idempotencyKey, reason,
-      decidedAt, coalescedCount, Number(countCapped));
+    this.putDecision.run(
+      run.sourceId,
+      scheduledAt,
+      run.id,
+      run.idempotencyKey,
+      reason,
+      decidedAt,
+      coalescedCount,
+      Number(countCapped),
+    );
   }
 
   get(run, scheduledAt) {
@@ -94,17 +113,22 @@ class NativeCronRecoveryStore {
     const row = this.findDecision.get(run.id, run.idempotencyKey, run.sourceId, scheduledAt);
     if (!row || (row.countCapped !== 0 && row.countCapped !== 1)) return null;
     const recovery = { ...row, countCapped: row.countCapped === 1 };
-    if (recovery.reason === "catch-up"
-      ? run.status === "skipped"
-      : run.status !== "skipped" || run.resultSummary !== "CRON_MISFIRE_SKIPPED") return null;
+    if (
+      recovery.reason === "catch-up"
+        ? run.status === "skipped"
+        : run.status !== "skipped" || run.resultSummary !== "CRON_MISFIRE_SKIPPED"
+    )
+      return null;
     return validScheduleRecovery(recovery) && recovery.decidedAt >= scheduledAt ? recovery : null;
   }
 
   discardUnbound(runs) {
     if (!this.db) return;
-    const keys = new Map(runs.map(run => [run.id, run.idempotencyKey]));
-    const orphans = this.db.prepare("SELECT run_id, run_key FROM decisions").all()
-      .filter(row => keys.get(row.run_id) !== row.run_key);
+    const keys = new Map(runs.map((run) => [run.id, run.idempotencyKey]));
+    const orphans = this.db
+      .prepare("SELECT run_id, run_key FROM decisions")
+      .all()
+      .filter((row) => keys.get(row.run_id) !== row.run_key);
     if (orphans.length > 0) {
       const remove = this.db.prepare("DELETE FROM decisions WHERE run_id = ?");
       transaction(this.db, () => {

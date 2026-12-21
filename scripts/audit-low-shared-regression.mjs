@@ -28,7 +28,10 @@ function check(name, condition) {
 function deferred() {
   let resolve;
   let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
   return { promise, resolve, reject };
 }
 
@@ -56,7 +59,10 @@ async function compileTarget(relativePath, name, { plugins = [], external = [] }
 const i18nStub = {
   name: "i18n-stub",
   setup(build) {
-    build.onResolve({ filter: /^react-i18next$/ }, () => ({ path: "react-i18next", namespace: "audit-stub" }));
+    build.onResolve({ filter: /^react-i18next$/ }, () => ({
+      path: "react-i18next",
+      namespace: "audit-stub",
+    }));
     build.onLoad({ filter: /.*/, namespace: "audit-stub" }, () => ({
       loader: "js",
       contents: "export const useTranslation = () => ({ t: (key) => key });",
@@ -81,20 +87,38 @@ const i18nStub = {
     return React.createElement("span", null, state.data ?? "");
   }
   try {
-    await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { cacheKey: "lru-0" })); });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(Harness, { cacheKey: "lru-0" }));
+    });
     for (let i = 1; i < 64; i += 1) {
-      await act(async () => { renderer.update(React.createElement(Harness, { cacheKey: `lru-${i}` })); });
+      await act(async () => {
+        renderer.update(React.createElement(Harness, { cacheKey: `lru-${i}` }));
+      });
     }
     // 读取最旧的 key0，把它提升为最近使用；随后写 key64 应淘汰次旧 key1。
-    await act(async () => { renderer.update(React.createElement(Harness, { cacheKey: "lru-0" })); });
-    await act(async () => { renderer.update(React.createElement(Harness, { cacheKey: "lru-64" })); });
-    act(() => { renderer.update(React.createElement(Harness, { cacheKey: "lru-1" })); });
+    await act(async () => {
+      renderer.update(React.createElement(Harness, { cacheKey: "lru-0" }));
+    });
+    await act(async () => {
+      renderer.update(React.createElement(Harness, { cacheKey: "lru-64" }));
+    });
+    act(() => {
+      renderer.update(React.createElement(Harness, { cacheKey: "lru-1" }));
+    });
     check("#23 LRU read touch 后淘汰次旧键", api.latest?.loading === true);
-    await act(async () => { await Promise.resolve(); });
-    act(() => { renderer.update(React.createElement(Harness, { cacheKey: "lru-0" })); });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => {
+      renderer.update(React.createElement(Harness, { cacheKey: "lru-0" }));
+    });
     check("#23 LRU read touch 后保留当前键", api.latest?.loading === false);
-    await act(async () => { await Promise.resolve(); });
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      renderer.unmount();
+    });
   } finally {
     compiled.cleanup();
   }
@@ -102,9 +126,13 @@ const i18nStub = {
 
 // #24：真实 React hook 在 A→B 换键后，A 的迟到成功或失败都不能写入 B 视图。
 {
-  const compiled = await compileTarget("app/manage-ui/src/lib/usePageCache.ts", "page-cache-key-race", {
-    external: ["react"],
-  });
+  const compiled = await compileTarget(
+    "app/manage-ui/src/lib/usePageCache.ts",
+    "page-cache-key-race",
+    {
+      external: ["react"],
+    },
+  );
   let renderer;
   const api = { latest: null };
   function Harness({ cacheKey, pending }) {
@@ -114,21 +142,56 @@ const i18nStub = {
   try {
     const successA = deferred();
     const successB = deferred();
-    await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { cacheKey: "success-A", pending: successA })); });
-    await act(async () => { renderer.update(React.createElement(Harness, { cacheKey: "success-B", pending: successB })); });
-    await act(async () => { successA.resolve("stale-A"); await successA.promise; });
-    check("#24 A→B 后 A 迟到 success 不写 B", api.latest?.data === undefined && api.latest?.error === null);
-    await act(async () => { successB.resolve("fresh-B"); await successB.promise; });
-    check("#24 B 当前 success 正常落状态", api.latest?.data === "fresh-B" && api.latest?.error === null);
+    await act(async () => {
+      renderer = TestRenderer.create(
+        React.createElement(Harness, { cacheKey: "success-A", pending: successA }),
+      );
+    });
+    await act(async () => {
+      renderer.update(React.createElement(Harness, { cacheKey: "success-B", pending: successB }));
+    });
+    await act(async () => {
+      successA.resolve("stale-A");
+      await successA.promise;
+    });
+    check(
+      "#24 A→B 后 A 迟到 success 不写 B",
+      api.latest?.data === undefined && api.latest?.error === null,
+    );
+    await act(async () => {
+      successB.resolve("fresh-B");
+      await successB.promise;
+    });
+    check(
+      "#24 B 当前 success 正常落状态",
+      api.latest?.data === "fresh-B" && api.latest?.error === null,
+    );
 
     const errorA = deferred();
     const errorB = deferred();
-    await act(async () => { renderer.update(React.createElement(Harness, { cacheKey: "error-A", pending: errorA })); });
-    await act(async () => { renderer.update(React.createElement(Harness, { cacheKey: "error-B", pending: errorB })); });
-    await act(async () => { errorA.reject(new Error("stale-error")); try { await errorA.promise; } catch {} });
-    check("#24 A→B 后 A 迟到 error 不写 B", api.latest?.data === undefined && api.latest?.error === null);
-    await act(async () => { errorB.resolve("fresh-after-error"); await errorB.promise; });
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.update(React.createElement(Harness, { cacheKey: "error-A", pending: errorA }));
+    });
+    await act(async () => {
+      renderer.update(React.createElement(Harness, { cacheKey: "error-B", pending: errorB }));
+    });
+    await act(async () => {
+      errorA.reject(new Error("stale-error"));
+      try {
+        await errorA.promise;
+      } catch {}
+    });
+    check(
+      "#24 A→B 后 A 迟到 error 不写 B",
+      api.latest?.data === undefined && api.latest?.error === null,
+    );
+    await act(async () => {
+      errorB.resolve("fresh-after-error");
+      await errorB.promise;
+    });
+    await act(async () => {
+      renderer.unmount();
+    });
   } finally {
     compiled.cleanup();
   }
@@ -136,29 +199,52 @@ const i18nStub = {
 
 // Models apply：同 key replace 后，apply 前已发出的迟到 effect/refresh 都不得复活旧复合状态。
 {
-  const compiled = await compileTarget("app/manage-ui/src/lib/usePageCache.ts", "page-cache-replace-race", {
-    external: ["react"],
-  });
+  const compiled = await compileTarget(
+    "app/manage-ui/src/lib/usePageCache.ts",
+    "page-cache-replace-race",
+    {
+      external: ["react"],
+    },
+  );
   let renderer;
   const api = { latest: null };
   const initial = deferred();
   const refreshPending = deferred();
   let calls = 0;
   function Harness() {
-    api.latest = compiled.mod.usePageCache("models-replace", () => (++calls === 1 ? initial.promise : refreshPending.promise));
+    api.latest = compiled.mod.usePageCache("models-replace", () =>
+      ++calls === 1 ? initial.promise : refreshPending.promise,
+    );
     return React.createElement("span", null, api.latest.data?.revision || "");
   }
   try {
-    await act(async () => { renderer = TestRenderer.create(React.createElement(Harness)); });
-    await act(async () => { api.latest.replace({ revision: "apply-winner" }); });
-    await act(async () => { initial.resolve({ revision: "late-effect" }); await initial.promise; });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(Harness));
+    });
+    await act(async () => {
+      api.latest.replace({ revision: "apply-winner" });
+    });
+    await act(async () => {
+      initial.resolve({ revision: "late-effect" });
+      await initial.promise;
+    });
     check("Models replace 拒绝同 key 迟到 effect", api.latest?.data?.revision === "apply-winner");
 
     const refresh = api.latest.refresh();
-    await act(async () => { api.latest.replace({ revision: "newer-apply-winner" }); });
-    await act(async () => { refreshPending.resolve({ revision: "late-refresh" }); await refresh; });
-    check("Models replace 拒绝同 key 迟到 refresh", api.latest?.data?.revision === "newer-apply-winner");
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      api.latest.replace({ revision: "newer-apply-winner" });
+    });
+    await act(async () => {
+      refreshPending.resolve({ revision: "late-refresh" });
+      await refresh;
+    });
+    check(
+      "Models replace 拒绝同 key 迟到 refresh",
+      api.latest?.data?.revision === "newer-apply-winner",
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
   } finally {
     compiled.cleanup();
   }
@@ -167,53 +253,106 @@ const i18nStub = {
 // BUG-017：同一个 key 的每次真实 fetch 都必须 latest-wins。初始 effect 与 refresh
 // 反序完成时，旧 success/error 不能覆盖较新的 success/error。
 {
-  const compiled = await compileTarget("app/manage-ui/src/lib/usePageCache.ts", "page-cache-same-key-race", {
-    external: ["react"],
-  });
+  const compiled = await compileTarget(
+    "app/manage-ui/src/lib/usePageCache.ts",
+    "page-cache-same-key-race",
+    {
+      external: ["react"],
+    },
+  );
   let renderer;
   const api = { latest: null };
   const first = deferred();
   const second = deferred();
   let calls = 0;
   function Harness() {
-    api.latest = compiled.mod.usePageCache("same-key-latest", () => (++calls === 1 ? first.promise : second.promise));
+    api.latest = compiled.mod.usePageCache("same-key-latest", () =>
+      ++calls === 1 ? first.promise : second.promise,
+    );
     return React.createElement("span", null, api.latest.data ?? "");
   }
   try {
-    await act(async () => { renderer = TestRenderer.create(React.createElement(Harness)); });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(Harness));
+    });
     const refresh = api.latest.refresh();
-    await act(async () => { second.resolve("newer"); await refresh; });
-    await act(async () => { first.resolve("older"); await first.promise; });
-    check("BUG-017 同 key 旧 success 不覆盖新 refresh", api.latest?.data === "newer" && api.latest?.error === null);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      second.resolve("newer");
+      await refresh;
+    });
+    await act(async () => {
+      first.resolve("older");
+      await first.promise;
+    });
+    check(
+      "BUG-017 同 key 旧 success 不覆盖新 refresh",
+      api.latest?.data === "newer" && api.latest?.error === null,
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
 
     const oldReject = deferred();
     const newSuccess = deferred();
     calls = 0;
     function ErrorHarness() {
-      api.latest = compiled.mod.usePageCache("same-key-error", () => (++calls === 1 ? oldReject.promise : newSuccess.promise));
+      api.latest = compiled.mod.usePageCache("same-key-error", () =>
+        ++calls === 1 ? oldReject.promise : newSuccess.promise,
+      );
       return React.createElement("span", null, api.latest.data ?? "");
     }
-    await act(async () => { renderer = TestRenderer.create(React.createElement(ErrorHarness)); });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ErrorHarness));
+    });
     const newer = api.latest.refresh();
-    await act(async () => { newSuccess.resolve("fresh-after-error"); await newer; });
-    await act(async () => { oldReject.reject(new Error("stale-error")); try { await oldReject.promise; } catch {} });
-    check("BUG-017 同 key 旧 reject 不覆盖新 success", api.latest?.data === "fresh-after-error" && api.latest?.error === null);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      newSuccess.resolve("fresh-after-error");
+      await newer;
+    });
+    await act(async () => {
+      oldReject.reject(new Error("stale-error"));
+      try {
+        await oldReject.promise;
+      } catch {}
+    });
+    check(
+      "BUG-017 同 key 旧 reject 不覆盖新 success",
+      api.latest?.data === "fresh-after-error" && api.latest?.error === null,
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
 
     const oldSuccess = deferred();
     const currentReject = deferred();
     calls = 0;
     function LatestErrorHarness() {
-      api.latest = compiled.mod.usePageCache("same-key-current-error", () => (++calls === 1 ? oldSuccess.promise : currentReject.promise));
+      api.latest = compiled.mod.usePageCache("same-key-current-error", () =>
+        ++calls === 1 ? oldSuccess.promise : currentReject.promise,
+      );
       return React.createElement("span", null, api.latest.data ?? "");
     }
-    await act(async () => { renderer = TestRenderer.create(React.createElement(LatestErrorHarness)); });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(LatestErrorHarness));
+    });
     const rejectedRefresh = api.latest.refresh();
-    await act(async () => { currentReject.reject(new Error("current-error")); await rejectedRefresh; });
-    await act(async () => { oldSuccess.resolve("stale-success"); await oldSuccess.promise; });
-    check("BUG-017 当前 refresh 失败会结束初始 loading", api.latest?.loading === false && api.latest?.error === "current-error" && api.latest?.data === undefined);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      currentReject.reject(new Error("current-error"));
+      await rejectedRefresh;
+    });
+    await act(async () => {
+      oldSuccess.resolve("stale-success");
+      await oldSuccess.promise;
+    });
+    check(
+      "BUG-017 当前 refresh 失败会结束初始 loading",
+      api.latest?.loading === false &&
+        api.latest?.error === "current-error" &&
+        api.latest?.data === undefined,
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
   } finally {
     compiled.cleanup();
   }
@@ -239,15 +378,23 @@ const i18nStub = {
       }));
     },
   };
-  const compiled = await compileTarget("app/manage-ui/src/lib/usePageCache.ts", "page-cache-unmount", {
-    plugins: [reactHookStub],
-  });
+  const compiled = await compileTarget(
+    "app/manage-ui/src/lib/usePageCache.ts",
+    "page-cache-unmount",
+    {
+      plugins: [reactHookStub],
+    },
+  );
   try {
     const initial = deferred();
     const lateRefresh = deferred();
     let call = 0;
-    const state = compiled.mod.usePageCache("alive-key", () => (++call === 1 ? initial.promise : lateRefresh.promise));
-    const cleanups = globalThis.__sharedAuditEffects.map((effect) => effect()).filter((cleanup) => typeof cleanup === "function");
+    const state = compiled.mod.usePageCache("alive-key", () =>
+      ++call === 1 ? initial.promise : lateRefresh.promise,
+    );
+    const cleanups = globalThis.__sharedAuditEffects
+      .map((effect) => effect())
+      .filter((cleanup) => typeof cleanup === "function");
     const refresh = state.refresh();
     for (const cleanup of cleanups.reverse()) cleanup();
     globalThis.__sharedAuditSetters.length = 0;
@@ -256,18 +403,28 @@ const i18nStub = {
     check("#24 refresh 卸载后不再 setState", globalThis.__sharedAuditSetters.length === 0);
     initial.resolve("late-effect");
     await initial.promise;
-    check("#24 key effect 卸载后迟到 success 不再 setState", globalThis.__sharedAuditSetters.length === 0);
+    check(
+      "#24 key effect 卸载后迟到 success 不再 setState",
+      globalThis.__sharedAuditSetters.length === 0,
+    );
 
     globalThis.__sharedAuditEffects.length = 0;
     globalThis.__sharedAuditSetters.length = 0;
     const lateError = deferred();
     compiled.mod.usePageCache("unmount-error", () => lateError.promise);
-    const errorCleanups = globalThis.__sharedAuditEffects.map((effect) => effect()).filter((cleanup) => typeof cleanup === "function");
+    const errorCleanups = globalThis.__sharedAuditEffects
+      .map((effect) => effect())
+      .filter((cleanup) => typeof cleanup === "function");
     for (const cleanup of errorCleanups.reverse()) cleanup();
     globalThis.__sharedAuditSetters.length = 0;
     lateError.reject(new Error("late-unmount-error"));
-    try { await lateError.promise; } catch {}
-    check("#24 key effect 卸载后迟到 error 不再 setState", globalThis.__sharedAuditSetters.length === 0);
+    try {
+      await lateError.promise;
+    } catch {}
+    check(
+      "#24 key effect 卸载后迟到 error 不再 setState",
+      globalThis.__sharedAuditSetters.length === 0,
+    );
   } finally {
     compiled.cleanup();
     delete globalThis.__sharedAuditEffects;
@@ -288,19 +445,29 @@ const i18nStub = {
     const canvas = { width: 0, height: 0, style: {} };
     const texture = { width: 0, height: 0 };
     compiled.mod.syncGlassBackingStore?.(canvas, texture, 100, 50);
-    const firstBackingStoreOk = canvas.width === 100 && canvas.height === 50 && texture.width === 100 && texture.height === 50;
+    const firstBackingStoreOk =
+      canvas.width === 100 &&
+      canvas.height === 50 &&
+      texture.width === 100 &&
+      texture.height === 50;
     globalThis.window.devicePixelRatio = 2.5;
     const second = compiled.mod.readGlassDpr?.();
     compiled.mod.syncGlassBackingStore?.(canvas, texture, 120, 60);
     check("#25 GlassLab DPR 动态读取并限制为 2", first === 1 && second === 2);
     check(
       "#25 DPR/resize 后 backing store 与 CSS 尺寸实际更新",
-      firstBackingStoreOk && canvas.width === 240 && canvas.height === 120 && texture.width === 240 && texture.height === 120
-        && canvas.style.width === "120px" && canvas.style.height === "60px",
+      firstBackingStoreOk &&
+        canvas.width === 240 &&
+        canvas.height === 120 &&
+        texture.width === 240 &&
+        texture.height === 120 &&
+        canvas.style.width === "120px" &&
+        canvas.style.height === "60px",
     );
   } finally {
     compiled.cleanup();
-    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 }
 
@@ -309,54 +476,86 @@ function createFakeWebGl() {
   let objectId = 0;
   const calls = new Map();
   const count = (name) => calls.set(name, (calls.get(name) ?? 0) + 1);
-  const gl = new Proxy({
-    drawingBufferWidth: 200,
-    drawingBufferHeight: 100,
-    LINK_STATUS: 1,
-    COMPILE_STATUS: 1,
-    VERTEX_SHADER: 2,
-    FRAGMENT_SHADER: 3,
-    ARRAY_BUFFER: 4,
-    STATIC_DRAW: 5,
-    TEXTURE_2D: 6,
-    RGBA: 7,
-    UNSIGNED_BYTE: 8,
-    TEXTURE_MIN_FILTER: 9,
-    TEXTURE_MAG_FILTER: 10,
-    TEXTURE_WRAP_S: 11,
-    TEXTURE_WRAP_T: 12,
-    LINEAR: 13,
-    CLAMP_TO_EDGE: 14,
-    FRAMEBUFFER: 15,
-    COLOR_ATTACHMENT0: 16,
-    TRIANGLE_STRIP: 17,
-    FLOAT: 18,
-    TEXTURE0: 19,
-    TEXTURE1: 20,
-    UNPACK_FLIP_Y_WEBGL: 21,
-    BLEND: 22,
-    SRC_ALPHA: 23,
-    ONE_MINUS_SRC_ALPHA: 24,
-    COLOR_BUFFER_BIT: 25,
-    SCISSOR_TEST: 26,
-    createProgram() { count("createProgram"); return { id: ++objectId }; },
-    createShader() { count("createShader"); return { id: ++objectId }; },
-    createBuffer() { count("createBuffer"); return { id: ++objectId }; },
-    createTexture() { count("createTexture"); return { id: ++objectId }; },
-    createFramebuffer() { count("createFramebuffer"); return { id: ++objectId }; },
-    texImage2D() { count("texImage2D"); },
-    getProgramParameter() { return true; },
-    getShaderParameter() { return true; },
-    getAttribLocation() { return 0; },
-    getUniformLocation() { return {}; },
-    drawArrays() { count("drawArrays"); },
-    get calls() { return calls; },
-  }, {
-    get(target, prop) {
-      if (prop in target) return target[prop];
-      return () => undefined;
+  const gl = new Proxy(
+    {
+      drawingBufferWidth: 200,
+      drawingBufferHeight: 100,
+      LINK_STATUS: 1,
+      COMPILE_STATUS: 1,
+      VERTEX_SHADER: 2,
+      FRAGMENT_SHADER: 3,
+      ARRAY_BUFFER: 4,
+      STATIC_DRAW: 5,
+      TEXTURE_2D: 6,
+      RGBA: 7,
+      UNSIGNED_BYTE: 8,
+      TEXTURE_MIN_FILTER: 9,
+      TEXTURE_MAG_FILTER: 10,
+      TEXTURE_WRAP_S: 11,
+      TEXTURE_WRAP_T: 12,
+      LINEAR: 13,
+      CLAMP_TO_EDGE: 14,
+      FRAMEBUFFER: 15,
+      COLOR_ATTACHMENT0: 16,
+      TRIANGLE_STRIP: 17,
+      FLOAT: 18,
+      TEXTURE0: 19,
+      TEXTURE1: 20,
+      UNPACK_FLIP_Y_WEBGL: 21,
+      BLEND: 22,
+      SRC_ALPHA: 23,
+      ONE_MINUS_SRC_ALPHA: 24,
+      COLOR_BUFFER_BIT: 25,
+      SCISSOR_TEST: 26,
+      createProgram() {
+        count("createProgram");
+        return { id: ++objectId };
+      },
+      createShader() {
+        count("createShader");
+        return { id: ++objectId };
+      },
+      createBuffer() {
+        count("createBuffer");
+        return { id: ++objectId };
+      },
+      createTexture() {
+        count("createTexture");
+        return { id: ++objectId };
+      },
+      createFramebuffer() {
+        count("createFramebuffer");
+        return { id: ++objectId };
+      },
+      texImage2D() {
+        count("texImage2D");
+      },
+      getProgramParameter() {
+        return true;
+      },
+      getShaderParameter() {
+        return true;
+      },
+      getAttribLocation() {
+        return 0;
+      },
+      getUniformLocation() {
+        return {};
+      },
+      drawArrays() {
+        count("drawArrays");
+      },
+      get calls() {
+        return calls;
+      },
     },
-  });
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        return () => undefined;
+      },
+    },
+  );
   return gl;
 }
 
@@ -371,7 +570,10 @@ function createFakeWebGl() {
       if (listeners.get(type) === listener) listeners.delete(type);
     },
   };
-  const compiled = await compileTarget("app/manage-ui/src/pages/glass/liquidGlassGL.ts", "liquid-glass");
+  const compiled = await compileTarget(
+    "app/manage-ui/src/pages/glass/liquidGlassGL.ts",
+    "liquid-glass",
+  );
   try {
     const renderer = new compiled.mod.LiquidGlassGL(canvas);
     const source = { width: 100, height: 50, videoWidth: 0 };
@@ -380,7 +582,11 @@ function createFakeWebGl() {
     renderer.render([{ cx: 50, cy: 25, w: 20, h: 10 }], config, 1);
     const beforeLostDraws = gl.calls.get("drawArrays") ?? 0;
     let prevented = false;
-    listeners.get("webglcontextlost")?.({ preventDefault: () => { prevented = true; } });
+    listeners.get("webglcontextlost")?.({
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
     renderer.render([{ cx: 50, cy: 25, w: 20, h: 10 }], config, 1);
     const afterLostDraws = gl.calls.get("drawArrays") ?? 0;
     const programsBeforeRestore = gl.calls.get("createProgram") ?? 0;
@@ -392,7 +598,10 @@ function createFakeWebGl() {
     const afterRestoreDraws = gl.calls.get("drawArrays") ?? 0;
     check("#26 context lost 调用 preventDefault", prevented);
     check("#26 context lost 后停止无效绘制", beforeLostDraws === afterLostDraws);
-    check("#26 context restored 后完整重建 GL 资源", programsAfterRestore >= programsBeforeRestore + 3);
+    check(
+      "#26 context restored 后完整重建 GL 资源",
+      programsAfterRestore >= programsBeforeRestore + 3,
+    );
     check("#26 context restored 后重新上传最后场景", uploadsAfterRestore > uploadsBeforeRestore);
     check("#26 context restored 后恢复绘制", afterRestoreDraws > afterLostDraws);
     renderer.dispose();
@@ -415,10 +624,17 @@ function createFakeWebGl() {
       if (listeners.get(type) === listener) listeners.delete(type);
     },
   };
-  const compiled = await compileTarget("app/manage-ui/src/pages/glass/liquidGlassGL.ts", "liquid-glass-failure");
+  const compiled = await compileTarget(
+    "app/manage-ui/src/pages/glass/liquidGlassGL.ts",
+    "liquid-glass-failure",
+  );
   try {
     let failures = 0;
-    const renderer = new compiled.mod.LiquidGlassGL(canvas, { onContextFailure: () => { failures += 1; } });
+    const renderer = new compiled.mod.LiquidGlassGL(canvas, {
+      onContextFailure: () => {
+        failures += 1;
+      },
+    });
     listeners.get("webglcontextlost")?.({ preventDefault() {} });
     failLink = true;
     const previousConsoleError = console.error;
@@ -437,13 +653,26 @@ function createFakeWebGl() {
 
 // #30：未来 anchor 之前，日视图与小时视图都不得反向推导幽灵执行。
 {
-  const compiled = await compileTarget("app/manage-ui/src/lib/cronOccurrences.ts", "cron-occurrences");
+  const compiled = await compileTarget(
+    "app/manage-ui/src/lib/cronOccurrences.ts",
+    "cron-occurrences",
+  );
   try {
     const day = new Date(2026, 6, 15);
     const anchor = new Date(2026, 6, 16, 12, 0).getTime();
-    const job = { id: "future", name: "future", schedule: { kind: "every", everyMs: 60 * 60_000, anchorMs: anchor } };
-    check("#30 future anchor 前 occurrences 为空", compiled.mod.occurrencesOnDay(job, day).count === 0);
-    check("#30 future anchor 前 hourly occurrences 为空", compiled.mod.hourlyOccurrencesOnDay(job, day).size === 0);
+    const job = {
+      id: "future",
+      name: "future",
+      schedule: { kind: "every", everyMs: 60 * 60_000, anchorMs: anchor },
+    };
+    check(
+      "#30 future anchor 前 occurrences 为空",
+      compiled.mod.occurrencesOnDay(job, day).count === 0,
+    );
+    check(
+      "#30 future anchor 前 hourly occurrences 为空",
+      compiled.mod.hourlyOccurrencesOnDay(job, day).size === 0,
+    );
   } finally {
     compiled.cleanup();
   }
@@ -466,10 +695,19 @@ function createFakeWebGl() {
     const listUrl = new URL(requested[0], "http://audit.local");
     const runsUrl = new URL(requested[1], "http://audit.local");
     check("#34 listCronJobs 字面 query=all 保留", listUrl.searchParams.get("query") === "all");
-    check("#34 listCronJobs enum all 哨兵省略", !listUrl.searchParams.has("enabled") && !listUrl.searchParams.has("scheduleKind"));
+    check(
+      "#34 listCronJobs enum all 哨兵省略",
+      !listUrl.searchParams.has("enabled") && !listUrl.searchParams.has("scheduleKind"),
+    );
     check("#34 getCronRuns 字面 query=all 保留", runsUrl.searchParams.get("query") === "all");
-    check("#34 getCronRuns enum all 哨兵省略", !runsUrl.searchParams.has("status") && !runsUrl.searchParams.has("deliveryStatus"));
-    check("#34 getCronRuns 保留 id/action 接线", runsUrl.searchParams.get("id") === "job/1" && runsUrl.searchParams.get("action") === "runs");
+    check(
+      "#34 getCronRuns enum all 哨兵省略",
+      !runsUrl.searchParams.has("status") && !runsUrl.searchParams.has("deliveryStatus"),
+    );
+    check(
+      "#34 getCronRuns 保留 id/action 接线",
+      runsUrl.searchParams.get("id") === "job/1" && runsUrl.searchParams.get("action") === "runs",
+    );
   } finally {
     compiled.cleanup();
     globalThis.fetch = previousFetch;
@@ -490,18 +728,26 @@ function createFakeWebGl() {
   try {
     let renderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(compiled.mod.RankBars, {
-        rows: [{ label: "visible", value: 60 }],
-        totalValue: 100,
-        fmt: (n) => String(n),
-      }));
+      renderer = TestRenderer.create(
+        React.createElement(compiled.mod.RankBars, {
+          rows: [{ label: "visible", value: 60 }],
+          totalValue: 100,
+          fmt: (n) => String(n),
+        }),
+      );
     });
-    const text = renderer.root.findAllByType("span").map((node) => node.children.join("")).join(" ");
+    const text = renderer.root
+      .findAllByType("span")
+      .map((node) => node.children.join(""))
+      .join(" ");
     check("#43 RankBars 用完整总量计算百分比", text.includes("60.0%") && !text.includes("100.0%"));
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
   } finally {
     compiled.cleanup();
-    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 }
 
@@ -517,11 +763,16 @@ function createFakeWebGl() {
         req.result = {
           objectStoreNames: { contains: () => true },
           transaction: () => ({
-            objectStore: () => ({ get: () => {
-              const getReq = {};
-              queueMicrotask(() => { getReq.result = undefined; getReq.onsuccess?.(); });
-              return getReq;
-            } }),
+            objectStore: () => ({
+              get: () => {
+                const getReq = {};
+                queueMicrotask(() => {
+                  getReq.result = undefined;
+                  getReq.onsuccess?.();
+                });
+                return getReq;
+              },
+            }),
           }),
         };
         req.onsuccess?.();
@@ -529,13 +780,17 @@ function createFakeWebGl() {
       return req;
     },
   };
-  const compiled = await compileTarget("app/manage-ui/src/lib/imageCache.ts", "image-cache-singleflight");
+  const compiled = await compileTarget(
+    "app/manage-ui/src/lib/imageCache.ts",
+    "image-cache-singleflight",
+  );
   try {
     await Promise.all([compiled.mod.getImages("first"), compiled.mod.getImages("second")]);
     check("#44 并发首开成功只调用一次 indexedDB.open", opens === 1);
   } finally {
     compiled.cleanup();
-    if (previousIndexedDb === undefined) delete globalThis.indexedDB; else globalThis.indexedDB = previousIndexedDb;
+    if (previousIndexedDb === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = previousIndexedDb;
   }
 }
 
@@ -558,11 +813,16 @@ function createFakeWebGl() {
         req.result = {
           objectStoreNames: { contains: () => true },
           transaction: () => ({
-            objectStore: () => ({ get: () => {
-              const getReq = {};
-              queueMicrotask(() => { getReq.result = undefined; getReq.onsuccess?.(); });
-              return getReq;
-            } }),
+            objectStore: () => ({
+              get: () => {
+                const getReq = {};
+                queueMicrotask(() => {
+                  getReq.result = undefined;
+                  getReq.onsuccess?.();
+                });
+                return getReq;
+              },
+            }),
           }),
         };
         req.onsuccess?.();
@@ -581,7 +841,8 @@ function createFakeWebGl() {
   } finally {
     compiled.cleanup();
     process.off("unhandledRejection", onUnhandled);
-    if (previousIndexedDb === undefined) delete globalThis.indexedDB; else globalThis.indexedDB = previousIndexedDb;
+    if (previousIndexedDb === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = previousIndexedDb;
   }
 }
 
@@ -590,7 +851,10 @@ function createFakeWebGl() {
   const compiled = await compileTarget("app/manage-ui/src/lib/agentMedia.ts", "agent-media");
   try {
     const result = compiled.mod.extractAgentMedia("完成\nmedia:https://example.com/a.png");
-    check("#45 lowercase media 指令可解析", result.srcs[0] === "https://example.com/a.png" && result.text === "完成");
+    check(
+      "#45 lowercase media 指令可解析",
+      result.srcs[0] === "https://example.com/a.png" && result.text === "完成",
+    );
   } finally {
     compiled.cleanup();
   }

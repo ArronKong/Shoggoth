@@ -6,8 +6,13 @@ const os = require("node:os");
 const path = require("node:path");
 const { BundledPluginCatalog, bundledRoot } = require("../app/core/bundled-plugin-catalog");
 const { previewPluginDirectory } = require("../app/agent-service/plugin-package-parser");
-const { PACKAGE_ID, SOURCE_DIGEST, COMPONENT_NAME, READ_ONLY_TOOLS,
-  materializeSlackOfficialSidecar } = require("../app/agent-service/plugin-slack-official-sidecar");
+const {
+  PACKAGE_ID,
+  SOURCE_DIGEST,
+  COMPONENT_NAME,
+  READ_ONLY_TOOLS,
+  materializeSlackOfficialSidecar,
+} = require("../app/agent-service/plugin-slack-official-sidecar");
 const { SERVER, AUDIENCE } = require("../app/agent-service/plugin-slack-oauth");
 
 const catalog = new BundledPluginCatalog(bundledRoot());
@@ -24,18 +29,24 @@ try {
   const root = path.join(temp, "sidecar");
   materializeSlackOfficialSidecar(root, source.sourceDigest);
   assert.equal(fs.existsSync(path.join(root, ".app.json")), false);
-  const provenance = JSON.parse(fs.readFileSync(path.join(root,
-    "sidecar-provenance.json"), "utf8"));
+  const provenance = JSON.parse(
+    fs.readFileSync(path.join(root, "sidecar-provenance.json"), "utf8"),
+  );
   assert.equal(provenance.frozenSourceDigest, SOURCE_DIGEST);
   assert.equal(provenance.managedConnectorEquivalent, false);
   assert.equal(provenance.originalMcpEquivalent, false);
   const preview = previewPluginDirectory(root, { trustedBundled: true });
   assert.equal(preview.installable, true);
-  assert.deepEqual(preview.mcpServers.map(item => item.name), [COMPONENT_NAME]);
+  assert.deepEqual(
+    preview.mcpServers.map((item) => item.name),
+    [COMPONENT_NAME],
+  );
   const mcp = JSON.parse(fs.readFileSync(path.join(root, "mcp.json"), "utf8"));
   assert.equal(mcp.mcpServers[COMPONENT_NAME].url, SERVER);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "plugin.json"), "utf8"));
   assert.equal(manifest.extensions.shoggoth.mcpOAuthResources[COMPONENT_NAME], AUDIENCE);
   assert.throws(() => materializeSlackOfficialSidecar(root, SOURCE_DIGEST));
   console.log("Slack source-pinned independent public-search sidecar: PASS");
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

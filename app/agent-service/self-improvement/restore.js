@@ -13,16 +13,35 @@ function readLearningRestoreBarrier(paths) {
   validateCanonicalOwnedDirectory(paths.stateDir, { trustedRoot: paths.trustedRoot });
   const db = openDatabase(file, { readOnly: true });
   try {
-    if (![1, 2].includes(db.prepare("PRAGMA user_version").get().user_version)
-      || db.prepare("PRAGMA quick_check").get().quick_check !== "ok") fail("LEARNING_STORE_CORRUPT");
-    const liveVersions = db.prepare("SELECT versions.data FROM versions JOIN skills ON skills.id=versions.skill_id WHERE versions.revoked=0").all()
-      .map(row => { const value = JSON.parse(row.data);
-        if (!id(value.profileId) || !id(value.skillId) || !hash(value.hash)) fail("LEARNING_STORE_CORRUPT");
-        return { profileId: value.profileId, skillId: value.skillId, hash: value.hash }; });
+    if (
+      ![1, 2].includes(db.prepare("PRAGMA user_version").get().user_version) ||
+      db.prepare("PRAGMA quick_check").get().quick_check !== "ok"
+    )
+      fail("LEARNING_STORE_CORRUPT");
+    const liveVersions = db
+      .prepare(
+        "SELECT versions.data FROM versions JOIN skills ON skills.id=versions.skill_id WHERE versions.revoked=0",
+      )
+      .all()
+      .map((row) => {
+        const value = JSON.parse(row.data);
+        if (!id(value.profileId) || !id(value.skillId) || !hash(value.hash))
+          fail("LEARNING_STORE_CORRUPT");
+        return { profileId: value.profileId, skillId: value.skillId, hash: value.hash };
+      });
     const calls = db.prepare("SELECT * FROM calls").all();
-    for (const call of calls) if (!id(call.job_id) || !id(call.profile_id) || !integer(call.attempt, 1, LIMITS.calls)
-      || !integer(call.charge) || typeof call.day !== "string") fail("LEARNING_STORE_CORRUPT");
+    for (const call of calls)
+      if (
+        !id(call.job_id) ||
+        !id(call.profile_id) ||
+        !integer(call.attempt, 1, LIMITS.calls) ||
+        !integer(call.charge) ||
+        typeof call.day !== "string"
+      )
+        fail("LEARNING_STORE_CORRUPT");
     return { liveVersions, calls };
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 module.exports = { readLearningRestoreBarrier };

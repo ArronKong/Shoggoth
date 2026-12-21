@@ -5,14 +5,27 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 // Finder draws the localized installer icon. No drag target bypasses shutdown.
-const layout = Object.freeze({ width: 640, height: 400, titleBarHeight: 31, iconSize: 128, textSize: 13 });
+const layout = Object.freeze({
+  width: 640,
+  height: 400,
+  titleBarHeight: 31,
+  iconSize: 128,
+  textSize: 13,
+});
 const guideName = "Double-click to install.localized";
 
 function assertDmgBackgrounds(resources) {
-  for (const [name, scale] of [["background.png", 1], ["background@2x.png", 2]]) {
+  for (const [name, scale] of [
+    ["background.png", 1],
+    ["background@2x.png", 2],
+  ]) {
     const data = fs.readFileSync(path.join(resources, name));
-    assert.ok(data.length >= 33 && data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
-      && data.toString("ascii", 12, 16) === "IHDR", `${name} must be a PNG image`);
+    assert.ok(
+      data.length >= 33 &&
+        data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) &&
+        data.toString("ascii", 12, 16) === "IHDR",
+      `${name} must be a PNG image`,
+    );
     assert.equal(data.readUInt32BE(16), layout.width * scale, `${name} has the wrong width`);
     assert.equal(data.readUInt32BE(20), layout.height * scale, `${name} has the wrong height`);
   }

@@ -94,10 +94,12 @@ export function createAsyncRequestController() {
       return { channel, context, generation, seq };
     },
     isCurrent(ticket: AsyncRequestTicket, context: string) {
-      return mounted
-        && ticket.generation === generation
-        && ticket.context === context
-        && seqByChannel.get(ticket.channel) === ticket.seq;
+      return (
+        mounted &&
+        ticket.generation === generation &&
+        ticket.context === context &&
+        seqByChannel.get(ticket.channel) === ticket.seq
+      );
     },
   };
 }
@@ -135,7 +137,10 @@ export function createKeyedMutationGuard() {
   let scope = 0;
   const seqByKey = new Map<string, number>();
   const confirmedByKey = new Map<string, { seq: number; value: string }>();
-  const latestOutcomeByKey = new Map<string, { seq: number; outcome: "pending" | "success" | "failure" }>();
+  const latestOutcomeByKey = new Map<
+    string,
+    { seq: number; outcome: "pending" | "success" | "failure" }
+  >();
   const keyFor = (target: string, field: string) => JSON.stringify([target, field]);
   const inScope = (ticket: KeyedMutationTicket, target: string, field: string) =>
     ticket.scope === scope && ticket.target === target && ticket.field === field;
@@ -163,7 +168,8 @@ export function createKeyedMutationGuard() {
         latestOutcomeByKey.set(key, { seq: ticket.seq, outcome: "success" });
       }
       const confirmed = confirmedByKey.get(key);
-      if (!confirmed || ticket.seq >= confirmed.seq) confirmedByKey.set(key, { seq: ticket.seq, value });
+      if (!confirmed || ticket.seq >= confirmed.seq)
+        confirmedByKey.set(key, { seq: ticket.seq, value });
       return true;
     },
     rollbackValue(ticket: KeyedMutationTicket, target: string, field: string) {
@@ -213,7 +219,9 @@ export function createBoardSwitchController() {
 }
 
 // 保存 Cron 当前详情目标与筛选；迟到动作只能读取仍匹配其 id 的快照。
-export function createCronSelectionController<TJob extends { id: string }, TFilters>(initialFilters: TFilters) {
+export function createCronSelectionController<TJob extends { id: string }, TFilters>(
+  initialFilters: TFilters,
+) {
   let selected: TJob | null = null;
   let filters = initialFilters;
 

@@ -29,7 +29,10 @@ function check(name, condition) {
 function deferred() {
   let resolve;
   let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
   return { promise, resolve, reject };
 }
 
@@ -57,10 +60,14 @@ async function compileTarget(relativePath, name, plugins = []) {
 const i18nStub = {
   name: "i18n-stub",
   setup(build) {
-    build.onResolve({ filter: /^react-i18next$/ }, () => ({ path: "react-i18next", namespace: "audit-stub" }));
+    build.onResolve({ filter: /^react-i18next$/ }, () => ({
+      path: "react-i18next",
+      namespace: "audit-stub",
+    }));
     build.onLoad({ filter: /.*/, namespace: "audit-stub" }, () => ({
       loader: "js",
-      contents: "export const useTranslation = () => ({ t: (key, vars) => vars ? `${key}:${JSON.stringify(vars)}` : key });",
+      contents:
+        "export const useTranslation = () => ({ t: (key, vars) => vars ? `${key}:${JSON.stringify(vars)}` : key });",
     }));
   },
 };
@@ -72,7 +79,9 @@ const i18nStub = {
   const previousObserver = globalThis.ResizeObserver;
   let resize;
   globalThis.ResizeObserver = class {
-    constructor(callback) { resize = callback; }
+    constructor(callback) {
+      resize = callback;
+    }
     observe() {}
     disconnect() {}
   };
@@ -80,13 +89,23 @@ const i18nStub = {
   const timers = new Map();
   let timerSeq = 0;
   class FakeDate extends previousDate {
-    constructor(...args) { super(...(args.length ? args : [nowMs])); }
-    static now() { return nowMs; }
+    constructor(...args) {
+      super(...(args.length ? args : [nowMs]));
+    }
+    static now() {
+      return nowMs;
+    }
   }
   globalThis.Date = FakeDate;
   globalThis.window = {
-    setTimeout(fn) { const id = ++timerSeq; timers.set(id, fn); return id; },
-    clearTimeout(id) { timers.delete(id); },
+    setTimeout(fn) {
+      const id = ++timerSeq;
+      timers.set(id, fn);
+      return id;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
   };
   // 时间轴上方有工具栏，且任务较多的小时会增高。不能用固定行高或页面坐标定位。
   const rows = Array.from({ length: 24 }, (_, hour) => {
@@ -100,7 +119,9 @@ const i18nStub = {
     scrollHeight: 1600,
     querySelectorAll: () => rows,
   };
-  const compiled = await compileTarget("app/manage-ui/src/pages/CronCalendar.tsx", "calendar", [i18nStub]);
+  const compiled = await compileTarget("app/manage-ui/src/pages/CronCalendar.tsx", "calendar", [
+    i18nStub,
+  ]);
   let renderer;
   let controlledCursor;
   let changeMode;
@@ -129,12 +150,17 @@ const i18nStub = {
     }
     await act(async () => {
       renderer = TestRenderer.create(React.createElement(CalendarHarness), {
-        createNodeMock: (element) => String(element.props?.className || "").includes("cal-tg-body") ? scrollNode : {},
+        createNodeMock: (element) =>
+          String(element.props?.className || "").includes("cal-tg-body") ? scrollNode : {},
       });
     });
     const rootNode = renderer.root;
-    const noExtraSpace = () => !parseFloat(rows[0].style.marginTop) && !parseFloat(rows[23].style.marginBottom);
-    check("周视图 23:58 滚动到日历底部，不额外留白", scrollNode.scrollTop === 1000 && noExtraSpace());
+    const noExtraSpace = () =>
+      !parseFloat(rows[0].style.marginTop) && !parseFloat(rows[23].style.marginBottom);
+    check(
+      "周视图 23:58 滚动到日历底部，不额外留白",
+      scrollNode.scrollTop === 1000 && noExtraSpace(),
+    );
     scrollNode.clientHeight = 800;
     scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
     resize();
@@ -142,28 +168,36 @@ const i18nStub = {
     scrollNode.clientHeight = 700;
     resize();
     check("深夜缩小窗口后仍贴底", scrollNode.scrollTop === 900 && noExtraSpace());
-    const more = rootNode.findAll((node) => node.type === "button" && node.props.className === "cal-hmore")[0];
-    await act(async () => { more.props.onClick(); });
+    const more = rootNode.findAll(
+      (node) => node.type === "button" && node.props.className === "cal-hmore",
+    )[0];
+    await act(async () => {
+      more.props.onClick();
+    });
     scrollNode.scrollTop = 333;
     scrollNode.clientHeight = 600;
     resize();
     check("手动滚动后调整窗口不自动回到时间线", scrollNode.scrollTop === 333);
-    const rangeTitle = () => compiled.mod.calendarRangeTitle(
-      controlledCursor,
-      "week",
-      (key, vars) => vars ? `${key}:${JSON.stringify(vars)}` : key,
-    );
+    const rangeTitle = () =>
+      compiled.mod.calendarRangeTitle(controlledCursor, "week", (key, vars) =>
+        vars ? `${key}:${JSON.stringify(vars)}` : key,
+      );
     const titleBefore = rangeTitle();
     const runNextTimer = async () => {
       const entry = timers.entries().next().value;
       assert.ok(entry, "日历应安排下一分钟 timer");
       timers.delete(entry[0]);
-      await act(async () => { entry[1](); });
+      await act(async () => {
+        entry[1]();
+      });
     };
 
     nowMs = new previousDate(2026, 6, 18, 23, 59, 5).getTime();
     await runNextTimer();
-    check("真实 CronCalendar 同日 tick 保留 expanded", rootNode.findAllByProps({ className: "cal-hless" }).length === 1);
+    check(
+      "真实 CronCalendar 同日 tick 保留 expanded",
+      rootNode.findAllByProps({ className: "cal-hless" }).length === 1,
+    );
     check("真实 CronCalendar 同日 tick 不重置 scroll", scrollNode.scrollTop === 333);
     check("真实 CronCalendar 同日 tick 不推进周标题", rangeTitle() === titleBefore);
 
@@ -173,28 +207,45 @@ const i18nStub = {
     check("跨到零点后从 00:00 开始，不额外留白", scrollNode.scrollTop === 0 && noExtraSpace());
     nowMs = new previousDate(2026, 6, 19, 2, 30).getTime();
     await runNextTimer();
-    await act(async () => { changeMode("day"); });
+    await act(async () => {
+      changeMode("day");
+    });
     check("日视图凌晨 02:30 保持 00:00 贴顶", scrollNode.scrollTop === 0 && noExtraSpace());
     nowMs = new previousDate(2026, 6, 19, 8, 15).getTime();
     await runNextTimer();
-    await act(async () => { changeMode("week"); });
+    await act(async () => {
+      changeMode("week");
+    });
     check("周视图按分钟定位到加高行的四分之一处", scrollNode.scrollTop === 220 && noExtraSpace());
     scrollNode.scrollTop = 0;
-    await act(async () => { changeMode("day"); });
+    await act(async () => {
+      changeMode("day");
+    });
     check("日视图按分钟定位到加高行的四分之一处", scrollNode.scrollTop === 220 && noExtraSpace());
     scrollNode.scrollTop = 100;
-    await act(async () => { changeCursor(new FakeDate(2026, 6, 20)); });
-    check("浏览其它日期也定位到相同时刻且没有今天的时间线",
-      scrollNode.scrollTop === 220 && rootNode.findAllByProps({ className: "cal-hcell is-now" }).length === 0);
+    await act(async () => {
+      changeCursor(new FakeDate(2026, 6, 20));
+    });
+    check(
+      "浏览其它日期也定位到相同时刻且没有今天的时间线",
+      scrollNode.scrollTop === 220 &&
+        rootNode.findAllByProps({ className: "cal-hcell is-now" }).length === 0,
+    );
     scrollNode.scrollTop = 440;
-    await act(async () => { changeCursor(new FakeDate()); });
+    await act(async () => {
+      changeCursor(new FakeDate());
+    });
     check("点击今天重新居中", scrollNode.scrollTop === 220);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
   } finally {
     compiled.cleanup();
     globalThis.Date = previousDate;
-    if (previousObserver === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = previousObserver;
-    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    if (previousObserver === undefined) delete globalThis.ResizeObserver;
+    else globalThis.ResizeObserver = previousObserver;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 }
 
@@ -301,7 +352,11 @@ if (!fs.existsSync(corePath)) {
       };
       const shoggothDetail = deferred();
       const shoggothAgents = deferred();
-      const staleShoggoth = openCron("edit:shoggoth:A", shoggothDetail.promise, shoggothAgents.promise);
+      const staleShoggoth = openCron(
+        "edit:shoggoth:A",
+        shoggothDetail.promise,
+        shoggothAgents.promise,
+      );
       shoggothDetail.resolve();
       await shoggothDetail.promise;
       const hermesAgents = deferred();
@@ -309,7 +364,10 @@ if (!fs.existsSync(corePath)) {
       shoggothAgents.resolve();
       hermesAgents.resolve();
       await Promise.all([staleShoggoth, freshHermes]);
-      check("真实 Cron intent 在每个 await 后拒绝旧 edit", cronWrites.join(",") === "edit:hermes:B");
+      check(
+        "真实 Cron intent 在每个 await 后拒绝旧 edit",
+        cronWrites.join(",") === "edit:hermes:B",
+      );
 
       const staleViewDetail = deferred();
       const staleView = openCron("view:shoggoth:C", staleViewDetail.promise);
@@ -318,7 +376,10 @@ if (!fs.existsSync(corePath)) {
       staleViewDetail.resolve();
       createAgents.resolve();
       await Promise.all([staleView, freshCreate]);
-      check("真实 Cron intent 用 create 作废旧 detail", cronWrites.at(-1) === "create:hermes" && !cronWrites.includes("view:shoggoth:C"));
+      check(
+        "真实 Cron intent 用 create 作废旧 detail",
+        cronWrites.at(-1) === "create:hermes" && !cronWrites.includes("view:shoggoth:C"),
+      );
 
       const closePending = deferred();
       const closedCreate = openCron("create:shoggoth", closePending.promise);
@@ -352,9 +413,18 @@ if (!fs.existsSync(corePath)) {
       const oldReasoning = guard.begin("profile-a", "reasoningEffort");
       const newReasoning = guard.begin("profile-a", "reasoningEffort");
       const serviceTier = guard.begin("profile-a", "serviceTier");
-      check("生产逐字段 mutation guard 可真实执行", guard.isCurrent(newReasoning, "profile-a", "reasoningEffort") && guard.isCurrent(serviceTier, "profile-a", "serviceTier"));
+      check(
+        "生产逐字段 mutation guard 可真实执行",
+        guard.isCurrent(newReasoning, "profile-a", "reasoningEffort") &&
+          guard.isCurrent(serviceTier, "profile-a", "serviceTier"),
+      );
       guard.invalidateScope();
-      check("真实 mutation guard 隔离 profile 与同字段新旧请求", !guard.isCurrent(oldReasoning, "profile-a", "reasoningEffort") && !guard.isCurrent(newReasoning, "profile-b", "reasoningEffort") && !guard.isCurrent(serviceTier, "profile-a", "serviceTier"));
+      check(
+        "真实 mutation guard 隔离 profile 与同字段新旧请求",
+        !guard.isCurrent(oldReasoning, "profile-a", "reasoningEffort") &&
+          !guard.isCurrent(newReasoning, "profile-b", "reasoningEffort") &&
+          !guard.isCurrent(serviceTier, "profile-a", "serviceTier"),
+      );
     } else {
       check("生产逐字段 mutation guard 可真实执行", false);
       check("真实 mutation guard 隔离 profile 与同字段新旧请求", false);
@@ -394,23 +464,51 @@ if (!fs.existsSync(corePath)) {
     }
 
     let settingsRenderer;
-    await act(async () => { settingsRenderer = TestRenderer.create(React.createElement(SettingsHarness, { api: settingsApi })); });
+    await act(async () => {
+      settingsRenderer = TestRenderer.create(
+        React.createElement(SettingsHarness, { api: settingsApi }),
+      );
+    });
     const unmountConfig = deferred();
     settingsApi.startRefresh(unmountConfig.promise);
-    await act(async () => { settingsRenderer.unmount(); });
-    await act(async () => { unmountConfig.resolve("unmounted-theme"); await unmountConfig.promise; });
-    check("生产 Settings 生命周期 guard 可真实执行", typeof createSettingsLifecycleGuard === "function");
-    check("真实 Settings guard 阻止卸载后 getConfig 落状态/applyTheme", settingsApi.stateWrites.length === 0 && settingsApi.themeCalls.length === 0);
+    await act(async () => {
+      settingsRenderer.unmount();
+    });
+    await act(async () => {
+      unmountConfig.resolve("unmounted-theme");
+      await unmountConfig.promise;
+    });
+    check(
+      "生产 Settings 生命周期 guard 可真实执行",
+      typeof createSettingsLifecycleGuard === "function",
+    );
+    check(
+      "真实 Settings guard 阻止卸载后 getConfig 落状态/applyTheme",
+      settingsApi.stateWrites.length === 0 && settingsApi.themeCalls.length === 0,
+    );
 
     const raceApi = { stateWrites: [], themeCalls: [], testWrites: [] };
-    await act(async () => { settingsRenderer = TestRenderer.create(React.createElement(SettingsHarness, { api: raceApi })); });
+    await act(async () => {
+      settingsRenderer = TestRenderer.create(
+        React.createElement(SettingsHarness, { api: raceApi }),
+      );
+    });
     const oldRefresh = deferred();
     const newRefresh = deferred();
     raceApi.startRefresh(oldRefresh.promise);
     raceApi.startRefresh(newRefresh.promise);
-    await act(async () => { newRefresh.resolve("dark"); await newRefresh.promise; });
-    await act(async () => { oldRefresh.resolve("light"); await oldRefresh.promise; });
-    check("真实 Settings guard 阻止旧 refresh 覆盖新主题", raceApi.themeCalls.join(",") === "dark" && raceApi.stateWrites.join(",") === "dark");
+    await act(async () => {
+      newRefresh.resolve("dark");
+      await newRefresh.promise;
+    });
+    await act(async () => {
+      oldRefresh.resolve("light");
+      await oldRefresh.promise;
+    });
+    check(
+      "真实 Settings guard 阻止旧 refresh 覆盖新主题",
+      raceApi.themeCalls.join(",") === "dark" && raceApi.stateWrites.join(",") === "dark",
+    );
 
     const staleTest = deferred();
     const firstTicket = raceApi.startTest("openclaw", staleTest.promise);
@@ -418,21 +516,41 @@ if (!fs.existsSync(corePath)) {
     raceApi.startRefresh(configRefresh.promise);
     const freshTest = deferred();
     const secondTicket = raceApi.startTest("openclaw", freshTest.promise);
-    await act(async () => { staleTest.resolve("stale-test"); await staleTest.promise; });
-    await act(async () => { freshTest.resolve("fresh-test"); await freshTest.promise; });
-    check("真实 Settings guard 用 config epoch 作废旧连接测试", raceApi.testWrites.join(",") === "fresh-test" && secondTicket.seq > firstTicket.seq);
-    await act(async () => { configRefresh.resolve("system"); await configRefresh.promise; settingsRenderer.unmount(); });
+    await act(async () => {
+      staleTest.resolve("stale-test");
+      await staleTest.promise;
+    });
+    await act(async () => {
+      freshTest.resolve("fresh-test");
+      await freshTest.promise;
+    });
+    check(
+      "真实 Settings guard 用 config epoch 作废旧连接测试",
+      raceApi.testWrites.join(",") === "fresh-test" && secondTicket.seq > firstTicket.seq,
+    );
+    await act(async () => {
+      configRefresh.resolve("system");
+      await configRefresh.promise;
+      settingsRenderer.unmount();
+    });
 
     // Cron 薄组件用生产 controller 在 A await 期间切换到 B。
     const cronApi = { writes: [] };
     function CronHarness({ api }) {
       const controllerRef = React.useRef(null);
-      if (!controllerRef.current) controllerRef.current = createCronSelectionController({ sortDir: "desc", limit: 25 });
+      if (!controllerRef.current)
+        controllerRef.current = createCronSelectionController({ sortDir: "desc", limit: 25 });
       const controller = controllerRef.current;
       const [, render] = React.useReducer((value) => value + 1, 0);
       React.useEffect(() => {
-        api.open = (job) => { controller.select(job); render(); };
-        api.filters = (filters) => { controller.setFilters(filters); render(); };
+        api.open = (job) => {
+          controller.select(job);
+          render();
+        };
+        api.filters = (filters) => {
+          controller.setFilters(filters);
+          render();
+        };
         api.run = async (id, pending) => {
           await pending;
           const current = controller.currentForAction(id);
@@ -442,22 +560,46 @@ if (!fs.existsSync(corePath)) {
       return React.createElement("span");
     }
     let cronRenderer;
-    await act(async () => { cronRenderer = TestRenderer.create(React.createElement(CronHarness, { api: cronApi })); });
-    await act(async () => { cronApi.open({ id: "A" }); });
+    await act(async () => {
+      cronRenderer = TestRenderer.create(React.createElement(CronHarness, { api: cronApi }));
+    });
+    await act(async () => {
+      cronApi.open({ id: "A" });
+    });
     const runA = deferred();
     const lateA = cronApi.run("A", runA.promise);
-    await act(async () => { cronApi.open({ id: "B" }); });
-    await act(async () => { runA.resolve(); await lateA; });
-    check("生产 Cron 详情 controller 可真实执行", typeof createCronSelectionController === "function");
+    await act(async () => {
+      cronApi.open({ id: "B" });
+    });
+    await act(async () => {
+      runA.resolve();
+      await lateA;
+    });
+    check(
+      "生产 Cron 详情 controller 可真实执行",
+      typeof createCronSelectionController === "function",
+    );
     check("真实 Cron controller 阻止 A 动作迟到刷新 B", cronApi.writes.length === 0);
 
-    await act(async () => { cronApi.open({ id: "A" }); });
+    await act(async () => {
+      cronApi.open({ id: "A" });
+    });
     const currentA = deferred();
     const currentRun = cronApi.run("A", currentA.promise);
-    await act(async () => { cronApi.filters({ sortDir: "asc", limit: 7 }); });
-    await act(async () => { currentA.resolve(); await currentRun; });
-    check("真实 Cron controller 为当前 A 使用最新 runs filters", cronApi.writes.length === 1 && cronApi.writes[0].filters.limit === 7);
-    await act(async () => { cronRenderer.unmount(); });
+    await act(async () => {
+      cronApi.filters({ sortDir: "asc", limit: 7 });
+    });
+    await act(async () => {
+      currentA.resolve();
+      await currentRun;
+    });
+    check(
+      "真实 Cron controller 为当前 A 使用最新 runs filters",
+      cronApi.writes.length === 1 && cronApi.writes[0].filters.limit === 7,
+    );
+    await act(async () => {
+      cronRenderer.unmount();
+    });
 
     if (typeof createBoardSwitchController !== "function") {
       check("生产 Tasks 切板 controller 可真实执行", false);
@@ -497,43 +639,94 @@ if (!fs.existsSync(corePath)) {
 
       const raceApi = createBoardApi();
       let boardRenderer;
-      await act(async () => { boardRenderer = TestRenderer.create(React.createElement(BoardHarness, { api: raceApi })); });
+      await act(async () => {
+        boardRenderer = TestRenderer.create(React.createElement(BoardHarness, { api: raceApi }));
+      });
       const boardB = deferred();
       const boardC = deferred();
       const switchB = raceApi.switch("B", boardB.promise);
       const switchC = raceApi.switch("C", boardC.promise);
-      await act(async () => { boardC.resolve(); await switchC; });
-      await act(async () => { boardB.resolve(); await switchB; });
-      check("生产 Tasks 切板 controller 可真实执行", typeof createBoardSwitchController === "function");
-      check("真实 Tasks controller 仅提交最后成功的 C", raceApi.active === "C" && raceApi.writes.join(",") === "C");
+      await act(async () => {
+        boardC.resolve();
+        await switchC;
+      });
+      await act(async () => {
+        boardB.resolve();
+        await switchB;
+      });
+      check(
+        "生产 Tasks 切板 controller 可真实执行",
+        typeof createBoardSwitchController === "function",
+      );
+      check(
+        "真实 Tasks controller 仅提交最后成功的 C",
+        raceApi.active === "C" && raceApi.writes.join(",") === "C",
+      );
 
       const staleFailure = deferred();
       const freshSuccess = deferred();
       const staleSwitch = raceApi.switch("B", staleFailure.promise);
       const freshSwitch = raceApi.switch("C", freshSuccess.promise);
-      await act(async () => { freshSuccess.resolve(); await freshSwitch; });
-      await act(async () => { staleFailure.reject(new Error("stale B")); await staleSwitch; });
-      check("真实 Tasks controller 忽略旧 B 的迟到失败", raceApi.active === "C" && raceApi.errors.length === 0 && raceApi.writes.join(",") === "C,C");
-      await act(async () => { boardRenderer.unmount(); });
+      await act(async () => {
+        freshSuccess.resolve();
+        await freshSwitch;
+      });
+      await act(async () => {
+        staleFailure.reject(new Error("stale B"));
+        await staleSwitch;
+      });
+      check(
+        "真实 Tasks controller 忽略旧 B 的迟到失败",
+        raceApi.active === "C" && raceApi.errors.length === 0 && raceApi.writes.join(",") === "C,C",
+      );
+      await act(async () => {
+        boardRenderer.unmount();
+      });
 
       const currentFailureApi = createBoardApi();
-      await act(async () => { boardRenderer = TestRenderer.create(React.createElement(BoardHarness, { api: currentFailureApi })); });
+      await act(async () => {
+        boardRenderer = TestRenderer.create(
+          React.createElement(BoardHarness, { api: currentFailureApi }),
+        );
+      });
       const currentFailure = deferred();
       const failedSwitch = currentFailureApi.switch("C", currentFailure.promise);
-      await act(async () => { currentFailure.reject(new Error("latest C")); await failedSwitch; });
-      check("真实 Tasks controller 让最新失败反馈且保留已确认板", currentFailureApi.active === "A" && currentFailureApi.writes.length === 0 && currentFailureApi.errors.join(",") === "latest C");
+      await act(async () => {
+        currentFailure.reject(new Error("latest C"));
+        await failedSwitch;
+      });
+      check(
+        "真实 Tasks controller 让最新失败反馈且保留已确认板",
+        currentFailureApi.active === "A" &&
+          currentFailureApi.writes.length === 0 &&
+          currentFailureApi.errors.join(",") === "latest C",
+      );
 
       const backendPending = deferred();
       const backendSwitch = currentFailureApi.switch("B", backendPending.promise);
       currentFailureApi.changeBackend();
-      await act(async () => { backendPending.resolve(); await backendSwitch; });
-      check("真实 Tasks controller 在后端变化后作废请求", currentFailureApi.active === "A" && currentFailureApi.writes.length === 0);
+      await act(async () => {
+        backendPending.resolve();
+        await backendSwitch;
+      });
+      check(
+        "真实 Tasks controller 在后端变化后作废请求",
+        currentFailureApi.active === "A" && currentFailureApi.writes.length === 0,
+      );
 
       const unmountPending = deferred();
       const unmountSwitch = currentFailureApi.switch("C", unmountPending.promise);
-      await act(async () => { boardRenderer.unmount(); });
-      await act(async () => { unmountPending.resolve(); await unmountSwitch; });
-      check("真实 Tasks controller 在卸载后作废请求", currentFailureApi.writes.length === 0 && currentFailureApi.errors.join(",") === "latest C");
+      await act(async () => {
+        boardRenderer.unmount();
+      });
+      await act(async () => {
+        unmountPending.resolve();
+        await unmountSwitch;
+      });
+      check(
+        "真实 Tasks controller 在卸载后作废请求",
+        currentFailureApi.writes.length === 0 && currentFailureApi.errors.join(",") === "latest C",
+      );
     }
   } finally {
     compiled.cleanup();
@@ -545,8 +738,14 @@ if (!fs.existsSync(corePath)) {
   const apiStub = {
     name: "agent-model-defaults-api-stub",
     setup(build) {
-      build.onResolve({ filter: /api\/client$/ }, () => ({ path: "agent-model-api", namespace: "agent-model-stub" }));
-      build.onResolve({ filter: /components\/ui$/ }, () => ({ path: "agent-model-ui", namespace: "agent-model-stub" }));
+      build.onResolve({ filter: /api\/client$/ }, () => ({
+        path: "agent-model-api",
+        namespace: "agent-model-stub",
+      }));
+      build.onResolve({ filter: /components\/ui$/ }, () => ({
+        path: "agent-model-ui",
+        namespace: "agent-model-stub",
+      }));
       build.onLoad({ filter: /^agent-model-api$/, namespace: "agent-model-stub" }, () => ({
         loader: "js",
         contents: `
@@ -578,12 +777,14 @@ if (!fs.existsSync(corePath)) {
     profile,
     profiles: [profile],
     main: { provider: "provider", model: "model" },
-    providers: [{
-      name: "Provider",
-      slug: "provider",
-      models: ["model"],
-      capabilities: { model: { reasoning: true, fast: true } },
-    }],
+    providers: [
+      {
+        name: "Provider",
+        slug: "provider",
+        models: ["model"],
+        capabilities: { model: { reasoning: true, fast: true } },
+      },
+    ],
     auxiliary: { slots: [], main: {} },
     defaults: { reasoningEffort, serviceTier },
     fallbacks: [],
@@ -599,8 +800,17 @@ if (!fs.existsSync(corePath)) {
         assert.ok(pending, `缺少 ${profile} ${JSON.stringify(patch)} 的 deferred mutation`);
         return pending.promise;
       },
-      applyMainModel: async () => ({ ok: true, provider: "provider", model: "model", staleAux: [] }),
-      getRecommendedDefaultModel: async () => ({ provider: "provider", model: "model", freeTier: null }),
+      applyMainModel: async () => ({
+        ok: true,
+        provider: "provider",
+        model: "model",
+        staleAux: [],
+      }),
+      getRecommendedDefaultModel: async () => ({
+        provider: "provider",
+        model: "model",
+        freeTier: null,
+      }),
       listOAuthProviders: async () => ({ providers: [], profiles: [] }),
       saveMoaConfig: async (_backend, _profile, config) => config,
       setAuxiliaryModel: async () => undefined,
@@ -617,7 +827,11 @@ if (!fs.existsSync(corePath)) {
       onMainModelChanged() {},
       onNavigate() {},
     });
-    return React.createElement("span", null, `${state.current.effortValue}:${state.current.fastOn}`);
+    return React.createElement(
+      "span",
+      null,
+      `${state.current.effortValue}:${state.current.fastOn}`,
+    );
   }
   const flushLoad = async () => {
     await Promise.resolve();
@@ -626,7 +840,12 @@ if (!fs.existsSync(corePath)) {
   let renderer;
   try {
     const errors = [];
-    globalThis.__agentModelDefaultsToast = { success() {}, error(message) { errors.push(message); } };
+    globalThis.__agentModelDefaultsToast = {
+      success() {},
+      error(message) {
+        errors.push(message);
+      },
+    };
 
     const bothFailApi = makeApi({ alpha: snapshotFor("alpha") });
     const oldFailure = deferred();
@@ -639,13 +858,28 @@ if (!fs.existsSync(corePath)) {
     });
     let oldWrite;
     let latestWrite;
-    await act(async () => { oldWrite = state.current.writeDefault({ reasoningEffort: "high" }); });
-    await act(async () => { latestWrite = state.current.writeDefault({ reasoningEffort: "low" }); });
-    await act(async () => { latestFailure.reject(new Error("latest low failed")); await latestWrite; });
-    await act(async () => { oldFailure.reject(new Error("stale high failed")); await oldWrite; });
+    await act(async () => {
+      oldWrite = state.current.writeDefault({ reasoningEffort: "high" });
+    });
+    await act(async () => {
+      latestWrite = state.current.writeDefault({ reasoningEffort: "low" });
+    });
+    await act(async () => {
+      latestFailure.reject(new Error("latest low failed"));
+      await latestWrite;
+    });
+    await act(async () => {
+      oldFailure.reject(new Error("stale high failed"));
+      await oldWrite;
+    });
     check("真实默认参数同字段双失败回到确认值", state.current.effortValue === "medium");
-    check("真实默认参数只报告最新失败", errors.length === 1 && errors[0].includes("latest low failed"));
-    await act(async () => { renderer.unmount(); });
+    check(
+      "真实默认参数只报告最新失败",
+      errors.length === 1 && errors[0].includes("latest low failed"),
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
 
     errors.length = 0;
     const confirmedApi = makeApi({ alpha: snapshotFor("alpha") });
@@ -658,13 +892,25 @@ if (!fs.existsSync(corePath)) {
       await flushLoad();
     });
     let confirmedWrite;
-    await act(async () => { confirmedWrite = state.current.writeDefault({ reasoningEffort: "high" }); });
-    await act(async () => { confirmedSuccess.resolve({ ok: true }); await confirmedWrite; });
+    await act(async () => {
+      confirmedWrite = state.current.writeDefault({ reasoningEffort: "high" });
+    });
+    await act(async () => {
+      confirmedSuccess.resolve({ ok: true });
+      await confirmedWrite;
+    });
     let failedAfterSuccess;
-    await act(async () => { failedAfterSuccess = state.current.writeDefault({ reasoningEffort: "low" }); });
-    await act(async () => { afterSuccessFailure.reject(new Error("low failed")); await failedAfterSuccess; });
+    await act(async () => {
+      failedAfterSuccess = state.current.writeDefault({ reasoningEffort: "low" });
+    });
+    await act(async () => {
+      afterSuccessFailure.reject(new Error("low failed"));
+      await failedAfterSuccess;
+    });
     check("真实默认参数仅成功推进确认值", state.current.effortValue === "high");
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
 
     errors.length = 0;
     const staleSuccessApi = makeApi({ alpha: snapshotFor("alpha") });
@@ -678,17 +924,29 @@ if (!fs.existsSync(corePath)) {
     });
     let staleSuccessWrite;
     let latestFailureWrite;
-    await act(async () => { staleSuccessWrite = state.current.writeDefault({ reasoningEffort: "high" }); });
-    await act(async () => { latestFailureWrite = state.current.writeDefault({ reasoningEffort: "low" }); });
+    await act(async () => {
+      staleSuccessWrite = state.current.writeDefault({ reasoningEffort: "high" });
+    });
+    await act(async () => {
+      latestFailureWrite = state.current.writeDefault({ reasoningEffort: "low" });
+    });
     await act(async () => {
       latestFailureBeforeSuccess.reject(new Error("latest low failed before old success"));
       await latestFailureWrite;
     });
     check("真实默认参数最新失败先回到初始确认值", state.current.effortValue === "medium");
-    await act(async () => { staleSuccess.resolve({ ok: true }); await staleSuccessWrite; });
+    await act(async () => {
+      staleSuccess.resolve({ ok: true });
+      await staleSuccessWrite;
+    });
     check("真实默认参数旧成功晚到后同步服务端确认值", state.current.effortValue === "high");
-    check("真实默认参数旧成功晚到不重复报告失败", errors.length === 1 && errors[0].includes("latest low failed before old success"));
-    await act(async () => { renderer.unmount(); });
+    check(
+      "真实默认参数旧成功晚到不重复报告失败",
+      errors.length === 1 && errors[0].includes("latest low failed before old success"),
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
 
     errors.length = 0;
     const fieldsApi = makeApi({ alpha: snapshotFor("alpha") });
@@ -702,12 +960,27 @@ if (!fs.existsSync(corePath)) {
     });
     let reasoningWrite;
     let tierWrite;
-    await act(async () => { reasoningWrite = state.current.writeDefault({ reasoningEffort: "high" }); });
-    await act(async () => { tierWrite = state.current.writeDefault({ serviceTier: "fast" }); });
-    await act(async () => { tierSuccess.resolve({ ok: true }); await tierWrite; });
-    await act(async () => { reasoningFailure.reject(new Error("reasoning failed")); await reasoningWrite; });
-    check("真实默认参数不同字段并发互不回滚", state.current.effortValue === "medium" && state.current.fastOn === true);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      reasoningWrite = state.current.writeDefault({ reasoningEffort: "high" });
+    });
+    await act(async () => {
+      tierWrite = state.current.writeDefault({ serviceTier: "fast" });
+    });
+    await act(async () => {
+      tierSuccess.resolve({ ok: true });
+      await tierWrite;
+    });
+    await act(async () => {
+      reasoningFailure.reject(new Error("reasoning failed"));
+      await reasoningWrite;
+    });
+    check(
+      "真实默认参数不同字段并发互不回滚",
+      state.current.effortValue === "medium" && state.current.fastOn === true,
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
 
     errors.length = 0;
     const profileApi = makeApi({
@@ -722,14 +995,24 @@ if (!fs.existsSync(corePath)) {
       await flushLoad();
     });
     let profileWrite;
-    await act(async () => { profileWrite = state.current.writeDefault({ reasoningEffort: "high" }); });
+    await act(async () => {
+      profileWrite = state.current.writeDefault({ reasoningEffort: "high" });
+    });
     await act(async () => {
       renderer.update(React.createElement(DefaultsHarness, { profile: "beta" }));
       await flushLoad();
     });
-    await act(async () => { staleProfileWrite.reject(new Error("stale profile")); await profileWrite; });
-    check("真实默认参数 profile 切换作废旧回滚", state.current.effortValue === "low" && errors.length === 0);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      staleProfileWrite.reject(new Error("stale profile"));
+      await profileWrite;
+    });
+    check(
+      "真实默认参数 profile 切换作废旧回滚",
+      state.current.effortValue === "low" && errors.length === 0,
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
 
     errors.length = 0;
     const unmountApi = makeApi({ alpha: snapshotFor("alpha") });
@@ -741,13 +1024,26 @@ if (!fs.existsSync(corePath)) {
       await flushLoad();
     });
     let unmountWrite;
-    await act(async () => { unmountWrite = state.current.writeDefault({ reasoningEffort: "high" }); });
-    await act(async () => { renderer.unmount(); });
-    await act(async () => { unmountFailure.reject(new Error("after unmount")); await unmountWrite; });
+    await act(async () => {
+      unmountWrite = state.current.writeDefault({ reasoningEffort: "high" });
+    });
+    await act(async () => {
+      renderer.unmount();
+    });
+    await act(async () => {
+      unmountFailure.reject(new Error("after unmount"));
+      await unmountWrite;
+    });
     check("真实默认参数卸载作废旧回滚与错误反馈", errors.length === 0);
   } finally {
     if (renderer) {
-      try { await act(async () => { renderer.unmount(); }); } catch { /* 已卸载 */ }
+      try {
+        await act(async () => {
+          renderer.unmount();
+        });
+      } catch {
+        /* 已卸载 */
+      }
     }
     compiled.cleanup();
     delete globalThis.__agentModelDefaultsApi;
@@ -761,14 +1057,26 @@ if (!fs.existsSync(corePath)) {
   const compiled = await compileTarget("app/manage-ui/src/lib/notify.ts", "notify");
   try {
     globalThis.window = { openclawDesktop: { notify: async () => true } };
-    check("真实 Electron notify resolve true", await compiled.mod.fireNotification({ category: "chat", title: "t", body: "b" }) === true);
+    check(
+      "真实 Electron notify resolve true",
+      (await compiled.mod.fireNotification({ category: "chat", title: "t", body: "b" })) === true,
+    );
     globalThis.window.openclawDesktop.notify = async () => false;
-    check("真实 Electron notify resolve false", await compiled.mod.fireNotification({ category: "chat", title: "t", body: "b" }) === false);
-    globalThis.window.openclawDesktop.notify = async () => { throw new Error("mock reject"); };
-    check("真实 Electron notify reject 返回 false", await compiled.mod.fireNotification({ category: "chat", title: "t", body: "b" }) === false);
+    check(
+      "真实 Electron notify resolve false",
+      (await compiled.mod.fireNotification({ category: "chat", title: "t", body: "b" })) === false,
+    );
+    globalThis.window.openclawDesktop.notify = async () => {
+      throw new Error("mock reject");
+    };
+    check(
+      "真实 Electron notify reject 返回 false",
+      (await compiled.mod.fireNotification({ category: "chat", title: "t", body: "b" })) === false,
+    );
   } finally {
     compiled.cleanup();
-    if (previousWindow === undefined) delete globalThis.window; else globalThis.window = previousWindow;
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 }
 

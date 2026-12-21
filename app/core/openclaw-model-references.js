@@ -42,7 +42,10 @@ class OpenClawReferenceError extends Error {
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(",")}}`;
   }
   const primitive = JSON.stringify(value);
   return primitive === undefined ? "null" : primitive;
@@ -150,12 +153,14 @@ function inspectConfigValue(value, path, matcher, references, blockers, extra = 
   if (match.matched) {
     references.push(makeReference("openclaw.config.v2", "config", path, value, match.after, extra));
   } else if (match.ambiguous) {
-    blockers.push(blocker(
-      "ambiguous_model_reference",
-      "config",
-      "裸模型 ID 同时属于多个 Provider，无法安全迁移",
-      { referenceKey: path },
-    ));
+    blockers.push(
+      blocker(
+        "ambiguous_model_reference",
+        "config",
+        "裸模型 ID 同时属于多个 Provider，无法安全迁移",
+        { referenceKey: path },
+      ),
+    );
   }
 }
 
@@ -163,33 +168,27 @@ function inspectConfigValue(value, path, matcher, references, blockers, extra = 
 function inspectModelPolicyRef(value, path, safeSpec, references, extra = {}) {
   const source = `${safeSpec.providerKey}/${safeSpec.sourceModelId}`;
   const providerPrefix = `${safeSpec.providerKey}/`;
-  const matched = typeof value === "string" && (
-    safeSpec.kind === "delete-provider" ? value.startsWith(providerPrefix) : value === source
-  );
+  const matched =
+    typeof value === "string" &&
+    (safeSpec.kind === "delete-provider" ? value.startsWith(providerPrefix) : value === source);
   if (!matched) return;
-  const after = safeSpec.kind === "rename"
-    ? `${safeSpec.providerKey}/${safeSpec.model?.id}`
-    : value;
-  references.push(makeReference(
-    "openclaw.config.v2",
-    "config",
-    path,
-    value,
-    after,
-    extra,
-  ));
+  const after =
+    safeSpec.kind === "rename" ? `${safeSpec.providerKey}/${safeSpec.model?.id}` : value;
+  references.push(makeReference("openclaw.config.v2", "config", path, value, after, extra));
 }
 
 /** 判断 config 叶子路径是否属于版本化白名单。 */
 function isKnownConfigModelPath(path) {
-  return /^models\.providers\.[^.]+\.models\[\d+\]\.id$/.test(path)
-    || path === "agents.defaults.model.primary"
-    || /^agents\.defaults\.model\.fallbacks\[\d+\]$/.test(path)
-    || /^agents\.defaults\.modelPolicy\.allow\[\d+\]$/.test(path)
-    || /^agents\.entries\.[^.]+\.model\.primary$/.test(path)
-    || /^agents\.entries\.[^.]+\.model\.fallbacks\[\d+\]$/.test(path)
-    || /^agents\.entries\.[^.]+\.modelPolicy\.allow\[\d+\]$/.test(path)
-    || path === "agents.defaults.subagents.model";
+  return (
+    /^models\.providers\.[^.]+\.models\[\d+\]\.id$/.test(path) ||
+    path === "agents.defaults.model.primary" ||
+    /^agents\.defaults\.model\.fallbacks\[\d+\]$/.test(path) ||
+    /^agents\.defaults\.modelPolicy\.allow\[\d+\]$/.test(path) ||
+    /^agents\.entries\.[^.]+\.model\.primary$/.test(path) ||
+    /^agents\.entries\.[^.]+\.model\.fallbacks\[\d+\]$/.test(path) ||
+    /^agents\.entries\.[^.]+\.modelPolicy\.allow\[\d+\]$/.test(path) ||
+    path === "agents.defaults.subagents.model"
+  );
 }
 
 /** 递归发现白名单外疑似 model-valued 路径；命中 source 时必须阻断。 */
@@ -198,27 +197,32 @@ function findUnknownConfigModelPaths(value, matcher, blockers, path = "", modelC
     if (modelContext && !isKnownConfigModelPath(path)) {
       const match = matcher(value);
       if (match.matched || match.ambiguous) {
-        blockers.push(blocker(
-          "unknown_model_reference_path",
-          "config",
-          "发现 scanner schema 外的模型引用路径",
-          { referenceKey: path },
-        ));
+        blockers.push(
+          blocker(
+            "unknown_model_reference_path",
+            "config",
+            "发现 scanner schema 外的模型引用路径",
+            { referenceKey: path },
+          ),
+        );
       }
     }
     return;
   }
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
-    value.forEach((child, index) => findUnknownConfigModelPaths(child, matcher, blockers, `${path}[${index}]`, modelContext));
+    value.forEach((child, index) => {
+      findUnknownConfigModelPaths(child, matcher, blockers, `${path}[${index}]`, modelContext);
+    });
     return;
   }
   for (const [key, child] of Object.entries(value)) {
     const childPath = path ? `${path}.${key}` : key;
     // model 对象下只继续关注真正承载引用的 id/primary/fallbacks；不能把
     // Provider model 条目的 name="old" 误判成 schema 外模型引用。
-    const childModelContext = /^(?:model(?:id)?|primary|fallbacks)$/i.test(key)
-      || (modelContext && /^(?:id|primary|fallbacks)$/i.test(key));
+    const childModelContext =
+      /^(?:model(?:id)?|primary|fallbacks)$/i.test(key) ||
+      (modelContext && /^(?:id|primary|fallbacks)$/i.test(key));
     findUnknownConfigModelPaths(child, matcher, blockers, childPath, childModelContext);
   }
 }
@@ -232,12 +236,20 @@ async function enumerateConfig(rpc, safeSpec) {
     return {
       rows: [],
       references: [],
-      blockers: [blocker(
-        "config_enumeration_incomplete",
-        "config",
-        `config.get 失败: ${error?.message || error}`,
-      )],
-      meta: { complete: false, count: 0, pagination: "single", endReached: false, fingerprint: fingerprint(null) },
+      blockers: [
+        blocker(
+          "config_enumeration_incomplete",
+          "config",
+          `config.get 失败: ${error?.message || error}`,
+        ),
+      ],
+      meta: {
+        complete: false,
+        count: 0,
+        pagination: "single",
+        endReached: false,
+        fingerprint: fingerprint(null),
+      },
     };
   }
   const parsed = response?.parsed && typeof response.parsed === "object" ? response.parsed : null;
@@ -247,7 +259,13 @@ async function enumerateConfig(rpc, safeSpec) {
       rows: [],
       references: [],
       blockers: [blocker("config_enumeration_incomplete", "config", "config.get 缺少 parsed/hash")],
-      meta: { complete: false, count: 0, pagination: "single", endReached: false, fingerprint: fingerprint(response) },
+      meta: {
+        complete: false,
+        count: 0,
+        pagination: "single",
+        endReached: false,
+        fingerprint: fingerprint(response),
+      },
     };
   }
   const matcher = createModelMatcher(parsed, safeSpec);
@@ -263,22 +281,46 @@ async function enumerateConfig(rpc, safeSpec) {
     // provider defines the same model (common for OpenAI-compatible endpoints).
     if (typeof model?.id !== "string" || model.id !== safeSpec.sourceModelId) return;
     const path = `models.providers.${safeSpec.providerKey}.models[${index}].id`;
-    references.push(makeReference("openclaw.config.v2", "config", path, model.id, safeSpec.model?.id || model.id, {
-      replacePath: `models.providers.${safeSpec.providerKey}.models`,
-      definition: true,
-    }));
+    references.push(
+      makeReference(
+        "openclaw.config.v2",
+        "config",
+        path,
+        model.id,
+        safeSpec.model?.id || model.id,
+        {
+          replacePath: `models.providers.${safeSpec.providerKey}.models`,
+          definition: true,
+        },
+      ),
+    );
     replacePaths.add(`models.providers.${safeSpec.providerKey}.models`);
   });
 
   const defaults = parsed?.agents?.defaults;
-  inspectConfigValue(defaults?.model?.primary, "agents.defaults.model.primary", matcher, references, blockers);
-  (Array.isArray(defaults?.model?.fallbacks) ? defaults.model.fallbacks : []).forEach((value, index) => {
-    const beforeLength = references.length;
-    inspectConfigValue(value, `agents.defaults.model.fallbacks[${index}]`, matcher, references, blockers, {
-      replacePath: "agents.defaults.model.fallbacks",
-    });
-    if (references.length > beforeLength) replacePaths.add("agents.defaults.model.fallbacks");
-  });
+  inspectConfigValue(
+    defaults?.model?.primary,
+    "agents.defaults.model.primary",
+    matcher,
+    references,
+    blockers,
+  );
+  (Array.isArray(defaults?.model?.fallbacks) ? defaults.model.fallbacks : []).forEach(
+    (value, index) => {
+      const beforeLength = references.length;
+      inspectConfigValue(
+        value,
+        `agents.defaults.model.fallbacks[${index}]`,
+        matcher,
+        references,
+        blockers,
+        {
+          replacePath: "agents.defaults.model.fallbacks",
+        },
+      );
+      if (references.length > beforeLength) replacePaths.add("agents.defaults.model.fallbacks");
+    },
+  );
 
   try {
     const defaultPolicy = readDefaultModelPolicyAllow(parsed) || [];
@@ -303,19 +345,21 @@ async function enumerateConfig(rpc, safeSpec) {
         references,
         blockers,
       );
-      (Array.isArray(agent?.model?.fallbacks) ? agent.model.fallbacks : []).forEach((value, fallbackIndex) => {
-        const beforeLength = references.length;
-        const replacePath = `${entryPath}.model.fallbacks`;
-        inspectConfigValue(
-          value,
-          `${entryPath}.model.fallbacks[${fallbackIndex}]`,
-          matcher,
-          references,
-          blockers,
-          { replacePath },
-        );
-        if (references.length > beforeLength) replacePaths.add(replacePath);
-      });
+      (Array.isArray(agent?.model?.fallbacks) ? agent.model.fallbacks : []).forEach(
+        (value, fallbackIndex) => {
+          const beforeLength = references.length;
+          const replacePath = `${entryPath}.model.fallbacks`;
+          inspectConfigValue(
+            value,
+            `${entryPath}.model.fallbacks[${fallbackIndex}]`,
+            matcher,
+            references,
+            blockers,
+            { replacePath },
+          );
+          if (references.length > beforeLength) replacePaths.add(replacePath);
+        },
+      );
 
       const policy = readAgentModelPolicyAllow(parsed, agent.id) || [];
       policy.forEach((value, index) => {
@@ -333,11 +377,13 @@ async function enumerateConfig(rpc, safeSpec) {
     }
   } catch (error) {
     canonicalAgentConfigComplete = false;
-    blockers.push(blocker(
-      error instanceof OpenClawAgentConfigError ? error.code : "invalid_agent_config",
-      "config",
-      "agents.entries/modelPolicy 配置不符合 OpenClaw 2026.8.1 canonical schema",
-    ));
+    blockers.push(
+      blocker(
+        error instanceof OpenClawAgentConfigError ? error.code : "invalid_agent_config",
+        "config",
+        "agents.entries/modelPolicy 配置不符合 OpenClaw 2026.8.1 canonical schema",
+      ),
+    );
   }
 
   inspectConfigValue(
@@ -354,8 +400,9 @@ async function enumerateConfig(rpc, safeSpec) {
     references,
     blockers,
     meta: {
-      complete: canonicalAgentConfigComplete
-        && blockers.every(({ code }) => code !== "config_enumeration_incomplete"),
+      complete:
+        canonicalAgentConfigComplete &&
+        blockers.every(({ code }) => code !== "config_enumeration_incomplete"),
       count: references.length,
       pagination: "single",
       endReached: true,
@@ -368,13 +415,15 @@ async function enumerateConfig(rpc, safeSpec) {
 
 /** 判定页响应是否显式表示可能截断。 */
 function hasTruncationSignal(page, collectionLength, limit) {
-  return page?.hasMore === true
-    || page?.truncated === true
+  return (
+    page?.hasMore === true ||
+    page?.truncated === true ||
     // 新网关用 null 表示末页；只有非空 continuation 才表示还需要下一页。
-    || page?.nextOffset != null
-    || page?.nextCursor != null
-    || (Number.isFinite(page?.total) && page.total > collectionLength)
-    || collectionLength >= limit;
+    page?.nextOffset != null ||
+    page?.nextCursor != null ||
+    (Number.isFinite(page?.total) && page.total > collectionLength) ||
+    collectionLength >= limit
+  );
 }
 
 /**
@@ -457,8 +506,10 @@ async function enumerateSessions(rpc, capabilities) {
       reason = "分页响应缺少 hasMore";
       break;
     }
-    if ((protocol === "offset-v1" && page.nextCursor !== undefined)
-      || (protocol === "cursor-v1" && page.nextOffset !== undefined)) {
+    if (
+      (protocol === "offset-v1" && page.nextCursor !== undefined) ||
+      (protocol === "cursor-v1" && page.nextOffset !== undefined)
+    ) {
       complete = false;
       reason = "Session 分页协议中途切换";
       break;
@@ -473,18 +524,22 @@ async function enumerateSessions(rpc, capabilities) {
       break;
     }
     if (protocol === "offset-v1") {
-      if (!Number.isSafeInteger(page.nextOffset)
-        || page.nextOffset !== position + page.sessions.length) {
+      if (
+        !Number.isSafeInteger(page.nextOffset) ||
+        page.nextOffset !== position + page.sessions.length
+      ) {
         complete = false;
         reason = "Session offset 未前进或协议中途切换";
         break;
       }
       position = page.nextOffset;
     } else {
-      if (page.nextOffset !== undefined
-        || typeof page.nextCursor !== "string"
-        || !page.nextCursor
-        || seenCursors.has(page.nextCursor)) {
+      if (
+        page.nextOffset !== undefined ||
+        typeof page.nextCursor !== "string" ||
+        !page.nextCursor ||
+        seenCursors.has(page.nextCursor)
+      ) {
         complete = false;
         reason = "Session cursor 未前进或协议中途切换";
         break;
@@ -508,7 +563,8 @@ async function enumerateSessions(rpc, capabilities) {
     meta: {
       complete,
       count: rows.length,
-      pagination: protocol === "offset-v1" ? "offset" : protocol === "cursor-v1" ? "cursor" : "legacy-single",
+      pagination:
+        protocol === "offset-v1" ? "offset" : protocol === "cursor-v1" ? "cursor" : "legacy-single",
       endReached,
       fingerprint: fingerprint(rows.map(sessionFingerprintRow)),
     },
@@ -525,22 +581,27 @@ function sessionReference(row, matcher, blockers) {
       assign(match.after);
       changed = true;
     } else if (match.ambiguous) {
-      blockers.push(blocker("ambiguous_model_reference", "sessions", "Session 裸模型 ID 无法消歧", {
-        referenceKey: `${row.key}:${path}`,
-      }));
+      blockers.push(
+        blocker("ambiguous_model_reference", "sessions", "Session 裸模型 ID 无法消歧", {
+          referenceKey: `${row.key}:${path}`,
+        }),
+      );
     }
   };
   if (typeof row.modelOverride === "string" && row.modelOverride) {
     if (typeof row.providerOverride !== "string" || !row.providerOverride) {
       if (row.modelOverride === matcher.sourceModelId) {
-        blockers.push(blocker("ambiguous_model_reference", "sessions", "Session override 缺少 Provider 身份", {
-          referenceKey: `${row.key}:modelOverride`,
-        }));
+        blockers.push(
+          blocker("ambiguous_model_reference", "sessions", "Session override 缺少 Provider 身份", {
+            referenceKey: `${row.key}:modelOverride`,
+          }),
+        );
       }
     } else {
       inspect(`${row.providerOverride}/${row.modelOverride}`, "modelOverride", (value) => {
         const separator = String(value).indexOf("/");
-        after.providerOverride = separator >= 0 ? String(value).slice(0, separator) : row.providerOverride;
+        after.providerOverride =
+          separator >= 0 ? String(value).slice(0, separator) : row.providerOverride;
         after.modelOverride = separator >= 0 ? String(value).slice(separator + 1) : String(value);
       });
     }
@@ -625,10 +686,12 @@ async function enumerateCron(rpc, capabilities) {
       endReached = true;
       break;
     }
-    if (newRows === 0
-      || typeof page.nextCursor !== "string"
-      || !page.nextCursor
-      || seenCursors.has(page.nextCursor)) {
+    if (
+      newRows === 0 ||
+      typeof page.nextCursor !== "string" ||
+      !page.nextCursor ||
+      seenCursors.has(page.nextCursor)
+    ) {
       complete = false;
       reason = "Cron cursor 未前进";
       break;
@@ -669,9 +732,11 @@ function cronReference(job, matcher, blockers) {
       afterContainer.model = modelMatch.after;
       changed = true;
     } else if (modelMatch.ambiguous) {
-      blockers.push(blocker("ambiguous_model_reference", "cron", "Cron 裸模型 ID 无法消歧", {
-        referenceKey: `${job.id}:${prefix}model`,
-      }));
+      blockers.push(
+        blocker("ambiguous_model_reference", "cron", "Cron 裸模型 ID 无法消歧", {
+          referenceKey: `${job.id}:${prefix}model`,
+        }),
+      );
     }
     if (Array.isArray(beforeContainer.fallbacks)) {
       beforeContainer.fallbacks.forEach((value, index) => {
@@ -680,9 +745,11 @@ function cronReference(job, matcher, blockers) {
           afterContainer.fallbacks[index] = match.after;
           changed = true;
         } else if (match.ambiguous) {
-          blockers.push(blocker("ambiguous_model_reference", "cron", "Cron fallback 裸模型 ID 无法消歧", {
-            referenceKey: `${job.id}:${prefix}fallbacks[${index}]`,
-          }));
+          blockers.push(
+            blocker("ambiguous_model_reference", "cron", "Cron fallback 裸模型 ID 无法消歧", {
+              referenceKey: `${job.id}:${prefix}fallbacks[${index}]`,
+            }),
+          );
         }
       });
     }
@@ -698,9 +765,9 @@ function cronReference(job, matcher, blockers) {
 
 /** 判断布尔值、store 数组或 store 映射是否显式声明某项能力。 */
 function declaresStoreCapability(value, store) {
-  return value === true
-    || (Array.isArray(value) && value.includes(store))
-    || value?.[store] === true;
+  return (
+    value === true || (Array.isArray(value) && value.includes(store)) || value?.[store] === true
+  );
 }
 
 /** 判断 store 是否具备 lease 或逐行条件版本，任一都能防止丢更新。 */
@@ -721,8 +788,11 @@ async function scanOpenClawReferences(rpc, safeSpec) {
   // 新增、字段编辑不会迁移或删除已有 Session/Cron 引用。把这些动态行纳入指纹会使无关
   // 聊天的 updatedAt/Token 变化触发 preview_stale，甚至在首个配置写入前锁住表单。
   // 仍保留完整配置指纹：Provider/模型冲突与真正的配置变化必须在首写前拦截。
-  if (safeSpec.kind === "create" || safeSpec.kind === "update"
-    || safeSpec.kind === "update-provider" && !safeSpec.patch?.renameTo) {
+  if (
+    safeSpec.kind === "create" ||
+    safeSpec.kind === "update" ||
+    (safeSpec.kind === "update-provider" && !safeSpec.patch?.renameTo)
+  ) {
     return {
       scannerVersion: OPENCLAW_SCANNER_VERSION,
       stores: { config: configResult.meta },
@@ -745,19 +815,26 @@ async function scanOpenClawReferences(rpc, safeSpec) {
   const cronReferences = cronResult.rows
     .map((job) => cronReference(job, matcher, blockers))
     .filter(Boolean);
-  if (sessionReferences.length > 0 && !hasStoreConcurrency(capabilities, "sessions", sessionReferences)) {
-    blockers.push(blocker(
-      "reference_concurrency_unsupported",
-      "sessions",
-      "Session 引用缺少条件版本或 mutation lease",
-    ));
+  if (
+    sessionReferences.length > 0 &&
+    !hasStoreConcurrency(capabilities, "sessions", sessionReferences)
+  ) {
+    blockers.push(
+      blocker(
+        "reference_concurrency_unsupported",
+        "sessions",
+        "Session 引用缺少条件版本或 mutation lease",
+      ),
+    );
   }
   if (cronReferences.length > 0 && !hasStoreConcurrency(capabilities, "cron", cronReferences)) {
-    blockers.push(blocker(
-      "reference_concurrency_unsupported",
-      "cron",
-      "Cron 引用缺少条件版本或 mutation lease",
-    ));
+    blockers.push(
+      blocker(
+        "reference_concurrency_unsupported",
+        "cron",
+        "Cron 引用缺少条件版本或 mutation lease",
+      ),
+    );
   }
   const stores = {
     config: configResult.meta,
@@ -774,10 +851,16 @@ async function scanOpenClawReferences(rpc, safeSpec) {
       config: stores.config.fingerprint,
       // 完整枚举仍覆盖所有行；首写只取本次会迁移/删除的引用及完整性证明。
       // 新增相关引用、相关行版本/内容变化仍会阻断，无关聊天/定时任务活动不会。
-      sessions: fingerprint({ complete: stores.sessions.complete, endReached: stores.sessions.endReached,
-        rows: sessionReferences.map((reference) => sessionFingerprintRow(reference.before)) }),
-      cron: fingerprint({ complete: stores.cron.complete, endReached: stores.cron.endReached,
-        rows: cronReferences.map((reference) => reference.before) }),
+      sessions: fingerprint({
+        complete: stores.sessions.complete,
+        endReached: stores.sessions.endReached,
+        rows: sessionReferences.map((reference) => sessionFingerprintRow(reference.before)),
+      }),
+      cron: fingerprint({
+        complete: stores.cron.complete,
+        endReached: stores.cron.endReached,
+        rows: cronReferences.map((reference) => reference.before),
+      }),
     },
   };
 }
@@ -822,7 +905,10 @@ async function readConfigReference(rpc, reference) {
 /** config 单项写接口仅供完整 batch 上下文调用，禁止缺 baseHash 的盲写。 */
 async function writeConfigReference(rpc, reference, context = {}) {
   if (!context.baseHash || !context.raw) {
-    throw new OpenClawReferenceError("config_batch_required", "config 引用必须合并为带 baseHash 的原子 patch");
+    throw new OpenClawReferenceError(
+      "config_batch_required",
+      "config 引用必须合并为带 baseHash 的原子 patch",
+    );
   }
   return requestRpc(rpc, "config.patch", {
     raw: context.raw,
@@ -833,7 +919,8 @@ async function writeConfigReference(rpc, reference, context = {}) {
 
 /** config verify 委托调用方提供的批量回读判定，避免单路径解析产生第二套 schema。 */
 async function verifyConfigReference(rpc, reference, context = {}) {
-  if (typeof context.verifyReference === "function") return context.verifyReference(reference, await readConfigReference(rpc, reference));
+  if (typeof context.verifyReference === "function")
+    return context.verifyReference(reference, await readConfigReference(rpc, reference));
   throw new OpenClawReferenceError("config_verify_required", "config verify 需要批量回读判定");
 }
 
@@ -870,8 +957,12 @@ async function readSessionReference(rpc, reference) {
 /** 使用完整 after 行、lease token 与期望版本更新 Session。 */
 async function writeSessionReference(rpc, reference, context = {}) {
   const after = reference.after || {};
-  if (typeof after.providerOverride !== "string" || !after.providerOverride
-    || typeof after.modelOverride !== "string" || !after.modelOverride) {
+  if (
+    typeof after.providerOverride !== "string" ||
+    !after.providerOverride ||
+    typeof after.modelOverride !== "string" ||
+    !after.modelOverride
+  ) {
     throw new OpenClawReferenceError(
       "session_override_required",
       "Session 只允许条件更新显式 providerOverride/modelOverride",
@@ -891,8 +982,10 @@ async function writeSessionReference(rpc, reference, context = {}) {
 /** 回读 Session 并比较完整目标内容 fingerprint。 */
 async function verifySessionReference(rpc, reference, context = {}) {
   const current = await readSessionReference(rpc, reference, context);
-  return current?.providerOverride === reference.after?.providerOverride
-    && current?.modelOverride === reference.after?.modelOverride;
+  return (
+    current?.providerOverride === reference.after?.providerOverride &&
+    current?.modelOverride === reference.after?.modelOverride
+  );
 }
 
 /** 用原始完整行补偿 Session。 */
@@ -926,10 +1019,13 @@ async function writeCronReference(rpc, reference, context = {}) {
 async function verifyCronReference(rpc, reference, context = {}) {
   const response = await readCronReference(rpc, reference, context);
   const current = response?.job ?? response;
-  const sameContainer = (a, b) => stableJson(a?.model) === stableJson(b?.model)
-    && stableJson(a?.fallbacks) === stableJson(b?.fallbacks);
-  return sameContainer(current, reference.after)
-    && sameContainer(current?.payload, reference.after?.payload);
+  const sameContainer = (a, b) =>
+    stableJson(a?.model) === stableJson(b?.model) &&
+    stableJson(a?.fallbacks) === stableJson(b?.fallbacks);
+  return (
+    sameContainer(current, reference.after) &&
+    sameContainer(current?.payload, reference.after?.payload)
+  );
 }
 
 /** 用原始完整 job 补偿 Cron。 */
@@ -982,13 +1078,19 @@ function validateReferenceScanners(scanners) {
       throw new OpenClawReferenceError("invalid_reference_scanner", "scanner 缺少 id/store");
     }
     if (ids.has(scanner.id) || stores.has(scanner.store)) {
-      throw new OpenClawReferenceError("invalid_reference_scanner", `scanner id/store 重复: ${scanner.id}`);
+      throw new OpenClawReferenceError(
+        "invalid_reference_scanner",
+        `scanner id/store 重复: ${scanner.id}`,
+      );
     }
     ids.add(scanner.id);
     stores.add(scanner.store);
     for (const method of SCANNER_METHODS) {
       if (typeof scanner[method] !== "function") {
-        throw new OpenClawReferenceError("invalid_reference_scanner", `${scanner.id} 缺少 ${method}`);
+        throw new OpenClawReferenceError(
+          "invalid_reference_scanner",
+          `${scanner.id} 缺少 ${method}`,
+        );
       }
     }
   }
@@ -1006,14 +1108,18 @@ async function acquireOneLease(rpc, store, ttlMs) {
     lease = await requestRpc(rpc, "references.lease.acquire", { store, ttlMs });
   }
   if (!lease || typeof lease.token !== "string" || !lease.token) {
-    throw new OpenClawReferenceError("reference_lease_invalid", `${store} lease 缺少 token`, { store });
+    throw new OpenClawReferenceError("reference_lease_invalid", `${store} lease 缺少 token`, {
+      store,
+    });
   }
-  const renew = typeof lease.renew === "function"
-    ? () => lease.renew()
-    : () => requestRpc(rpc, "references.lease.renew", { store, token: lease.token, ttlMs });
-  const release = typeof lease.release === "function"
-    ? () => lease.release()
-    : () => requestRpc(rpc, "references.lease.release", { store, token: lease.token });
+  const renew =
+    typeof lease.renew === "function"
+      ? () => lease.renew()
+      : () => requestRpc(rpc, "references.lease.renew", { store, token: lease.token, ttlMs });
+  const release =
+    typeof lease.release === "function"
+      ? () => lease.release()
+      : () => requestRpc(rpc, "references.lease.release", { store, token: lease.token });
   return {
     store,
     token: lease.token,
@@ -1028,15 +1134,17 @@ async function acquireOneLease(rpc, store, ttlMs) {
  * 并在成功/失败路径都逆序 release。references 仅决定 sessions/cron 两类写 store。
  */
 async function acquireReferenceMutationLeases(rpc, references, opts = {}) {
-  const stores = [...new Set(
-    (Array.isArray(references) ? references : [])
-      .map((reference) => reference?.store)
-      .filter((store) => store === "sessions" || store === "cron"),
-  )].sort((a, b) => ["sessions", "cron"].indexOf(a) - ["sessions", "cron"].indexOf(b));
+  const stores = [
+    ...new Set(
+      (Array.isArray(references) ? references : [])
+        .map((reference) => reference?.store)
+        .filter((store) => store === "sessions" || store === "cron"),
+    ),
+  ].sort((a, b) => ["sessions", "cron"].indexOf(a) - ["sessions", "cron"].indexOf(b));
   const capabilities = await readCapabilities(rpc);
-  const leaseStores = stores.filter((store) => (
-    declaresStoreCapability(capabilities.referenceMutationLeases, store)
-  ));
+  const leaseStores = stores.filter((store) =>
+    declaresStoreCapability(capabilities.referenceMutationLeases, store),
+  );
   for (const store of stores) {
     const storeReferences = references.filter((reference) => reference?.store === store);
     if (!hasStoreConcurrency(capabilities, store, storeReferences)) {
@@ -1070,9 +1178,13 @@ async function acquireReferenceMutationLeases(rpc, references, opts = {}) {
       }
     }
     if (errors.length > 0) {
-      throw new OpenClawReferenceError("reference_lease_release_failed", "引用 mutation lease 释放失败", {
-        stores: errors.length,
-      });
+      throw new OpenClawReferenceError(
+        "reference_lease_release_failed",
+        "引用 mutation lease 释放失败",
+        {
+          stores: errors.length,
+        },
+      );
     }
   };
 
@@ -1080,25 +1192,35 @@ async function acquireReferenceMutationLeases(rpc, references, opts = {}) {
     for (const store of leaseStores) {
       const lease = await acquireOneLease(rpc, store, ttlMs);
       lease.renewalTail = Promise.resolve();
-      lease.timer = setInterval(() => {
-        // 同一 lease 的续租串行化，防止慢网络下多个 renew 并发乱序更新 expiresAt。
-        lease.renewalTail = lease.renewalTail.then(() => lease.renew())
-          .then((renewed) => {
-            lease.expiresAt = Number.isFinite(renewed?.expiresAt) ? renewed.expiresAt : Date.now() + ttlMs;
-          })
-          .catch((error) => {
-            heartbeatError ||= new OpenClawReferenceError(
-              "reference_lease_lost",
-              `${store} mutation lease 续租失败`,
-              { store, reason: error?.message || String(error) },
-            );
-          });
-      }, Math.max(5, Math.floor(ttlMs / 3)));
+      lease.timer = setInterval(
+        () => {
+          // 同一 lease 的续租串行化，防止慢网络下多个 renew 并发乱序更新 expiresAt。
+          lease.renewalTail = lease.renewalTail
+            .then(() => lease.renew())
+            .then((renewed) => {
+              lease.expiresAt = Number.isFinite(renewed?.expiresAt)
+                ? renewed.expiresAt
+                : Date.now() + ttlMs;
+            })
+            .catch((error) => {
+              heartbeatError ||= new OpenClawReferenceError(
+                "reference_lease_lost",
+                `${store} mutation lease 续租失败`,
+                { store, reason: error?.message || String(error) },
+              );
+            });
+        },
+        Math.max(5, Math.floor(ttlMs / 3)),
+      );
       if (typeof lease.timer.unref === "function") lease.timer.unref();
       leases.push(lease);
     }
   } catch (error) {
-    try { await releaseAll(); } catch { /* 保留原始 acquire 错误 */ }
+    try {
+      await releaseAll();
+    } catch {
+      /* 保留原始 acquire 错误 */
+    }
     throw error;
   }
 
@@ -1121,16 +1243,21 @@ async function acquireReferenceMutationLeases(rpc, references, opts = {}) {
 
   /** 重扫、比较后执行写回调；无论结果如何都 release。 */
   const run = async (callback) => {
-    if (released) throw new OpenClawReferenceError("reference_lease_released", "mutation lease 已释放");
+    if (released)
+      throw new OpenClawReferenceError("reference_lease_released", "mutation lease 已释放");
     let primaryError = null;
     try {
-      const rescan = typeof opts.rescan === "function"
-        ? await opts.rescan()
-        : opts.safeSpec
-          ? await scanOpenClawReferences(rpc, opts.safeSpec)
-          : null;
+      const rescan =
+        typeof opts.rescan === "function"
+          ? await opts.rescan()
+          : opts.safeSpec
+            ? await scanOpenClawReferences(rpc, opts.safeSpec)
+            : null;
       if (!rescan || !rescan.fingerprints) {
-        throw new OpenClawReferenceError("reference_rescan_required", "取得 lease 后必须重新扫描 fingerprint");
+        throw new OpenClawReferenceError(
+          "reference_rescan_required",
+          "取得 lease 后必须重新扫描 fingerprint",
+        );
       }
       for (const store of stores) {
         const expected = opts.expectedFingerprints?.[store];
@@ -1153,6 +1280,7 @@ async function acquireReferenceMutationLeases(rpc, references, opts = {}) {
       try {
         await releaseAll();
       } catch (releaseError) {
+        // biome-ignore lint/correctness/noUnsafeFinally: intentional fail-closed cleanup check in finally
         if (!primaryError) throw releaseError;
       }
     }

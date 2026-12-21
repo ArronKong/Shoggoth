@@ -10,7 +10,9 @@ const { projectNativeHistory } = require("../app/core/native-chat-ui-projection"
 const { UI_CONTENT_SECURITY_POLICY } = require("../app/ui-content-security");
 const { createPageApiHandler } = require("../app/page-api-handler");
 
-const DIST_DIR = path.resolve(process.env.SHOGGOTH_PAGE_PREVIEW_DIST || path.join(__dirname, "../app/manage-ui/dist"));
+const DIST_DIR = path.resolve(
+  process.env.SHOGGOTH_PAGE_PREVIEW_DIST || path.join(__dirname, "../app/manage-ui/dist"),
+);
 const PORT = Number(process.env.SHOGGOTH_PAGE_PREVIEW_PORT || 18899);
 const PREVIEW_PAGE_ID = process.env.SHOGGOTH_PAGE_PREVIEW_ID || "shoggoth-runtime-report";
 const BACKEND_ID = "shoggoth";
@@ -26,9 +28,15 @@ const BACKEND = {
   surfaces: { chat: true, agents: true },
 };
 const SESSION = {
-  key: SESSION_KEY, kind: "direct", sessionId: "main", backendId: BACKEND_ID,
-  agentId: AGENT_ID, agentName: AGENT.name, label: "Runtime 周报预览",
-  updatedAt: STARTED_AT, status: "ready",
+  key: SESSION_KEY,
+  kind: "direct",
+  sessionId: "main",
+  backendId: BACKEND_ID,
+  agentId: AGENT_ID,
+  agentName: AGENT.name,
+  label: "Runtime 周报预览",
+  updatedAt: STARTED_AT,
+  status: "ready",
 };
 const CHAT_URL = `/#/chat?${new URLSearchParams({ session: SESSION_KEY, backend: BACKEND_ID })}`;
 let theme = "light";
@@ -60,7 +68,8 @@ async function readPreviewJson(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 64 * 1024) throw Object.assign(new Error("Preview request is too large"), { statusCode: 413 });
+    if (size > 64 * 1024)
+      throw Object.assign(new Error("Preview request is too large"), { statusCode: 413 });
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks));
@@ -74,22 +83,38 @@ function previewTurn(page, prompt, runId, timestamp, replyText) {
   const message = (role, content, sequence, offset) => {
     const id = `${runId}:${sequence}`;
     return {
-      id, role, content, timestamp: timestamp + offset,
+      id,
+      role,
+      content,
+      timestamp: timestamp + offset,
       shoggoth: {
-        nativeUiVersion: 1, runId, displayId: `native-run:${runId}`, source: "chat",
-        sourceEventId: id, transcriptSeq: sequence, contextExcluded: false,
+        nativeUiVersion: 1,
+        runId,
+        displayId: `native-run:${runId}`,
+        source: "chat",
+        sourceEventId: id,
+        transcriptSeq: sequence,
+        contextExcluded: false,
       },
     };
   };
-  const introduction = page.id === "shoggoth-runtime-report"
-    ? "我把 4 个 Runtime 整理成了一份可交互的周报。展开卡片后，可以在图表里切换首字延迟和每日成本。预览使用示例数据。"
-    : page.assistantIntro;
+  const introduction =
+    page.id === "shoggoth-runtime-report"
+      ? "我把 4 个 Runtime 整理成了一份可交互的周报。展开卡片后，可以在图表里切换首字延迟和每日成本。预览使用示例数据。"
+      : page.assistantIntro;
   const content = [
     { type: "text", text: replyText ?? introduction },
     {
-      type: "page_artifact", schemaVersion: 1, pageId: page.id, revision: page.revision,
-      sourceEventId: `${runId}:2`, segmentId: `${runId}:page`,
-      title: page.title, summary: page.summary, width: page.width, lang: page.lang,
+      type: "page_artifact",
+      schemaVersion: 1,
+      pageId: page.id,
+      revision: page.revision,
+      sourceEventId: `${runId}:2`,
+      segmentId: `${runId}:page`,
+      title: page.title,
+      summary: page.summary,
+      width: page.width,
+      lang: page.lang,
     },
   ];
   return projectNativeHistory([
@@ -99,48 +124,73 @@ function previewTurn(page, prompt, runId, timestamp, replyText) {
 }
 
 function attachPreviewChat(page, history) {
-  const session = page.id === "shoggoth-runtime-report" ? SESSION : { ...SESSION, label: page.title };
+  const session =
+    page.id === "shoggoth-runtime-report" ? SESSION : { ...SESSION, label: page.title };
   const gatewayReady = {
-    protocol: 4, server: { version: "preview" },
+    protocol: 4,
+    server: { version: "preview" },
     features: { methods: [], events: [], capabilities: [] },
     auth: { role: "operator", scopes: ["operator.read", "operator.write"] },
     policy: { maxPayload: 64 * 1024, maxBufferedBytes: 64 * 1024 },
   };
-  chatSockets.on("connection", socket => {
-    const send = frame => {
+  chatSockets.on("connection", (socket) => {
+    const send = (frame) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
     };
     const event = (name, payload) => send({ type: "event", event: name, payload });
     socket.on("error", () => socket.terminate());
     event("gateway.ready", gatewayReady);
-    socket.on("message", bytes => {
+    socket.on("message", (bytes) => {
       let request;
-      try { request = JSON.parse(bytes.toString()); } catch { return; }
+      try {
+        request = JSON.parse(bytes.toString());
+      } catch {
+        return;
+      }
       if (request?.type !== "req" || typeof request.id !== "string") return;
       const { method, params } = request;
-      const reply = payload => send({ type: "res", id: request.id, ok: true, payload });
+      const reply = (payload) => send({ type: "res", id: request.id, ok: true, payload });
       const correctSession = params?.sessionKey === SESSION_KEY;
       if (method === "agents.list") return reply({ agents: [AGENT] });
       if (method === "sessions.list") return reply({ sessions: [session], hasMore: false });
       if (method === "models.list") return reply({ models: [] });
-      if (method === "chat.history") return reply({
-        messages: correctSession ? history : [], hasMore: false, nextCursor: null, sourceId: `preview:${STARTED_AT}`,
-      });
+      if (method === "chat.history")
+        return reply({
+          messages: correctSession ? history : [],
+          hasMore: false,
+          nextCursor: null,
+          sourceId: `preview:${STARTED_AT}`,
+        });
       if (method === "chat.send" && correctSession && typeof params.message === "string") {
         const operation = params.idempotencyKey;
-        const runId = typeof operation === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,90}$/.test(operation)
-          ? operation : crypto.randomUUID();
-        if (history.some(row => row.shoggoth.runId === runId)) {
+        const runId =
+          typeof operation === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,90}$/.test(operation)
+            ? operation
+            : crypto.randomUUID();
+        if (history.some((row) => row.shoggoth.runId === runId)) {
           return reply({ status: "completed", admissionAccepted: true, runId });
         }
-        const [user, assistant] = previewTurn(page, params.message.slice(0, 4_000), runId, Date.now());
+        const [user, assistant] = previewTurn(
+          page,
+          params.message.slice(0, 4_000),
+          runId,
+          Date.now(),
+        );
         history.push(user, assistant);
         if (history.length > 40) history.splice(0, history.length - 40);
         reply({ status: "started", admissionAccepted: true, runId });
         const payload = { sessionKey: SESSION_KEY, runId };
         event("chat", { ...payload, state: "accepted" });
-        event("chat", { ...payload, state: "delta", replyPhase: "final_answer", message: assistant });
-        setTimeout(() => event("chat", { ...payload, state: "final", message: assistant }), 700).unref();
+        event("chat", {
+          ...payload,
+          state: "delta",
+          replyPhase: "final_answer",
+          message: assistant,
+        });
+        setTimeout(
+          () => event("chat", { ...payload, state: "final", message: assistant }),
+          700,
+        ).unref();
         return;
       }
       reply({});
@@ -153,17 +203,27 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   if (pathname.startsWith("/__api/pages")) {
-    const segs = pathname.replace(/^\/__api\//, "").split("/").filter(Boolean);
+    const segs = pathname
+      .replace(/^\/__api\//, "")
+      .split("/")
+      .filter(Boolean);
     return pageApi.handle(req, res, segs, sendJson);
   }
 
   if (pathname === "/__api/status") {
-    return sendJson(res, 200, { backends: [{ id: BACKEND_ID, connected: true, info: { readyAgentIds: [AGENT_ID] } }] });
+    return sendJson(res, 200, {
+      backends: [{ id: BACKEND_ID, connected: true, info: { readyAgentIds: [AGENT_ID] } }],
+    });
   }
   if (pathname === "/__api/shoggoth/status") {
     return sendJson(res, 200, {
       ok: true,
-      service: { running: true, healthy: true, version: "preview", domainAvailability: { chat: true } },
+      service: {
+        running: true,
+        healthy: true,
+        version: "preview",
+        domainAvailability: { chat: true },
+      },
       background: { supported: false },
     });
   }
@@ -221,7 +281,7 @@ const server = http.createServer(async (req, res) => {
 server.on("upgrade", (req, socket, head) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   if (req.url !== "/__chatws" || req.headers.origin !== origin) return socket.destroy();
-  chatSockets.handleUpgrade(req, socket, head, ws => chatSockets.emit("connection", ws, req));
+  chatSockets.handleUpgrade(req, socket, head, (ws) => chatSockets.emit("connection", ws, req));
 });
 
 async function start() {
@@ -229,7 +289,8 @@ async function start() {
     throw new Error("Run npm run build:manage before opening the preview.");
   }
   let page = await store.getPage(PREVIEW_PAGE_ID);
-  if (!page?.compiledJs) throw new Error(`The built-in preview page ${PREVIEW_PAGE_ID} could not be compiled.`);
+  if (!page?.compiledJs)
+    throw new Error(`The built-in preview page ${PREVIEW_PAGE_ID} could not be compiled.`);
   const history = previewTurn(page, page.agentPrompt, "page-preview-seed", STARTED_AT - 35_000);
   if (process.env.SHOGGOTH_PAGE_PREVIEW_HISTORY === "1" && page.id === "shoggoth-runtime-report") {
     const original = page.source;
@@ -240,17 +301,28 @@ async function start() {
     ];
     for (const [prompt, chats, scheduled] of updates) {
       const total = chats + scheduled;
-      const source = original.replaceAll("412", String(total)).replace("直聊 298 · 定时 114", `直聊 ${chats} · 定时 ${scheduled}`);
+      const source = original
+        .replaceAll("412", String(total))
+        .replace("直聊 298 · 定时 114", `直聊 ${chats} · 定时 ${scheduled}`);
       const saved = await store.savePage({ id: page.id, source, note: prompt });
       if (!saved.ok) throw new Error(JSON.stringify(saved.diagnostics));
       page = saved.page;
-      history.push(...previewTurn(page, prompt, `page-preview-v${page.revision}`, STARTED_AT - (5 - page.revision) * 8_000,
-        `已更新示例周报。现在共 ${total} 个回合，其中直聊 ${chats} 个，定时 ${scheduled} 个。`));
+      history.push(
+        ...previewTurn(
+          page,
+          prompt,
+          `page-preview-v${page.revision}`,
+          STARTED_AT - (5 - page.revision) * 8_000,
+          `已更新示例周报。现在共 ${total} 个回合，其中直聊 ${chats} 个，定时 ${scheduled} 个。`,
+        ),
+      );
     }
   }
   attachPreviewChat(page, history);
   server.listen(PORT, "127.0.0.1", () => {
-    console.log(`Shoggoth Page Chat Preview listening at http://127.0.0.1:${server.address().port}${CHAT_URL}`);
+    console.log(
+      `Shoggoth Page Chat Preview listening at http://127.0.0.1:${server.address().port}${CHAT_URL}`,
+    );
   });
 }
 
@@ -263,7 +335,7 @@ function stop() {
 
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
-void start().catch(async error => {
+void start().catch(async (error) => {
   console.error(error);
   await store.close();
   process.exitCode = 1;

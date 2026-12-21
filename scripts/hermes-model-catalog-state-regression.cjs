@@ -12,40 +12,72 @@ const {
 /** 构造逐 Profile runtime snapshot。 */
 function snapshots(reasoning = false) {
   return new Map([
-    ["bull", {
-      choices: [{ id: "shared", name: "shared", provider: "alpha" }],
-      catalogRows: [{ id: "shared", name: "shared", provider: "alpha", backendId: "hermes", profile: "bull", reasoning }],
-      meta: new Map([[JSON.stringify(["alpha", "shared"]), { reasoning }]]),
-      models: ["shared"],
-      identities: new Set([JSON.stringify(["alpha", "shared"])]),
-    }],
-    ["default", {
-      choices: [
-        { id: "shared", name: "shared", provider: "alpha" },
-        { id: "other", name: "other", provider: "beta" },
-      ],
-      catalogRows: [
-        { id: "shared", name: "shared", provider: "alpha", backendId: "hermes", profile: "default", reasoning },
-        { id: "other", name: "other", provider: "beta", backendId: "hermes", profile: "default" },
-      ],
-      meta: new Map([
-        [JSON.stringify(["alpha", "shared"]), { reasoning }],
-        [JSON.stringify(["beta", "other"]), {}],
-      ]),
-      models: ["shared", "other"],
-      identities: new Set([JSON.stringify(["alpha", "shared"]), JSON.stringify(["beta", "other"])]),
-    }],
+    [
+      "bull",
+      {
+        choices: [{ id: "shared", name: "shared", provider: "alpha" }],
+        catalogRows: [
+          {
+            id: "shared",
+            name: "shared",
+            provider: "alpha",
+            backendId: "hermes",
+            profile: "bull",
+            reasoning,
+          },
+        ],
+        meta: new Map([[JSON.stringify(["alpha", "shared"]), { reasoning }]]),
+        models: ["shared"],
+        identities: new Set([JSON.stringify(["alpha", "shared"])]),
+      },
+    ],
+    [
+      "default",
+      {
+        choices: [
+          { id: "shared", name: "shared", provider: "alpha" },
+          { id: "other", name: "other", provider: "beta" },
+        ],
+        catalogRows: [
+          {
+            id: "shared",
+            name: "shared",
+            provider: "alpha",
+            backendId: "hermes",
+            profile: "default",
+            reasoning,
+          },
+          { id: "other", name: "other", provider: "beta", backendId: "hermes", profile: "default" },
+        ],
+        meta: new Map([
+          [JSON.stringify(["alpha", "shared"]), { reasoning }],
+          [JSON.stringify(["beta", "other"]), {}],
+        ]),
+        models: ["shared", "other"],
+        identities: new Set([
+          JSON.stringify(["alpha", "shared"]),
+          JSON.stringify(["beta", "other"]),
+        ]),
+      },
+    ],
   ]);
 }
 
 const first = buildHermesModelCatalogState(snapshots(false));
-assert.deepEqual(first.modelChoices.map(({ provider, id }) => `${provider}/${id}`), ["alpha/shared", "beta/other"]);
+assert.deepEqual(
+  first.modelChoices.map(({ provider, id }) => `${provider}/${id}`),
+  ["alpha/shared", "beta/other"],
+);
 assert.deepEqual(first.modelsByProfile.get("bull"), ["shared"]);
 assert.deepEqual(first.modelsByProfile.get("default"), ["shared", "other"]);
 assert.equal(first.catalogRevision.length, 64);
 
 const changedMeta = buildHermesModelCatalogState(snapshots(true));
-assert.notEqual(changedMeta.catalogRevision, first.catalogRevision, "reasoning 变化必须推进 revision");
+assert.notEqual(
+  changedMeta.catalogRevision,
+  first.catalogRevision,
+  "reasoning 变化必须推进 revision",
+);
 
 const backend = {
   _modelCatalogEpoch: 3,
@@ -54,8 +86,14 @@ const backend = {
   modelsByProfile: new Map([["default", ["old"]]]),
   modelsByProfileIdentity: new Map(),
   catalogRevision: "old-revision",
-  agents: [{ id: "hermes-bull", fallbacks: ["old"] }, { id: "hermes-default", fallbacks: ["old"] }],
-  profileById: new Map([["hermes-bull", "bull"], ["hermes-default", "default"]]),
+  agents: [
+    { id: "hermes-bull", fallbacks: ["old"] },
+    { id: "hermes-default", fallbacks: ["old"] },
+  ],
+  profileById: new Map([
+    ["hermes-bull", "bull"],
+    ["hermes-default", "default"],
+  ]),
 };
 assert.equal(commitHermesModelCatalogState(backend, first, 2), false, "迟到 epoch 不得提交");
 assert.equal(backend.catalogRevision, "old-revision");

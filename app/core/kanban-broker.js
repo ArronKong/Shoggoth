@@ -35,17 +35,30 @@ function attachKanbanBroker(httpServer, { registry } = {}) {
     }
     if (pathname !== KANBAN_WS_PATH) return; // not ours — leave for any other handler
     // DNS-rebinding guard: loopback-only origin (mirrors chat-broker / static-server).
-    const host = String(req.headers.host || "").trim().replace(/:\d+$/, "").toLowerCase();
+    const host = String(req.headers.host || "")
+      .trim()
+      .replace(/:\d+$/, "")
+      .toLowerCase();
     if (!(host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1")) {
-      try { socket.destroy(); } catch { /* ignore */ }
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
       return;
     }
     // This endpoint is browser-only and injects the private Hermes token into
     // its upstream URL. Require our exact page Origin before reading that token.
     const selfPort = httpServer.address()?.port;
-    if (typeof req.headers.origin !== "string"
-      || !isAllowedBrowserOrigin(req.headers.origin, selfPort)) {
-      try { socket.destroy(); } catch { /* ignore */ }
+    if (
+      typeof req.headers.origin !== "string" ||
+      !isAllowedBrowserOrigin(req.headers.origin, selfPort)
+    ) {
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
       return;
     }
     wss.handleUpgrade(req, socket, head, (client) => bridge(client, req));
@@ -54,25 +67,49 @@ function attachKanbanBroker(httpServer, { registry } = {}) {
   function bridge(client, req) {
     const hermes = registry?.getBackend?.("hermes"); // 走 registry 的「已禁用后端」门，禁用即视作不存在
     let target;
-    try { target = hermes && typeof hermes.getKanbanEventsTarget === "function"
-      ? hermes.getKanbanEventsTarget() : null; }
-    catch { target = null; }
+    try {
+      target =
+        hermes && typeof hermes.getKanbanEventsTarget === "function"
+          ? hermes.getKanbanEventsTarget()
+          : null;
+    } catch {
+      target = null;
+    }
     if (!target || !target.wsUrl) {
-      try { client.close(1011, "kanban events unavailable"); } catch { /* ignore */ }
+      try {
+        client.close(1011, "kanban events unavailable");
+      } catch {
+        /* ignore */
+      }
       return;
     }
 
     let board = "";
-    try { board = new URL(req.url, "http://127.0.0.1").searchParams.get("board") || ""; } catch { /* ignore */ }
+    try {
+      board = new URL(req.url, "http://127.0.0.1").searchParams.get("board") || "";
+    } catch {
+      /* ignore */
+    }
 
     const assertCurrent = () => {
-      if (registry?.getBackend?.("hermes") !== hermes
-        || (target.assertCurrent && target.assertCurrent() !== true)) throw new Error("Hermes event stream retired");
+      if (
+        registry?.getBackend?.("hermes") !== hermes ||
+        (target.assertCurrent && target.assertCurrent() !== true)
+      )
+        throw new Error("Hermes event stream retired");
     };
     let upstream;
     const retire = () => {
-      try { upstream?.terminate(); } catch { /* already closed */ }
-      try { client.close(1011, "kanban events unavailable"); } catch { /* ignore */ }
+      try {
+        upstream?.terminate();
+      } catch {
+        /* already closed */
+      }
+      try {
+        client.close(1011, "kanban events unavailable");
+      } catch {
+        /* ignore */
+      }
     };
     try {
       assertCurrent();
@@ -83,22 +120,56 @@ function attachKanbanBroker(httpServer, { registry } = {}) {
       const outgoing = url.toString();
       assertCurrent();
       upstream = new WebSocket(outgoing);
-    } catch { retire(); return; }
+    } catch {
+      retire();
+      return;
+    }
 
-    upstream.on("open", () => { try { assertCurrent(); } catch { retire(); } });
-    upstream.on("message", (data) => {
-      try { assertCurrent(); } catch { retire(); return; }
-      if (client.readyState === WebSocket.OPEN) {
-        try { client.send(data.toString()); } catch { /* ignore */ }
+    upstream.on("open", () => {
+      try {
+        assertCurrent();
+      } catch {
+        retire();
       }
     });
-    upstream.on("close", () => { try { client.close(); } catch { /* ignore */ } });
-    upstream.on("error", () => { try { client.close(1011, "upstream error"); } catch { /* ignore */ } });
+    upstream.on("message", (data) => {
+      try {
+        assertCurrent();
+      } catch {
+        retire();
+        return;
+      }
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(data.toString());
+        } catch {
+          /* ignore */
+        }
+      }
+    });
+    upstream.on("close", () => {
+      try {
+        client.close();
+      } catch {
+        /* ignore */
+      }
+    });
+    upstream.on("error", () => {
+      try {
+        client.close(1011, "upstream error");
+      } catch {
+        /* ignore */
+      }
+    });
 
     const releaseUpstream = () => {
       // Downstream 已消失时没人再等待优雅握手；直接终止，避免 static server
       // 关闭后遗留一个仍持有事件循环的 Hermes upstream socket。
-      try { upstream.terminate(); } catch { /* already closed */ }
+      try {
+        upstream.terminate();
+      } catch {
+        /* already closed */
+      }
     };
     client.on("close", releaseUpstream);
     client.on("error", releaseUpstream);

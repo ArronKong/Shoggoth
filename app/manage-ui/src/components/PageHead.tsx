@@ -17,7 +17,9 @@ export function PageHead({
     <header className={`page-head ${styles.head}`}>
       <div className={`page-head-titles ${styles.titles}`}>
         <h1 className={`page-head-title ${styles.title}`}>{title}</h1>
-        {subtitle != null && <div className={`page-head-subtitle ${styles.subtitle}`}>{subtitle}</div>}
+        {subtitle != null && (
+          <div className={`page-head-subtitle ${styles.subtitle}`}>{subtitle}</div>
+        )}
       </div>
       {actions != null && <div className={`page-head-actions ${styles.actions}`}>{actions}</div>}
     </header>

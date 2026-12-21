@@ -111,7 +111,9 @@ function ToastList() {
           <Toast.Positioner key={t.id} toast={t} className={styles.toastPositioner}>
             {content}
           </Toast.Positioner>
-        ) : content;
+        ) : (
+          content
+        );
       })}
     </>
   );
@@ -192,7 +194,7 @@ function UiInner({ children }: { children: ReactNode }) {
     if (!request || request.requestId !== requestId) return;
     confirmStateRef.current = null;
     settledConfirmIds.current.delete(requestId);
-    setConfirmState((current) => current?.requestId === requestId ? null : current);
+    setConfirmState((current) => (current?.requestId === requestId ? null : current));
   }, []);
 
   const [promptState, setPromptState] = useState<PromptRequest | null>(null);
@@ -233,7 +235,7 @@ function UiInner({ children }: { children: ReactNode }) {
     if (!request || request.requestId !== requestId) return;
     promptStateRef.current = null;
     settledPromptIds.current.delete(requestId);
-    setPromptState((current) => current?.requestId === requestId ? null : current);
+    setPromptState((current) => (current?.requestId === requestId ? null : current));
   }, []);
   const promptTrimmed = promptValue.trim();
   const promptBlocked = !!promptState?.required && !promptTrimmed;
@@ -273,6 +275,7 @@ function UiInner({ children }: { children: ReactNode }) {
             <div className={styles.modalFoot}>
               {/* 文字小弹窗的动作是 Medium 40 档（设计稿 7111:428/430），比内容弹窗矮一档。 */}
               <button
+                type="button"
                 ref={cancelConfirmBtnRef}
                 className="btn-secondary btn-md"
                 onClick={() => closeConfirm(confirmState?.requestId, false)}
@@ -280,6 +283,7 @@ function UiInner({ children }: { children: ReactNode }) {
                 {confirmState?.cancelLabel || t("common.cancel")}
               </button>
               <button
+                type="button"
                 ref={confirmBtnRef}
                 className={`btn-${confirmState?.confirmVariant ?? (confirmState?.danger ? "danger" : "primary")} btn-md`}
                 onClick={() => closeConfirm(confirmState?.requestId, true)}
@@ -329,7 +333,12 @@ function UiInner({ children }: { children: ReactNode }) {
                   placeholder={promptState?.placeholder}
                   onChange={(e) => setPromptValue(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && !promptBlocked) {
+                    if (
+                      e.key === "Enter" &&
+                      !e.nativeEvent.isComposing &&
+                      e.nativeEvent.keyCode !== 229 &&
+                      !promptBlocked
+                    ) {
                       closePrompt(promptState?.requestId, promptTrimmed);
                     }
                   }}
@@ -338,12 +347,14 @@ function UiInner({ children }: { children: ReactNode }) {
             </div>
             <div className={styles.modalFoot}>
               <button
+                type="button"
                 className="btn-secondary btn-md"
                 onClick={() => closePrompt(promptState?.requestId, null)}
               >
                 {promptState?.cancelLabel || t("common.cancel")}
               </button>
               <button
+                type="button"
                 className="btn-primary btn-md"
                 disabled={promptBlocked}
                 onClick={() => closePrompt(promptState?.requestId, promptTrimmed)}

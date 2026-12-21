@@ -4,9 +4,19 @@ const { fail, fields, validText } = require("./condition-watch-protocol");
 const { computeNextOccurrence } = require("./native-cron-store");
 
 function normalizeDailyDigest(input) {
-  if (!fields(input, ["at", "timeZone"]) || !validText(input.at, 5) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(input.at)
-    || !validText(input.timeZone, 80) || !/^[A-Za-z][\w/+-]*$/u.test(input.timeZone)) fail();
-  try { new Intl.DateTimeFormat("en", { timeZone: input.timeZone }); } catch { fail(); }
+  if (
+    !fields(input, ["at", "timeZone"]) ||
+    !validText(input.at, 5) ||
+    !/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(input.at) ||
+    !validText(input.timeZone, 80) ||
+    !/^[A-Za-z][\w/+-]*$/u.test(input.timeZone)
+  )
+    fail();
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: input.timeZone });
+  } catch {
+    fail();
+  }
   return { at: input.at, timeZone: input.timeZone };
 }
 
@@ -26,8 +36,13 @@ function dailyCutoff({ at, timeZone }, now) {
 }
 
 function aggregate(previous, event, gap) {
-  const stats = { hits: (previous?.hits ?? 0) + 1, entries: (previous?.entries ?? 0) + (event.evidence.count ?? 0),
-    lastAt: event.createdAt, lastNote: event.review.note, gap: Boolean(previous?.gap || gap || event.evidence.gap) };
+  const stats = {
+    hits: (previous?.hits ?? 0) + 1,
+    entries: (previous?.entries ?? 0) + (event.evidence.count ?? 0),
+    lastAt: event.createdAt,
+    lastNote: event.review.note,
+    gap: Boolean(previous?.gap || gap || event.evidence.gap),
+  };
   const offer = event.evidence.offer;
   if (offer) {
     stats.low = Math.min(previous?.low ?? offer.amount, offer.amount);
@@ -38,14 +53,35 @@ function aggregate(previous, event, gap) {
 }
 
 function dailySummary(definition, event) {
-  const { dailyDigest: { timeZone }, source } = definition;
+  const {
+    dailyDigest: { timeZone },
+    source,
+  } = definition;
   const { dailyStats: stats, batch } = event;
-  const format = new Intl.DateTimeFormat("zh-CN", { timeZone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const facts = [`每日汇总 · 截至 ${format.format(batch.until)}（${timeZone}），共命中 ${stats.hits} 次。`];
+  const format = new Intl.DateTimeFormat("zh-CN", {
+    timeZone,
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const facts = [
+    `每日汇总 · 截至 ${format.format(batch.until)}（${timeZone}），共命中 ${stats.hits} 次。`,
+  ];
   if (source.kind === "product_offer") {
-    const formatter = new Intl.NumberFormat("zh-CN", { style: "currency", currency: source.currency });
-    const price = value => formatter.format(value / 10 ** formatter.resolvedOptions().maximumFractionDigits);
-    facts.push("命中时的报价为 " + price(stats.low) + (stats.high !== stats.low ? " 至 " + price(stats.high) : "") + "。");
+    const formatter = new Intl.NumberFormat("zh-CN", {
+      style: "currency",
+      currency: source.currency,
+    });
+    const price = (value) =>
+      formatter.format(value / 10 ** formatter.resolvedOptions().maximumFractionDigits);
+    facts.push(
+      "命中时的报价为 " +
+        price(stats.low) +
+        (stats.high !== stats.low ? " 至 " + price(stats.high) : "") +
+        "。",
+    );
     if (stats.anomalous) facts.push("部分标价疑似异常。");
   } else if (stats.entries) {
     const unit = { directory: "个新文件", log_file: "行日志", feed: "条新内容" }[source.kind];

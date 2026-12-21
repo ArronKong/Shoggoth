@@ -14,7 +14,10 @@ const read = (relativePath) => fs.readFileSync(path.join(ROOT, relativePath), "u
 const tests = [
   function hermesFallsBackToEstimatedWhenActualAggregateIsZero() {
     const backend = new HermesBackend({});
-    assert.equal(backend._usageCost({ actual_cost: 0, estimated_cost: 0.0860030192 }), 0.0860030192);
+    assert.equal(
+      backend._usageCost({ actual_cost: 0, estimated_cost: 0.0860030192 }),
+      0.0860030192,
+    );
   },
   function hermesPrefersNonZeroActualCost() {
     const backend = new HermesBackend({});
@@ -30,9 +33,15 @@ const tests = [
     const totalIndex = source.indexOf('t("usage.totalTokens")');
     const costIndex = source.indexOf('className="usage-cost-summary"', totalIndex);
     const gridIndex = source.indexOf('className="usage-stat-grid"', totalIndex);
-    assert.ok(totalIndex >= 0 && costIndex > totalIndex && gridIndex > costIndex, "成本应位于总 token 与分项统计之间");
+    assert.ok(
+      totalIndex >= 0 && costIndex > totalIndex && gridIndex > costIndex,
+      "成本应位于总 token 与分项统计之间",
+    );
     assert.match(source.slice(costIndex, gridIndex), /t\("usage\.totalCost"\)/);
-    assert.match(source.slice(costIndex, gridIndex), /CountUp value=\{tot\?\.totalCost \?\? 0\} fmt=\{fmtCost\}/);
+    assert.match(
+      source.slice(costIndex, gridIndex),
+      /CountUp value=\{tot\?\.totalCost \?\? 0\} fmt=\{fmtCost\}/,
+    );
   },
   function costLabelIsLocalized() {
     assert.match(read("app/manage-ui/src/i18n/locales/zh-CN.ts"), /totalCost:\s*"成本"/);

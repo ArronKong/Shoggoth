@@ -37,24 +37,43 @@ const APPROVAL_METHODS = new Set([
   "execCommandApproval",
 ]);
 
-const PROMPT_METHODS = new Set([
-  "item/tool/requestUserInput",
-  "mcpServer/elicitation/request",
-]);
+const PROMPT_METHODS = new Set(["item/tool/requestUserInput", "mcpServer/elicitation/request"]);
 
 const ACCOUNT_AUTH_MODES = new Set([
-  "apikey", "chatgpt", "chatgptAuthTokens", "headers", "agentIdentity",
-  "personalAccessToken", "bedrockApiKey",
+  "apikey",
+  "chatgpt",
+  "chatgptAuthTokens",
+  "headers",
+  "agentIdentity",
+  "personalAccessToken",
+  "bedrockApiKey",
 ]);
 const ACCOUNT_PLAN_TYPES = new Set([
-  "free", "go", "plus", "pro", "prolite", "team",
-  "self_serve_business_prolite", "self_serve_business_usage_based", "business", "ent26",
-  "enterprise_cbp_automation", "enterprise_cbp_usage_based", "enterprise",
-  "edu", "edu_plus", "edu_pro", "unknown",
+  "free",
+  "go",
+  "plus",
+  "pro",
+  "prolite",
+  "team",
+  "self_serve_business_prolite",
+  "self_serve_business_usage_based",
+  "business",
+  "ent26",
+  "enterprise_cbp_automation",
+  "enterprise_cbp_usage_based",
+  "enterprise",
+  "edu",
+  "edu_plus",
+  "edu_pro",
+  "unknown",
 ]);
 const TOKEN_USAGE_FIELDS = Object.freeze([
-  "totalTokens", "inputTokens", "cachedInputTokens", "cacheWriteInputTokens",
-  "outputTokens", "reasoningOutputTokens",
+  "totalTokens",
+  "inputTokens",
+  "cachedInputTokens",
+  "cacheWriteInputTokens",
+  "outputTokens",
+  "reasoningOutputTokens",
 ]);
 const RATE_LIMIT_REACHED_TYPES = new Set([
   "rate_limit_reached",
@@ -89,9 +108,10 @@ function base(message, options) {
   const params = message?.params && typeof message.params === "object" ? message.params : {};
   const item = params.item && typeof params.item === "object" ? params.item : {};
   return {
-    method: typeof message?.method === "string"
-      ? redactDiagnostic(message.method, options.registeredSecrets).slice(0, 96)
-      : "<invalid>",
+    method:
+      typeof message?.method === "string"
+        ? redactDiagnostic(message.method, options.registeredSecrets).slice(0, 96)
+        : "<invalid>",
     threadId: safeId(params.threadId ?? params.thread?.id, options),
     turnId: safeId(params.turnId ?? params.turn?.id, options),
     itemId: safeId(params.itemId ?? item.id, options),
@@ -109,8 +129,8 @@ function tokenUsage(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const normalized = {};
   for (const field of TOKEN_USAGE_FIELDS) {
-    const candidate = field === "cacheWriteInputTokens" && value[field] === undefined
-      ? 0 : value[field];
+    const candidate =
+      field === "cacheWriteInputTokens" && value[field] === undefined ? 0 : value[field];
     if (!Number.isSafeInteger(candidate) || candidate < 0) return null;
     normalized[field] = candidate;
   }
@@ -118,32 +138,56 @@ function tokenUsage(value) {
 }
 
 function safeFutureResetAt(value, now) {
-  if (!Number.isSafeInteger(value) || value < 0
-    || value > Math.floor(Number.MAX_SAFE_INTEGER / 1_000)) return null;
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > Math.floor(Number.MAX_SAFE_INTEGER / 1_000)
+  )
+    return null;
   const retryAt = value * 1_000;
   return retryAt > now && retryAt - now <= MAX_ACCOUNT_BACKOFF_MS ? retryAt : null;
 }
 
 function accountCreditsAvailable(value) {
   const credits = value?.credits;
-  return credits && typeof credits === "object" && !Array.isArray(credits)
-    && (credits.hasCredits === true || credits.unlimited === true);
+  return (
+    credits &&
+    typeof credits === "object" &&
+    !Array.isArray(credits) &&
+    (credits.hasCredits === true || credits.unlimited === true)
+  );
 }
 
 function accountRateLimitsAvailable(value) {
   // Rolling notifications are sparse: missing metadata is not recovery.
-  if (!value || value.spendControlReached !== false || value.rateLimitReachedType !== null) return false;
+  if (!value || value.spendControlReached !== false || value.rateLimitReachedType !== null)
+    return false;
   if (accountCreditsAvailable(value)) return true;
   if (value.primary === undefined || value.secondary === undefined) return false;
   const windows = [value.primary, value.secondary].filter((window) => window !== null);
-  return windows.length > 0 && windows.every((window) => window && !Array.isArray(window)
-    && typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent)
-    && window.usedPercent >= 0 && window.usedPercent < 100);
+  return (
+    windows.length > 0 &&
+    windows.every(
+      (window) =>
+        window &&
+        !Array.isArray(window) &&
+        typeof window.usedPercent === "number" &&
+        Number.isFinite(window.usedPercent) &&
+        window.usedPercent >= 0 &&
+        window.usedPercent < 100,
+    )
+  );
 }
 
 function accountRateLimitRetryAt(value, now = Date.now()) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || !Number.isSafeInteger(now) || now < 0) return null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    !Number.isSafeInteger(now) ||
+    now < 0
+  )
+    return null;
   const windows = [value.primary, value.secondary].filter(
     (window) => window && typeof window === "object" && !Array.isArray(window),
   );
@@ -152,13 +196,21 @@ function accountRateLimitRetryAt(value, now = Date.now()) {
   // in that case let the runtime report an actual restriction or Retry-After.
   const reached = RATE_LIMIT_REACHED_TYPES.has(value.rateLimitReachedType);
   const noCredits = value.credits?.hasCredits === false && value.credits?.unlimited === false;
-  const exhaustedResets = (reached || noCredits ? windows : []).filter(
-    (window) => typeof window.usedPercent === "number"
-      && Number.isFinite(window.usedPercent) && window.usedPercent >= 100,
-  ).map((window) => safeFutureResetAt(window.resetsAt, now)).filter(Number.isSafeInteger);
-  if (value.spendControlReached === true
-    && value.individualLimit && typeof value.individualLimit === "object"
-    && !Array.isArray(value.individualLimit)) {
+  const exhaustedResets = (reached || noCredits ? windows : [])
+    .filter(
+      (window) =>
+        typeof window.usedPercent === "number" &&
+        Number.isFinite(window.usedPercent) &&
+        window.usedPercent >= 100,
+    )
+    .map((window) => safeFutureResetAt(window.resetsAt, now))
+    .filter(Number.isSafeInteger);
+  if (
+    value.spendControlReached === true &&
+    value.individualLimit &&
+    typeof value.individualLimit === "object" &&
+    !Array.isArray(value.individualLimit)
+  ) {
     const spendReset = safeFutureResetAt(value.individualLimit.resetsAt, now);
     if (spendReset !== null) exhaustedResets.push(spendReset);
   }
@@ -176,9 +228,11 @@ function accountRateLimitRetryAt(value, now = Date.now()) {
 
 function accountRateLimitErrorCode(value, now) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  if (value.spendControlReached === true
-    && (value.individualLimit?.resetsAt == null
-      || safeFutureResetAt(value.individualLimit.resetsAt, now) !== null)) {
+  if (
+    value.spendControlReached === true &&
+    (value.individualLimit?.resetsAt == null ||
+      safeFutureResetAt(value.individualLimit.resetsAt, now) !== null)
+  ) {
     return "RUNTIME_SPENDING_LIMIT_REACHED";
   }
   const reached = RATE_LIMIT_REACHED_TYPES.has(value.rateLimitReachedType);
@@ -186,16 +240,24 @@ function accountRateLimitErrorCode(value, now) {
     return "RUNTIME_QUOTA_EXHAUSTED";
   }
   const noCredits = value.credits?.hasCredits === false && value.credits?.unlimited === false;
-  const exhausted = [value.primary, value.secondary].some((window) => window
-    && typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent)
-    && window.usedPercent >= 100
-    && (window.resetsAt == null || safeFutureResetAt(window.resetsAt, now) !== null));
+  const exhausted = [value.primary, value.secondary].some(
+    (window) =>
+      window &&
+      typeof window.usedPercent === "number" &&
+      Number.isFinite(window.usedPercent) &&
+      window.usedPercent >= 100 &&
+      (window.resetsAt == null || safeFutureResetAt(window.resetsAt, now) !== null),
+  );
   return exhausted && (reached || noCredits) ? "RUNTIME_QUOTA_EXHAUSTED" : null;
 }
 
 function threadUsageResponseId(identifiers, totalUsage) {
-  if (typeof identifiers.threadId !== "string" || typeof identifiers.turnId !== "string"
-    || totalUsage === null) return undefined;
+  if (
+    typeof identifiers.threadId !== "string" ||
+    typeof identifiers.turnId !== "string" ||
+    totalUsage === null
+  )
+    return undefined;
   const fingerprint = JSON.stringify([
     identifiers.threadId,
     identifiers.turnId,
@@ -286,17 +348,22 @@ function normalizeCodexEvent(message, rawOptions = {}) {
   const identifiers = base(message, options);
   const params = message?.params && typeof message.params === "object" ? message.params : {};
   const method = identifiers.method;
-  const known = (type, extra = {}) => safeSnapshot(
-    compact({ known: true, type, ...identifiers, ...extra }),
-    { ...options, preserveConversationText: ["text", "text_delta"].includes(type) },
-  );
+  const known = (type, extra = {}) =>
+    safeSnapshot(compact({ known: true, type, ...identifiers, ...extra }), {
+      ...options,
+      preserveConversationText: ["text", "text_delta"].includes(type),
+    });
 
   if (method === "item/agentMessage/delta") {
-    return known("text_delta", { delta: typeof params.delta === "string" ? params.delta : "",
-      ...(["commentary", "final_answer"].includes(params.phase) ? { phase: params.phase } : {}) });
+    return known("text_delta", {
+      delta: typeof params.delta === "string" ? params.delta : "",
+      ...(["commentary", "final_answer"].includes(params.phase) ? { phase: params.phase } : {}),
+    });
   }
   if (method === "item/reasoning/textDelta" || method === "item/reasoning/summaryTextDelta") {
-    return known("reasoning_delta", { delta: typeof params.delta === "string" ? params.delta : "" });
+    return known("reasoning_delta", {
+      delta: typeof params.delta === "string" ? params.delta : "",
+    });
   }
   if (method === "item/reasoning/summaryPartAdded") {
     return known("reasoning", { summaryIndex: params.summaryIndex });
@@ -310,38 +377,58 @@ function normalizeCodexEvent(message, rawOptions = {}) {
   if (method === "item/started" || method === "item/completed") {
     const item = params.item && typeof params.item === "object" ? params.item : null;
     if (method === "item/completed" && item?.type === "contextCompaction") {
-      return known("context_compacted", { compactionId: safeId(item.id, options) ?? identifiers.turnId });
+      return known("context_compacted", {
+        compactionId: safeId(item.id, options) ?? identifiers.turnId,
+      });
     }
     if (item?.type === "reasoning") {
       // Some Responses providers stream public reasoning text but return an
       // empty summary array. Prefer a real summary, then the native public
       // content; [] must not erase the steps already shown during the turn.
-      const hasSummary = Array.isArray(item.summary)
-        && item.summary.some(text => typeof text === "string" && text.trim());
-      return known("reasoning", { itemId: safeId(item.id, options),
-        reasoning: hasSummary ? item.summary : item.content ?? item.summary ?? [] });
+      const hasSummary =
+        Array.isArray(item.summary) &&
+        item.summary.some((text) => typeof text === "string" && text.trim());
+      return known("reasoning", {
+        itemId: safeId(item.id, options),
+        reasoning: hasSummary ? item.summary : (item.content ?? item.summary ?? []),
+      });
     }
     if (item?.type === "plan") {
       return known("plan", { itemId: safeId(item.id, options), text: item.text ?? "" });
     }
     if (item?.type === "agentMessage") {
-      const full = require("./context-tool-content").contextToolContent({ text: item.text ?? "" }, options.registeredSecrets);
-      return { ...known("text", {
-        itemId: safeId(item.id, options),
-        text: item.text ?? "",
-        // A completed commentary item seals the live bubble before the next
-        // answer streams. Dropping this phase concatenates both until history
-        // reloads on turn completion and suddenly splits the visible reply.
-        ...(["commentary", "final_answer"].includes(item.phase)
-          ? { [method === "item/started" ? "itemPhase" : "phase"]: item.phase } : {}),
-      }), ...(full.contextTool ? { contextText: full.contextTool.text } : { contextIncomplete: true }) };
+      const full = require("./context-tool-content").contextToolContent(
+        { text: item.text ?? "" },
+        options.registeredSecrets,
+      );
+      return {
+        ...known("text", {
+          itemId: safeId(item.id, options),
+          text: item.text ?? "",
+          // A completed commentary item seals the live bubble before the next
+          // answer streams. Dropping this phase concatenates both until history
+          // reloads on turn completion and suddenly splits the visible reply.
+          ...(["commentary", "final_answer"].includes(item.phase)
+            ? { [method === "item/started" ? "itemPhase" : "phase"]: item.phase }
+            : {}),
+        }),
+        ...(full.contextTool
+          ? { contextText: full.contextTool.text }
+          : { contextIncomplete: true }),
+      };
     }
     if (item && TOOL_ITEM_TYPES.has(item.type)) {
-      return { ...known(method === "item/started" ? "tool_start" : "tool_result", {
-        itemId: safeId(item.id, options),
-        toolCallId: safeId(item.id, options),
-        tool: toolDescriptor(item),
-      }), ...require("./context-tool-content").contextToolContent(toolDescriptor(item), options.registeredSecrets) };
+      return {
+        ...known(method === "item/started" ? "tool_start" : "tool_result", {
+          itemId: safeId(item.id, options),
+          toolCallId: safeId(item.id, options),
+          tool: toolDescriptor(item),
+        }),
+        ...require("./context-tool-content").contextToolContent(
+          toolDescriptor(item),
+          options.registeredSecrets,
+        ),
+      };
     }
   }
   if (TOOL_UPDATE_METHODS.has(method)) {
@@ -394,14 +481,23 @@ function normalizeCodexEvent(message, rawOptions = {}) {
       turnId: safeId(params.turn?.id ?? params.turnId, options),
       status: params.turn?.status ?? "completed",
       ...(["failed", "interrupted"].includes(params.turn?.status)
-        ? { failure: runtimeFailureDetail(params.turn.error, options.registeredSecrets) } : {}),
+        ? { failure: runtimeFailureDetail(params.turn.error, options.registeredSecrets) }
+        : {}),
       // Only explicit native status/identity can prove a live turn ended when
       // canonical history is unavailable; a default status is not evidence.
-      terminalEvidence: typeof params.turn?.id === "string"
-        && ["completed", "failed", "interrupted", "canceled"].includes(params.turn?.status)
-        ? compact({ id: safeId(params.turn.id, options), status: params.turn.status,
-          error: ["unauthorized", "usageLimitExceeded", "serverOverloaded"].includes(params.turn.error?.codexErrorInfo)
-            ? { codexErrorInfo: params.turn.error.codexErrorInfo } : undefined }) : undefined,
+      terminalEvidence:
+        typeof params.turn?.id === "string" &&
+        ["completed", "failed", "interrupted", "canceled"].includes(params.turn?.status)
+          ? compact({
+              id: safeId(params.turn.id, options),
+              status: params.turn.status,
+              error: ["unauthorized", "usageLimitExceeded", "serverOverloaded"].includes(
+                params.turn.error?.codexErrorInfo,
+              )
+                ? { codexErrorInfo: params.turn.error.codexErrorInfo }
+                : undefined,
+            })
+          : undefined,
     });
   }
   if (method === "thread/tokenUsage/updated") {
@@ -412,11 +508,15 @@ function normalizeCodexEvent(message, rawOptions = {}) {
       responseId,
       usage: responseId === undefined ? null : usage,
       contextUsedTokens: usage?.totalTokens ?? null,
-      modelContextWindow: Number.isSafeInteger(params.tokenUsage?.modelContextWindow)
-        && params.tokenUsage.modelContextWindow > 0 ? params.tokenUsage.modelContextWindow : null,
+      modelContextWindow:
+        Number.isSafeInteger(params.tokenUsage?.modelContextWindow) &&
+        params.tokenUsage.modelContextWindow > 0
+          ? params.tokenUsage.modelContextWindow
+          : null,
     });
   }
-  if (method === "thread/compacted") return known("context_compacted", { compactionId: identifiers.turnId });
+  if (method === "thread/compacted")
+    return known("context_compacted", { compactionId: identifiers.turnId });
   if (method === "rawResponse/completed") {
     // 该通知在 Codex 协议中明确标记为 internal-only。保留安全诊断摘要，
     // 但只用公开的 thread/tokenUsage/updated 写入统计，避免两种事件重复计量。
@@ -444,7 +544,9 @@ function normalizeCodexEvent(message, rawOptions = {}) {
     const errorCode = accountRateLimitErrorCode(params.rateLimits, now);
     if (errorCode !== null) return known("account_unavailable", { retryAt, errorCode });
     if (retryAt !== null) return known("account_backoff", { retryAt });
-    return known(accountRateLimitsAvailable(params.rateLimits) ? "account_available" : "account_rate_limits");
+    return known(
+      accountRateLimitsAvailable(params.rateLimits) ? "account_available" : "account_rate_limits",
+    );
   }
   // The native retry notice is diagnostic. The turn/completed event carries
   // the final failure if the request never recovers.
@@ -458,7 +560,9 @@ function normalizeCodexEvent(message, rawOptions = {}) {
     return known("error", { severity: "warning", errorCode: "CODEX_WARNING" });
   }
   const diagnostic = unknownDiagnostic(message, options, identifiers);
-  return containsRegisteredSecret(JSON.stringify(diagnostic), options.registeredSecrets) ? {} : diagnostic;
+  return containsRegisteredSecret(JSON.stringify(diagnostic), options.registeredSecrets)
+    ? {}
+    : diagnostic;
 }
 
 module.exports = {

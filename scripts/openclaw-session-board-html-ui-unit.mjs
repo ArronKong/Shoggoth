@@ -8,47 +8,81 @@ import os from "node:os";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const sourcePath = path.join(root, "app/manage-ui/src/pages/chat-session-board/sessionBoardWidgetHost.ts");
-const componentPath = path.join(root, "app/manage-ui/src/pages/chat-session-board/SessionBoardHtmlWidget.tsx");
+const sourcePath = path.join(
+  root,
+  "app/manage-ui/src/pages/chat-session-board/sessionBoardWidgetHost.ts",
+);
+const componentPath = path.join(
+  root,
+  "app/manage-ui/src/pages/chat-session-board/SessionBoardHtmlWidget.tsx",
+);
 const preloadPath = path.join(root, "app/preload.js");
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-board-html-ui-"));
 const outFile = path.join(outDir, "host.cjs");
 
 try {
-  execFileSync(path.join(root, "app/manage-ui/node_modules/.bin/esbuild"), [
-    sourcePath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outFile}`,
-  ], { stdio: "pipe" });
+  execFileSync(
+    path.join(root, "app/manage-ui/node_modules/.bin/esbuild"),
+    [sourcePath, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outFile}`],
+    { stdio: "pipe" },
+  );
   const host = createRequire(import.meta.url)(outFile);
   const ticketId = "T".repeat(43);
   const nonce = "N".repeat(32);
   const widget = {
-    name: "weather", tabId: "main", content: { kind: "html", supported: false },
-    grantState: "none", revision: 4, instanceId: "a".repeat(32),
-    sizeW: 6, sizeH: 4, position: 0,
+    name: "weather",
+    tabId: "main",
+    content: { kind: "html", supported: false },
+    grantState: "none",
+    revision: 4,
+    instanceId: "a".repeat(32),
+    sizeW: 6,
+    sizeH: 4,
+    position: 0,
   };
   const calls = [];
   global.window = {
     openclawDesktop: {
       async mintSessionBoardHtmlWidget(...args) {
         calls.push(["mint", ...args]);
-        return { ok: true, value: {
-          frameUrl: `http://127.0.0.1:43123/v1/board-widget/${ticketId}`,
-          ticketId, nonce,
-          widgetIdentity: { name: widget.name, revision: widget.revision, instanceId: widget.instanceId },
-        } };
+        return {
+          ok: true,
+          value: {
+            frameUrl: `http://127.0.0.1:43123/v1/board-widget/${ticketId}`,
+            ticketId,
+            nonce,
+            widgetIdentity: {
+              name: widget.name,
+              revision: widget.revision,
+              instanceId: widget.instanceId,
+            },
+          },
+        };
       },
-      async readySessionBoardHtmlWidget(...args) { calls.push(["ready", ...args]); return { ok: true, value: { ready: true } }; },
-      async revokeSessionBoardHtmlWidget(...args) { calls.push(["revoke", ...args]); return { ok: true, value: { revoked: true } }; },
+      async readySessionBoardHtmlWidget(...args) {
+        calls.push(["ready", ...args]);
+        return { ok: true, value: { ready: true } };
+      },
+      async revokeSessionBoardHtmlWidget(...args) {
+        calls.push(["revoke", ...args]);
+        return { ok: true, value: { revoked: true } };
+      },
     },
   };
   assert.equal(host.hostableSessionBoardWidget(widget), true);
   assert.equal(host.hostableSessionBoardWidget({ ...widget, grantState: "pending" }), false);
-  assert.equal(host.hostableSessionBoardWidget({ ...widget, content: { kind: "plugin", supported: false } }), false);
+  assert.equal(
+    host.hostableSessionBoardWidget({ ...widget, content: { kind: "plugin", supported: false } }),
+    false,
+  );
   const lease = await host.mintSessionBoardWidget("openclaw", "main", "agent:main:main", widget);
   assert.equal(lease.ticketId, ticketId);
   await host.markSessionBoardWidgetReady(lease);
   await host.revokeSessionBoardWidget(ticketId);
-  assert.deepEqual(calls.map(([kind]) => kind), ["mint", "ready", "revoke"]);
+  assert.deepEqual(
+    calls.map(([kind]) => kind),
+    ["mint", "ready", "revoke"],
+  );
   assert.equal(host.clampSessionBoardWidgetHeight(-100), 160);
   assert.equal(host.clampSessionBoardWidgetHeight(5000), 1200);
 
@@ -56,8 +90,13 @@ try {
     ok: true,
     value: {
       frameUrl: `http://evil.example/v1/board-widget/${ticketId}`,
-      ticketId, nonce,
-      widgetIdentity: { name: widget.name, revision: widget.revision, instanceId: widget.instanceId },
+      ticketId,
+      nonce,
+      widgetIdentity: {
+        name: widget.name,
+        revision: widget.revision,
+        instanceId: widget.instanceId,
+      },
     },
   });
   await assert.rejects(
@@ -67,7 +106,9 @@ try {
 
   function deferred() {
     let resolve;
-    const promise = new Promise((done) => { resolve = done; });
+    const promise = new Promise((done) => {
+      resolve = done;
+    });
     return { promise, resolve };
   }
 
@@ -80,10 +121,18 @@ try {
     let failureCount = 0;
     let revokeCount = 0;
     class FakePort {
-      constructor() { this.peer = null; this.listener = null; this.closed = false; }
-      addEventListener(type, listener) { if (type === "message") this.listener = listener; }
+      constructor() {
+        this.peer = null;
+        this.listener = null;
+        this.closed = false;
+      }
+      addEventListener(type, listener) {
+        if (type === "message") this.listener = listener;
+      }
       start() {}
-      close() { this.closed = true; }
+      close() {
+        this.closed = true;
+      }
       postMessage(data) {
         if (!this.closed && !this.peer?.closed) this.peer?.listener?.({ data, ports: [] });
       }
@@ -97,8 +146,12 @@ try {
       }
     };
     global.MutationObserver = class {
-      observe() { order.push("observe-theme"); }
-      disconnect() { order.push("disconnect-theme"); }
+      observe() {
+        order.push("observe-theme");
+      }
+      disconnect() {
+        order.push("disconnect-theme");
+      }
     };
     global.document = { documentElement: {} };
     const contentWindow = {
@@ -110,14 +163,22 @@ try {
     const frameListeners = new Map();
     const frame = {
       contentWindow,
-      addEventListener(type, listener) { frameListeners.set(type, listener); },
-      removeEventListener(type) { frameListeners.delete(type); },
+      addEventListener(type, listener) {
+        frameListeners.set(type, listener);
+      },
+      removeEventListener(type) {
+        frameListeners.delete(type);
+      },
       setAttribute(name, value) {
         order.push(`set-${name}`);
         assert.equal(name, "src");
         assert.equal(value, lease.frameUrl);
         const listener = windowListeners.get("message");
-        assert.equal(typeof listener, "function", "bootstrap listener must exist before src is assigned");
+        assert.equal(
+          typeof listener,
+          "function",
+          "bootstrap listener must exist before src is assigned",
+        );
         listener({
           source: contentWindow,
           origin: "null",
@@ -134,18 +195,33 @@ try {
           return { ok: true, value: { revoked: true } };
         },
       },
-      addEventListener(type, listener) { order.push(`listen-${type}`); windowListeners.set(type, listener); },
-      removeEventListener(type) { windowListeners.delete(type); },
-      setTimeout(callback, delay) { const id = ++timerId; timers.set(id, { callback, delay }); return id; },
-      clearTimeout(id) { timers.delete(id); },
+      addEventListener(type, listener) {
+        order.push(`listen-${type}`);
+        windowListeners.set(type, listener);
+      },
+      removeEventListener(type) {
+        windowListeners.delete(type);
+      },
+      setTimeout(callback, delay) {
+        const id = ++timerId;
+        timers.set(id, { callback, delay });
+        return id;
+      },
+      clearTimeout(id) {
+        timers.delete(id);
+      },
     };
     const cleanup = host.mountSessionBoardWidgetLease({
       frame,
       lease,
       getTheme: () => ({ mode: "light", tokens: {} }),
-      onReady: () => { readyCount += 1; },
+      onReady: () => {
+        readyCount += 1;
+      },
       onHeight: () => {},
-      onFailure: () => { failureCount += 1; },
+      onFailure: () => {
+        failureCount += 1;
+      },
     });
     return {
       cleanup,
@@ -169,7 +245,11 @@ try {
   assert.equal(timedOut.counts().failureCount, 1);
   lateReady.resolve({ ok: true, value: { ready: true } });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(timedOut.counts().readyCount, 0, "a late ready must not resurrect a timed-out lease");
+  assert.equal(
+    timedOut.counts().readyCount,
+    0,
+    "a late ready must not resurrect a timed-out lease",
+  );
   timedOut.cleanup();
 
   const unmountedReady = deferred();
@@ -177,8 +257,11 @@ try {
   unmounted.cleanup();
   unmountedReady.resolve({ ok: true, value: { ready: true } });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(unmounted.counts(), { readyCount: 0, failureCount: 0, revokeCount: 1 },
-    "an unmounted lease must be revoked and ignore its late ready acknowledgement");
+  assert.deepEqual(
+    unmounted.counts(),
+    { readyCount: 0, failureCount: 0, revokeCount: 1 },
+    "an unmounted lease must be revoked and ignore its late ready acknowledgement",
+  );
 
   const component = fs.readFileSync(componentPath, "utf8");
   const lifecycle = fs.readFileSync(sourcePath, "utf8");
@@ -188,29 +271,53 @@ try {
   assert.match(lifecycle, /new MessageChannel\(\)/);
   assert.match(component, /useLayoutEffect/);
   assert.match(component, /mountSessionBoardWidgetLease/);
-  assert.match(lifecycle, /window\.addEventListener\("message", onWindowMessage\)[\s\S]*frame\.setAttribute\("src", lease\.frameUrl\)/,
-    "the bootstrap listener must be installed before the one-shot iframe navigation starts");
-  assert.doesNotMatch(component, /src=\{lease\.frameUrl\}/,
-    "React commit must not start the ticket navigation before the layout effect installs listeners");
-  assert.match(lifecycle, /if \(closed\) return/,
-    "late ready acknowledgements must not resurrect a failed or revoked iframe");
-  assert.match(lifecycle, /if \(!readyAcknowledged\) fail\(\)/,
-    "the timeout must cover the trusted-main ready acknowledgement, not just the untrusted message");
+  assert.match(
+    lifecycle,
+    /window\.addEventListener\("message", onWindowMessage\)[\s\S]*frame\.setAttribute\("src", lease\.frameUrl\)/,
+    "the bootstrap listener must be installed before the one-shot iframe navigation starts",
+  );
+  assert.doesNotMatch(
+    component,
+    /src=\{lease\.frameUrl\}/,
+    "React commit must not start the ticket navigation before the layout effect installs listeners",
+  );
+  assert.match(
+    lifecycle,
+    /if \(closed\) return/,
+    "late ready acknowledgements must not resurrect a failed or revoked iframe",
+  );
+  assert.match(
+    lifecycle,
+    /if \(!readyAcknowledged\) fail\(\)/,
+    "the timeout must cover the trusted-main ready acknowledgement, not just the untrusted message",
+  );
   assert.match(component, /sandbox="allow-scripts"/);
   assert.match(component, /allow=""/);
   assert.match(component, /referrerPolicy="origin"/);
-  assert.match(component, /revokeSessionBoardWidget\(issued\.ticketId\)/,
-    "late or unmounted mint results must be revoked");
-  assert.match(component, /hostGeneration/,
-    "gateway generation changes must rotate the hosted document");
-  assert.doesNotMatch(component, /dangerouslySetInnerHTML|allow-same-origin|widget-prompt|cron|action|data\.read/i);
+  assert.match(
+    component,
+    /revokeSessionBoardWidget\(issued\.ticketId\)/,
+    "late or unmounted mint results must be revoked",
+  );
+  assert.match(
+    component,
+    /hostGeneration/,
+    "gateway generation changes must rotate the hosted document",
+  );
+  assert.doesNotMatch(
+    component,
+    /dangerouslySetInnerHTML|allow-same-origin|widget-prompt|cron|action|data\.read/i,
+  );
 
   const preload = fs.readFileSync(preloadPath, "utf8");
   assert.match(preload, /mintSessionBoardHtmlWidget:[\s\S]*shoggoth:board-widget:mint/);
   assert.match(preload, /readySessionBoardHtmlWidget:[\s\S]*shoggoth:board-widget:ready/);
   assert.match(preload, /revokeSessionBoardHtmlWidget:[\s\S]*shoggoth:board-widget:revoke/);
-  assert.doesNotMatch(preload, /fetchSessionBoardHtmlWidget/,
-    "preload may mint a local ticket but must never receive raw HTML");
+  assert.doesNotMatch(
+    preload,
+    /fetchSessionBoardHtmlWidget/,
+    "preload may mint a local ticket but must never receive raw HTML",
+  );
 
   console.log("openclaw-session-board-html-ui-unit: PASS");
 } finally {

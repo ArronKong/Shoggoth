@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePageCache } from "../../lib/usePageCache";
 import { useTranslation } from "react-i18next";
 import type { EnvVar } from "../../types";
-import { deleteEnvVar, listEnvVars, revealEnvVar, setEnvVar, validateProviderCredential } from "../../api/client";
+import {
+  deleteEnvVar,
+  listEnvVars,
+  revealEnvVar,
+  setEnvVar,
+  validateProviderCredential,
+} from "../../api/client";
 import { useConfirm, useToast } from "../../components/ui";
 import OAuthProvidersCard from "./OAuthProvidersCard";
 import { SkeletonShape, SkeletonStatus } from "../../components/Skeleton";
@@ -150,11 +156,11 @@ function ProviderGroupCard({
           validateSecret: true,
           clearSecret: secret.isSet,
         }}
-        onSaveBaseUrl={(value) => baseUrl ? rowProps.onSave(baseUrl.key, value) : false}
+        onSaveBaseUrl={(value) => (baseUrl ? rowProps.onSave(baseUrl.key, value) : false)}
         validateBaseUrl={(value) => value.trim() !== ""}
-        onResolveBaseUrlForEdit={() => baseUrl
-          ? rowProps.onRevealPlain(baseUrl.key)
-          : Promise.resolve(null)}
+        onResolveBaseUrlForEdit={() =>
+          baseUrl ? rowProps.onRevealPlain(baseUrl.key) : Promise.resolve(null)
+        }
         onClearBaseUrl={() => {
           if (baseUrl) return rowProps.onClear(baseUrl.key);
         }}
@@ -163,7 +169,6 @@ function ProviderGroupCard({
         onValidateSecret={(value) => rowProps.onValidate(secret.key, value)}
         onClearSecret={() => rowProps.onClear(secret.key)}
       />
-
     </div>
   );
 }
@@ -192,12 +197,23 @@ export default function KeysPanel({
   /** 插在「模型 Provider」与「工具密钥」之间的卡片（自定义端点面板走这里） */
   endpointsSlot,
   refreshKey = 0,
-}: { id?: string; endpointsSlot?: ReactNode; refreshKey?: number } = {}) {
+}: {
+  id?: string;
+  endpointsSlot?: ReactNode;
+  refreshKey?: number;
+} = {}) {
   const { t } = useTranslation();
   const toast = useToast();
   const confirm = useConfirm();
-  const { data: vars, error: loadFailed, loading, refresh } = usePageCache("models:keys:hermes",
-    () => listEnvVars("hermes"), { staleTime: 30_000, loadingOnEmptyRefresh: true });
+  const {
+    data: vars,
+    error: loadFailed,
+    loading,
+    refresh,
+  } = usePageCache("models:keys:hermes", () => listEnvVars("hermes"), {
+    staleTime: 30_000,
+    loadingOnEmptyRefresh: true,
+  });
   const providersLoading = loading && !vars;
   const [busy, setBusy] = useState<string | null>(null);
   const [showAllProviders, setShowAllProviders] = useState(false); // 未配置的 provider 默认折起
@@ -307,7 +323,8 @@ export default function KeysPanel({
     const buckets = new Map<string, EnvVar[]>();
     for (const v of list) {
       if (v.category !== "provider") continue;
-      const name = v.providerLabel?.trim() || v.provider?.trim() || prefixGroup(v.key) || otherLabel;
+      const name =
+        v.providerLabel?.trim() || v.provider?.trim() || prefixGroup(v.key) || otherLabel;
       if (name === otherLabel) continue;
       const arr = buckets.get(name);
       if (arr) arr.push(v);
@@ -315,7 +332,8 @@ export default function KeysPanel({
     }
     const groups: ProviderKeyGroup[] = [];
     for (const [name, entries] of buckets) {
-      const primary = entries.find((v) => !v.advanced && isKeyVar(v)) ?? entries.find((v) => isKeyVar(v));
+      const primary =
+        entries.find((v) => !v.advanced && isKeyVar(v)) ?? entries.find((v) => isKeyVar(v));
       if (!primary) continue;
       groups.push({
         name,
@@ -351,7 +369,6 @@ export default function KeysPanel({
     };
   }, [vars, t]);
 
-
   // 默认只摆「已配置」的那几家，其余折起来——31 家全列开会把这一页拉成长条，
   // 而绝大多数人只配了一两家。一家都没配时给前 3 家当引子，否则页面会是空的。
   const configured = providerGroups.filter((g) => g.hasAnySet);
@@ -372,24 +389,48 @@ export default function KeysPanel({
           <div className={styles.cardHeadRow}>
             <h4 className={styles.cardTitle}>{t("keys.llmProviders")}</h4>
             {showAllProviders ? (
-              <button className={styles.linkBtn} aria-expanded onClick={() => setShowAllProviders(false)}>
+              <button
+                type="button"
+                className={styles.linkBtn}
+                aria-expanded
+                onClick={() => setShowAllProviders(false)}
+              >
                 {t("keys.showLess")}
               </button>
             ) : hiddenCount > 0 ? (
-              <button className={styles.linkBtn} aria-expanded={false}
-                onClick={() => setShowAllProviders(true)}>
+              <button
+                type="button"
+                className={styles.linkBtn}
+                aria-expanded={false}
+                onClick={() => setShowAllProviders(true)}
+              >
                 {t("keys.showAllProviders", { count: hiddenCount })}
               </button>
             ) : null}
           </div>
           <p className={styles.cardDesc}>
-            {providersLoading ? <SkeletonShape style={{ width: "10em" }} />
-              : vars && t("keys.providersConfigured", { configured: configured.length, total: providerGroups.length })}
+            {providersLoading ? (
+              <SkeletonShape style={{ width: "10em" }} />
+            ) : (
+              vars &&
+              t("keys.providersConfigured", {
+                configured: configured.length,
+                total: providerGroups.length,
+              })
+            )}
           </p>
         </div>
         <div className={`${styles.cardBody} ${styles.cardBodyFlush}`}>
-          {providersLoading && <SkeletonStatus><ProviderRowsSkeleton /></SkeletonStatus>}
-          {loadFailed && <p className="status-error" role="alert">{t("keys.loadFailed")}</p>}
+          {providersLoading && (
+            <SkeletonStatus>
+              <ProviderRowsSkeleton />
+            </SkeletonStatus>
+          )}
+          {loadFailed && (
+            <p className="status-error" role="alert">
+              {t("keys.loadFailed")}
+            </p>
+          )}
           {visibleGroups.map((g) => (
             <ProviderGroupCard key={g.name} group={g} rowProps={rowProps} />
           ))}

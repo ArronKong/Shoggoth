@@ -1,4 +1,10 @@
-import { measureTelemetry, telemetryCount, telemetryList, telemetryModel, useTelemetrySnapshot } from "../lib/productTelemetry";
+import {
+  measureTelemetry,
+  telemetryCount,
+  telemetryList,
+  telemetryModel,
+  useTelemetrySnapshot,
+} from "../lib/productTelemetry";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -67,9 +73,20 @@ import {
 type DraftOp =
   | { op: "delete"; providerKey: string; modelId: string }
   | { op: "rename"; providerKey: string; sourceModelId: string; newId: string }
-  | { op: "create"; providerKey: string; modelId: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean };
+  | {
+      op: "create";
+      providerKey: string;
+      modelId: string;
+      name?: string;
+      contextWindow?: number;
+      maxTokens?: number;
+      reasoning?: boolean;
+    };
 // 列表投影行:__draft 标记待提交状态,点击该卡=撤销对应草稿项。
-type DraftedModel = UnifiedModel & { __draft?: "delete" | "rename" | "create"; __draftIndex?: number };
+type DraftedModel = UnifiedModel & {
+  __draft?: "delete" | "rename" | "create";
+  __draftIndex?: number;
+};
 
 type ModelEditorSession = {
   generation: number;
@@ -112,8 +129,12 @@ export default function ModelsPage() {
   const backendCatalog = useBackendCatalog("models");
   const requestedBackend = new URLSearchParams(location.search).get("backend") || undefined;
   const [backend, setBackend] = useBackendState("models", requestedBackend, { surface: "models" });
-  const accountBackend = backendCatalog.find((item) => item.id === backend && item.surfaces.oauth
-    && (item.connectionMode === "builtin-service" || item.connectionMode === "native-runtime"));
+  const accountBackend = backendCatalog.find(
+    (item) =>
+      item.id === backend &&
+      item.surfaces.oauth &&
+      (item.connectionMode === "builtin-service" || item.connectionMode === "native-runtime"),
+  );
   const [accountRefreshKey, setAccountRefreshKey] = useState(0);
   const [providerRecoveryRefreshKey, setProviderRecoveryRefreshKey] = useState(0);
   // 工具栏视角（provider 筛选 + 搜索词）跨切页记忆，同 Cron/Tasks 的做法。
@@ -131,51 +152,96 @@ export default function ModelsPage() {
   const { t } = useTranslation();
   const requestNavigation = useNavigationRequest();
 
-  const { data: modelsData, loading, error, refresh, replace } = usePageCache(`models:${backend}`, async () => {
-    const capabilities = await getModelChangeCapabilities(backend).catch(() => ({
-      supported: false, create: false, update: false, rename: false, delete: false,
-      updateProvider: false, blockers: ["capability_unavailable"],
-    } as ModelChangeCapabilities));
-    // 账号与提供方页面有独立的数据源，不读取不会显示的模型目录、主模型和配置。
-    if (capabilities.providerDirectory || capabilities.perAgentModelSettings || capabilities.providerManagedCatalog) return {
-      models: [] as UnifiedModel[], catalogRevision: "", catalogError: "",
-      byScope: {}, providerByScope: {}, config: { providers: [] } as ModelConfig, configObserved: false,
-      capabilities, pending: [] as PendingModelChange[], authProviders: [] as string[],
-    };
-    const [catalogResult, active, configResult, pending, authList] = await Promise.all([
-      // 目录读挂不连坐整页（铁律 4 的 UI 侧同款）：提供方/设置面根本不依赖目录，
-      // 一个 profile 的运行时目录读不全时它们必须照常可用，失败原因单独成行显示。
-      revalidateModelCatalog(backend, (knownRevision) => getModelCatalog(backend, knownRevision))
-        .then((snapshot) => ({ ok: true as const, snapshot }))
-        .catch((e) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) })),
-      getActiveModel(backend).catch(() => ({ byScope: {}, providerByScope: {} })),
-      // 自定义模型配置读挂时降级为空（页面照常渲染目录，只是失去增删能力）
-      getModelConfig(backend).catch(() => null),
-      getPendingModelChanges(backend).catch(() => [] as PendingModelChange[]),
-      // 组头判断「config + 授权 profile 共存」用；失败静默为空（授权入口只会少不会错）
-      listModelAuthProfiles(backend).catch(() => ({ supported: false, profiles: [] })),
-    ]);
-    return {
-      models: catalogResult.ok ? catalogResult.snapshot.models : [],
-      catalogRevision: catalogResult.ok ? catalogResult.snapshot.catalogRevision : "",
-      catalogError: catalogResult.ok ? "" : catalogResult.message,
-      byScope: active.byScope || {},
-      providerByScope: active.providerByScope || {},
-      config: configResult ?? { providers: [] }, configObserved: Array.isArray(configResult?.providers),
-      capabilities,
-      pending,
-      authProviders: authList.supported ? [...new Set(authList.profiles.map((p) => p.provider))] : [],
-    };
-  }, { staleTime: 30_000, loadingOnEmptyRefresh: true });
+  const {
+    data: modelsData,
+    loading,
+    error,
+    refresh,
+    replace,
+  } = usePageCache(
+    `models:${backend}`,
+    async () => {
+      const capabilities = await getModelChangeCapabilities(backend).catch(
+        () =>
+          ({
+            supported: false,
+            create: false,
+            update: false,
+            rename: false,
+            delete: false,
+            updateProvider: false,
+            blockers: ["capability_unavailable"],
+          }) as ModelChangeCapabilities,
+      );
+      // 账号与提供方页面有独立的数据源，不读取不会显示的模型目录、主模型和配置。
+      if (
+        capabilities.providerDirectory ||
+        capabilities.perAgentModelSettings ||
+        capabilities.providerManagedCatalog
+      )
+        return {
+          models: [] as UnifiedModel[],
+          catalogRevision: "",
+          catalogError: "",
+          byScope: {},
+          providerByScope: {},
+          config: { providers: [] } as ModelConfig,
+          configObserved: false,
+          capabilities,
+          pending: [] as PendingModelChange[],
+          authProviders: [] as string[],
+        };
+      const [catalogResult, active, configResult, pending, authList] = await Promise.all([
+        // 目录读挂不连坐整页（铁律 4 的 UI 侧同款）：提供方/设置面根本不依赖目录，
+        // 一个 profile 的运行时目录读不全时它们必须照常可用，失败原因单独成行显示。
+        revalidateModelCatalog(backend, (knownRevision) => getModelCatalog(backend, knownRevision))
+          .then((snapshot) => ({ ok: true as const, snapshot }))
+          .catch((e) => ({
+            ok: false as const,
+            message: e instanceof Error ? e.message : String(e),
+          })),
+        getActiveModel(backend).catch(() => ({ byScope: {}, providerByScope: {} })),
+        // 自定义模型配置读挂时降级为空（页面照常渲染目录，只是失去增删能力）
+        getModelConfig(backend).catch(() => null),
+        getPendingModelChanges(backend).catch(() => [] as PendingModelChange[]),
+        // 组头判断「config + 授权 profile 共存」用；失败静默为空（授权入口只会少不会错）
+        listModelAuthProfiles(backend).catch(() => ({ supported: false, profiles: [] })),
+      ]);
+      return {
+        models: catalogResult.ok ? catalogResult.snapshot.models : [],
+        catalogRevision: catalogResult.ok ? catalogResult.snapshot.catalogRevision : "",
+        catalogError: catalogResult.ok ? "" : catalogResult.message,
+        byScope: active.byScope || {},
+        providerByScope: active.providerByScope || {},
+        config: configResult ?? { providers: [] },
+        configObserved: Array.isArray(configResult?.providers),
+        capabilities,
+        pending,
+        authProviders: authList.supported
+          ? [...new Set(authList.profiles.map((p) => p.provider))]
+          : [],
+      };
+    },
+    { staleTime: 30_000, loadingOnEmptyRefresh: true },
+  );
   const modelsLoading = loading && !modelsData;
-  const observedProviders = modelsData?.configObserved && !error ? modelsData.config.providers : null;
-  useTelemetrySnapshot("provider", observedProviders, providers => ({
-    ...telemetryList("configured_provider_ids", providers.map(provider => telemetryModel(provider.key, null).providerId)),
+  const observedProviders =
+    modelsData?.configObserved && !error ? modelsData.config.providers : null;
+  useTelemetrySnapshot("provider", observedProviders, (providers) => ({
+    ...telemetryList(
+      "configured_provider_ids",
+      providers.map((provider) => telemetryModel(provider.key, null).providerId),
+    ),
     ...telemetryCount("configured_provider_count", providers.length),
   }));
-  useTelemetrySnapshot("model", observedProviders, providers => {
-    const models = providers.flatMap(provider => provider.models.map(model => telemetryModel(provider.key, model.id).modelId));
-    return { ...telemetryList("configured_model_ids", models), ...telemetryCount("configured_model_count", models.length) };
+  useTelemetrySnapshot("model", observedProviders, (providers) => {
+    const models = providers.flatMap((provider) =>
+      provider.models.map((model) => telemetryModel(provider.key, model.id).modelId),
+    );
+    return {
+      ...telemetryList("configured_model_ids", models),
+      ...telemetryCount("configured_model_count", models.length),
+    };
   });
   const refreshAccountsAndModels = () => {
     setAccountRefreshKey((value) => value + 1);
@@ -227,27 +293,28 @@ export default function ModelsPage() {
   // 入口；保存结果带 activation（重启网关生效），由待生效横幅承接显式生效动作。
   const configWrite = capabilities.configWrite;
   const configOnlyMode = !capabilities.supported && configWrite?.supported === true;
-  const effective: ModelChangeCapabilities = configOnlyMode && configWrite
-    ? {
-        ...capabilities,
-        supported: true,
-        create: configWrite.create,
-        update: configWrite.update,
-        rename: false,
-        delete: configWrite.delete,
-        updateProvider: configWrite.updateProvider,
-        renameProvider: configWrite.renameProvider === true,
-        deleteCatalogModel: configWrite.deleteCatalogModel === true,
-        renameCatalogModel: configWrite.renameCatalogModel === true,
-        batch: configWrite.batch === true,
-      }
-    : capabilities;
-  const [pendingActivation, setPendingActivation] = useState<{ kind: string; available?: boolean } | null>(null);
+  const effective: ModelChangeCapabilities =
+    configOnlyMode && configWrite
+      ? {
+          ...capabilities,
+          supported: true,
+          create: configWrite.create,
+          update: configWrite.update,
+          rename: false,
+          delete: configWrite.delete,
+          updateProvider: configWrite.updateProvider,
+          renameProvider: configWrite.renameProvider === true,
+          deleteCatalogModel: configWrite.deleteCatalogModel === true,
+          renameCatalogModel: configWrite.renameCatalogModel === true,
+          batch: configWrite.batch === true,
+        }
+      : capabilities;
+  const [pendingActivation, setPendingActivation] = useState<{
+    kind: string;
+    available?: boolean;
+  } | null>(null);
   const [activating, setActivating] = useState(false);
-  const endpointController = useMemo(
-    () => createHermesEndpointController(backend),
-    [backend],
-  );
+  const endpointController = useMemo(() => createHermesEndpointController(backend), [backend]);
   const noteActivation = (activation?: { kind: string; available?: boolean } | null) => {
     if (activation?.kind === "gateway_restart") setPendingActivation(activation);
   };
@@ -263,7 +330,9 @@ export default function ModelsPage() {
         if (actionEpoch === backendEpoch.current) void refresh();
       }, 5000);
     } catch (err) {
-      toast.error(t("models.activationFailed", { msg: err instanceof Error ? err.message : String(err) }));
+      toast.error(
+        t("models.activationFailed", { msg: err instanceof Error ? err.message : String(err) }),
+      );
     } finally {
       if (actionEpoch === backendEpoch.current) setActivating(false);
     }
@@ -288,7 +357,9 @@ export default function ModelsPage() {
       setAuthSupported(r.supported);
       // provider 字段可能存凭证来源名(如 anthropic:claude-cli 的 provider="claude-cli"),
       // 归属以 id 前缀兜底判定
-      setAuthProfiles(r.profiles.filter((p) => p.provider === provider || p.id.startsWith(`${provider}:`)));
+      setAuthProfiles(
+        r.profiles.filter((p) => p.provider === provider || p.id.startsWith(`${provider}:`)),
+      );
     } catch {
       if (actionEpoch === backendEpoch.current) {
         setAuthSupported(false);
@@ -303,12 +374,14 @@ export default function ModelsPage() {
     try {
       const r = await setModelAuthProfileKey(backend, authManage, authKeyInput.trim());
       if (actionEpoch !== backendEpoch.current) return;
-      if ("status" in r && r.status !== "applied") throw new Error(t("models.dirManagedNotApplied", { status: r.status }));
+      if ("status" in r && r.status !== "applied")
+        throw new Error(t("models.dirManagedNotApplied", { status: r.status }));
       toast.success(t("models.authSaved"));
       noteActivation(r.activation);
       setAuthManage(null);
     } catch (e) {
-      if (actionEpoch === backendEpoch.current) toast.error(e instanceof Error ? e.message : String(e));
+      if (actionEpoch === backendEpoch.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (actionEpoch === backendEpoch.current) setAuthBusy(false);
     }
@@ -331,7 +404,8 @@ export default function ModelsPage() {
       noteActivation(r.activation);
       setAuthManage(null);
     } catch (e) {
-      if (actionEpoch === backendEpoch.current) toast.error(e instanceof Error ? e.message : String(e));
+      if (actionEpoch === backendEpoch.current)
+        toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       if (actionEpoch === backendEpoch.current) setAuthBusy(false);
     }
@@ -367,6 +441,7 @@ export default function ModelsPage() {
   const draftOperationId = useRef<string | null>(null);
   const draftEnabled = effective.batch === true;
   // 切后端草稿必须作废(操作对象属于原后端)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     setDraftOps([]);
     draftOperationId.current = null;
@@ -375,11 +450,27 @@ export default function ModelsPage() {
   const draftView = useMemo(() => {
     const deleted = new Map<string, number>();
     const renamed = new Map<string, { index: number; newId: string }>();
-    const created: Array<{ index: number; providerKey: string; modelId: string; name?: string; contextWindow?: number; reasoning?: boolean }> = [];
+    const created: Array<{
+      index: number;
+      providerKey: string;
+      modelId: string;
+      name?: string;
+      contextWindow?: number;
+      reasoning?: boolean;
+    }> = [];
     draftOps.forEach((op, index) => {
       if (op.op === "delete") deleted.set(customKey(op.providerKey, op.modelId), index);
-      else if (op.op === "rename") renamed.set(customKey(op.providerKey, op.sourceModelId), { index, newId: op.newId });
-      else created.push({ index, providerKey: op.providerKey, modelId: op.modelId, name: op.name, contextWindow: op.contextWindow, reasoning: op.reasoning });
+      else if (op.op === "rename")
+        renamed.set(customKey(op.providerKey, op.sourceModelId), { index, newId: op.newId });
+      else
+        created.push({
+          index,
+          providerKey: op.providerKey,
+          modelId: op.modelId,
+          name: op.name,
+          contextWindow: op.contextWindow,
+          reasoning: op.reasoning,
+        });
     });
     return { deleted, renamed, created };
   }, [draftOps]);
@@ -391,15 +482,20 @@ export default function ModelsPage() {
       const del = draftView.deleted.get(k);
       if (del !== undefined) return { ...m, __draft: "delete", __draftIndex: del };
       const ren = draftView.renamed.get(k);
-      if (ren) return { ...m, id: ren.newId, name: ren.newId, __draft: "rename", __draftIndex: ren.index };
+      if (ren)
+        return { ...m, id: ren.newId, name: ren.newId, __draft: "rename", __draftIndex: ren.index };
       return m;
     });
     for (const c of draftView.created) {
       rows.push({
-        id: c.modelId, name: c.name || c.modelId, provider: c.providerKey, backendId: backend,
+        id: c.modelId,
+        name: c.name || c.modelId,
+        provider: c.providerKey,
+        backendId: backend,
         ...(c.contextWindow ? { contextWindow: c.contextWindow } : {}),
         ...(c.reasoning ? { reasoning: true } : {}),
-        __draft: "create", __draftIndex: c.index,
+        __draft: "create",
+        __draftIndex: c.index,
       });
     }
     return rows;
@@ -425,20 +521,37 @@ export default function ModelsPage() {
     const operationId = draftOperationId.current || crypto.randomUUID();
     draftOperationId.current = operationId;
     try {
-      const items = draftOps.map((op) => op.op === "delete"
-        ? { op: "delete" as const, providerKey: op.providerKey, modelId: op.modelId }
-        : op.op === "rename"
-          ? { providerKey: op.providerKey, sourceModelId: op.sourceModelId, model: { id: op.newId } }
-          : { providerKey: op.providerKey, model: {
-              id: op.modelId,
-              ...(op.name ? { name: op.name } : {}),
-              ...(op.contextWindow ? { contextWindow: op.contextWindow } : {}),
-              ...(op.maxTokens ? { maxTokens: op.maxTokens } : {}),
-              ...(op.reasoning ? { reasoning: true } : {}),
-            } });
-      const r = await measureTelemetry("model_save", actionBackend, () => applyModelBatch(actionBackend, items, operationId),
-        result => result.status === "applied" || result.configSaved === true ? "success"
-          : result.needsVerification ? null : "error");
+      const items = draftOps.map((op) =>
+        op.op === "delete"
+          ? { op: "delete" as const, providerKey: op.providerKey, modelId: op.modelId }
+          : op.op === "rename"
+            ? {
+                providerKey: op.providerKey,
+                sourceModelId: op.sourceModelId,
+                model: { id: op.newId },
+              }
+            : {
+                providerKey: op.providerKey,
+                model: {
+                  id: op.modelId,
+                  ...(op.name ? { name: op.name } : {}),
+                  ...(op.contextWindow ? { contextWindow: op.contextWindow } : {}),
+                  ...(op.maxTokens ? { maxTokens: op.maxTokens } : {}),
+                  ...(op.reasoning ? { reasoning: true } : {}),
+                },
+              },
+      );
+      const r = await measureTelemetry(
+        "model_save",
+        actionBackend,
+        () => applyModelBatch(actionBackend, items, operationId),
+        (result) =>
+          result.status === "applied" || result.configSaved === true
+            ? "success"
+            : result.needsVerification
+              ? null
+              : "error",
+      );
       if (actionEpoch !== backendEpoch.current) return;
       if (!(await syncMutationResult(r))) return;
       draftOperationId.current = null;
@@ -459,6 +572,7 @@ export default function ModelsPage() {
     () => [...new Set(draftedModels.map((m) => m.provider))].sort((a, b) => a.localeCompare(b)),
     [draftedModels],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     // 切后端或 provider 消失（删空/改名）后，旧筛选值会让页面看起来是空的。
     if (providerFilter && !providerOptions.includes(providerFilter)) setProviderFilter("");
@@ -478,18 +592,18 @@ export default function ModelsPage() {
 
   const usedBy = (m: UnifiedModel) =>
     Object.entries(byScope)
-      .filter(([scopeId, v]) =>
-        modelMatchesScope(m, v, providerByScope[scopeId], displayModels),
-      )
+      .filter(([scopeId, v]) => modelMatchesScope(m, v, providerByScope[scopeId], displayModels))
       .map(([k]) => k);
 
   const openDetail = (m: UnifiedModel) => {
     // App 重启后按 provider + modelId 找回未终结删除，继续使用原 operationId。
-    modelDeleteOperationId.current = pending.find((entry) => (
-      entry.kind === "delete-model"
-      && entry.providerKey === m.provider
-      && entry.source?.modelId === m.id
-    ))?.operationId || null;
+    modelDeleteOperationId.current =
+      pending.find(
+        (entry) =>
+          entry.kind === "delete-model" &&
+          entry.providerKey === m.provider &&
+          entry.source?.modelId === m.id,
+      )?.operationId || null;
     setSelected(m);
     // 默认目标选主 profile（…-default），别让字典序第一个（如 hermes-bull）背锅。
     setScope(scopes.find((s) => s.endsWith("-default")) || scopes[0] || "");
@@ -505,12 +619,15 @@ export default function ModelsPage() {
   // `${provider}:${catalogId}` -> 配置定位（provider key + 配置内模型 id），
   // 驱动「自定义」tag 与删除。
   const customByCatalogId = useMemo(() => {
-    const map = new Map<string, {
-      providerKey: string;
-      modelId: string;
-      provider: CustomModelProvider;
-      entry: CustomModelProvider["models"][number];
-    }>();
+    const map = new Map<
+      string,
+      {
+        providerKey: string;
+        modelId: string;
+        provider: CustomModelProvider;
+        entry: CustomModelProvider["models"][number];
+      }
+    >();
     for (const p of config.providers) {
       for (const cm of p.models) {
         const k = customKey(p.key, cm.catalogId);
@@ -532,10 +649,7 @@ export default function ModelsPage() {
   const modelDeleteOperationId = useRef<string | null>(null);
 
   // 有 env 类 provider ⇒ 该后端有环境变量凭证面（据此显示凭证入口，不特判后端）
-  const hasEnvCreds = useMemo(
-    () => config.providers.some((p) => p.source === "env"),
-    [config],
-  );
+  const hasEnvCreds = useMemo(() => config.providers.some((p) => p.source === "env"), [config]);
 
   // coordinator 已验证的 catalog 先广播给常驻 Chat，再原子回读 active/config 替换页面复合状态。
   const handleCatalogApplied = async (
@@ -566,7 +680,9 @@ export default function ModelsPage() {
         capabilities,
         pending: nextPending,
         authProviders: authList
-          ? (authList.supported ? [...new Set(authList.profiles.map((p) => p.provider))] : [])
+          ? authList.supported
+            ? [...new Set(authList.profiles.map((p) => p.provider))]
+            : []
           : (modelsData?.authProviders ?? []),
       });
       return "synced";
@@ -587,13 +703,14 @@ export default function ModelsPage() {
         : "";
       // 具体原因优先于笼统失败:重名/源不存在/网关忙都给可直接行动的文案
       const code = (result as { code?: string }).code;
-      const message = code === "config_write_conflict"
-        ? t("models.mutationWriteConflict")
-        : code === "target_conflict"
-          ? t("models.errorTargetConflict")
-          : code === "source_not_found"
-            ? t("models.errorSourceMissing")
-            : t("models.mutationIncomplete", { stage });
+      const message =
+        code === "config_write_conflict"
+          ? t("models.mutationWriteConflict")
+          : code === "target_conflict"
+            ? t("models.errorTargetConflict")
+            : code === "source_not_found"
+              ? t("models.errorSourceMissing")
+              : t("models.mutationIncomplete", { stage });
       toast.error(`${message}${operation}`);
       return false;
     }
@@ -606,7 +723,8 @@ export default function ModelsPage() {
     const configured = customByCatalogId.get(customKey(modelToEdit.provider, modelToEdit.id));
     if (!configured) {
       // 目录模型(config 不管定义):条目本体是 allowlist 键,编辑=改 id(搬键+引用改写)
-      if (effective.renameCatalogModel !== true || !configProviderByKey.has(modelToEdit.provider)) return;
+      if (effective.renameCatalogModel !== true || !configProviderByKey.has(modelToEdit.provider))
+        return;
       setSelected(null);
       showEditor({
         mode: "edit",
@@ -660,22 +778,25 @@ export default function ModelsPage() {
   const [pool, setPool] = useState<ProviderCredential[]>([]);
   const [poolBusy, setPoolBusy] = useState<number | null>(null);
   // 名称可改的条件:config 类可编辑条目 + 后端声明 renameProvider(引用/凭证会同步迁移)
-  const canRenameProvider = !!editProvider
-    && editProvider.source === "config"
-    && editProvider.editable !== false
-    && effective.renameProvider === true;
-  const providerNameChanged = canRenameProvider
-    && editProviderName.trim() !== ""
-    && editProviderName.trim() !== editProvider!.key;
-  const providerNameInvalid = canRenameProvider
-    && editProviderName.trim() !== ""
-    && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(editProviderName.trim());
-  const providerDirty = !!editProvider && (
-    editBaseUrl !== editProvider.baseUrl
-    || editApi !== (editProvider.api || "")
-    || providerNameChanged
-    || (providerInputEpoch.current > 0 && editApiKey.length > 0)
-  );
+  const canRenameProvider =
+    !!editProvider &&
+    editProvider.source === "config" &&
+    editProvider.editable !== false &&
+    effective.renameProvider === true;
+  const providerNameChanged =
+    canRenameProvider &&
+    editProviderName.trim() !== "" &&
+    editProviderName.trim() !== editProvider!.key;
+  const providerNameInvalid =
+    canRenameProvider &&
+    editProviderName.trim() !== "" &&
+    !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(editProviderName.trim());
+  const providerDirty =
+    !!editProvider &&
+    (editBaseUrl !== editProvider.baseUrl ||
+      editApi !== (editProvider.api || "") ||
+      providerNameChanged ||
+      (providerInputEpoch.current > 0 && editApiKey.length > 0));
 
   // 普通会话修改公开 patch 必须生成新 operation；跨重启恢复的 pending 则需保留原幂等键。
   const invalidateProviderUpdateOperationForPublicEdit = () => {
@@ -747,14 +868,14 @@ export default function ModelsPage() {
     providerSessionEpoch.current += 1;
     providerInputEpoch.current = 0;
     revealAbort.current?.abort();
-    const pendingUpdate = pending.find((entry) => (
-      entry.kind === "update-provider" && entry.providerKey === p.key
-    ));
+    const pendingUpdate = pending.find(
+      (entry) => entry.kind === "update-provider" && entry.providerKey === p.key,
+    );
     providerUpdateOperationId.current = pendingUpdate?.operationId || null;
     providerUpdateRecoveredFromPending.current = !!pendingUpdate?.operationId;
-    providerDeleteOperationId.current = pending.find((entry) => (
-      entry.kind === "delete-provider" && entry.providerKey === p.key
-    ))?.operationId || null;
+    providerDeleteOperationId.current =
+      pending.find((entry) => entry.kind === "delete-provider" && entry.providerKey === p.key)
+        ?.operationId || null;
     setEditProvider(p);
     setEditBaseUrl(p.baseUrl);
     setEditApiKey("");
@@ -782,10 +903,13 @@ export default function ModelsPage() {
     setRevealingKey(true);
     try {
       const r = await revealModelProviderKey(actionBackend, provider.key, controller.signal);
-      if (actionEpoch !== backendEpoch.current
-        || actionSession !== providerSessionEpoch.current
-        || actionInput !== providerInputEpoch.current
-        || editProvider?.key !== provider.key) return;
+      if (
+        actionEpoch !== backendEpoch.current ||
+        actionSession !== providerSessionEpoch.current ||
+        actionInput !== providerInputEpoch.current ||
+        editProvider?.key !== provider.key
+      )
+        return;
       if (r.apiKey) setEditApiKey(r.apiKey);
       else {
         setKeyReason(r.reason ?? "none");
@@ -793,7 +917,8 @@ export default function ModelsPage() {
       }
       setShowKey(true);
     } catch (error) {
-      if (!controller.signal.aborted && actionEpoch === backendEpoch.current) setKeyReason("remote");
+      if (!controller.signal.aborted && actionEpoch === backendEpoch.current)
+        setKeyReason("remote");
     } finally {
       if (actionSession === providerSessionEpoch.current) setRevealingKey(false);
     }
@@ -825,7 +950,8 @@ export default function ModelsPage() {
     if (keyReason === "env") return t("models.apiKeyEnvHint", { env: keyEnvVar });
     if (keyReason === "remote") return t("models.apiKeyRemoteHint");
     if (keyReason === "none") {
-      if (editProvider?.source !== "env" || !editProvider.keyEnv) return t("models.apiKeyUnsetHint");
+      if (editProvider?.source !== "env" || !editProvider.keyEnv)
+        return t("models.apiKeyUnsetHint");
       // 目录里已有模型 ⇒ 它已通过别的方式（OAuth/CLI/中转）认证，填 Key 是改直连而非「启用」
       return editProvider.authenticated
         ? t("models.apiKeyAuthedNoKeyHint", { env: editProvider.keyEnv })
@@ -874,11 +1000,7 @@ export default function ModelsPage() {
       Object.entries(activeByScope)
         .filter(([scopeId, value]) =>
           providerModels.some((model) =>
-            modelMayMatchScopeForDeletion(
-              model,
-              value,
-              activeProviderByScope[scopeId],
-            ),
+            modelMayMatchScopeForDeletion(model, value, activeProviderByScope[scopeId]),
           ),
         )
         .map(([scopeId]) => scopeId);
@@ -893,7 +1015,9 @@ export default function ModelsPage() {
           p.source === "config"
             ? t("models.deleteProviderConfigConfirm", { key: p.key, count: p.models.length })
             : t("models.deleteProviderEnvConfirm", { key: p.key }),
-          providerUsers.length > 0 ? t("models.deleteProviderInUseWarning", { count: providerUsers.length }) : "",
+          providerUsers.length > 0
+            ? t("models.deleteProviderInUseWarning", { count: providerUsers.length })
+            : "",
           p.source === "config" ? t("models.deleteReferencesWarning") : "",
           p.poolCount ? t("models.deleteProviderPoolNote", { count: p.poolCount }) : "",
         ].filter(Boolean);
@@ -912,10 +1036,10 @@ export default function ModelsPage() {
       const r = await removeModelProvider(actionBackend, p.key, operationId, true);
       if (actionEpoch !== backendEpoch.current) return;
       if (!(await syncMutationResult(r))) {
-        providerDeleteOperationId.current = RESUMABLE_MUTATION_STATUSES.has(r.status)
-          || r.status === "applied"
-          ? (r.operationId || operationId)
-          : null;
+        providerDeleteOperationId.current =
+          RESUMABLE_MUTATION_STATUSES.has(r.status) || r.status === "applied"
+            ? r.operationId || operationId
+            : null;
         return;
       }
       providerDeleteOperationId.current = null;
@@ -946,32 +1070,49 @@ export default function ModelsPage() {
     try {
       const renameTo = providerNameChanged ? editProviderName.trim() : undefined;
       // auth 类(内置端点+auth-profiles 凭证)只有 Key 可写,端点字段不进请求
-      const r = await measureTelemetry("model_save", actionBackend, () => updateModelProvider(actionBackend, p.key, p.source === "auth" ? {
-        apiKey: editApiKey.trim() || undefined,
-      } : {
-        baseUrl: editBaseUrl.trim() || undefined,
-        apiKey: editApiKey.trim() || undefined,
-        api: editApi.trim() || undefined,
-        // env 类端点被清空 ⇒ 显式移除覆盖（否则「留空=不改」会保住脏值）
-        clearBaseUrl: baseUrlWillClear || undefined,
-        renameTo,
-      }, operationId), result => result.status === "applied" || result.configSaved === true ? "success"
-        : result.needsVerification ? null : "error");
+      const r = await measureTelemetry(
+        "model_save",
+        actionBackend,
+        () =>
+          updateModelProvider(
+            actionBackend,
+            p.key,
+            p.source === "auth"
+              ? {
+                  apiKey: editApiKey.trim() || undefined,
+                }
+              : {
+                  baseUrl: editBaseUrl.trim() || undefined,
+                  apiKey: editApiKey.trim() || undefined,
+                  api: editApi.trim() || undefined,
+                  // env 类端点被清空 ⇒ 显式移除覆盖（否则「留空=不改」会保住脏值）
+                  clearBaseUrl: baseUrlWillClear || undefined,
+                  renameTo,
+                },
+            operationId,
+          ),
+        (result) =>
+          result.status === "applied" || result.configSaved === true
+            ? "success"
+            : result.needsVerification
+              ? null
+              : "error",
+      );
       if (actionEpoch !== backendEpoch.current) return;
       if (!(await syncMutationResult(r))) {
         const resumable = RESUMABLE_MUTATION_STATUSES.has(r.status) || r.status === "applied";
-        providerUpdateOperationId.current = resumable
-          ? (r.operationId || operationId)
-          : null;
-        providerUpdateRecoveredFromPending.current = resumable
-          && providerUpdateRecoveredFromPending.current;
+        providerUpdateOperationId.current = resumable ? r.operationId || operationId : null;
+        providerUpdateRecoveredFromPending.current =
+          resumable && providerUpdateRecoveredFromPending.current;
         return;
       }
       providerUpdateOperationId.current = null;
       providerUpdateRecoveredFromPending.current = false;
-      toast.success(renameTo
-        ? t("models.providerRenamed", { from: p.key, to: renameTo })
-        : t("models.providerUpdated", { key: p.key }));
+      toast.success(
+        renameTo
+          ? t("models.providerRenamed", { from: p.key, to: renameTo })
+          : t("models.providerUpdated", { key: p.key }),
+      );
       closeEditProvider();
     } catch (e) {
       if (actionEpoch === backendEpoch.current) {
@@ -988,14 +1129,18 @@ export default function ModelsPage() {
     const actionBackend = backend;
     const actionEpoch = backendEpoch.current;
     // 自定义模型删 config 条目;目录模型(无 config 条目)删的是允许列表键+引用
-    const ref = customByCatalogId.get(customKey(model.provider, model.id))
-      || (effective.deleteCatalogModel === true && configProviderByKey.has(model.provider)
+    const ref =
+      customByCatalogId.get(customKey(model.provider, model.id)) ||
+      (effective.deleteCatalogModel === true && configProviderByKey.has(model.provider)
         ? { providerKey: model.provider, modelId: model.id }
         : null);
     if (!ref) return;
     // 草稿模式:删除先暂存(卡片标灰可点击撤销),最后一次批量提交,不逐发网关
     if (draftEnabled) {
-      setDraftOps((ops) => [...ops, { op: "delete", providerKey: ref.providerKey, modelId: ref.modelId }]);
+      setDraftOps((ops) => [
+        ...ops,
+        { op: "delete", providerKey: ref.providerKey, modelId: ref.modelId },
+      ]);
       setSelected(null);
       toast.success(t("models.draftAdded"));
       return;
@@ -1008,7 +1153,9 @@ export default function ModelsPage() {
         t("models.deleteConfirm", { id: model.id }),
         users.length > 0 ? t("models.deleteInUseWarning", { count: users.length }) : "",
         t("models.deleteReferencesWarning"),
-      ].filter(Boolean).join(" "),
+      ]
+        .filter(Boolean)
+        .join(" "),
       confirmLabel: t("models.deleteModel"),
       danger: true,
     });
@@ -1018,13 +1165,19 @@ export default function ModelsPage() {
     // 删除在网络未知结果下也保留幂等键，避免用户重试时重复迁移或清理引用。
     modelDeleteOperationId.current = operationId;
     try {
-      const r = await removeModelConfig(actionBackend, ref.providerKey, ref.modelId, operationId, true);
+      const r = await removeModelConfig(
+        actionBackend,
+        ref.providerKey,
+        ref.modelId,
+        operationId,
+        true,
+      );
       if (actionEpoch !== backendEpoch.current) return;
       if (!(await syncMutationResult(r))) {
-        modelDeleteOperationId.current = RESUMABLE_MUTATION_STATUSES.has(r.status)
-          || r.status === "applied"
-          ? (r.operationId || operationId)
-          : null;
+        modelDeleteOperationId.current =
+          RESUMABLE_MUTATION_STATUSES.has(r.status) || r.status === "applied"
+            ? r.operationId || operationId
+            : null;
         return;
       }
       modelDeleteOperationId.current = null;
@@ -1047,10 +1200,12 @@ export default function ModelsPage() {
     const actionEpoch = backendEpoch.current;
     setSetting(true);
     try {
-      await measureTelemetry("model_switch", actionBackend, () => setActiveModel(actionBackend, model.id, {
-        scope: actionScope,
-        provider: model.provider,
-      }));
+      await measureTelemetry("model_switch", actionBackend, () =>
+        setActiveModel(actionBackend, model.id, {
+          scope: actionScope,
+          provider: model.provider,
+        }),
+      );
       if (actionEpoch !== backendEpoch.current) return;
       toast.success(t("models.setActiveOk", { scope: actionScope || "default" }));
       await refresh();
@@ -1066,15 +1221,18 @@ export default function ModelsPage() {
   // 页面级能力提示在打开表单前就可见；只映射固定 blocker code，不暴露后端内部文本。
   const capabilityBlockerMessage = (code: string): string => {
     switch (code) {
-      case "upgrade_required": return t("models.capabilityUpgradeRequired");
+      case "upgrade_required":
+        return t("models.capabilityUpgradeRequired");
       case "conditional_write_unsupported":
       case "hermes_conditional_write_unsupported":
         return t("models.capabilityConditionalWrite");
       case "supervisor_drain_unsupported":
       case "openclaw_supervisor_drain_unsupported":
         return t("models.capabilitySupervisorDrain");
-      case "loading": return t("models.capabilityLoading");
-      default: return t("models.capabilityUnsupported");
+      case "loading":
+        return t("models.capabilityLoading");
+      default:
+        return t("models.capabilityUnsupported");
     }
   };
   const capabilityReadOnlyReason = !effective.supported
@@ -1087,7 +1245,8 @@ export default function ModelsPage() {
   useEffect(() => {
     const section = new URLSearchParams(location.search).get("section");
     if (!section || !showProviders) return;
-    const anchor = section === "keys" ? KEYS_ANCHOR : section === "endpoints" ? ENDPOINTS_ANCHOR : "";
+    const anchor =
+      section === "keys" ? KEYS_ANCHOR : section === "endpoints" ? ENDPOINTS_ANCHOR : "";
     if (!anchor) return;
     navigate("/models", { replace: true });
     // 轮询到位即止，不靠固定延时猜：密钥卡与端点卡都是异步落数据的（端点列表要等
@@ -1116,6 +1275,7 @@ export default function ModelsPage() {
     <>
       {editProvider.editable !== false && (
         <button
+          type="button"
           className="btn-primary"
           onClick={doUpdateProvider}
           // env 类端点可留空（走上游默认）；config 类必须有 baseUrl；非法 URL 一律拦下
@@ -1133,7 +1293,12 @@ export default function ModelsPage() {
           {savingProvider ? t("models.saving") : t("models.save")}
         </button>
       )}
-      <button className="btn-danger" onClick={doRemoveProvider} disabled={savingProvider || !effective.delete}>
+      <button
+        type="button"
+        className="btn-danger"
+        onClick={doRemoveProvider}
+        disabled={savingProvider || !effective.delete}
+      >
         {editProvider.editable === false
           ? t("models.clearCredentials")
           : editProvider.source === "auth"
@@ -1164,11 +1329,13 @@ export default function ModelsPage() {
           {canRenameProvider && (
             <Field
               label={t("models.providerName")}
-              hint={providerNameInvalid
-                ? t("models.providerNameInvalid")
-                : providerNameChanged
-                  ? t("models.providerNameHint")
-                  : undefined}
+              hint={
+                providerNameInvalid
+                  ? t("models.providerNameInvalid")
+                  : providerNameChanged
+                    ? t("models.providerNameHint")
+                    : undefined
+              }
             >
               <TextInput
                 value={editProviderName}
@@ -1202,8 +1369,15 @@ export default function ModelsPage() {
                 setEditBaseUrl(e.target.value);
               }}
               // auth 类端点由网关内置,只读展示(注册表镜像值;空=内置默认)
-              disabled={(editProvider.source === "env" && !editProvider.baseUrlEnv) || editProvider.source === "auth"}
-              placeholder={editProvider.source === "env" || editProvider.source === "auth" ? t("models.baseUrlDefaultPlaceholder") : undefined}
+              disabled={
+                (editProvider.source === "env" && !editProvider.baseUrlEnv) ||
+                editProvider.source === "auth"
+              }
+              placeholder={
+                editProvider.source === "env" || editProvider.source === "auth"
+                  ? t("models.baseUrlDefaultPlaceholder")
+                  : undefined
+              }
             />
           </Field>
           <Field label={t("models.apiKey")} hint={apiKeyHint()}>
@@ -1223,10 +1397,14 @@ export default function ModelsPage() {
               <button
                 type="button"
                 className={`btn-secondary btn-md ${styles.keyToggle}`}
-                onClick={() => showKey ? setShowKey(false) : void revealExistingProviderKey()}
+                onClick={() => (showKey ? setShowKey(false) : void revealExistingProviderKey())}
                 disabled={revealingKey}
               >
-                {revealingKey ? t("models.revealLoading") : showKey ? t("models.hideKey") : t("models.revealExistingKey")}
+                {revealingKey
+                  ? t("models.revealLoading")
+                  : showKey
+                    ? t("models.hideKey")
+                    : t("models.revealExistingKey")}
               </button>
             </div>
           </Field>
@@ -1247,14 +1425,14 @@ export default function ModelsPage() {
             <Field label={t("models.profilesLabel")}>
               <div className="chip-row">
                 {editProvider.profiles!.map((p) => (
-                  <span key={p} className="chip-meta">{p}</span>
+                  <span key={p} className="chip-meta">
+                    {p}
+                  </span>
                 ))}
               </div>
             </Field>
           )}
-          {editProvider.source === "env" && (
-            <p className="muted">{t("models.envProviderNote")}</p>
-          )}
+          {editProvider.source === "env" && <p className="muted">{t("models.envProviderNote")}</p>}
           {editProvider.source === "auth" && (
             <p className="muted">{t("models.authProviderNote")}</p>
           )}
@@ -1283,14 +1461,19 @@ export default function ModelsPage() {
           {pool.map((c) => (
             <div key={c.index} className={styles.poolRow}>
               <div className={styles.poolMeta}>
-                <span className={styles.poolLabel} title={c.label}>{c.label || `#${c.index}`}</span>
+                <span className={styles.poolLabel} title={c.label}>
+                  {c.label || `#${c.index}`}
+                </span>
                 <span className="muted">
                   {c.source || "—"}
                   {c.lastStatus ? ` · ${c.lastStatus}` : ""}
-                  {c.requestCount ? ` · ${t("models.poolRequests", { count: c.requestCount })}` : ""}
+                  {c.requestCount
+                    ? ` · ${t("models.poolRequests", { count: c.requestCount })}`
+                    : ""}
                 </span>
               </div>
               <button
+                type="button"
                 className="btn-danger"
                 onClick={() => doRemoveCredential(c)}
                 disabled={poolBusy === c.index}
@@ -1331,15 +1514,22 @@ export default function ModelsPage() {
       <PageHead
         title={t("models.pageTitle")}
         subtitle={
-          modelsLoading
-            ? <SkeletonShape style={{ width: "12em" }} />
-            : showModelsPane
-              ? !catalogError && t("models.statLine", { count: displayModels.length, providers: providerOptions.length })
-              : shapeReady ? t("models.providersSubtitle") : undefined
+          modelsLoading ? (
+            <SkeletonShape style={{ width: "12em" }} />
+          ) : showModelsPane ? (
+            !catalogError &&
+            t("models.statLine", { count: displayModels.length, providers: providerOptions.length })
+          ) : shapeReady ? (
+            t("models.providersSubtitle")
+          ) : undefined
         }
         actions={
           showModelsPane ? (
-            <SearchCapsule value={query} onChange={setQuery} placeholder={t("models.searchPlaceholder")} />
+            <SearchCapsule
+              value={query}
+              onChange={setQuery}
+              placeholder={t("models.searchPlaceholder")}
+            />
           ) : undefined
         }
       />
@@ -1360,14 +1550,21 @@ export default function ModelsPage() {
         )}
         <span className="ui-toolbar-end">
           {showModelsPane && hasEnvCreds && (
-            <button className="ui-cbtn" onClick={() => setCredsOpen(true)}>{t("models.credsBtn")}</button>
+            <button type="button" className="ui-cbtn" onClick={() => setCredsOpen(true)}>
+              {t("models.credsBtn")}
+            </button>
           )}
           {showModelsPane && !providerManagedCatalog && (
             <button
+              type="button"
               className="ui-cbtn ui-cbtn--gold"
               onClick={() => showEditor({ mode: "create" })}
               disabled={!effective.create}
-              title={!effective.create ? capabilityReadOnlyReason || t("models.capabilityUnsupported") : undefined}
+              title={
+                !effective.create
+                  ? capabilityReadOnlyReason || t("models.capabilityUnsupported")
+                  : undefined
+              }
             >
               {t("models.addModel")}
             </button>
@@ -1375,8 +1572,14 @@ export default function ModelsPage() {
         </span>
       </div>
 
-      {accountBackend && <ModelAccounts key={backend} backend={accountBackend} refreshKey={accountRefreshKey}
-        onChanged={() => void refreshAccountsAndModels()} />}
+      {accountBackend && (
+        <ModelAccounts
+          key={backend}
+          backend={accountBackend}
+          refreshKey={accountRefreshKey}
+          onChanged={() => void refreshAccountsAndModels()}
+        />
+      )}
       {modelsLoading && !accountBackend && <ProviderPaneSkeleton />}
 
       {/* 目录写能力相关的两条横幅只对目录形态有意义（整合设置面里没有目录写入口）。 */}
@@ -1388,14 +1591,21 @@ export default function ModelsPage() {
       {showCatalog && configOnlyMode && !pendingActivation && (
         <div className="ui-banner" role="status">
           {/* 文案按能力驱动：无 activation 的后端（如 Hermes）写完即对新会话生效。 */}
-          <span>{t(configWrite?.activation ? "models.configOnlyBanner" : "models.configOnlyBannerAuto")}</span>
+          <span>
+            {t(configWrite?.activation ? "models.configOnlyBanner" : "models.configOnlyBannerAuto")}
+          </span>
         </div>
       )}
       {pendingActivation?.kind === "gateway_restart" && (
         <div className="ui-banner ui-banner--warn" role="status">
           <span>{t("models.activationPending")}</span>
           {pendingActivation.available !== false && (
-            <button className="ui-cbtn ui-cbtn--sm" onClick={doActivate} disabled={activating}>
+            <button
+              type="button"
+              className="ui-cbtn ui-cbtn--sm"
+              onClick={doActivate}
+              disabled={activating}
+            >
               {activating ? t("models.activating") : t("models.activateNow")}
             </button>
           )}
@@ -1405,10 +1615,20 @@ export default function ModelsPage() {
       {draftOps.length > 0 && (
         <div className="ui-banner ui-banner--warn" role="status">
           <span>{t("models.draftCount", { count: draftOps.length })}</span>
-          <button className="ui-cbtn ui-cbtn--sm ui-cbtn--gold" onClick={doCommitDraft} disabled={committingDraft}>
+          <button
+            type="button"
+            className="ui-cbtn ui-cbtn--sm ui-cbtn--gold"
+            onClick={doCommitDraft}
+            disabled={committingDraft}
+          >
             {committingDraft ? t("models.draftCommitting") : t("models.draftCommit")}
           </button>
-          <button className="ui-cbtn ui-cbtn--sm" onClick={() => setDraftOps([])} disabled={committingDraft}>
+          <button
+            type="button"
+            className="ui-cbtn ui-cbtn--sm"
+            onClick={() => setDraftOps([])}
+            disabled={committingDraft}
+          >
             {t("models.draftDiscard")}
           </button>
         </div>
@@ -1427,10 +1647,20 @@ export default function ModelsPage() {
       {/* 模型配置 per-agent 的后端（Hermes）：本页 = **跨 agent 共享**的凭证层
           （读聚合、写广播到每个 Profile）。per-agent 的主模型/参数/辅助模型/MoA/
           回退链在「代理」页每个 agent 的概览里，本页不再有 Profile 作用域概念。 */}
-      <ModelOperationRecovery backend={backend} active={backend === "openclaw"}
-        advisory={modelsData ? capabilities.mutationSemantics === "native-config" : error ? false : undefined} onSettled={() => {
-        void refreshAccountsAndModels();
-      }} />
+      <ModelOperationRecovery
+        backend={backend}
+        active={backend === "openclaw"}
+        advisory={
+          modelsData
+            ? capabilities.mutationSemantics === "native-config"
+            : error
+              ? false
+              : undefined
+        }
+        onSettled={() => {
+          void refreshAccountsAndModels();
+        }}
+      />
 
       {showProviders && (
         <div className={styles.pane}>
@@ -1481,7 +1711,11 @@ export default function ModelsPage() {
               {configProviderByKey.has(provider) ? (
                 // 组头只留一个入口;config 与授权 profile 共存时,授权管理从
                 // 编辑端点弹窗内进入(见 providerSection 尾部)。
-                <button className="ui-cbtn ui-cbtn--sm" onClick={() => openEditProvider(configProviderByKey.get(provider)!)}>
+                <button
+                  type="button"
+                  className="ui-cbtn ui-cbtn--sm"
+                  onClick={() => openEditProvider(configProviderByKey.get(provider)!)}
+                >
                   {/* 纯凭证池 provider 没有可编辑的 Key/端点——入口如实叫「凭证」 */}
                   {configProviderByKey.get(provider)!.editable === false
                     ? t("models.credentialsButton")
@@ -1509,14 +1743,20 @@ export default function ModelsPage() {
                   <button
                     type="button"
                     // 草稿卡可能与原卡撞 provider+id（如新增已存在的 ID），key 必须再分层
-                    key={m.__draft ? `${modelIdentity(m)}:${m.__draft}:${m.__draftIndex}` : modelIdentity(m)}
+                    key={
+                      m.__draft
+                        ? `${modelIdentity(m)}:${m.__draft}:${m.__draftIndex}`
+                        : modelIdentity(m)
+                    }
                     className="model-card clickable model-card-button"
                     // 草稿卡:半透明标记待提交状态,点击=撤销该草稿项
                     style={m.__draft ? { opacity: 0.5 } : undefined}
                     title={m.__draft ? t("models.draftUndoTip") : undefined}
-                    onClick={() => (m.__draft !== undefined && m.__draftIndex !== undefined
-                      ? removeDraftAt(m.__draftIndex)
-                      : openDetail(m))}
+                    onClick={() =>
+                      m.__draft !== undefined && m.__draftIndex !== undefined
+                        ? removeDraftAt(m.__draftIndex)
+                        : openDetail(m)
+                    }
                   >
                     <div className="model-name" title={m.name}>
                       {m.name}
@@ -1525,18 +1765,31 @@ export default function ModelsPage() {
                       {m.id}
                     </div>
                     <div className="model-tags">
-                      {m.__draft === "delete" && <span className="tag tag-active">{t("models.draftDeleteTag")}</span>}
-                      {m.__draft === "rename" && <span className="tag tag-active">{t("models.draftRenameTag")}</span>}
-                      {m.__draft === "create" && <span className="tag tag-active">{t("models.draftCreateTag")}</span>}
+                      {m.__draft === "delete" && (
+                        <span className="tag tag-active">{t("models.draftDeleteTag")}</span>
+                      )}
+                      {m.__draft === "rename" && (
+                        <span className="tag tag-active">{t("models.draftRenameTag")}</span>
+                      )}
+                      {m.__draft === "create" && (
+                        <span className="tag tag-active">{t("models.draftCreateTag")}</span>
+                      )}
                       {active && <span className="tag tag-active">{t("models.activeTag")}</span>}
-                      {customByCatalogId.has(customKey(m.provider, m.id)) && <span className="tag">{t("models.customTag")}</span>}
-                      {m.reasoning && <span className="tag tag-reason">{t("common.reasoning")}</span>}
+                      {customByCatalogId.has(customKey(m.provider, m.id)) && (
+                        <span className="tag">{t("models.customTag")}</span>
+                      )}
+                      {m.reasoning && (
+                        <span className="tag tag-reason">{t("common.reasoning")}</span>
+                      )}
                       {typeof m.contextWindow === "number" && m.contextWindow > 0 && (
                         <span className="tag">{Math.round(m.contextWindow / 1000)}K ctx</span>
                       )}
                       {m.pricing?.free && <span className="tag">{t("models.free")}</span>}
                       {!m.pricing?.free && m.pricing?.input && (
-                        <span className="tag" title={`in ${m.pricing.input} · out ${m.pricing.output || "—"} / Mtok`}>
+                        <span
+                          className="tag"
+                          title={`in ${m.pricing.input} · out ${m.pricing.output || "—"} / Mtok`}
+                        >
                           {m.pricing.input}/M
                         </span>
                       )}
@@ -1557,27 +1810,42 @@ export default function ModelsPage() {
           selected && (
             <>
               {backend === "hermes" && scopes.length > 0 && (
-                <button className="btn-primary" onClick={doSetActive} disabled={setting || !scope}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={doSetActive}
+                  disabled={setting || !scope}
+                >
                   {setting ? t("models.setting") : t("models.setActive")}
                 </button>
               )}
-              {(customByCatalogId.has(customKey(selected.provider, selected.id))
+              {(customByCatalogId.has(customKey(selected.provider, selected.id)) ||
                 // 目录模型:受管 provider + 后端声明 allowlist 改名 → 可改模型 ID
-                || (effective.renameCatalogModel === true && configProviderByKey.has(selected.provider))) && (
+                (effective.renameCatalogModel === true &&
+                  configProviderByKey.has(selected.provider))) && (
                 <button
                   type="button"
                   className="btn-secondary"
                   onClick={() => openModelEditor(selected)}
-                  disabled={customByCatalogId.has(customKey(selected.provider, selected.id)) && !effective.update}
+                  disabled={
+                    customByCatalogId.has(customKey(selected.provider, selected.id)) &&
+                    !effective.update
+                  }
                   title={!effective.update ? t("models.capabilityUnsupported") : undefined}
                 >
                   {t("models.editModel")}
                 </button>
               )}
-              {(customByCatalogId.has(customKey(selected.provider, selected.id))
+              {(customByCatalogId.has(customKey(selected.provider, selected.id)) ||
                 // 目录模型:provider 受管(config/auth 条目)且后端声明 allowlist 删除
-                || (effective.deleteCatalogModel === true && configProviderByKey.has(selected.provider))) && (
-                <button className="btn-danger" onClick={doRemove} disabled={removing || !effective.delete}>
+                (effective.deleteCatalogModel === true &&
+                  configProviderByKey.has(selected.provider))) && (
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={doRemove}
+                  disabled={removing || !effective.delete}
+                >
                   {removing ? t("models.deleting") : t("models.deleteModel")}
                 </button>
               )}
@@ -1590,14 +1858,18 @@ export default function ModelsPage() {
             <ModalSection title={t("models.specs")}>
               <DetailRow label={t("models.providerField")}>{selected.provider || "—"}</DetailRow>
               <DetailRow label={t("models.modelId")}>
-                <span className="mono" data-selectable-text>{selected.id}</span>
+                <span className="mono" data-selectable-text>
+                  {selected.id}
+                </span>
               </DetailRow>
               {typeof selected.contextWindow === "number" && selected.contextWindow > 0 && (
                 <DetailRow label={t("models.contextWindow")}>
                   {selected.contextWindow.toLocaleString()} tokens
                 </DetailRow>
               )}
-              <DetailRow label={t("models.reasoningModel")}>{selected.reasoning ? t("models.yes") : t("models.no")}</DetailRow>
+              <DetailRow label={t("models.reasoningModel")}>
+                {selected.reasoning ? t("models.yes") : t("models.no")}
+              </DetailRow>
               {selected.pricing && (
                 <DetailRow label={t("models.pricing")}>
                   {selected.pricing.free ? (
@@ -1627,7 +1899,9 @@ export default function ModelsPage() {
               </ModalSection>
             )}
 
-            <ModalSection title={backend === "hermes" ? t("models.usedByProfiles") : t("models.usedByAgents")}>
+            <ModalSection
+              title={backend === "hermes" ? t("models.usedByProfiles") : t("models.usedByAgents")}
+            >
               {usedBy(selected).length === 0 ? (
                 <p className="muted">{t("models.none")}</p>
               ) : (
@@ -1644,16 +1918,12 @@ export default function ModelsPage() {
             {selected && !customByCatalogId.has(customKey(selected.provider, selected.id)) && (
               <p className="muted">
                 {effective.deleteCatalogModel === true && configProviderByKey.has(selected.provider)
-                  // 受管 provider 的目录模型:元数据来自上游改不了,但可从可用列表删除
-                  ? t("models.catalogModelDeletableHint")
+                  ? // 受管 provider 的目录模型:元数据来自上游改不了,但可从可用列表删除
+                    t("models.catalogModelDeletableHint")
                   : t("models.catalogModelHint")}
               </p>
             )}
-            {backend === "openclaw" && (
-              <p className="muted">
-                {t("models.openclawHint")}
-              </p>
-            )}
+            {backend === "openclaw" && <p className="muted">{t("models.openclawHint")}</p>}
           </>
         )}
       </Modal>
@@ -1664,7 +1934,11 @@ export default function ModelsPage() {
         open={!!editProvider && showCatalog}
         onClose={requestCloseEditProvider}
         dismissible={!savingProvider}
-        title={editProvider?.editable === false ? t("models.providerCredentialsTitle") : t("models.editProviderTitle")}
+        title={
+          editProvider?.editable === false
+            ? t("models.providerCredentialsTitle")
+            : t("models.editProviderTitle")
+        }
         subtitle={editProvider?.key}
         footer={providerFormActions}
       >
@@ -1699,7 +1973,9 @@ export default function ModelsPage() {
             {(authProfiles || []).map((p) => (
               <div key={p.id} className={styles.authProfileRow}>
                 <div>
-                  <div className="mono" data-selectable-text>{p.id}</div>
+                  <div className="mono" data-selectable-text>
+                    {p.id}
+                  </div>
                   <div className="muted">
                     {p.type}
                     {p.keyTail ? ` · ${t("models.authKeyTail", { tail: p.keyTail })}` : ""}
@@ -1715,7 +1991,12 @@ export default function ModelsPage() {
                         : ""}
                   </div>
                 </div>
-                <button className="btn-danger" disabled={authBusy} onClick={() => void doDeleteAuth(p)}>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  disabled={authBusy}
+                  onClick={() => void doDeleteAuth(p)}
+                >
                   {t("models.authDeleteProfile")}
                 </button>
               </div>
@@ -1739,6 +2020,7 @@ export default function ModelsPage() {
                       />
                     </Field>
                     <button
+                      type="button"
                       className="btn-primary"
                       disabled={authBusy || !authKeyInput.trim()}
                       onClick={() => void doSaveAuthKey()}
@@ -1762,14 +2044,33 @@ export default function ModelsPage() {
           model={editor.model}
           capabilities={effective}
           catalogOnly={editor.catalogOnly}
-          onDraft={draftEnabled ? (op) => {
-            setDraftOps((ops) => [...ops, op.kind === "rename"
-              ? { op: "rename", providerKey: op.providerKey, sourceModelId: op.sourceModelId!, newId: op.modelId }
-              : { op: "create", providerKey: op.providerKey, modelId: op.modelId,
-                  name: op.name, contextWindow: op.contextWindow, maxTokens: op.maxTokens, reasoning: op.reasoning }]);
-            setEditorOpen(false);
-            toast.success(t("models.draftAdded"));
-          } : undefined}
+          onDraft={
+            draftEnabled
+              ? (op) => {
+                  setDraftOps((ops) => [
+                    ...ops,
+                    op.kind === "rename"
+                      ? {
+                          op: "rename",
+                          providerKey: op.providerKey,
+                          sourceModelId: op.sourceModelId!,
+                          newId: op.modelId,
+                        }
+                      : {
+                          op: "create",
+                          providerKey: op.providerKey,
+                          modelId: op.modelId,
+                          name: op.name,
+                          contextWindow: op.contextWindow,
+                          maxTokens: op.maxTokens,
+                          reasoning: op.reasoning,
+                        },
+                  ]);
+                  setEditorOpen(false);
+                  toast.success(t("models.draftAdded"));
+                }
+              : undefined
+          }
           open={editorOpen}
           onApplied={handleCatalogApplied}
           onActivation={noteActivation}

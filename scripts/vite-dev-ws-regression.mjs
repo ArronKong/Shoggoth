@@ -92,7 +92,8 @@ let vite;
 try {
   const targetPort = await listen(targetServer);
   const target = `http://127.0.0.1:${targetPort}`;
-  const configuredProxy = (await viteConfig({ mode: "development", command: "serve" })).server?.proxy;
+  const configuredProxy = (await viteConfig({ mode: "development", command: "serve" })).server
+    ?.proxy;
   assert.ok(configuredProxy, "vite proxy config must exist");
 
   const proxy = {
@@ -150,9 +151,12 @@ try {
   ];
   const apiUrl = browserOrigin + "/__api/status";
   const avatarUrl = browserOrigin + "/avatar/test";
-  const upload = (origin) => fetch(avatarUrl, {
-    method: "PUT", headers: { origin, "Content-Type": "image/png" }, body: new Uint8Array([1, 2]),
-  });
+  const upload = (origin) =>
+    fetch(avatarUrl, {
+      method: "PUT",
+      headers: { origin, "Content-Type": "image/png" },
+      body: new Uint8Array([1, 2]),
+    });
   assert.equal((await upload(browserOrigin)).status, 204);
   assert.deepEqual(targetRequests.pop(), { kind: "http", origin: target });
   const beforeUpload = targetRequests.length;
@@ -163,7 +167,11 @@ try {
     assert.equal(res.status, 204);
     assert.deepEqual(targetRequests.pop(), { kind: "http", origin: origin ? target : undefined });
   }
-  for (const headers of [{ origin: target }, { origin: "null" }, { "Sec-Fetch-Site": "same-site" }]) {
+  for (const headers of [
+    { origin: target },
+    { origin: "null" },
+    { "Sec-Fetch-Site": "same-site" },
+  ]) {
     const before = targetRequests.length;
     assert.ok((await fetch(apiUrl, { method: "POST", headers })).status >= 400);
     assert.equal(targetRequests.length, before, "untrusted HTTP request did not reach desktop");

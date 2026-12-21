@@ -31,34 +31,46 @@ async function pair(t, pages) {
       const link = (n, rel) => {
         const target = new URL(url);
         target.searchParams.set("page", String(n));
-        return '<' + target.href + '>; rel="' + rel + '"';
+        return "<" + target.href + '>; rel="' + rel + '"';
       };
       const links = [];
       if (page > 1) links.push(link(page - 1, "prev"));
       if (page < pages) links.push(link(page + 1, "next"), link(pages, "last"));
       if (links.length) headers.link = links.join(", ");
       data = Array.from({ length: page === pages ? 1 : 100 }, (_, i) => ({
-        id: 100 * page + i, published_at: new Date(at - 3 * hour).toISOString(), draft: false, prerelease: false,
+        id: 100 * page + i,
+        published_at: new Date(at - 3 * hour).toISOString(),
+        draft: false,
+        prerelease: false,
       }));
     }
     return { url, status: 200, headers, body: Buffer.from(JSON.stringify(data)) };
   };
-  const inject = () => { f.service.readProbe = (definition, options) => probe(definition, { ...options, request }); };
+  const inject = () => {
+    f.service.readProbe = (definition, options) => probe(definition, { ...options, request });
+  };
   inject();
   const ids = [];
   for (const [repo, repoId] of Object.entries(repositories)) {
-    const watch = await f.create({ name: "版本检查 " + repo, source: { kind: "github_activity", owner: "octo", repo },
-      predicate: { op: "no_releases", at: at + ids.length * minute, durationMs: hour } });
+    const watch = await f.create({
+      name: "版本检查 " + repo,
+      source: { kind: "github_activity", owner: "octo", repo },
+      predicate: { op: "no_releases", at: at + ids.length * minute, durationMs: hour },
+    });
     assert.equal(f.store.get(watch.id).binding.repoId, repoId);
     ids.push(watch.id);
   }
   calls.length = 0;
-  const restart = async () => { await f.restart("B"); inject(); };
-  const notices = () => f.events.filter(e => e.kind === "assistant").map(e => e.content.proactiveNotice.watchId);
+  const restart = async () => {
+    await f.restart("B");
+    inject();
+  };
+  const notices = () =>
+    f.events.filter((e) => e.kind === "assistant").map((e) => e.content.proactiveNotice.watchId);
   return { f, at, ids, calls, restart, notices };
 }
 
-test("two 20-page release checks complete when delivery and a second check share a quota reset", async t => {
+test("two 20-page release checks complete when delivery and a second check share a quota reset", async (t) => {
   const { f, at, ids, calls, notices } = await pair(t, 20);
   await f.tick(null, at - f.time);
   assert.equal(f.store.get(ids[0]).state, "finishing");
@@ -75,11 +87,16 @@ test("two 20-page release checks complete when delivery and a second check share
   for (const id of ids) assert.equal(f.store.get(id).state, "completed");
 });
 
-test("another repository respects the shared GitHub cooldown across a cold restart", async t => {
+test("another repository respects the shared GitHub cooldown across a cold restart", async (t) => {
   for (const status of [429, 403]) {
     const { f, at, ids, calls, restart, notices } = await pair(t, 1);
-    f.throttle = { status, headers: status === 429 ? { "retry-after": "900" }
-      : { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at / 1000 + 899) } };
+    f.throttle = {
+      status,
+      headers:
+        status === 429
+          ? { "retry-after": "900" }
+          : { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(at / 1000 + 899) },
+    };
     await f.tick(null, at - f.time);
     assert.deepEqual(calls, [{ repo: "alpha", time: at }]);
     f.throttle = null;
@@ -94,7 +111,7 @@ test("another repository respects the shared GitHub cooldown across a cold resta
   }
 });
 
-test("a restart after 54 reads cannot reopen the rolling hourly budget", async t => {
+test("a restart after 54 reads cannot reopen the rolling hourly budget", async (t) => {
   const { f, at, ids, calls, restart, notices } = await pair(t, 20);
   await f.tick(null, at - f.time);
   assert.equal(calls.length, 54);

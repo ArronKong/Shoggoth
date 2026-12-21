@@ -1,4 +1,10 @@
-import { BRAND_PADDING, STAMP_FONT, exportBrandSrc, formatPageExportStamp, loadStampFont } from "./exportBrand";
+import {
+  BRAND_PADDING,
+  STAMP_FONT,
+  exportBrandSrc,
+  formatPageExportStamp,
+  loadStampFont,
+} from "./exportBrand";
 
 const EXPORT_WIDTH = 1_920;
 const MAX_IMAGE_SIDE = 16_384;
@@ -28,12 +34,20 @@ function fitExportLayout(pageHeight: number): ExportLayout {
   const height = PAGE_TOP + pageHeight + FRAME_INSET;
   const aspect = EXPORT_WIDTH / height;
   // Retain the full page when an unusually tall export must fit the canvas budget.
-  const pixelWidth = Math.max(1, Math.floor(Math.min(
-    EXPORT_WIDTH, MAX_IMAGE_SIDE * aspect, Math.sqrt(MAX_IMAGE_PIXELS * aspect),
-  )));
-  const pixelHeight = Math.max(1, Math.min(
-    MAX_IMAGE_SIDE, Math.floor(MAX_IMAGE_PIXELS / pixelWidth), Math.round(pixelWidth / aspect),
-  ));
+  const pixelWidth = Math.max(
+    1,
+    Math.floor(
+      Math.min(EXPORT_WIDTH, MAX_IMAGE_SIDE * aspect, Math.sqrt(MAX_IMAGE_PIXELS * aspect)),
+    ),
+  );
+  const pixelHeight = Math.max(
+    1,
+    Math.min(
+      MAX_IMAGE_SIDE,
+      Math.floor(MAX_IMAGE_PIXELS / pixelWidth),
+      Math.round(pixelWidth / aspect),
+    ),
+  );
   return { pageHeight, height, pixelWidth, pixelHeight };
 }
 
@@ -65,7 +79,8 @@ function composeExport(
 }
 
 function videoStill(video: HTMLVideoElement): string {
-  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) return video.poster;
+  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth)
+    return video.poster;
 
   const scale = Math.min(1, 1_920 / Math.max(video.videoWidth, video.videoHeight));
   const canvas = document.createElement("canvas");
@@ -104,7 +119,12 @@ function cloneContent(target: HTMLElement): HTMLElement {
       image.style.cssText = element.style.cssText;
       const { width, height } = element.getBoundingClientRect();
       const { objectFit, objectPosition } = getComputedStyle(element);
-      Object.assign(image.style, { width: `${width}px`, height: `${height}px`, objectFit, objectPosition });
+      Object.assign(image.style, {
+        width: `${width}px`,
+        height: `${height}px`,
+        objectFit,
+        objectPosition,
+      });
       try {
         const src = element instanceof HTMLVideoElement ? videoStill(element) : element.toDataURL();
         if (src) image.src = src;
@@ -119,13 +139,16 @@ function cloneContent(target: HTMLElement): HTMLElement {
 
 function snapshotStyles(): string {
   // Keep the reader's responsive layout when the SVG viewport grows wider.
-  const rules = Array.from(document.head.querySelectorAll("style"))
-    .flatMap(style => Array.from(style.sheet?.cssRules ?? []));
-  return rules.map(rule => {
-    if (!(rule instanceof CSSMediaRule)) return rule.cssText;
-    if (!window.matchMedia(rule.conditionText).matches) return "";
-    return Array.from(rule.cssRules, activeRule => activeRule.cssText).join("\n");
-  }).join("\n");
+  const rules = Array.from(document.head.querySelectorAll("style")).flatMap((style) =>
+    Array.from(style.sheet?.cssRules ?? []),
+  );
+  return rules
+    .map((rule) => {
+      if (!(rule instanceof CSSMediaRule)) return rule.cssText;
+      if (!window.matchMedia(rule.conditionText).matches) return "";
+      return Array.from(rule.cssRules, (activeRule) => activeRule.cssText).join("\n");
+    })
+    .join("\n");
 }
 
 async function renderPageImage(
@@ -155,7 +178,9 @@ async function renderPageImage(
   snapshot.style.colorScheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 
   const stylesheet = document.createElement("style");
-  stylesheet.textContent = snapshotStyles() + `
+  stylesheet.textContent =
+    snapshotStyles() +
+    `
     .spk-toc, .spk-floating { position: static !important; }
     [data-spk-back-to-top] { display: none !important; }
     .spk-table-cell--long { min-width: 0; }
@@ -175,17 +200,21 @@ async function renderPageImage(
   document.body.append(measurement);
   let height: number;
   try {
-    await Promise.allSettled(Array.from(clone.querySelectorAll("img"), image => image.decode()));
+    await Promise.allSettled(Array.from(clone.querySelectorAll("img"), (image) => image.decode()));
     height = snapshot.scrollHeight;
   } finally {
     measurement.remove();
   }
   snapshot.style.minHeight = `${height}px`;
 
-  const layout = fitExportLayout(height * PAGE_WIDTH / width);
-  const imageWidth = Math.max(1, Math.round(PAGE_WIDTH * layout.pixelWidth / EXPORT_WIDTH));
-  const imageHeight = Math.max(1, Math.round(layout.pageHeight * layout.pixelHeight / layout.height));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">` +
+  const layout = fitExportLayout((height * PAGE_WIDTH) / width);
+  const imageWidth = Math.max(1, Math.round((PAGE_WIDTH * layout.pixelWidth) / EXPORT_WIDTH));
+  const imageHeight = Math.max(
+    1,
+    Math.round((layout.pageHeight * layout.pixelHeight) / layout.height),
+  );
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">` +
     `<foreignObject width="${width}" height="${height}">${new XMLSerializer().serializeToString(snapshot)}</foreignObject></svg>`;
   const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
   return { image, layout };
@@ -208,9 +237,13 @@ export async function exportPageJpg(target: HTMLElement): Promise<Blob> {
   composeExport(context, image, brand, stamp, layout);
 
   return new Promise((resolve, reject) => {
-    canvas.toBlob(blob => {
-      if (blob?.type === "image/jpeg") resolve(blob);
-      else reject(new Error("Page image could not be encoded as JPG"));
-    }, "image/jpeg", 0.96);
+    canvas.toBlob(
+      (blob) => {
+        if (blob?.type === "image/jpeg") resolve(blob);
+        else reject(new Error("Page image could not be encoded as JPG"));
+      },
+      "image/jpeg",
+      0.96,
+    );
   });
 }

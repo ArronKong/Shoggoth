@@ -50,7 +50,9 @@ class ControlledStdin extends EventEmitter {
     this.calls[index].callback(error);
   }
 
-  end() { this.writable = false; }
+  end() {
+    this.writable = false;
+  }
 }
 
 function readLines(stream) {
@@ -91,7 +93,10 @@ async function testOutOfOrderNotificationAndServerRequest() {
   const first = rpc.request("first", { order: 1 });
   const second = rpc.request("second", { order: 2 });
   await delay(0);
-  assert.deepEqual(writes.slice(0, 2).map((message) => message.id), [1, 2]);
+  assert.deepEqual(
+    writes.slice(0, 2).map((message) => message.id),
+    [1, 2],
+  );
   child.send({ id: 2, result: "two" });
   child.send({ method: "turn/started", params: { threadId: "t", turn: { id: "u" } } });
   child.send({ id: "server-1", method: "approval/ask", params: { kind: "allow" } });
@@ -100,7 +105,10 @@ async function testOutOfOrderNotificationAndServerRequest() {
   assert.equal(await first, "one");
   await delay(0);
   assert.deepEqual(seen, ["turn/started"]);
-  assert.deepEqual(writes[2], { id: "server-1", result: { decision: "allow", requestId: "server-1" } });
+  assert.deepEqual(writes[2], {
+    id: "server-1",
+    result: { decision: "allow", requestId: "server-1" },
+  });
   assert.deepEqual(diagnostics, []);
   unsubscribe();
   await rpc.terminate("test complete");
@@ -159,7 +167,9 @@ async function testServerRequestHandlerCanWaitWithoutDeadline() {
     serverRequestTimeoutMs: 15,
   });
   let resolveApproval;
-  const approval = new Promise((resolve) => { resolveApproval = resolve; });
+  const approval = new Promise((resolve) => {
+    resolveApproval = resolve;
+  });
   rpc.registerServerRequestHandler("approval/wait", async () => approval, { timeoutMs: null });
   child.send({ id: "approval-1", method: "approval/wait", params: {} });
   await delay(30);
@@ -194,9 +204,24 @@ async function testMalformedTailOversizeAndStreamTermination() {
     ["malformed", (child) => child.stdout.write("{bad}\n"), "RPC_MALFORMED_JSONL"],
     ["multiline", (child) => child.stdout.write('{"id":1,\n"result":{}}\n'), "RPC_MALFORMED_JSONL"],
     ["oversize", (child) => child.stdout.write("x".repeat(65) + "\n"), "RPC_FRAME_TOO_LARGE"],
-    ["tail", (child) => { child.stdout.write('{"id":1'); child.close(); }, "RPC_MALFORMED_TAIL"],
-    ["stdout error", (child) => child.stdout.destroy(Object.assign(new Error("raw stdout"), { code: "EIO" })), "RPC_STDOUT_ERROR"],
-    ["stderr error", (child) => child.stderr.destroy(Object.assign(new Error("raw stderr"), { code: "EIO" })), "RPC_STDERR_ERROR"],
+    [
+      "tail",
+      (child) => {
+        child.stdout.write('{"id":1');
+        child.close();
+      },
+      "RPC_MALFORMED_TAIL",
+    ],
+    [
+      "stdout error",
+      (child) => child.stdout.destroy(Object.assign(new Error("raw stdout"), { code: "EIO" })),
+      "RPC_STDOUT_ERROR",
+    ],
+    [
+      "stderr error",
+      (child) => child.stderr.destroy(Object.assign(new Error("raw stderr"), { code: "EIO" })),
+      "RPC_STDERR_ERROR",
+    ],
     ["stdout ended", (child) => child.stdout.end(), "RPC_STDOUT_ENDED"],
     ["exit", (child) => child.close(17), "RPC_PROCESS_EXITED"],
   ];
@@ -215,14 +240,16 @@ async function testLargeBoundedFramesRoundTripWithoutTheOldTwoMiBQueueCap() {
   const lines = readLines(child.stdin);
   const rpc = new CodexJsonlRpcClient(child, { requestTimeoutMs: 3000 });
   try {
-    const body = "quoted \\\" 中文\n".repeat(200000);
+    const body = 'quoted \\" 中文\n'.repeat(200000);
     const pending = rpc.request("fixture/large", { body });
     await delay(0);
     assert.ok(Buffer.byteLength(JSON.stringify(lines[0])) > 2 * 1024 * 1024);
     assert.equal(lines[0].params.body, body);
     child.send({ id: lines[0].id, result: { body } });
     assert.equal((await pending).body, body);
-  } finally { await rpc.terminate(); }
+  } finally {
+    await rpc.terminate();
+  }
 }
 
 async function testStdoutUsesFatalUtf8DecodingAcrossChunks() {
@@ -230,7 +257,9 @@ async function testStdoutUsesFatalUtf8DecodingAcrossChunks() {
     const child = new FakeChild();
     const rpc = new CodexJsonlRpcClient(child, { requestTimeoutMs: 100 });
     const pending = rpc.request("invalid-utf8", {});
-    child.stdout.write(Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d, 0x0a]));
+    child.stdout.write(
+      Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d, 0x0a]),
+    );
     await rejectsCode(pending, "RPC_MALFORMED_UTF8");
     await rejectsCode(rpc.terminated, "RPC_MALFORMED_UTF8");
   }
@@ -255,7 +284,9 @@ async function testStderrRingAndWriteFailuresAreBounded() {
       maxStderrBytes: 128,
       registeredSecrets: ["registered-secret-value", "abcd"],
     });
-    child.stderr.write("prefix abcd registered-secret-value Bearer abcdefghijklmnopqrstuvwxyz suffix");
+    child.stderr.write(
+      "prefix abcd registered-secret-value Bearer abcdefghijklmnopqrstuvwxyz suffix",
+    );
     await delay(0);
     const diagnostic = rpc.stderrDiagnostic();
     assert.ok(Buffer.byteLength(diagnostic) <= 128);
@@ -325,8 +356,9 @@ async function testRegisteredSecretCountAndUtf8BytesHaveHardLimitsBeforeAnyWrite
   const overflow = "registered-secret-overflow-canary-000001";
   assert.throws(
     () => rpc.registerSecret(overflow),
-    (error) => error.code === "RPC_REGISTERED_SECRET_LIMIT"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(overflow),
+    (error) =>
+      error.code === "RPC_REGISTERED_SECRET_LIMIT" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(overflow),
   );
   assert.equal(rpc.registeredSecrets.length, DEFAULT_MAX_REGISTERED_SECRETS);
   assert.equal(rpc.registeredSecrets.includes(overflow), false);
@@ -336,8 +368,11 @@ async function testRegisteredSecretCountAndUtf8BytesHaveHardLimitsBeforeAnyWrite
   const multibyteOverflow = "界".repeat(Math.floor(DEFAULT_MAX_REGISTERED_SECRET_BYTES / 3) + 1);
   assert.throws(
     () => new CodexJsonlRpcClient(new FakeChild(), { registeredSecrets: [multibyteOverflow] }),
-    (error) => error.code === "RPC_REGISTERED_SECRET_LIMIT"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(multibyteOverflow.slice(0, 16)),
+    (error) =>
+      error.code === "RPC_REGISTERED_SECRET_LIMIT" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(
+        multibyteOverflow.slice(0, 16),
+      ),
   );
 }
 
@@ -433,7 +468,11 @@ async function testProtocolLedgersStayBounded() {
     controller.abort();
     await rejectsCode(overflow, "RPC_REQUEST_ABORTED");
     assert.equal(rpc.retired.size, 2);
-    assert.equal(rpc.fatalError, null, "bounded retired history evicts oldest ids without killing a healthy host");
+    assert.equal(
+      rpc.fatalError,
+      null,
+      "bounded retired history evicts oldest ids without killing a healthy host",
+    );
     await rpc.terminate();
   }
   {
@@ -451,7 +490,10 @@ async function testProtocolLedgersStayBounded() {
   }
   {
     const child = new FakeChild();
-    const rpc = new CodexJsonlRpcClient(child, { maxActiveServerRequests: 2, serverRequestTimeoutMs: 100 });
+    const rpc = new CodexJsonlRpcClient(child, {
+      maxActiveServerRequests: 2,
+      serverRequestTimeoutMs: 100,
+    });
     rpc.registerServerRequestHandler("hang", async () => new Promise(() => {}));
     child.send({ id: "a", method: "hang", params: {} });
     child.send({ id: "b", method: "hang", params: {} });
@@ -462,23 +504,38 @@ async function testProtocolLedgersStayBounded() {
 
 async function testNotificationWaitersHaveAHardGlobalLimit() {
   const child = new FakeChild();
-  const rpc = new CodexJsonlRpcClient(child, { maxWaiters: 256, requestTimeoutMs: 60 * 60 * 1_000 });
+  const rpc = new CodexJsonlRpcClient(child, {
+    maxWaiters: 256,
+    requestTimeoutMs: 60 * 60 * 1_000,
+  });
   const waits = [];
   const initialTimers = [];
   try {
     for (let index = 0; index < 10_000; index += 1) {
-      waits.push(rpc.waitFor(`never-${index}`, { timeoutMs: 60 * 60 * 1_000 }).catch((error) => error));
+      waits.push(
+        rpc.waitFor(`never-${index}`, { timeoutMs: 60 * 60 * 1_000 }).catch((error) => error),
+      );
       if (index === 255) {
         initialTimers.push(...[...rpc.waiters.values()].flat().map((waiter) => waiter.timer));
       }
     }
-    const waiterCount = [...rpc.waiters.values()].reduce((total, entries) => total + entries.length, 0);
+    const waiterCount = [...rpc.waiters.values()].reduce(
+      (total, entries) => total + entries.length,
+      0,
+    );
     assert.ok(waiterCount <= 256, "10k long-timeout waits must not grow the waiter registry");
     await rejectsCode(rpc.terminated, "RPC_WAITER_LIMIT");
     assert.equal(rpc.waiters.size, 0);
-    assert.equal(initialTimers.every((timer) => timer._destroyed === true), true, "fatal waiter cleanup must clear timers");
+    assert.equal(
+      initialTimers.every((timer) => timer._destroyed === true),
+      true,
+      "fatal waiter cleanup must clear timers",
+    );
     const results = await Promise.all(waits);
-    assert.equal(results.every((error) => error?.code === "RPC_WAITER_LIMIT"), true);
+    assert.equal(
+      results.every((error) => error?.code === "RPC_WAITER_LIMIT"),
+      true,
+    );
   } finally {
     await rpc.terminate();
     await Promise.all(waits);

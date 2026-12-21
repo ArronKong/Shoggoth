@@ -25,8 +25,13 @@ function preparePiHome(paths, runtimeProfileId) {
     throw runtimeError("PI_RUNTIME_PROFILE_INVALID", "Pi runtime profile id is invalid");
   }
   const profileId = runtimeProfileId;
-  if (!paths || typeof paths.stateDir !== "string" || !path.isAbsolute(paths.stateDir)
-    || typeof paths.trustedRoot !== "string" || !path.isAbsolute(paths.trustedRoot)) {
+  if (
+    !paths ||
+    typeof paths.stateDir !== "string" ||
+    !path.isAbsolute(paths.stateDir) ||
+    typeof paths.trustedRoot !== "string" ||
+    !path.isAbsolute(paths.trustedRoot)
+  ) {
     throw runtimeError("PI_PATHS_INVALID", "Pi runtime paths are invalid");
   }
   const base = path.join(paths.stateDir, PI_RUNTIME);
@@ -67,8 +72,10 @@ function resolvePiLaunch(binaryPath, options = {}) {
     try {
       const bytesRead = fileSystem.readSync(file, header, 0, header.length, 0);
       const newline = header.indexOf(0x0a, 0);
-      descriptor = header.subarray(0, newline >= 0 && newline < bytesRead ? newline : bytesRead)
-        .toString("utf8").replace(/\r$/u, "");
+      descriptor = header
+        .subarray(0, newline >= 0 && newline < bytesRead ? newline : bytesRead)
+        .toString("utf8")
+        .replace(/\r$/u, "");
     } finally {
       fileSystem.closeSync(file);
     }
@@ -114,9 +121,13 @@ function parsePiVersion(value) {
 }
 
 function normalizePiPermissionPolicy(value = DEFAULT_PI_PERMISSION_POLICY) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || !VALID_APPROVAL_POLICIES.has(value.approvalPolicy)
-    || !VALID_SANDBOXES.has(value.sandbox)) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    !VALID_APPROVAL_POLICIES.has(value.approvalPolicy) ||
+    !VALID_SANDBOXES.has(value.sandbox)
+  ) {
     throw runtimeError("PI_PERMISSION_POLICY_INVALID", "Pi permission policy is invalid");
   }
   return Object.freeze({ approvalPolicy: value.approvalPolicy, sandbox: value.sandbox });
@@ -129,8 +140,14 @@ function piPermissionFingerprint(value) {
 
 function normalizePiWorkspace(value) {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length === 0 || value.includes("\0")
-    || !value.isWellFormed() || !path.isAbsolute(value) || path.resolve(value) !== value) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    !value.isWellFormed() ||
+    !path.isAbsolute(value) ||
+    path.resolve(value) !== value
+  ) {
     throw runtimeError("PI_WORKSPACE_INVALID", "Pi workspace must be canonical and absolute");
   }
   return value;
@@ -141,16 +158,21 @@ function piWorkspaceShardId({ controlInstance = false, workspace = null } = {}) 
     throw runtimeError("PI_WORKSPACE_INVALID", "Pi control flag is invalid");
   }
   const normalized = controlInstance ? null : normalizePiWorkspace(workspace);
-  return crypto.createHash("sha256").update(JSON.stringify([
-    controlInstance ? "control" : "execution",
-    normalized,
-  ])).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify([controlInstance ? "control" : "execution", normalized]))
+    .digest("hex");
 }
 
 function safeModelPart(value, maxBytes = 512) {
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && !/[\r\n]/u.test(value)
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    !/[\r\n]/u.test(value) &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function piModelRef(provider, modelId) {
@@ -166,7 +188,8 @@ function parsePiModelRef(value) {
   if (separator < 1 || separator === value.length - 1) return null;
   const provider = value.slice(0, separator);
   const modelId = value.slice(separator + 1);
-  if (!safeModelPart(provider, 128) || provider.includes("/") || !safeModelPart(modelId)) return null;
+  if (!safeModelPart(provider, 128) || provider.includes("/") || !safeModelPart(modelId))
+    return null;
   return Object.freeze({ provider, modelId });
 }
 
@@ -189,25 +212,37 @@ function buildPiRpcArgs(options = {}) {
   const sessionId = options.sessionId;
   const sessionDir = options.sessionDir;
   const extensionPath = options.extensionPath;
-  if (typeof sessionId !== "string" || !/^[0-9a-f-]{36}$/u.test(sessionId)
-    || typeof sessionDir !== "string" || !path.isAbsolute(sessionDir)
-    || typeof extensionPath !== "string" || !path.isAbsolute(extensionPath)) {
+  if (
+    typeof sessionId !== "string" ||
+    !/^[0-9a-f-]{36}$/u.test(sessionId) ||
+    typeof sessionDir !== "string" ||
+    !path.isAbsolute(sessionDir) ||
+    typeof extensionPath !== "string" ||
+    !path.isAbsolute(extensionPath)
+  ) {
     throw runtimeError("PI_SESSION_PARAMS_INVALID", "Pi RPC session arguments are invalid");
   }
   const args = [
-    "--mode", "rpc",
-    "--session-id", sessionId,
-    "--session-dir", sessionDir,
+    "--mode",
+    "rpc",
+    "--session-id",
+    sessionId,
+    "--session-dir",
+    sessionDir,
     "--no-extensions",
-    "--extension", extensionPath,
+    "--extension",
+    extensionPath,
     "--no-themes",
     "--no-context-files",
     "--no-approve",
     "--offline",
   ];
-  const excluded = policy.sandbox === "read-only"
-    ? "bash,powershell,edit,write"
-    : policy.sandbox === "workspace-write" ? "bash,powershell" : "powershell";
+  const excluded =
+    policy.sandbox === "read-only"
+      ? "bash,powershell,edit,write"
+      : policy.sandbox === "workspace-write"
+        ? "bash,powershell"
+        : "powershell";
   if (options.workspaceExecutionVersion === 1) args.push("--no-builtin-tools", "--no-mcp");
   else args.push("--exclude-tools", excluded);
   // Ordinary turns do not carry Pi's index of every native SKILL.md (Shoggoth

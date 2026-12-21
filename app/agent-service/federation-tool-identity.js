@@ -5,12 +5,18 @@ const FEDERATION_RESULT_TOOLS = new Set([
   "federation_agent_message",
   "federation_task_get",
 ]);
-const GENERIC_MCP_TOOL_WRAPPERS = new Set([
-  "call_mcp_tool", "use_tool", "CallMcpTool", "UseTool",
-]);
+const GENERIC_MCP_TOOL_WRAPPERS = new Set(["call_mcp_tool", "use_tool", "CallMcpTool", "UseTool"]);
 const TASK_STATUSES = new Set([
-  "queued", "starting", "running", "waiting_approval", "waiting_input",
-  "completed", "failed", "canceled", "interrupted", "skipped",
+  "queued",
+  "starting",
+  "running",
+  "waiting_approval",
+  "waiting_input",
+  "completed",
+  "failed",
+  "canceled",
+  "interrupted",
+  "skipped",
 ]);
 const MAX_RAW_RESULT_BYTES = 128 * 1024;
 const MAX_TASK_RESULT_BYTES = 32 * 1024;
@@ -18,18 +24,32 @@ const MAX_PLAIN_DISPLAY_BYTES = 20 * 1024;
 const MAX_OUTPUT_NODES = 32;
 const MAX_OUTPUT_DEPTH = 3;
 const OUTPUT_WRAPPER_KEYS = Object.freeze([
-  "OkayOutput", "okayOutput", "output", "structuredContent", "content", "result", "text",
+  "OkayOutput",
+  "okayOutput",
+  "output",
+  "structuredContent",
+  "content",
+  "result",
+  "text",
 ]);
 
 function ownRecord(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === Object.prototype
-      || Object.getPrototypeOf(value) === null);
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+  );
 }
 
 function validString(value, maxBytes, allowEmpty = false) {
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && (allowEmpty || value.length > 0) && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    (allowEmpty || value.length > 0) &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function parsedInput(value) {
@@ -47,9 +67,12 @@ function scopedFederationToolName(value) {
   if (typeof value !== "string") return null;
   const name = value.trim();
   for (const toolName of FEDERATION_RESULT_TOOLS) {
-    if (name === `shoggoth/${toolName}`
-      || name === `shoggoth__${toolName}`
-      || name === `mcp__shoggoth__${toolName}`) return toolName;
+    if (
+      name === `shoggoth/${toolName}` ||
+      name === `shoggoth__${toolName}` ||
+      name === `mcp__shoggoth__${toolName}`
+    )
+      return toolName;
   }
   return null;
 }
@@ -74,15 +97,18 @@ function canonicalFederationResultToolName(tool) {
   if (scoped) return scoped;
   const unscoped = directFederationToolName(referencedTool);
   if (!unscoped) return null;
-  const server = input.server ?? input.serverName ?? input.server_name
-    ?? input.mcpServer ?? input.mcp_server;
-  return typeof server === "string" && server.trim().toLowerCase() === "shoggoth"
-    ? unscoped : null;
+  const server =
+    input.server ?? input.serverName ?? input.server_name ?? input.mcpServer ?? input.mcp_server;
+  return typeof server === "string" && server.trim().toLowerCase() === "shoggoth" ? unscoped : null;
 }
 
 function parseResultObject(rawText) {
-  if (typeof rawText !== "string" || !rawText.isWellFormed()
-    || rawText.includes("\0") || Buffer.byteLength(rawText, "utf8") > MAX_RAW_RESULT_BYTES) {
+  if (
+    typeof rawText !== "string" ||
+    !rawText.isWellFormed() ||
+    rawText.includes("\0") ||
+    Buffer.byteLength(rawText, "utf8") > MAX_RAW_RESULT_BYTES
+  ) {
     return null;
   }
   const text = rawText.trim();
@@ -102,10 +128,10 @@ function parseResultObject(rawText) {
     if (inString) {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
-      else if (char === "\"") inString = false;
+      else if (char === '"') inString = false;
       continue;
     }
-    if (char === "\"") {
+    if (char === '"') {
       inString = true;
     } else if (char === "{") {
       if (depth === 0) start = index;
@@ -127,15 +153,21 @@ function parseResultObject(rawText) {
 function publicFederationTaskResult(payload) {
   const agent = payload?.agent;
   const task = payload?.task;
-  if (!ownRecord(agent) || !ownRecord(task)
-    || !validString(agent.backendId, 64)
-    || !validString(agent.agentId, 128)
-    || !validString(agent.name, 256)
-    || !validString(task.taskId, 256)
-    || !TASK_STATUSES.has(task.status)
-    || !Number.isSafeInteger(task.turn) || task.turn < 1 || task.turn > 1_000
-    || (task.result !== null && !validString(task.result, MAX_TASK_RESULT_BYTES, true))
-    || (task.errorCode !== null && !validString(task.errorCode, 128))) return null;
+  if (
+    !ownRecord(agent) ||
+    !ownRecord(task) ||
+    !validString(agent.backendId, 64) ||
+    !validString(agent.agentId, 128) ||
+    !validString(agent.name, 256) ||
+    !validString(task.taskId, 256) ||
+    !TASK_STATUSES.has(task.status) ||
+    !Number.isSafeInteger(task.turn) ||
+    task.turn < 1 ||
+    task.turn > 1_000 ||
+    (task.result !== null && !validString(task.result, MAX_TASK_RESULT_BYTES, true)) ||
+    (task.errorCode !== null && !validString(task.errorCode, 128))
+  )
+    return null;
   return {
     agent: {
       backendId: agent.backendId,
@@ -146,8 +178,8 @@ function publicFederationTaskResult(payload) {
       taskId: task.taskId,
       status: task.status,
       turn: task.turn,
-      waitingFor: task.waitingFor === "approval" || task.waitingFor === "input"
-        ? task.waitingFor : null,
+      waitingFor:
+        task.waitingFor === "approval" || task.waitingFor === "input" ? task.waitingFor : null,
       result: task.result,
       errorCode: task.errorCode,
     },
@@ -194,18 +226,19 @@ function serializeFederationTaskResult(value, maxBytes) {
   }
   if (typeof value?.task?.result !== "string") return null;
   const characters = Array.from(value.task.result);
-  const encoded = (length, truncated) => JSON.stringify({
-    ...value,
-    task: {
-      ...value.task,
-      result: null,
-      resultEncoding: "base64-utf8",
-      resultBase64: Buffer.from(
-        `${characters.slice(0, length).join("")}${truncated ? "…" : ""}`,
-        "utf8",
-      ).toString("base64"),
-    },
-  });
+  const encoded = (length, truncated) =>
+    JSON.stringify({
+      ...value,
+      task: {
+        ...value.task,
+        result: null,
+        resultEncoding: "base64-utf8",
+        resultBase64: Buffer.from(
+          `${characters.slice(0, length).join("")}${truncated ? "…" : ""}`,
+          "utf8",
+        ).toString("base64"),
+      },
+    });
   const complete = encoded(characters.length, false);
   if (Buffer.byteLength(complete, "utf8") <= maxBytes) return complete;
   let low = 0;

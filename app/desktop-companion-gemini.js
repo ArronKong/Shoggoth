@@ -4,7 +4,7 @@ const { checkedVoiceText } = require("./desktop-companion-context");
 
 // All state belongs to one open Companion panel. Each utterance still has a
 // separate transcript, abort controller, tool IDs, grants and playback queue.
-const digest = s => createHash("sha256").update(s).digest("hex");
+const digest = (s) => createHash("sha256").update(s).digest("hex");
 function sessionKey(profile, direct, context) {
   // History grows as the socket answers. Re-seed it only after a reconnect.
   const { history, ...settings } = context ?? {};
@@ -13,20 +13,29 @@ function sessionKey(profile, direct, context) {
 function describeScreen(frame, key) {
   if (!Array.isArray(frame.windows)) return;
   const clean = (s, limit) => {
-    if (typeof s !== "string" || /[\\/\u0000-\u001f\u202a-\u202e\u2066-\u2069]|[\w.+-]+@[\w.-]+\./u.test(s)) return "";
+    if (
+      typeof s !== "string" ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: preserve baseline control-character regex
+      /[\\/\u0000-\u001f\u202a-\u202e\u2066-\u2069]|[\w.+-]+@[\w.-]+\./u.test(s)
+    )
+      return "";
     return Array.from(checkedVoiceText(s, key)).slice(0, limit).join("");
   };
   const windows = [];
   const frontmost = clean(frame.windows[0]?.app, 64);
   for (const entry of frame.windows.slice(0, 20)) {
-    const app = clean(entry?.app, 64), title = clean(entry?.title, 96);
+    const app = clean(entry?.app, 64),
+      title = clean(entry?.title, 96);
     if (!app) continue;
     windows.push({ app, ...(title && title !== app && { title }) });
   }
   if (windows.length) return { ...(frontmost && { frontmost }), visible: windows };
 }
 function frameKey(frame) {
-  return createHash("sha256").update(frame.data).update(JSON.stringify([frame.context, frame.frame, frame.focus])).digest("hex");
+  return createHash("sha256")
+    .update(frame.data)
+    .update(JSON.stringify([frame.context, frame.frame, frame.focus]))
+    .digest("hex");
 }
 
 // Handles are in-memory checkpoints for this one scope. A pending utterance,
@@ -63,9 +72,17 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     // the active turn is settled could attach two sockets to a live tool.
     if (spare) return;
     let socket;
-    try { socket = open(); } catch { return; }
-    const next = spare = { key, socket };
-    const cancel = () => { if (spare === next) dropSpare(); };
+    try {
+      socket = open();
+    } catch {
+      return;
+    }
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const next = (spare = { key, socket });
+    const cancel = () => {
+      if (spare === next) dropSpare();
+    };
     socket.on("error", cancel);
     socket.once("close", cancel);
     next.timer = setTimeout(cancel, 8000);
@@ -74,7 +91,13 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
   function acquire(key, open, { prewarm = false } = {}) {
     const old = connection;
     clearTimeout(idleTimer);
-    if (old?.ready && !old.busy && old.key === key && old.socket.readyState === 1 && !old.expiring) {
+    if (
+      old?.ready &&
+      !old.busy &&
+      old.key === key &&
+      old.socket.readyState === 1 &&
+      !old.expiring
+    ) {
       old.busy = true;
       old.prewarm = prewarm;
       return { socket: old.socket, reused: true };
@@ -85,14 +108,21 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     const opened = !!spare && socket.readyState === 1;
     clearTimeout(spare?.timer);
     spare = null;
-    const handle = checkpoint?.key === key && checkpoint.until > Date.now() ? checkpoint.handle : undefined;
+    const handle =
+      checkpoint?.key === key && checkpoint.until > Date.now() ? checkpoint.handle : undefined;
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     checkpoint = null;
-    const c = connection = { key, socket, prewarm, busy: true, sentAt: -Infinity, interval };
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const c = (connection = { key, socket, prewarm, busy: true, sentAt: -Infinity, interval });
     // Let the turn classify the error before disposing of the socket.
     socket.on("error", () => queueMicrotask(() => retire(c)));
     socket.once("close", () => retire(c));
-    socket.on("message", raw => {
-      if (connection !== c || (c.busy && !raw.includes('"goAway"') && !raw.includes('"sessionResumptionUpdate"'))) return;
+    socket.on("message", (raw) => {
+      if (
+        connection !== c ||
+        (c.busy && !raw.includes('"goAway"') && !raw.includes('"sessionResumptionUpdate"'))
+      )
+        return;
       try {
         const e = JSON.parse(raw.toString());
         if (e.goAway && !c.expiring) {
@@ -102,12 +132,19 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
         const u = e.sessionResumptionUpdate;
         if (u) {
           checkpoint = null;
-          c.candidate = u.resumable === true && typeof u.newHandle === "string" && u.newHandle.length > 0
-            && u.newHandle.length <= 16384 ? { key, handle: u.newHandle, until: Date.now() + 55 * 60000 } : null;
+          c.candidate =
+            u.resumable === true &&
+            typeof u.newHandle === "string" &&
+            u.newHandle.length > 0 &&
+            u.newHandle.length <= 16384
+              ? { key, handle: u.newHandle, until: Date.now() + 55 * 60000 }
+              : null;
           if (!c.dirty) checkpoint = c.candidate;
         }
         if (!c.busy && (e.error || e.toolCall || e.serverContent?.modelTurn)) close();
-      } catch { close(); }
+      } catch {
+        close();
+      }
     });
     return { socket, reused: false, opened, handle };
   }
@@ -158,21 +195,31 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     }
     try {
       if (c.last !== frame.key) {
-        c.socket.send(JSON.stringify({ realtimeInput: { video: { mimeType: "image/jpeg", data: frame.data } } }));
+        c.socket.send(
+          JSON.stringify({
+            realtimeInput: { video: { mimeType: "image/jpeg", data: frame.data } },
+          }),
+        );
         c.sentAt = performance.now();
         c.last = frame.key;
       }
       c.interval = Math.max(interval, c.interval / 2);
       settle(c, true);
-    } catch { retire(c); }
+    } catch {
+      retire(c);
+    }
   }
   function update(frame, optional = false) {
     const c = connection;
     if (!c?.busy || !frame?.data) return Promise.resolve(false);
     const key = frameKey(frame);
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
     if (c.last === key && !c.pending) return Promise.resolve(true);
     c.pending = { key, data: frame.data, optional };
-    const waiting = c.waiting ??= new Promise(resolve => { c.resolve = resolve; });
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const waiting = (c.waiting ??= new Promise((resolve) => {
+      c.resolve = resolve;
+    }));
     flush(c);
     return waiting;
   }
@@ -181,9 +228,20 @@ function createGeminiSession({ interval = 1050, idleMs = 60000 } = {}) {
     connection.ready = true;
     flush(connection);
   }
-  return { acquire, ready, begin, release, update, close,
-    get interval() { return connection?.interval ?? interval; },
-    get connected() { return !!connection; } };
+  return {
+    acquire,
+    ready,
+    begin,
+    release,
+    update,
+    close,
+    get interval() {
+      return connection?.interval ?? interval;
+    },
+    get connected() {
+      return !!connection;
+    },
+  };
 }
 
 module.exports = { createGeminiSession, describeScreen, sessionKey };

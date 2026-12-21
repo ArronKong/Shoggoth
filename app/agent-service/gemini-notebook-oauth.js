@@ -16,41 +16,78 @@ const metadata = {
 };
 
 function isGeminiNotebookOAuth(record) {
-  return record?.auth?.kind === "oauth-client" && record.transport?.kind === "remote"
-    && record.transport.protocol === "streamable-http" && record.transport.url === GEMINI_NOTEBOOK_MCP_URL;
+  return (
+    record?.auth?.kind === "oauth-client" &&
+    record.transport?.kind === "remote" &&
+    record.transport.protocol === "streamable-http" &&
+    record.transport.url === GEMINI_NOTEBOOK_MCP_URL
+  );
 }
 
 async function startGeminiNotebookAuthorization(client, redirectUri, state) {
   // The desktop server also imports this module for provider matching. Load
   // the SDK only on an actual authorization, code exchange or token refresh.
   const { startAuthorization } = require("@modelcontextprotocol/client");
-  const result = await startAuthorization(GOOGLE_ISSUER, { metadata, clientInformation: client, redirectUrl: redirectUri, scope: NOTEBOOK_SCOPE, state });
+  const result = await startAuthorization(GOOGLE_ISSUER, {
+    metadata,
+    clientInformation: client,
+    redirectUrl: redirectUri,
+    scope: NOTEBOOK_SCOPE,
+    state,
+  });
   result.authorizationUrl.searchParams.set("access_type", "offline");
   result.authorizationUrl.searchParams.set("prompt", "consent");
   return result;
 }
 
 function validateTokens(tokens) {
-  if (!validOAuthToken(tokens.access_token) || !validOAuthToken(tokens.refresh_token)
-    || tokens.token_type?.toLowerCase() !== "bearer" || !Number.isSafeInteger(tokens.expires_in) || tokens.expires_in <= 0
-    || (tokens.scope !== undefined && !tokens.scope.split(/\s+/u).includes(NOTEBOOK_SCOPE))) {
+  if (
+    !validOAuthToken(tokens.access_token) ||
+    !validOAuthToken(tokens.refresh_token) ||
+    tokens.token_type?.toLowerCase() !== "bearer" ||
+    !Number.isSafeInteger(tokens.expires_in) ||
+    tokens.expires_in <= 0 ||
+    (tokens.scope !== undefined && !tokens.scope.split(/\s+/u).includes(NOTEBOOK_SCOPE))
+  ) {
     throw serviceError("MCP_SERVER_RESPONSE_INVALID", "Google 未返回有效的笔记本授权凭据");
   }
   return tokens;
 }
 
-async function exchangeGeminiNotebookCode(client, { code, iss, redirectUri, codeVerifier, fetchFn }) {
+async function exchangeGeminiNotebookCode(
+  client,
+  { code, iss, redirectUri, codeVerifier, fetchFn },
+) {
   const { exchangeAuthorization } = require("@modelcontextprotocol/client");
-  return validateTokens(await exchangeAuthorization(GOOGLE_ISSUER, {
-    metadata, clientInformation: client, authorizationCode: code, iss, redirectUri, codeVerifier, fetchFn,
-  }));
+  return validateTokens(
+    await exchangeAuthorization(GOOGLE_ISSUER, {
+      metadata,
+      clientInformation: client,
+      authorizationCode: code,
+      iss,
+      redirectUri,
+      codeVerifier,
+      fetchFn,
+    }),
+  );
 }
 
 async function refreshGeminiNotebookTokens(client, refreshToken, fetchFn) {
   const { refreshAuthorization } = require("@modelcontextprotocol/client");
-  return validateTokens(await refreshAuthorization(GOOGLE_ISSUER, { metadata, clientInformation: client, refreshToken, fetchFn }));
+  return validateTokens(
+    await refreshAuthorization(GOOGLE_ISSUER, {
+      metadata,
+      clientInformation: client,
+      refreshToken,
+      fetchFn,
+    }),
+  );
 }
 
 module.exports = {
-  GOOGLE_ISSUER, isGeminiNotebookOAuth, startGeminiNotebookAuthorization, exchangeGeminiNotebookCode, refreshGeminiNotebookTokens,
+  GOOGLE_ISSUER,
+  isGeminiNotebookOAuth,
+  startGeminiNotebookAuthorization,
+  exchangeGeminiNotebookCode,
+  refreshGeminiNotebookTokens,
 };

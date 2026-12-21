@@ -75,17 +75,19 @@ function isRecord(value) {
 function hasExactKeys(value, required, optional = []) {
   if (!isRecord(value)) return false;
   const allowed = new Set([...required, ...optional]);
-  return required.every((key) => Object.hasOwn(value, key))
-    && Object.keys(value).every((key) => allowed.has(key));
+  return (
+    required.every((key) => Object.hasOwn(value, key)) &&
+    Object.keys(value).every((key) => allowed.has(key))
+  );
 }
 
 function safeText(value, maxBytes) {
-  return typeof value === "string"
-    && value.length > 0
-    && value === value.trim()
-    && value.isWellFormed()
-    && !/[\p{Cc}\p{Cf}]/u.test(value)
-    && Buffer.byteLength(value, "utf8") <= maxBytes
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value === value.trim() &&
+    value.isWellFormed() &&
+    !/[\p{Cc}\p{Cf}]/u.test(value) &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
     ? value
     : null;
 }
@@ -94,13 +96,13 @@ function normalizeUiOrigin(value) {
   if (typeof value !== "string") return null;
   try {
     const parsed = new URL(value);
-    return value === parsed.origin
-      && parsed.protocol === "http:"
-      && parsed.hostname === "127.0.0.1"
-      && /^[1-9]\d{0,4}$/u.test(parsed.port)
-      && Number(parsed.port) <= 65_535
-      && !parsed.username
-      && !parsed.password
+    return value === parsed.origin &&
+      parsed.protocol === "http:" &&
+      parsed.hostname === "127.0.0.1" &&
+      /^[1-9]\d{0,4}$/u.test(parsed.port) &&
+      Number(parsed.port) <= 65_535 &&
+      !parsed.username &&
+      !parsed.password
       ? parsed.origin
       : null;
   } catch {
@@ -115,37 +117,64 @@ function normalizeOwner(value) {
 }
 
 function normalizeScope(value) {
-  return typeof value === "string"
-    && value.length > 0
-    && value === value.trim()
-    && value.isWellFormed()
-    && !/[\u0001-\u001f\u007f-\u009f\p{Cf}]/u.test(value)
-    && Buffer.byteLength(value, "utf8") <= 8192
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value === value.trim() &&
+    value.isWellFormed() &&
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+    !/[\u0001-\u001f\u007f-\u009f\p{Cf}]/u.test(value) &&
+    Buffer.byteLength(value, "utf8") <= 8192
     ? value
     : null;
 }
 
 function normalizeIdentity(value) {
-  if (!hasExactKeys(value, [
-    "backend", "agentId", "sessionKey", "boardRevision", "viewGeneration",
-    "name", "revision", "instanceId",
-  ])) return null;
-  const backend = typeof value.backend === "string"
-    && /^[a-z0-9][a-z0-9_-]{0,63}$/u.test(value.backend) ? value.backend : null;
+  if (
+    !hasExactKeys(value, [
+      "backend",
+      "agentId",
+      "sessionKey",
+      "boardRevision",
+      "viewGeneration",
+      "name",
+      "revision",
+      "instanceId",
+    ])
+  )
+    return null;
+  const backend =
+    typeof value.backend === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/u.test(value.backend)
+      ? value.backend
+      : null;
   const agentId = safeText(value.agentId, 256);
   const sessionKey = safeText(value.sessionKey, 4096);
-  const boardRevision = Number.isSafeInteger(value.boardRevision) && value.boardRevision >= 0
-    ? value.boardRevision : null;
-  const viewGeneration = typeof value.viewGeneration === "string"
-    && /^[a-f0-9]{32}$/u.test(value.viewGeneration) ? value.viewGeneration : null;
-  const name = typeof value.name === "string"
-    && /^[a-z0-9][a-z0-9._-]{0,63}$/u.test(value.name) ? value.name : null;
-  const revision = Number.isSafeInteger(value.revision) && value.revision >= 1
-    ? value.revision : null;
+  const boardRevision =
+    Number.isSafeInteger(value.boardRevision) && value.boardRevision >= 0
+      ? value.boardRevision
+      : null;
+  const viewGeneration =
+    typeof value.viewGeneration === "string" && /^[a-f0-9]{32}$/u.test(value.viewGeneration)
+      ? value.viewGeneration
+      : null;
+  const name =
+    typeof value.name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/u.test(value.name)
+      ? value.name
+      : null;
+  const revision =
+    Number.isSafeInteger(value.revision) && value.revision >= 1 ? value.revision : null;
   const instanceId = safeText(value.instanceId, 1024);
-  if (!backend || !agentId || /[:\\/]/u.test(agentId) || !sessionKey
-    || boardRevision === null || !viewGeneration || viewGeneration !== instanceId
-    || !name || revision === null || !instanceId) {
+  if (
+    !backend ||
+    !agentId ||
+    /[:\\/]/u.test(agentId) ||
+    !sessionKey ||
+    boardRevision === null ||
+    !viewGeneration ||
+    viewGeneration !== instanceId ||
+    !name ||
+    revision === null ||
+    !instanceId
+  ) {
     return null;
   }
   return Object.freeze({
@@ -217,7 +246,8 @@ function buildOuterShell(html, nonce, uiOrigin) {
   const innerCspMeta = JSON.stringify(
     `<meta http-equiv="Content-Security-Policy" content="${INNER_CONTENT_SECURITY_POLICY}">`,
   );
-  return Buffer.from(`<!doctype html>
+  return Buffer.from(
+    `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body,#root{box-sizing:border-box;width:100%;height:100%;margin:0;overflow:hidden;background:transparent}*,*::before,*::after{box-sizing:inherit}iframe{display:block;width:100%;height:100%;border:0;background:transparent}</style></head>
 <body><div id="root"></div>
@@ -298,22 +328,31 @@ try{
   try{control?.close();}catch{}
   try{frame.remove();}catch{}
 }
-})();</script></body></html>`, "utf8");
+})();</script></body></html>`,
+    "utf8",
+  );
 }
 
 class BoardWidgetHost {
   constructor(options = {}) {
     const uiOrigin = normalizeUiOrigin(options.uiOrigin);
     if (!uiOrigin) {
-      throw hostError("BOARD_WIDGET_HOST_OPTIONS_INVALID", "Board Widget host UI origin is invalid");
+      throw hostError(
+        "BOARD_WIDGET_HOST_OPTIONS_INVALID",
+        "Board Widget host UI origin is invalid",
+      );
     }
     this.uiOrigin = uiOrigin;
     this.now = options.now || Date.now;
     this.randomBytes = options.randomBytes || crypto.randomBytes;
     this.setTimer = options.setTimeout || setTimeout;
     this.clearTimer = options.clearTimeout || clearTimeout;
-    if (typeof this.now !== "function" || typeof this.randomBytes !== "function"
-      || typeof this.setTimer !== "function" || typeof this.clearTimer !== "function") {
+    if (
+      typeof this.now !== "function" ||
+      typeof this.randomBytes !== "function" ||
+      typeof this.setTimer !== "function" ||
+      typeof this.clearTimer !== "function"
+    ) {
       throw hostError("BOARD_WIDGET_HOST_OPTIONS_INVALID", "Board Widget host options are invalid");
     }
     this.records = new Map();
@@ -342,7 +381,9 @@ class BoardWidgetHost {
       try {
         socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       } catch {
-        try { socket.destroy(); } catch {}
+        try {
+          socket.destroy();
+        } catch {}
       }
     });
     this.server = server;
@@ -360,7 +401,9 @@ class BoardWidgetHost {
           server.close();
           this.server = null;
           this.startPromise = null;
-          reject(hostError("BOARD_WIDGET_HOST_LISTEN_FAILED", "Board Widget host did not bind loopback"));
+          reject(
+            hostError("BOARD_WIDGET_HOST_LISTEN_FAILED", "Board Widget host did not bind loopback"),
+          );
           return;
         }
         this.port = address.port;
@@ -392,8 +435,10 @@ class BoardWidgetHost {
       html.fill(0);
       throw hostError("BOARD_WIDGET_HOST_INPUT_INVALID", "Board Widget HTML is invalid");
     }
-    if (this.records.size >= BOARD_WIDGET_MAX_TICKETS
-      || this.totalBytes + html.length > BOARD_WIDGET_MAX_TOTAL_BYTES) {
+    if (
+      this.records.size >= BOARD_WIDGET_MAX_TICKETS ||
+      this.totalBytes + html.length > BOARD_WIDGET_MAX_TOTAL_BYTES
+    ) {
       html.fill(0);
       throw hostError("BOARD_WIDGET_HOST_CAPACITY", "Board Widget host is at capacity");
     }
@@ -403,8 +448,12 @@ class BoardWidgetHost {
     try {
       ticketBytes = this.randomBytes(32);
       nonceBytes = this.randomBytes(24);
-      if (!Buffer.isBuffer(ticketBytes) || ticketBytes.length !== 32
-        || !Buffer.isBuffer(nonceBytes) || nonceBytes.length !== 24) {
+      if (
+        !Buffer.isBuffer(ticketBytes) ||
+        ticketBytes.length !== 32 ||
+        !Buffer.isBuffer(nonceBytes) ||
+        nonceBytes.length !== 24
+      ) {
         throw new Error("invalid randomness");
       }
       const ticket = ticketBytes.toString("base64url");
@@ -460,9 +509,14 @@ class BoardWidgetHost {
     }
     ticketBytes.fill(0);
     const record = this.records.get(input.ticket);
-    if (!record || record.state !== "claimed" || record.ownerKey !== ownerKey
-      || record.scope !== scope || this.now() >= record.expiresAt
-      || !secureNonceEqual(record.nonce, input.nonce)) {
+    if (
+      !record ||
+      record.state !== "claimed" ||
+      record.ownerKey !== ownerKey ||
+      record.scope !== scope ||
+      this.now() >= record.expiresAt ||
+      !secureNonceEqual(record.nonce, input.nonce)
+    ) {
       if (record?.state === "claimed" && this.now() >= record.expiresAt) {
         this.#revokeRecord(input.ticket);
       }
@@ -500,8 +554,12 @@ class BoardWidgetHost {
     if (!ownerKey || !normalizedScope) return 0;
     let revoked = 0;
     for (const [ticket, record] of this.records) {
-      if (record.ownerKey === ownerKey && record.scope === normalizedScope
-        && this.#revokeRecord(ticket)) revoked += 1;
+      if (
+        record.ownerKey === ownerKey &&
+        record.scope === normalizedScope &&
+        this.#revokeRecord(ticket)
+      )
+        revoked += 1;
     }
     return revoked;
   }
@@ -534,7 +592,9 @@ class BoardWidgetHost {
     }
     this.closePromise = new Promise((resolve) => {
       server.close(() => resolve());
-      try { server.closeAllConnections(); } catch {}
+      try {
+        server.closeAllConnections();
+      } catch {}
     });
     return this.closePromise;
   }
@@ -612,15 +672,20 @@ class BoardWidgetHost {
   }
 
   #requestTicket(req) {
-    if (req.socket?.remoteAddress !== "127.0.0.1"
-      || exactHeader(req, "host") !== `127.0.0.1:${this.port}`
-      || hasHeader(req, "cookie")
-      || hasHeader(req, "authorization")
-      || hasHeader(req, "proxy-authorization")
-      || hasHeader(req, "range")
-      || hasHeader(req, "transfer-encoding")
-      || hasHeader(req, "content-length")) return null;
-    const match = new RegExp(`^${BOARD_WIDGET_PATH_PREFIX}([A-Za-z0-9_-]{43})$`, "u").exec(req.url || "");
+    if (
+      req.socket?.remoteAddress !== "127.0.0.1" ||
+      exactHeader(req, "host") !== `127.0.0.1:${this.port}` ||
+      hasHeader(req, "cookie") ||
+      hasHeader(req, "authorization") ||
+      hasHeader(req, "proxy-authorization") ||
+      hasHeader(req, "range") ||
+      hasHeader(req, "transfer-encoding") ||
+      hasHeader(req, "content-length")
+    )
+      return null;
+    const match = new RegExp(`^${BOARD_WIDGET_PATH_PREFIX}([A-Za-z0-9_-]{43})$`, "u").exec(
+      req.url || "",
+    );
     if (!match) return null;
     const decodedTicket = decodeCanonicalBase64url(match[1], 32);
     if (!decodedTicket) return null;
@@ -628,16 +693,22 @@ class BoardWidgetHost {
     if (exactHeader(req, "sec-fetch-site") !== "same-site") return null;
     const referrer = exactHeader(req, "referer");
     if (req.method === "GET") {
-      if (exactHeader(req, "sec-fetch-mode") !== "navigate"
-        || exactHeader(req, "sec-fetch-dest") !== "iframe"
-        || !referrerMatches(referrer, this.uiOrigin)) return null;
+      if (
+        exactHeader(req, "sec-fetch-mode") !== "navigate" ||
+        exactHeader(req, "sec-fetch-dest") !== "iframe" ||
+        !referrerMatches(referrer, this.uiOrigin)
+      )
+        return null;
       const origin = exactHeader(req, "origin");
       if (origin !== null && origin !== this.uiOrigin) return null;
     } else if (req.method === "HEAD") {
-      if (exactHeader(req, "sec-fetch-mode") !== "cors"
-        || exactHeader(req, "sec-fetch-dest") !== "empty"
-        || exactHeader(req, "origin") !== this.uiOrigin
-        || (referrer !== null && !referrerMatches(referrer, this.uiOrigin))) return null;
+      if (
+        exactHeader(req, "sec-fetch-mode") !== "cors" ||
+        exactHeader(req, "sec-fetch-dest") !== "empty" ||
+        exactHeader(req, "origin") !== this.uiOrigin ||
+        (referrer !== null && !referrerMatches(referrer, this.uiOrigin))
+      )
+        return null;
     } else {
       return null;
     }

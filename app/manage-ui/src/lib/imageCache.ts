@@ -28,7 +28,8 @@ function openDb(): Promise<IDBDatabase> {
 const operationCacheKey = (session: string, operation: string) =>
   `attachments::${JSON.stringify([session, operation.replace(/:user$/u, "")])}`;
 
-const openReadStore = async () => (await openDb()).transaction(STORE, "readonly").objectStore(STORE);
+const openReadStore = async () =>
+  (await openDb()).transaction(STORE, "readonly").objectStore(STORE);
 
 // Share one readonly transaction among the keys requested together for a
 // history page. Later reads open a fresh transaction so intervening writes
@@ -38,25 +39,39 @@ export function batchAttachmentReads(): typeof openReadStore {
   return () => {
     if (!opening) {
       opening = openReadStore();
-      const clear = () => { opening = undefined; };
+      const clear = () => {
+        opening = undefined;
+      };
       void opening.then(clear, clear);
     }
     return opening;
   };
 }
 
-async function readArray<T>(key: string, openStore: typeof openReadStore): Promise<T[] | undefined> {
+async function readArray<T>(
+  key: string,
+  openStore: typeof openReadStore,
+): Promise<T[] | undefined> {
   try {
     const store = await openStore();
-    return await new Promise<T[] | undefined>(resolve => {
+    return await new Promise<T[] | undefined>((resolve) => {
       const req = store.get(key);
       req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : undefined);
-      req.onerror = event => { event.preventDefault(); resolve(undefined); };
+      req.onerror = (event) => {
+        event.preventDefault();
+        resolve(undefined);
+      };
     });
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
-export async function putOperationAttachments(session: string, operation: string, attachments: ChatAttachment[]): Promise<void> {
+export async function putOperationAttachments(
+  session: string,
+  operation: string,
+  attachments: ChatAttachment[],
+): Promise<void> {
   if (!attachments.length) return;
   try {
     const d = await openDb();
@@ -66,10 +81,16 @@ export async function putOperationAttachments(session: string, operation: string
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch { /* An unavailable local cache must not block chat.send. */ }
+  } catch {
+    /* An unavailable local cache must not block chat.send. */
+  }
 }
 
-export function getOperationAttachments(session: string, operation: string, openStore = openReadStore) {
+export function getOperationAttachments(
+  session: string,
+  operation: string,
+  openStore = openReadStore,
+) {
   return readArray<ChatAttachment>(operationCacheKey(session, operation), openStore);
 }
 
@@ -89,8 +110,10 @@ export async function putImages(key: string, images: string[]): Promise<void> {
       const previous = store.get(key);
       previous.onsuccess = () => {
         const old = previous.result;
-        const ambiguous = old === null || Array.isArray(old)
-          && (old.length !== images.length || old.some((src, index) => src !== images[index]));
+        const ambiguous =
+          old === null ||
+          (Array.isArray(old) &&
+            (old.length !== images.length || old.some((src, index) => src !== images[index])));
         store.put(ambiguous ? null : images, key);
       };
       tx.oncomplete = () => resolve();
@@ -115,7 +138,12 @@ export function getImages(key: string, openStore = openReadStore) {
 // 缓存元数据与有界的文件来源，让附件标签可以重新打开文件。
 // 复用同一个 store，靠 key 前缀分空间（避免为此升 DB 版本动已有数据）。
 // `src`：安全的应用媒体引用或有界 dataURL；超过调用方大小上限只保留名字。
-export interface CachedFileRef { name: string; kind: string; src?: string; sourceAmbiguous?: boolean }
+export interface CachedFileRef {
+  name: string;
+  kind: string;
+  src?: string;
+  sourceAmbiguous?: boolean;
+}
 
 export function fileCacheKey(sessionKey: string, text: string): string {
   return `files::${sessionKey}::${(text || "").trim()}`;
@@ -130,14 +158,27 @@ export async function putFiles(key: string, files: CachedFileRef[]): Promise<voi
       const store = tx.objectStore(STORE);
       const previous = store.get(key);
       previous.onsuccess = () => {
-        const old: CachedFileRef[] | undefined = Array.isArray(previous.result) ? previous.result : undefined;
+        const old: CachedFileRef[] | undefined = Array.isArray(previous.result)
+          ? previous.result
+          : undefined;
         // The legacy key is session + text. Repeated text with different files
         // cannot identify a historical message, so never lend it the new bytes.
-        const ambiguous = old && (old.some((file) => file.sourceAmbiguous)
-          || old.length !== files.length
-          || old.some((file, index) => file.name !== files[index].name
-            || file.kind !== files[index].kind || file.src !== files[index].src));
-        store.put(ambiguous ? files.map(({ name, kind }) => ({ name, kind, sourceAmbiguous: true })) : files, key);
+        const ambiguous =
+          old &&
+          (old.some((file) => file.sourceAmbiguous) ||
+            old.length !== files.length ||
+            old.some(
+              (file, index) =>
+                file.name !== files[index].name ||
+                file.kind !== files[index].kind ||
+                file.src !== files[index].src,
+            ));
+        store.put(
+          ambiguous
+            ? files.map(({ name, kind }) => ({ name, kind, sourceAmbiguous: true }))
+            : files,
+          key,
+        );
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -147,8 +188,14 @@ export async function putFiles(key: string, files: CachedFileRef[]): Promise<voi
   }
 }
 
-export async function getFiles(key: string, openStore = openReadStore): Promise<CachedFileRef[] | undefined> {
+export async function getFiles(
+  key: string,
+  openStore = openReadStore,
+): Promise<CachedFileRef[] | undefined> {
   const files = await readArray<CachedFileRef>(key, openStore);
-  return files?.every(x => x && typeof x === "object" && typeof x.name === "string" && !x.sourceAmbiguous)
-    ? files : undefined;
+  return files?.every(
+    (x) => x && typeof x === "object" && typeof x.name === "string" && !x.sourceAmbiguous,
+  )
+    ? files
+    : undefined;
 }

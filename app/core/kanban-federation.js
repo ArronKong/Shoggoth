@@ -68,7 +68,11 @@ function normalizeProjectKey(value, fallback = "default") {
     .replace(/^-|-$/gu, "")
     .slice(0, 96);
   if (normalized) return normalized;
-  const digest = crypto.createHash("sha256").update(raw.normalize("NFKC")).digest("hex").slice(0, 12);
+  const digest = crypto
+    .createHash("sha256")
+    .update(raw.normalize("NFKC"))
+    .digest("hex")
+    .slice(0, 12);
   return `project-${digest}`;
 }
 
@@ -103,16 +107,20 @@ function isArchivedTask(kind, task, rawStatus) {
   if (rawStatus === "archived") return true;
   if (kind === "native" && typeof task?.archivedAt === "number") return true;
   if (kind === "workboard") {
-    return task?.wb?.archived === true
-      || typeof task?.wb?.metadata?.archivedAt === "number"
-      || typeof task?.archivedAt === "number";
+    return (
+      task?.wb?.archived === true ||
+      typeof task?.wb?.metadata?.archivedAt === "number" ||
+      typeof task?.archivedAt === "number"
+    );
   }
   return false;
 }
 
 function canonicalStatus(kind, rawStatus, task) {
   const safeKind = STATUS_GROUPS[kind] ? kind : "";
-  const raw = String(rawStatus || task?.column || "").trim().toLowerCase();
+  const raw = String(rawStatus || task?.column || "")
+    .trim()
+    .toLowerCase();
   if (isArchivedTask(safeKind, task, raw)) return "archived";
   return STATUS_GROUPS[safeKind]?.[raw] || "blocked";
 }
@@ -126,13 +134,23 @@ function nativeTargetForCanonical(kind, target, rawStatus, task) {
   }
   const targets = {
     workboard: {
-      triage: "triage", ready: "ready", review: "review", blocked: "blocked", done: "done",
+      triage: "triage",
+      ready: "ready",
+      review: "review",
+      blocked: "blocked",
+      done: "done",
     },
     hermes: {
-      triage: "triage", ready: "ready", blocked: "blocked", done: "done",
+      triage: "triage",
+      ready: "ready",
+      blocked: "blocked",
+      done: "done",
     },
     native: {
-      triage: "triage", ready: "backlog", blocked: "waiting", done: "done",
+      triage: "triage",
+      ready: "backlog",
+      blocked: "waiting",
+      done: "done",
     },
   };
   const status = targets[kind]?.[target];
@@ -169,8 +187,10 @@ function mergeProjectRows(rows, customProjects = []) {
       };
       projects.set(projectKey, project);
     } else {
-      if ((!project.name || project.name === project.key) && candidate.name) project.name = candidate.name;
-      if (!project.description && candidate.description) project.description = candidate.description;
+      if ((!project.name || project.name === project.key) && candidate.name)
+        project.name = candidate.name;
+      if (!project.description && candidate.description)
+        project.description = candidate.description;
     }
     return project;
   };
@@ -191,7 +211,9 @@ function mergeProjectRows(rows, customProjects = []) {
   return [...projects.values()]
     .map((project) => ({
       ...project,
-      sources: project.sources.sort((left, right) => projectSourceIdentity(left).localeCompare(projectSourceIdentity(right))),
+      sources: project.sources.sort((left, right) =>
+        projectSourceIdentity(left).localeCompare(projectSourceIdentity(right)),
+      ),
     }))
     .sort((left, right) => {
       if (left.key === "default") return -1;
@@ -230,11 +252,14 @@ function buildCanonicalColumns(tasks) {
   return CANONICAL_KANBAN_STATUSES.map((status) => ({
     id: status,
     name: STATUS_LABELS[status],
-    tasks: buckets.get(status).sort((left, right) => (
-      Number(left.position || 0) - Number(right.position || 0)
-      || Number(left.createdAt || 0) - Number(right.createdAt || 0)
-      || left.taskKey.localeCompare(right.taskKey)
-    )),
+    tasks: buckets
+      .get(status)
+      .sort(
+        (left, right) =>
+          Number(left.position || 0) - Number(right.position || 0) ||
+          Number(left.createdAt || 0) - Number(right.createdAt || 0) ||
+          left.taskKey.localeCompare(right.taskKey),
+      ),
   }));
 }
 

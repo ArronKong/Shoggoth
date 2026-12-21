@@ -14,19 +14,25 @@ function processGroupId(pid) {
 }
 
 process.on("SIGTERM", () => process.exit(0));
-const descendant = spawn(process.execPath, [
-  "-e",
-  "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)",
-], {
-  detached: false,
-  stdio: "ignore",
-});
+const descendant = spawn(
+  process.execPath,
+  ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+  {
+    detached: false,
+    stdio: "ignore",
+  },
+);
 const pgid = processGroupId(process.pid);
-if (processGroupId(descendant.pid) !== pgid) throw new Error("probe fixture descendant escaped process group");
+if (processGroupId(descendant.pid) !== pgid)
+  throw new Error("probe fixture descendant escaped process group");
 const readyPath = process.env.CODEX_PROBE_READY_PATH;
 const pendingReadyPath = `${readyPath}.${process.pid}.tmp`;
-fs.writeFileSync(pendingReadyPath, `${JSON.stringify({ pid: process.pid, descendantPid: descendant.pid, pgid })}\n`, {
-  mode: 0o600,
-});
+fs.writeFileSync(
+  pendingReadyPath,
+  `${JSON.stringify({ pid: process.pid, descendantPid: descendant.pid, pgid })}\n`,
+  {
+    mode: 0o600,
+  },
+);
 fs.renameSync(pendingReadyPath, readyPath);
 setInterval(() => {}, 1_000);

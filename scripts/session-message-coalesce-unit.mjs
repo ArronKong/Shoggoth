@@ -24,11 +24,15 @@ const upstreamHttp = createServer();
 const upstreamWss = new WebSocketServer({ server: upstreamHttp });
 upstreamWss.on("connection", (sock) => {
   upstreamSock = sock;
-  sock.send(JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "n1" } }));
+  sock.send(
+    JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "n1" } }),
+  );
   sock.on("message", (data) => {
     const frame = JSON.parse(data.toString());
     if (frame.type === "req" && frame.method === "connect") {
-      sock.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok" } }));
+      sock.send(
+        JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok" } }),
+      );
     }
   });
 });

@@ -7,15 +7,17 @@ const { OpenClawBackend } = require("../app/core/openclaw-backend");
 const jobId = "openclaw:daily-report";
 const report = "# Daily report\n\n" + "完整报告内容。".repeat(400) + "\n\nReport ending";
 const run = {
-  runId: "execution-a", startedAt: 1793756400091, status: "ok",
+  runId: "execution-a",
+  startedAt: 1793756400091,
+  status: "ok",
   sessionKey: "agent:product:cron:daily-report:run:session-a",
   summary: report.slice(0, 2000) + "…",
 };
-const assistant = text => ({ role: "assistant", content: [{ type: "text", text }] });
+const assistant = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
 
 function fixture({ remote = false, entry = run } = {}) {
   const backend = new OpenClawBackend({
-    getUpstreamUrl: () => remote ? "wss://gateway.example.test" : "ws://127.0.0.1:18792",
+    getUpstreamUrl: () => (remote ? "wss://gateway.example.test" : "ws://127.0.0.1:18792"),
   });
   const calls = [];
   backend.getCronRuns = async () => ({ runs: [entry] });
@@ -33,9 +35,16 @@ test("SQLite-backed cron delivery reads the exact run, beyond the capped summary
   assert.equal(result.fullText, report);
   assert.equal(result.source, "transcript");
   assert.equal(result.startedAt, run.startedAt);
-  assert.deepEqual(calls, [{ method: "cron.history", params: {
-    id: "daily-report", runId: run.runId, limit: 100,
-  } }]);
+  assert.deepEqual(calls, [
+    {
+      method: "cron.history",
+      params: {
+        id: "daily-report",
+        runId: run.runId,
+        limit: 100,
+      },
+    },
+  ]);
 });
 
 test("legacy run logs without runId use the exact run timestamp", async () => {
@@ -49,9 +58,22 @@ test("history pages preserve the delivered report before a short completion note
   const { backend, calls } = fixture();
   backend.request = async (method, params) => {
     calls.push({ method, params });
-    return params.cursor ? { messages: [{ role: "assistant", content: [
-      { type: "toolCall", name: "message", arguments: { action: "send", message: report } },
-    ] }] } : { messages: [assistant("Delivered")], nextCursor: "older-page" };
+    return params.cursor
+      ? {
+          messages: [
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "toolCall",
+                  name: "message",
+                  arguments: { action: "send", message: report },
+                },
+              ],
+            },
+          ],
+        }
+      : { messages: [assistant("Delivered")], nextCursor: "older-page" };
   };
   assert.equal((await backend.getCronLatestDelivery(jobId)).fullText, report);
   assert.equal(calls[1].params.cursor, "older-page");
@@ -60,25 +82,33 @@ test("history pages preserve the delivered report before a short completion note
 
 test("older pages cannot overwrite the latest assistant report", async () => {
   const { backend } = fixture();
-  backend.request = async (_method, params) => params.cursor
-    ? { messages: [assistant("Earlier progress")] }
-    : { messages: [assistant(report)], nextCursor: "older-page" };
+  backend.request = async (_method, params) =>
+    params.cursor
+      ? { messages: [assistant("Earlier progress")] }
+      : { messages: [assistant(report)], nextCursor: "older-page" };
   assert.equal((await backend.getCronLatestDelivery(jobId)).fullText, report);
 });
 
 test("remote gateway reads canonical run history without accessing local transcripts", async () => {
   const { backend } = fixture({ remote: true });
-  backend._readCronTranscriptText = () => { assert.fail("remote gateway read local disk"); };
+  backend._readCronTranscriptText = () => {
+    assert.fail("remote gateway read local disk");
+  };
   assert.equal((await backend.getCronLatestDelivery(jobId)).fullText, report);
-  backend.request = async () => { throw Error("unsupported method"); };
+  backend.request = async () => {
+    throw Error("unsupported method");
+  };
   assert.equal((await backend.getCronLatestDelivery(jobId)).source, "summary");
 });
 
 test("older gateways retain the local JSONL fallback", async () => {
   const { backend } = fixture();
-  backend.request = async () => { throw Error("unknown method: cron.history"); };
+  backend.request = async () => {
+    throw Error("unknown method: cron.history");
+  };
   backend._readCronTranscriptText = (id, key) => {
-    assert.equal(id, jobId); assert.equal(key, run.sessionKey);
+    assert.equal(id, jobId);
+    assert.equal(key, run.sessionKey);
     return report;
   };
   assert.equal((await backend.getCronLatestDelivery(jobId)).fullText, report);
@@ -98,8 +128,12 @@ test("incomplete or invalid history never masquerades as the full report", async
       count++;
       if (mode === "failure" && count > 1) throw Error("unavailable");
       if (mode === "invalid") return { messages: "invalid" };
-      if (mode === "truncated") return { messages: [{ ...assistant(report), __openclaw: { truncated: true } }] };
-      return { messages: [assistant("partial")], nextCursor: mode === "limit" ? `page-${count}` : "same" };
+      if (mode === "truncated")
+        return { messages: [{ ...assistant(report), __openclaw: { truncated: true } }] };
+      return {
+        messages: [assistant("partial")],
+        nextCursor: mode === "limit" ? `page-${count}` : "same",
+      };
     };
     const result = await backend.getCronLatestDelivery(jobId);
     assert.equal(result.source, "summary", mode);
@@ -114,6 +148,8 @@ test("changing the gateway discards pending history and prevents fallback to ano
     backend._getUpstreamUrl = () => "ws://127.0.0.1:23456";
     return { messages: [assistant(report)] };
   };
-  backend._readCronTranscriptText = () => { assert.fail("stale delivery read local disk"); };
+  backend._readCronTranscriptText = () => {
+    assert.fail("stale delivery read local disk");
+  };
   assert.equal((await backend.getCronLatestDelivery(jobId)).source, "none");
 });

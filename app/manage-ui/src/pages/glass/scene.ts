@@ -5,7 +5,12 @@
 
 export type MediaSource = HTMLVideoElement | HTMLImageElement;
 
-export function drawMediaCover(ctx: CanvasRenderingContext2D, source: MediaSource, w: number, h: number): boolean {
+export function drawMediaCover(
+  ctx: CanvasRenderingContext2D,
+  source: MediaSource,
+  w: number,
+  h: number,
+): boolean {
   const isVideo = source instanceof HTMLVideoElement;
   const sw = isVideo ? source.videoWidth : source.naturalWidth;
   const sh = isVideo ? source.videoHeight : source.naturalHeight;
@@ -18,6 +23,11 @@ export function drawMediaCover(ctx: CanvasRenderingContext2D, source: MediaSourc
 }
 
 // 兼容旧名（GlassLab 实验页仍用视频专用签名）。
-export function drawVideoCover(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, w: number, h: number): boolean {
+export function drawVideoCover(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  w: number,
+  h: number,
+): boolean {
   return drawMediaCover(ctx, video, w, h);
 }

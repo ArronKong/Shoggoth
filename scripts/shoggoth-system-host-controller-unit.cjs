@@ -8,26 +8,36 @@ const path = require("node:path");
 const { SystemHostController } = require("../app/agent-service/system-host-controller");
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function appBundle(root, directory, bundleId, name) {
   const target = path.join(root, directory);
   const contents = path.join(target, "Contents");
   fs.mkdirSync(contents, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(contents, "Info.plist"), JSON.stringify({
-    CFBundleIdentifier: bundleId,
-    CFBundleDisplayName: name,
-  }), { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(contents, "Info.plist"),
+    JSON.stringify({
+      CFBundleIdentifier: bundleId,
+      CFBundleDisplayName: name,
+    }),
+    { mode: 0o600 },
+  );
   return target;
 }
 
 function localizedAppName(applicationPath, locale, name) {
   const directory = path.join(applicationPath, "Contents", "Resources", `${locale}.lproj`);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(directory, "InfoPlist.strings"), JSON.stringify({
-    CFBundleDisplayName: name,
-    CFBundleName: name,
-  }), { mode: 0o600 });
+  fs.writeFileSync(
+    path.join(directory, "InfoPlist.strings"),
+    JSON.stringify({
+      CFBundleDisplayName: name,
+      CFBundleName: name,
+    }),
+    { mode: 0o600 },
+  );
 }
 
 function fixture({ native = false } = {}) {
@@ -40,9 +50,18 @@ function fixture({ native = false } = {}) {
   fs.mkdirSync(systemApplications, { recursive: true, mode: 0o700 });
   const calls = [];
   const host = {
-    async openPath(target) { calls.push(["openPath", target]); return ""; },
-    async openExternal(target) { calls.push(["openExternal", target]); return true; },
-    async showItemInFolder(target) { calls.push(["showItemInFolder", target]); return true; },
+    async openPath(target) {
+      calls.push(["openPath", target]);
+      return "";
+    },
+    async openExternal(target) {
+      calls.push(["openExternal", target]);
+      return true;
+    },
+    async showItemInFolder(target) {
+      calls.push(["showItemInFolder", target]);
+      return true;
+    },
   };
   const controller = new SystemHostController({
     host,
@@ -53,8 +72,16 @@ function fixture({ native = false } = {}) {
     readPlist: native ? undefined : (target) => JSON.parse(fs.readFileSync(target, "utf8")),
   });
   return {
-    root, home, userApplications, systemApplications, calls, host, controller,
-    cleanup() { fs.rmSync(root, { recursive: true, force: true }); },
+    root,
+    home,
+    userApplications,
+    systemApplications,
+    calls,
+    host,
+    controller,
+    cleanup() {
+      fs.rmSync(root, { recursive: true, force: true });
+    },
   };
 }
 
@@ -65,9 +92,13 @@ test("陪伴应用列表仅包含可唯一定位的应用名称和包标识", as
     appBundle(value.userApplications, "Other.app", "com.example.Duplicate", "Other");
     appBundle(value.systemApplications, "Test.app", "com.example.Duplicate", "Test");
     appBundle(value.userApplications, "Shoggoth.app", "ai.shoggoth.desktop", "Shoggoth");
-    assert.deepEqual(await value.controller.companionApplications(), [{ id: "com.apple.Safari", name: "Safari" }]);
+    assert.deepEqual(await value.controller.companionApplications(), [
+      { id: "com.apple.Safari", name: "Safari" },
+    ]);
     assert.deepEqual(value.calls, []);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("陪伴模式只接受完整且唯一的本地化应用名", async () => {
@@ -81,16 +112,21 @@ test("陪伴模式只接受完整且唯一的本地化应用名", async () => {
     const notes = appBundle(value.systemApplications, "Notes.app", "com.apple.Notes", "Notes");
     const resources = path.join(notes, "Contents", "Resources");
     fs.mkdirSync(resources);
-    fs.writeFileSync(path.join(resources, "InfoPlist.loctable"), JSON.stringify({
-      zh_CN: { CFBundleDisplayName: "备忘录", NSMicrophoneUsageDescription: "录音" },
-    }));
+    fs.writeFileSync(
+      path.join(resources, "InfoPlist.loctable"),
+      JSON.stringify({
+        zh_CN: { CFBundleDisplayName: "备忘录", NSMicrophoneUsageDescription: "录音" },
+      }),
+    );
     assert.equal(await value.controller.companionAlias("备忘录"), "com.apple.Notes");
     assert.equal(await value.controller.companionAlias("录音"), null);
     assert.equal(await value.controller.companionAlias("夸克浏览器"), "com.quark.desktop");
     assert.equal(await value.controller.companionAlias("夸克"), null);
     assert.equal(await value.controller.companionAlias("重名"), null);
     assert.deepEqual(value.calls, []);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("陪伴预读和查找合并，过期重验文件，启动仍查唯一性及授权", async () => {
@@ -115,11 +151,19 @@ test("陪伴预读和查找合并，过期重验文件，启动仍查唯一性�
     assert.equal(controller.needsCompanionCatalog(), true);
     assert.equal(await controller.companionAlias("乙应用"), bundleId);
     assert.equal(await controller.companionAlias("甲应用"), null);
-    await assert.rejects(controller.launch({ bundleId }, () => { throw Error("revoked"); }), /revoked/);
+    await assert.rejects(
+      controller.launch({ bundleId }, () => {
+        throw Error("revoked");
+      }),
+      /revoked/,
+    );
     let checks = 0;
     await controller.launch({ bundleId }, () => checks++);
     appBundle(systemApplications, "Duplicate.app", bundleId, "Second");
-    await assert.rejects(controller.launch({ bundleId }, () => checks++), { code: "SYSTEM_APPLICATION_AMBIGUOUS" });
+    await assert.rejects(
+      controller.launch({ bundleId }, () => checks++),
+      { code: "SYSTEM_APPLICATION_AMBIGUOUS" },
+    );
     assert.equal(checks, 1);
     assert.deepEqual(calls, [["openPath", bundle]]);
   } finally {
@@ -145,7 +189,11 @@ test("真实陪伴目录读取放在后台线程，关闭时取消，失败后�
     assert.deepEqual(await next, [{ id: bundleId, name: "Read" }]);
     assert.equal(await controller.companionAlias("unused"), null);
     const abort = new AbortController();
-    const opening = controller.launch({ bundleId }, () => assert.fail("canceled launch"), abort.signal);
+    const opening = controller.launch(
+      { bundleId },
+      () => assert.fail("canceled launch"),
+      abort.signal,
+    );
     abort.abort();
     await assert.rejects(opening, { code: "SYSTEM_HOST_FAILED" });
     assert.equal(controller.companionScans.size, 0);
@@ -165,14 +213,19 @@ test("陪伴启动在目录读取和打开之间拒绝被替换的身份文件�
       // The fixture reads the directory now. Dispatch must resume after our
       // replacement and revalidate the exact file from that snapshot.
       const opening = value.controller.launch({ bundleId }, () => {});
-      if (change === "replace") appBundle(value.userApplications, "Once.app", "com.example.Other", "Other");
+      if (change === "replace")
+        appBundle(value.userApplications, "Once.app", "com.example.Other", "Other");
       else {
         fs.renameSync(target, target + ".old");
         fs.symlinkSync(target + ".old", target);
       }
-      await assert.rejects(opening, { code: change === "replace" ? "SYSTEM_APPLICATION_INVALID" : "UNSAFE_SYMLINK" });
+      await assert.rejects(opening, {
+        code: change === "replace" ? "SYSTEM_APPLICATION_INVALID" : "UNSAFE_SYMLINK",
+      });
       assert.deepEqual(value.calls, []);
-    } finally { value.cleanup(); }
+    } finally {
+      value.cleanup();
+    }
   }
 });
 
@@ -180,11 +233,23 @@ test("应用搜索只返回受信任根中的规范 bundle，并稳定排序", (
   const value = fixture();
   try {
     appBundle(value.systemApplications, "Safari.app", "com.apple.Safari", "Safari");
-    appBundle(value.userApplications, "Safari Technology Preview.app", "com.apple.SafariTechnologyPreview", "Safari Technology Preview");
-    fs.symlinkSync(path.join(value.systemApplications, "Safari.app"), path.join(value.userApplications, "Linked.app"));
+    appBundle(
+      value.userApplications,
+      "Safari Technology Preview.app",
+      "com.apple.SafariTechnologyPreview",
+      "Safari Technology Preview",
+    );
+    fs.symlinkSync(
+      path.join(value.systemApplications, "Safari.app"),
+      path.join(value.userApplications, "Linked.app"),
+    );
     assert.deepEqual(value.controller.search({ query: "safari", limit: 10 }), {
       applications: [
-        { name: "Safari", bundleId: "com.apple.Safari", path: path.join(value.systemApplications, "Safari.app") },
+        {
+          name: "Safari",
+          bundleId: "com.apple.Safari",
+          path: path.join(value.systemApplications, "Safari.app"),
+        },
         {
           name: "Safari Technology Preview",
           bundleId: "com.apple.SafariTechnologyPreview",
@@ -192,7 +257,9 @@ test("应用搜索只返回受信任根中的规范 bundle，并稳定排序", (
         },
       ],
     });
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("应用搜索匹配安全读取的本地化名称但仍返回规范 bundle 身份", () => {
@@ -207,16 +274,20 @@ test("应用搜索匹配安全读取的本地化名称但仍返回规范 bundle 
       return originalReadPlist(target);
     };
     assert.deepEqual(value.controller.search({ query: "夸克", limit: 10 }), {
-      applications: [{
-        name: "Quark",
-        bundleId: "com.quark.desktop",
-        path: quark,
-      }],
+      applications: [
+        {
+          name: "Quark",
+          bundleId: "com.quark.desktop",
+          path: quark,
+        },
+      ],
     });
     const firstReadCount = readCount;
     assert.equal(value.controller.search({ query: "Quark", limit: 10 }).applications.length, 1);
     assert.equal(readCount, firstReadCount, "短 TTL 内搜索必须复用只读 catalog");
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("应用搜索不跟随本地化资源 symlink 或读取 hardlink", () => {
@@ -236,7 +307,9 @@ test("应用搜索不跟随本地化资源 symlink 或读取 hardlink", () => {
     fs.linkSync(outside, path.join(hardlinkedLocale, "InfoPlist.strings"));
     assert.deepEqual(value.controller.search({ query: "伪夸克", limit: 10 }), { applications: [] });
     assert.equal(value.controller.search({ query: "Quark", limit: 10 }).applications.length, 1);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("应用启动支持精确 bundle/path，同一 bundle 多副本固定拒绝猜测", async () => {
@@ -244,14 +317,22 @@ test("应用启动支持精确 bundle/path，同一 bundle 多副本固定拒绝
   try {
     const safari = appBundle(value.systemApplications, "Safari.app", "com.apple.Safari", "Safari");
     assert.equal((await value.controller.launch({ bundleId: "com.apple.Safari" })).launched, true);
-    assert.equal((await value.controller.launch({ applicationPath: safari })).application.path, safari);
-    assert.deepEqual(value.calls, [["openPath", safari], ["openPath", safari]]);
+    assert.equal(
+      (await value.controller.launch({ applicationPath: safari })).application.path,
+      safari,
+    );
+    assert.deepEqual(value.calls, [
+      ["openPath", safari],
+      ["openPath", safari],
+    ]);
     appBundle(value.userApplications, "Safari Copy.app", "com.apple.Safari", "Safari Copy");
     await assert.rejects(
       () => value.controller.launch({ bundleId: "com.apple.Safari" }),
       (error) => error.code === "SYSTEM_APPLICATION_AMBIGUOUS",
     );
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("URL 只允许无凭据 HTTP(S)，危险协议和宿主失败不伪报成功", async () => {
@@ -261,14 +342,24 @@ test("URL 只允许无凭据 HTTP(S)，危险协议和宿主失败不伪报成�
       url: "https://example.com/a?q=1",
       opened: true,
     });
-    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "https://user:pass@example.com/"]) {
-      await assert.rejects(() => value.controller.openUrl({ url }),
-        (error) => error.code === "SYSTEM_URL_FORBIDDEN");
+    for (const url of [
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "https://user:pass@example.com/",
+    ]) {
+      await assert.rejects(
+        () => value.controller.openUrl({ url }),
+        (error) => error.code === "SYSTEM_URL_FORBIDDEN",
+      );
     }
     value.host.openExternal = async () => "Launch Services rejected the URL";
-    await assert.rejects(() => value.controller.openUrl({ url: "https://example.com/" }),
-      (error) => error.code === "SYSTEM_HOST_FAILED");
-  } finally { value.cleanup(); }
+    await assert.rejects(
+      () => value.controller.openUrl({ url: "https://example.com/" }),
+      (error) => error.code === "SYSTEM_HOST_FAILED",
+    );
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("Finder 支持 ~/目录和直接子项选择，拒绝越界、symlink 与 hardlink", async () => {
@@ -278,23 +369,37 @@ test("Finder 支持 ~/目录和直接子项选择，拒绝越界、symlink 与 h
     fs.mkdirSync(downloads, { mode: 0o700 });
     const selected = path.join(downloads, "report.txt");
     fs.writeFileSync(selected, "report", { mode: 0o600 });
-    assert.deepEqual(await value.controller.openFolder({ path: "~/Downloads", select: "report.txt" }), {
-      path: downloads,
-      selected,
-      opened: true,
-    });
-    assert.deepEqual(value.calls, [["openPath", downloads], ["showItemInFolder", selected]]);
+    assert.deepEqual(
+      await value.controller.openFolder({ path: "~/Downloads", select: "report.txt" }),
+      {
+        path: downloads,
+        selected,
+        opened: true,
+      },
+    );
+    assert.deepEqual(value.calls, [
+      ["openPath", downloads],
+      ["showItemInFolder", selected],
+    ]);
     const outside = path.join(value.root, "outside");
     fs.mkdirSync(outside, { mode: 0o700 });
-    await assert.rejects(() => value.controller.openFolder({ path: outside, select: null }),
-      (error) => error.code === "SYSTEM_HOST_PATH_INVALID");
+    await assert.rejects(
+      () => value.controller.openFolder({ path: outside, select: null }),
+      (error) => error.code === "SYSTEM_HOST_PATH_INVALID",
+    );
     fs.symlinkSync(outside, path.join(value.home, "escape"));
-    await assert.rejects(() => value.controller.openFolder({ path: path.join(value.home, "escape"), select: null }),
-      (error) => error.code === "UNSAFE_SYMLINK");
+    await assert.rejects(
+      () => value.controller.openFolder({ path: path.join(value.home, "escape"), select: null }),
+      (error) => error.code === "UNSAFE_SYMLINK",
+    );
     fs.linkSync(selected, path.join(downloads, "linked.txt"));
-    await assert.rejects(() => value.controller.openFolder({ path: downloads, select: "linked.txt" }),
-      (error) => error.code === "UNSAFE_HARDLINK");
-  } finally { value.cleanup(); }
+    await assert.rejects(
+      () => value.controller.openFolder({ path: downloads, select: "linked.txt" }),
+      (error) => error.code === "UNSAFE_HARDLINK",
+    );
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("非 macOS 平台固定 unavailable，不触碰 Host Adapter", async () => {
@@ -308,22 +413,34 @@ test("非 macOS 平台固定 unavailable，不触碰 Host Adapter", async () => 
       folderRoots: [value.home],
       readPlist: () => ({}),
     });
-    assert.throws(() => controller.search({ query: "Safari", limit: 10 }),
-      (error) => error.code === "SYSTEM_HOST_UNSUPPORTED");
+    assert.throws(
+      () => controller.search({ query: "Safari", limit: 10 }),
+      (error) => error.code === "SYSTEM_HOST_UNSUPPORTED",
+    );
     assert.deepEqual(value.calls, []);
-  } finally { value.cleanup(); }
+  } finally {
+    value.cleanup();
+  }
 });
 
 test("真实 macOS Applications/Cryptex 根可只读发现 Safari", () => {
   if (process.platform !== "darwin") return;
   const controller = new SystemHostController({
     platform: "darwin",
-    host: { openPath: async () => "", openExternal: async () => true, showItemInFolder: async () => true },
+    host: {
+      openPath: async () => "",
+      openExternal: async () => true,
+      showItemInFolder: async () => true,
+    },
   });
   const result = controller.search({ query: "com.apple.Safari", limit: 5 });
-  assert.equal(result.applications.some((application) => (
-    application.bundleId === "com.apple.Safari" && path.isAbsolute(application.path)
-  )), true);
+  assert.equal(
+    result.applications.some(
+      (application) =>
+        application.bundleId === "com.apple.Safari" && path.isAbsolute(application.path),
+    ),
+    true,
+  );
 });
 
 (async () => {

@@ -5,8 +5,11 @@ const { MESSAGE_BYTES, LARGE_RESULT_BYTES, inlineMediaBytes } = require("./runti
 // The wrapper, including any nested request or input, must still fit the
 // ordinary budget. Only the decoder's designated output fields are excluded.
 function fitsEnvelope(value) {
-  try { return Buffer.byteLength(JSON.stringify(value)) <= MESSAGE_BYTES; }
-  catch { return false; }
+  try {
+    return Buffer.byteLength(JSON.stringify(value)) <= MESSAGE_BYTES;
+  } catch {
+    return false;
+  }
 }
 
 // A Pi history page or turn may contain multiple native content lists.

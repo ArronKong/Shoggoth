@@ -32,10 +32,13 @@ assert.equal(defaultModelForScope(scopedDefaults, "profile-codex"), scopedDefaul
 assert.equal(defaultModelForScope(scopedDefaults, "profile-grok"), scopedDefaults[1]);
 assert.equal(defaultModelForScope(scopedDefaults, "profile-missing"), undefined);
 assert.equal(
-  defaultModelForScope([
-    ...scopedDefaults,
-    { id: "ambiguous", provider: "codex", defaultModelScopes: ["profile-codex"] },
-  ], "profile-codex"),
+  defaultModelForScope(
+    [
+      ...scopedDefaults,
+      { id: "ambiguous", provider: "codex", defaultModelScopes: ["profile-codex"] },
+    ],
+    "profile-codex",
+  ),
   undefined,
   "同一 Agent scope 出现多个默认模型时必须拒绝猜测",
 );

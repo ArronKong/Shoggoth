@@ -1,11 +1,24 @@
 import AgentAvatarView from "../components/AgentAvatar";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { PageHead } from "../components/PageHead";
 import { SkeletonShape } from "../components/Skeleton";
 import { animate } from "animejs";
 import "./usage/UsagePage.css";
-import type { SessionPreview, SessionPreviewMessage, UsageDailyPoint, UsageTopSession } from "../types";
+import type {
+  SessionPreview,
+  SessionPreviewMessage,
+  UsageDailyPoint,
+  UsageTopSession,
+} from "../types";
 import { getSessionPreview, getUsageBreakdown, getUsageSeries, listAgents } from "../api/client";
 import BackendTabs from "../components/BackendTabs";
 import Modal from "../components/Modal";
@@ -150,7 +163,14 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
 const sessionKeyTail = (s: UsageTopSession): string => s.key.replace(/^agent:[^:]*:/, "");
 const sessionLabel = (s: UsageTopSession): string => s.title || s.label || sessionKeyTail(s);
 const fmtWhen = (ts?: number): string =>
-  ts ? new Date(ts).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  ts
+    ? new Date(ts).toLocaleString(undefined, {
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "—";
 
 export default function UsagePage() {
   const { t } = useTranslation();
@@ -162,26 +182,40 @@ export default function UsagePage() {
     if (storedRange !== range) setRange(range);
   }, [storedRange, range, setRange]);
   // Each source keeps its own failure boundary while sharing connection invalidation.
-  const { data: series, loading: seriesLoading, error: seriesError, refresh: refreshSeries } = usePageCache(
-    `usage:series:${backend}:${range}`, () => getUsageSeries(backend, range), { loadingOnEmptyRefresh: true },
+  const {
+    data: series,
+    loading: seriesLoading,
+    error: seriesError,
+    refresh: refreshSeries,
+  } = usePageCache(`usage:series:${backend}:${range}`, () => getUsageSeries(backend, range), {
+    loadingOnEmptyRefresh: true,
+  });
+  const {
+    data: breakdown,
+    loading: bdLoading,
+    error: breakdownError,
+    refresh: refreshBreakdown,
+  } = usePageCache(`usage:breakdown:${backend}:${range}`, () => getUsageBreakdown(backend, range), {
+    loadingOnEmptyRefresh: true,
+  });
+  const { data: agents, refresh: refreshAgents } = usePageCache(`usage:agents:${backend}`, () =>
+    listAgents(backend),
   );
-  const { data: breakdown, loading: bdLoading, error: breakdownError, refresh: refreshBreakdown } = usePageCache(
-    `usage:breakdown:${backend}:${range}`, () => getUsageBreakdown(backend, range), { loadingOnEmptyRefresh: true },
+  const agentNames = useMemo(
+    () => createAgentNameIndex((agents || []).map((agent) => ({ ...agent, backendId: backend }))),
+    [agents, backend],
   );
-  const { data: agents, refresh: refreshAgents } = usePageCache(
-    `usage:agents:${backend}`, () => listAgents(backend),
-  );
-  const agentNames = useMemo(() => createAgentNameIndex(
-    (agents || []).map(agent => ({ ...agent, backendId: backend })),
-  ), [agents, backend]);
   const err = seriesError || breakdownError;
   const usageUnavailable = series?.availability === "unavailable";
   const seriesScanning = series?.cacheStatus === "refreshing";
   const breakdownScanning = breakdown?.cacheStatus === "refreshing";
   const seriesPending = !seriesError && ((series === undefined && seriesLoading) || seriesScanning);
-  const breakdownPending = !breakdownError && ((breakdown === undefined && bdLoading) || breakdownScanning);
-  const showSeries = !usageUnavailable && (seriesPending || (series !== undefined && !seriesScanning));
-  const showBreakdown = !usageUnavailable && (breakdownPending || (breakdown !== undefined && !breakdownScanning));
+  const breakdownPending =
+    !breakdownError && ((breakdown === undefined && bdLoading) || breakdownScanning);
+  const showSeries =
+    !usageUnavailable && (seriesPending || (series !== undefined && !seriesScanning));
+  const showBreakdown =
+    !usageUnavailable && (breakdownPending || (breakdown !== undefined && !breakdownScanning));
   // Top 会话行点击的 transcript 预览抽屉（offset 分页，滑动逐步加载）
   const [previewFor, setPreviewFor] = useState<UsageTopSession | null>(null);
   const [preview, setPreview] = useState<SessionPreview | null>(null);
@@ -196,10 +230,12 @@ export default function UsagePage() {
   const previewToken = useRef(0);
 
   // 切后端/区间时关掉抽屉（行数据已换代，key 不再指向同一会话）
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     setPreviewFor(null);
   }, [backend, range]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!previewFor) return;
     const token = ++previewToken.current;
@@ -208,7 +244,9 @@ export default function UsagePage() {
     setPreviewHasMore(false);
     setPreviewLoadingMore(false);
     setPreviewLoading(true);
-    getSessionPreview(backend, previewFor.agentId || "", previewFor.key, { sessionId: previewFor.sessionId })
+    getSessionPreview(backend, previewFor.agentId || "", previewFor.key, {
+      sessionId: previewFor.sessionId,
+    })
       .then((p) => {
         if (previewToken.current !== token) return; // 已换会话/关抽屉
         setPreview(p);
@@ -216,7 +254,8 @@ export default function UsagePage() {
         setPreviewHasMore(!!p.truncated);
       })
       .catch(() => {
-        if (previewToken.current === token) setPreview({ supported: false, reason: "error", messages: [] });
+        if (previewToken.current === token)
+          setPreview({ supported: false, reason: "error", messages: [] });
       })
       .finally(() => {
         if (previewToken.current === token) setPreviewLoading(false);
@@ -233,7 +272,9 @@ export default function UsagePage() {
   useEffect(() => {
     if (!previewFor) return;
     const onClick = (e: MouseEvent) => {
-      const btn = (e.target as HTMLElement)?.closest?.(".usage-preview .code-block-copy") as HTMLElement | null;
+      const btn = (e.target as HTMLElement)?.closest?.(
+        ".usage-preview .code-block-copy",
+      ) as HTMLElement | null;
       if (!btn) return;
       const ta = document.createElement("textarea"); // un-escape the HTML-escaped data-code
       ta.innerHTML = btn.getAttribute("data-code") || "";
@@ -246,6 +287,7 @@ export default function UsagePage() {
   }, [previewFor]);
 
   // 滑到底自动续拉：底部哨兵进视口即以已载条数为 offset 追加下一页。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!previewFor || !previewHasMore || previewLoading || previewLoadingMore) return;
     const el = previewSentinel.current;
@@ -285,9 +327,12 @@ export default function UsagePage() {
   // 网关冷扫描(refreshing)返回全零快照：对应区块保留骨架，15s 后自动重拉
   //（openclaw-backend 已对 refreshing 结果跳过缓存，重拉能拿到新数据）。
   const refreshing = (seriesScanning && !seriesError) || (breakdownScanning && !breakdownError);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     if (!refreshing) return;
-    const timer = window.setTimeout(() => { void refresh(); }, 15_000);
+    const timer = window.setTimeout(() => {
+      void refresh();
+    }, 15_000);
     return () => window.clearTimeout(timer);
   }, [refreshing, refresh, series, breakdown]);
 
@@ -308,7 +353,9 @@ export default function UsagePage() {
     const rows: StackBucket[] = buckets.map((b) => ({
       key: b.key,
       label: b.label,
-      parts: hasParts ? [b.input, b.output, b.cache, ...(hasReason ? [b.reasoning] : [])] : [b.tokens],
+      parts: hasParts
+        ? [b.input, b.output, b.cache, ...(hasReason ? [b.reasoning] : [])]
+        : [b.tokens],
     }));
     return { cols, rows };
   }, [buckets, t]);
@@ -339,7 +386,10 @@ export default function UsagePage() {
         parts,
       }));
     if (!rows.some((r) => r.parts.some((v) => v > 0))) return null;
-    const cols: ChartSeries[] = labels.map((label, i) => ({ label, color: SERIES_COLORS[i % SERIES_COLORS.length] }));
+    const cols: ChartSeries[] = labels.map((label, i) => ({
+      label,
+      color: SERIES_COLORS[i % SERIES_COLORS.length],
+    }));
     return { cols, rows };
   }, [breakdown, t]);
 
@@ -362,17 +412,29 @@ export default function UsagePage() {
         { label: t("usage.input"), value: fmtTokens(m.inputTokens ?? 0) },
         { label: t("usage.output"), value: fmtTokens(m.outputTokens ?? 0) },
         { label: t("usage.cache"), value: fmtTokens(cacheRead + (m.cacheWriteTokens ?? 0)) },
-        { label: t("usage.cacheHitRate"), value: hitDen > 0 ? `${((cacheRead / hitDen) * 100).toFixed(1)}%` : "–" },
+        {
+          label: t("usage.cacheHitRate"),
+          value: hitDen > 0 ? `${((cacheRead / hitDen) * 100).toFixed(1)}%` : "–",
+        },
       ],
     };
   });
-  const toolRows = (breakdown?.tools?.tools ?? []).slice(0, 10).map((x) => ({ label: x.name, value: x.count }));
+  const toolRows = (breakdown?.tools?.tools ?? [])
+    .slice(0, 10)
+    .map((x) => ({ label: x.name, value: x.count }));
   // 排行可以只展示 top N，但百分比必须以未截断原始集合为分母。
   const modelTotal = (breakdown?.byModel ?? []).reduce((sum, item) => sum + item.totalTokens, 0);
-  const toolTotal = breakdown?.tools?.totalCalls ?? (breakdown?.tools?.tools ?? []).reduce((sum, item) => sum + item.count, 0);
+  const toolTotal =
+    breakdown?.tools?.totalCalls ??
+    (breakdown?.tools?.tools ?? []).reduce((sum, item) => sum + item.count, 0);
   const sources = (breakdown?.bySource ?? []).map((source) => ({
     ...source,
-    displayName: resolveAgentDisplayName(agentNames, source.id, source.backendId || backend, source.label),
+    displayName: resolveAgentDisplayName(
+      agentNames,
+      source.id,
+      source.backendId || backend,
+      source.label,
+    ),
   }));
   const sourceTotal = sources.reduce((sum, item) => sum + item.totalTokens, 0) || 1;
   const sourceMax = Math.max(1, ...sources.map((s) => s.totalTokens));
@@ -411,75 +473,139 @@ export default function UsagePage() {
       </div>
 
       {err && <div className="error">{t("usage.error", { msg: err })}</div>}
-      {usageUnavailable && <div className="error" role="alert">{t(series?.availabilityReason === "unsupported-range" ? "usage.rangeUnavailable" : "usage.dataUnavailable")}</div>}
+      {usageUnavailable && (
+        <div className="error" role="alert">
+          {t(
+            series?.availabilityReason === "unsupported-range"
+              ? "usage.rangeUnavailable"
+              : "usage.dataUnavailable",
+          )}
+        </div>
+      )}
       {refreshing && !usageUnavailable && <div className="usage-hint">{t("usage.refreshing")}</div>}
 
-      {(showSeries || showBreakdown) && <div className="usage-row usage-row--hero">
-        {showSeries && <section className="usage-section usage-hero">
-          <div className="usage-hero-stats">
-            <div className="usage-stat-label">{t("usage.totalTokens")}</div>
-            <div className="usage-stat-big">
-              {seriesPending ? <SkeletonShape style={{ width: "4.5ch" }} /> : <CountUp value={tot?.totalTokens ?? 0} fmt={fmtTokens} />}
-            </div>
-            <div className="usage-cost-summary">
-              <div className="usage-stat-label">{t("usage.totalCost")}</div>
-              <div className="usage-cost-value">
-                {seriesPending ? <SkeletonShape style={{ width: "4em" }} /> : <CountUp value={tot?.totalCost ?? 0} fmt={fmtCost} />}
-              </div>
-            </div>
-            <div className="usage-stat-grid">
-              <Stat label={t("usage.input")} value={seriesPending
-                ? <SkeletonShape style={{ width: "3.5em" }} /> : <CountUp value={tot?.inputTokens ?? 0} fmt={fmtTokens} />} />
-              <Stat label={t("usage.output")} value={seriesPending
-                ? <SkeletonShape style={{ width: "3em" }} /> : <CountUp value={tot?.outputTokens ?? 0} fmt={fmtTokens} />} />
-              {!seriesPending && cacheTotal > 0 && <Stat label={t("usage.cache")} value={<CountUp value={cacheTotal} fmt={fmtTokens} />} />}
-              {!seriesPending && cacheHit != null && cacheTotal > 0 && (
-                <Stat label={t("usage.cacheHitRate")} value={<CountUp value={cacheHit * 100} fmt={fmtPct} />} />
-              )}
-            </div>
-          </div>
-          <div className="usage-hero-chart">
-            {seriesPending ? (
-              <UsageChartSkeleton bars />
-            ) : (
-              <StackedBars buckets={trend.rows} series={trend.cols} w={600} h={280} minSeg={4} contentShiftY={14} />
-            )}
-          </div>
-        </section>}
-
-        {showBreakdown && <section className="usage-section usage-agents">
-          <div className="usage-section-head">
-            <h3>{t("usage.agentRankTitle")}</h3>
-          </div>
-          {breakdownPending ? (
-            <UsageRankSkeleton agent />
-          ) : sources.length === 0 ? (
-            <p className="muted">{t("usage.noData")}</p>
-          ) : (
-            <div className="arank" ref={arankRef}>
-              {sources.map((s, i) => (
-                <div className="arank-row" key={`${s.backendId}:${s.id}`}>
-                  <div className="arank-head">
-                    <AgentAvatarView agentId={s.id} name={s.displayName} className="arank-ava" loading="lazy" />
-                    <span className="arank-name" title={s.displayName}>
-                      {s.displayName}
-                    </span>
-                    <span className="arank-val">
-                      {fmtTokens(s.totalTokens)} · {((s.totalTokens / sourceTotal) * 100).toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="arank-bar">
-                    <span
-                      className={`arank-fill ${arankGrow("rank")}`}
-                      style={{ width: `${(s.totalTokens / sourceMax) * 100}%`, "--i": i } as CSSProperties}
-                    />
+      {(showSeries || showBreakdown) && (
+        <div className="usage-row usage-row--hero">
+          {showSeries && (
+            <section className="usage-section usage-hero">
+              <div className="usage-hero-stats">
+                <div className="usage-stat-label">{t("usage.totalTokens")}</div>
+                <div className="usage-stat-big">
+                  {seriesPending ? (
+                    <SkeletonShape style={{ width: "4.5ch" }} />
+                  ) : (
+                    <CountUp value={tot?.totalTokens ?? 0} fmt={fmtTokens} />
+                  )}
+                </div>
+                <div className="usage-cost-summary">
+                  <div className="usage-stat-label">{t("usage.totalCost")}</div>
+                  <div className="usage-cost-value">
+                    {seriesPending ? (
+                      <SkeletonShape style={{ width: "4em" }} />
+                    ) : (
+                      <CountUp value={tot?.totalCost ?? 0} fmt={fmtCost} />
+                    )}
                   </div>
                 </div>
-              ))}
-            </div>
+                <div className="usage-stat-grid">
+                  <Stat
+                    label={t("usage.input")}
+                    value={
+                      seriesPending ? (
+                        <SkeletonShape style={{ width: "3.5em" }} />
+                      ) : (
+                        <CountUp value={tot?.inputTokens ?? 0} fmt={fmtTokens} />
+                      )
+                    }
+                  />
+                  <Stat
+                    label={t("usage.output")}
+                    value={
+                      seriesPending ? (
+                        <SkeletonShape style={{ width: "3em" }} />
+                      ) : (
+                        <CountUp value={tot?.outputTokens ?? 0} fmt={fmtTokens} />
+                      )
+                    }
+                  />
+                  {!seriesPending && cacheTotal > 0 && (
+                    <Stat
+                      label={t("usage.cache")}
+                      value={<CountUp value={cacheTotal} fmt={fmtTokens} />}
+                    />
+                  )}
+                  {!seriesPending && cacheHit != null && cacheTotal > 0 && (
+                    <Stat
+                      label={t("usage.cacheHitRate")}
+                      value={<CountUp value={cacheHit * 100} fmt={fmtPct} />}
+                    />
+                  )}
+                </div>
+              </div>
+              <div className="usage-hero-chart">
+                {seriesPending ? (
+                  <UsageChartSkeleton bars />
+                ) : (
+                  <StackedBars
+                    buckets={trend.rows}
+                    series={trend.cols}
+                    w={600}
+                    h={280}
+                    minSeg={4}
+                    contentShiftY={14}
+                  />
+                )}
+              </div>
+            </section>
           )}
-        </section>}
-      </div>}
+
+          {showBreakdown && (
+            <section className="usage-section usage-agents">
+              <div className="usage-section-head">
+                <h3>{t("usage.agentRankTitle")}</h3>
+              </div>
+              {breakdownPending ? (
+                <UsageRankSkeleton agent />
+              ) : sources.length === 0 ? (
+                <p className="muted">{t("usage.noData")}</p>
+              ) : (
+                <div className="arank" ref={arankRef}>
+                  {sources.map((s, i) => (
+                    <div className="arank-row" key={`${s.backendId}:${s.id}`}>
+                      <div className="arank-head">
+                        <AgentAvatarView
+                          agentId={s.id}
+                          name={s.displayName}
+                          className="arank-ava"
+                          loading="lazy"
+                        />
+                        <span className="arank-name" title={s.displayName}>
+                          {s.displayName}
+                        </span>
+                        <span className="arank-val">
+                          {fmtTokens(s.totalTokens)} ·{" "}
+                          {((s.totalTokens / sourceTotal) * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="arank-bar">
+                        <span
+                          className={`arank-fill ${arankGrow("rank")}`}
+                          style={
+                            {
+                              width: `${(s.totalTokens / sourceMax) * 100}%`,
+                              "--i": i,
+                            } as CSSProperties
+                          }
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
 
       {showBreakdown && !breakdownPending && modelStack && (
         <section className="usage-section">
@@ -487,7 +613,11 @@ export default function UsagePage() {
             <h3>{t("usage.modelDailyTitle")}</h3>
           </div>
           <MultiLine
-            points={modelStack.rows.map((r) => ({ label: r.label, full: r.key, values: r.parts as (number | null)[] }))}
+            points={modelStack.rows.map((r) => ({
+              label: r.label,
+              full: r.key,
+              values: r.parts as (number | null)[],
+            }))}
             series={modelStack.cols}
             yFmt={fmtTokens}
             w={1188}
@@ -497,28 +627,34 @@ export default function UsagePage() {
         </section>
       )}
 
-      {showBreakdown && <div className="usage-row usage-row--split">
-        <section className="usage-section">
-          <div className="usage-section-head">
-            <h3>{t("usage.modelRankTitle")}</h3>
-          </div>
-          {breakdownPending ? (
-            <UsageRankSkeleton />
-          ) : (
-            <RankBars rows={modelRows} totalValue={modelTotal} />
-          )}
-        </section>
-        <section className="usage-section">
-          <div className="usage-section-head">
-            <h3>{t("usage.toolsTitle")}</h3>
-          </div>
-          {breakdownPending ? (
-            <UsageRankSkeleton />
-          ) : (
-            <RankBars rows={toolRows} totalValue={toolTotal} fmt={(n) => t("usage.toolCallsFmt", { count: Math.round(n) })} />
-          )}
-        </section>
-      </div>}
+      {showBreakdown && (
+        <div className="usage-row usage-row--split">
+          <section className="usage-section">
+            <div className="usage-section-head">
+              <h3>{t("usage.modelRankTitle")}</h3>
+            </div>
+            {breakdownPending ? (
+              <UsageRankSkeleton />
+            ) : (
+              <RankBars rows={modelRows} totalValue={modelTotal} />
+            )}
+          </section>
+          <section className="usage-section">
+            <div className="usage-section-head">
+              <h3>{t("usage.toolsTitle")}</h3>
+            </div>
+            {breakdownPending ? (
+              <UsageRankSkeleton />
+            ) : (
+              <RankBars
+                rows={toolRows}
+                totalValue={toolTotal}
+                fmt={(n) => t("usage.toolCallsFmt", { count: Math.round(n) })}
+              />
+            )}
+          </section>
+        </div>
+      )}
 
       {showBreakdown && (breakdownPending || breakdown?.dailyActivity !== undefined) && (
         <section className="usage-section">
@@ -533,7 +669,9 @@ export default function UsagePage() {
               series={[
                 { label: t("usage.activityMsgs"), color: "var(--uc-act-msg)" },
                 { label: t("usage.activityToolCalls"), color: "var(--uc-act-tool)" },
-                ...(hasErrorLine ? [{ label: t("usage.activityErrors"), color: "var(--uc-act-err)" }] : []),
+                ...(hasErrorLine
+                  ? [{ label: t("usage.activityErrors"), color: "var(--uc-act-err)" }]
+                  : []),
               ]}
               yFmt={(n) => String(Math.round(n))}
               w={1188}
@@ -550,58 +688,58 @@ export default function UsagePage() {
           </div>
           {/* 表格自带横滚容器：卡片本体不再是滚动容器（防卡内上下滑动） */}
           <div className="usage-table-scroll">
-          <table className="usage-table">
-            <thead>
-              <tr>
-                <th>{t("usage.thSession")}</th>
-                <th>{t("usage.thModel")}</th>
-                <th className="num">{t("usage.thTokens")}</th>
-                <th>{t("usage.thTime")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr
-                  key={`${s.key}:${s.sessionId ?? ""}`}
-                  className="usage-row-click"
-                  onClick={() => setPreviewFor(s)}
-                >
-                  <td className="usage-table-key" title={s.key}>
-                    <button
-                      type="button"
-                      className="usage-session-open"
-                      aria-label={`${sessionLabel(s)} · ${fmtWhen(s.updatedAt)}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setPreviewFor(s);
-                      }}
-                    >
-                      <span className="usage-session-title">{sessionLabel(s)}</span>
-                      {sessionLabel(s) !== sessionKeyTail(s) && (
-                        <span className="usage-session-sub">{sessionKeyTail(s)}</span>
-                      )}
-                    </button>
-                  </td>
-                  <td>
-                    {s.models?.length ? (
-                      <div className="usage-session-models">
-                        {s.models.map((m) => (
-                          <div key={m.model} className="usage-session-model">
-                            <span>{m.model}</span>
-                            <span className="usage-session-model-tk">{fmtTokens(m.tokens)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      s.model ?? "—"
-                    )}
-                  </td>
-                  <td className="num mono">{fmtTokens(s.totalTokens)}</td>
-                  <td>{fmtWhen(s.updatedAt)}</td>
+            <table className="usage-table">
+              <thead>
+                <tr>
+                  <th>{t("usage.thSession")}</th>
+                  <th>{t("usage.thModel")}</th>
+                  <th className="num">{t("usage.thTokens")}</th>
+                  <th>{t("usage.thTime")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sessions.map((s) => (
+                  <tr
+                    key={`${s.key}:${s.sessionId ?? ""}`}
+                    className="usage-row-click"
+                    onClick={() => setPreviewFor(s)}
+                  >
+                    <td className="usage-table-key" title={s.key}>
+                      <button
+                        type="button"
+                        className="usage-session-open"
+                        aria-label={`${sessionLabel(s)} · ${fmtWhen(s.updatedAt)}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setPreviewFor(s);
+                        }}
+                      >
+                        <span className="usage-session-title">{sessionLabel(s)}</span>
+                        {sessionLabel(s) !== sessionKeyTail(s) && (
+                          <span className="usage-session-sub">{sessionKeyTail(s)}</span>
+                        )}
+                      </button>
+                    </td>
+                    <td>
+                      {s.models?.length ? (
+                        <div className="usage-session-models">
+                          {s.models.map((m) => (
+                            <div key={m.model} className="usage-session-model">
+                              <span>{m.model}</span>
+                              <span className="usage-session-model-tk">{fmtTokens(m.tokens)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        (s.model ?? "—")
+                      )}
+                    </td>
+                    <td className="num mono">{fmtTokens(s.totalTokens)}</td>
+                    <td>{fmtWhen(s.updatedAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       )}
@@ -628,14 +766,23 @@ export default function UsagePage() {
         ) : (
           <div className="usage-preview">
             {previewMsgs.map((m, i) => (
-              <div key={i} className={m.role === "user" ? "usage-chatmsg usage-chatmsg--user" : "usage-chatmsg"}>
+              <div
+                // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                key={i}
+                className={
+                  m.role === "user" ? "usage-chatmsg usage-chatmsg--user" : "usage-chatmsg"
+                }
+              >
                 <div className="usage-chatmsg-bubble">
                   {/* chat-md = 聊天页 markdown 显示规则（全局类）；本地类只供变量包+排版 */}
                   <div
                     className="chat-md usage-chatmsg-md"
+                    // biome-ignore lint/security/noDangerouslySetInnerHtml: sanitized HTML rendering
                     dangerouslySetInnerHTML={{ __html: toSanitizedMarkdownHtml(m.text, true) }}
                   />
-                  {m.timestamp ? <div className="usage-chatmsg-ts">{fmtWhen(m.timestamp)}</div> : null}
+                  {m.timestamp ? (
+                    <div className="usage-chatmsg-ts">{fmtWhen(m.timestamp)}</div>
+                  ) : null}
                 </div>
               </div>
             ))}
@@ -643,7 +790,10 @@ export default function UsagePage() {
               <div ref={previewSentinel} className="usage-preview-note">
                 {previewLoadingMore
                   ? t("usage.previewLoadingMore")
-                  : t("usage.previewProgress", { shown: previewMsgs.length, total: preview.totalMessages ?? previewMsgs.length })}
+                  : t("usage.previewProgress", {
+                      shown: previewMsgs.length,
+                      total: preview.totalMessages ?? previewMsgs.length,
+                    })}
               </div>
             )}
           </div>

@@ -4,7 +4,9 @@
 // format: old versions can open every file, even halfway through a pass.
 const { Worker, isMainThread, workerData, parentPort } = require("node:worker_threads");
 
-const STOP = 0, CANCEL_RUNTIME = 1, REPLACING = 2;
+const STOP = 0,
+  CANCEL_RUNTIME = 1,
+  REPLACING = 2;
 const INTERVAL = 6 * 60 * 60 * 1000;
 
 class StorageOptimization {
@@ -34,18 +36,28 @@ class StorageOptimization {
   }
   run() {
     if (!this.open || this.running) return;
-    const flags = this.flags = new Int32Array(new SharedArrayBuffer(12));
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const flags = (this.flags = new Int32Array(new SharedArrayBuffer(12)));
     let worker;
     try {
-      worker = new Worker(__filename, { workerData: { storageOptimization: true, stateDir: this.paths.stateDir,
-        trustedRoot: this.paths.trustedRoot, flags, excluded: [...this.users.keys()] } });
+      worker = new Worker(__filename, {
+        workerData: {
+          storageOptimization: true,
+          stateDir: this.paths.stateDir,
+          trustedRoot: this.paths.trustedRoot,
+          flags,
+          excluded: [...this.users.keys()],
+        },
+      });
     } catch {
       this.schedule(INTERVAL);
       return;
     }
-    this.running = new Promise(resolve => {
+    this.running = new Promise((resolve) => {
       let result;
-      worker.on("message", value => { result = value; });
+      worker.on("message", (value) => {
+        result = value;
+      });
       worker.on("error", () => {});
       worker.once("exit", () => {
         this.flags = null;
@@ -54,7 +66,8 @@ class StorageOptimization {
         if (!this.open) return;
         this.schedule(this.retry || Atomics.load(flags, CANCEL_RUNTIME) ? 60_000 : INTERVAL);
         this.retry = false;
-        if (!result || result.deferred) console.warn("[agent-service] storage optimization deferred");
+        if (!result || result.deferred)
+          console.warn("[agent-service] storage optimization deferred");
         this.onResult?.(result);
       });
     });
@@ -75,7 +88,7 @@ class StorageOptimization {
     if (!flags) return;
     Atomics.store(flags, CANCEL_RUNTIME, 1);
     while (this.flags === flags && Atomics.load(flags, REPLACING)) {
-      await new Promise(resolve => setTimeout(resolve, 1));
+      await new Promise((resolve) => setTimeout(resolve, 1));
     }
   }
   async stop() {
@@ -90,9 +103,13 @@ class StorageOptimization {
 if (!isMainThread && workerData?.storageOptimization === true) {
   const { stateDir, trustedRoot, flags, excluded } = workerData;
   const { optimizeStorage } = require("./storage-optimization-pass");
-  const result = optimizeStorage({ stateDir, trustedRoot, excluded,
-    stopped: runtime => Atomics.load(flags, STOP) || (runtime && Atomics.load(flags, CANCEL_RUNTIME)),
-    replacing: value => Atomics.store(flags, REPLACING, Number(value)),
+  const result = optimizeStorage({
+    stateDir,
+    trustedRoot,
+    excluded,
+    stopped: (runtime) =>
+      Atomics.load(flags, STOP) || (runtime && Atomics.load(flags, CANCEL_RUNTIME)),
+    replacing: (value) => Atomics.store(flags, REPLACING, Number(value)),
   });
   parentPort.postMessage(result);
 }

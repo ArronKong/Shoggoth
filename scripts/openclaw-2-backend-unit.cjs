@@ -30,20 +30,24 @@ function hello(version = "2026.8.1") {
 {
   const backend = new OpenClawBackend();
   const capabilities = backend.getChatCapabilities("main");
-  assert.deepEqual({ ...capabilities, permissions: undefined }, {
-    attachments: {
-      image: { maxBytes: 6 * 1024 * 1024 },
-      pdf: { maxBytes: 20 * 1024 * 1024 },
-      file: { maxBytes: 20 * 1024 * 1024 },
+  assert.deepEqual(
+    { ...capabilities, permissions: undefined },
+    {
+      attachments: {
+        image: { maxBytes: 6 * 1024 * 1024 },
+        pdf: { maxBytes: 20 * 1024 * 1024 },
+        file: { maxBytes: 20 * 1024 * 1024 },
+      },
+      gatewayPolicy: true,
+      steer: false,
+      notReady: true,
+      permissions: undefined,
     },
-    gatewayPolicy: true,
-    steer: false,
-    notReady: true,
-    permissions: undefined,
-  });
-  assert.deepEqual(capabilities.permissions.options.map((option) => option.id), [
-    "read-only", "guarded", "workspace", "full",
-  ]);
+  );
+  assert.deepEqual(
+    capabilities.permissions.options.map((option) => option.id),
+    ["read-only", "guarded", "workspace", "full"],
+  );
   assert.equal(capabilities.permissions.defaultMode, "workspace");
 }
 
@@ -51,17 +55,20 @@ function hello(version = "2026.8.1") {
   const backend = new OpenClawBackend();
   backend._acceptGatewayHello(hello());
   assert.equal(backend.hasGatewayMethod("sessions.search"), true);
-  assert.deepEqual({ ...backend.getChatCapabilities("main"), permissions: undefined }, {
-    attachments: {
-      image: { maxBytes: 7_000_000 },
-      pdf: { maxBytes: 30_000_000 },
-      file: { maxBytes: 30_000_000 },
+  assert.deepEqual(
+    { ...backend.getChatCapabilities("main"), permissions: undefined },
+    {
+      attachments: {
+        image: { maxBytes: 7_000_000 },
+        pdf: { maxBytes: 30_000_000 },
+        file: { maxBytes: 30_000_000 },
+      },
+      maxPayloadBytes: 1_000_000,
+      gatewayPolicy: true,
+      steer: false,
+      permissions: undefined,
     },
-    maxPayloadBytes: 1_000_000,
-    gatewayPolicy: true,
-    steer: false,
-    permissions: undefined,
-  });
+  );
   const serialized = JSON.stringify(backend.getGatewayContract());
   assert.equal(serialized.includes("must-not-survive"), false);
   assert.equal(serialized.includes("/secret/path"), false);
@@ -111,10 +118,13 @@ async function testUsageFallsBackWhenLocalTranscriptScanIsEmpty() {
 
   assert.equal((await backend.getUsageSeries("30d")).totals.totalTokens, 123);
   assert.equal((await backend.getUsageBreakdown("30d")).totals.totalTokens, 123);
-  assert.deepEqual(calls.map(({ method, params }) => ({ method, agentScope: params.agentScope })), [
-    { method: "usage.cost", agentScope: "all" },
-    { method: "sessions.usage", agentScope: "all" },
-  ]);
+  assert.deepEqual(
+    calls.map(({ method, params }) => ({ method, agentScope: params.agentScope })),
+    [
+      { method: "usage.cost", agentScope: "all" },
+      { method: "sessions.usage", agentScope: "all" },
+    ],
+  );
 }
 
 testUsageFallsBackWhenLocalTranscriptScanIsEmpty()
@@ -124,4 +134,8 @@ testUsageFallsBackWhenLocalTranscriptScanIsEmpty()
     process.exitCode = 1;
   });
 
-{ const backend = new OpenClawBackend(); backend._acceptGatewayHello(hello("2026.9.6")); assert.equal(backend.getChatCapabilities("main").steer, true); }
+{
+  const backend = new OpenClawBackend();
+  backend._acceptGatewayHello(hello("2026.9.6"));
+  assert.equal(backend.getChatCapabilities("main").steer, true);
+}

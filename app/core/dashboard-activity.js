@@ -9,7 +9,14 @@
 // - Hermes task_events.created_at 是秒；kind 词表是 claimed/spawned/promoted/
 //   done/gave_up/timed_out/… 而非字面 started/failed。
 
-const ACTIVITY_FILTERS = new Set(["task", "cron", "condition_watch", "kanban", "inspiration", "health"]);
+const ACTIVITY_FILTERS = new Set([
+  "task",
+  "cron",
+  "condition_watch",
+  "kanban",
+  "inspiration",
+  "health",
+]);
 const DEFAULT_PAGE_LIMIT = 100;
 const MAX_PAGE_LIMIT = 200;
 const DENOISE_WINDOW_MS = 2000;
@@ -23,8 +30,11 @@ function cronSeverity(status) {
 }
 
 function cronRunToActivity(run) {
-  const occurredAt = Number.isFinite(run.finishedAt) ? run.finishedAt
-    : Number.isFinite(run.startedAt) ? run.startedAt : 0;
+  const occurredAt = Number.isFinite(run.finishedAt)
+    ? run.finishedAt
+    : Number.isFinite(run.startedAt)
+      ? run.startedAt
+      : 0;
   // Admission/claim time is replaced when execution actually starts. A durable
   // run identity must not include that mutable timestamp.
   const runId = run.runId || run.id;
@@ -48,8 +58,21 @@ function inspirationExecutionToActivity(execution) {
     backendId: execution.backendId,
     kind: "inspiration",
     occurredAt: execution.finishedAt ?? execution.createdAt,
-    severity: status === "completed" ? "success" : status === "failed" ? "error"
-      : ["waiting_input", "waiting_approval", "canceled", "interrupted", "skipped", "unknown"].includes(status) ? "warning" : "info",
+    severity:
+      status === "completed"
+        ? "success"
+        : status === "failed"
+          ? "error"
+          : [
+                "waiting_input",
+                "waiting_approval",
+                "canceled",
+                "interrupted",
+                "skipped",
+                "unknown",
+              ].includes(status)
+            ? "warning"
+            : "info",
     title: execution.title,
     summary: execution.summary || undefined,
     agentId: execution.agentId,
@@ -73,9 +96,13 @@ function workboardCardToActivities(card, { sinceMs = 0, backendId = "openclaw" }
         action = "created";
         break;
       case "moved":
-        if (ev.toStatus === "done") { action = "completed"; severity = "success"; }
-        else if (ev.toStatus === "blocked") { action = "blocked"; severity = "warning"; }
-        else action = "moved";
+        if (ev.toStatus === "done") {
+          action = "completed";
+          severity = "success";
+        } else if (ev.toStatus === "blocked") {
+          action = "blocked";
+          severity = "warning";
+        } else action = "moved";
         break;
       case "attempt_started":
         action = "started";
@@ -132,7 +159,10 @@ const HERMES_KANBAN_ACTION = new Map([
 ]);
 
 // Hermes task_events 行 → 活动条目；created_at 为秒（真实 DB schema）
-function hermesKanbanEventToActivity(ev, { profile, backendId = "hermes", titleByTaskId, agentId, board } = {}) {
+function hermesKanbanEventToActivity(
+  ev,
+  { profile, backendId = "hermes", titleByTaskId, agentId, board } = {},
+) {
   if (!ev || !HERMES_KANBAN_ACTION.has(ev.kind)) return null;
   const [action, severity] = HERMES_KANBAN_ACTION.get(ev.kind);
   const raw = Number(ev.created_at) || 0;
@@ -183,13 +213,18 @@ function denoiseKanban(entries) {
   }
   const drop = new Set();
   for (const group of byTask.values()) {
-    const terminals = group.filter((e) => e.kanban.action === "completed" || e.kanban.action === "failed");
+    const terminals = group.filter(
+      (e) => e.kanban.action === "completed" || e.kanban.action === "failed",
+    );
     const created = group.filter((e) => e.kanban.action === "created");
     for (const e of group) {
       if (e.kanban.action !== "moved") continue;
-      const coveredByTerminal = terminals.some((t) => Math.abs(t.occurredAt - e.occurredAt) <= DENOISE_WINDOW_MS);
-      const coveredByCreate = created.some((c) =>
-        e.occurredAt >= c.occurredAt && e.occurredAt - c.occurredAt <= DENOISE_WINDOW_MS);
+      const coveredByTerminal = terminals.some(
+        (t) => Math.abs(t.occurredAt - e.occurredAt) <= DENOISE_WINDOW_MS,
+      );
+      const coveredByCreate = created.some(
+        (c) => e.occurredAt >= c.occurredAt && e.occurredAt - c.occurredAt <= DENOISE_WINDOW_MS,
+      );
       if (coveredByTerminal || coveredByCreate) drop.add(e.id);
     }
   }
@@ -224,7 +259,10 @@ function buildActivityPage(entries, { limit, cursor, backend, kind, degradedSour
     after = decodeCursor(cursor);
     if (!after) throw new Error("invalid cursor");
   }
-  const pageLimit = Math.max(1, Math.min(MAX_PAGE_LIMIT, Number.isFinite(limit) ? limit : DEFAULT_PAGE_LIMIT));
+  const pageLimit = Math.max(
+    1,
+    Math.min(MAX_PAGE_LIMIT, Number.isFinite(limit) ? limit : DEFAULT_PAGE_LIMIT),
+  );
   const seen = new Set();
   const latestByIdea = new Map();
   const includedKinds = kind === "task" ? ["cron", "condition_watch"] : kind ? [kind] : null;
@@ -247,17 +285,23 @@ function buildActivityPage(entries, { limit, cursor, backend, kind, degradedSour
   if (backend) list = list.filter((e) => e.backendId === backend);
   list.sort(entryOrderDesc);
   if (after) {
-    list = list.filter((e) => e.occurredAt < after.occurredAt
-      || (e.occurredAt === after.occurredAt && e.id < after.id));
+    list = list.filter(
+      (e) =>
+        e.occurredAt < after.occurredAt || (e.occurredAt === after.occurredAt && e.id < after.id),
+    );
   }
   const items = list.slice(0, pageLimit);
   const hasMore = list.length > pageLimit;
   return {
     items,
     hasMore,
-    nextCursor: hasMore && items.length
-      ? encodeCursor({ occurredAt: items[items.length - 1].occurredAt, id: items[items.length - 1].id })
-      : undefined,
+    nextCursor:
+      hasMore && items.length
+        ? encodeCursor({
+            occurredAt: items[items.length - 1].occurredAt,
+            id: items[items.length - 1].id,
+          })
+        : undefined,
     degradedSources,
   };
 }
@@ -285,23 +329,39 @@ function computeRunStats(runs) {
 function computeTaskStats(entries, { sinceMs = 0, degradedSources = [] } = {}) {
   const total = { ok: 0, error: 0 };
   const byAgent = new Map();
-  const byKind = Object.fromEntries(["cron", "condition_watch", "inspiration", "kanban"].map(kind => [kind, { ok: 0, error: 0 }]));
+  const byKind = Object.fromEntries(
+    ["cron", "condition_watch", "inspiration", "kanban"].map((kind) => [kind, { ok: 0, error: 0 }]),
+  );
   const seen = new Set();
   for (const entry of entries) {
     if (entry.occurredAt < sinceMs) continue;
     let outcome;
     let identity;
-    if (entry.kind === "cron" && entry.run.outputDisposition !== "silent" && !isHeartbeatCronNoise(entry.run)) {
+    if (
+      entry.kind === "cron" &&
+      entry.run.outputDisposition !== "silent" &&
+      !isHeartbeatCronNoise(entry.run)
+    ) {
       outcome = entry.run.status === "ok" ? "ok" : entry.run.status === "error" ? "error" : null;
       identity = entry.run.runId || entry.run.id || `${entry.run.jobId}:${entry.run.startedAt}`;
     } else if (entry.kind === "condition_watch") {
       outcome = "ok";
       identity = entry.id;
     } else if (entry.kind === "inspiration") {
-      outcome = entry.inspiration.status === "completed" ? "ok" : entry.inspiration.status === "failed" ? "error" : null;
+      outcome =
+        entry.inspiration.status === "completed"
+          ? "ok"
+          : entry.inspiration.status === "failed"
+            ? "error"
+            : null;
       identity = entry.inspiration.runId;
     } else if (entry.kind === "kanban") {
-      outcome = entry.kanban.action === "completed" ? "ok" : entry.kanban.action === "failed" ? "error" : null;
+      outcome =
+        entry.kanban.action === "completed"
+          ? "ok"
+          : entry.kanban.action === "failed"
+            ? "error"
+            : null;
       identity = `${entry.kanban.board || ""}:${entry.kanban.taskId}`;
     }
     if (!outcome) continue;
@@ -312,12 +372,22 @@ function computeTaskStats(entries, { sinceMs = 0, degradedSources = [] } = {}) {
     byKind[entry.kind][outcome]++;
     if (entry.agentId) {
       const agentKey = `${entry.backendId}\0${entry.agentId}`;
-      const row = byAgent.get(agentKey) || { backendId: entry.backendId, agentId: entry.agentId, ok: 0, error: 0 };
+      const row = byAgent.get(agentKey) || {
+        backendId: entry.backendId,
+        agentId: entry.agentId,
+        ok: 0,
+        error: 0,
+      };
       row[outcome]++;
       byAgent.set(agentKey, row);
     }
   }
-  return { total, byKind, byAgent: [...byAgent.values()], complete: !degradedSources.some(source => source.source !== "health") };
+  return {
+    total,
+    byKind,
+    byAgent: [...byAgent.values()],
+    complete: !degradedSources.some((source) => source.source !== "health"),
+  };
 }
 
 // 契约形状：getRecentCronRuns 返回 {runs, truncated?, latestOnly?}（registry
@@ -334,13 +404,24 @@ function normalizeRunsResult(r) {
 // OpenClaw heartbeat 的成功、失败、跳过结果都是系统保活噪声。
 // 与 ActivityFeed 的旧缓存过滤保持一致；不按 jobName 过滤用户自定义任务。
 function isHeartbeatCronNoise(run) {
-  return run?.backendId === "openclaw" && [run.summary, run.error].some((message) =>
-    typeof message === "string" && /^heartbeat (?:(?:wake requested|(?:task )?completed)$|(?:failed|skipped):)/.test(message),
+  return (
+    run?.backendId === "openclaw" &&
+    [run.summary, run.error].some(
+      (message) =>
+        typeof message === "string" &&
+        /^heartbeat (?:(?:wake requested|(?:task )?completed)$|(?:failed|skipped):)/.test(message),
+    )
   );
 }
 
 // 铁律 4：单源失败静默降级为 degradedSources 一行，绝不 throw。
-async function collectActivities({ backends, sinceMs, healthEvents = [], inspirationOwner, maxPerSource = DEFAULT_MAX_PER_SOURCE }) {
+async function collectActivities({
+  backends,
+  sinceMs,
+  healthEvents = [],
+  inspirationOwner,
+  maxPerSource = DEFAULT_MAX_PER_SOURCE,
+}) {
   const entries = [];
   const degradedSources = [];
   const allRuns = [];
@@ -348,80 +429,133 @@ async function collectActivities({ backends, sinceMs, healthEvents = [], inspira
   const inspirationPromise = (async () => {
     if (!inspirationOwner?.getRecentInspirationActivities) return;
     try {
-      const result = await inspirationOwner.getRecentInspirationActivities({ sinceMs, limit: maxPerSource });
+      const result = await inspirationOwner.getRecentInspirationActivities({
+        sinceMs,
+        limit: maxPerSource,
+      });
       if (result.supported) {
-        entries.push(...result.items.filter(item => activeIds.has(item.backendId)).slice(0, maxPerSource));
+        entries.push(
+          ...result.items.filter((item) => activeIds.has(item.backendId)).slice(0, maxPerSource),
+        );
         if (result.truncated || result.items.length > maxPerSource) {
-          degradedSources.push({ backend: inspirationOwner.id, source: "inspiration", reason: "truncated" });
+          degradedSources.push({
+            backend: inspirationOwner.id,
+            source: "inspiration",
+            reason: "truncated",
+          });
         }
       } else if (result.reason && result.reason !== "unsupported") {
-        degradedSources.push({ backend: inspirationOwner.id, source: "inspiration", reason: result.reason });
+        degradedSources.push({
+          backend: inspirationOwner.id,
+          source: "inspiration",
+          reason: result.reason,
+        });
       }
     } catch {
-      degradedSources.push({ backend: inspirationOwner.id, source: "inspiration", reason: "error" });
+      degradedSources.push({
+        backend: inspirationOwner.id,
+        source: "inspiration",
+        reason: "error",
+      });
     }
   })();
-  await Promise.all([inspirationPromise, ...backends.map(async (backend) => {
-    // 各来源独立读取；单源故障不影响其余动态。
-    await Promise.all([
-      (async () => {
-        try {
-          if (!backend.getBackendDescriptor?.()?.surfaces?.conditionWatchActivity) return;
-          const hits = await backend.getRecentConditionWatchActivities({ sinceMs });
-          for (const hit of hits) entries.push(hit);
-        } catch {
-          degradedSources.push({ backend: backend.id, source: "condition_watch", reason: "error" });
-        }
-      })(),
-      (async () => {
-        try {
-          const r = normalizeRunsResult(await backend.getRecentCronRuns({ sinceMs, limit: maxPerSource }));
-          if (r.reason) degradedSources.push({ backend: backend.id, source: "cron", reason: r.reason });
-          let items = r.items;
-          let truncated = r.truncated || items.length > maxPerSource;
-          if (items.length > maxPerSource) items = items.slice(0, maxPerSource);
-          allRuns.push(...items);
-          // Running Cron belongs in live work and skipped runs in Cron history.
-          // Finished runs may have an attachment or error without a summary.
-          entries.push(...items.filter(run => run.status !== "running" && run.status !== "skipped"
-            && run.outputDisposition !== "pending" && run.outputDisposition !== "silent"
-            && !isHeartbeatCronNoise(run)).map(cronRunToActivity));
-          const latestOnly = r.latestOnly || (items.length > 0 && items.every((x) => x.synthesized));
-          if (latestOnly) degradedSources.push({ backend: backend.id, source: "cron", reason: "latest-only" });
-          if (truncated) degradedSources.push({ backend: backend.id, source: "cron", reason: "truncated" });
-        } catch {
-          degradedSources.push({ backend: backend.id, source: "cron", reason: "error" });
-        }
-      })(),
-      (async () => {
-        try {
-          const r = (await backend.getRecentKanbanActivities({ sinceMs })) || { supported: false, reason: "unsupported", items: [] };
-          if (r.supported === false) {
-            // 本来就不支持 ≠ 降级；其它原因（remote/unavailable/error）要透出
-            if (r.reason && r.reason !== "unsupported") {
-              degradedSources.push({ backend: backend.id, source: "kanban", reason: r.reason });
-            }
-          } else {
-            let items = Array.isArray(r.items) ? r.items : [];
-            let truncated = !!r.truncated || items.length > maxPerSource;
-            if (items.length > maxPerSource) items = items.slice(0, maxPerSource);
-            entries.push(...denoiseKanban(items));
-            if (truncated) degradedSources.push({ backend: backend.id, source: "kanban", reason: "truncated" });
+  await Promise.all([
+    inspirationPromise,
+    ...backends.map(async (backend) => {
+      // 各来源独立读取；单源故障不影响其余动态。
+      await Promise.all([
+        (async () => {
+          try {
+            if (!backend.getBackendDescriptor?.()?.surfaces?.conditionWatchActivity) return;
+            const hits = await backend.getRecentConditionWatchActivities({ sinceMs });
+            for (const hit of hits) entries.push(hit);
+          } catch {
+            degradedSources.push({
+              backend: backend.id,
+              source: "condition_watch",
+              reason: "error",
+            });
           }
-        } catch {
-          degradedSources.push({ backend: backend.id, source: "kanban", reason: "error" });
-        }
-      })(),
-    ]);
-  })]);
+        })(),
+        (async () => {
+          try {
+            const r = normalizeRunsResult(
+              await backend.getRecentCronRuns({ sinceMs, limit: maxPerSource }),
+            );
+            if (r.reason)
+              degradedSources.push({ backend: backend.id, source: "cron", reason: r.reason });
+            let items = r.items;
+            let truncated = r.truncated || items.length > maxPerSource;
+            if (items.length > maxPerSource) items = items.slice(0, maxPerSource);
+            allRuns.push(...items);
+            // Running Cron belongs in live work and skipped runs in Cron history.
+            // Finished runs may have an attachment or error without a summary.
+            entries.push(
+              ...items
+                .filter(
+                  (run) =>
+                    run.status !== "running" &&
+                    run.status !== "skipped" &&
+                    run.outputDisposition !== "pending" &&
+                    run.outputDisposition !== "silent" &&
+                    !isHeartbeatCronNoise(run),
+                )
+                .map(cronRunToActivity),
+            );
+            const latestOnly =
+              r.latestOnly || (items.length > 0 && items.every((x) => x.synthesized));
+            if (latestOnly)
+              degradedSources.push({ backend: backend.id, source: "cron", reason: "latest-only" });
+            if (truncated)
+              degradedSources.push({ backend: backend.id, source: "cron", reason: "truncated" });
+          } catch {
+            degradedSources.push({ backend: backend.id, source: "cron", reason: "error" });
+          }
+        })(),
+        (async () => {
+          try {
+            const r = (await backend.getRecentKanbanActivities({ sinceMs })) || {
+              supported: false,
+              reason: "unsupported",
+              items: [],
+            };
+            if (r.supported === false) {
+              // 本来就不支持 ≠ 降级；其它原因（remote/unavailable/error）要透出
+              if (r.reason && r.reason !== "unsupported") {
+                degradedSources.push({ backend: backend.id, source: "kanban", reason: r.reason });
+              }
+            } else {
+              let items = Array.isArray(r.items) ? r.items : [];
+              let truncated = !!r.truncated || items.length > maxPerSource;
+              if (items.length > maxPerSource) items = items.slice(0, maxPerSource);
+              entries.push(...denoiseKanban(items));
+              if (truncated)
+                degradedSources.push({
+                  backend: backend.id,
+                  source: "kanban",
+                  reason: "truncated",
+                });
+            }
+          } catch {
+            degradedSources.push({ backend: backend.id, source: "kanban", reason: "error" });
+          }
+        })(),
+      ]);
+    }),
+  ]);
   // journal 的健康事件是历史留存；「断开连接」的后端不在 backends 里，它的
   // 旧健康波动也一并隐藏（断开语义 = 各页面不再显示该后端的数据）。
   for (const ev of healthEvents) {
     if (!activeIds.has(ev.backendId)) continue;
     if (Number.isFinite(ev.at) && ev.at >= sinceMs) entries.push(healthEventToActivity(ev));
   }
-  return { entries, degradedSources, runs: allRuns, runStats: computeRunStats(allRuns),
-    taskStats: computeTaskStats(entries, { sinceMs, degradedSources }) };
+  return {
+    entries,
+    degradedSources,
+    runs: allRuns,
+    runStats: computeRunStats(allRuns),
+    taskStats: computeTaskStats(entries, { sinceMs, degradedSources }),
+  };
 }
 
 module.exports = {

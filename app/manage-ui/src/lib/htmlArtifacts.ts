@@ -49,7 +49,7 @@ function pruneExpiredPromptBuckets(now: number): void {
 export function setHtmlArtifactScope(scope: string | null): void {
   currentScope = scope;
   pruneExpiredPromptBuckets(Date.now());
-  document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach(el => {
+  document.querySelectorAll<HTMLElement>(".chat-html-artifact[data-mounted]").forEach((el) => {
     if (el.dataset.htmlScope === scope) return;
     el.querySelector("iframe.chat-html-frame")?.remove();
     el.removeAttribute("data-mounted");
@@ -155,7 +155,9 @@ function buildPreviewDocument(rawHtml: string, theme: "light" | "dark"): string 
   const head = `<meta charset="utf-8">${themeStyle(theme)}${HEAD_SCRIPT}`;
   const doctype = /^\s*<!doctype\s/i.test(rawHtml) ? "" : "<!doctype html>";
   const withEnd = (html: string) =>
-    /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`) : html + BODY_SCRIPT;
+    /<\/body>/i.test(html)
+      ? html.replace(/<\/body>/i, `${BODY_SCRIPT}</body>`)
+      : html + BODY_SCRIPT;
 
   const headOpen = rawHtml.match(/<head\b[^>]*>/i);
   if (headOpen) {
@@ -192,9 +194,7 @@ function mount(el: HTMLElement) {
 }
 
 function sweep() {
-  document
-    .querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])")
-    .forEach(mount);
+  document.querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])").forEach(mount);
 }
 
 // Sync pass (runs in the observer microtask, before paint): re-mount only
@@ -202,9 +202,11 @@ function sweep() {
 // DOM. New/streaming content is left for the debounced sweep, so a half-typed
 // ```html isn't mounted mid-stream.
 function remountKnown() {
-  document.querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])").forEach((el) => {
-    if (currentScope && mountedKeys.has(mountKey(el))) mount(el);
-  });
+  document
+    .querySelectorAll<HTMLElement>(".chat-html-artifact:not([data-mounted])")
+    .forEach((el) => {
+      if (currentScope && mountedKeys.has(mountKey(el))) mount(el);
+    });
 }
 
 // Registered by ChatPage so window.sendPrompt(text) inside a widget forwards to
@@ -235,7 +237,10 @@ export function installHtmlArtifacts(): void {
           foundUnmounted = true;
           break;
         }
-        if (el.firstElementChild !== null && el.querySelector(".chat-html-artifact:not([data-mounted])")) {
+        if (
+          el.firstElementChild !== null &&
+          el.querySelector(".chat-html-artifact:not([data-mounted])")
+        ) {
           foundUnmounted = true;
           break;
         }
@@ -253,19 +258,23 @@ export function installHtmlArtifacts(): void {
     const d = e.data as { __chatHtmlArtifact?: string; height?: number; text?: string } | null;
     if (!d || typeof d.__chatHtmlArtifact !== "string") return;
     const frames = document.querySelectorAll<HTMLIFrameElement>("iframe.chat-html-frame");
-    const fromOurFrame = Array.from(frames).find((f) =>
-      f.contentWindow !== null
-      && isOwnedChatWidgetWindowMessage(e.source, e.origin, f.contentWindow),
+    const fromOurFrame = Array.from(frames).find(
+      (f) =>
+        f.contentWindow !== null &&
+        isOwnedChatWidgetWindowMessage(e.source, e.origin, f.contentWindow),
     );
     if (!fromOurFrame) return;
     const reader = readerFrames.get(fromOurFrame);
-    const scope = reader?.scope ?? fromOurFrame.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope;
+    const scope =
+      reader?.scope ?? fromOurFrame.closest<HTMLElement>(".chat-html-artifact")?.dataset.htmlScope;
     if (!scope || (!reader?.onDraft && scope !== currentScope)) return;
     if (d.__chatHtmlArtifact === "ready") {
       const port = e.ports[0];
       if (!port || !pendingFrames.delete(fromOurFrame)) return;
       const raw = fromOurFrame.parentElement?.getAttribute("data-html") || "";
-      port.postMessage(buildPreviewDocument(reader?.html ?? decodeURIComponent(raw), currentTheme()));
+      port.postMessage(
+        buildPreviewDocument(reader?.html ?? decodeURIComponent(raw), currentTheme()),
+      );
       port.close();
     } else if (d.__chatHtmlArtifact === "height") {
       if (reader) return; // The reader viewport scrolls inside the frame.
@@ -278,7 +287,8 @@ export function installHtmlArtifacts(): void {
         documentVisible: document.visibilityState === "visible",
         documentFocused: document.hasFocus(),
         frameFocused: document.activeElement === fromOurFrame,
-        userActivated: typeof navigator !== "undefined" && navigator.userActivation?.isActive === true,
+        userActivated:
+          typeof navigator !== "undefined" && navigator.userActivation?.isActive === true,
       });
       if (!text) return;
       let timestamps = promptTimestampsByScope.get(scope);

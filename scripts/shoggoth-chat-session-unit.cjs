@@ -10,7 +10,9 @@ const { createLocalFileSafeStorage } = require("../app/agent-service/local-file-
 
 const ROOT = path.resolve(__dirname, "..");
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const { atomicWritePrivateFile } = require(path.join(ROOT, "app", "agent-service", "private-file.js"));
+const { atomicWritePrivateFile } = require(
+  path.join(ROOT, "app", "agent-service", "private-file.js"),
+);
 
 let ChatSessionStore;
 let validateChatContainer;
@@ -19,22 +21,23 @@ let validateInboxEnvelope;
 let maxInboxBytes;
 let moduleLoadError = null;
 try {
+  ({ ChatSessionStore, validateContainer: validateChatContainer } = require(
+    path.join(ROOT, "app", "agent-service", "chat-session-store.js"),
+  ));
   ({
-    ChatSessionStore,
-    validateContainer: validateChatContainer,
-  } = require(path.join(
-    ROOT, "app", "agent-service", "chat-session-store.js",
-  )));
-  ({ PendingCommandInbox, validateEnvelope: validateInboxEnvelope, MAX_PENDING_COMMAND_FILE_BYTES: maxInboxBytes } = require(path.join(
-    ROOT, "app", "agent-service", "pending-command-inbox.js",
-  )));
+    PendingCommandInbox,
+    validateEnvelope: validateInboxEnvelope,
+    MAX_PENDING_COMMAND_FILE_BYTES: maxInboxBytes,
+  } = require(path.join(ROOT, "app", "agent-service", "pending-command-inbox.js")));
 } catch (error) {
   moduleLoadError = error;
 }
 
 const tests = [];
 const fixtureRoots = new Set();
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function fixturePaths(prefix = "shoggoth-chat-session-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -63,7 +66,9 @@ function fakeSafeStorage(overrides = {}) {
 }
 
 function readInboxPlaintext(paths) {
-  const envelope = JSON.parse(fs.readFileSync(path.join(paths.stateDir, "pending-commands.json"), "utf8"));
+  const envelope = JSON.parse(
+    fs.readFileSync(path.join(paths.stateDir, "pending-commands.json"), "utf8"),
+  );
   return JSON.parse(xorCipher(Buffer.from(envelope.ciphertext, "base64")).toString("utf8"));
 }
 
@@ -75,10 +80,7 @@ test("ChatSessionStore 与 PendingCommandInbox 模块可用", () => {
 
 test("createSession 同步生成稳定 sessionKey，并以 0600 原子文件跨重启恢复", () => {
   const paths = fixturePaths();
-  const ids = [
-    "11111111-1111-4111-8111-111111111111",
-    "22222222-2222-4222-8222-222222222222",
-  ];
+  const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
   const first = new ChatSessionStore({
     paths,
     now: () => 100,
@@ -93,7 +95,9 @@ test("createSession 同步生成稳定 sessionKey，并以 0600 原子文件跨�
   };
   const session = first.createSession(createInput);
   assert.deepEqual(session, {
-    runtimeBindingId: null, retiredRuntimeSessions: [], revision: 1,
+    runtimeBindingId: null,
+    retiredRuntimeSessions: [],
+    revision: 1,
     id: "11111111-1111-4111-8111-111111111111",
     sessionKey: "22222222-2222-4222-8222-222222222222",
     profileId: "profile-1",
@@ -134,10 +138,16 @@ test("session model 与权限模式按会话隔离、幂等持久化并拒绝封
   const store = new ChatSessionStore({ paths, now: () => now, randomUUID: () => ids.shift() });
   store.open();
   const first = store.createSession({
-    operationId: "create-model-first", profileId: "profile-1", workspace: null, createdAt: now,
+    operationId: "create-model-first",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: now,
   });
   const second = store.createSession({
-    operationId: "create-model-second", profileId: "profile-1", workspace: null, createdAt: now,
+    operationId: "create-model-second",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: now,
   });
   now = 121;
   const selected = store.setModelOverride(first.sessionKey, "gpt-5.6-terra");
@@ -176,16 +186,33 @@ test("统一权限在创建时持久保存，继承来源选择且不改写旧�
   const paths = fixturePaths("shoggoth-session-permission-default-");
   const store = new ChatSessionStore({ paths, now: () => 100 });
   store.open();
-  const first = store.createSession({ operationId: "unified-parent", profileId: "profile-1",
-    workspace: "/tmp/workspace", createdAt: 100, permissionMode: "auto-review" });
+  const first = store.createSession({
+    operationId: "unified-parent",
+    profileId: "profile-1",
+    workspace: "/tmp/workspace",
+    createdAt: 100,
+    permissionMode: "auto-review",
+  });
   assert.equal(first.permissionMode, "auto-review");
   store.setPermissionMode(first.sessionKey, "request-approval");
-  const child = store.createSession({ operationId: "unified-child", profileId: "profile-1",
-    workspace: "/tmp/workspace", createdAt: 100, permissionMode: "auto-review", parentSessionKey: first.sessionKey });
+  const child = store.createSession({
+    operationId: "unified-child",
+    profileId: "profile-1",
+    workspace: "/tmp/workspace",
+    createdAt: 100,
+    permissionMode: "auto-review",
+    parentSessionKey: first.sessionKey,
+  });
   assert.equal(child.permissionMode, "request-approval");
   store.setPermissionMode(first.sessionKey, "read-only");
-  const restricted = store.createSession({ operationId: "restricted-child", profileId: "profile-1",
-    workspace: "/tmp/workspace", createdAt: 100, permissionMode: "auto-review", parentSessionKey: first.sessionKey });
+  const restricted = store.createSession({
+    operationId: "restricted-child",
+    profileId: "profile-1",
+    workspace: "/tmp/workspace",
+    createdAt: 100,
+    permissionMode: "auto-review",
+    parentSessionKey: first.sessionKey,
+  });
   assert.equal(restricted.permissionMode, "read-only");
   store.close();
   const restarted = new ChatSessionStore({ paths });
@@ -199,14 +226,14 @@ test("统一权限在创建时持久保存，继承来源选择且不改写旧�
 // an older container fails closed and stays on disk as evidence.
 test("v1 ChatSession 容器在 fresh baseline 后 fail closed 且原文件不被改写", () => {
   const paths = fixturePaths("shoggoth-session-model-v1-");
-  const ids = [
-    "55555555-5555-4555-8555-555555555555",
-    "66666666-6666-4666-8666-666666666666",
-  ];
+  const ids = ["55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"];
   const store = new ChatSessionStore({ paths, now: () => 130, randomUUID: () => ids.shift() });
   store.open();
   store.createSession({
-    operationId: "create-model-v1", profileId: "profile-1", workspace: null, createdAt: 130,
+    operationId: "create-model-v1",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 130,
   });
   store.close();
   const filePath = path.join(paths.stateDir, "chat-sessions.json");
@@ -215,7 +242,9 @@ test("v1 ChatSession 容器在 fresh baseline 后 fail closed 且原文件不被
   delete legacy.cronRuns;
   delete legacy.runtimeSwitches;
   for (const value of Object.values(legacy.sessions)) {
-    delete value.runtimeBindingId; delete value.retiredRuntimeSessions; delete value.revision;
+    delete value.runtimeBindingId;
+    delete value.retiredRuntimeSessions;
+    delete value.revision;
     value.codexThreadId = value.runtimeSessionId;
     delete value.runtimeSessionId;
     delete value.modelOverride;
@@ -225,7 +254,10 @@ test("v1 ChatSession 容器在 fresh baseline 后 fail closed 且原文件不被
   const before = fs.readFileSync(filePath);
 
   const restarted = new ChatSessionStore({ paths, now: () => 131 });
-  assert.throws(() => restarted.open(), (error) => error.code === "CHAT_SESSION_STORE_CORRUPT");
+  assert.throws(
+    () => restarted.open(),
+    (error) => error.code === "CHAT_SESSION_STORE_CORRUPT",
+  );
   assert.deepEqual(fs.readFileSync(filePath), before);
   restarted.close();
 });
@@ -242,10 +274,16 @@ test("thread binding 以 operationId 幂等恢复，并全局拒绝重复 thread
   const store = new ChatSessionStore({ paths, now: () => now, randomUUID: () => ids.shift() });
   store.open();
   const first = store.createSession({
-    operationId: "create-first", profileId: "profile-1", workspace: null, createdAt: 200,
+    operationId: "create-first",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 200,
   });
   const second = store.createSession({
-    operationId: "create-second", profileId: "profile-1", workspace: null, createdAt: 200,
+    operationId: "create-second",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 200,
   });
 
   now = 201;
@@ -273,31 +311,33 @@ test("thread binding 以 operationId 幂等恢复，并全局拒绝重复 thread
 
   const restarted = new ChatSessionStore({ paths });
   restarted.open();
-  assert.deepEqual(restarted.listPendingBindings(), [{
-    operationId: "bind-op-2",
-    sessionKey: second.sessionKey,
-    threadSource: `shoggoth:${second.sessionKey}:bind-op-2`,
-    state: "pending",
-    runtimeSessionId: null,
-    createdAt: 202,
-    updatedAt: 202,
-    finishedAt: null,
-  }]);
+  assert.deepEqual(restarted.listPendingBindings(), [
+    {
+      operationId: "bind-op-2",
+      sessionKey: second.sessionKey,
+      threadSource: `shoggoth:${second.sessionKey}:bind-op-2`,
+      state: "pending",
+      runtimeSessionId: null,
+      createdAt: 202,
+      updatedAt: 202,
+      finishedAt: null,
+    },
+  ]);
   assert.equal(restarted.getSession(second.sessionKey).status, "binding");
   restarted.close();
 });
 
 test("远端未持久化的 bound thread 可在明确旧值后原子换绑并跨重启保留", () => {
   const paths = fixturePaths("shoggoth-bound-thread-repair-");
-  const ids = [
-    "51515151-5151-4515-8515-515151515151",
-    "52525252-5252-4525-8525-525252525252",
-  ];
+  const ids = ["51515151-5151-4515-8515-515151515151", "52525252-5252-4525-8525-525252525252"];
   let now = 220;
   const store = new ChatSessionStore({ paths, now: () => now, randomUUID: () => ids.shift() });
   store.open();
   const session = store.createSession({
-    operationId: "create-bound-repair", profileId: "profile-1", workspace: null, createdAt: now,
+    operationId: "create-bound-repair",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: now,
   });
   const binding = store.requestBinding(session.sessionKey, "bind-bound-repair", now);
   store.completeBinding(session.sessionKey, binding.operationId, "thread-ephemeral");
@@ -305,12 +345,13 @@ test("远端未持久化的 bound thread 可在明确旧值后原子换绑并跨
 
   now += 1;
   assert.throws(
-    () => store.replaceBoundRuntimeSession({
-      sessionKey: session.sessionKey,
-      operationId: binding.operationId,
-      expectedRuntimeSessionId: "thread-other",
-      runtimeSessionId: "thread-persisted",
-    }),
+    () =>
+      store.replaceBoundRuntimeSession({
+        sessionKey: session.sessionKey,
+        operationId: binding.operationId,
+        expectedRuntimeSessionId: "thread-other",
+        runtimeSessionId: "thread-persisted",
+      }),
     (error) => error.code === "CHAT_SESSION_BINDING_CONFLICT",
   );
   const repaired = store.replaceBoundRuntimeSession({
@@ -333,15 +374,15 @@ test("远端未持久化的 bound thread 可在明确旧值后原子换绑并跨
 
 test("rename/archive/delete 先落本地状态，远端失败后可跨重启补偿", () => {
   const paths = fixturePaths();
-  const ids = [
-    "11111111-1111-4111-8111-111111111111",
-    "22222222-2222-4222-8222-222222222222",
-  ];
+  const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
   let now = 300;
   const first = new ChatSessionStore({ paths, now: () => now, randomUUID: () => ids.shift() });
   first.open();
   const session = first.createSession({
-    operationId: "create-remote", profileId: "profile-1", workspace: null, createdAt: 300,
+    operationId: "create-remote",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 300,
   });
   first.requestBinding(session.sessionKey, "bind-op", 300);
   first.completeBinding(session.sessionKey, "bind-op", "thread-1");
@@ -385,15 +426,15 @@ test("rename/archive/delete 先落本地状态，远端失败后可跨重启补�
 
 test("rename title=null 持久化为可恢复的本地清空操作", () => {
   const paths = fixturePaths("shoggoth-chat-clear-title-");
-  const ids = [
-    "11111111-1111-4111-8111-111111111111",
-    "22222222-2222-4222-8222-222222222222",
-  ];
+  const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
   let now = 400;
   const first = new ChatSessionStore({ paths, now: () => now, randomUUID: () => ids.shift() });
   first.open();
   const session = first.createSession({
-    operationId: "create-clear", profileId: "profile-1", workspace: null, createdAt: 400,
+    operationId: "create-clear",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 400,
   });
   first.requestBinding(session.sessionKey, "bind-clear", 400);
   first.completeBinding(session.sessionKey, "bind-clear", "thread-clear");
@@ -408,18 +449,18 @@ test("rename title=null 持久化为可恢复的本地清空操作", () => {
   restarted.open();
   assert.deepEqual(restarted.listPendingRemoteOperations(), [clear]);
   assert.equal(restarted.completeRemoteOperation(clear.operationId).title, null);
-  assert.deepEqual(restarted.requestRename(
-    session.sessionKey, null, "clear-title", 401,
-  ), { ...clear, state: "completed", updatedAt: 402, finishedAt: 402 });
+  assert.deepEqual(restarted.requestRename(session.sessionKey, null, "clear-title", 401), {
+    ...clear,
+    state: "completed",
+    updatedAt: 402,
+    finishedAt: 402,
+  });
   restarted.close();
 });
 
 test("远端 thread/start 成功但本地绑定写失败时按 threadSource 恢复且不二次启动", () => {
   const paths = fixturePaths("shoggoth-binding-recovery-");
-  const ids = [
-    "77777777-7777-4777-8777-777777777777",
-    "88888888-8888-4888-8888-888888888888",
-  ];
+  const ids = ["77777777-7777-4777-8777-777777777777", "88888888-8888-4888-8888-888888888888"];
   let writes = 0;
   const first = new ChatSessionStore({
     paths,
@@ -433,7 +474,10 @@ test("远端 thread/start 成功但本地绑定写失败时按 threadSource 恢�
   });
   first.open();
   const session = first.createSession({
-    operationId: "create-recovery", profileId: "profile-1", workspace: null, createdAt: 350,
+    operationId: "create-recovery",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 350,
   });
   const request = first.requestBinding(session.sessionKey, "binding-recovery", 350);
   let threadStartCalls = 1;
@@ -448,10 +492,11 @@ test("远端 thread/start 成功但本地绑定写失败时按 threadSource 恢�
   restarted.open();
   const pending = restarted.listPendingBindings();
   const match = [remoteThread].find((thread) => thread.threadSource === pending[0].threadSource);
-  if (match) restarted.recoverBinding({
-    threadSource: match.threadSource,
-    runtimeSessionId: match.id,
-  });
+  if (match)
+    restarted.recoverBinding({
+      threadSource: match.threadSource,
+      runtimeSessionId: match.id,
+    });
   else threadStartCalls += 1;
   assert.equal(threadStartCalls, 1);
   assert.equal(restarted.getSession(session.sessionKey).runtimeSessionId, "thread-recovered");
@@ -461,10 +506,7 @@ test("远端 thread/start 成功但本地绑定写失败时按 threadSource 恢�
 
 test("completed remote operations 窗口内满载拒绝，窗口外才回收", () => {
   const paths = fixturePaths("shoggoth-remote-capacity-");
-  const ids = [
-    "99999999-9999-4999-8999-999999999999",
-    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-  ];
+  const ids = ["99999999-9999-4999-8999-999999999999", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"];
   let now = 360;
   const store = new ChatSessionStore({
     paths,
@@ -474,7 +516,10 @@ test("completed remote operations 窗口内满载拒绝，窗口外才回收", (
   });
   store.open();
   const session = store.createSession({
-    operationId: "create-remote-capacity", profileId: "profile-1", workspace: null, createdAt: 360,
+    operationId: "create-remote-capacity",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 360,
   });
   store.requestBinding(session.sessionKey, "bind-remote-capacity", 360);
   store.completeBinding(session.sessionKey, "bind-remote-capacity", "thread-capacity");
@@ -504,10 +549,7 @@ test("completed remote operations 窗口内满载拒绝，窗口外才回收", (
 
 test("atomic writer committed=true 安装 candidate；create unknown commit 由 operationId 重启收敛", async () => {
   const chatPaths = fixturePaths("shoggoth-chat-committed-");
-  const ids = [
-    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-    "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-  ];
+  const ids = ["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"];
   let chatWrites = 0;
   const chat = new ChatSessionStore({
     paths: chatPaths,
@@ -524,7 +566,9 @@ test("atomic writer committed=true 安装 candidate；create unknown commit 由 
   });
   chat.open();
   const createInput = {
-    operationId: "create-committed", profileId: "profile-1", workspace: null,
+    operationId: "create-committed",
+    profileId: "profile-1",
+    workspace: null,
     createdAt: Date.now(),
   };
   const committedSession = chat.createSession(createInput);
@@ -554,18 +598,21 @@ test("atomic writer committed=true 安装 candidate；create unknown commit 由 
   });
   uncertain.open();
   assert.throws(
-    () => uncertain.createSession({
-      operationId: "create-unknown", profileId: "profile-1", workspace: null,
-      createdAt: unknownCreatedAt,
-    }),
+    () =>
+      uncertain.createSession({
+        operationId: "create-unknown",
+        profileId: "profile-1",
+        workspace: null,
+        createdAt: unknownCreatedAt,
+      }),
     (error) => error.code === "CHAT_SESSION_COMMIT_UNCERTAIN",
   );
   uncertain.close();
   const recovered = new ChatSessionStore({ paths: uncertainPaths, now: () => unknownCreatedAt });
   recovered.open();
-  const recoveredInput = JSON.parse(fs.readFileSync(
-    path.join(uncertainPaths.stateDir, "chat-sessions.json"), "utf8",
-  )).createOperations["create-unknown"];
+  const recoveredInput = JSON.parse(
+    fs.readFileSync(path.join(uncertainPaths.stateDir, "chat-sessions.json"), "utf8"),
+  ).createOperations["create-unknown"];
   const recoveredSession = recovered.createSession({
     operationId: "create-unknown",
     profileId: "profile-1",
@@ -603,7 +650,9 @@ test("atomic writer committed=true 安装 candidate；create unknown commit 由 
   assert.deepEqual(inbox.get(commandInput.operationId), committedCommand);
   await inbox.close();
   const inboxRestart = new PendingCommandInbox({
-    paths: inboxPaths, safeStorage: fakeSafeStorage(), now: () => 371,
+    paths: inboxPaths,
+    safeStorage: fakeSafeStorage(),
+    now: () => 371,
   });
   await inboxRestart.open();
   assert.deepEqual(await inboxRestart.enqueue(commandInput), committedCommand);
@@ -625,7 +674,10 @@ test("两个 Store 各自取得 0600 writer lease，同类型双实例拒绝且 
   assert.equal(record.pid, process.pid);
   assert.equal(typeof record.startIdentity, "string");
   assert.equal(record.startIdentity.length > 0, true);
-  assert.match(record.candidateBasename, /^chat-sessions\.writer\.lock\.candidate-[1-9][0-9]*-[a-f0-9]{64}$/);
+  assert.match(
+    record.candidateBasename,
+    /^chat-sessions\.writer\.lock\.candidate-[1-9][0-9]*-[a-f0-9]{64}$/,
+  );
   const chatCandidate = path.join(paths.stateDir, record.candidateBasename);
   const fixedStat = fs.lstatSync(chatLock);
   const candidateStat = fs.lstatSync(chatCandidate);
@@ -654,9 +706,11 @@ test("writer lease 安全回收真实 crash/PID reuse，且 inode 被替换时 c
     "new ChatSessionStore({ paths }).open();",
     "process.exit(17);",
   ].join("\n");
-  const crashed = spawnSync(process.execPath, [
-    "-e", crashScript, storeModule, JSON.stringify(crashPaths),
-  ], { encoding: "utf8" });
+  const crashed = spawnSync(
+    process.execPath,
+    ["-e", crashScript, storeModule, JSON.stringify(crashPaths)],
+    { encoding: "utf8" },
+  );
   assert.equal(crashed.status, 17, crashed.stderr);
   const crashLock = path.join(crashPaths.stateDir, "chat-sessions.writer.lock");
   const deadRecord = JSON.parse(fs.readFileSync(crashLock, "utf8"));
@@ -672,14 +726,18 @@ test("writer lease 安全回收真实 crash/PID reuse，且 inode 被替换时 c
   const staleNonce = "a".repeat(64);
   const staleCandidateBasename = `chat-sessions.writer.lock.candidate-${process.pid}-${staleNonce}`;
   const staleCandidate = path.join(reusePaths.stateDir, staleCandidateBasename);
-  fs.writeFileSync(staleCandidate, `${JSON.stringify({
-    version: 1,
-    pid: process.pid,
-    startIdentity: "stale-process-start-identity",
-    nonce: staleNonce,
-    candidateBasename: staleCandidateBasename,
-    createdAt: 1,
-  })}\n`, { mode: 0o600 });
+  fs.writeFileSync(
+    staleCandidate,
+    `${JSON.stringify({
+      version: 1,
+      pid: process.pid,
+      startIdentity: "stale-process-start-identity",
+      nonce: staleNonce,
+      candidateBasename: staleCandidateBasename,
+      createdAt: 1,
+    })}\n`,
+    { mode: 0o600 },
+  );
   fs.linkSync(staleCandidate, reuseLock);
   const reused = new ChatSessionStore({ paths: reusePaths });
   reused.open();
@@ -719,11 +777,14 @@ test("writer lease 在 claim 前后真实 crash 均留下可恢复的完整证�
       "} };",
       "acquirePrivateWriterLease({ lockPath, trustedRoot, fs: injected });",
     ].join("\n");
-    const crashed = spawnSync(process.execPath, [
-      "-e", script, leaseModule, lock, paths.trustedRoot, cut,
-    ], { encoding: "utf8" });
+    const crashed = spawnSync(
+      process.execPath,
+      ["-e", script, leaseModule, lock, paths.trustedRoot, cut],
+      { encoding: "utf8" },
+    );
     assert.equal(crashed.status, cut === "before" ? 18 : 19, crashed.stderr);
-    const candidates = fs.readdirSync(paths.stateDir)
+    const candidates = fs
+      .readdirSync(paths.stateDir)
       .filter((name) => name.startsWith("chat-sessions.writer.lock.candidate-"));
     assert.equal(candidates.length, 1);
     const candidateStat = fs.lstatSync(path.join(paths.stateDir, candidates[0]));
@@ -755,9 +816,11 @@ test("writer lease stale replacement race fail closed 且 release EIO 可重试"
     "new ChatSessionStore({ paths: JSON.parse(process.argv[2]) }).open();",
     "process.exit(20);",
   ].join("\n");
-  const crashed = spawnSync(process.execPath, [
-    "-e", crashScript, storeModule, JSON.stringify(racePaths),
-  ], { encoding: "utf8" });
+  const crashed = spawnSync(
+    process.execPath,
+    ["-e", crashScript, storeModule, JSON.stringify(racePaths)],
+    { encoding: "utf8" },
+  );
   assert.equal(crashed.status, 20, crashed.stderr);
   const raceLock = path.join(racePaths.stateDir, "chat-sessions.writer.lock");
   const originalEvidence = `${raceLock}.original-evidence`;
@@ -765,8 +828,7 @@ test("writer lease stale replacement race fail closed 且 release EIO 可重试"
   const racingFs = {
     ...fs,
     renameSync(source, destination) {
-      if (!injectedRace && source === raceLock
-        && destination.includes(".quarantine-fixed-")) {
+      if (!injectedRace && source === raceLock && destination.includes(".quarantine-fixed-")) {
         injectedRace = true;
         fs.renameSync(source, originalEvidence);
         fs.writeFileSync(source, "replacement-owner\n", { mode: 0o600 });
@@ -787,8 +849,7 @@ test("writer lease stale replacement race fail closed 且 release EIO 可重试"
   const retryFs = {
     ...fs,
     unlinkSync(target) {
-      if (failRelease && !failedOnce
-        && path.basename(target).startsWith(".quarantine-release-")) {
+      if (failRelease && !failedOnce && path.basename(target).startsWith(".quarantine-release-")) {
         failedOnce = true;
         const error = new Error("injected release EIO");
         error.code = "EIO";
@@ -801,7 +862,10 @@ test("writer lease stale replacement race fail closed 且 release EIO 可重试"
   store.open();
   const retryLock = path.join(retryPaths.stateDir, "chat-sessions.writer.lock");
   failRelease = true;
-  assert.throws(() => store.close(), (error) => error.code === "EIO");
+  assert.throws(
+    () => store.close(),
+    (error) => error.code === "EIO",
+  );
   assert.equal(fs.existsSync(retryLock), true);
   assert.throws(
     () => new ChatSessionStore({ paths: retryPaths }).open(),
@@ -811,7 +875,8 @@ test("writer lease stale replacement race fail closed 且 release EIO 可重试"
   store.close();
   assert.equal(fs.existsSync(retryLock), false);
   assert.equal(
-    fs.readdirSync(retryPaths.stateDir)
+    fs
+      .readdirSync(retryPaths.stateDir)
       .some((name) => name.startsWith("chat-sessions.writer.lock.")),
     false,
   );
@@ -855,9 +920,10 @@ test("两个 Store open 失败且 lease release EIO 时保留 cleanup lease 供 
         return fs.unlinkSync(target);
       },
     };
-    const store = kind === "chat"
-      ? new ChatSessionStore({ paths, fs: injectedFs })
-      : new PendingCommandInbox({ paths, fs: injectedFs, safeStorage: fakeSafeStorage() });
+    const store =
+      kind === "chat"
+        ? new ChatSessionStore({ paths, fs: injectedFs })
+        : new PendingCommandInbox({ paths, fs: injectedFs, safeStorage: fakeSafeStorage() });
     let aggregate;
     try {
       if (kind === "pending") await store.open();
@@ -911,15 +977,14 @@ test("进程死于 release candidate quarantine 后，新实例 inode-safe 恢�
     "});",
     "lease.release();",
   ].join("\n");
-  const crashed = spawnSync(process.execPath, [
-    "-e", script, leaseModule, lock, paths.trustedRoot,
-  ], { encoding: "utf8" });
+  const crashed = spawnSync(
+    process.execPath,
+    ["-e", script, leaseModule, lock, paths.trustedRoot],
+    { encoding: "utf8" },
+  );
   assert.equal(crashed.status, 23, crashed.stderr);
   const record = JSON.parse(fs.readFileSync(lock, "utf8"));
-  const evidence = path.join(
-    paths.stateDir,
-    `.quarantine-release-${record.candidateBasename}`,
-  );
+  const evidence = path.join(paths.stateDir, `.quarantine-release-${record.candidateBasename}`);
   const fixedStat = fs.lstatSync(lock);
   const evidenceStat = fs.lstatSync(evidence);
   assert.deepEqual([fixedStat.dev, fixedStat.ino], [evidenceStat.dev, evidenceStat.ino]);
@@ -935,8 +1000,12 @@ test("进程死于 release candidate quarantine 后，新实例 inode-safe 恢�
 
 test("status/threadId/binding/threadSource 任一反向不变量损坏均拒绝重启并释放 lease", () => {
   const mutations = [
-    (disk, sessionKey) => { disk.sessions[sessionKey].runtimeSessionId = "forged-thread"; },
-    (disk, sessionKey) => { disk.sessions[sessionKey].status = "ready"; },
+    (disk, sessionKey) => {
+      disk.sessions[sessionKey].runtimeSessionId = "forged-thread";
+    },
+    (disk, sessionKey) => {
+      disk.sessions[sessionKey].status = "ready";
+    },
     (disk, sessionKey) => {
       disk.bindingOperations[sessionKey].threadSource = `shoggoth:${sessionKey}:forged`;
     },
@@ -951,7 +1020,9 @@ test("status/threadId/binding/threadSource 任一反向不变量损坏均拒绝�
     store.open();
     const createdAt = Date.now();
     const session = store.createSession({
-      operationId: `create-invariant-${index}`, profileId: "profile-1", workspace: null,
+      operationId: `create-invariant-${index}`,
+      profileId: "profile-1",
+      workspace: null,
       createdAt,
     });
     if (index === 2) {
@@ -966,10 +1037,7 @@ test("status/threadId/binding/threadSource 任一反向不变量损坏均拒绝�
       () => new ChatSessionStore({ paths }).open(),
       (error) => error.code === "CHAT_SESSION_STORE_CORRUPT",
     );
-    assert.equal(
-      fs.existsSync(path.join(paths.stateDir, "chat-sessions.writer.lock")),
-      false,
-    );
+    assert.equal(fs.existsSync(path.join(paths.stateDir, "chat-sessions.writer.lock")), false);
   }
 });
 
@@ -1003,12 +1071,25 @@ test("writer lease 的 malformed/symlink/hardlink 证据均 fail closed 且不�
 test("createOperations active 与 4096 deleted tombstone 独立计数", () => {
   // Build on a real current-schema container instead of a hand-written one.
   const paths = fixturePaths("shoggoth-create-tombstones-");
-  const store = new ChatSessionStore({ paths, now: () => 5000,
-    randomUUID: (() => { const ids = ["eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "ffffffff-ffff-4fff-8fff-ffffffffffff"]; return () => ids.shift(); })() });
+  const store = new ChatSessionStore({
+    paths,
+    now: () => 5000,
+    randomUUID: (() => {
+      const ids = ["eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "ffffffff-ffff-4fff-8fff-ffffffffffff"];
+      return () => ids.shift();
+    })(),
+  });
   store.open();
-  store.createSession({ operationId: "active-create", profileId: "profile-1", workspace: null, createdAt: 5000 });
+  store.createSession({
+    operationId: "active-create",
+    profileId: "profile-1",
+    workspace: null,
+    createdAt: 5000,
+  });
   store.close();
-  const container = JSON.parse(fs.readFileSync(path.join(paths.stateDir, "chat-sessions.json"), "utf8"));
+  const container = JSON.parse(
+    fs.readFileSync(path.join(paths.stateDir, "chat-sessions.json"), "utf8"),
+  );
   assert.equal(container.createOperations["active-create"].state, "active");
   for (let index = 0; index < 4096; index += 1) {
     const suffix = index.toString(16).padStart(12, "0");
@@ -1045,9 +1126,13 @@ test("deleted create tombstone 窗口内满载拒绝，过窗回收且不占活�
   const ids = [];
   for (let index = 1; index <= 4; index += 1) {
     const digit = String(index);
-    ids.push(`${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`);
+    ids.push(
+      `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`,
+    );
     const next = String(index + 4);
-    ids.push(`${next.repeat(8)}-${next.repeat(4)}-4${next.repeat(3)}-8${next.repeat(3)}-${next.repeat(12)}`);
+    ids.push(
+      `${next.repeat(8)}-${next.repeat(4)}-4${next.repeat(3)}-8${next.repeat(3)}-${next.repeat(12)}`,
+    );
   }
   let now = 7000;
   const store = new ChatSessionStore({
@@ -1106,20 +1191,29 @@ test("Chat operation 30天边界、未来偏差与跨类别 operationId 冲突�
   const store = new ChatSessionStore({ paths, now: () => now, randomUUID: () => ids.shift() });
   store.open();
   assert.throws(
-    () => store.createSession({
-      operationId: "expired-create", profileId: "profile-1", workspace: null, createdAt: 1000,
-    }),
+    () =>
+      store.createSession({
+        operationId: "expired-create",
+        profileId: "profile-1",
+        workspace: null,
+        createdAt: 1000,
+      }),
     (error) => error.code === "OPERATION_EXPIRED",
   );
   assert.throws(
-    () => store.createSession({
-      operationId: "future-create", profileId: "profile-1", workspace: null,
-      createdAt: now + 5 * 60 * 1000 + 1,
-    }),
+    () =>
+      store.createSession({
+        operationId: "future-create",
+        profileId: "profile-1",
+        workspace: null,
+        createdAt: now + 5 * 60 * 1000 + 1,
+      }),
     (error) => error.code === "CHAT_OPERATION_TIMESTAMP_INVALID",
   );
   const session = store.createSession({
-    operationId: "shared-operation", profileId: "profile-1", workspace: null,
+    operationId: "shared-operation",
+    profileId: "profile-1",
+    workspace: null,
     createdAt: now,
   });
   assert.throws(
@@ -1139,9 +1233,13 @@ test("Chat operation 30天边界、未来偏差与跨类别 operationId 冲突�
   const remote = store.requestRename(session.sessionKey, "Window", "remote-operation", now);
   store.completeRemoteOperation(remote.operationId);
   assert.throws(
-    () => store.createSession({
-      operationId: remote.operationId, profileId: "profile-1", workspace: null, createdAt: now,
-    }),
+    () =>
+      store.createSession({
+        operationId: remote.operationId,
+        profileId: "profile-1",
+        workspace: null,
+        createdAt: now,
+      }),
     (error) => error.code === "CHAT_OPERATION_ID_CONFLICT",
   );
   assert.throws(
@@ -1156,9 +1254,13 @@ test("Chat operation 30天边界、未来偏差与跨类别 operationId 冲突�
   const rollback = new ChatSessionStore({ paths, now: () => now });
   rollback.open();
   assert.throws(
-    () => rollback.createSession({
-      operationId: "expired-after-rollback", profileId: "profile-1", workspace: null, createdAt: 1000,
-    }),
+    () =>
+      rollback.createSession({
+        operationId: "expired-after-rollback",
+        profileId: "profile-1",
+        workspace: null,
+        createdAt: 1000,
+      }),
     (error) => error.code === "OPERATION_EXPIRED",
   );
   rollback.close();
@@ -1168,28 +1270,55 @@ test("未受理发送在完整幂等窗口内持久拒绝，不要求重启且�
   const paths = fixturePaths("shoggoth-legacy-send-");
   let now = 100;
   const inbox = new PendingCommandInbox({ paths, safeStorage: fakeSafeStorage(), now: () => now });
-  const input = { operationId: "legacy", sessionKey: "22222222-2222-4222-8222-222222222222", createdAt: 50 };
+  const input = {
+    operationId: "legacy",
+    sessionKey: "22222222-2222-4222-8222-222222222222",
+    createdAt: 50,
+  };
   await inbox.open();
   assert.equal(await inbox.rejectUnadmitted(input), false, "fresh Inbox cannot prove past absence");
   await inbox.enqueue({ ...input, operationId: "seed", runId: "seed-run", prompt: "seed" });
   await inbox.transition("seed", "canceled");
-  await inbox.close(); now = 200; await inbox.open();
+  await inbox.close();
+  now = 200;
+  await inbox.open();
   const current = { ...input, operationId: "current-generation", createdAt: 200 };
-  assert.equal(await inbox.rejectUnadmitted(current), true, "persisted rejection fences a same-generation send");
-  await assert.rejects(inbox.enqueue({ ...current, runId: "late-current", prompt: "must not run" }),
-    { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" });
-  assert.equal(await inbox.rejectUnadmitted({ ...input, operationId: "seed" }), false, "ordinary cancellation is not non-admission");
+  assert.equal(
+    await inbox.rejectUnadmitted(current),
+    true,
+    "persisted rejection fences a same-generation send",
+  );
+  await assert.rejects(
+    inbox.enqueue({ ...current, runId: "late-current", prompt: "must not run" }),
+    { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" },
+  );
+  assert.equal(
+    await inbox.rejectUnadmitted({ ...input, operationId: "seed" }),
+    false,
+    "ordinary cancellation is not non-admission",
+  );
   assert.equal(await inbox.rejectUnadmitted(input), true);
   assert.equal(inbox.isUnadmittedRejection(input.operationId, input.sessionKey), true);
-  assert.equal(inbox.isUnadmittedRejection(input.operationId, "33333333-3333-4333-8333-333333333333"), false);
+  assert.equal(
+    inbox.isUnadmittedRejection(input.operationId, "33333333-3333-4333-8333-333333333333"),
+    false,
+  );
   assert.equal(await inbox.rejectUnadmitted({ ...input, createdAt: 51 }), false);
   const disk = readInboxPlaintext(paths);
   assert.deepEqual(Object.keys(disk), ["idempotencyFloorMs", "activeCommands", "tombstones"]);
-  assert.equal(Object.keys(disk.activeCommands).length, 0, "no replay payload or synthetic command");
-  await inbox.close(); now = 300; await inbox.open();
+  assert.equal(
+    Object.keys(disk.activeCommands).length,
+    0,
+    "no replay payload or synthetic command",
+  );
+  await inbox.close();
+  now = 300;
+  await inbox.open();
   assert.equal(await inbox.rejectUnadmitted(input), true);
-  await assert.rejects(inbox.enqueue({ ...input, runId: "late", prompt: "must not run", createdAt: now }),
-    { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" });
+  await assert.rejects(
+    inbox.enqueue({ ...input, runId: "late", prompt: "must not run", createdAt: now }),
+    { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" },
+  );
   now = 30 * 24 * 60 * 60 * 1000 + 400;
   assert.equal(await inbox.rejectUnadmitted({ ...input, operationId: "expired" }), false);
   await inbox.close();
@@ -1198,36 +1327,88 @@ test("未受理发送在完整幂等窗口内持久拒绝，不要求重启且�
 test("新 Inbox 只能核验本次启动后的发送，未来、旧记录和已入队操作仍保留", async () => {
   const paths = fixturePaths("shoggoth-live-send-");
   let now = 100;
-  const inbox = await new PendingCommandInbox({ paths, safeStorage: fakeSafeStorage(), now: () => now }).open();
-  const input = { operationId: "current", sessionKey: "22222222-2222-4222-8222-222222222222", createdAt: now };
-  assert.equal(await inbox.rejectUnadmitted({ ...input, operationId: "old", createdAt: now - 1 }), false);
-  assert.equal(await inbox.rejectUnadmitted({ ...input, operationId: "future", createdAt: now + 1 }), false);
-  await inbox.enqueue({ ...input, operationId: "accepted", runId: "accepted-run", prompt: "accepted" });
+  const inbox = await new PendingCommandInbox({
+    paths,
+    safeStorage: fakeSafeStorage(),
+    now: () => now,
+  }).open();
+  const input = {
+    operationId: "current",
+    sessionKey: "22222222-2222-4222-8222-222222222222",
+    createdAt: now,
+  };
+  assert.equal(
+    await inbox.rejectUnadmitted({ ...input, operationId: "old", createdAt: now - 1 }),
+    false,
+  );
+  assert.equal(
+    await inbox.rejectUnadmitted({ ...input, operationId: "future", createdAt: now + 1 }),
+    false,
+  );
+  await inbox.enqueue({
+    ...input,
+    operationId: "accepted",
+    runId: "accepted-run",
+    prompt: "accepted",
+  });
   assert.equal(await inbox.rejectUnadmitted({ ...input, operationId: "accepted" }), false);
   assert.equal(await inbox.rejectUnadmitted(input), true);
-  assert.equal(await inbox.rejectUnadmitted({ ...input, sessionKey: "33333333-3333-4333-8333-333333333333" }), false);
-  await assert.rejects(inbox.enqueue({ ...input, runId: "late", prompt: "must not run" }),
-    { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" });
-  await inbox.close(); now = 200; await inbox.open();
-  assert.equal(await inbox.rejectUnadmitted(input), true, "current-generation fence survives restart");
+  assert.equal(
+    await inbox.rejectUnadmitted({ ...input, sessionKey: "33333333-3333-4333-8333-333333333333" }),
+    false,
+  );
+  await assert.rejects(inbox.enqueue({ ...input, runId: "late", prompt: "must not run" }), {
+    code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT",
+  });
+  await inbox.close();
+  now = 200;
+  await inbox.open();
+  assert.equal(
+    await inbox.rejectUnadmitted(input),
+    true,
+    "current-generation fence survives restart",
+  );
   await inbox.close();
 });
 
 test("旧发送拒绝写入失败、未知或账本锁定均不能返回恢复成功", async () => {
   for (const failure of ["write", "uncertain", "locked"]) {
     const paths = fixturePaths("shoggoth-legacy-failure-");
-    let fail = false, now = 100;
-    const inbox = new PendingCommandInbox({ paths, now: () => now, safeStorage: fakeSafeStorage(),
+    let fail = false,
+      now = 100;
+    const inbox = new PendingCommandInbox({
+      paths,
+      now: () => now,
+      safeStorage: fakeSafeStorage(),
       atomicWrite(...args) {
-        if (fail) throw Object.assign(new Error("injected"), failure === "uncertain" ? { committedUncertain: true } : {});
+        if (fail)
+          throw Object.assign(
+            new Error("injected"),
+            failure === "uncertain" ? { committedUncertain: true } : {},
+          );
         return atomicWritePrivateFile(...args);
-      } });
-    const input = { operationId: "old", sessionKey: "22222222-2222-4222-8222-222222222222", createdAt: 50 };
-    await inbox.open(); await inbox.enqueue({ ...input, operationId: "seed", runId: "seed-run", prompt: "seed" });
-    await inbox.close(); now = 200; await inbox.open();
-    if (failure === "locked") inbox.contentLocked = true; else fail = true;
-    await assert.rejects(async () => inbox.rejectUnadmitted(input), { code: failure === "locked" ? "pending_commands_locked"
-      : failure === "uncertain" ? "PENDING_COMMAND_COMMIT_UNCERTAIN" : "PENDING_COMMAND_WRITE_FAILED" });
+      },
+    });
+    const input = {
+      operationId: "old",
+      sessionKey: "22222222-2222-4222-8222-222222222222",
+      createdAt: 50,
+    };
+    await inbox.open();
+    await inbox.enqueue({ ...input, operationId: "seed", runId: "seed-run", prompt: "seed" });
+    await inbox.close();
+    now = 200;
+    await inbox.open();
+    if (failure === "locked") inbox.contentLocked = true;
+    else fail = true;
+    await assert.rejects(async () => inbox.rejectUnadmitted(input), {
+      code:
+        failure === "locked"
+          ? "pending_commands_locked"
+          : failure === "uncertain"
+            ? "PENDING_COMMAND_COMMIT_UNCERTAIN"
+            : "PENDING_COMMAND_WRITE_FAILED",
+    });
     await inbox.close();
   }
 });
@@ -1263,10 +1444,7 @@ test("PendingCommand 30天边界保留、容量拒绝、过窗回收及旧 repla
   now += 1;
   await inbox.transition(second.operationId, "canceled");
   assert.equal(inbox.get(first.operationId), null);
-  await assert.rejects(
-    inbox.enqueue(first),
-    (error) => error.code === "OPERATION_EXPIRED",
-  );
+  await assert.rejects(inbox.enqueue(first), (error) => error.code === "OPERATION_EXPIRED");
   await assert.rejects(
     inbox.enqueue({ ...command("future-command"), createdAt: now + 5 * 60 * 1000 + 1 }),
     (error) => error.code === "PENDING_COMMAND_TIMESTAMP_INVALID",
@@ -1279,12 +1457,24 @@ test("PendingCommand 30天边界保留、容量拒绝、过窗回收及旧 repla
 test("a fresh Inbox receipt commits the new command and clock floor in one write", async () => {
   const windowMs = 30 * 24 * 60 * 60 * 1000;
   const paths = fixturePaths("shoggoth-inbox-batched-floor-");
-  let now = windowMs + 1_000, writes = 0;
-  const inbox = new PendingCommandInbox({ paths, now: () => now, safeStorage: fakeSafeStorage(),
-    atomicWrite(...args) { writes++; return atomicWritePrivateFile(...args); },
+  let now = windowMs + 1_000,
+    writes = 0;
+  const inbox = new PendingCommandInbox({
+    paths,
+    now: () => now,
+    safeStorage: fakeSafeStorage(),
+    atomicWrite(...args) {
+      writes++;
+      return atomicWritePrivateFile(...args);
+    },
   });
-  const command = (suffix, createdAt) => ({ operationId: `operation-${suffix}`, runId: `run-${suffix}`,
-    sessionKey: "22222222-2222-4222-8222-222222222222", prompt: "fixture", createdAt });
+  const command = (suffix, createdAt) => ({
+    operationId: `operation-${suffix}`,
+    runId: `run-${suffix}`,
+    sessionKey: "22222222-2222-4222-8222-222222222222",
+    prompt: "fixture",
+    createdAt,
+  });
   try {
     await inbox.open();
     now++;
@@ -1308,10 +1498,19 @@ test("a fresh Inbox receipt commits the new command and clock floor in one write
 });
 
 function groupCommitInput(id, now = 1_000) {
-  return { operationId: `operation-${id}`, runId: `run-${id}`,
-    sessionKey: "22222222-2222-4222-8222-222222222222", prompt: "fixture", createdAt: now,
-    acceptance: { profileId: "profile-test", sessionId: "33333333-3333-4333-8333-333333333333",
-      workspace: "/tmp/group-commit-test", selectionFingerprint: "a".repeat(64) } };
+  return {
+    operationId: `operation-${id}`,
+    runId: `run-${id}`,
+    sessionKey: "22222222-2222-4222-8222-222222222222",
+    prompt: "fixture",
+    createdAt: now,
+    acceptance: {
+      profileId: "profile-test",
+      sessionId: "33333333-3333-4333-8333-333333333333",
+      workspace: "/tmp/group-commit-test",
+      selectionFingerprint: "a".repeat(64),
+    },
+  };
 }
 
 test("Inbox writer delivers durable receipts and fences a worker lost during the write", async () => {
@@ -1322,7 +1521,10 @@ test("Inbox writer delivers durable receipts and fences a worker lost during the
     const original = groupCommitInput("durable");
     assert.equal(inbox.get("constructor"), null);
     assert.equal((await inbox.enqueue(original, { groupCommit: true })).runId, original.runId);
-    assert.equal(readInboxPlaintext(paths).activeCommands[original.operationId].runId, original.runId);
+    assert.equal(
+      readInboxPlaintext(paths).activeCommands[original.operationId].runId,
+      original.runId,
+    );
     const worker = inbox.fileWriter.worker;
     const post = worker.postMessage;
     worker.postMessage = function (...args) {
@@ -1330,10 +1532,13 @@ test("Inbox writer delivers durable receipts and fences a worker lost during the
       this.postMessage = post;
       void this.terminate();
     };
-    await assert.rejects(inbox.enqueue(groupCommitInput("lost-reply"), { groupCommit: true }),
-      { code: "PENDING_COMMAND_COMMIT_UNCERTAIN" });
+    await assert.rejects(inbox.enqueue(groupCommitInput("lost-reply"), { groupCommit: true }), {
+      code: "PENDING_COMMAND_COMMIT_UNCERTAIN",
+    });
     assert.equal(inbox.commitUncertain, true);
-    assert.throws(() => inbox.get(original.operationId), { code: "PENDING_COMMAND_COMMIT_UNCERTAIN" });
+    assert.throws(() => inbox.get(original.operationId), {
+      code: "PENDING_COMMAND_COMMIT_UNCERTAIN",
+    });
     await inbox.close();
     await inbox.open();
     assert.equal(inbox.get(original.operationId).runId, original.runId);
@@ -1345,32 +1550,51 @@ test("Inbox writer delivers durable receipts and fences a worker lost during the
 
 test("Inbox group commit produces no early ACK and retains FIFO validation and cancellation", async () => {
   const paths = fixturePaths("shoggoth-inbox-group-");
-  const entered = Promise.withResolvers(), unblock = Promise.withResolvers();
-  let writes = 0, encryptions = 0;
-  const inbox = new PendingCommandInbox({ paths, now: () => 1_000,
+  const entered = Promise.withResolvers(),
+    unblock = Promise.withResolvers();
+  let writes = 0,
+    encryptions = 0;
+  const inbox = new PendingCommandInbox({
+    paths,
+    now: () => 1_000,
     cryptoBroker: {
-      async decrypt(value) { return Buffer.from(value); },
+      async decrypt(value) {
+        return Buffer.from(value);
+      },
       async encrypt(value) {
-        if (++encryptions === 1) { entered.resolve(); await unblock.promise; }
+        if (++encryptions === 1) {
+          entered.resolve();
+          await unblock.promise;
+        }
         return Buffer.from(value);
       },
     },
-    atomicWrite(...args) { writes++; return atomicWritePrivateFile(...args); },
+    atomicWrite(...args) {
+      writes++;
+      return atomicWritePrivateFile(...args);
+    },
   });
   try {
     await inbox.open();
     const options = { groupCommit: true };
-    const first = groupCommitInput("first"), second = groupCommitInput("second");
+    const first = groupCommitInput("first"),
+      second = groupCommitInput("second");
     let firstAck = false;
-    const accepted = inbox.enqueue(first, options).then(record => { firstAck = true; return record; });
+    const accepted = inbox.enqueue(first, options).then((record) => {
+      firstAck = true;
+      return record;
+    });
     const replay = inbox.enqueue(first, options);
-    const conflict = assert.rejects(inbox.enqueue({ ...first, prompt: "different" }, options),
-      { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" });
+    const conflict = assert.rejects(inbox.enqueue({ ...first, prompt: "different" }, options), {
+      code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT",
+    });
     const acceptedSecond = inbox.enqueue(second, options);
     // A different mutation closes the batching window at its exact FIFO slot.
     const canceled = inbox.requestAcceptedCancellation(first.operationId, {
-      sessionKey: first.sessionKey, sessionId: first.acceptance.sessionId,
-      profileId: first.acceptance.profileId, runId: first.runId,
+      sessionKey: first.sessionKey,
+      sessionId: first.acceptance.sessionId,
+      profileId: first.acceptance.profileId,
+      runId: first.runId,
     });
     const third = groupCommitInput("third");
     const later = inbox.enqueue(third, options);
@@ -1388,7 +1612,10 @@ test("Inbox group commit produces no early ACK and retains FIFO validation and c
     assert.equal(writes, 3, "first group, separate cancellation, then following group");
     assert.equal(inbox.get(first.operationId).cancelRequested, true);
     const envelope = JSON.parse(fs.readFileSync(inbox.filePath, "utf8"));
-    assert.equal(Object.keys(JSON.parse(Buffer.from(envelope.ciphertext, "base64")).activeCommands).length, 3);
+    assert.equal(
+      Object.keys(JSON.parse(Buffer.from(envelope.ciphertext, "base64")).activeCommands).length,
+      3,
+    );
     await inbox.close();
     await inbox.open();
     assert.equal(inbox.get(first.operationId).cancelRequested, true);
@@ -1403,27 +1630,49 @@ test("Inbox group commit produces no early ACK and retains FIFO validation and c
 test("Inbox group commit rejects every waiter when durability is uncertain and recovers exact records on reopen", async () => {
   for (const failure of ["before-commit", "unknown-after-commit"]) {
     const paths = fixturePaths("shoggoth-inbox-group-fault-");
-    let writes = 0, inject = true;
-    const inbox = new PendingCommandInbox({ paths, now: () => 1_000, safeStorage: fakeSafeStorage(),
+    let writes = 0,
+      inject = true;
+    const inbox = new PendingCommandInbox({
+      paths,
+      now: () => 1_000,
+      safeStorage: fakeSafeStorage(),
       atomicWrite(...args) {
         writes++;
         if (!inject || failure === "unknown-after-commit") atomicWritePrivateFile(...args);
-        if (inject) throw Object.assign(new Error("fixture write error"),
-          failure === "unknown-after-commit" ? { committedUncertain: true } : {});
+        if (inject)
+          throw Object.assign(
+            new Error("fixture write error"),
+            failure === "unknown-after-commit" ? { committedUncertain: true } : {},
+          );
       },
     });
     try {
       await inbox.open();
       const options = { groupCommit: true };
-      const first = groupCommitInput("failure-first"), second = groupCommitInput("failure-second");
-      const code = failure === "before-commit" ? "PENDING_COMMAND_WRITE_FAILED" : "PENDING_COMMAND_COMMIT_UNCERTAIN";
-      const firstWrite = inbox.enqueue(first, options), secondWrite = inbox.enqueue(second, options);
-      const late = failure === "unknown-after-commit" ? assert.rejects(inbox.rejectUnadmitted({
-        operationId: first.operationId, sessionKey: first.sessionKey, createdAt: first.createdAt,
-      }), { code }) : null;
+      const first = groupCommitInput("failure-first"),
+        second = groupCommitInput("failure-second");
+      const code =
+        failure === "before-commit"
+          ? "PENDING_COMMAND_WRITE_FAILED"
+          : "PENDING_COMMAND_COMMIT_UNCERTAIN";
+      const firstWrite = inbox.enqueue(first, options),
+        secondWrite = inbox.enqueue(second, options);
+      const late =
+        failure === "unknown-after-commit"
+          ? assert.rejects(
+              inbox.rejectUnadmitted({
+                operationId: first.operationId,
+                sessionKey: first.sessionKey,
+                createdAt: first.createdAt,
+              }),
+              { code },
+            )
+          : null;
       const results = await Promise.allSettled([firstWrite, secondWrite]);
       await late;
-      assert.ok(results.every(result => result.status === "rejected" && result.reason.code === code));
+      assert.ok(
+        results.every((result) => result.status === "rejected" && result.reason.code === code),
+      );
       assert.equal(writes, 1);
       if (failure === "unknown-after-commit") {
         assert.throws(() => inbox.get(first.operationId), { code });
@@ -1436,8 +1685,10 @@ test("Inbox group commit rejects every waiter when durability is uncertain and r
       inject = false;
       await inbox.open();
       for (const record of [first, second]) {
-        assert.equal(inbox.get(record.operationId)?.runId,
-          failure === "unknown-after-commit" ? record.runId : undefined);
+        assert.equal(
+          inbox.get(record.operationId)?.runId,
+          failure === "unknown-after-commit" ? record.runId : undefined,
+        );
       }
     } finally {
       if (inbox.opened) await inbox.close();
@@ -1448,7 +1699,9 @@ test("Inbox group commit rejects every waiter when durability is uncertain and r
 test("PendingCommand 整包 safeStorage 加密、operationId 幂等并跨重启保持状态", async () => {
   const paths = fixturePaths("shoggoth-pending-command-");
   const inbox = new PendingCommandInbox({
-    paths, safeStorage: fakeSafeStorage(), now: () => 401,
+    paths,
+    safeStorage: fakeSafeStorage(),
+    now: () => 401,
   });
   await inbox.open();
   const input = {
@@ -1477,14 +1730,20 @@ test("PendingCommand 整包 safeStorage 加密、operationId 幂等并跨重启�
   await inbox.close();
 
   const restarted = new PendingCommandInbox({
-    paths, safeStorage: fakeSafeStorage(), now: () => 402,
+    paths,
+    safeStorage: fakeSafeStorage(),
+    now: () => 402,
   });
   await restarted.open();
   assert.deepEqual(restarted.get(input.operationId), { ...input, state: "dispatching" });
   assert.deepEqual(restarted.list({ state: "dispatching" }), [{ ...input, state: "dispatching" }]);
   const tombstone = await restarted.transition(input.operationId, "completed");
   assert.deepEqual(Object.keys(tombstone), [
-    "operationId", "fingerprint", "state", "createdAt", "finishedAt",
+    "operationId",
+    "fingerprint",
+    "state",
+    "createdAt",
+    "finishedAt",
   ]);
   assert.match(tombstone.fingerprint, /^[a-f0-9]{64}$/);
   assert.equal(tombstone.state, "completed");
@@ -1506,14 +1765,25 @@ test("PendingCommand 兼容读取 v1，v2 密文提交后可按原身份恢复�
   const paths = fixturePaths("shoggoth-pending-v2-");
   const options = { paths, safeStorage: fakeSafeStorage(), now: () => 1_000 };
   const old = {
-    operationId: "v1-operation", runId: "v1-run",
-    sessionKey: "22222222-2222-4222-8222-222222222222", prompt: "legacy input", createdAt: 1_000,
+    operationId: "v1-operation",
+    runId: "v1-run",
+    sessionKey: "22222222-2222-4222-8222-222222222222",
+    prompt: "legacy input",
+    createdAt: 1_000,
   };
   const snapshot = {
-    profileId: "profile-one", sessionId: "33333333-3333-4333-8333-333333333333",
-    workspace: "/tmp/original-chat-workspace", selectionFingerprint: "b".repeat(64),
+    profileId: "profile-one",
+    sessionId: "33333333-3333-4333-8333-333333333333",
+    workspace: "/tmp/original-chat-workspace",
+    selectionFingerprint: "b".repeat(64),
   };
-  const current = { ...old, operationId: "v2-operation", runId: "v2-run", prompt: "recoverable input", acceptance: snapshot };
+  const current = {
+    ...old,
+    operationId: "v2-operation",
+    runId: "v2-run",
+    prompt: "recoverable input",
+    acceptance: snapshot,
+  };
   const filePath = path.join(paths.stateDir, "pending-commands.json");
   const envelope = () => JSON.parse(fs.readFileSync(filePath, "utf8"));
   let inbox = await new PendingCommandInbox(options).open();
@@ -1530,13 +1800,19 @@ test("PendingCommand 兼容读取 v1，v2 密文提交后可按原身份恢复�
     await inbox.close();
     inbox = await new PendingCommandInbox(options).open();
     assert.deepEqual(inbox.get(current.operationId), { ...current, state: "pending" });
-    await assert.rejects(inbox.enqueue({ ...current, acceptance: { ...snapshot, workspace: "/tmp/changed" } }),
-      { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" });
+    await assert.rejects(
+      inbox.enqueue({ ...current, acceptance: { ...snapshot, workspace: "/tmp/changed" } }),
+      { code: "PENDING_COMMAND_IDEMPOTENCY_CONFLICT" },
+    );
     assert.equal(await inbox.rejectUnadmitted(current), false);
 
     const canceled = await inbox.transition(current.operationId, "canceled");
-    assert.deepEqual(canceled.receipt, { profileId: snapshot.profileId, sessionId: snapshot.sessionId,
-      sessionKey: current.sessionKey, runId: current.runId });
+    assert.deepEqual(canceled.receipt, {
+      profileId: snapshot.profileId,
+      sessionId: snapshot.sessionId,
+      sessionKey: current.sessionKey,
+      runId: current.runId,
+    });
     await inbox.close();
     inbox = await new PendingCommandInbox(options).open();
     assert.equal(envelope().version, 2);
@@ -1544,7 +1820,9 @@ test("PendingCommand 兼容读取 v1，v2 密文提交后可按原身份恢复�
     assert.equal(inbox.isUnadmittedRejection(current.operationId, current.sessionKey), false);
     assert.equal(readInboxPlaintext(paths).activeCommands[current.operationId], undefined);
     assert.equal(JSON.stringify(readInboxPlaintext(paths)).includes(current.prompt), false);
-  } finally { await inbox.close(); }
+  } finally {
+    await inbox.close();
+  }
 });
 
 test("PendingCommand active 与 tombstone 独立有界，窗口内满载拒绝且过窗回收", async () => {
@@ -1587,10 +1865,7 @@ test("PendingCommand active 与 tombstone 独立有界，窗口内满载拒绝�
   assert.equal(inbox.get("operation-2"), null);
   assert.equal(inbox.get("operation-3").state, "canceled");
   assert.equal(inbox.get("operation-4").state, "pending");
-  await assert.rejects(
-    inbox.enqueue(command(1)),
-    (error) => error.code === "OPERATION_EXPIRED",
-  );
+  await assert.rejects(inbox.enqueue(command(1)), (error) => error.code === "OPERATION_EXPIRED");
   const plaintext = readInboxPlaintext(paths);
   assert.equal(Object.keys(plaintext.activeCommands).length, 1);
   assert.equal(Object.keys(plaintext.tombstones).length, 1);
@@ -1631,32 +1906,42 @@ test("PendingCommand 坏文件、symlink 与 hardlink 均 fail closed 并保留�
 });
 
 test("Inbox validates canonical ciphertext near the persisted size limit", () => {
-  const ciphertext = Buffer.alloc(Math.floor((maxInboxBytes - 256) * 3 / 4), 0xff).toString("base64");
+  const ciphertext = Buffer.alloc(Math.floor(((maxInboxBytes - 256) * 3) / 4), 0xff).toString(
+    "base64",
+  );
   const envelope = { version: 2, revision: 1, ciphertext };
   assert.ok(Buffer.byteLength(JSON.stringify(envelope)) <= maxInboxBytes);
   assert.deepEqual(validateInboxEnvelope(envelope), envelope);
   for (const malformed of ["", "Zg", "Zg==\n", "Zg====", "Zh==", "_w==", "Zg==AAAA"]) {
-    assert.throws(() => validateInboxEnvelope({ ...envelope, ciphertext: malformed }),
-      { code: "PENDING_COMMAND_INBOX_CORRUPT" });
+    assert.throws(() => validateInboxEnvelope({ ...envelope, ciphertext: malformed }), {
+      code: "PENDING_COMMAND_INBOX_CORRUPT",
+    });
   }
-  assert.throws(() => validateInboxEnvelope({ ...envelope, extra: true }),
-    { code: "PENDING_COMMAND_INBOX_CORRUPT" });
+  assert.throws(() => validateInboxEnvelope({ ...envelope, extra: true }), {
+    code: "PENDING_COMMAND_INBOX_CORRUPT",
+  });
 });
 
 test("Inbox capacity rejects an oversized item while a later smaller item still fits", async () => {
   for (const exactSize of [true, false]) {
     const paths = fixturePaths("shoggoth-inbox-byte-limit-");
     const safeStorage = createLocalFileSafeStorage({ paths });
-    let encryptions = 0, writes = 0;
+    let encryptions = 0,
+      writes = 0;
     const cryptoBroker = {
       async encrypt(value) {
         encryptions++;
         return safeStorage.encryptString(value.toString("utf8"));
       },
-      async decrypt(value) { return Buffer.from(safeStorage.decryptString(value), "utf8"); },
-      ...(exactSize ? { encryptedBytes: bytes => safeStorage.encryptedBytes(bytes) } : {}),
+      async decrypt(value) {
+        return Buffer.from(safeStorage.decryptString(value), "utf8");
+      },
+      ...(exactSize ? { encryptedBytes: (bytes) => safeStorage.encryptedBytes(bytes) } : {}),
     };
-    const inbox = new PendingCommandInbox({ paths, now: () => 1_000, cryptoBroker,
+    const inbox = new PendingCommandInbox({
+      paths,
+      now: () => 1_000,
+      cryptoBroker,
       atomicWrite(...args) {
         writes++;
         return atomicWritePrivateFile(...args);
@@ -1665,10 +1950,15 @@ test("Inbox capacity rejects an oversized item while a later smaller item still 
     try {
       const base = groupCommitInput("base");
       delete base.acceptance;
-      const activeCommands = Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
-        const operationId = `seed-${index}`;
-        return [operationId, { ...base, operationId, prompt: "x".repeat(1024 * 1024 - 2048), state: "pending" }];
-      }));
+      const activeCommands = Object.fromEntries(
+        Array.from({ length: 12 }, (_, index) => {
+          const operationId = `seed-${index}`;
+          return [
+            operationId,
+            { ...base, operationId, prompt: "x".repeat(1024 * 1024 - 2048), state: "pending" },
+          ];
+        }),
+      );
       const plaintext = JSON.stringify({ idempotencyFloorMs: 0, activeCommands, tombstones: {} });
       const encrypted = safeStorage.encryptString(plaintext);
       assert.equal(safeStorage.encryptedBytes(Buffer.byteLength(plaintext)), encrypted.length);
@@ -1729,8 +2019,8 @@ test("PendingCommand safeStorage locked 与 commit uncertain 均 poison 当前 i
   };
   await assert.rejects(
     uncertain.enqueue(input),
-    (error) => error.code === "PENDING_COMMAND_COMMIT_UNCERTAIN"
-      && error.committedUncertain === true,
+    (error) =>
+      error.code === "PENDING_COMMAND_COMMIT_UNCERTAIN" && error.committedUncertain === true,
   );
   assert.throws(
     () => uncertain.list(),
@@ -1740,7 +2030,9 @@ test("PendingCommand safeStorage locked 与 commit uncertain 均 poison 当前 i
 
   const lockedPaths = fixturePaths("shoggoth-pending-locked-");
   const unlocked = new PendingCommandInbox({
-    paths: lockedPaths, safeStorage: fakeSafeStorage(), now: () => 500,
+    paths: lockedPaths,
+    safeStorage: fakeSafeStorage(),
+    now: () => 500,
   });
   await unlocked.open();
   await unlocked.enqueue(input);
@@ -1756,13 +2048,18 @@ test("PendingCommand safeStorage locked 与 commit uncertain 均 poison 当前 i
   assert.equal(locked.isLocked(), true);
   assert.throws(
     () => locked.list(),
-    (error) => error.code === "pending_commands_locked"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(input.prompt),
+    (error) =>
+      error.code === "pending_commands_locked" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes(input.prompt),
   );
   await assert.rejects(
-    Promise.resolve().then(() => locked.enqueue({
-      ...input, operationId: "operation-locked-new", runId: "run-locked-new",
-    })),
+    Promise.resolve().then(() =>
+      locked.enqueue({
+        ...input,
+        operationId: "operation-locked-new",
+        runId: "run-locked-new",
+      }),
+    ),
     (error) => error.code === "pending_commands_locked",
   );
   assert.equal(fs.readFileSync(evidencePath).equals(encryptedEvidence), true);
@@ -1771,10 +2068,15 @@ test("PendingCommand safeStorage locked 与 commit uncertain 均 poison 当前 i
     true,
   );
   await locked.close();
-  assert.equal(fs.existsSync(path.join(lockedPaths.stateDir, "pending-commands.writer.lock")), false);
+  assert.equal(
+    fs.existsSync(path.join(lockedPaths.stateDir, "pending-commands.writer.lock")),
+    false,
+  );
 
   const recovered = new PendingCommandInbox({
-    paths: lockedPaths, safeStorage: fakeSafeStorage(), now: () => 502,
+    paths: lockedPaths,
+    safeStorage: fakeSafeStorage(),
+    now: () => 502,
   });
   await recovered.open();
   assert.equal(recovered.isLocked(), false);
@@ -1814,7 +2116,9 @@ test("PendingCommand decrypt 超过启动预算但有界成功时在线解锁且
     cryptoBroker: delayedCryptoBroker,
     now: () => 701,
     decryptStartupBudgetMs: 10,
-    onUnlocked() { unlocks += 1; },
+    onUnlocked() {
+      unlocks += 1;
+    },
   });
   await inbox.open();
   assert.equal(inbox.isLocked(), true, "Service 可先以只读 locked 状态完成启动");

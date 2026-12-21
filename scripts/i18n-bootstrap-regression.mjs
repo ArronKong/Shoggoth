@@ -43,10 +43,15 @@ try {
   const { buildSync } = createRequire(path.join(uiRoot, "package.json"))("esbuild");
   const { metafile } = buildSync({
     entryPoints: [path.join(uiRoot, "src/i18n/chatErrorMessages.en.ts")],
-    bundle: true, write: false, metafile: true,
+    bundle: true,
+    write: false,
+    metafile: true,
   });
-  assert.deepEqual(Object.keys(metafile.inputs).filter(id => /locales\/(en|zh-CN)\.ts$/u.test(id)), [],
-    "Chat errors must not statically import an entire locale");
+  assert.deepEqual(
+    Object.keys(metafile.inputs).filter((id) => /locales\/(en|zh-CN)\.ts$/u.test(id)),
+    [],
+    "Chat errors must not statically import an entire locale",
+  );
   execFileSync(path.join(uiRoot, "node_modules/.bin/esbuild"), [
     i18nPath,
     "--bundle",

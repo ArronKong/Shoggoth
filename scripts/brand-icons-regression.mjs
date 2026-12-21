@@ -12,8 +12,14 @@ const ui = path.resolve(import.meta.dirname, "../app/manage-ui");
 const mcp = path.join(ui, "src/assets/mcp-logos");
 const providers = path.join(ui, "src/assets/provider-logos");
 const { assets } = JSON.parse(fs.readFileSync(path.join(mcp, "sources.json"), "utf8"));
-assert.deepEqual(assets.map(a => a.asset).sort(), fs.readdirSync(mcp).filter(name => name.endsWith(".png")).sort(),
-  "each bundled PNG needs exactly one provenance record");
+assert.deepEqual(
+  assets.map((a) => a.asset).sort(),
+  fs
+    .readdirSync(mcp)
+    .filter((name) => name.endsWith(".png"))
+    .sort(),
+  "each bundled PNG needs exactly one provenance record",
+);
 const pngs = new Map();
 for (const { id, asset, page, assetUrl, bytes, sha256 } of assets) {
   assert.equal(asset, id + ".png");
@@ -24,23 +30,48 @@ for (const { id, asset, page, assetUrl, bytes, sha256 } of assets) {
   assert.equal(createHash("sha256").update(png).digest("hex"), sha256, asset + " manifest digest");
   pngs.set(id, "data:image/png;base64," + png.toString("base64"));
 }
-const svgs = new Map(fs.readdirSync(providers).filter(name => name.endsWith(".svg"))
-  .map(name => [path.basename(name, ".svg"), fs.readFileSync(path.join(providers, name), "utf8")]));
+const svgs = new Map(
+  fs
+    .readdirSync(providers)
+    .filter((name) => name.endsWith(".svg"))
+    .map((name) => [
+      path.basename(name, ".svg"),
+      fs.readFileSync(path.join(providers, name), "utf8"),
+    ]),
+);
 
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-brand-icons-"));
 try {
-  const result = await build({ root: ui, publicDir: false, logLevel: "error", build: {
-    outDir, lib: { formats: ["cjs"], entry: {
-      icons: "src/lib/bundledMcpIcons.ts",
-      catalog: "src/lib/mcpRecommendationCatalog.ts",
-      providers: "src/pages/keys/ProviderLogo.tsx",
-    } },
-  } });
+  const result = await build({
+    root: ui,
+    publicDir: false,
+    logLevel: "error",
+    build: {
+      outDir,
+      lib: {
+        formats: ["cjs"],
+        entry: {
+          icons: "src/lib/bundledMcpIcons.ts",
+          catalog: "src/lib/mcpRecommendationCatalog.ts",
+          providers: "src/pages/keys/ProviderLogo.tsx",
+        },
+      },
+    },
+  });
   const { output } = Array.isArray(result) ? result[0] : result;
-  const modules = output.filter(item => item.type === "chunk").flatMap(chunk => chunk.moduleIds);
-  for (const [folder, images] of [["mcp-logos", pngs], ["provider-logos", svgs]]) {
-    const bundled = modules.filter(id => id.includes("/" + folder + "/"));
-    assert.equal(bundled.length, new Set(images.values()).size, folder + " should emit one module per unique image");
+  const modules = output
+    .filter((item) => item.type === "chunk")
+    .flatMap((chunk) => chunk.moduleIds);
+  for (const [folder, images] of [
+    ["mcp-logos", pngs],
+    ["provider-logos", svgs],
+  ]) {
+    const bundled = modules.filter((id) => id.includes("/" + folder + "/"));
+    assert.equal(
+      bundled.length,
+      new Set(images.values()).size,
+      folder + " should emit one module per unique image",
+    );
   }
 
   const require = createRequire(path.join(outDir, "icons.cjs"));
@@ -50,14 +81,19 @@ try {
   for (const [id, src] of pngs) assert.ok(bundledMcpIcon(id)?.src === src, id + " PNG mismatch");
   for (const id of mcpRecommendationOrder) assert.ok(pngs.has(id), id + " missing artwork");
   for (const [name, id] of Object.entries(mcpRegistryBrands)) {
-    assert.ok(pngs.has(id) && bundledMcpIcon(name)?.src === pngs.get(id), name + " registry identity mismatch");
+    assert.ok(
+      pngs.has(id) && bundledMcpIcon(name)?.src === pngs.get(id),
+      name + " registry identity mismatch",
+    );
   }
   assert.equal(bundledMcpIcon("untrusted/github"), undefined);
   for (const [id, svg] of svgs) assert.ok(providerLogoFor(id) === svg, id + " SVG mismatch");
   assert.equal(providerLogoFor("DeepSeek Harness"), svgs.get("deepseek"));
   assert.match(providerLogoFor("DeepSeek Harness"), /currentColor/);
   assert.equal(providerLogoFor("unknown-provider"), "");
-  console.log(`Brand icons passed: ${pngs.size} MCP, ${Object.keys(mcpRegistryBrands).length} registry IDs, ${svgs.size} providers.`);
+  console.log(
+    `Brand icons passed: ${pngs.size} MCP, ${Object.keys(mcpRegistryBrands).length} registry IDs, ${svgs.size} providers.`,
+  );
 } finally {
   fs.rmSync(outDir, { recursive: true, force: true });
 }

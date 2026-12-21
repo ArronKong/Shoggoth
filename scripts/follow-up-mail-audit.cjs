@@ -3,22 +3,34 @@
 // Offline evidence check for a standalone test message. Pipe metadata only
 // through stdin, never command-line arguments or logs. Does not send, read a
 // mailbox, assert delivery, or issue a connected-account capability.
-const { original, verifyOriginal, header, mailbox } = require("../app/agent-service/follow-up-gmail");
+const {
+  original,
+  verifyOriginal,
+  header,
+  mailbox,
+} = require("../app/agent-service/follow-up-gmail");
 
 function expect(value) {
   if (!value) throw new Error("Inconsistent test message metadata");
 }
 
 function audit({ sender, recipient, subject, receipt, sent, thread }) {
-  const from = mailbox(sender), to = mailbox(recipient);
+  const from = mailbox(sender),
+    to = mailbox(recipient);
   expect(from && to && from !== to && typeof subject === "string" && subject.length);
-  expect(receipt.id === sent.id && receipt.threadId === sent.threadId && receipt.threadId === thread.id);
-  const matches = thread.messages.filter(row => row.id === receipt.id);
+  expect(
+    receipt.id === sent.id && receipt.threadId === sent.threadId && receipt.threadId === thread.id,
+  );
+  const matches = thread.messages.filter((row) => row.id === receipt.id);
   expect(matches.length === 1);
   for (const copy of [sent, matches[0]]) {
-    expect(copy.threadId === receipt.threadId && copy.labelIds.includes("SENT") && !copy.labelIds.includes("TRASH"));
+    expect(
+      copy.threadId === receipt.threadId &&
+        copy.labelIds.includes("SENT") &&
+        !copy.labelIds.includes("TRASH"),
+    );
     expect(header(copy, "subject") === subject && mailbox(header(copy, "to")) === to);
-    expect(["cc", "bcc", "in-reply-to", "references"].every(name => !header(copy, name)));
+    expect(["cc", "bcc", "in-reply-to", "references"].every((name) => !header(copy, name)));
   }
   const mail = original(sent, receipt.id, from);
   expect(mail.recipient === to);

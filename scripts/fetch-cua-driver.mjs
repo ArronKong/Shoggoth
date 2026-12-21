@@ -16,23 +16,39 @@ function digest(filePath) {
 
 function exactManifest(value) {
   const keys = [
-    "schemaVersion", "version", "contractVersion", "archiveUrl", "archiveSha256",
-    "archiveSizeBytes", "binarySha256", "binarySizeBytes", "architectures", "destination",
+    "schemaVersion",
+    "version",
+    "contractVersion",
+    "archiveUrl",
+    "archiveSha256",
+    "archiveSizeBytes",
+    "binarySha256",
+    "binarySizeBytes",
+    "architectures",
+    "destination",
     "nodePackages",
   ];
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.keys(value).sort().join("\0") === [...keys].sort().join("\0")
-    && value.schemaVersion === 1
-    && value.version === "0.22.0"
-    && value.contractVersion === "0.7.0"
-    && /^https:\/\/github\.com\/trycua\/cua\/releases\/download\/cua-driver-rs-v0\.22\.0\//u.test(value.archiveUrl)
-    && /^[a-f0-9]{64}$/u.test(value.archiveSha256)
-    && /^[a-f0-9]{64}$/u.test(value.binarySha256)
-    && Number.isSafeInteger(value.archiveSizeBytes) && value.archiveSizeBytes > 0
-    && Number.isSafeInteger(value.binarySizeBytes) && value.binarySizeBytes > 0
-    && JSON.stringify(value.architectures) === JSON.stringify(["arm64", "x86_64"])
-    && value.destination === ".vendor/cua/package/cua-driver"
-    && validNodePackages(value.nodePackages);
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join("\0") === [...keys].sort().join("\0") &&
+    value.schemaVersion === 1 &&
+    value.version === "0.22.0" &&
+    value.contractVersion === "0.7.0" &&
+    /^https:\/\/github\.com\/trycua\/cua\/releases\/download\/cua-driver-rs-v0\.22\.0\//u.test(
+      value.archiveUrl,
+    ) &&
+    /^[a-f0-9]{64}$/u.test(value.archiveSha256) &&
+    /^[a-f0-9]{64}$/u.test(value.binarySha256) &&
+    Number.isSafeInteger(value.archiveSizeBytes) &&
+    value.archiveSizeBytes > 0 &&
+    Number.isSafeInteger(value.binarySizeBytes) &&
+    value.binarySizeBytes > 0 &&
+    JSON.stringify(value.architectures) === JSON.stringify(["arm64", "x86_64"]) &&
+    value.destination === ".vendor/cua/package/cua-driver" &&
+    validNodePackages(value.nodePackages)
+  );
 }
 
 function validNodePackages(packages) {
@@ -42,30 +58,50 @@ function validNodePackages(packages) {
     ["@trycua/cua-driver-darwin-x64", "0.22.0", "x64"],
     ["@ubjs/node-darwin-x64", "0.31.0-3", "x64"],
   ];
-  return Array.isArray(packages) && packages.length === expected.length
-    && packages.every((entry, index) => {
+  return (
+    Array.isArray(packages) &&
+    packages.length === expected.length &&
+    packages.every((entry, index) => {
       const [name, version, arch] = expected[index];
       const leaf = name.slice(name.indexOf("/") + 1);
       const keys = [
-        "name", "version", "arch", "archiveUrl", "archiveSha256", "archiveSizeBytes",
+        "name",
+        "version",
+        "arch",
+        "archiveUrl",
+        "archiveSha256",
+        "archiveSizeBytes",
         "destination",
       ];
-      return entry && typeof entry === "object" && !Array.isArray(entry)
-        && Object.keys(entry).sort().join("\0") === [...keys].sort().join("\0")
-        && entry.name === name && entry.version === version && entry.arch === arch
-        && entry.archiveUrl === `https://registry.npmjs.org/${name}/-/${leaf}-${version}.tgz`
-        && /^[a-f0-9]{64}$/u.test(entry.archiveSha256)
-        && Number.isSafeInteger(entry.archiveSizeBytes) && entry.archiveSizeBytes > 0
-        && entry.destination === `.vendor/cua/node-modules/${arch}/node_modules/${name}`;
-    });
+      return (
+        entry &&
+        typeof entry === "object" &&
+        !Array.isArray(entry) &&
+        Object.keys(entry).sort().join("\0") === [...keys].sort().join("\0") &&
+        entry.name === name &&
+        entry.version === version &&
+        entry.arch === arch &&
+        entry.archiveUrl === `https://registry.npmjs.org/${name}/-/${leaf}-${version}.tgz` &&
+        /^[a-f0-9]{64}$/u.test(entry.archiveSha256) &&
+        Number.isSafeInteger(entry.archiveSizeBytes) &&
+        entry.archiveSizeBytes > 0 &&
+        entry.destination === `.vendor/cua/node-modules/${arch}/node_modules/${name}`
+      );
+    })
+  );
 }
 
 async function download(url, target, maxBytes) {
   let lastError;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    try { fs.unlinkSync(target); } catch {}
     try {
-      const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
+      fs.unlinkSync(target);
+    } catch {}
+    try {
+      const response = await fetch(url, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(120_000),
+      });
       if (!response.ok || !response.body) throw new Error(`CUA_DOWNLOAD_FAILED:${response.status}`);
       const file = fs.openSync(target, "wx", 0o600);
       let bytes = 0;
@@ -89,15 +125,30 @@ async function download(url, target, maxBytes) {
 
 function assertSafeArchive(archive) {
   const entries = execFileSync("/usr/bin/tar", ["-tzf", archive], {
-    encoding: "utf8", timeout: 30_000,
-  }).trim().split("\n").filter(Boolean);
-  if (entries.length === 0 || entries.some((entry) => (
-    !entry.startsWith("package/") || entry.startsWith("/")
-    || entry.split("/").includes("..") || entry.includes("\0")
-  ))) throw new Error("CUA_NODE_ARCHIVE_LAYOUT_INVALID");
+    encoding: "utf8",
+    timeout: 30_000,
+  })
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  if (
+    entries.length === 0 ||
+    entries.some(
+      (entry) =>
+        !entry.startsWith("package/") ||
+        entry.startsWith("/") ||
+        entry.split("/").includes("..") ||
+        entry.includes("\0"),
+    )
+  )
+    throw new Error("CUA_NODE_ARCHIVE_LAYOUT_INVALID");
   const verbose = execFileSync("/usr/bin/tar", ["-tvzf", archive], {
-    encoding: "utf8", timeout: 30_000,
-  }).trim().split("\n").filter(Boolean);
+    encoding: "utf8",
+    timeout: 30_000,
+  })
+    .trim()
+    .split("\n")
+    .filter(Boolean);
   if (verbose.length !== entries.length || verbose.some((line) => !["-", "d"].includes(line[0]))) {
     throw new Error("CUA_NODE_ARCHIVE_TYPE_INVALID");
   }
@@ -132,7 +183,8 @@ function replaceGeneratedDirectory(current, staged) {
   const exists = fs.existsSync(current);
   if (exists) {
     const stat = fs.lstatSync(current);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("CUA_NODE_DESTINATION_INVALID");
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw new Error("CUA_NODE_DESTINATION_INVALID");
     fs.renameSync(current, previous);
   }
   try {
@@ -147,10 +199,11 @@ function replaceGeneratedDirectory(current, staged) {
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 if (!exactManifest(manifest)) throw new Error("CUA_MANIFEST_INVALID");
 const destination = path.join(repoRoot, ...manifest.destination.split("/"));
-const binaryReady = fs.existsSync(destination)
-  && fs.statSync(destination).isFile()
-  && fs.statSync(destination).size === manifest.binarySizeBytes
-  && digest(destination) === manifest.binarySha256;
+const binaryReady =
+  fs.existsSync(destination) &&
+  fs.statSync(destination).isFile() &&
+  fs.statSync(destination).size === manifest.binarySizeBytes &&
+  digest(destination) === manifest.binarySha256;
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-cua-fetch-"));
 const stagedNodeRoot = path.join(repoRoot, ".vendor", "cua", `.node-modules-${process.pid}.tmp`);
@@ -162,7 +215,8 @@ try {
     if (localArchive !== undefined) {
       if (!path.isAbsolute(localArchive)) throw new Error("CUA_LOCAL_ARCHIVE_INVALID");
       const sourceStat = fs.lstatSync(localArchive);
-      if (!sourceStat.isFile() || sourceStat.nlink !== 1) throw new Error("CUA_LOCAL_ARCHIVE_INVALID");
+      if (!sourceStat.isFile() || sourceStat.nlink !== 1)
+        throw new Error("CUA_LOCAL_ARCHIVE_INVALID");
       fs.copyFileSync(localArchive, archive, fs.constants.COPYFILE_EXCL);
       bytes = fs.statSync(archive).size;
     } else {
@@ -172,23 +226,40 @@ try {
       throw new Error("CUA_ARCHIVE_INTEGRITY_FAILED");
     }
     const entries = execFileSync("/usr/bin/tar", ["-tzf", archive], {
-      encoding: "utf8", timeout: 30_000,
-    }).trim().split("\n");
-    if (!entries.includes("cua-driver") || entries.some((entry) => (
-      entry.startsWith("/") || entry.split("/").includes("..") || entry.includes("\0")
-    ))) throw new Error("CUA_ARCHIVE_LAYOUT_INVALID");
+      encoding: "utf8",
+      timeout: 30_000,
+    })
+      .trim()
+      .split("\n");
+    if (
+      !entries.includes("cua-driver") ||
+      entries.some(
+        (entry) => entry.startsWith("/") || entry.split("/").includes("..") || entry.includes("\0"),
+      )
+    )
+      throw new Error("CUA_ARCHIVE_LAYOUT_INVALID");
     const extracted = path.join(tempRoot, "extract");
     fs.mkdirSync(extracted, { mode: 0o700 });
     execFileSync("/usr/bin/tar", ["-xzf", archive, "-C", extracted, "cua-driver"], {
-      timeout: 60_000, stdio: "ignore",
+      timeout: 60_000,
+      stdio: "ignore",
     });
     const binary = path.join(extracted, "cua-driver");
     const stat = fs.lstatSync(binary);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== manifest.binarySizeBytes
-      || digest(binary) !== manifest.binarySha256) throw new Error("CUA_BINARY_INTEGRITY_FAILED");
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.size !== manifest.binarySizeBytes ||
+      digest(binary) !== manifest.binarySha256
+    )
+      throw new Error("CUA_BINARY_INTEGRITY_FAILED");
     const archs = execFileSync("/usr/bin/lipo", ["-archs", binary], {
-      encoding: "utf8", timeout: 10_000,
-    }).trim().split(/\s+/u).sort();
+      encoding: "utf8",
+      timeout: 10_000,
+    })
+      .trim()
+      .split(/\s+/u)
+      .sort();
     if (JSON.stringify(archs) !== JSON.stringify([...manifest.architectures].sort())) {
       throw new Error("CUA_BINARY_ARCHITECTURE_INVALID");
     }
@@ -212,21 +283,29 @@ try {
     const extracted = path.join(tempRoot, `node-${index}`);
     fs.mkdirSync(extracted, { mode: 0o700 });
     execFileSync("/usr/bin/tar", ["-xzf", archive, "-C", extracted], {
-      timeout: 60_000, stdio: "ignore",
+      timeout: 60_000,
+      stdio: "ignore",
     });
     const packageRoot = path.join(extracted, "package");
     assertSafeTree(packageRoot);
     const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"));
-    if (packageJson.name !== entry.name || packageJson.version !== entry.version
-      || JSON.stringify(packageJson.os) !== JSON.stringify(["darwin"])
-      || JSON.stringify(packageJson.cpu) !== JSON.stringify([entry.arch])) {
+    if (
+      packageJson.name !== entry.name ||
+      packageJson.version !== entry.version ||
+      JSON.stringify(packageJson.os) !== JSON.stringify(["darwin"]) ||
+      JSON.stringify(packageJson.cpu) !== JSON.stringify([entry.arch])
+    ) {
       throw new Error("CUA_NODE_PACKAGE_METADATA_INVALID");
     }
     const prefix = `.vendor/cua/node-modules/${entry.arch}/node_modules/`;
     const relative = entry.destination.slice(prefix.length);
     const stagedDestination = path.join(stagedNodeRoot, entry.arch, "node_modules", relative);
     fs.mkdirSync(path.dirname(stagedDestination), { recursive: true, mode: 0o700 });
-    fs.cpSync(packageRoot, stagedDestination, { recursive: true, force: false, errorOnExist: true });
+    fs.cpSync(packageRoot, stagedDestination, {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+    });
   }
   const nodeRoot = path.join(repoRoot, ".vendor", "cua", "node-modules");
   replaceGeneratedDirectory(nodeRoot, stagedNodeRoot);

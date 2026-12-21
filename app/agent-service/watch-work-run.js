@@ -6,13 +6,20 @@ const { readBoundedFile, sha256 } = require("./agent-file-store");
 const { TERMINAL_WORK_RUN_STATUSES } = require("./work-run");
 
 function invalid() {
-  throw Object.assign(new Error("「帮你盯」执行与当前委托或原会话不匹配"), { code: "WATCH_TARGET_INVALID" });
+  throw Object.assign(new Error("「帮你盯」执行与当前委托或原会话不匹配"), {
+    code: "WATCH_TARGET_INVALID",
+  });
 }
 
 // The same event may be claimed again after either store has committed. Neither
 // the text of the prompt nor a Runtime's ephemeral ID belongs in this key.
 function watchRunId(watchId, operationId) {
-  return "watch-run-" + createHash("sha256").update(JSON.stringify([watchId, operationId])).digest("hex");
+  return (
+    "watch-run-" +
+    createHash("sha256")
+      .update(JSON.stringify([watchId, operationId]))
+      .digest("hex")
+  );
 }
 
 // This private journal is deliberately not a ChatSession. Native activity,
@@ -24,7 +31,14 @@ function watchTranscriptId(run) {
 }
 
 class WatchWorkRuns {
-  constructor({ dispatcher, getCoordinator, executor, chatSessionStore, agentFileStore, assertCurrent }) {
+  constructor({
+    dispatcher,
+    getCoordinator,
+    executor,
+    chatSessionStore,
+    agentFileStore,
+    assertCurrent,
+  }) {
     this.dispatcher = dispatcher;
     this.getCoordinator = getCoordinator;
     this.executor = executor;
@@ -41,27 +55,57 @@ class WatchWorkRuns {
   async execute({ watch, operationId, prompt, onRun, signal }) {
     signal?.throwIfAborted();
     const target = watch?.target;
-    if (target?.kind !== "chat" || !target.sessionKey || !target.sessionId || !target.messageId
-      || !/^watch-[a-f0-9]{64}$/u.test(watch.id) || typeof operationId !== "string"
-      || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(operationId)) invalid();
+    if (
+      target?.kind !== "chat" ||
+      !target.sessionKey ||
+      !target.sessionId ||
+      !target.messageId ||
+      !/^watch-[a-f0-9]{64}$/u.test(watch.id) ||
+      typeof operationId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u.test(operationId)
+    )
+      invalid();
     const session = this.sessions.getSession(target.sessionKey);
-    if (!session || session.id !== target.sessionId || session.profileId !== target.profileId
-      || !["draft", "ready"].includes(session.status)) invalid();
+    if (
+      !session ||
+      session.id !== target.sessionId ||
+      session.profileId !== target.profileId ||
+      !["draft", "ready"].includes(session.status)
+    )
+      invalid();
     const id = watchRunId(watch.id, operationId);
     const prior = this.dispatcher.getRun(id);
-    let run = prior || this.dispatcher.enqueue({ id, source: "watch", sourceId: watch.id, idempotencyKey: operationId,
-      profileId: target.profileId, workspace: session.workspace, retryOf: null });
-    if (run.id !== id || run.source !== "watch" || run.sourceId !== watch.id || run.idempotencyKey !== operationId
-      || run.profileId !== session.profileId || run.workspace !== session.workspace) invalid();
+    let run =
+      prior ||
+      this.dispatcher.enqueue({
+        id,
+        source: "watch",
+        sourceId: watch.id,
+        idempotencyKey: operationId,
+        profileId: target.profileId,
+        workspace: session.workspace,
+        retryOf: null,
+      });
+    if (
+      run.id !== id ||
+      run.source !== "watch" ||
+      run.sourceId !== watch.id ||
+      run.idempotencyKey !== operationId ||
+      run.profileId !== session.profileId ||
+      run.workspace !== session.workspace
+    )
+      invalid();
 
     const coordinator = this.getCoordinator();
     const check = () => {
       signal?.throwIfAborted();
       this.assertCurrent(run);
     };
-    const abort = () => { void this.cancel(id).catch(() => {}); };
+    const abort = () => {
+      void this.cancel(id).catch(() => {});
+    };
     let subscription, lastStatus, observationError;
-    const report = current => {
+    const report = (current) => {
       if (!onRun || lastStatus === current.status) return;
       onRun(current);
       lastStatus = current.status;
@@ -71,21 +115,38 @@ class WatchWorkRuns {
       check();
       if (!TERMINAL_WORK_RUN_STATUSES.has(run.status)) {
         signal?.addEventListener("abort", abort, { once: true });
-        if (onRun) subscription = coordinator.subscribeRun(id, { streamId: null, afterSeq: 0 }, event => {
-          if (!observationError && ["status", "approval", "prompt", "terminal"].includes(event.type)) {
-            try { report(this.dispatcher.getRun(id)); } catch (error) { observationError = error; abort(); }
-          }
-        });
+        if (onRun)
+          subscription = coordinator.subscribeRun(id, { streamId: null, afterSeq: 0 }, (event) => {
+            if (
+              !observationError &&
+              ["status", "approval", "prompt", "terminal"].includes(event.type)
+            ) {
+              try {
+                report(this.dispatcher.getRun(id));
+              } catch (error) {
+                observationError = error;
+                abort();
+              }
+            }
+          });
         let task = this.pending.get(id);
         if (!task) {
           // Reattach to a recovered native operation. Rebuilding today's prompt
           // would conflict with its frozen command and could replay a tool.
           const payload = { run, watch, prompt, operationId, recovered: !!prior };
-          task = run.status !== "queued" ? coordinator.waitForTerminal(id)
-            : prior ? this.executor.recover(payload) : this.executor.schedule(payload);
+          task =
+            run.status !== "queued"
+              ? coordinator.waitForTerminal(id)
+              : prior
+                ? this.executor.recover(payload)
+                : this.executor.schedule(payload);
           this.pending.set(id, task);
         }
-        try { await task; } finally { if (this.pending.get(id) === task) this.pending.delete(id); }
+        try {
+          await task;
+        } finally {
+          if (this.pending.get(id) === task) this.pending.delete(id);
+        }
         if (observationError) throw observationError;
         run = this.dispatcher.getRun(id);
         if (!run || !TERMINAL_WORK_RUN_STATUSES.has(run.status)) invalid();
@@ -95,24 +156,41 @@ class WatchWorkRuns {
       if (run.status !== "completed") return { run, text: null, attachments: [], usage };
       check();
       const text = coordinator.getWatchFinalReply(id);
-      const attachments = [], missingFiles = [];
+      const attachments = [],
+        missingFiles = [];
       // AgentFile receipts alone identify published outputs. Never interpret
       // model text as a grant to open a path or an unrelated managed file.
       if (this.files) {
         let cursor = 0;
         do {
-          const page = this.files.list({ profileId: run.profileId, runId: id, sessionKey: null, cursor,
-            limit: FILE_PAGE_SIZE, includeMissing: true });
+          const page = this.files.list({
+            profileId: run.profileId,
+            runId: id,
+            sessionKey: null,
+            cursor,
+            limit: FILE_PAGE_SIZE,
+            includeMissing: true,
+          });
           for (const file of page.items) {
-            if (file.profileId !== run.profileId || file.source.kind !== "watch" || file.source.runId !== id
-              || file.source.sourceId !== watch.id) invalid();
+            if (
+              file.profileId !== run.profileId ||
+              file.source.kind !== "watch" ||
+              file.source.runId !== id ||
+              file.source.sourceId !== watch.id
+            )
+              invalid();
             try {
               const current = this.files.get({ profileId: run.profileId, fileId: file.fileId });
-              if (current.path && current.file.revision === file.revision
-                && sha256(await readBoundedFile(current.path, { privateFile: true })) === file.sha256) {
+              if (
+                current.path &&
+                current.file.revision === file.revision &&
+                sha256(await readBoundedFile(current.path, { privateFile: true })) === file.sha256
+              ) {
                 attachments.push(structuredClone(file));
               } else missingFiles.push(file.fileId);
-            } catch { missingFiles.push(file.fileId); }
+            } catch {
+              missingFiles.push(file.fileId);
+            }
             check();
           }
           cursor = page.nextCursor;

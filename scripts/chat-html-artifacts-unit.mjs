@@ -74,7 +74,8 @@ function createMockElement(tagName) {
       el.parentElement = null;
     },
     matches(selector) {
-      if (selector === ".chat-html-artifact") return el.className.split(/\s+/).includes("chat-html-artifact");
+      if (selector === ".chat-html-artifact")
+        return el.className.split(/\s+/).includes("chat-html-artifact");
       if (selector === ".chat-html-artifact[data-mounted]") {
         return el.matches(".chat-html-artifact") && el.hasAttribute("data-mounted");
       }
@@ -116,9 +117,11 @@ function createMockElement(tagName) {
 }
 
 try {
-  execFileSync(path.join(root, "app/manage-ui/node_modules/.bin/esbuild"), [
-    htmlArtifactsFile, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outFile}`,
-  ], { stdio: "pipe" });
+  execFileSync(
+    path.join(root, "app/manage-ui/node_modules/.bin/esbuild"),
+    [htmlArtifactsFile, "--bundle", "--platform=node", "--format=cjs", `--outfile=${outFile}`],
+    { stdio: "pipe" },
+  );
 
   const messageListeners = [];
   const docRoot = createMockElement("html");
@@ -194,8 +197,12 @@ try {
     assert.ok(iframeA, "artifact in active scope must mount an iframe");
     assert.equal(iframeA.src, "/__chat-html-preview");
     const documents = [];
-    const ready = { source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "ready" },
-      ports: [{ postMessage: html => documents.push(html), close() {} }] };
+    const ready = {
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "ready" },
+      ports: [{ postMessage: (html) => documents.push(html), close() {} }],
+    };
     dispatchMessage({ ...ready, origin: "http://localhost" });
     dispatchMessage({ ...ready, source: {} });
     assert.equal(documents.length, 0);
@@ -227,9 +234,17 @@ try {
       origin: "null",
       data: { __chatHtmlArtifact: "height", height: 420 },
     });
-    assert.equal(iframeA.style.height, "420px", "height messages must continue working without activation or focus");
-    const resize = height => dispatchMessage({ source: iframeA.contentWindow, origin: "null",
-      data: { __chatHtmlArtifact: "height", height } });
+    assert.equal(
+      iframeA.style.height,
+      "420px",
+      "height messages must continue working without activation or focus",
+    );
+    const resize = (height) =>
+      dispatchMessage({
+        source: iframeA.contentWindow,
+        origin: "null",
+        data: { __chatHtmlArtifact: "height", height },
+      });
     resize(Infinity);
     assert.equal(iframeA.style.height, "420px");
     resize(100_000);
@@ -248,44 +263,96 @@ try {
     // 2. Individual gate rejections (all other conditions valid).
     setAllValid(iframeA);
     mockNavigator = { userActivation: { isActive: false, hasBeenActive: true } };
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "no gesture" } });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "no gesture" },
+    });
     assert.equal(received.length, 0, "unactivated sendPrompt must be rejected");
 
     setAllValid(iframeA);
     mockNavigator = {};
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "missing userActivation" } });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "missing userActivation" },
+    });
     assert.equal(received.length, 0, "missing navigator.userActivation must fail closed");
 
     setAllValid(iframeA);
     mockDocument.activeElement = mockDocument.body;
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "unfocused frame" } });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "unfocused frame" },
+    });
     assert.equal(received.length, 0, "unfocused iframe sendPrompt must be rejected");
 
     setAllValid(iframeA);
     mockDocument.hasFocus = () => false;
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "unfocused doc" } });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "unfocused doc" },
+    });
     assert.equal(received.length, 0, "unfocused document sendPrompt must be rejected");
 
     setAllValid(iframeA);
     mockDocument.visibilityState = "hidden";
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "hidden doc" } });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "hidden doc" },
+    });
     assert.equal(received.length, 0, "hidden document sendPrompt must be rejected");
 
     setAllValid(iframeA);
-    dispatchMessage({ source: iframeA.contentWindow, origin: "http://127.0.0.1:5173", data: { __chatHtmlArtifact: "sendPrompt", text: "non-null origin" } });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "http://127.0.0.1:5173",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "non-null origin" },
+    });
     assert.equal(received.length, 0, "non-null origin sendPrompt must be rejected");
 
     setAllValid(iframeA);
-    dispatchMessage({ source: {}, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "foreign window" } });
+    dispatchMessage({
+      source: {},
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "foreign window" },
+    });
     assert.equal(received.length, 0, "foreign source window sendPrompt must be rejected");
 
     setAllValid(iframeA);
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "/status" } });
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "  /reset" } });
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "   " } });
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: 12345 } });
-    dispatchMessage({ source: iframeA.contentWindow, origin: "null", data: { __chatHtmlArtifact: "sendPrompt", text: "x".repeat(4001) } });
-    assert.equal(received.length, 0, "slash commands, empty, non-string, and overlong prompts must be rejected");
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "/status" },
+    });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "  /reset" },
+    });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "   " },
+    });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: 12345 },
+    });
+    dispatchMessage({
+      source: iframeA.contentWindow,
+      origin: "null",
+      data: { __chatHtmlArtifact: "sendPrompt", text: "x".repeat(4001) },
+    });
+    assert.equal(
+      received.length,
+      0,
+      "slash commands, empty, non-string, and overlong prompts must be rejected",
+    );
 
     // 3. Valid prompt succeeds and is trimmed.
     setAllValid(iframeA);
@@ -374,7 +441,8 @@ try {
     globalThis.window = originalWindow;
     globalThis.document = originalDocument;
     globalThis.MutationObserver = originalMutationObserver;
-    if (originalNavigatorDesc) Object.defineProperty(globalThis, "navigator", originalNavigatorDesc);
+    if (originalNavigatorDesc)
+      Object.defineProperty(globalThis, "navigator", originalNavigatorDesc);
     else delete globalThis.navigator;
   }
 } finally {

@@ -8,7 +8,11 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manageUi = path.join(root, "app/manage-ui");
 const uiCss = fs.readFileSync(path.join(manageUi, "src/components/ui.module.css"), "utf8");
-assert.doesNotMatch(uiCss, /@keyframes\s+fade/, "AlertDialog must not keep its old enter-only animation");
+assert.doesNotMatch(
+  uiCss,
+  /@keyframes\s+fade/,
+  "AlertDialog must not keep its old enter-only animation",
+);
 assert.match(
   uiCss,
   /\.modalOverlay\s*\{[\s\S]*?transition:\s*opacity var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\);/,
@@ -17,11 +21,17 @@ assert.match(
   uiCss,
   /\.modalPanel\s*\{[\s\S]*?opacity var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\),\s*transform var\(--ui-motion-modal-enter\) var\(--ui-motion-modal-ease\);/,
 );
-assert.match(uiCss, /\.modalOverlay\[data-starting-style\],[\s\S]*?\.modalOverlay\[data-ending-style\]/);
-assert.match(uiCss, /\.modalPanel\[data-starting-style\],[\s\S]*?\.modalPanel\[data-ending-style\]/);
-const endingOverlayRule = uiCss.match(
-  /\.modalOverlay\[data-ending-style\]\s*\{(\s*transition-duration:[^}]*)\}/,
-)?.[1] ?? "";
+assert.match(
+  uiCss,
+  /\.modalOverlay\[data-starting-style\],[\s\S]*?\.modalOverlay\[data-ending-style\]/,
+);
+assert.match(
+  uiCss,
+  /\.modalPanel\[data-starting-style\],[\s\S]*?\.modalPanel\[data-ending-style\]/,
+);
+const endingOverlayRule =
+  uiCss.match(/\.modalOverlay\[data-ending-style\]\s*\{(\s*transition-duration:[^}]*)\}/)?.[1] ??
+  "";
 assert.ok(endingOverlayRule, "the exit backdrop must define its shared exit duration");
 assert.doesNotMatch(
   endingOverlayRule,
@@ -71,7 +81,9 @@ export function useTranslation() {
 }
 `;
 
-fs.writeFileSync(entryPath, `
+fs.writeFileSync(
+  entryPath,
+  `
 import assert from "node:assert/strict";
 import React, { useEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -209,7 +221,8 @@ console.log("ui alert dialog lifecycle regression: PASS");
 }
 
 export default main();
-`);
+`,
+);
 
 try {
   await esbuild.build({
@@ -220,29 +233,50 @@ try {
     format: "cjs",
     jsx: "automatic",
     logLevel: "silent",
-    plugins: [{
-      name: "ui-dialog-test-boundaries",
-      setup(build) {
-        build.onResolve({ filter: /^@base-ui\/react\/alert-dialog$/ }, () => ({ path: "alert-dialog-mock", namespace: "ui-test" }));
-        build.onResolve({ filter: /^@base-ui\/react\/toast$/ }, () => ({ path: "toast-mock", namespace: "ui-test" }));
-        build.onResolve({ filter: /^react-i18next$/ }, () => ({ path: "i18n-mock", namespace: "ui-test" }));
-        build.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve("react") }));
-        build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: require.resolve("react/jsx-runtime") }));
-        build.onResolve({ filter: /^react-dom\/server$/ }, () => ({ path: require.resolve("react-dom/server") }));
-        build.onResolve({ filter: /^react-test-renderer$/ }, () => ({ path: require.resolve("react-test-renderer") }));
-        build.onLoad({ filter: /.*/, namespace: "ui-test" }, (args) => ({
-          contents: args.path === "alert-dialog-mock"
-            ? alertDialogMock
-            : args.path === "toast-mock" ? toastMock : i18nMock,
-          loader: "tsx",
-          resolveDir: manageUi,
-        }));
-        build.onLoad({ filter: /\.module\.css$/ }, () => ({
-          contents: "export default { modalOverlay: 'modalOverlay', modalPanel: 'modalPanel', modalTitle: 'modalTitle', modalBody: 'modalBody', modalFoot: 'modalFoot', toastStack: 'toastStack' };",
-          loader: "js",
-        }));
+    plugins: [
+      {
+        name: "ui-dialog-test-boundaries",
+        setup(build) {
+          build.onResolve({ filter: /^@base-ui\/react\/alert-dialog$/ }, () => ({
+            path: "alert-dialog-mock",
+            namespace: "ui-test",
+          }));
+          build.onResolve({ filter: /^@base-ui\/react\/toast$/ }, () => ({
+            path: "toast-mock",
+            namespace: "ui-test",
+          }));
+          build.onResolve({ filter: /^react-i18next$/ }, () => ({
+            path: "i18n-mock",
+            namespace: "ui-test",
+          }));
+          build.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve("react") }));
+          build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({
+            path: require.resolve("react/jsx-runtime"),
+          }));
+          build.onResolve({ filter: /^react-dom\/server$/ }, () => ({
+            path: require.resolve("react-dom/server"),
+          }));
+          build.onResolve({ filter: /^react-test-renderer$/ }, () => ({
+            path: require.resolve("react-test-renderer"),
+          }));
+          build.onLoad({ filter: /.*/, namespace: "ui-test" }, (args) => ({
+            contents:
+              args.path === "alert-dialog-mock"
+                ? alertDialogMock
+                : args.path === "toast-mock"
+                  ? toastMock
+                  : i18nMock,
+            loader: "tsx",
+            resolveDir: manageUi,
+          }));
+          build.onLoad({ filter: /\.module\.css$/ }, () => ({
+            contents:
+              "export default { modalOverlay: 'modalOverlay', modalPanel: 'modalPanel', modalTitle: 'modalTitle', modalBody: 'modalBody', modalFoot: 'modalFoot', toastStack: 'toastStack' };",
+            loader: "js",
+          }));
+        },
       },
-    }],
+    ],
   });
   await require(outputPath).default;
 } finally {

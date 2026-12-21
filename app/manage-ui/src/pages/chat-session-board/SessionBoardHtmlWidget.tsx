@@ -15,10 +15,18 @@ function themePayload(): { mode: "light" | "dark"; tokens: Record<string, string
   const root = document.querySelector<HTMLElement>(".chat-shell") ?? document.documentElement;
   const computed = getComputedStyle(root);
   const allowlist: Array<[string, string]> = [
-    ["surface", "--skin-bg-assistant"], ["card", "--card"], ["text", "--chat-text"],
-    ["muted", "--muted"], ["border", "--border"], ["accent", "--accent"],
-    ["ok", "--ui-success"], ["warn", "--ui-warning"], ["danger", "--ui-error"],
-    ["font-body", "--font-body"], ["font-mono", "--mono"], ["radius", "--radius-sm"],
+    ["surface", "--skin-bg-assistant"],
+    ["card", "--card"],
+    ["text", "--chat-text"],
+    ["muted", "--muted"],
+    ["border", "--border"],
+    ["accent", "--accent"],
+    ["ok", "--ui-success"],
+    ["warn", "--ui-warning"],
+    ["danger", "--ui-error"],
+    ["font-body", "--font-body"],
+    ["font-mono", "--mono"],
+    ["radius", "--radius-sm"],
   ];
   const tokens: Record<string, string> = {};
   for (const [name, cssName] of allowlist) {
@@ -52,10 +60,20 @@ export default function SessionBoardHtmlWidget({
   const [lease, setLease] = useState<SessionBoardWidgetLease | null>(null);
   const [height, setHeight] = useState(320);
   const identity = useMemo(
-    () => `${backendId}\0${agentId}\0${sessionKey}\0${widget.name}\0${widget.revision}\0${widget.instanceId}\0${hostGeneration}`,
-    [agentId, backendId, hostGeneration, sessionKey, widget.instanceId, widget.name, widget.revision],
+    () =>
+      `${backendId}\0${agentId}\0${sessionKey}\0${widget.name}\0${widget.revision}\0${widget.instanceId}\0${hostGeneration}`,
+    [
+      agentId,
+      backendId,
+      hostGeneration,
+      sessionKey,
+      widget.instanceId,
+      widget.name,
+      widget.revision,
+    ],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const epoch = ++epochRef.current;
     const controller = new AbortController();
@@ -131,7 +149,9 @@ export default function SessionBoardHtmlWidget({
   }
   return (
     <div className={styles.widgetHost} aria-busy={state !== "ready"}>
-      {state === "loading" ? <div className={styles.widgetHostState}>{t("chat.board.widgetLoading")}</div> : null}
+      {state === "loading" ? (
+        <div className={styles.widgetHostState}>{t("chat.board.widgetLoading")}</div>
+      ) : null}
       {lease ? (
         <iframe
           ref={frameRef}

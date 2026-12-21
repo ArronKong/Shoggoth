@@ -17,7 +17,9 @@ function sharedVideos(root) {
     return fs.readFileSync(file);
   };
   const original = read(background);
-  return Array.from(BG_STATES, phase => `immersive/${phase}.mp4`).filter(name => original.equals(read(name)));
+  return Array.from(BG_STATES, (phase) => `immersive/${phase}.mp4`).filter((name) =>
+    original.equals(read(name)),
+  );
 }
 
 // Run before ASAR integrity and signing. Keep the build output untouched so
@@ -25,16 +27,16 @@ function sharedVideos(root) {
 exports.default = async function packageBackgrounds({ packager }) {
   const { files } = packager.config;
   // Builder can reuse this normalized configuration for both architectures.
-  if (files.some(set => set.to === dist)) return;
+  if (files.some((set) => set.to === dist)) return;
   const aliases = sharedVideos(packager.projectDir);
   if (!aliases.length) return;
-  const root = files.find(set => !set.from && !set.to && set.filter?.includes("app/**/*"));
+  const root = files.find((set) => !set.from && !set.to && set.filter?.includes("app/**/*"));
   if (!root) throw new Error("Missing application file set for immersive backgrounds");
   const stage = await packager.info.tempDirManager.createTempDir({ prefix: "immersive" });
   fs.mkdirSync(path.join(stage, "immersive"));
   fs.copyFileSync(path.join(packager.projectDir, dist, background), path.join(stage, background));
   for (const name of aliases) fs.symlinkSync(`../${background}`, path.join(stage, name));
-  root.filter.push(...[background, ...aliases].map(name => `!${dist}/${name}`));
+  root.filter.push(...[background, ...aliases].map((name) => `!${dist}/${name}`));
   files.push({ from: stage, to: dist, filter: [background, ...aliases] });
 };
 

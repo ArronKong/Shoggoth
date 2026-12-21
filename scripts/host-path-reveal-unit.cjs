@@ -12,7 +12,7 @@ test("Finder receives exact existing paths and expanded home paths", (t) => {
   const file = path.join(directory, "季度报告 100%.txt");
   fs.writeFileSync(file, "report");
   const selected = [];
-  const reveal = target => revealHostPath(target, absolute => selected.push(absolute));
+  const reveal = (target) => revealHostPath(target, (absolute) => selected.push(absolute));
   assert.equal(reveal(file), true);
   assert.equal(reveal(directory), true);
   assert.equal(reveal("~"), true);
@@ -20,9 +20,21 @@ test("Finder receives exact existing paths and expanded home paths", (t) => {
   assert.deepEqual(selected.slice(0, 3), [file, directory, os.homedir()]);
   if (selected.length === 4) assert.equal(selected[3], path.join(os.homedir(), "Documents"));
   const count = selected.length;
-  for (const invalid of [null, {}, "", "relative.txt", file + "\0", path.join(directory, "missing.txt")]) {
+  for (const invalid of [
+    null,
+    {},
+    "",
+    "relative.txt",
+    file + "\0",
+    path.join(directory, "missing.txt"),
+  ]) {
     assert.equal(reveal(invalid), false);
   }
   assert.equal(selected.length, count);
-  assert.equal(revealHostPath(file, () => { throw Error("Finder unavailable"); }), false);
+  assert.equal(
+    revealHostPath(file, () => {
+      throw Error("Finder unavailable");
+    }),
+    false,
+  );
 });

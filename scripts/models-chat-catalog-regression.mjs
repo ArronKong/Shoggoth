@@ -21,16 +21,32 @@ async function waitFor(check, label, timeout = 6000) {
   throw new Error(`等待超时：${label}`);
 }
 
-const server = spawn(process.execPath, [viteBin, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
-  cwd: uiRoot,
-  stdio: ["ignore", "pipe", "pipe"],
-});
+const server = spawn(
+  process.execPath,
+  [viteBin, "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
+  {
+    cwd: uiRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+  },
+);
 let serverLog = "";
-server.stdout.on("data", (chunk) => { serverLog += chunk; });
-server.stderr.on("data", (chunk) => { serverLog += chunk; });
-await waitFor(async () => {
-  try { return (await fetch(baseUrl)).ok; } catch { return false; }
-}, "Vite 服务启动", 10_000);
+server.stdout.on("data", (chunk) => {
+  serverLog += chunk;
+});
+server.stderr.on("data", (chunk) => {
+  serverLog += chunk;
+});
+await waitFor(
+  async () => {
+    try {
+      return (await fetch(baseUrl)).ok;
+    } catch {
+      return false;
+    }
+  },
+  "Vite 服务启动",
+  10_000,
+);
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -49,11 +65,19 @@ try {
 
     store.publishAppliedModelCatalog(snapshot("openclaw", revision("1"), "old-model"));
     const events = [];
-    const unsubscribe = store.subscribeModelCatalog("openclaw", (next) => events.push(next.models[0]?.id));
+    const unsubscribe = store.subscribeModelCatalog("openclaw", (next) =>
+      events.push(next.models[0]?.id),
+    );
     store.publishAppliedModelCatalog(snapshot("openclaw", revision("2"), "renamed-model"));
 
     let resolveLate;
-    const pending = store.revalidateModelCatalog("openclaw", () => new Promise((resolve) => { resolveLate = resolve; }));
+    const pending = store.revalidateModelCatalog(
+      "openclaw",
+      () =>
+        new Promise((resolve) => {
+          resolveLate = resolve;
+        }),
+    );
     store.publishAppliedModelCatalog(snapshot("openclaw", revision("3"), "apply-winner"));
     resolveLate({
       catalogRevision: revision("4"),
@@ -73,13 +97,20 @@ try {
   });
 
   assert.deepEqual(result.events, ["renamed-model", "apply-winner"]);
-  assert.equal(result.resolvedId, "apply-winner", "迟到 GET 的 Promise 结果也必须返回 apply winner");
+  assert.equal(
+    result.resolvedId,
+    "apply-winner",
+    "迟到 GET 的 Promise 结果也必须返回 apply winner",
+  );
   assert.equal(result.openclawId, "apply-winner");
   assert.equal(result.hermesId, "hermes-only", "backend current pointer 必须隔离");
 
   // 源码接线锁定 Models 只在 applied catalog 路径发布，Chat 订阅后无需重建 session。
   const modelsPage = fs.readFileSync(path.join(uiRoot, "src/pages/ModelsPage.tsx"), "utf8");
-  const editor = fs.readFileSync(path.join(uiRoot, "src/pages/models/ModelEditorDrawer.tsx"), "utf8");
+  const editor = fs.readFileSync(
+    path.join(uiRoot, "src/pages/models/ModelEditorDrawer.tsx"),
+    "utf8",
+  );
   const chat = fs.readFileSync(path.join(uiRoot, "src/pages/ChatPage.tsx"), "utf8");
   assert.match(modelsPage, /publishAppliedModelCatalog\(catalog\)/);
   assert.match(editor, /if\s*\(result\.status\s*===\s*"applied"\)\s*await finishApplied\(result\)/);

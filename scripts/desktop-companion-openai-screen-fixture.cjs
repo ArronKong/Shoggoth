@@ -2,23 +2,32 @@
 // COMPANION_OPENAI_SCREEN_SMOKE=1 ./node_modules/.bin/electron scripts/desktop-companion-electron-smoke.cjs
 // Both transports are simulated. The controller, UI and Service frame checks are real.
 const assert = require("node:assert/strict");
-const { safeStorage, microphone, socketFactory: mock } = require("./desktop-companion-realtime-fixture.cjs");
+const {
+  safeStorage,
+  microphone,
+  socketFactory: mock,
+} = require("./desktop-companion-realtime-fixture.cjs");
 const key = "only-for-the-fake-socket";
-const connections = [], checked = [];
+const connections = [],
+  checked = [];
 
 function transport(url, rtc) {
   const socket = mock(url);
   const send = socket.send;
   const trace = { rtc, socket, images: [], audio: false, events: [] };
   connections.push(trace);
-  socket.send = raw => {
+  socket.send = (raw) => {
     const event = JSON.parse(raw);
     trace.events.push(event.type);
-    const data = rtc ? event.type === "local.video" && event.data :
-      event.item?.content?.find(part => part.type === "input_image")?.image_url?.split(",")[1];
+    const data = rtc
+      ? event.type === "local.video" && event.data
+      : event.item?.content?.find((part) => part.type === "input_image")?.image_url?.split(",")[1];
     if (data) trace.images.push({ data, approved: checked.includes(data) });
-    if (event.type === (rtc ? "session.input_audio.append" : "input_audio_buffer.append")
-      && Buffer.from(event.audio, "base64").some(Boolean)) trace.audio = true;
+    if (
+      event.type === (rtc ? "session.input_audio.append" : "input_audio_buffer.append") &&
+      Buffer.from(event.audio, "base64").some(Boolean)
+    )
+      trace.audio = true;
     send(raw);
   };
   return socket;
@@ -33,8 +42,23 @@ function rtcFactory({ apiKey }) {
   return transport("mock://fixture/live/sessions", true);
 }
 
-async function run({ main, view, evalUI, until, delay, click, shot, focusComposer, captures, visible, power, registry, configStore,
-  setScreenPermission, currentPanel }) {
+async function run({
+  main,
+  view,
+  evalUI,
+  until,
+  delay,
+  click,
+  shot,
+  focusComposer,
+  captures,
+  visible,
+  power,
+  registry,
+  configStore,
+  setScreenPermission,
+  currentPanel,
+}) {
   const check = registry.checkCompanionFrame.bind(registry);
   registry.checkCompanionFrame = async (request, options) => {
     const approved = await check(request, options);
@@ -45,7 +69,10 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     for (let i = 0; i < 120 && !test(); i++) await delay(80);
     assert.ok(test(), label);
   };
-  const mockMic = () => evalUI(view, `navigator.mediaDevices.getUserMedia = async () => {
+  const mockMic = () =>
+    evalUI(
+      view,
+      `navigator.mediaDevices.getUserMedia = async () => {
     if (window.rejectMic) { window.rejectMic = false; throw new Error('Synthetic device unavailable'); }
     if (window.waitMic) await new Promise(resolve => { window.resumeMic = resolve; });
     const ctx = new AudioContext(), dest = ctx.createMediaStreamDestination();
@@ -57,17 +84,34 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
       tone.stop(ctx.currentTime + .85);
     };
     return dest.stream;
-  }; true`);
+  }; true`,
+    );
   const companionSwitch = '#settings-companion [role=switch][aria-label="开启陪伴模式"]';
   const screenSwitch = '#companion-realtime [role=switch][aria-label="连续看屏"]';
   const controlSwitch = '#companion-direct [role=switch][aria-label="实时电脑操作"]';
-  const model = id => '#companion-realtime [data-model="' + id + '"]';
+  const model = (id) => '#companion-realtime [data-model="' + id + '"]';
   const panel = () => evalUI(view, "window.companionPanel.request('get').then(r=>r.result)");
   const checkSettings = async (id, screen, control) => {
-    await until(main, "document.querySelector('" + model(id) + "')?.getAttribute('aria-pressed') === 'true' && " +
-      "document.querySelector('" + screenSwitch + "')?.ariaChecked === '" + screen + "' && " +
-      "document.querySelector('" + controlSwitch + "')?.ariaChecked === '" + control + "'");
-    const state = await evalUI(main, "window.openclawDesktop.desktopCompanion.request('get').then(r=>r.result)");
+    await until(
+      main,
+      "document.querySelector('" +
+        model(id) +
+        "')?.getAttribute('aria-pressed') === 'true' && " +
+        "document.querySelector('" +
+        screenSwitch +
+        "')?.ariaChecked === '" +
+        screen +
+        "' && " +
+        "document.querySelector('" +
+        controlSwitch +
+        "')?.ariaChecked === '" +
+        control +
+        "'",
+    );
+    const state = await evalUI(
+      main,
+      "window.openclawDesktop.desktopCompanion.request('get').then(r=>r.result)",
+    );
     assert.equal(state.realtime.model, id);
     assert.equal(!!state.realtime.continuousScreen, screen);
     assert.deepEqual(state.direct, { agent: state.agent, model: id, enabled: control });
@@ -81,11 +125,14 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     const name = rtc ? "openai-live" : "openai-realtime";
     await click(main, model(id));
     if (rtc) {
-      await evalUI(main, `(() => {
+      await evalUI(
+        main,
+        `(() => {
         const input = document.querySelector('[name=companion-realtime-key]');
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(key)});
         input.dispatchEvent(new Event("input", { bubbles: true }));
-      })()`);
+      })()`,
+      );
       await click(main, "#companion-realtime [type=submit]");
       await until(main, "!document.querySelector('#companion-realtime form')");
     }
@@ -93,20 +140,36 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     if (rtc) {
       await click(main, controlSwitch);
       await checkSettings(id, false, true);
-      assert.match(await evalUI(main, "document.querySelector('#companion-direct').innerText"), /转写和屏幕文字/);
+      assert.match(
+        await evalUI(main, "document.querySelector('#companion-direct').innerText"),
+        /转写和屏幕文字/,
+      );
     }
     await click(main, screenSwitch);
     if (rtc) {
       await checkSettings(id, true, true);
       const hint = await evalUI(main, "document.querySelector('#companion-direct').innerText");
-      for (const text of ["GPT-6 Luna", "转写和共享画面", "额外计费", "可随时停止"]) assert.ok(hint.includes(text));
-      await evalUI(main, "document.querySelector('#companion-realtime').scrollIntoView({block:'start',behavior:'instant'})");
+      for (const text of ["GPT-6 Luna", "转写和共享画面", "额外计费", "可随时停止"])
+        assert.ok(hint.includes(text));
+      await evalUI(
+        main,
+        "document.querySelector('#companion-realtime').scrollIntoView({block:'start',behavior:'instant'})",
+      );
       await shot(main, "gpt-live-settings");
-      await evalUI(main, "document.querySelector('#companion-direct').scrollIntoView({block:'center',behavior:'instant'})");
+      await evalUI(
+        main,
+        "document.querySelector('#companion-direct').scrollIntoView({block:'center',behavior:'instant'})",
+      );
       await shot(main, "gpt-live-actions", "#companion-direct");
       await click(main, model("gemini-4-live"));
-      await until(main, "!!document.querySelector('#companion-realtime form') && !document.querySelector('#companion-direct')");
-      await evalUI(main, "Array.from(document.querySelectorAll('#companion-realtime form button')).find(b=>b.innerText==='取消').click()");
+      await until(
+        main,
+        "!!document.querySelector('#companion-realtime form') && !document.querySelector('#companion-direct')",
+      );
+      await evalUI(
+        main,
+        "Array.from(document.querySelectorAll('#companion-realtime form button')).find(b=>b.innerText==='取消').click()",
+      );
       await checkSettings(id, true, true);
       await click(main, model("gpt-realtime-2.1"));
       await checkSettings("gpt-realtime-2.1", false, false);
@@ -115,7 +178,9 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
       await click(main, controlSwitch);
       assert.equal(captures(), 0);
       assert.equal(connections.length, 0);
-      console.log("PASS GPT-Live desktop grant is independent of sharing, bound to the active model, and hidden for drafts");
+      console.log(
+        "PASS GPT-Live desktop grant is independent of sharing, bound to the active model, and hidden for drafts",
+      );
     }
     await checkSettings(id, true, false);
     await click(main, screenSwitch);
@@ -160,9 +225,15 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     await checkSettings(id, true, true);
     assert.deepEqual([captures(), connections.length], beforeRestart);
     assert.equal(configStore.readCompanionAccess().realtime, id);
-    await evalUI(main, "document.querySelector('#settings-companion').scrollIntoView({block:'start',behavior:'instant'})");
+    await evalUI(
+      main,
+      "document.querySelector('#settings-companion').scrollIntoView({block:'start',behavior:'instant'})",
+    );
     await shot(main, name + "-enabled", ".settings-workspace");
-    await evalUI(main, "document.querySelector('#companion-direct').scrollIntoView({block:'end',behavior:'instant'})");
+    await evalUI(
+      main,
+      "document.querySelector('#companion-direct').scrollIntoView({block:'end',behavior:'instant'})",
+    );
     await shot(main, name + "-defaults", ".settings-workspace");
     await click(main, controlSwitch);
     await checkSettings(id, true, false);
@@ -185,20 +256,31 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
       await until(view, "!!document.querySelector('[data-voice=muted]')");
       await evalUI(view, "window.waitMic = false; window.resumeMic(); true");
       await until(view, "window.testTrack?.readyState === 'ended'");
-      const late = await evalUI(view, "window.companionPanel.request('voiceReady',{id:" + JSON.stringify(pending.listenId) + "})");
+      const late = await evalUI(
+        view,
+        "window.companionPanel.request('voiceReady',{id:" + JSON.stringify(pending.listenId) + "})",
+      );
       assert.equal(late.error, "VOICE_STOPPED");
       assert.equal(captures(), before);
       assert.equal(connections.length, prior);
-      console.log("PASS unavailable, pending and late microphone initialization never start sharing");
+      console.log(
+        "PASS unavailable, pending and late microphone initialization never start sharing",
+      );
     }
     await click(view, "button[aria-label=开启语音对话][aria-pressed=false]");
-    await until(view, visible("屏幕共享中") + " && !!document.querySelector('[data-voice=listening]')");
+    await until(
+      view,
+      visible("屏幕共享中") + " && !!document.querySelector('[data-voice=listening]')",
+    );
     assert.equal((await panel()).sharingScreen, true);
-    assert.equal(await evalUI(view, "document.querySelector('[data-voice-control]').title.includes('OpenAI')"), true);
+    assert.equal(
+      await evalUI(view, "document.querySelector('[data-voice-control]').title.includes('OpenAI')"),
+      true,
+    );
     await waitFor(() => connections[prior]?.images.length >= 2, id + " changed frames");
     const trace = connections[prior];
     assert.equal(trace.rtc, rtc);
-    assert.ok(trace.images.every(image => image.approved && image.data.startsWith("/9j/")));
+    assert.ok(trace.images.every((image) => image.approved && image.data.startsWith("/9j/")));
     assert.ok(trace.images[0].data !== trace.images[1].data);
     assert.ok(!trace.events.includes("response.create") && !trace.audio);
     await shot(view, name + "-sharing");
@@ -215,7 +297,12 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     await delay(3200); // Outlast the idle capture timer.
     assert.deepEqual([captures(), trace.images.length], before);
     assert.equal(connections.length, prior + 1);
-    console.log("PASS", id, "checked screen updates without control permission, mic audio and", rtc ? "mute" : "lock");
+    console.log(
+      "PASS",
+      id,
+      "checked screen updates without control permission, mic audio and",
+      rtc ? "mute" : "lock",
+    );
   }
 }
 module.exports = { safeStorage, microphone, socketFactory, rtcFactory, run };

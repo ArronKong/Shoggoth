@@ -5,7 +5,18 @@ const { ipcRenderer } = require("electron");
 const channel = "companion-live-media";
 const post = (kind, value) => ipcRenderer.send(channel, kind, value);
 const fail = () => post("error");
-let peer, events, audio, processor, remote, video, track, canvas, started, decoding, pending, disconnected;
+let peer,
+  events,
+  audio,
+  processor,
+  remote,
+  video,
+  track,
+  canvas,
+  started,
+  decoding,
+  pending,
+  disconnected;
 let current, repaint, report, expiry, stopped;
 let generation = 0;
 
@@ -36,7 +47,7 @@ function stopMedia() {
 }
 async function reportVideo() {
   const stats = await video.sender.getStats();
-  stats.forEach(row => {
+  stats.forEach((row) => {
     if (row.type === "outbound-rtp" && row.kind === "video")
       post("stats", { framesEncoded: row.framesEncoded, bytesSent: row.bytesSent });
   });
@@ -64,8 +75,8 @@ async function draw(bytes) {
     try {
       if (stopped || revision !== generation || pending || performance.now() >= expires) continue;
       const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-      const width = Math.max(2, Math.round(bitmap.width * scale / 2) * 2);
-      const height = Math.max(2, Math.round(bitmap.height * scale / 2) * 2);
+      const width = Math.max(2, Math.round((bitmap.width * scale) / 2) * 2);
+      const height = Math.max(2, Math.round((bitmap.height * scale) / 2) * 2);
       if (!canvas) canvas = document.createElement("canvas");
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
@@ -81,7 +92,9 @@ async function draw(bytes) {
       current = bitmap;
       paint();
       post("video");
-    } finally { if (bitmap !== current) bitmap.close(); }
+    } finally {
+      if (bitmap !== current) bitmap.close();
+    }
   }
   decoding = false;
 }
@@ -95,9 +108,14 @@ async function start() {
   };
   audio = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
   await audio.audioWorklet.addModule("/processor.js");
-  processor = new AudioWorkletNode(audio, "live-audio", { outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit" });
+  processor = new AudioWorkletNode(audio, "live-audio", {
+    outputChannelCount: [1],
+    channelCount: 1,
+    channelCountMode: "explicit",
+  });
   processor.onprocessorerror = fail;
-  processor.port.onmessage = ({ data }) => data === "overflow" ? fail() : post("audio", new Uint8Array(data));
+  processor.port.onmessage = ({ data }) =>
+    data === "overflow" ? fail() : post("audio", new Uint8Array(data));
   const destination = audio.createMediaStreamDestination();
   processor.connect(destination);
   await audio.resume();
@@ -112,7 +130,9 @@ async function start() {
     audio.createMediaStreamSource(source).connect(processor);
   };
   video = peer.addTransceiver("video", { direction: "sendonly" });
-  const h264 = RTCRtpSender.getCapabilities("video").codecs.filter(c => c.mimeType === "video/H264");
+  const h264 = RTCRtpSender.getCapabilities("video").codecs.filter(
+    (c) => c.mimeType === "video/H264",
+  );
   if (!h264.length) return post("unsupported");
   video.setCodecPreferences(h264);
   events = peer.createDataChannel("oai-events");
@@ -128,21 +148,24 @@ async function start() {
       }
       post("event", data);
       if (event.type === "session.closed") post("closed");
-    } catch { fail(); }
+    } catch {
+      fail();
+    }
   };
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
   // The HTTP exchange is one-shot. There is no subsequent trickle-ICE channel.
-  if (peer.iceGatheringState !== "complete") await new Promise((resolve, reject) => {
-    const timeout = setTimeout(reject, 10000);
-    peer.onicegatheringstatechange = () => {
-      if (peer.iceGatheringState !== "complete") return;
-      clearTimeout(timeout);
-      peer.onicegatheringstatechange = null;
-      resolve();
-    };
-    peer.onicegatheringstatechange();
-  });
+  if (peer.iceGatheringState !== "complete")
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(reject, 10000);
+      peer.onicegatheringstatechange = () => {
+        if (peer.iceGatheringState !== "complete") return;
+        clearTimeout(timeout);
+        peer.onicegatheringstatechange = null;
+        resolve();
+      };
+      peer.onicegatheringstatechange();
+    });
   post("offer", peer.localDescription.sdp);
 }
 
@@ -167,10 +190,16 @@ ipcRenderer.on(channel, (_, kind, data) => {
     } else if (kind === "video") draw(data).catch(fail);
     else if (kind === "event") events.send(data);
     post("ack", data.length);
-  } catch { fail(); }
+  } catch {
+    fail();
+  }
 });
 window.addEventListener("DOMContentLoaded", () => start().catch(fail), { once: true });
-window.addEventListener("pagehide", () => {
-  stopMedia();
-  peer?.close();
-}, { once: true });
+window.addEventListener(
+  "pagehide",
+  () => {
+    stopMedia();
+    peer?.close();
+  },
+  { once: true },
+);

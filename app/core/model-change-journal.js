@@ -10,37 +10,109 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const VERSION = 1;
 const MAX_TERMINAL_ENTRIES = 200;
 const TERMINAL_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const NON_TERMINAL = new Set(["in_progress", "partial", "blocked", "needs_secret", "cleanup_pending"]);
+const NON_TERMINAL = new Set([
+  "in_progress",
+  "partial",
+  "blocked",
+  "needs_secret",
+  "cleanup_pending",
+]);
 const TERMINAL = new Set(["applied", "failed", "compensated"]);
 const ALL_STATUSES = new Set([...NON_TERMINAL, ...TERMINAL]);
 const COMMIT_STATES = ["precommit", "committing", "committed"];
 const ENTRY_FIELDS = [
-  "version", "operationId", "requestDigest", "previewTokenDigest", "backendId", "providerKey", "kind",
-  "mode", "source", "target", "fingerprints", "stage", "status", "commitState", "modelDiff", "createdProvider",
-  "providerDiff", "secretStep", "steps", "error", "result", "createdAt", "updatedAt",
+  "version",
+  "operationId",
+  "requestDigest",
+  "previewTokenDigest",
+  "backendId",
+  "providerKey",
+  "kind",
+  "mode",
+  "source",
+  "target",
+  "fingerprints",
+  "stage",
+  "status",
+  "commitState",
+  "modelDiff",
+  "createdProvider",
+  "providerDiff",
+  "secretStep",
+  "steps",
+  "error",
+  "result",
+  "createdAt",
+  "updatedAt",
 ];
 const ENTRY_INPUT_FIELDS = new Set([
-  "operationId", "requestDigest", "previewTokenDigest", "backendId", "providerKey", "kind", "mode", "source", "target",
-  "fingerprints", "modelDiff", "providerDiff", "createdProvider", "secretStep",
+  "operationId",
+  "requestDigest",
+  "previewTokenDigest",
+  "backendId",
+  "providerKey",
+  "kind",
+  "mode",
+  "source",
+  "target",
+  "fingerprints",
+  "modelDiff",
+  "providerDiff",
+  "createdProvider",
+  "secretStep",
 ]);
 // full = 完整立即应用(引用迁移+运行态收敛);config-only = 仅写配置,生效由显式 activation 完成。
 const ENTRY_MODES = new Set(["full", "config-only", "native-config"]);
 const STEP_FIELDS = [
-  "scannerId", "store", "referenceKey", "stage", "before", "after", "undo", "writeStatus", "readback", "error",
-  "startedAt", "finishedAt",
+  "scannerId",
+  "store",
+  "referenceKey",
+  "stage",
+  "before",
+  "after",
+  "undo",
+  "writeStatus",
+  "readback",
+  "error",
+  "startedAt",
+  "finishedAt",
 ];
 const STAGE_PATCH_FIELDS = new Set([
-  "fingerprints", "status", "commitState", "modelDiff", "createdProvider", "secretStep", "error", "result",
+  "fingerprints",
+  "status",
+  "commitState",
+  "modelDiff",
+  "createdProvider",
+  "secretStep",
+  "error",
+  "result",
 ]);
 const PUBLIC_MODEL_FIELDS = new Set([
-  "id", "name", "provider", "backendId", "profile", "contextWindow", "maxTokens", "reasoning", "pricing",
+  "id",
+  "name",
+  "provider",
+  "backendId",
+  "profile",
+  "contextWindow",
+  "maxTokens",
+  "reasoning",
+  "pricing",
   "acpProviderRef",
 ]);
 const PRICING_FIELDS = new Set(["input", "output", "cacheRead", "cacheWrite"]);
 const MAX_LOCK_OWNER_LENGTH = 200;
 const SECRET_KEY_ALIASES = new Set([
-  "apikey", "xapikey", "token", "accesstoken", "refreshtoken", "authorization",
-  "clientsecret", "secret", "password", "credential", "credentials",
+  "apikey",
+  "xapikey",
+  "token",
+  "accesstoken",
+  "refreshtoken",
+  "authorization",
+  "clientsecret",
+  "secret",
+  "password",
+  "credential",
+  "credentials",
 ]);
 
 /**
@@ -48,20 +120,42 @@ const SECRET_KEY_ALIASES = new Set([
  * 原对象塞进 undo。每项只声明可恢复所需的模型引用字段及其类型。
  */
 const REFERENCE_DIFF_REGISTRY = new Map([
-  ["openclaw.config.v2\0config", {
-    model: "string", primary: "string", fallbacks: "string-array", provider: "string", modelId: "string",
-  }],
+  [
+    "openclaw.config.v2\0config",
+    {
+      model: "string",
+      primary: "string",
+      fallbacks: "string-array",
+      provider: "string",
+      modelId: "string",
+    },
+  ],
   ["openclaw.sessions.v1\0sessions", { model: "string", provider: "string", modelId: "string" }],
   ["openclaw.cron.v1\0cron", { provider: "string", model: "string", fallbacks: "string-array" }],
-  ["hermes.provider.v1\0provider", {
-    profile: "string", provider: "string", modelId: "string", model: "public-model",
-  }],
+  [
+    "hermes.provider.v1\0provider",
+    {
+      profile: "string",
+      provider: "string",
+      modelId: "string",
+      model: "public-model",
+    },
+  ],
   ["hermes.main.v1\0main", { profile: "string", provider: "string", model: "string" }],
   ["hermes.auxiliary.v1\0auxiliary", { profile: "string", provider: "string", model: "string" }],
-  ["hermes.cron.v1\0cron", {
-    profile: "string", provider: "string", model: "string", fallbacks: "string-array",
-  }],
-  ["hermes.sessions.v1\0sessions", { profile: "string", provider: "string", model: "string", modelId: "string" }],
+  [
+    "hermes.cron.v1\0cron",
+    {
+      profile: "string",
+      provider: "string",
+      model: "string",
+      fallbacks: "string-array",
+    },
+  ],
+  [
+    "hermes.sessions.v1\0sessions",
+    { profile: "string", provider: "string", model: "string", modelId: "string" },
+  ],
 ]);
 
 /** 带稳定 code/status/stage 的 journal 错误，供唯一 API catch 安全映射。 */
@@ -101,7 +195,8 @@ function assertExactKeys(value, expected, label) {
 
 /** 校验必填非空字符串。 */
 function assertRequiredString(value, label) {
-  if (typeof value !== "string" || value.trim() === "") throw schemaError(`${label} 必须是非空字符串`);
+  if (typeof value !== "string" || value.trim() === "")
+    throw schemaError(`${label} 必须是非空字符串`);
 }
 
 /** 校验 journal 时间戳必须是非负有限数。 */
@@ -112,7 +207,9 @@ function assertTimestamp(value, label, { nullable = false } = {}) {
 
 /** secret key alias 统一归一化；明确 digest/hash/fingerprint/checksum 后缀允许持久化。 */
 function isSecretKey(key) {
-  const normalized = String(key).toLowerCase().replace(/[\s_-]/g, "");
+  const normalized = String(key)
+    .toLowerCase()
+    .replace(/[\s_-]/g, "");
   if (/(?:digest|hash|fingerprint|checksum)/.test(normalized)) return false;
   return SECRET_KEY_ALIASES.has(normalized);
 }
@@ -135,8 +232,12 @@ function containsCredentialUrl(value) {
 /** 拒绝任意 Authorization scheme 载荷与 token/apiKey 赋值，避免 secret 藏进文本。 */
 function containsCredentialAssignment(value) {
   if (typeof value !== "string") return false;
-  return /\bauthorization\s*[:=]\s*[^\s,;]+\s+[^\s,;\]}]+/i.test(value)
-    || /\b(?:(?:x[\s_-]?)?api[\s_-]?key|access[\s_-]?token|refresh[\s_-]?token|client[\s_-]?secret|token|password|credentials?)\b\s*(?:provided\s*)?[:=]\s*["']?[^\s"',;\]}]+/i.test(value);
+  return (
+    /\bauthorization\s*[:=]\s*[^\s,;]+\s+[^\s,;\]}]+/i.test(value) ||
+    /\b(?:(?:x[\s_-]?)?api[\s_-]?key|access[\s_-]?token|refresh[\s_-]?token|client[\s_-]?secret|token|password|credentials?)\b\s*(?:provided\s*)?[:=]\s*["']?[^\s"',;\]}]+/i.test(
+      value,
+    )
+  );
 }
 
 /** 裸 Bearer/Basic 后只要存在非空载荷就 fail-closed，不使用长度或熵猜测。 */
@@ -148,10 +249,13 @@ function containsBareAuthorizationCredential(value) {
 /** key/value 共用同一 credential 文本判定，避免只扫描值造成字段名旁路。 */
 function containsCredentialText(value) {
   if (typeof value !== "string") return false;
-  const knownTokenPrefix = /(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9_-]+|xoxb-[A-Za-z0-9_-]+|AKIA[0-9A-Z]+|AIza[0-9A-Za-z_-]+)/;
-  return containsCredentialAssignment(value)
-    || containsBareAuthorizationCredential(value)
-    || knownTokenPrefix.test(value);
+  const knownTokenPrefix =
+    /(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]+|ghp_[A-Za-z0-9_-]+|xoxb-[A-Za-z0-9_-]+|AKIA[0-9A-Z]+|AIza[0-9A-Za-z_-]+)/;
+  return (
+    containsCredentialAssignment(value) ||
+    containsBareAuthorizationCredential(value) ||
+    knownTokenPrefix.test(value)
+  );
 }
 
 /**
@@ -174,7 +278,9 @@ function assertSafeJson(value, label = "value", seen = new Set()) {
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      value.forEach((item, index) => assertSafeJson(item, `${label}[${index}]`, seen));
+      value.forEach((item, index) => {
+        assertSafeJson(item, `${label}[${index}]`, seen);
+      });
       return;
     }
     if (!isPlainObject(value)) throw schemaError(`${label} 必须由普通对象组成`);
@@ -207,12 +313,17 @@ function validatePublicModel(value, label) {
     }
   }
   for (const field of ["contextWindow", "maxTokens"]) {
-    if (Object.prototype.hasOwnProperty.call(value, field)
-      && (!Number.isSafeInteger(value[field]) || value[field] <= 0)) {
+    if (
+      Object.prototype.hasOwnProperty.call(value, field) &&
+      (!Number.isSafeInteger(value[field]) || value[field] <= 0)
+    ) {
       throw schemaError(`${label}.${field} 必须是正安全整数`);
     }
   }
-  if (Object.prototype.hasOwnProperty.call(value, "reasoning") && typeof value.reasoning !== "boolean") {
+  if (
+    Object.prototype.hasOwnProperty.call(value, "reasoning") &&
+    typeof value.reasoning !== "boolean"
+  ) {
     throw schemaError(`${label}.reasoning 必须是布尔值`);
   }
   if (Object.prototype.hasOwnProperty.call(value, "pricing")) {
@@ -236,7 +347,8 @@ function validateModelDiff(modelDiff, label = "modelDiff") {
   for (const side of ["before", "after"]) {
     if (modelDiff[side] !== null) validatePublicModel(modelDiff[side], `${label}.${side}`);
   }
-  if (modelDiff.before === null && modelDiff.after === null) throw schemaError(`${label} 不能两侧都为空`);
+  if (modelDiff.before === null && modelDiff.after === null)
+    throw schemaError(`${label} 不能两侧都为空`);
   if (fields.includes("profiles")) {
     if (!Array.isArray(modelDiff.profiles) || modelDiff.profiles.length === 0) {
       throw schemaError(`${label}.profiles 必须是非空数组`);
@@ -248,9 +360,11 @@ function validateModelDiff(modelDiff, label = "modelDiff") {
       if (seen.has(row.profile)) throw schemaError(`${label}.profiles 包含重复 Profile`);
       seen.add(row.profile);
       for (const side of ["before", "after"]) {
-        if (row[side] !== null) validatePublicModel(row[side], `${label}.profiles[${index}].${side}`);
+        if (row[side] !== null)
+          validatePublicModel(row[side], `${label}.profiles[${index}].${side}`);
       }
-      if (row.before === null && row.after === null) throw schemaError(`${label}.profiles[${index}] 不能两侧都为空`);
+      if (row.before === null && row.after === null)
+        throw schemaError(`${label}.profiles[${index}] 不能两侧都为空`);
     });
   }
 }
@@ -273,7 +387,11 @@ function validateProviderDiff(providerDiff, label = "providerDiff") {
     }
     const seen = new Set();
     providerDiff.profiles.forEach((row, index) => {
-      assertExactKeys(row, ["profile", "beforeDigest", "afterDigest"], `${label}.profiles[${index}]`);
+      assertExactKeys(
+        row,
+        ["profile", "beforeDigest", "afterDigest"],
+        `${label}.profiles[${index}]`,
+      );
       assertRequiredString(row.profile, `${label}.profiles[${index}].profile`);
       if (seen.has(row.profile)) throw schemaError(`${label}.profiles 包含重复 Profile`);
       seen.add(row.profile);
@@ -289,7 +407,8 @@ function validateProviderDiff(providerDiff, label = "providerDiff") {
 /** 使用已经确认匹配的封闭字段 schema 校验单个 before/after/undo/readback。 */
 function validateReferenceDiff(fields, value, label) {
   if (value === null) return;
-  if (!isPlainObject(value) || Object.keys(value).length === 0) throw schemaError(`${label} 必须是非空引用 diff`);
+  if (!isPlainObject(value) || Object.keys(value).length === 0)
+    throw schemaError(`${label} 必须是非空引用 diff`);
   for (const [key, fieldValue] of Object.entries(value)) {
     const type = fields[key];
     if (!type) throw schemaError(`${label} 包含未声明的引用字段`);
@@ -299,7 +418,9 @@ function validateReferenceDiff(fields, value, label) {
     }
     if (type === "string-array") {
       if (!Array.isArray(fieldValue)) throw schemaError(`${label}.${key} 必须是字符串数组`);
-      fieldValue.forEach((item, index) => assertRequiredString(item, `${label}.${key}[${index}]`));
+      fieldValue.forEach((item, index) => {
+        assertRequiredString(item, `${label}.${key}[${index}]`);
+      });
       continue;
     }
     if (type === "public-model") {
@@ -343,12 +464,22 @@ function validateStep(step, label = "step") {
 function validateEntry(entry, label = "entry") {
   assertExactKeys(entry, ENTRY_FIELDS, label);
   if (entry.version !== VERSION) throw schemaError(`${label}.version 不受支持`);
-  for (const field of ["operationId", "requestDigest", "previewTokenDigest", "backendId", "providerKey", "kind", "stage", "secretStep"]) {
+  for (const field of [
+    "operationId",
+    "requestDigest",
+    "previewTokenDigest",
+    "backendId",
+    "providerKey",
+    "kind",
+    "stage",
+    "secretStep",
+  ]) {
     assertRequiredString(entry[field], `${label}.${field}`);
   }
   if (!ALL_STATUSES.has(entry.status)) throw schemaError(`${label}.status 不受支持`);
   if (!ENTRY_MODES.has(entry.mode)) throw schemaError(`${label}.mode 不受支持`);
-  if (!COMMIT_STATES.includes(entry.commitState)) throw schemaError(`${label}.commitState 不受支持`);
+  if (!COMMIT_STATES.includes(entry.commitState))
+    throw schemaError(`${label}.commitState 不受支持`);
   for (const field of ["source", "target", "modelDiff"]) {
     if (entry[field] !== null && !isPlainObject(entry[field])) {
       throw schemaError(`${label}.${field} 必须是普通对象或 null`);
@@ -357,9 +488,12 @@ function validateEntry(entry, label = "entry") {
   if (!isPlainObject(entry.fingerprints)) throw schemaError(`${label}.fingerprints 必须是普通对象`);
   validateModelDiff(entry.modelDiff, `${label}.modelDiff`);
   validateProviderDiff(entry.providerDiff, `${label}.providerDiff`);
-  if (typeof entry.createdProvider !== "boolean") throw schemaError(`${label}.createdProvider 必须是布尔值`);
+  if (typeof entry.createdProvider !== "boolean")
+    throw schemaError(`${label}.createdProvider 必须是布尔值`);
   if (!Array.isArray(entry.steps)) throw schemaError(`${label}.steps 必须是数组`);
-  entry.steps.forEach((step, index) => validateStep(step, `${label}.steps[${index}]`));
+  entry.steps.forEach((step, index) => {
+    validateStep(step, `${label}.steps[${index}]`);
+  });
   if (entry.error !== null && !isPlainObject(entry.error) && typeof entry.error !== "string") {
     throw schemaError(`${label}.error 必须是普通对象、字符串或 null`);
   }
@@ -416,11 +550,13 @@ function parseState(raw) {
     throw new ModelChangeJournalError("journal_corrupt", "journal JSON 已损坏");
   }
   assertExactKeys(parsed, ["version", "operations"], "journal");
-  if (parsed.version !== VERSION || !Array.isArray(parsed.operations)) throw schemaError("journal 根 schema 不受支持");
+  if (parsed.version !== VERSION || !Array.isArray(parsed.operations))
+    throw schemaError("journal 根 schema 不受支持");
   const operations = new Map();
   parsed.operations.forEach((rawEntry, index) => {
     // mode 字段晚于 v1 首发加入;旧文件条目一律视为完整模式,读取时原位升级。
-    const entry = isPlainObject(rawEntry) && !("mode" in rawEntry) ? { ...rawEntry, mode: "full" } : rawEntry;
+    const entry =
+      isPlainObject(rawEntry) && !("mode" in rawEntry) ? { ...rawEntry, mode: "full" } : rawEntry;
     validateEntry(entry, `journal.operations[${index}]`);
     if (operations.has(entry.operationId)) throw schemaError("journal 包含重复 operationId");
     operations.set(entry.operationId, cloneJson(entry));
@@ -461,7 +597,8 @@ function writeStateAtomically(filePath, operations, faults = {}) {
     const payload = JSON.stringify({ version: VERSION, operations: [...operations.values()] });
     const bytes = Buffer.from(payload, "utf8");
     let offset = 0;
-    while (offset < bytes.length) offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset, offset);
+    while (offset < bytes.length)
+      offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset, offset);
     fs.fchmodSync(descriptor, 0o600);
     fs.fsyncSync(descriptor);
     if (typeof faults.beforeRename === "function") faults.beforeRename();
@@ -476,15 +613,29 @@ function writeStateAtomically(filePath, operations, faults = {}) {
     directoryDescriptor = null;
   } catch {
     if (descriptor !== null) {
-      try { fs.closeSync(descriptor); } catch { /* 仅关闭当前调用创建的 fd。 */ }
+      try {
+        fs.closeSync(descriptor);
+      } catch {
+        /* 仅关闭当前调用创建的 fd。 */
+      }
     }
     if (directoryDescriptor !== null) {
-      try { fs.closeSync(directoryDescriptor); } catch { /* 仅关闭当前调用创建的目录 fd。 */ }
+      try {
+        fs.closeSync(directoryDescriptor);
+      } catch {
+        /* 仅关闭当前调用创建的目录 fd。 */
+      }
     }
     if (!renamed) {
-      try { fs.unlinkSync(temporaryPath); } catch { /* 临时文件未创建时无需清理。 */ }
+      try {
+        fs.unlinkSync(temporaryPath);
+      } catch {
+        /* 临时文件未创建时无需清理。 */
+      }
     }
-    throw new ModelChangeJournalError("journal_write", "无法持久化 model change journal", { committed: renamed });
+    throw new ModelChangeJournalError("journal_write", "无法持久化 model change journal", {
+      committed: renamed,
+    });
   }
 }
 
@@ -494,40 +645,56 @@ function parseLock(raw) {
   try {
     lock = JSON.parse(raw);
   } catch {
-    throw new ModelChangeJournalError("journal_lock_corrupt", "journal lock JSON 已损坏", { status: 409 });
+    throw new ModelChangeJournalError("journal_lock_corrupt", "journal lock JSON 已损坏", {
+      status: 409,
+    });
   }
   const expectedKeys = ["owner", "pid", "nonce", "expiresAt"].sort();
   const actualKeys = isPlainObject(lock) ? Object.keys(lock).sort() : [];
-  if (actualKeys.length !== expectedKeys.length
-    || actualKeys.some((key, index) => key !== expectedKeys[index])
-    || typeof lock.owner !== "string" || !lock.owner
-    || !Number.isInteger(lock.pid) || lock.pid < 0
-    || typeof lock.nonce !== "string" || !/^[0-9a-f]{32}$/.test(lock.nonce)
-    || !Number.isFinite(lock.expiresAt)) {
-    throw new ModelChangeJournalError("journal_lock_corrupt", "journal lock schema 已损坏", { status: 409 });
+  if (
+    actualKeys.length !== expectedKeys.length ||
+    actualKeys.some((key, index) => key !== expectedKeys[index]) ||
+    typeof lock.owner !== "string" ||
+    !lock.owner ||
+    !Number.isInteger(lock.pid) ||
+    lock.pid < 0 ||
+    typeof lock.nonce !== "string" ||
+    !/^[0-9a-f]{32}$/.test(lock.nonce) ||
+    !Number.isFinite(lock.expiresAt)
+  ) {
+    throw new ModelChangeJournalError("journal_lock_corrupt", "journal lock schema 已损坏", {
+      status: 409,
+    });
   }
   try {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
     if (lock.owner.length > MAX_LOCK_OWNER_LENGTH || /[\u0000-\u001f\u007f]/.test(lock.owner)) {
       throw schemaError("lock owner 格式不合法");
     }
     assertSafeJson(lock.owner, "lock owner");
   } catch {
-    throw new ModelChangeJournalError("journal_lock_corrupt", "journal lock owner 不安全", { status: 409 });
+    throw new ModelChangeJournalError("journal_lock_corrupt", "journal lock owner 不安全", {
+      status: 409,
+    });
   }
   return lock;
 }
 
 /** 将租约 JSON 原地写入持有的 fd，并强制 fsync。 */
 function writeLeaseDescriptor(descriptor, lease) {
-  const bytes = Buffer.from(JSON.stringify({
-    owner: lease.owner,
-    pid: lease.pid,
-    nonce: lease.nonce,
-    expiresAt: lease.expiresAt,
-  }), "utf8");
+  const bytes = Buffer.from(
+    JSON.stringify({
+      owner: lease.owner,
+      pid: lease.pid,
+      nonce: lease.nonce,
+      expiresAt: lease.expiresAt,
+    }),
+    "utf8",
+  );
   fs.ftruncateSync(descriptor, 0);
   let offset = 0;
-  while (offset < bytes.length) offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset, offset);
+  while (offset < bytes.length)
+    offset += fs.writeSync(descriptor, bytes, offset, bytes.length - offset, offset);
   fs.fsyncSync(descriptor);
 }
 
@@ -558,20 +725,28 @@ function leaseHasCanonicalIdentity(lease) {
 /** 校验 canonical inode、owner/pid/nonce 都仍属于当前 lease。 */
 function readOwnedCanonicalLease(lease) {
   if (!leaseHasCanonicalIdentity(lease)) {
-    throw new ModelChangeJournalError("journal_locked", "lease canonical identity 已丢失", { status: 409 });
+    throw new ModelChangeJournalError("journal_locked", "lease canonical identity 已丢失", {
+      status: 409,
+    });
   }
   let current;
   try {
     current = parseLock(fs.readFileSync(lease.lockPath, "utf8"));
   } catch (error) {
     if (error instanceof ModelChangeJournalError) throw error;
-    throw new ModelChangeJournalError("journal_locked", "lease canonical 路径不可读", { status: 409 });
+    throw new ModelChangeJournalError("journal_locked", "lease canonical 路径不可读", {
+      status: 409,
+    });
   }
-  if (!leaseHasCanonicalIdentity(lease)
-    || current.nonce !== lease.nonce
-    || current.owner !== lease.owner
-    || current.pid !== lease.pid) {
-    throw new ModelChangeJournalError("journal_locked", "lease 已被其他 owner 替换", { status: 409 });
+  if (
+    !leaseHasCanonicalIdentity(lease) ||
+    current.nonce !== lease.nonce ||
+    current.owner !== lease.owner ||
+    current.pid !== lease.pid
+  ) {
+    throw new ModelChangeJournalError("journal_locked", "lease 已被其他 owner 替换", {
+      status: 409,
+    });
   }
   return current;
 }
@@ -579,7 +754,11 @@ function readOwnedCanonicalLease(lease) {
 /** 尽力删除只由当前 acquire 调用原子 rename 出来的 stale 文件。 */
 function cleanupStaleFiles(staleFiles) {
   for (const stalePath of staleFiles) {
-    try { fs.unlinkSync(stalePath); } catch { /* stale 不影响当前有效锁，后续可由临时目录清理。 */ }
+    try {
+      fs.unlinkSync(stalePath);
+    } catch {
+      /* stale 不影响当前有效锁，后续可由临时目录清理。 */
+    }
   }
   staleFiles.clear();
 }
@@ -592,12 +771,17 @@ function restoreOrPreserveStale(lockPath, stalePath) {
     // EEXIST 或其它失败都保留 stale；绝不使用会覆盖 canonical 的普通 rename。
     return;
   }
-  try { fs.unlinkSync(stalePath); } catch { /* hard-link 已恢复 canonical，保留 stale 也安全。 */ }
+  try {
+    fs.unlinkSync(stalePath);
+  } catch {
+    /* hard-link 已恢复 canonical，保留 stale 也安全。 */
+  }
 }
 
 /** lock owner 在创建任何文件前执行统一 secret 扫描及长度/控制字符门禁。 */
 function assertSafeLockOwner(owner) {
   assertRequiredString(owner, "lock owner");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
   if (owner.length > MAX_LOCK_OWNER_LENGTH || /[\u0000-\u001f\u007f]/.test(owner)) {
     throw schemaError("lock owner 格式不合法");
   }
@@ -631,10 +815,20 @@ function acquireLease(lockPath, owner, now, lockTtlMs) {
             fs.renameSync(lockPath, failedPath);
             movedFailedLease = true;
           }
-        } catch { /* 无法确认 inode 时保留 canonical，后续读取会 fail-closed。 */ }
-        try { fs.closeSync(descriptor); } catch { /* 只关闭当前 acquire 创建的 fd。 */ }
+        } catch {
+          /* 无法确认 inode 时保留 canonical，后续读取会 fail-closed。 */
+        }
+        try {
+          fs.closeSync(descriptor);
+        } catch {
+          /* 只关闭当前 acquire 创建的 fd。 */
+        }
         if (movedFailedLease) {
-          try { fs.unlinkSync(failedPath); } catch { /* 只清理当前 acquire 已隔离的失败 inode。 */ }
+          try {
+            fs.unlinkSync(failedPath);
+          } catch {
+            /* 只清理当前 acquire 已隔离的失败 inode。 */
+          }
         }
       }
       if (!error || error.code !== "EEXIST") {
@@ -651,11 +845,15 @@ function acquireLease(lockPath, owner, now, lockTtlMs) {
       if (error && error.code === "ENOENT") continue;
       cleanupStaleFiles(staleFiles);
       if (error instanceof ModelChangeJournalError) throw error;
-      throw new ModelChangeJournalError("journal_lock_corrupt", "无法读取 journal lock", { status: 409 });
+      throw new ModelChangeJournalError("journal_lock_corrupt", "无法读取 journal lock", {
+        status: 409,
+      });
     }
     if (current.expiresAt > now() || isProcessAlive(current.pid)) {
       cleanupStaleFiles(staleFiles);
-      throw new ModelChangeJournalError("journal_locked", "journal 正由其他 operation 持有", { status: 409 });
+      throw new ModelChangeJournalError("journal_locked", "journal 正由其他 operation 持有", {
+        status: 409,
+      });
     }
 
     const takeoverNonce = randomBytes(12).toString("hex");
@@ -678,13 +876,17 @@ function acquireLease(lockPath, owner, now, lockTtlMs) {
       restoreOrPreserveStale(lockPath, stalePath);
       cleanupStaleFiles(staleFiles);
       if (error instanceof ModelChangeJournalError) throw error;
-      throw new ModelChangeJournalError("journal_lock_corrupt", "接管后的 stale lock 无法读取", { status: 409 });
+      throw new ModelChangeJournalError("journal_lock_corrupt", "接管后的 stale lock 无法读取", {
+        status: 409,
+      });
     }
     if (moved.nonce !== current.nonce || moved.expiresAt > now() || isProcessAlive(moved.pid)) {
       staleFiles.delete(stalePath);
       restoreOrPreserveStale(lockPath, stalePath);
       cleanupStaleFiles(staleFiles);
-      throw new ModelChangeJournalError("journal_locked", "journal lock 已被续租或替换", { status: 409 });
+      throw new ModelChangeJournalError("journal_locked", "journal lock 已被续租或替换", {
+        status: 409,
+      });
     }
   }
   cleanupStaleFiles(staleFiles);
@@ -700,9 +902,12 @@ function releaseLease(lease) {
   try {
     readOwnedCanonicalLease(lease);
   } catch (error) {
-    ownershipError = error instanceof ModelChangeJournalError
-      ? error
-      : new ModelChangeJournalError("journal_locked", "释放前 lease identity 已丢失", { status: 409 });
+    ownershipError =
+      error instanceof ModelChangeJournalError
+        ? error
+        : new ModelChangeJournalError("journal_locked", "释放前 lease identity 已丢失", {
+            status: 409,
+          });
   }
   let writeError = null;
   // canonical 已换成新 inode 时可安全标记旧 fd；同 inode 内容被替换时绝不覆盖后来者内容。
@@ -719,7 +924,11 @@ function releaseLease(lease) {
       writeError = new ModelChangeJournalError("journal_write", "无法标记 lease released");
     }
   }
-  try { fs.closeSync(lease.descriptor); } catch { /* fd 仅用于当前租约。 */ }
+  try {
+    fs.closeSync(lease.descriptor);
+  } catch {
+    /* fd 仅用于当前租约。 */
+  }
   if (writeError) throw writeError;
   if (ownershipError) throw ownershipError;
 }
@@ -750,9 +959,10 @@ function createProviderLeaseGuard(lease, now, lockTtlMs) {
 
   function markLost(error) {
     if (!lostError) {
-      lostError = error instanceof ModelChangeJournalError
-        ? error
-        : new ModelChangeJournalError("journal_locked", "Provider lease 已失效", { status: 409 });
+      lostError =
+        error instanceof ModelChangeJournalError
+          ? error
+          : new ModelChangeJournalError("journal_locked", "Provider lease 已失效", { status: 409 });
       controller.abort(lostError);
     }
     return lostError;
@@ -787,25 +997,29 @@ function pruneOperations(operations, now) {
     }
     recentTerminal.push(entry);
   }
-  recentTerminal.sort((left, right) => (
-    right.updatedAt - left.updatedAt
-    || right.createdAt - left.createdAt
-    || right.operationId.localeCompare(left.operationId)
-  ));
-  for (const entry of recentTerminal.slice(MAX_TERMINAL_ENTRIES)) operations.delete(entry.operationId);
+  recentTerminal.sort(
+    (left, right) =>
+      right.updatedAt - left.updatedAt ||
+      right.createdAt - left.createdAt ||
+      right.operationId.localeCompare(left.operationId),
+  );
+  for (const entry of recentTerminal.slice(MAX_TERMINAL_ENTRIES))
+    operations.delete(entry.operationId);
 }
 
 /** 创建不可降级的 model change journal 实例。 */
-function createModelChangeJournal(filePath, {
-  now = Date.now,
-  lockTtlMs = 30_000,
-  timers = globalThis,
-  faults = {},
-} = {}) {
+function createModelChangeJournal(
+  filePath,
+  { now = Date.now, lockTtlMs = 30_000, timers = globalThis, faults = {} } = {},
+) {
   assertRequiredString(filePath, "journal filePath");
   if (typeof now !== "function") throw schemaError("now 必须是函数");
   if (!Number.isFinite(lockTtlMs) || lockTtlMs <= 0) throw schemaError("lockTtlMs 必须是正数");
-  if (!timers || typeof timers.setInterval !== "function" || typeof timers.clearInterval !== "function") {
+  if (
+    !timers ||
+    typeof timers.setInterval !== "function" ||
+    typeof timers.clearInterval !== "function"
+  ) {
     throw schemaError("timers 必须提供 setInterval/clearInterval");
   }
   if (!isPlainObject(faults)) throw schemaError("faults 必须是普通对象");
@@ -817,7 +1031,10 @@ function createModelChangeJournal(filePath, {
   /** 每个 mutator 的第一道门：必须来自当前 exclusive callback 且仍拥有磁盘 lock nonce。 */
   function assertMutatorAccess() {
     if (!activeExclusiveLease || exclusiveContext.getStore() !== activeExclusiveLease.nonce) {
-      throw new ModelChangeJournalError("journal_not_locked", "journal mutator 必须在 withExclusiveLock 内调用");
+      throw new ModelChangeJournalError(
+        "journal_not_locked",
+        "journal mutator 必须在 withExclusiveLock 内调用",
+      );
     }
     // global callback 预期很短，但每个 mutator 仍同步续租，超时活 owner 也不会失去 fencing。
     assertAndRenewLease(activeExclusiveLease, now, lockTtlMs);
@@ -826,7 +1043,9 @@ function createModelChangeJournal(filePath, {
   /** 所有 mutator 通过 copy-on-write 提交，写失败不会留下仅内存的新状态。 */
   function mutate(update) {
     assertMutatorAccess();
-    const next = new Map([...operations].map(([operationId, entry]) => [operationId, cloneJson(entry)]));
+    const next = new Map(
+      [...operations].map(([operationId, entry]) => [operationId, cloneJson(entry)]),
+    );
     const result = update(next);
     pruneOperations(next, now);
     try {
@@ -857,7 +1076,9 @@ function createModelChangeJournal(filePath, {
     async withExclusiveLock(owner, run) {
       if (typeof run !== "function") throw schemaError("withExclusiveLock run 必须是函数");
       if (activeExclusiveLease) {
-        throw new ModelChangeJournalError("journal_locked", "当前实例已持有 global lock", { status: 409 });
+        throw new ModelChangeJournalError("journal_locked", "当前实例已持有 global lock", {
+          status: 409,
+        });
       }
       const lease = acquireLease(`${filePath}.lock`, owner, now, lockTtlMs);
       let result;
@@ -872,7 +1093,11 @@ function createModelChangeJournal(filePath, {
         activeExclusiveLease = null;
       }
       let releaseError = null;
-      try { releaseLease(lease); } catch (error) { releaseError = error; }
+      try {
+        releaseLease(lease);
+      } catch (error) {
+        releaseError = error;
+      }
       if (runError) throw runError;
       if (releaseError) throw releaseError;
       return result;
@@ -885,14 +1110,17 @@ function createModelChangeJournal(filePath, {
       const scopeHash = createHash("sha256").update(scope).digest("hex").slice(0, 16);
       const lease = acquireLease(`${filePath}.provider-${scopeHash}.lock`, owner, now, lockTtlMs);
       const leaseGuard = createProviderLeaseGuard(lease, now, lockTtlMs);
-      const interval = timers.setInterval(() => {
-        if (leaseGuard.getLostError()) return;
-        try {
-          leaseGuard.guard.assertActive();
-        } catch (error) {
-          leaseGuard.markLost(error);
-        }
-      }, Math.max(1, Math.floor(lockTtlMs / 3)));
+      const interval = timers.setInterval(
+        () => {
+          if (leaseGuard.getLostError()) return;
+          try {
+            leaseGuard.guard.assertActive();
+          } catch (error) {
+            leaseGuard.markLost(error);
+          }
+        },
+        Math.max(1, Math.floor(lockTtlMs / 3)),
+      );
       let result;
       let runError = null;
       try {
@@ -904,7 +1132,11 @@ function createModelChangeJournal(filePath, {
         timers.clearInterval(interval);
       }
       let releaseError = null;
-      try { releaseLease(lease); } catch (error) { releaseError = error; }
+      try {
+        releaseLease(lease);
+      } catch (error) {
+        releaseError = error;
+      }
       if (runError) throw runError;
       if (leaseGuard.getLostError()) throw leaseGuard.getLostError();
       if (releaseError) throw releaseError;
@@ -918,13 +1150,19 @@ function createModelChangeJournal(filePath, {
       const current = operations.get(entry.operationId);
       if (current) {
         if (current.requestDigest !== entry.requestDigest) {
-          throw new ModelChangeJournalError("operation_reused", "operationId 已绑定不同请求", { status: 409 });
+          throw new ModelChangeJournalError("operation_reused", "operationId 已绑定不同请求", {
+            status: 409,
+          });
         }
         return cloneJson(current);
       }
       for (const existing of operations.values()) {
         if (existing.previewTokenDigest === entry.previewTokenDigest) {
-          throw new ModelChangeJournalError("preview_reused", "preview token 已绑定其他 operation", { status: 409 });
+          throw new ModelChangeJournalError(
+            "preview_reused",
+            "preview token 已绑定其他 operation",
+            { status: 409 },
+          );
         }
       }
       return mutate((next) => {
@@ -946,7 +1184,10 @@ function createModelChangeJournal(filePath, {
       operations = readState(filePath);
       return [...operations.values()]
         .filter((entry) => NON_TERMINAL.has(entry.status))
-        .sort((left, right) => left.createdAt - right.createdAt || left.operationId.localeCompare(right.operationId))
+        .sort(
+          (left, right) =>
+            left.createdAt - right.createdAt || left.operationId.localeCompare(right.operationId),
+        )
         .map(cloneJson);
     },
 
@@ -966,16 +1207,27 @@ function createModelChangeJournal(filePath, {
           const before = COMMIT_STATES.indexOf(entry.commitState);
           const after = COMMIT_STATES.indexOf(patch.commitState);
           if (after < before || after > before + 1) {
-            throw new ModelChangeJournalError("journal_transition", "commitState 只能单向逐级推进", { status: 409 });
+            throw new ModelChangeJournalError(
+              "journal_transition",
+              "commitState 只能单向逐级推进",
+              { status: 409 },
+            );
           }
         }
-        if (Object.prototype.hasOwnProperty.call(patch, "status") && !ALL_STATUSES.has(patch.status)) {
+        if (
+          Object.prototype.hasOwnProperty.call(patch, "status") &&
+          !ALL_STATUSES.has(patch.status)
+        ) {
           throw schemaError("status 不受支持");
         }
-        if (Object.prototype.hasOwnProperty.call(patch, "createdProvider") && typeof patch.createdProvider !== "boolean") {
+        if (
+          Object.prototype.hasOwnProperty.call(patch, "createdProvider") &&
+          typeof patch.createdProvider !== "boolean"
+        ) {
           throw schemaError("createdProvider 必须是布尔值");
         }
-        if (Object.prototype.hasOwnProperty.call(patch, "secretStep")) assertRequiredString(patch.secretStep, "secretStep");
+        if (Object.prototype.hasOwnProperty.call(patch, "secretStep"))
+          assertRequiredString(patch.secretStep, "secretStep");
         Object.assign(entry, cloneJson(patch), { stage, updatedAt: now() });
         validateEntry(entry);
         return entry;

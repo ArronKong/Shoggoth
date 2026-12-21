@@ -9,11 +9,21 @@ function invalid(message) {
 }
 
 function record(value, label) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) invalid(label);
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    invalid(label);
   const fields = Object.getOwnPropertyDescriptors(value);
-  if (Reflect.ownKeys(fields).some(key => typeof key !== "string"
-    || !Object.hasOwn(fields[key], "value") || !fields[key].enumerable)) invalid(label);
+  if (
+    Reflect.ownKeys(fields).some(
+      (key) =>
+        typeof key !== "string" || !Object.hasOwn(fields[key], "value") || !fields[key].enumerable,
+    )
+  )
+    invalid(label);
   return value;
 }
 
@@ -29,8 +39,11 @@ function jsonValue(value, depth = 0) {
     return;
   }
   if (Array.isArray(value)) {
-    if (Object.getPrototypeOf(value) !== Array.prototype
-      || Reflect.ownKeys(value).length !== value.length + 1) invalid("roster array");
+    if (
+      Object.getPrototypeOf(value) !== Array.prototype ||
+      Reflect.ownKeys(value).length !== value.length + 1
+    )
+      invalid("roster array");
     for (let index = 0; index < value.length; index++) {
       const entry = Object.getOwnPropertyDescriptor(value, String(index));
       if (!entry || !Object.hasOwn(entry, "value") || !entry.enumerable) invalid("roster array");
@@ -45,7 +58,8 @@ function jsonValue(value, depth = 0) {
 function list(value, label) {
   if (!Array.isArray(value) || value.length > MAX_LIST) invalid(label);
   jsonValue(value);
-  if (value.some(item => typeof item !== "string" || !item.trim() || item.length > 128)) invalid(label);
+  if (value.some((item) => typeof item !== "string" || !item.trim() || item.length > 128))
+    invalid(label);
   return value;
 }
 
@@ -66,25 +80,33 @@ function planOpenClawToolGrants(options) {
   record(options, "options");
   const { globalAlsoAllow, agentEntries, agentList, toolNames } = options;
   list(toolNames, "tool names");
-  if (toolNames.length === 0 || toolNames.some(name => !TOOL_NAME.test(name))) invalid("tool names");
+  if (toolNames.length === 0 || toolNames.some((name) => !TOOL_NAME.test(name)))
+    invalid("tool names");
   if (agentEntries !== undefined && agentList !== undefined) invalid("ambiguous Agent roster");
   if (globalAlsoAllow !== undefined) list(globalAlsoAllow, "global alsoAllow");
 
   const operations = [];
   const previousGlobal = globalAlsoAllow ?? [];
   const nextGlobal = append(previousGlobal, toolNames);
-  if (JSON.stringify(nextGlobal) !== JSON.stringify(previousGlobal)) operations.push({
-    path: "tools.alsoAllow", value: nextGlobal,
-    ...(globalAlsoAllow === undefined ? { expectAbsent: true } : { expectedValue: [...globalAlsoAllow] }),
-    replace: false,
-  });
+  if (JSON.stringify(nextGlobal) !== JSON.stringify(previousGlobal))
+    operations.push({
+      path: "tools.alsoAllow",
+      value: nextGlobal,
+      ...(globalAlsoAllow === undefined
+        ? { expectAbsent: true }
+        : { expectedValue: [...globalAlsoAllow] }),
+      replace: false,
+    });
 
   const roster = agentEntries !== undefined ? agentEntries : agentList;
   if (roster === undefined) return operations;
   jsonValue(roster);
-  const entries = agentEntries !== undefined
-    ? Object.entries(record(agentEntries, "agents.entries"))
-    : Array.isArray(agentList) ? agentList.map(entry => [entry?.id, entry]) : invalid("agents.list");
+  const entries =
+    agentEntries !== undefined
+      ? Object.entries(record(agentEntries, "agents.entries"))
+      : Array.isArray(agentList)
+        ? agentList.map((entry) => [entry?.id, entry])
+        : invalid("agents.list");
   if (entries.length > MAX_LIST) invalid("Agent roster capacity");
   const seen = new Set();
   for (const [id, entry] of entries) {
@@ -103,14 +125,18 @@ function planOpenClawToolGrants(options) {
     if (!entry.tools || !Object.hasOwn(entry.tools, "alsoAllow")) continue;
     const next = append(entry.tools.alsoAllow, toolNames);
     if (JSON.stringify(next) === JSON.stringify(entry.tools.alsoAllow)) continue;
-    const target = agentEntries !== undefined ? nextRoster[id] : nextRoster.find(item => item.id === id);
+    const target =
+      agentEntries !== undefined ? nextRoster[id] : nextRoster.find((item) => item.id === id);
     target.tools.alsoAllow = next;
     changed = true;
   }
-  if (changed) operations.push({
-    path: agentEntries !== undefined ? "agents.entries" : "agents.list",
-    value: nextRoster, expectedValue: JSON.parse(JSON.stringify(roster)), replace: true,
-  });
+  if (changed)
+    operations.push({
+      path: agentEntries !== undefined ? "agents.entries" : "agents.list",
+      value: nextRoster,
+      expectedValue: JSON.parse(JSON.stringify(roster)),
+      replace: true,
+    });
   return operations;
 }
 

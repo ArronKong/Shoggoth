@@ -1,12 +1,17 @@
-"use strict";
-
-
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createBuiltinCliAgentProfile, planBuiltinCliAgentProfiles } = require("./builtin-cli-profiles");
+const {
+  createBuiltinCliAgentProfile,
+  planBuiltinCliAgentProfiles,
+} = require("./builtin-cli-profiles");
 const { MAX_FRAME_BYTES } = require("./chat-service-protocol");
-const { atomicWritePrivateFile, fsyncPrivateParent, preparePrivateParent, readPrivateFile } = require("./private-file");
+const {
+  atomicWritePrivateFile,
+  fsyncPrivateParent,
+  preparePrivateParent,
+  readPrivateFile,
+} = require("./private-file");
 const { DEFAULT_AGENT_PROFILE_ID, assertNoSensitiveFields } = require("./product-store");
 const { SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require("./runtime-account");
 const { runtimeBinding } = require("./runtime-adapter");
@@ -26,14 +31,20 @@ const CREATED_PROFILE_ID = /^[a-f0-9-]{36}$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const INITIAL_DEFINITION_FILE = /^[a-f0-9-]{36}-[a-f0-9]{64}\.json(?:\.tmp)?$/u;
 const NON_TERMINAL_RUN_STATUSES = new Set([
-  "queued", "starting", "running", "waiting_approval", "waiting_input",
+  "queued",
+  "starting",
+  "running",
+  "waiting_approval",
+  "waiting_input",
 ]);
 const BACKEND_BINDINGS = Object.freeze({ shoggoth: Object.freeze({ runtime: "codex" }) });
 // Built-in CLI Agents can be archived like user-created ones.
 const PROTECTED_PROFILE_IDS = new Set([DEFAULT_AGENT_PROFILE_ID]);
 const RETRYABLE_CODES = new Set([
   "AGENT_RETENTION_FAILED",
-  "AGENT_INITIALIZATION_FAILED", "AGENT_RUNTIME_CLEANUP_FAILED", "AGENT_COMMIT_UNCERTAIN",
+  "AGENT_INITIALIZATION_FAILED",
+  "AGENT_RUNTIME_CLEANUP_FAILED",
+  "AGENT_COMMIT_UNCERTAIN",
   "AGENT_CONNECTOR_REVOKE_FAILED",
   "AGENT_SERVICE_CLOSED",
 ]);
@@ -44,10 +55,13 @@ function lifecycleError(code, message = PUBLIC_MESSAGES[code]) {
 
 function dataErrorCode(error) {
   try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    return descriptor && Object.hasOwn(descriptor, "value")
-      && typeof descriptor.value === "string" ? descriptor.value : null;
+    const descriptor =
+      error && (typeof error === "object" || typeof error === "function")
+        ? Object.getOwnPropertyDescriptor(error, "code")
+        : null;
+    return descriptor && Object.hasOwn(descriptor, "value") && typeof descriptor.value === "string"
+      ? descriptor.value
+      : null;
   } catch {
     return null;
   }
@@ -60,9 +74,13 @@ function requireMethods(value, methods, label) {
 }
 
 function stableUuid(namespace, value) {
-  const bytes = crypto.createHash("sha256")
-    .update(namespace, "utf8").update("\0", "utf8").update(value, "utf8")
-    .digest().subarray(0, 16);
+  const bytes = crypto
+    .createHash("sha256")
+    .update(namespace, "utf8")
+    .update("\0", "utf8")
+    .update(value, "utf8")
+    .digest()
+    .subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x80;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = bytes.toString("hex");
@@ -72,7 +90,10 @@ function stableUuid(namespace, value) {
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -93,7 +114,8 @@ function nameKey(value) {
 
 function normalizedWorkspace(value) {
   if (value === null) return null;
-  if (!path.isAbsolute(value) || path.resolve(value) !== value) throw lifecycleError("INVALID_PARAMS");
+  if (!path.isAbsolute(value) || path.resolve(value) !== value)
+    throw lifecycleError("INVALID_PARAMS");
   return value;
 }
 
@@ -133,8 +155,10 @@ function canonicalParams(method, rawParams) {
 }
 
 function operationIdentity(method, params) {
-  const fingerprint = crypto.createHash("sha256")
-    .update(stableJson({ method, ...params }), "utf8").digest("hex");
+  const fingerprint = crypto
+    .createHash("sha256")
+    .update(stableJson({ method, ...params }), "utf8")
+    .digest("hex");
   return {
     callId: stableUuid("shoggoth-agent-lifecycle-call-v1", params.operationId),
     fingerprint,
@@ -157,7 +181,10 @@ function durableBinding(method, params) {
       ...(params.initialModel ? { initialModel: params.initialModel } : {}),
     };
     if (params.initialSoul !== undefined) {
-      binding.initialDefinitionHash = crypto.createHash("sha256").update(initialDefinitionPayload(params)).digest("hex");
+      binding.initialDefinitionHash = crypto
+        .createHash("sha256")
+        .update(initialDefinitionPayload(params))
+        .digest("hex");
     } else if (params.initialIdentity !== undefined) {
       binding.initialIdentity = params.initialIdentity;
     }
@@ -178,48 +205,81 @@ function durableBinding(method, params) {
 
 function validateDurableBinding(method, value) {
   const fields = [
-    "method", "operationId", "targetProfileId", "backendId", "name", "defaultCwd",
-    "expectedUpdatedAt", "createdAt", "identity",
+    "method",
+    "operationId",
+    "targetProfileId",
+    "backendId",
+    "name",
+    "defaultCwd",
+    "expectedUpdatedAt",
+    "createdAt",
+    "identity",
   ];
-  if (method === "agent.create" && value && Object.hasOwn(value, "initialIdentity")) fields.push("initialIdentity");
+  if (method === "agent.create" && value && Object.hasOwn(value, "initialIdentity"))
+    fields.push("initialIdentity");
   if (method === "agent.create" && value && Object.hasOwn(value, "initialModel")) {
     if (!validInitialModel(value.initialModel)) throw lifecycleError("AGENT_COMMIT_UNCERTAIN");
     fields.push("initialModel");
   }
   if (method === "agent.create" && value && Object.hasOwn(value, "initialDefinitionHash")) {
-    if (Object.hasOwn(value, "initialIdentity")
-      || typeof value.targetProfileId !== "string" || !CREATED_PROFILE_ID.test(value.targetProfileId)
-      || typeof value.initialDefinitionHash !== "string" || !SHA256.test(value.initialDefinitionHash)) {
+    if (
+      Object.hasOwn(value, "initialIdentity") ||
+      typeof value.targetProfileId !== "string" ||
+      !CREATED_PROFILE_ID.test(value.targetProfileId) ||
+      typeof value.initialDefinitionHash !== "string" ||
+      !SHA256.test(value.initialDefinitionHash)
+    ) {
       throw lifecycleError("AGENT_COMMIT_UNCERTAIN");
     }
     fields.push("initialDefinitionHash");
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Object.keys(value).length !== fields.length || fields.some((field) => !Object.hasOwn(value, field))
-    || value.method !== method) throw lifecycleError("AGENT_COMMIT_UNCERTAIN");
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Object.keys(value).length !== fields.length ||
+    fields.some((field) => !Object.hasOwn(value, field)) ||
+    value.method !== method
+  )
+    throw lifecycleError("AGENT_COMMIT_UNCERTAIN");
   return structuredClone(value);
 }
 
 function createAgentLifecycleServiceController(options = {}) {
-  requireMethods(options.productStore, [
-    "listAgentProfiles", "getAgentProfile", "putAgentProfile", "listWorkRuns",
-    "listMcpToolCalls", "lookupMcpToolCall", "beginMcpToolCall", "completeMcpToolCall",
-  ], "ProductStore");
+  requireMethods(
+    options.productStore,
+    [
+      "listAgentProfiles",
+      "getAgentProfile",
+      "putAgentProfile",
+      "listWorkRuns",
+      "listMcpToolCalls",
+      "lookupMcpToolCall",
+      "beginMcpToolCall",
+      "completeMcpToolCall",
+    ],
+    "ProductStore",
+  );
   requireMethods(options.runtimeManager, ["stop"], "RuntimeManager");
-  if (typeof options.initializeProfile !== "function"
-    || typeof options.activateProfile !== "function"
-    || (options.onProfileChanged !== undefined && typeof options.onProfileChanged !== "function")
-    || (options.revokeSharedProfileAccess !== undefined
-      && typeof options.revokeSharedProfileAccess !== "function")
-    || (options.hasPendingChatWork !== undefined && typeof options.hasPendingChatWork !== "function")
-    || (options.hasActiveExternalRuns !== undefined && typeof options.hasActiveExternalRuns !== "function")) {
+  if (
+    typeof options.initializeProfile !== "function" ||
+    typeof options.activateProfile !== "function" ||
+    (options.onProfileChanged !== undefined && typeof options.onProfileChanged !== "function") ||
+    (options.revokeSharedProfileAccess !== undefined &&
+      typeof options.revokeSharedProfileAccess !== "function") ||
+    (options.hasPendingChatWork !== undefined &&
+      typeof options.hasPendingChatWork !== "function") ||
+    (options.hasActiveExternalRuns !== undefined &&
+      typeof options.hasActiveExternalRuns !== "function")
+  ) {
     throw lifecycleError("AGENT_SERVICE_CLOSED", "Profile lifecycle callbacks are invalid");
   }
   // Optional: { state, installedAccountIds(), beforeCreate(profile), afterEnsure({createdProfileIds, locale}) }.
   const builtinAgents = options.builtinAgents || null;
   const productStore = options.productStore;
-  const definitionDirectory = options.paths && path.join(options.paths.stateDir, "agent-create-definitions");
+  const definitionDirectory =
+    options.paths && path.join(options.paths.stateDir, "agent-create-definitions");
   const privateFileOptions = { trustedRoot: options.paths?.trustedRoot };
   const now = options.now || Date.now;
   let state = "closed";
@@ -245,18 +305,23 @@ function createAgentLifecycleServiceController(options = {}) {
 
   function assertTimestamp(createdAt) {
     const timestamp = now();
-    if (!Number.isSafeInteger(timestamp) || timestamp < 0
-      || createdAt < timestamp - MAX_OPERATION_AGE_MS
-      || createdAt > timestamp + MAX_FUTURE_SKEW_MS) {
+    if (
+      !Number.isSafeInteger(timestamp) ||
+      timestamp < 0 ||
+      createdAt < timestamp - MAX_OPERATION_AGE_MS ||
+      createdAt > timestamp + MAX_FUTURE_SKEW_MS
+    ) {
       throw lifecycleError("AGENT_OPERATION_EXPIRED");
     }
   }
 
   function assertNameAvailable(name, exceptProfileId) {
     const key = nameKey(name);
-    if (productStore.listAgentProfiles().some(profile => (
-      profile.id !== exceptProfileId && nameKey(profile.name) === key
-    ))) {
+    if (
+      productStore
+        .listAgentProfiles()
+        .some((profile) => profile.id !== exceptProfileId && nameKey(profile.name) === key)
+    ) {
       throw lifecycleError("AGENT_NAME_CONFLICT");
     }
   }
@@ -282,18 +347,28 @@ function createAgentLifecycleServiceController(options = {}) {
   }
 
   function assertNoOtherPending(profileId, callId) {
-    const conflict = productStore.listMcpToolCalls().find((call) => call.status === "pending"
-      && typeof call.name === "string" && call.name.startsWith("agent.")
-      && call.callId !== callId && call.binding?.targetProfileId === profileId);
+    const conflict = productStore
+      .listMcpToolCalls()
+      .find(
+        (call) =>
+          call.status === "pending" &&
+          typeof call.name === "string" &&
+          call.name.startsWith("agent.") &&
+          call.callId !== callId &&
+          call.binding?.targetProfileId === profileId,
+      );
     if (conflict) throw lifecycleError("AGENT_OPERATION_BUSY");
   }
 
   function putProfile(input, options) {
-    try { return productStore.putAgentProfile(input, options); }
-    catch (error) {
+    try {
+      return productStore.putAgentProfile(input, options);
+    } catch (error) {
       const code = dataErrorCode(error);
-      if (code === "STORE_COMMIT_UNCERTAIN" || code?.endsWith("COMMIT_UNCERTAIN")) throw poison(error);
-      if (code === "AGENT_PROFILE_IDENTITY_CONFLICT") throw lifecycleError("AGENT_PROFILE_CONFLICT");
+      if (code === "STORE_COMMIT_UNCERTAIN" || code?.endsWith("COMMIT_UNCERTAIN"))
+        throw poison(error);
+      if (code === "AGENT_PROFILE_IDENTITY_CONFLICT")
+        throw lifecycleError("AGENT_PROFILE_CONFLICT");
       throw error;
     }
   }
@@ -312,16 +387,22 @@ function createAgentLifecycleServiceController(options = {}) {
 
   function initialDefinitionPath(binding) {
     if (!definitionDirectory) throw lifecycleError("AGENT_SERVICE_CLOSED");
-    return path.join(definitionDirectory, `${binding.targetProfileId}-${binding.initialDefinitionHash}.json`);
+    return path.join(
+      definitionDirectory,
+      `${binding.targetProfileId}-${binding.initialDefinitionHash}.json`,
+    );
   }
 
   function readInitialDefinition(binding) {
-    if (binding.initialDefinitionHash === undefined) return { initialIdentity: binding.initialIdentity };
+    if (binding.initialDefinitionHash === undefined)
+      return { initialIdentity: binding.initialIdentity };
     try {
       const file = initialDefinitionPath(binding);
       preparePrivateParent(file, privateFileOptions.trustedRoot);
       const payload = readPrivateFile(file, { maxBytes: MAX_FRAME_BYTES });
-      if (crypto.createHash("sha256").update(payload).digest("hex") !== binding.initialDefinitionHash) {
+      if (
+        crypto.createHash("sha256").update(payload).digest("hex") !== binding.initialDefinitionHash
+      ) {
         throw lifecycleError("AGENT_INITIALIZATION_FAILED");
       }
       return JSON.parse(payload.toString("utf8"));
@@ -332,8 +413,12 @@ function createAgentLifecycleServiceController(options = {}) {
 
   function stageInitialDefinition(binding, params) {
     if (binding.initialDefinitionHash === undefined) return;
-    assertNoSensitiveFields({ initialIdentity: params.initialIdentity, initialSoul: params.initialSoul },
-      "agent.create", new Set(), options.isSensitiveValue);
+    assertNoSensitiveFields(
+      { initialIdentity: params.initialIdentity, initialSoul: params.initialSoul },
+      "agent.create",
+      new Set(),
+      options.isSensitiveValue,
+    );
     const file = initialDefinitionPath(binding);
     try {
       preparePrivateParent(file, privateFileOptions.trustedRoot);
@@ -351,13 +436,18 @@ function createAgentLifecycleServiceController(options = {}) {
       const file = initialDefinitionPath(binding);
       preparePrivateParent(file, privateFileOptions.trustedRoot);
       fs.unlinkSync(file);
-    } catch { /* The next Service start can remove an unreferenced payload. */ }
+    } catch {
+      /* The next Service start can remove an unreferenced payload. */
+    }
   }
 
   function pruneInitialDefinitions(pending) {
     if (!definitionDirectory || !lstatIfExists(definitionDirectory)) return;
-    const retained = new Set(pending.filter(call => call.binding?.initialDefinitionHash)
-      .map(call => path.basename(initialDefinitionPath(call.binding))));
+    const retained = new Set(
+      pending
+        .filter((call) => call.binding?.initialDefinitionHash)
+        .map((call) => path.basename(initialDefinitionPath(call.binding))),
+    );
     ensurePrivateDirectoryTree(definitionDirectory, privateFileOptions.trustedRoot);
     for (const entry of fs.readdirSync(definitionDirectory, { withFileTypes: true })) {
       if (entry.isFile() && INITIAL_DEFINITION_FILE.test(entry.name) && !retained.has(entry.name)) {
@@ -368,8 +458,9 @@ function createAgentLifecycleServiceController(options = {}) {
 
   async function initialize(profile, expectedGeneration, definitions = {}) {
     assertOpen(expectedGeneration);
-    try { await options.initializeProfile(structuredClone(profile), definitions); }
-    catch (error) {
+    try {
+      await options.initializeProfile(structuredClone(profile), definitions);
+    } catch (error) {
       throw lifecycleError("AGENT_INITIALIZATION_FAILED", error?.message);
     }
     assertOpen(expectedGeneration);
@@ -377,8 +468,9 @@ function createAgentLifecycleServiceController(options = {}) {
 
   async function activate(profile, expectedGeneration) {
     assertOpen(expectedGeneration);
-    try { await options.activateProfile(structuredClone(profile)); }
-    catch (error) {
+    try {
+      await options.activateProfile(structuredClone(profile));
+    } catch (error) {
       throw lifecycleError("AGENT_INITIALIZATION_FAILED", error?.message);
     }
     assertOpen(expectedGeneration);
@@ -393,33 +485,44 @@ function createAgentLifecycleServiceController(options = {}) {
       const model = binding.initialModel;
       const selected = model ? await options.resolveCreationModel(model) : null;
       assertOpen(expectedGeneration);
-      const harness = !selected || selected.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID;
-      profile = putProfile({
-        id: identity.id,
-        backendId: binding.backendId,
-        agentId: identity.agentId,
-        name: binding.name,
-        runtime: selected?.runtime ?? identity.runtime,
-        runtimeProfileId: identity.runtimeProfileId,
-        runtimeAccountId: selected?.runtimeAccountId ?? SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-        providerRef: selected?.providerRef ?? null,
-        defaultModel: harness ? model?.model ?? null : null,
-        defaultCwd: binding.defaultCwd,
-        permissionPolicy: {
-          approvalPolicy: "on-request",
-          sandbox: "danger-full-access",
+      const harness =
+        !selected || selected.runtimeAccountId === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID;
+      profile = putProfile(
+        {
+          id: identity.id,
+          backendId: binding.backendId,
+          agentId: identity.agentId,
+          name: binding.name,
+          runtime: selected?.runtime ?? identity.runtime,
+          runtimeProfileId: identity.runtimeProfileId,
+          runtimeAccountId:
+            selected?.runtimeAccountId ?? SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
+          providerRef: selected?.providerRef ?? null,
+          defaultModel: harness ? (model?.model ?? null) : null,
+          defaultCwd: binding.defaultCwd,
+          permissionPolicy: {
+            approvalPolicy: "on-request",
+            sandbox: "danger-full-access",
+          },
+          concurrency: { maxActive: null, maxWorkspaceWrites: null },
+          isDefault: false,
+          enabled: false,
+          createdAt: binding.createdAt,
+          updatedAt: binding.createdAt,
         },
-        concurrency: { maxActive: null, maxWorkspaceWrites: null },
-        isDefault: false,
-        enabled: false,
-        createdAt: binding.createdAt,
-        updatedAt: binding.createdAt,
-      }, !harness ? { initialBindingModel: model.model } : undefined);
-    } else if (profile.backendId !== binding.backendId || profile.agentId !== identity.agentId
-      || (binding.initialModel ? profile.runtimeAccountId !== binding.initialModel.runtimeAccountId : profile.runtime !== identity.runtime)
-      || profile.runtimeProfileId !== identity.runtimeProfileId
-      || profile.name !== binding.name || profile.defaultCwd !== binding.defaultCwd
-      || profile.isDefault !== false) {
+        !harness ? { initialBindingModel: model.model } : undefined,
+      );
+    } else if (
+      profile.backendId !== binding.backendId ||
+      profile.agentId !== identity.agentId ||
+      (binding.initialModel
+        ? profile.runtimeAccountId !== binding.initialModel.runtimeAccountId
+        : profile.runtime !== identity.runtime) ||
+      profile.runtimeProfileId !== identity.runtimeProfileId ||
+      profile.name !== binding.name ||
+      profile.defaultCwd !== binding.defaultCwd ||
+      profile.isDefault !== false
+    ) {
       throw lifecycleError("AGENT_OPERATION_CONFLICT");
     }
     await initialize(profile, expectedGeneration, definitions);
@@ -431,8 +534,11 @@ function createAgentLifecycleServiceController(options = {}) {
 
   async function update(binding) {
     const profile = loadProfile(binding.targetProfileId);
-    if (profile.name === binding.name && profile.defaultCwd === binding.defaultCwd
-      && profile.updatedAt !== binding.expectedUpdatedAt) {
+    if (
+      profile.name === binding.name &&
+      profile.defaultCwd === binding.defaultCwd &&
+      profile.updatedAt !== binding.expectedUpdatedAt
+    ) {
       return validateAgentLifecycleResult("agent.update", { profile });
     }
     assertCas(profile, binding.expectedUpdatedAt);
@@ -443,14 +549,19 @@ function createAgentLifecycleServiceController(options = {}) {
 
   async function archive(binding, expectedGeneration) {
     let profile = loadProfile(binding.targetProfileId);
-    if (PROTECTED_PROFILE_IDS.has(profile.id) || profile.isDefault) throw lifecycleError("AGENT_PROTECTED");
+    if (PROTECTED_PROFILE_IDS.has(profile.id) || profile.isDefault)
+      throw lifecycleError("AGENT_PROTECTED");
     if (profile.enabled) {
       assertCas(profile, binding.expectedUpdatedAt);
       const pendingChat = options.hasPendingChatWork?.(profile.id);
       if (pendingChat === null) throw lifecycleError("AGENT_CHAT_STATE_UNAVAILABLE");
-      if (pendingChat === true || productStore.listWorkRuns({ profileId: profile.id })
-        .some((run) => NON_TERMINAL_RUN_STATUSES.has(run.status))
-        || options.hasActiveExternalRuns?.(profile.id) === true) {
+      if (
+        pendingChat === true ||
+        productStore
+          .listWorkRuns({ profileId: profile.id })
+          .some((run) => NON_TERMINAL_RUN_STATUSES.has(run.status)) ||
+        options.hasActiveExternalRuns?.(profile.id) === true
+      ) {
         throw lifecycleError("AGENT_ACTIVE_RUNS");
       }
       // Revoke shared account access before publishing disabled Product state.
@@ -467,9 +578,17 @@ function createAgentLifecycleServiceController(options = {}) {
     options.archiveRetention?.recordArchive(profile);
     assertOpen(expectedGeneration);
     try {
-      for (const view of require("./agent-runtime-profile-views").agentRuntimeProfileViews(productStore, profile.id)) {
-        await options.runtimeManager.stop(runtimeBinding({ runtime: view.runtime,
-          runtimeProfileId: view.runtimeProfileId, runtimeAccountId: view.runtimeAccountId }));
+      for (const view of require("./agent-runtime-profile-views").agentRuntimeProfileViews(
+        productStore,
+        profile.id,
+      )) {
+        await options.runtimeManager.stop(
+          runtimeBinding({
+            runtime: view.runtime,
+            runtimeProfileId: view.runtimeProfileId,
+            runtimeAccountId: view.runtimeAccountId,
+          }),
+        );
       }
     } catch (error) {
       throw lifecycleError("AGENT_RUNTIME_CLEANUP_FAILED", error?.message);
@@ -507,10 +626,14 @@ function createAgentLifecycleServiceController(options = {}) {
     const installed = builtinAgents.installedAccountIds();
     let plan;
     try {
-      plan = planBuiltinCliAgentProfiles(productStore,
-        new Set(params.runtimeAccountIds.filter((id) => installed.has(id))), state);
+      plan = planBuiltinCliAgentProfiles(
+        productStore,
+        new Set(params.runtimeAccountIds.filter((id) => installed.has(id))),
+        state,
+      );
     } catch (error) {
-      if (dataErrorCode(error) === "BUILTIN_AGENT_PROFILE_CONFLICT") throw lifecycleError("AGENT_PROFILE_CONFLICT");
+      if (dataErrorCode(error) === "BUILTIN_AGENT_PROFILE_CONFLICT")
+        throw lifecycleError("AGENT_PROFILE_CONFLICT");
       throw error;
     }
     const record = [...plan.record];
@@ -524,7 +647,12 @@ function createAgentLifecycleServiceController(options = {}) {
       }
       if (!profile) {
         const time = now();
-        profile = { ...createBuiltinCliAgentProfile(spec), enabled: false, createdAt: time, updatedAt: time };
+        profile = {
+          ...createBuiltinCliAgentProfile(spec),
+          enabled: false,
+          createdAt: time,
+          updatedAt: time,
+        };
         builtinAgents.beforeCreate?.(profile);
         profile = putProfile(profile);
       }
@@ -534,22 +662,39 @@ function createAgentLifecycleServiceController(options = {}) {
       if (!profile.enabled) profile = putProfile({ ...profile, enabled: true });
       state.markSeeded([spec.id]);
       createdProfileIds.push(profile.id);
-      try { options.onProfileChanged?.({ profileId: profile.id, backendId: profile.backendId }); } catch {}
+      try {
+        options.onProfileChanged?.({ profileId: profile.id, backendId: profile.backendId });
+      } catch {}
     }
     state.markSeeded(record);
     assertOpen(expectedGeneration);
-    const greetedProfileIds = await builtinAgents.afterEnsure({ createdProfileIds, locale: params.locale });
-    return validateAgentLifecycleResult("agent.builtin.ensure", { createdProfileIds, greetedProfileIds });
+    const greetedProfileIds = await builtinAgents.afterEnsure({
+      createdProfileIds,
+      locale: params.locale,
+    });
+    return validateAgentLifecycleResult("agent.builtin.ensure", {
+      createdProfileIds,
+      greetedProfileIds,
+    });
   }
 
   function replayOutcome(method, outcome) {
-    if (outcome && Object.getPrototypeOf(outcome) === Object.prototype
-      && Object.keys(outcome).length === 2 && outcome.ok === true && Object.hasOwn(outcome, "result")) {
+    if (
+      outcome &&
+      Object.getPrototypeOf(outcome) === Object.prototype &&
+      Object.keys(outcome).length === 2 &&
+      outcome.ok === true &&
+      Object.hasOwn(outcome, "result")
+    ) {
       return validateAgentLifecycleResult(method, outcome.result);
     }
-    if (outcome && Object.getPrototypeOf(outcome) === Object.prototype
-      && Object.keys(outcome).length === 2 && outcome.ok === false
-      && Object.hasOwn(PUBLIC_MESSAGES, outcome.publicCode)) {
+    if (
+      outcome &&
+      Object.getPrototypeOf(outcome) === Object.prototype &&
+      Object.keys(outcome).length === 2 &&
+      outcome.ok === false &&
+      Object.hasOwn(PUBLIC_MESSAGES, outcome.publicCode)
+    ) {
       throw lifecycleError(outcome.publicCode);
     }
     throw poison(lifecycleError("AGENT_RESPONSE_INVALID"));
@@ -565,8 +710,11 @@ function createAgentLifecycleServiceController(options = {}) {
 
   function complete(durable, outcome) {
     let completed;
-    try { completed = productStore.completeMcpToolCall({ id: durable.id, outcome }); }
-    catch (error) { throw poison(error); }
+    try {
+      completed = productStore.completeMcpToolCall({ id: durable.id, outcome });
+    } catch (error) {
+      throw poison(error);
+    }
     discardInitialDefinition(durable.binding);
     return completed;
   }
@@ -576,35 +724,41 @@ function createAgentLifecycleServiceController(options = {}) {
     if (active) return active.then(structuredClone);
     const expectedGeneration = generation;
     let operation;
-    operation = tail.then(async () => {
-      assertOpen(expectedGeneration);
-      let binding;
-      try { binding = validateDurableBinding(durable.name, durable.binding); }
-      catch (error) { throw poison(error); }
-      assertNoOtherPending(binding.targetProfileId, durable.callId);
-      try {
-        const result = await route(durable.name, binding, expectedGeneration);
-        const saved = complete(durable, { ok: true, result });
-        return replayOutcome(durable.name, saved.result);
-      } catch (error) {
-        const code = dataErrorCode(error);
-        if (poisonError || RETRYABLE_CODES.has(code) || code === "STORE_COMMIT_UNCERTAIN") {
-          throw poisonError || error;
-        }
-        const mapped = mapAgentLifecycleError(error);
-        const saved = complete(durable, { ok: false, publicCode: mapped.code });
-        return replayOutcome(durable.name, saved.result);
-      } finally {
-        // Publish after the durable outcome, including a partially completed
-        // archive. Observers cannot invalidate a committed lifecycle operation.
+    operation = tail
+      .then(async () => {
+        assertOpen(expectedGeneration);
+        let binding;
         try {
-          const profile = productStore.getAgentProfile(binding.targetProfileId);
-          if (profile) options.onProfileChanged?.({ profileId: profile.id, backendId: profile.backendId });
-        } catch {}
-      }
-    }).finally(() => {
-      inFlight.delete(durable.callId);
-    });
+          binding = validateDurableBinding(durable.name, durable.binding);
+        } catch (error) {
+          throw poison(error);
+        }
+        assertNoOtherPending(binding.targetProfileId, durable.callId);
+        try {
+          const result = await route(durable.name, binding, expectedGeneration);
+          const saved = complete(durable, { ok: true, result });
+          return replayOutcome(durable.name, saved.result);
+        } catch (error) {
+          const code = dataErrorCode(error);
+          if (poisonError || RETRYABLE_CODES.has(code) || code === "STORE_COMMIT_UNCERTAIN") {
+            throw poisonError || error;
+          }
+          const mapped = mapAgentLifecycleError(error);
+          const saved = complete(durable, { ok: false, publicCode: mapped.code });
+          return replayOutcome(durable.name, saved.result);
+        } finally {
+          // Publish after the durable outcome, including a partially completed
+          // archive. Observers cannot invalidate a committed lifecycle operation.
+          try {
+            const profile = productStore.getAgentProfile(binding.targetProfileId);
+            if (profile)
+              options.onProfileChanged?.({ profileId: profile.id, backendId: profile.backendId });
+          } catch {}
+        }
+      })
+      .finally(() => {
+        inFlight.delete(durable.callId);
+      });
     inFlight.set(durable.callId, operation);
     tail = operation.catch(() => {});
     return operation.then(structuredClone);
@@ -614,11 +768,17 @@ function createAgentLifecycleServiceController(options = {}) {
     assertOpen();
     const pending = new Map();
     for (const call of productStore.listMcpToolCalls()) {
-      if (call.status !== "pending" || typeof call.name !== "string"
-        || !call.name.startsWith("agent.") || typeof call.binding?.targetProfileId !== "string") continue;
+      if (
+        call.status !== "pending" ||
+        typeof call.name !== "string" ||
+        !call.name.startsWith("agent.") ||
+        typeof call.binding?.targetProfileId !== "string"
+      )
+        continue;
       pending.set(call.binding.targetProfileId, call);
     }
-    const agents = productStore.listAgentProfiles()
+    const agents = productStore
+      .listAgentProfiles()
       .filter((profile) => profile.backendId === params.backendId)
       .map((profile) => {
         const call = pending.get(profile.id) || null;
@@ -653,8 +813,9 @@ function createAgentLifecycleServiceController(options = {}) {
       fingerprint: identity.fingerprint,
     };
     let durable;
-    try { durable = productStore.lookupMcpToolCall(lookup); }
-    catch (error) {
+    try {
+      durable = productStore.lookupMcpToolCall(lookup);
+    } catch (error) {
       if (dataErrorCode(error) === "MCP_TOOL_CALL_CONFLICT") {
         throw lifecycleError("AGENT_OPERATION_CONFLICT");
       }
@@ -673,7 +834,8 @@ function createAgentLifecycleServiceController(options = {}) {
       });
     } catch (error) {
       const code = dataErrorCode(error);
-      if (code === "STORE_COMMIT_UNCERTAIN" || code?.endsWith("COMMIT_UNCERTAIN")) throw poison(error);
+      if (code === "STORE_COMMIT_UNCERTAIN" || code?.endsWith("COMMIT_UNCERTAIN"))
+        throw poison(error);
       discardInitialDefinition(binding);
       if (code === "MCP_TOOL_CALL_CONFLICT") throw lifecycleError("AGENT_OPERATION_CONFLICT");
       throw error;
@@ -683,16 +845,29 @@ function createAgentLifecycleServiceController(options = {}) {
   const controller = {
     runMaintenance(action) {
       const expectedGeneration = generation;
-      const operation = tail.then(() => { assertOpen(expectedGeneration); return action(); });
+      const operation = tail.then(() => {
+        assertOpen(expectedGeneration);
+        return action();
+      });
       tail = operation.catch(() => {});
       return operation;
     },
     open() {
       if (state === "open") return controller;
       if (poisonError) throw poisonError;
-      const pending = productStore.listMcpToolCalls().filter(call => call.status === "pending"
-        && typeof call.name === "string" && call.name.startsWith("agent."));
-      try { pruneInitialDefinitions(pending); } catch { /* Only pending creates depend on their verified payload. */ }
+      const pending = productStore
+        .listMcpToolCalls()
+        .filter(
+          (call) =>
+            call.status === "pending" &&
+            typeof call.name === "string" &&
+            call.name.startsWith("agent."),
+        );
+      try {
+        pruneInitialDefinitions(pending);
+      } catch {
+        /* Only pending creates depend on their verified payload. */
+      }
       generation += 1;
       state = "open";
       for (const durable of pending) void executeDurable(durable).catch(() => {});

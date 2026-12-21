@@ -3,14 +3,18 @@
 const { validModelCapabilities } = require("./chat-model-settings");
 const { validQuotaScope } = require("../core/oauth-account-quota");
 
-const {
-  validateChatServiceResult,
-} = require("./chat-service-protocol");
+const { validateChatServiceResult } = require("./chat-service-protocol");
 
 const PROFILE_SERVICE_METHODS = Object.freeze([
-  "profile.models.list", "profile.binding.models.list", "profile.auth.read", "profile.binding.auth.read",
-  "profile.capabilities.read", "profile.binding.capabilities.read",
-  "profile.bind", "profile.configure", "profile.clear",
+  "profile.models.list",
+  "profile.binding.models.list",
+  "profile.auth.read",
+  "profile.binding.auth.read",
+  "profile.capabilities.read",
+  "profile.binding.capabilities.read",
+  "profile.bind",
+  "profile.configure",
+  "profile.clear",
 ]);
 const PROFILE_SERVICE_METHOD_SET = new Set(PROFILE_SERVICE_METHODS);
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
@@ -43,36 +47,56 @@ const PUBLIC_MESSAGES = Object.freeze({
 
 function protocolError(code) {
   const safeCode = Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)
-    ? code : "INTERNAL_ERROR";
+    ? code
+    : "INTERNAL_ERROR";
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
   return error;
 }
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  )
+    return false;
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return (
+      descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    );
   });
 }
 
 function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validString(value, maxBytes, nullable = false) {
   if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validText(value, maxBytes) {
-  return typeof value === "string" && value.isWellFormed() && !value.includes("\0")
-    && Buffer.byteLength(value, "utf8") <= maxBytes;
+  return (
+    typeof value === "string" &&
+    value.isWellFormed() &&
+    !value.includes("\0") &&
+    Buffer.byteLength(value, "utf8") <= maxBytes
+  );
 }
 
 function validOpaqueId(value, nullable = false) {
@@ -80,10 +104,12 @@ function validOpaqueId(value, nullable = false) {
 }
 
 function cloneParams(value) {
-  return Object.fromEntries(Object.keys(value).map((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return [key, descriptor.value];
-  }));
+  return Object.fromEntries(
+    Object.keys(value).map((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return [key, descriptor.value];
+    }),
+  );
 }
 
 function validateProfileServiceParams(method, params) {
@@ -92,40 +118,74 @@ function validateProfileServiceParams(method, params) {
     // `source: "chatgpt"` reads only the ChatGPT catalog of a Profile that
     // offers several model sources (codex-session-provider).
     const sourced = method === "profile.models.list" && Object.hasOwn(params || {}, "source");
-    const withStatus = method === "profile.binding.models.list" && Object.hasOwn(params || {}, "includeSourceStatus");
-    if (!exactObject(params, ["profileId", "cursor", "limit", ...(method === "profile.binding.models.list" ? ["bindingId"] : []),
-      ...(sourced ? ["source"] : []), ...(withStatus ? ["includeSourceStatus"] : [])])
-      || (sourced && params.source !== "chatgpt") || (withStatus && params.includeSourceStatus !== true)
-      || !validOpaqueId(params.profileId) || !validString(params.cursor, 1024, true)
-      || (method === "profile.binding.models.list" && !validOpaqueId(params.bindingId))
-      || !Number.isSafeInteger(params.limit) || params.limit < 1 || params.limit > 100) {
+    const withStatus =
+      method === "profile.binding.models.list" &&
+      Object.hasOwn(params || {}, "includeSourceStatus");
+    if (
+      !exactObject(params, [
+        "profileId",
+        "cursor",
+        "limit",
+        ...(method === "profile.binding.models.list" ? ["bindingId"] : []),
+        ...(sourced ? ["source"] : []),
+        ...(withStatus ? ["includeSourceStatus"] : []),
+      ]) ||
+      (sourced && params.source !== "chatgpt") ||
+      (withStatus && params.includeSourceStatus !== true) ||
+      !validOpaqueId(params.profileId) ||
+      !validString(params.cursor, 1024, true) ||
+      (method === "profile.binding.models.list" && !validOpaqueId(params.bindingId)) ||
+      !Number.isSafeInteger(params.limit) ||
+      params.limit < 1 ||
+      params.limit > 100
+    ) {
       throw protocolError("INVALID_PARAMS");
     }
     return cloneParams(params);
   }
-  if (["profile.auth.read", "profile.binding.auth.read", "profile.capabilities.read", "profile.binding.capabilities.read"].includes(method)) {
+  if (
+    [
+      "profile.auth.read",
+      "profile.binding.auth.read",
+      "profile.capabilities.read",
+      "profile.binding.capabilities.read",
+    ].includes(method)
+  ) {
     const bound = method.startsWith("profile.binding.");
-    const scoped = method.endsWith(".auth.read") && Object.hasOwn(params || {}, "includeQuotaScope");
-    if (!exactObject(params, ["profileId", ...(bound ? ["bindingId"] : []), ...(scoped ? ["includeQuotaScope"] : [])])
-      || (scoped && params.includeQuotaScope !== true)
-      || !validOpaqueId(params.profileId)
-      || (bound && !validOpaqueId(params.bindingId))) {
+    const scoped =
+      method.endsWith(".auth.read") && Object.hasOwn(params || {}, "includeQuotaScope");
+    if (
+      !exactObject(params, [
+        "profileId",
+        ...(bound ? ["bindingId"] : []),
+        ...(scoped ? ["includeQuotaScope"] : []),
+      ]) ||
+      (scoped && params.includeQuotaScope !== true) ||
+      !validOpaqueId(params.profileId) ||
+      (bound && !validOpaqueId(params.bindingId))
+    ) {
       throw protocolError("INVALID_PARAMS");
     }
     return cloneParams(params);
   }
-  const fields = method === "profile.configure"
-    ? ["operationId", "profileId", "providerRef", "defaultModel", "secret", "createdAt"]
-    : ["operationId", "profileId", "providerRef", "defaultModel", "createdAt"];
-  if (!exactObject(params, fields) || !validOpaqueId(params.operationId)
-    || !validOpaqueId(params.profileId) || !validOpaqueId(params.providerRef, true)
-    || !validString(params.defaultModel, 512, method === "profile.clear")
-    || !Number.isSafeInteger(params.createdAt) || params.createdAt < 0
-    || (method === "profile.configure"
-      && (params.providerRef === null || !validString(params.secret, 64 * 1024)
-        || Buffer.byteLength(params.secret, "utf8") < 4))
-    || (method === "profile.clear"
-      && ((params.providerRef === null) !== (params.defaultModel === null)))) {
+  const fields =
+    method === "profile.configure"
+      ? ["operationId", "profileId", "providerRef", "defaultModel", "secret", "createdAt"]
+      : ["operationId", "profileId", "providerRef", "defaultModel", "createdAt"];
+  if (
+    !exactObject(params, fields) ||
+    !validOpaqueId(params.operationId) ||
+    !validOpaqueId(params.profileId) ||
+    !validOpaqueId(params.providerRef, true) ||
+    !validString(params.defaultModel, 512, method === "profile.clear") ||
+    !Number.isSafeInteger(params.createdAt) ||
+    params.createdAt < 0 ||
+    (method === "profile.configure" &&
+      (params.providerRef === null ||
+        !validString(params.secret, 64 * 1024) ||
+        Buffer.byteLength(params.secret, "utf8") < 4)) ||
+    (method === "profile.clear" && (params.providerRef === null) !== (params.defaultModel === null))
+  ) {
     throw protocolError("INVALID_PARAMS");
   }
   return cloneParams(params);
@@ -133,33 +193,55 @@ function validateProfileServiceParams(method, params) {
 
 function validateProfileServiceResult(method, result) {
   if (method === "profile.capabilities.read" || method === "profile.binding.capabilities.read") {
-    if (!exactObject(result, ["attachments", "resume", "compact", "steer"])
-      || !Array.isArray(result.attachments) || result.attachments.length > 3
-      || new Set(result.attachments).size !== result.attachments.length
-      || result.attachments.some(kind => !["image", "pdf", "file"].includes(kind))
-      || ["resume", "compact", "steer"].some(name => !["supported", "unsupported", "unverified"].includes(result[name]))) {
+    if (
+      !exactObject(result, ["attachments", "resume", "compact", "steer"]) ||
+      !Array.isArray(result.attachments) ||
+      result.attachments.length > 3 ||
+      new Set(result.attachments).size !== result.attachments.length ||
+      result.attachments.some((kind) => !["image", "pdf", "file"].includes(kind)) ||
+      ["resume", "compact", "steer"].some(
+        (name) => !["supported", "unsupported", "unverified"].includes(result[name]),
+      )
+    ) {
       throw protocolError("PROFILE_RESPONSE_INVALID");
     }
-    return { attachments: [...result.attachments], resume: result.resume, compact: result.compact, steer: result.steer };
+    return {
+      attachments: [...result.attachments],
+      resume: result.resume,
+      compact: result.compact,
+      steer: result.steer,
+    };
   }
   if (method === "profile.auth.read" || method === "profile.binding.auth.read") {
     const scoped = Object.hasOwn(result || {}, "quotaScope");
-    if (!exactObject(result, ["status", ...(scoped ? ["quotaScope"] : [])])
-      || !["authenticated", "unverified", "unauthenticated"].includes(result.status)
-      || (scoped && (result.status !== "authenticated"
-        || (result.quotaScope !== null && !validQuotaScope(result.quotaScope))))) {
+    if (
+      !exactObject(result, ["status", ...(scoped ? ["quotaScope"] : [])]) ||
+      !["authenticated", "unverified", "unauthenticated"].includes(result.status) ||
+      (scoped &&
+        (result.status !== "authenticated" ||
+          (result.quotaScope !== null && !validQuotaScope(result.quotaScope))))
+    ) {
       throw protocolError("PROFILE_RESPONSE_INVALID");
     }
     return { status: result.status, ...(scoped ? { quotaScope: result.quotaScope } : {}) };
   }
   if (method === "profile.models.list" || method === "profile.binding.models.list") {
-    const partial = method === "profile.binding.models.list" && Object.hasOwn(result || {}, "unavailableSource");
-    if (!exactObject(result, ["models", "nextCursor", "hasMore", ...(partial ? ["unavailableSource"] : [])])
-      || (partial && result.unavailableSource !== "ChatGPT")
-      || !Array.isArray(result.models) || result.models.length > 100
-      || !validString(result.nextCursor, 1024, true)
-      || typeof result.hasMore !== "boolean"
-      || result.hasMore !== (result.nextCursor !== null)) {
+    const partial =
+      method === "profile.binding.models.list" && Object.hasOwn(result || {}, "unavailableSource");
+    if (
+      !exactObject(result, [
+        "models",
+        "nextCursor",
+        "hasMore",
+        ...(partial ? ["unavailableSource"] : []),
+      ]) ||
+      (partial && result.unavailableSource !== "ChatGPT") ||
+      !Array.isArray(result.models) ||
+      result.models.length > 100 ||
+      !validString(result.nextCursor, 1024, true) ||
+      typeof result.hasMore !== "boolean" ||
+      result.hasMore !== (result.nextCursor !== null)
+    ) {
       throw protocolError("PROFILE_RESPONSE_INVALID");
     }
     const seen = new Set();
@@ -169,22 +251,36 @@ function validateProfileServiceResult(method, result) {
       const sourced = Object.hasOwn(model || {}, "modelProviderRef");
       const named = Object.hasOwn(model || {}, "sourceName");
       const absoluteSource = Object.hasOwn(model || {}, "sourceProviderRef");
-      const validSource = value => typeof value === "string"
-        && /^(?:@chatgpt|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u.test(value);
+      const validSource = (value) =>
+        typeof value === "string" && /^(?:@chatgpt|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/u.test(value);
       const key = `${sourced ? model.modelProviderRef : ""}\0${model?.id}`;
-      if (!exactObject(model, ["id", "displayName", "description", "isDefault",
-        ...(Object.hasOwn(model || {}, "inputTokenLimit") ? ["inputTokenLimit"] : []),
-        ...(Object.hasOwn(model || {}, "capabilities") ? ["capabilities"] : []),
-        ...(sourced ? ["modelProviderRef"] : []), ...(named ? ["sourceName"] : []),
-        ...(absoluteSource ? ["sourceProviderRef"] : [])])
-        || (Object.hasOwn(model || {}, "inputTokenLimit") && (!Number.isSafeInteger(model.inputTokenLimit) || model.inputTokenLimit <= 0))
-        || (Object.hasOwn(model || {}, "capabilities") && !validModelCapabilities(model.capabilities))
-        || (sourced && !validSource(model.modelProviderRef))
-        || (absoluteSource && (!validSource(model.sourceProviderRef) || (sourced && model.sourceProviderRef !== model.modelProviderRef)))
-        || (named && !validString(model.sourceName, 512))
-        || !validString(model.id, 512) || !validString(model.displayName, 512)
-        || !validText(model.description, 4096) || typeof model.isDefault !== "boolean"
-        || seen.has(key)) {
+      if (
+        !exactObject(model, [
+          "id",
+          "displayName",
+          "description",
+          "isDefault",
+          ...(Object.hasOwn(model || {}, "inputTokenLimit") ? ["inputTokenLimit"] : []),
+          ...(Object.hasOwn(model || {}, "capabilities") ? ["capabilities"] : []),
+          ...(sourced ? ["modelProviderRef"] : []),
+          ...(named ? ["sourceName"] : []),
+          ...(absoluteSource ? ["sourceProviderRef"] : []),
+        ]) ||
+        (Object.hasOwn(model || {}, "inputTokenLimit") &&
+          (!Number.isSafeInteger(model.inputTokenLimit) || model.inputTokenLimit <= 0)) ||
+        (Object.hasOwn(model || {}, "capabilities") &&
+          !validModelCapabilities(model.capabilities)) ||
+        (sourced && !validSource(model.modelProviderRef)) ||
+        (absoluteSource &&
+          (!validSource(model.sourceProviderRef) ||
+            (sourced && model.sourceProviderRef !== model.modelProviderRef))) ||
+        (named && !validString(model.sourceName, 512)) ||
+        !validString(model.id, 512) ||
+        !validString(model.displayName, 512) ||
+        !validText(model.description, 4096) ||
+        typeof model.isDefault !== "boolean" ||
+        seen.has(key)
+      ) {
         throw protocolError("PROFILE_RESPONSE_INVALID");
       }
       seen.add(key);
@@ -200,7 +296,12 @@ function validateProfileServiceResult(method, result) {
         ...(absoluteSource ? { sourceProviderRef: model.sourceProviderRef } : {}),
       };
     });
-    return { models, nextCursor: result.nextCursor, hasMore: result.hasMore, ...(partial ? { unavailableSource: "ChatGPT" } : {}) };
+    return {
+      models,
+      nextCursor: result.nextCursor,
+      hasMore: result.hasMore,
+      ...(partial ? { unavailableSource: "ChatGPT" } : {}),
+    };
   }
   if (!PROFILE_SERVICE_METHOD_SET.has(method) || !exactObject(result, ["profile"])) {
     throw protocolError("PROFILE_RESPONSE_INVALID");
@@ -220,10 +321,16 @@ function validateProfileServiceResult(method, result) {
 function mapProfileServiceError(error) {
   let code = null;
   try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && typeof descriptor.value === "string") code = descriptor.value;
+    const descriptor =
+      error && (typeof error === "object" || typeof error === "function")
+        ? Object.getOwnPropertyDescriptor(error, "code")
+        : null;
+    if (
+      descriptor &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      typeof descriptor.value === "string"
+    )
+      code = descriptor.value;
   } catch {}
   if (!Object.prototype.hasOwnProperty.call(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
   return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });

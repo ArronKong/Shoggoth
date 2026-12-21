@@ -14,12 +14,23 @@ export function usePinnedPageReorder(onSaveError: () => void) {
   useEffect(() => () => stopGesture.current?.(), []);
 
   function move(source: HTMLAnchorElement, target: HTMLAnchorElement, after: boolean) {
-    try { movePinnedPage(source.dataset.pinId!, target.dataset.pinId!, after); }
-    catch { onSaveError(); }
+    try {
+      movePinnedPage(source.dataset.pinId!, target.dataset.pinId!, after);
+    } catch {
+      onSaveError();
+    }
   }
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (
+      !event.isPrimary ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     stopGesture.current?.();
     suppressClick.current = false;
     const list = event.currentTarget;
@@ -35,13 +46,18 @@ export function usePinnedPageReorder(onSaveError: () => void) {
     const initialScroll = list.scrollTop;
     const initialTop = source.getBoundingClientRect().top;
     const grabOffset = startY - initialTop;
-    let x = startX, y = startY, to = from, frame = 0;
-    let active = false, moved = false;
+    let x = startX,
+      y = startY,
+      to = from,
+      frame = 0;
+    let active = false,
+      moved = false;
     const listeners = new AbortController();
     const capture = { signal: listeners.signal, capture: true };
     const listChanges = new MutationObserver(cancel);
     listChanges.observe(list, { childList: true });
-    const inside = (rect: DOMRect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    const inside = (rect: DOMRect) =>
+      x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 
     function place(autoScroll: boolean) {
       const bounds = list.getBoundingClientRect();
@@ -50,7 +66,10 @@ export function usePinnedPageReorder(onSaveError: () => void) {
         const delta = Math.max(0, y - bounds.bottom + edge) - Math.max(0, bounds.top + edge - y);
         list.scrollTop += Math.sign(delta) * Math.ceil(Math.abs(delta) / 3);
       }
-      const top = Math.max(bounds.top, Math.min(bounds.bottom - source.offsetHeight, y - grabOffset));
+      const top = Math.max(
+        bounds.top,
+        Math.min(bounds.bottom - source.offsetHeight, y - grabOffset),
+      );
       const dy = top - initialTop + list.scrollTop - initialScroll;
       source.style.translate = `0 ${dy}px`;
       const next = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / pitch)));
@@ -74,44 +93,93 @@ export function usePinnedPageReorder(onSaveError: () => void) {
       if (active) {
         delete list.dataset.reordering;
         delete source.dataset.dragging;
-        rows.forEach(row => row.style.removeProperty("translate"));
+        rows.forEach((row) => {
+          row.style.removeProperty("translate");
+        });
         if (source.hasPointerCapture(pointerId)) source.releasePointerCapture(pointerId);
       }
       stopGesture.current = undefined;
     }
     const hold = window.setTimeout(() => {
-      if (!source.isConnected || list.scrollTop !== initialScroll) { cancel(); return; }
+      if (!source.isConnected || list.scrollTop !== initialScroll) {
+        cancel();
+        return;
+      }
       active = true;
       suppressClick.current = true;
       list.dataset.reordering = "";
       source.dataset.dragging = "";
-      try { source.setPointerCapture(pointerId); } catch { cancel(); return; }
+      try {
+        source.setPointerCapture(pointerId);
+      } catch {
+        cancel();
+        return;
+      }
       frame = requestAnimationFrame(tick);
     }, HOLD_MS);
     stopGesture.current = cancel;
-    document.addEventListener("pointermove", e => {
-      if (e.pointerId !== pointerId) return;
-      x = e.clientX; y = e.clientY;
-      if (Math.hypot(x - startX, y - startY) > 7) moved = true;
-      if (!active && moved) { suppressClick.current = true; cancel(); }
-      else if (active) e.preventDefault();
-    }, capture);
-    document.addEventListener("pointerup", e => {
-      if (e.pointerId !== pointerId) return;
-      x = e.clientX; y = e.clientY;
-      const commit = active && moved && inside(list.getBoundingClientRect());
-      if (commit) place(false);
-      cancel();
-      if (commit && to !== from) move(source, rows[to], to > from);
-    }, capture);
-    document.addEventListener("pointercancel", e => { if (e.pointerId === pointerId) cancel(); }, capture);
+    document.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        x = e.clientX;
+        y = e.clientY;
+        if (Math.hypot(x - startX, y - startY) > 7) moved = true;
+        if (!active && moved) {
+          suppressClick.current = true;
+          cancel();
+        } else if (active) e.preventDefault();
+      },
+      capture,
+    );
+    document.addEventListener(
+      "pointerup",
+      (e) => {
+        if (e.pointerId !== pointerId) return;
+        x = e.clientX;
+        y = e.clientY;
+        const commit = active && moved && inside(list.getBoundingClientRect());
+        if (commit) place(false);
+        cancel();
+        if (commit && to !== from) move(source, rows[to], to > from);
+      },
+      capture,
+    );
+    document.addEventListener(
+      "pointercancel",
+      (e) => {
+        if (e.pointerId === pointerId) cancel();
+      },
+      capture,
+    );
     source.addEventListener("lostpointercapture", cancel, capture);
-    source.addEventListener("contextmenu", e => e.preventDefault(), capture);
-    document.addEventListener("touchmove", e => { if (active && e.cancelable) e.preventDefault(); }, { ...capture, passive: false });
-    document.addEventListener("keydown", e => { if (e.key === "Escape") { if (active) e.stopPropagation(); cancel(); } }, capture);
+    source.addEventListener("contextmenu", (e) => e.preventDefault(), capture);
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (active && e.cancelable) e.preventDefault();
+      },
+      { ...capture, passive: false },
+    );
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Escape") {
+          if (active) e.stopPropagation();
+          cancel();
+        }
+      },
+      capture,
+    );
     window.addEventListener("blur", cancel, { signal: listeners.signal });
     window.addEventListener("resize", cancel, capture);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); }, capture);
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) cancel();
+      },
+      capture,
+    );
   }
 
   function onClickCapture(event: MouseEvent<HTMLDivElement>) {
@@ -130,7 +198,10 @@ export function usePinnedPageReorder(onSaveError: () => void) {
     event.preventDefault();
     if (target instanceof HTMLAnchorElement) {
       move(source, target, down);
-      requestAnimationFrame(() => { source.focus({ preventScroll: true }); source.scrollIntoView({ block: "nearest" }); });
+      requestAnimationFrame(() => {
+        source.focus({ preventScroll: true });
+        source.scrollIntoView({ block: "nearest" });
+      });
     }
   }
   return { onPointerDown, onClickCapture, onKeyDown };

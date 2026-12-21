@@ -17,10 +17,18 @@ import { BackendRegistry } from "../app/core/backend-registry.js";
 import { AgentBackend } from "../app/core/agent-backend.js";
 
 class MockHermes extends AgentBackend {
-  get id() { return "hermes"; }
-  get name() { return "Hermes (mock)"; }
-  ownsAgentId(id) { return String(id).startsWith("hermes"); }
-  getAgents() { return [{ id: "hermes-default", name: "Hermes" }]; }
+  get id() {
+    return "hermes";
+  }
+  get name() {
+    return "Hermes (mock)";
+  }
+  ownsAgentId(id) {
+    return String(id).startsWith("hermes");
+  }
+  getAgents() {
+    return [{ id: "hermes-default", name: "Hermes" }];
+  }
   async sendMessage(_key, _msg, _runId, hooks) {
     hooks.delta("partial");
     hooks.final("partial reply");
@@ -30,11 +38,15 @@ class MockHermes extends AgentBackend {
 const upstream = createServer();
 const upstreamWss = new WebSocketServer({ server: upstream });
 upstreamWss.on("connection", (sock) => {
-  sock.send(JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "n1" } }));
+  sock.send(
+    JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "n1" } }),
+  );
   sock.on("message", (data) => {
     const frame = JSON.parse(data.toString());
     if (frame.type === "req" && frame.method === "connect") {
-      sock.send(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok" } }));
+      sock.send(
+        JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { type: "hello-ok" } }),
+      );
     }
   });
 });
@@ -43,10 +55,12 @@ await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
 const registry = new BackendRegistry();
 // This broadcast fixture has no credential Service; provide the same explicit
 // preparation dependency as the other isolated proxy-routing fixtures.
-registry.setChatSecretOwner({ async chatSecretRequest(action, input) {
-  if (action !== "prepare") throw new Error("Unexpected secret action");
-  return { text: input.text, references: [], version: 1 };
-} });
+registry.setChatSecretOwner({
+  async chatSecretRequest(action, input) {
+    if (action !== "prepare") throw new Error("Unexpected secret action");
+    return { text: input.text, references: [], version: 1 };
+  },
+});
 registry.register(new MockHermes());
 const proxy = await startProxyGateway({
   port: 0,
@@ -89,10 +103,18 @@ const notifierFinal = chatEvents(notifier.frames, "final");
 
 check("sender receives the final", senderFinal.length === 1);
 check("second connection (Notifier) also receives the final", notifierFinal.length === 1);
-check("final carries assistant text", notifierFinal[0]?.payload?.message?.content?.[0]?.text === "partial reply");
-check("final carries a timestamp (Notifier dedups on sessionKey:timestamp)",
-  typeof notifierFinal[0]?.payload?.message?.timestamp === "number");
-check("final carries the sessionKey", notifierFinal[0]?.payload?.sessionKey === "agent:hermes-default:main");
+check(
+  "final carries assistant text",
+  notifierFinal[0]?.payload?.message?.content?.[0]?.text === "partial reply",
+);
+check(
+  "final carries a timestamp (Notifier dedups on sessionKey:timestamp)",
+  typeof notifierFinal[0]?.payload?.message?.timestamp === "number",
+);
+check(
+  "final carries the sessionKey",
+  notifierFinal[0]?.payload?.sessionKey === "agent:hermes-default:main",
+);
 check("deltas stay on the originating socket", chatEvents(chatPage.frames, "delta").length === 1);
 check("deltas are NOT broadcast", chatEvents(notifier.frames, "delta").length === 0);
 

@@ -18,9 +18,7 @@ const http = require("node:http");
 const { encodeNativeChatFrames, isNativeTransfer } = require("./native-chat-ui-frames");
 const { randomUUID } = require("node:crypto");
 const { WebSocketServer, WebSocket } = require("ws");
-const {
-  normalizeFederationInputProvenance,
-} = require("../federation-chat-provenance");
+const { normalizeFederationInputProvenance } = require("../federation-chat-provenance");
 const { normalizeInteractiveRequestV1 } = require("./shoggoth-interaction-contract");
 const { createEndpointGenerationGuard } = require("./upstream-endpoint-generation");
 const { storageIssueCode } = require("../system-issue");
@@ -34,10 +32,12 @@ function safeParse(raw) {
 }
 
 function isPlainRecord(value) {
-  return value !== null
-    && typeof value === "object"
-    && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 const SAFE_BACKEND_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -60,9 +60,8 @@ function extractExplicitLoopbackPort(origin) {
 
 function normalizeAllowedPorts(allowedPorts) {
   if (allowedPorts === undefined || allowedPorts === null) return null;
-  const list = Array.isArray(allowedPorts) || allowedPorts instanceof Set
-    ? [...allowedPorts]
-    : [allowedPorts];
+  const list =
+    Array.isArray(allowedPorts) || allowedPorts instanceof Set ? [...allowedPorts] : [allowedPorts];
   const ports = new Set();
   for (const entry of list) {
     const port = Number(entry);
@@ -133,17 +132,30 @@ function createClientFrameSender() {
         if (backlog.frames >= MAX_SOCKET_FRAMES / 2 || backlog.bytes >= MAX_SOCKET_BYTES / 2) break;
         if (backlog.previews.get(key).frames) continue;
         backlog.gaps.delete(key);
-        send(socket, JSON.stringify({ type: "event", event: "session.message", payload: { sessionKey: key } }),
-          null, () => backlog.previews.delete(key));
+        send(
+          socket,
+          JSON.stringify({ type: "event", event: "session.message", payload: { sessionKey: key } }),
+          null,
+          () => backlog.previews.delete(key),
+        );
       }
-    } finally { backlog.signaling = false; }
+    } finally {
+      backlog.signaling = false;
+    }
   }
 
   function send(socket, frame, previewSessionKey, onFlushed) {
     if (socket.readyState !== WebSocket.OPEN) return;
     let backlog = clients.get(socket);
     if (!backlog) {
-      backlog = { frames: 0, bytes: 0, detached: false, previews: new Map(), gaps: new Set(), signaling: false };
+      backlog = {
+        frames: 0,
+        bytes: 0,
+        detached: false,
+        previews: new Map(),
+        gaps: new Set(),
+        signaling: false,
+      };
       clients.set(socket, backlog);
     }
     if (backlog.detached) return;
@@ -159,8 +171,12 @@ function createClientFrameSender() {
         backlog.previews.set(previewSessionKey, preview);
       }
       if (preview.gap) return;
-      if (preview.frames + frames.length > MAX_SESSION_PREVIEW_FRAMES || preview.bytes + bytes > MAX_SESSION_PREVIEW_BYTES
-        || backlog.frames + frames.length > MAX_SOCKET_FRAMES * 3 / 4 || backlog.bytes + bytes > MAX_SOCKET_BYTES * 3 / 4) {
+      if (
+        preview.frames + frames.length > MAX_SESSION_PREVIEW_FRAMES ||
+        preview.bytes + bytes > MAX_SESSION_PREVIEW_BYTES ||
+        backlog.frames + frames.length > (MAX_SOCKET_FRAMES * 3) / 4 ||
+        backlog.bytes + bytes > (MAX_SOCKET_BYTES * 3) / 4
+      ) {
         preview.gap = true;
         backlog.gaps.add(previewSessionKey);
         signalGaps(socket, backlog);
@@ -170,22 +186,41 @@ function createClientFrameSender() {
     // One bounded, locally encoded terminal/history transfer may exceed the
     // regular queue. Keep the original preview, control and slow-client limits
     // independent so a final reply does not suppress an approval behind it.
-    const large = !previewSessionKey && isNativeTransfer(frames)
-      && (frames.length > MAX_SOCKET_FRAMES || bytes > MAX_SOCKET_BYTES);
-    if (large ? backlog.largeTransfer : backlog.frames + frames.length > MAX_SOCKET_FRAMES
-      || (backlog.frames && backlog.bytes + bytes > MAX_SOCKET_BYTES)) {
+    const large =
+      !previewSessionKey &&
+      isNativeTransfer(frames) &&
+      (frames.length > MAX_SOCKET_FRAMES || bytes > MAX_SOCKET_BYTES);
+    if (
+      large
+        ? backlog.largeTransfer
+        : backlog.frames + frames.length > MAX_SOCKET_FRAMES ||
+          (backlog.frames && backlog.bytes + bytes > MAX_SOCKET_BYTES)
+    ) {
       backlog.detached = true;
       socket.close(1013, "Slow subscriber; reconnect for history");
       return;
     }
     if (large) backlog.largeTransfer = true;
-    else { backlog.frames += frames.length; backlog.bytes += bytes; }
-    if (preview) { preview.frames += frames.length; preview.bytes += bytes; }
+    else {
+      backlog.frames += frames.length;
+      backlog.bytes += bytes;
+    }
+    if (preview) {
+      preview.frames += frames.length;
+      preview.bytes += bytes;
+    }
     // ws flushes in order. Release the budget when the last fragment is written.
     const flushed = (error) => {
-      if (error) { backlog.detached = true; socket.terminate(); return; }
+      if (error) {
+        backlog.detached = true;
+        socket.terminate();
+        return;
+      }
       if (large) backlog.largeTransfer = false;
-      else { backlog.frames -= frames.length; backlog.bytes -= bytes; }
+      else {
+        backlog.frames -= frames.length;
+        backlog.bytes -= bytes;
+      }
       if (preview) {
         preview.frames -= frames.length;
         preview.bytes -= bytes;
@@ -197,8 +232,10 @@ function createClientFrameSender() {
     try {
       for (let i = 0; i < frames.length - 1; i++) socket.send(frames[i]);
       socket.send(frames[frames.length - 1], flushed);
+    } catch {
+      backlog.detached = true;
+      socket.terminate();
     }
-    catch { backlog.detached = true; socket.terminate(); }
   }
   return send;
 }
@@ -235,19 +272,22 @@ function targetAgentIdsOf(frame) {
 // backend's initial permission mode instead of only displaying it in the UI.
 function adaptModelHintsForOpenClaw(frame, raw, defaultPermissionMode) {
   if (
-    !frame
-    || (frame.method !== "sessions.patch" && frame.method !== "sessions.create")
-    || !frame.params
-    || typeof frame.params !== "object"
+    !frame ||
+    (frame.method !== "sessions.patch" && frame.method !== "sessions.create") ||
+    !frame.params ||
+    typeof frame.params !== "object"
   ) {
     return raw;
   }
   const hasProviderHint = Object.prototype.hasOwnProperty.call(frame.params, "modelProvider");
   const hasAcpHint = Object.prototype.hasOwnProperty.call(frame.params, "acpProviderRef");
-  const initializePermission = frame.method === "sessions.create"
-    && !frame.params.key && frame.params.fork !== true
-    && typeof defaultPermissionMode === "string" && defaultPermissionMode.length > 0
-    && !Object.prototype.hasOwnProperty.call(frame.params, "permissionMode");
+  const initializePermission =
+    frame.method === "sessions.create" &&
+    !frame.params.key &&
+    frame.params.fork !== true &&
+    typeof defaultPermissionMode === "string" &&
+    defaultPermissionMode.length > 0 &&
+    !Object.prototype.hasOwnProperty.call(frame.params, "permissionMode");
   if (!hasProviderHint && !hasAcpHint && !initializePermission) return raw;
   const params = { ...frame.params };
   // Persist the same initial mode the composer displays. Patches and explicit
@@ -284,9 +324,10 @@ function injectIntoAgentsList(resFrame, agents, isForeignNamespace) {
   }
   const payload = resFrame.payload;
   const rawExisting = Array.isArray(payload.agents) ? payload.agents : [];
-  const existing = typeof isForeignNamespace === "function"
-    ? rawExisting.filter((entry) => !(entry && entry.id && isForeignNamespace(entry.id)))
-    : rawExisting;
+  const existing =
+    typeof isForeignNamespace === "function"
+      ? rawExisting.filter((entry) => !(entry && entry.id && isForeignNamespace(entry.id)))
+      : rawExisting;
   const orphansDropped = existing.length !== rawExisting.length;
   const have = new Set(existing.map((entry) => entry && entry.id));
   const additions = agents
@@ -365,9 +406,12 @@ function injectIntoSessionsList(resFrame, rows, isForeignNamespace) {
   }
   const payload = resFrame.payload;
   const rawExisting = Array.isArray(payload.sessions) ? payload.sessions : [];
-  const existing = typeof isForeignNamespace === "function"
-    ? rawExisting.filter((row) => !(row && row.key && isForeignNamespace(agentIdFromSessionKey(row.key))))
-    : rawExisting;
+  const existing =
+    typeof isForeignNamespace === "function"
+      ? rawExisting.filter(
+          (row) => !(row && row.key && isForeignNamespace(agentIdFromSessionKey(row.key))),
+        )
+      : rawExisting;
   const orphansDropped = existing.length !== rawExisting.length;
   const have = new Set(existing.map((row) => row && row.key));
   const additions = rows.filter((row) => row && row.key && !have.has(row.key));
@@ -386,7 +430,9 @@ function injectIntoSessionsList(resFrame, rows, isForeignNamespace) {
 // synthesized OpenClaw-down response and union registry-reported starting rows.
 function markIncompleteListBackends(resFrame, backendIds) {
   if (!resFrame.ok || !resFrame.payload || typeof resFrame.payload !== "object") return resFrame;
-  const ids = new Set(Array.isArray(resFrame.payload.degradedBackends) ? resFrame.payload.degradedBackends : []);
+  const ids = new Set(
+    Array.isArray(resFrame.payload.degradedBackends) ? resFrame.payload.degradedBackends : [],
+  );
   for (const id of Array.isArray(backendIds) ? backendIds : []) {
     if (typeof id === "string" && id) ids.add(id);
   }
@@ -405,9 +451,8 @@ function readRegistrySessionSnapshot(registry, filter) {
   // Compatibility for small embedders/tests that provide the older rows-only
   // registry surface. Such a source cannot report incompleteness, but its rows
   // must continue to be injected.
-  const rows = typeof registry.aggregateSessions === "function"
-    ? registry.aggregateSessions(filter)
-    : [];
+  const rows =
+    typeof registry.aggregateSessions === "function" ? registry.aggregateSessions(filter) : [];
   return { rows: Array.isArray(rows) ? rows : [], incompleteBackends: [] };
 }
 
@@ -423,11 +468,12 @@ function createProxyListRequestTracker() {
       if (!frame?.id) return;
       if (frame.method === "agents.list") agents.add(frame.id);
       else if (frame.method === "models.list") {
-        const agentId = typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
+        const agentId =
+          typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
         models.set(frame.id, { agentId });
-      }
-      else if (frame.method === "sessions.list") {
-        const agentId = typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
+      } else if (frame.method === "sessions.list") {
+        const agentId =
+          typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
         sessions.set(frame.id, { agentId });
       }
     },
@@ -492,9 +538,10 @@ function startProxyGateway({
   upstreamRetryMs = 4000,
   upstreamHandshakeTimeoutMs = 8000,
 }) {
-  const resolvedAllowedPorts = allowedOriginPorts !== undefined
-    ? normalizeAllowedPorts(allowedOriginPorts)
-    : normalizeAllowedPorts(extractExplicitLoopbackPort(origin));
+  const resolvedAllowedPorts =
+    allowedOriginPorts !== undefined
+      ? normalizeAllowedPorts(allowedOriginPorts)
+      : normalizeAllowedPorts(extractExplicitLoopbackPort(origin));
   const server = http.createServer();
   const wss = new WebSocketServer({
     server,
@@ -507,7 +554,8 @@ function startProxyGateway({
   const connectionShutdowns = new Set();
   const connectionRetirements = new Set();
   const endpointGuard = createEndpointGenerationGuard({
-    getUrl: () => getUpstreamUrl?.() || "", getGeneration: getUpstreamGeneration,
+    getUrl: () => getUpstreamUrl?.() || "",
+    getGeneration: getUpstreamGeneration,
   });
   let closing = false;
   let closePromise = null;
@@ -550,8 +598,11 @@ function startProxyGateway({
   const forgetFederationRunPrompts = (backendId, sessionKey, runId) => {
     const forgotten = [];
     for (const [key, record] of federationPrompts) {
-      if (record.backendId === backendId
-        && record.sessionKey === sessionKey && record.runId === runId) {
+      if (
+        record.backendId === backendId &&
+        record.sessionKey === sessionKey &&
+        record.runId === runId
+      ) {
         federationPrompts.delete(key);
         forgotten.push(record);
       }
@@ -571,8 +622,11 @@ function startProxyGateway({
   };
   const deliverTerminal = (ws, raw, terminalKey) => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (typeof terminalKey !== "string" || terminalKey.length === 0
-      || Buffer.byteLength(terminalKey, "utf8") > 512) {
+    if (
+      typeof terminalKey !== "string" ||
+      terminalKey.length === 0 ||
+      Buffer.byteLength(terminalKey, "utf8") > 512
+    ) {
       sendNativeAware(ws, raw);
       return;
     }
@@ -640,70 +694,155 @@ function startProxyGateway({
     );
   };
   const federationActivityAgentIds = (event, sessionKey) => {
-    if (!Array.isArray(event?.agentIds) || event.agentIds.length === 0
-      || event.agentIds.length > 256) return null;
-    const agentIds = event.agentIds.filter((agentId) => typeof agentId === "string"
-      && agentId.length > 0 && agentId.isWellFormed() && !agentId.includes("\0")
-      && Buffer.byteLength(agentId, "utf8") <= 256);
+    if (
+      !Array.isArray(event?.agentIds) ||
+      event.agentIds.length === 0 ||
+      event.agentIds.length > 256
+    )
+      return null;
+    const agentIds = event.agentIds.filter(
+      (agentId) =>
+        typeof agentId === "string" &&
+        agentId.length > 0 &&
+        agentId.isWellFormed() &&
+        !agentId.includes("\0") &&
+        Buffer.byteLength(agentId, "utf8") <= 256,
+    );
     const targetAgentId = agentIdFromSessionKey(sessionKey);
     const targetBackend = targetAgentId === null ? null : registry?.route(targetAgentId);
-    if (targetAgentId === null || !agentIds.includes(targetAgentId)
-      || targetBackend?.id !== event.backendId) return null;
+    if (
+      targetAgentId === null ||
+      !agentIds.includes(targetAgentId) ||
+      targetBackend?.id !== event.backendId
+    )
+      return null;
     return agentIds;
   };
   const onBackendSessionActivity = (event) => {
     const activity = event?.activity;
     if (!activity) return;
     if (activity.kind === "sessions.changed" || activity.kind === "session.message") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 2
-        || typeof activity.sessionKey !== "string"
-        || federationActivityAgentIds(event, activity.sessionKey) === null) return;
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: activity.kind,
-        payload: { sessionKey: activity.sessionKey, backendId: event.backendId } }));
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 2 ||
+        typeof activity.sessionKey !== "string" ||
+        federationActivityAgentIds(event, activity.sessionKey) === null
+      )
+        return;
+      broadcastAuthenticated(
+        JSON.stringify({
+          type: "event",
+          event: activity.kind,
+          payload: { sessionKey: activity.sessionKey, backendId: event.backendId },
+        }),
+      );
       return;
     }
     if (activity.kind === "background.tasks.changed") {
       // Only "which conversation" is pushed; cards and reports are re-read
       // through /__api and chat.history.
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 2
-        || typeof activity.sessionKey !== "string"
-        || federationActivityAgentIds(event, activity.sessionKey) === null) return;
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: "background.tasks.changed",
-        payload: { sessionKey: activity.sessionKey, backendId: event.backendId } }));
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 2 ||
+        typeof activity.sessionKey !== "string" ||
+        federationActivityAgentIds(event, activity.sessionKey) === null
+      )
+        return;
+      broadcastAuthenticated(
+        JSON.stringify({
+          type: "event",
+          event: "background.tasks.changed",
+          payload: { sessionKey: activity.sessionKey, backendId: event.backendId },
+        }),
+      );
       return;
     }
     if (activity.kind === "background.tasks.approvals.changed") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 1
-        || registry.getBackend(event.backendId)?.getBackendDescriptor?.().surfaces?.agentHarness !== true) return;
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: "background.tasks.approvals.changed",
-        payload: { backendId: event.backendId } }));
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 1 ||
+        registry.getBackend(event.backendId)?.getBackendDescriptor?.().surfaces?.agentHarness !==
+          true
+      )
+        return;
+      broadcastAuthenticated(
+        JSON.stringify({
+          type: "event",
+          event: "background.tasks.approvals.changed",
+          payload: { backendId: event.backendId },
+        }),
+      );
       return;
     }
     if (activity.kind === "skills.changed") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 5
-        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(activity.agentId)
-        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(activity.noticeId)
-        || !["create", "patch", "pin", "unpin", "archive", "restore", "adopt", "revert", "edit", "withdraw",
-          "pending_review", "failed", "outcome_unknown"].includes(activity.change)
-        || typeof activity.attention !== "boolean"
-        || registry.getBackend(event.backendId)?.getBackendDescriptor?.().surfaces?.agentHarness !== true) return;
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: "skills.changed", payload: {
-        backendId: event.backendId, agentId: activity.agentId, noticeId: activity.noticeId,
-        change: activity.change, attention: activity.attention } })); return;
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 5 ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(activity.agentId) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(activity.noticeId) ||
+        ![
+          "create",
+          "patch",
+          "pin",
+          "unpin",
+          "archive",
+          "restore",
+          "adopt",
+          "revert",
+          "edit",
+          "withdraw",
+          "pending_review",
+          "failed",
+          "outcome_unknown",
+        ].includes(activity.change) ||
+        typeof activity.attention !== "boolean" ||
+        registry.getBackend(event.backendId)?.getBackendDescriptor?.().surfaces?.agentHarness !==
+          true
+      )
+        return;
+      broadcastAuthenticated(
+        JSON.stringify({
+          type: "event",
+          event: "skills.changed",
+          payload: {
+            backendId: event.backendId,
+            agentId: activity.agentId,
+            noticeId: activity.noticeId,
+            change: activity.change,
+            attention: activity.attention,
+          },
+        }),
+      );
+      return;
     }
     if (activity.kind === "group.changed") {
       // 群聊只推「哪个群变了」，内容由页面按 seq 经 /__api 增量拉取。
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 2
-        || typeof activity.groupId !== "string" || activity.groupId.length === 0
-        || !activity.groupId.isWellFormed() || Buffer.byteLength(activity.groupId, "utf8") > 128) return;
-      broadcastAuthenticated(JSON.stringify({ type: "event", event: "group.changed",
-        payload: { groupId: activity.groupId } }));
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 2 ||
+        typeof activity.groupId !== "string" ||
+        activity.groupId.length === 0 ||
+        !activity.groupId.isWellFormed() ||
+        Buffer.byteLength(activity.groupId, "utf8") > 128
+      )
+        return;
+      broadcastAuthenticated(
+        JSON.stringify({
+          type: "event",
+          event: "group.changed",
+          payload: { groupId: activity.groupId },
+        }),
+      );
       return;
     }
     if (activity.kind === "federation.chat.interaction.reset") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 1
-        || typeof event.backendId !== "string"
-        || registry?.getBackend(event.backendId)?.id !== event.backendId) return;
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 1 ||
+        typeof event.backendId !== "string" ||
+        registry?.getBackend(event.backendId)?.id !== event.backendId
+      )
+        return;
       const expired = [];
       for (const [key, record] of federationPrompts) {
         if (record.backendId !== event.backendId) continue;
@@ -711,72 +850,95 @@ function startProxyGateway({
         expired.push(record);
       }
       for (const record of expired) {
-        broadcastAuthenticated(JSON.stringify({
-          type: "event",
-          event: record.watchId ? "watch.interaction" : "chat",
-          payload: {
-            runId: record.runId,
-            sessionKey: record.sessionKey,
-            state: "promptExpire",
-            requestId: record.requestId,
-          },
-        }));
+        broadcastAuthenticated(
+          JSON.stringify({
+            type: "event",
+            event: record.watchId ? "watch.interaction" : "chat",
+            payload: {
+              runId: record.runId,
+              sessionKey: record.sessionKey,
+              state: "promptExpire",
+              requestId: record.requestId,
+            },
+          }),
+        );
       }
       return;
     }
     if (activity.kind === "federation.chat.interaction.clear") {
-      if (!isPlainRecord(activity) || Object.keys(activity).length !== 3
-        || typeof activity.runId !== "string" || activity.runId.length === 0
-        || !activity.runId.isWellFormed() || activity.runId.includes("\0")
-        || Buffer.byteLength(activity.runId, "utf8") > 128
-        || typeof activity.sessionKey !== "string" || activity.sessionKey.length === 0
-        || !activity.sessionKey.isWellFormed() || activity.sessionKey.includes("\0")
-        || Buffer.byteLength(activity.sessionKey, "utf8") > 512
-        || federationActivityAgentIds(event, activity.sessionKey) === null) return;
+      if (
+        !isPlainRecord(activity) ||
+        Object.keys(activity).length !== 3 ||
+        typeof activity.runId !== "string" ||
+        activity.runId.length === 0 ||
+        !activity.runId.isWellFormed() ||
+        activity.runId.includes("\0") ||
+        Buffer.byteLength(activity.runId, "utf8") > 128 ||
+        typeof activity.sessionKey !== "string" ||
+        activity.sessionKey.length === 0 ||
+        !activity.sessionKey.isWellFormed() ||
+        activity.sessionKey.includes("\0") ||
+        Buffer.byteLength(activity.sessionKey, "utf8") > 512 ||
+        federationActivityAgentIds(event, activity.sessionKey) === null
+      )
+        return;
       const forgotten = forgetFederationRunPrompts(
         event.backendId,
         activity.sessionKey,
         activity.runId,
       );
       for (const record of forgotten) {
-        broadcastAuthenticated(JSON.stringify({
-          type: "event",
-          event: record.watchId ? "watch.interaction" : "chat",
-          payload: {
-            runId: record.runId,
-            sessionKey: record.sessionKey,
-            state: "promptExpire",
-            requestId: record.requestId,
-          },
-        }));
+        broadcastAuthenticated(
+          JSON.stringify({
+            type: "event",
+            event: record.watchId ? "watch.interaction" : "chat",
+            payload: {
+              runId: record.runId,
+              sessionKey: record.sessionKey,
+              state: "promptExpire",
+              requestId: record.requestId,
+            },
+          }),
+        );
       }
       return;
     }
     if (activity.kind === "federation.chat.interaction") {
       const interaction = activity.interaction;
-      if (activity.watchId !== undefined && (typeof activity.watchId !== "string"
-        || !/^watch-[a-f0-9]{64}$/u.test(activity.watchId))) return;
+      if (
+        activity.watchId !== undefined &&
+        (typeof activity.watchId !== "string" || !/^watch-[a-f0-9]{64}$/u.test(activity.watchId))
+      )
+        return;
       // A watch can wait for consent while a separate user turn is streaming.
       // Keep the existing prompt contract but never mark that turn as waiting.
       const promptEvent = activity.watchId ? "watch.interaction" : "chat";
-      if (typeof activity.runId !== "string" || activity.runId.length === 0
-        || !activity.runId.isWellFormed() || activity.runId.includes("\0")
-        || Buffer.byteLength(activity.runId, "utf8") > 128
-        || typeof activity.sessionKey !== "string" || activity.sessionKey.length === 0
-        || !activity.sessionKey.isWellFormed() || activity.sessionKey.includes("\0")
-        || Buffer.byteLength(activity.sessionKey, "utf8") > 512
-        || !isPlainRecord(interaction)
-        || Object.keys(interaction).length !== 4
-        || !["phase", "eventType", "requestId", "payload"]
-          .every((key) => Object.prototype.hasOwnProperty.call(interaction, key))
-        || !["requested", "resolved"].includes(interaction.phase)
-        || !["approval", "prompt"].includes(interaction.eventType)
-        || typeof interaction.requestId !== "string"
-        || !SAFE_INTERACTION_ID.test(interaction.requestId)
-        || (interaction.phase === "requested"
-          && (!isPlainRecord(interaction.payload)
-            || interaction.payload.requestId !== interaction.requestId))
-        || (interaction.phase === "resolved" && interaction.payload !== null)) return;
+      if (
+        typeof activity.runId !== "string" ||
+        activity.runId.length === 0 ||
+        !activity.runId.isWellFormed() ||
+        activity.runId.includes("\0") ||
+        Buffer.byteLength(activity.runId, "utf8") > 128 ||
+        typeof activity.sessionKey !== "string" ||
+        activity.sessionKey.length === 0 ||
+        !activity.sessionKey.isWellFormed() ||
+        activity.sessionKey.includes("\0") ||
+        Buffer.byteLength(activity.sessionKey, "utf8") > 512 ||
+        !isPlainRecord(interaction) ||
+        Object.keys(interaction).length !== 4 ||
+        !["phase", "eventType", "requestId", "payload"].every((key) =>
+          Object.prototype.hasOwnProperty.call(interaction, key),
+        ) ||
+        !["requested", "resolved"].includes(interaction.phase) ||
+        !["approval", "prompt"].includes(interaction.eventType) ||
+        typeof interaction.requestId !== "string" ||
+        !SAFE_INTERACTION_ID.test(interaction.requestId) ||
+        (interaction.phase === "requested" &&
+          (!isPlainRecord(interaction.payload) ||
+            interaction.payload.requestId !== interaction.requestId)) ||
+        (interaction.phase === "resolved" && interaction.payload !== null)
+      )
+        return;
       const agentIds = federationActivityAgentIds(event, activity.sessionKey);
       if (agentIds === null) return;
       if (interaction.phase === "requested") {
@@ -829,40 +991,57 @@ function startProxyGateway({
           activity.runId,
           interaction.requestId,
         );
-        broadcastAuthenticated(JSON.stringify({
-          type: "event",
-          event: promptEvent,
-          payload: {
-            runId: activity.runId,
-            sessionKey: activity.sessionKey,
-            state: "promptExpire",
-            requestId: interaction.requestId,
-          },
-        }));
+        broadcastAuthenticated(
+          JSON.stringify({
+            type: "event",
+            event: promptEvent,
+            payload: {
+              runId: activity.runId,
+              sessionKey: activity.sessionKey,
+              state: "promptExpire",
+              requestId: interaction.requestId,
+            },
+          }),
+        );
       }
       return;
     }
-    if (activity.kind !== "federation.chat.terminal"
-      || typeof activity.runId !== "string" || activity.runId.length === 0
-      || !activity.runId.isWellFormed() || activity.runId.includes("\0")
-      || Buffer.byteLength(activity.runId, "utf8") > 256
-      || typeof activity.sessionKey !== "string" || activity.sessionKey.length === 0
-      || !activity.sessionKey.isWellFormed() || activity.sessionKey.includes("\0")
-      || Buffer.byteLength(activity.sessionKey, "utf8") > 512
-      || !["completed", "failed", "canceled", "interrupted", "skipped"].includes(activity.status)
-      || (activity.result !== null && (typeof activity.result !== "string"
-        || !activity.result.isWellFormed() || activity.result.includes("\0")
-        || Buffer.byteLength(activity.result, "utf8") > 32 * 1024))
-      || (activity.errorCode !== null && (typeof activity.errorCode !== "string"
-        || !/^[A-Z][A-Z0-9_]{0,63}$/u.test(activity.errorCode)))
-      || !Number.isSafeInteger(activity.finishedAt) || activity.finishedAt < 0) return;
+    if (
+      activity.kind !== "federation.chat.terminal" ||
+      typeof activity.runId !== "string" ||
+      activity.runId.length === 0 ||
+      !activity.runId.isWellFormed() ||
+      activity.runId.includes("\0") ||
+      Buffer.byteLength(activity.runId, "utf8") > 256 ||
+      typeof activity.sessionKey !== "string" ||
+      activity.sessionKey.length === 0 ||
+      !activity.sessionKey.isWellFormed() ||
+      activity.sessionKey.includes("\0") ||
+      Buffer.byteLength(activity.sessionKey, "utf8") > 512 ||
+      !["completed", "failed", "canceled", "interrupted", "skipped"].includes(activity.status) ||
+      (activity.result !== null &&
+        (typeof activity.result !== "string" ||
+          !activity.result.isWellFormed() ||
+          activity.result.includes("\0") ||
+          Buffer.byteLength(activity.result, "utf8") > 32 * 1024)) ||
+      (activity.errorCode !== null &&
+        (typeof activity.errorCode !== "string" ||
+          !/^[A-Z][A-Z0-9_]{0,63}$/u.test(activity.errorCode))) ||
+      !Number.isSafeInteger(activity.finishedAt) ||
+      activity.finishedAt < 0
+    )
+      return;
     if (federationActivityAgentIds(event, activity.sessionKey) === null) return;
     forgetFederationRunPrompts(event.backendId, activity.sessionKey, activity.runId);
     const payload = {
       runId: activity.runId,
       sessionKey: activity.sessionKey,
-      state: activity.status === "completed" ? "final"
-        : ["canceled", "interrupted"].includes(activity.status) ? "aborted" : "error",
+      state:
+        activity.status === "completed"
+          ? "final"
+          : ["canceled", "interrupted"].includes(activity.status)
+            ? "aborted"
+            : "error",
     };
     if (payload.state === "final" && activity.outputDisposition === "silent") {
       payload.outputDisposition = "silent";
@@ -872,7 +1051,8 @@ function startProxyGateway({
         content: [{ type: "text", text: activity.result || "" }],
         timestamp: activity.finishedAt,
         ...(["cron", "inspiration"].includes(activity.notificationCategory)
-          ? { shoggoth: { source: activity.notificationCategory } } : {}),
+          ? { shoggoth: { source: activity.notificationCategory } }
+          : {}),
       };
     } else {
       payload.errorMessage = activity.errorCode || "AGENT_OPERATION_FAILED";
@@ -889,7 +1069,11 @@ function startProxyGateway({
 
   wss.on("connection", (client) => {
     if (closing) {
-      try { client.terminate(); } catch { /* already closed */ }
+      try {
+        client.terminate();
+      } catch {
+        /* already closed */
+      }
       return;
     }
     clients.add(client);
@@ -898,14 +1082,19 @@ function startProxyGateway({
 
     const injectAgents = (frame, incompleteBackends = []) => {
       const snapshot = registry?.aggregateAgentSnapshot?.() ?? {
-        agents: registry?.aggregateAgents() ?? getInjectAgents?.() ?? [], incompleteBackends: [],
+        agents: registry?.aggregateAgents() ?? getInjectAgents?.() ?? [],
+        incompleteBackends: [],
       };
       rememberForeignAgents(snapshot.agents.map((agent) => agent?.id));
       // Foreign injection must not turn a malformed upstream roster into an
       // authoritative empty upstream partition.
-      if (frame.ok && !Array.isArray(frame.payload?.agents)) incompleteBackends = [...incompleteBackends, "openclaw"];
-      return injectIntoAgentsList(markIncompleteListBackends(frame,
-        [...incompleteBackends, ...snapshot.incompleteBackends]), snapshot.agents, claims);
+      if (frame.ok && !Array.isArray(frame.payload?.agents))
+        incompleteBackends = [...incompleteBackends, "openclaw"];
+      return injectIntoAgentsList(
+        markIncompleteListBackends(frame, [...incompleteBackends, ...snapshot.incompleteBackends]),
+        snapshot.agents,
+        claims,
+      );
     };
     const owns = (agentId) => {
       if (!agentId) return false;
@@ -994,7 +1183,14 @@ function startProxyGateway({
     let historyWatchSequence = 0;
     let clientWatchersClosed = false;
 
-    const createChatHooks = ({ sessionKey, runId, broadcastFinal, promptOwner, onFinal, onProgress }) => {
+    const createChatHooks = ({
+      sessionKey,
+      runId,
+      broadcastFinal,
+      promptOwner,
+      onFinal,
+      onProgress,
+    }) => {
       const chatEvent = (state, payload, terminalRunId = null) => {
         const rawEvent = JSON.stringify({
           type: "event",
@@ -1005,8 +1201,7 @@ function startProxyGateway({
           if (livePromptsBySession.get(sessionKey)?.owner === promptOwner) {
             livePromptsBySession.delete(sessionKey);
           }
-          const terminalKey = terminalRunId === null
-            ? null : `${sessionKey}\0${terminalRunId}`;
+          const terminalKey = terminalRunId === null ? null : `${sessionKey}\0${terminalRunId}`;
           if (broadcastFinal) broadcastTerminal(rawEvent, terminalKey);
           else deliverTerminal(client, rawEvent, terminalKey);
           if (state === "final" && !payload.message?.errorCode && !payload.message?.errorMessage) {
@@ -1032,8 +1227,10 @@ function startProxyGateway({
         },
         promptExpire: (data) => {
           const live = livePromptsBySession.get(sessionKey);
-          if (live?.owner === promptOwner
-            && (!data?.requestId || live.prompt?.requestId === data.requestId)) {
+          if (
+            live?.owner === promptOwner &&
+            (!data?.requestId || live.prompt?.requestId === data.requestId)
+          ) {
             livePromptsBySession.delete(sessionKey);
           }
           chatEvent("promptExpire", { requestId: data?.requestId });
@@ -1043,52 +1240,65 @@ function startProxyGateway({
 
     const queueSessionWatcher = (backend, sessionKey, generation, history) => {
       const priorTask = sessionWatcherTasks.get(sessionKey) || Promise.resolve();
-      const task = priorTask.catch(() => {}).then(async () => {
-        if (clientWatchersClosed
-          || historyWatchGenerations.get(sessionKey) !== generation
-          || typeof backend?.watchSession !== "function") return;
-        const sends = [...(sessionSendObservers.get(sessionKey) || [])];
-        // A history refresh may arrive while this SAME browser still owns the
-        // live chat.send observer (for example session.message revalidation or
-        // a manual refresh). It is a read, not a handoff: cancelling the send
-        // observer here strands prompt/tool/delta events until another history
-        // load happens. Let the live observer finish, then attach recovery.
-        await Promise.allSettled(sends.map((send) => send.promise));
-        if (clientWatchersClosed
-          || historyWatchGenerations.get(sessionKey) !== generation) return;
-        const previous = sessionWatchers.get(sessionKey);
-        if (previous) {
-          previous.controller.abort();
-          await previous.promise.catch(() => {});
-        }
-        if (clientWatchersClosed
-          || historyWatchGenerations.get(sessionKey) !== generation
-          || typeof backend?.watchSession !== "function") return;
+      const task = priorTask
+        .catch(() => {})
+        .then(async () => {
+          if (
+            clientWatchersClosed ||
+            historyWatchGenerations.get(sessionKey) !== generation ||
+            typeof backend?.watchSession !== "function"
+          )
+            return;
+          const sends = [...(sessionSendObservers.get(sessionKey) || [])];
+          // A history refresh may arrive while this SAME browser still owns the
+          // live chat.send observer (for example session.message revalidation or
+          // a manual refresh). It is a read, not a handoff: cancelling the send
+          // observer here strands prompt/tool/delta events until another history
+          // load happens. Let the live observer finish, then attach recovery.
+          await Promise.allSettled(sends.map((send) => send.promise));
+          if (clientWatchersClosed || historyWatchGenerations.get(sessionKey) !== generation)
+            return;
+          const previous = sessionWatchers.get(sessionKey);
+          if (previous) {
+            previous.controller.abort();
+            await previous.promise.catch(() => {});
+          }
+          if (
+            clientWatchersClosed ||
+            historyWatchGenerations.get(sessionKey) !== generation ||
+            typeof backend?.watchSession !== "function"
+          )
+            return;
 
-        const controller = new AbortController();
-        const promptOwner = {};
-        const hooks = createChatHooks({
-          sessionKey, runId: undefined, broadcastFinal: false, promptOwner,
-        });
-        const entry = { controller, promise: null };
-        entry.promise = Promise.resolve()
-          .then(() => backend.watchSession(sessionKey, hooks, { signal: controller.signal, history }))
-          .catch(() => {
-            if (!controller.signal.aborted && !clientWatchersClosed) {
-              hooks.status({ kind: "needs_verification", text: "needs_verification" });
-            }
-          })
-          .finally(() => {
-            if (livePromptsBySession.get(sessionKey)?.owner === promptOwner) {
-              livePromptsBySession.delete(sessionKey);
-            }
-            if (sessionWatchers.get(sessionKey) === entry) sessionWatchers.delete(sessionKey);
-            if (historyWatchGenerations.get(sessionKey) === generation) {
-              historyWatchGenerations.delete(sessionKey);
-            }
+          const controller = new AbortController();
+          const promptOwner = {};
+          const hooks = createChatHooks({
+            sessionKey,
+            runId: undefined,
+            broadcastFinal: false,
+            promptOwner,
           });
-        sessionWatchers.set(sessionKey, entry);
-      });
+          const entry = { controller, promise: null };
+          entry.promise = Promise.resolve()
+            .then(() =>
+              backend.watchSession(sessionKey, hooks, { signal: controller.signal, history }),
+            )
+            .catch(() => {
+              if (!controller.signal.aborted && !clientWatchersClosed) {
+                hooks.status({ kind: "needs_verification", text: "needs_verification" });
+              }
+            })
+            .finally(() => {
+              if (livePromptsBySession.get(sessionKey)?.owner === promptOwner) {
+                livePromptsBySession.delete(sessionKey);
+              }
+              if (sessionWatchers.get(sessionKey) === entry) sessionWatchers.delete(sessionKey);
+              if (historyWatchGenerations.get(sessionKey) === generation) {
+                historyWatchGenerations.delete(sessionKey);
+              }
+            });
+          sessionWatchers.set(sessionKey, entry);
+        });
       sessionWatcherTasks.set(sessionKey, task);
       task.finally(() => {
         if (sessionWatcherTasks.get(sessionKey) === task) sessionWatcherTasks.delete(sessionKey);
@@ -1096,7 +1306,16 @@ function startProxyGateway({
     };
 
     const startSendObserver = (
-      backend, sessionKey, message, runId, hooks, promptOwner, attachments, inputProvenance, expectedModel, onFinal,
+      backend,
+      sessionKey,
+      message,
+      runId,
+      hooks,
+      promptOwner,
+      attachments,
+      inputProvenance,
+      expectedModel,
+      onFinal,
     ) => {
       // A new send takes over this client's session stream. Invalidate queued
       // history watchers and locally cancel/await any previous send observer;
@@ -1115,64 +1334,75 @@ function startProxyGateway({
       const entries = sessionSendObservers.get(sessionKey) || new Set();
       entries.add(entry);
       sessionSendObservers.set(sessionKey, entries);
-      entry.promise = Promise.resolve().then(async () => {
-        for (const previous of previousSends) previous.controller.abort();
-        await Promise.allSettled(previousSends.map((previous) => previous.promise));
-        if (previousWatcherTask) await previousWatcherTask.catch(() => {});
-        if (previousWatcher) {
-          previousWatcher.controller.abort();
-          await previousWatcher.promise.catch(() => {});
-        }
-        if (historyWatchGenerations.get(sessionKey) === nextGeneration) {
-          historyWatchGenerations.delete(sessionKey);
-        }
-        if (controller.signal.aborted || clientWatchersClosed) return;
-        await backend.sendMessage(
-          sessionKey,
-          message,
-          runId,
-          hooks,
-          { attachments, inputProvenance,
+      entry.promise = Promise.resolve()
+        .then(async () => {
+          for (const previous of previousSends) previous.controller.abort();
+          await Promise.allSettled(previousSends.map((previous) => previous.promise));
+          if (previousWatcherTask) await previousWatcherTask.catch(() => {});
+          if (previousWatcher) {
+            previousWatcher.controller.abort();
+            await previousWatcher.promise.catch(() => {});
+          }
+          if (historyWatchGenerations.get(sessionKey) === nextGeneration) {
+            historyWatchGenerations.delete(sessionKey);
+          }
+          if (controller.signal.aborted || clientWatchersClosed) return;
+          await backend.sendMessage(sessionKey, message, runId, hooks, {
+            attachments,
+            inputProvenance,
             ...(expectedModel !== undefined ? { expectedModel } : {}),
             signal: controller.signal,
-            onAccepted: hooks.accepted },
-        );
-      }).catch((error) => {
-        if (!controller.signal.aborted && !clientWatchersClosed) {
-          hooks.error(error && error.message ? error.message : String(error), {
-            code: error?.code,
-            ...(error?.admissionAccepted === false ? { admissionAccepted: false } : {}),
-            ...(error?.receiptUncertain === true ? { receiptUncertain: true } : {}),
+            onAccepted: hooks.accepted,
           });
-        }
-      }).finally(() => {
-        onFinal?.(); // Release a live observer even on a cancelled send with no final.
-        if (livePromptsBySession.get(sessionKey)?.owner === promptOwner) {
-          livePromptsBySession.delete(sessionKey);
-        }
-        entries.delete(entry);
-        if (entries.size === 0 && sessionSendObservers.get(sessionKey) === entries) {
-          sessionSendObservers.delete(sessionKey);
-        }
-        if (historyWatchGenerations.get(sessionKey) === nextGeneration) {
-          historyWatchGenerations.delete(sessionKey);
-        }
-        // The terminal belongs to the submitted operation. Some runtimes can
-        // then wake the same session themselves (background command results,
-        // queued notifications). Keep those observations on a separate stream
-        // with no inherited runId, even if an error did not trigger a history read.
-        let observeAfterSend = false;
-        try { observeAfterSend = backend.getChatCapabilities?.(agentIdFromSessionKey(sessionKey))?.observeAfterSend === true; }
-        catch { /* capability failure cannot reopen the settled send */ }
-        if (!clientWatchersClosed && !controller.signal.aborted && entries.size === 0
-          && !sessionSendObservers.has(sessionKey) && !historyWatchGenerations.has(sessionKey)
-          && historyWatchGenerations.size < MAX_CLIENT_HISTORY_WATCHES
-          && typeof backend.watchSession === "function" && observeAfterSend) {
-          const generation = ++historyWatchSequence;
-          historyWatchGenerations.set(sessionKey, generation);
-          queueSessionWatcher(backend, sessionKey, generation);
-        }
-      });
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted && !clientWatchersClosed) {
+            hooks.error(error && error.message ? error.message : String(error), {
+              code: error?.code,
+              ...(error?.admissionAccepted === false ? { admissionAccepted: false } : {}),
+              ...(error?.receiptUncertain === true ? { receiptUncertain: true } : {}),
+            });
+          }
+        })
+        .finally(() => {
+          onFinal?.(); // Release a live observer even on a cancelled send with no final.
+          if (livePromptsBySession.get(sessionKey)?.owner === promptOwner) {
+            livePromptsBySession.delete(sessionKey);
+          }
+          entries.delete(entry);
+          if (entries.size === 0 && sessionSendObservers.get(sessionKey) === entries) {
+            sessionSendObservers.delete(sessionKey);
+          }
+          if (historyWatchGenerations.get(sessionKey) === nextGeneration) {
+            historyWatchGenerations.delete(sessionKey);
+          }
+          // The terminal belongs to the submitted operation. Some runtimes can
+          // then wake the same session themselves (background command results,
+          // queued notifications). Keep those observations on a separate stream
+          // with no inherited runId, even if an error did not trigger a history read.
+          let observeAfterSend = false;
+          try {
+            observeAfterSend =
+              backend.getChatCapabilities?.(agentIdFromSessionKey(sessionKey))?.observeAfterSend ===
+              true;
+          } catch {
+            /* capability failure cannot reopen the settled send */
+          }
+          if (
+            !clientWatchersClosed &&
+            !controller.signal.aborted &&
+            entries.size === 0 &&
+            !sessionSendObservers.has(sessionKey) &&
+            !historyWatchGenerations.has(sessionKey) &&
+            historyWatchGenerations.size < MAX_CLIENT_HISTORY_WATCHES &&
+            typeof backend.watchSession === "function" &&
+            observeAfterSend
+          ) {
+            const generation = ++historyWatchSequence;
+            historyWatchGenerations.set(sessionKey, generation);
+            queueSessionWatcher(backend, sessionKey, generation);
+          }
+        });
       return entry.promise;
     };
 
@@ -1219,41 +1449,55 @@ function startProxyGateway({
         authed = true;
         authenticatedClients.add(client);
         connectReqIds.delete(frame.id);
-        sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { degraded: true } }));
+        sendToClient(
+          JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { degraded: true } }),
+        );
         replayFederationPrompts();
         return;
       }
       if (frame.method === "agents.list") {
         sendToClient(
           JSON.stringify(
-            injectAgents({ type: "res", id: frame.id, ok: true, payload: { agents: [] } },
-              upstreamConfigured ? ["openclaw"] : []),
+            injectAgents(
+              { type: "res", id: frame.id, ok: true, payload: { agents: [] } },
+              upstreamConfigured ? ["openclaw"] : [],
+            ),
           ),
         );
         return;
       }
       if (frame.method === "models.list") {
-        const agentIdParam = typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
+        const agentIdParam =
+          typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
         let choices = [];
         if (!agentIdParam) choices = registry?.aggregateModels() ?? [];
         else {
           const backend = registry?.route(agentIdParam);
           if (backend?.getModelChoices) {
-            try { choices = backend.getModelChoices() ?? []; } catch { choices = []; }
+            try {
+              choices = backend.getModelChoices() ?? [];
+            } catch {
+              choices = [];
+            }
           }
         }
         sendToClient(
           JSON.stringify(
-            injectIntoModelsList({ type: "res", id: frame.id, ok: true, payload: { models: [] } }, choices),
+            injectIntoModelsList(
+              { type: "res", id: frame.id, ok: true, payload: { models: [] } },
+              choices,
+            ),
           ),
         );
         return;
       }
       if (frame.method === "sessions.list") {
-        const agentIdParam = typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
+        const agentIdParam =
+          typeof frame.params?.agentId === "string" ? frame.params.agentId : undefined;
         let snapshot = { rows: [], incompleteBackends: [] };
         if (!agentIdParam) snapshot = readRegistrySessionSnapshot(registry);
-        else if (registry?.route(agentIdParam)) snapshot = readRegistrySessionSnapshot(registry, { agentId: agentIdParam });
+        else if (registry?.route(agentIdParam))
+          snapshot = readRegistrySessionSnapshot(registry, { agentId: agentIdParam });
         // 这份列表是本地合成的：上游不可达时 OpenClaw 的会话行**整段缺席**。据实报出缺席
         // 名单，UI 才能保留那些行的上一份快照——否则网关一重启 agent 整组蒸发，连
         // localStorage 缓存都被这份残缺列表覆盖（重开 app 也看不到）。主动断开时
@@ -1285,7 +1529,11 @@ function startProxyGateway({
     // lists on this event, so degraded entry/exit reflects without a reload.
     const notifyAgentsChanged = () => {
       sendToClient(
-        JSON.stringify({ type: "event", event: "agents.changed", payload: { backendId: "openclaw" } }),
+        JSON.stringify({
+          type: "event",
+          event: "agents.changed",
+          payload: { backendId: "openclaw" },
+        }),
       );
     };
 
@@ -1294,10 +1542,18 @@ function startProxyGateway({
       if (frame?.type !== "req") return;
       listRequestTracker.forget(frame.id);
       connectReqIds.delete(frame.id);
-      sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-        code: "UPSTREAM_CHANGED", message: "后台连接已切换，消息未发送，请在后台就绪后重试",
-        admissionAccepted: false,
-      } }));
+      sendToClient(
+        JSON.stringify({
+          type: "res",
+          id: frame.id,
+          ok: false,
+          error: {
+            code: "UPSTREAM_CHANGED",
+            message: "后台连接已切换，消息未发送，请在后台就绪后重试",
+            admissionAccepted: false,
+          },
+        }),
+      );
     };
 
     const enterDegraded = (retiring = false) => {
@@ -1305,34 +1561,45 @@ function startProxyGateway({
       upstreamDown = true;
       for (const control of hostControlRequests.values()) {
         clearTimeout(control.timer);
-        control.reject(Object.assign(new Error("后台查询连接已中断"), { code: "UPSTREAM_NEEDS_VERIFICATION" }));
+        control.reject(
+          Object.assign(new Error("后台查询连接已中断"), { code: "UPSTREAM_NEEDS_VERIFICATION" }),
+        );
       }
       hostControlRequests.clear();
       steeringRequests.clear();
       steeringRuns.clear();
       for (const id of sentUpstreamRequests.keys()) {
         listRequestTracker.forget(id);
-        sendToClient(JSON.stringify({ type: "res", id, ok: false, error: {
-          code: "UPSTREAM_NEEDS_VERIFICATION",
-          message: "后台连接中断，原操作需要核实，不能自动重发",
-          receiptUncertain: true,
-        } }));
+        sendToClient(
+          JSON.stringify({
+            type: "res",
+            id,
+            ok: false,
+            error: {
+              code: "UPSTREAM_NEEDS_VERIFICATION",
+              message: "后台连接中断，原操作需要核实，不能自动重发",
+              receiptUncertain: true,
+            },
+          }),
+        );
       }
       sentUpstreamRequests.clear();
       // The gateway normally OPENS the handshake; without one the broker sits on
       // its connect timeout and kills the browser socket. Synthesize the challenge
       // ourselves — an already-authed broker re-answers it, which is harmlessly
       // idempotent (its `connect` gets an ok from answerDegraded).
-      if (!wasDown || retiring) sendToClient(
-        JSON.stringify({
-          type: "event",
-          event: "connect.challenge",
-          payload: { nonce: `degraded-${Date.now().toString(36)}`, degraded: true },
-        }),
-      );
+      if (!wasDown || retiring)
+        sendToClient(
+          JSON.stringify({
+            type: "event",
+            event: "connect.challenge",
+            payload: { nonce: `degraded-${Date.now().toString(36)}`, degraded: true },
+          }),
+        );
       while (backlog.length) {
         const queued = backlog.shift();
-        if (retiring && safeParse(queued.data.toString())?.method !== "connect") rejectUnsent(queued.data);
+        if (retiring && safeParse(queued.data.toString())?.method !== "connect")
+          rejectUnsent(queued.data);
         else answerDegraded(queued.data);
       }
       if (!wasDown || retiring) notifyAgentsChanged();
@@ -1348,7 +1615,10 @@ function startProxyGateway({
       upstreamBinding = null;
       upstreamReady = false;
       reconnecting = false;
-      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       clearReconnectHandshakeDeadline();
       for (const held of pendingSessionMessage.values()) clearTimeout(held.timer);
       pendingSessionMessage.clear();
@@ -1356,7 +1626,11 @@ function startProxyGateway({
       enterDegraded(true);
       listRequestTracker.clear();
       connectReqIds.clear();
-      try { retired?.terminate(); } catch { /* already closed */ }
+      try {
+        retired?.terminate();
+      } catch {
+        /* already closed */
+      }
       scheduleUpstreamRetry();
     };
     connectionRetirements.add(retireUpstream);
@@ -1376,47 +1650,74 @@ function startProxyGateway({
       }
       if (frame?.type === "req" && frame.method !== "connect") {
         if (sentUpstreamRequests.size >= 1024 && !sentUpstreamRequests.has(frame.id)) {
-          sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-            code: "UPSTREAM_BUSY", message: "后台待确认请求过多，请稍后重试", admissionAccepted: false,
-          } }));
+          sendToClient(
+            JSON.stringify({
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: {
+                code: "UPSTREAM_BUSY",
+                message: "后台待确认请求过多，请稍后重试",
+                admissionAccepted: false,
+              },
+            }),
+          );
           return false;
         }
-        sentUpstreamRequests.set(frame.id, { method: frame.method,
-          ...(frame.method === "chat.send" ? {
-            sessionKey: frame.params?.sessionKey, runId: frame.params?.idempotencyKey,
-          } : {}) });
+        sentUpstreamRequests.set(frame.id, {
+          method: frame.method,
+          ...(frame.method === "chat.send"
+            ? {
+                sessionKey: frame.params?.sessionKey,
+                runId: frame.params?.idempotencyKey,
+              }
+            : {}),
+        });
       }
-      try { upstream.send(data); return true; }
-      catch { retireUpstream(); return false; }
+      try {
+        upstream.send(data);
+        return true;
+      } catch {
+        retireUpstream();
+        return false;
+      }
     };
 
     const sendToUpstream = (data) => {
       const frame = safeParse(data.toString());
       if (upstream && !endpointGuard.isCurrent(upstreamBinding)) {
-          retireUpstream();
+        retireUpstream();
         rejectUnsent(data);
         return false;
       }
       let leaveAdmission = null;
-      if (frame?.type === "req" && OPENCLAW_START_RPC_METHOD_SET.has(frame.method) && workAdmissionGate) {
+      if (
+        frame?.type === "req" &&
+        OPENCLAW_START_RPC_METHOD_SET.has(frame.method) &&
+        workAdmissionGate
+      ) {
         try {
           leaveAdmission = workAdmissionGate.enter("openclaw", frame.method);
         } catch (error) {
           if (error?.code === "gateway_draining") {
-            sendToClient(JSON.stringify({
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "GATEWAY_DRAINING", message: error.message },
+              }),
+            );
+            return false;
+          }
+          sendToClient(
+            JSON.stringify({
               type: "res",
               id: frame.id,
               ok: false,
-              error: { code: "GATEWAY_DRAINING", message: error.message },
-            }));
-            return false;
-          }
-          sendToClient(JSON.stringify({
-            type: "res",
-            id: frame.id,
-            ok: false,
-            error: { code: "ADMISSION_ERROR", message: "工作入口检查失败" },
-          }));
+              error: { code: "ADMISSION_ERROR", message: "工作入口检查失败" },
+            }),
+          );
           return false;
         }
       }
@@ -1446,25 +1747,36 @@ function startProxyGateway({
     // Recovery queries use this browser's authenticated Host.
     // A second backend socket may have a different receipt owner.
     const requestHostControl = (method, params, expectedSocket = upstream) => {
-      if (!currentUpstream() || !authed || upstreamDown || !upstreamReady || upstream?.readyState !== WebSocket.OPEN
-        || upstream !== expectedSocket
-        || hostControlRequests.size >= 128
-        || !["chat.history", "agent.wait"].includes(method)) {
-        return Promise.reject(Object.assign(new Error("后台查询宿主暂不可用"), { code: "UPSTREAM_NEEDS_VERIFICATION" }));
+      if (
+        !currentUpstream() ||
+        !authed ||
+        upstreamDown ||
+        !upstreamReady ||
+        upstream?.readyState !== WebSocket.OPEN ||
+        upstream !== expectedSocket ||
+        hostControlRequests.size >= 128 ||
+        !["chat.history", "agent.wait"].includes(method)
+      ) {
+        return Promise.reject(
+          Object.assign(new Error("后台查询宿主暂不可用"), { code: "UPSTREAM_NEEDS_VERIFICATION" }),
+        );
       }
       const id = `host-control-${randomUUID()}`;
       return new Promise((resolve, reject) => {
         const entry = { resolve, reject, socket: upstream, timer: null };
         entry.timer = setTimeout(() => {
           hostControlRequests.delete(id);
-          reject(Object.assign(new Error("后台查询超时，原结果仍待核实"), { code: "UPSTREAM_NEEDS_VERIFICATION" }));
+          reject(
+            Object.assign(new Error("后台查询超时，原结果仍待核实"), {
+              code: "UPSTREAM_NEEDS_VERIFICATION",
+            }),
+          );
         }, 10_000);
         hostControlRequests.set(id, entry);
         try {
           if (!currentUpstream()) return;
           upstream.send(JSON.stringify({ type: "req", id, method, params }));
-        }
-        catch (error) {
+        } catch (error) {
           clearTimeout(entry.timer);
           hostControlRequests.delete(id);
           reject(error);
@@ -1510,17 +1822,24 @@ function startProxyGateway({
         upstream = sock;
         reconnecting = true;
         clearReconnectHandshakeDeadline();
-        reconnectHandshakeTimer = setTimeout(() => {
-          if (sock !== upstream || !reconnecting) return;
-          // 上游 TCP 已连通但始终不发 challenge/hello-ok：主动放弃并重试，
-          // 不能让 reconnecting 永久占住这个浏览器连接。
-          reconnectHandshakeTimer = null;
-          upstream = null;
-          upstreamReady = false;
-          reconnecting = false;
-          try { sock.terminate(); } catch { /* 已关闭 */ }
-          scheduleUpstreamRetry();
-        }, Math.max(10, Number(upstreamHandshakeTimeoutMs) || 8000));
+        reconnectHandshakeTimer = setTimeout(
+          () => {
+            if (sock !== upstream || !reconnecting) return;
+            // 上游 TCP 已连通但始终不发 challenge/hello-ok：主动放弃并重试，
+            // 不能让 reconnecting 永久占住这个浏览器连接。
+            reconnectHandshakeTimer = null;
+            upstream = null;
+            upstreamReady = false;
+            reconnecting = false;
+            try {
+              sock.terminate();
+            } catch {
+              /* 已关闭 */
+            }
+            scheduleUpstreamRetry();
+          },
+          Math.max(10, Number(upstreamHandshakeTimeoutMs) || 8000),
+        );
         if (typeof reconnectHandshakeTimer.unref === "function") reconnectHandshakeTimer.unref();
       }, upstreamRetryMs);
     };
@@ -1546,7 +1865,8 @@ function startProxyGateway({
         while (backlog.length) {
           // 排队后才开始 drain 的启动请求必须在真正转发时重新过 gate，不能绕过关闭窗口。
           const queued = backlog.shift();
-          if (queued.binding !== binding || !endpointGuard.isCurrent(binding)) rejectUnsent(queued.data);
+          if (queued.binding !== binding || !endpointGuard.isCurrent(binding))
+            rejectUnsent(queued.data);
           else sendToUpstream(queued.data);
         }
       });
@@ -1557,9 +1877,14 @@ function startProxyGateway({
         if (challenge?.type === "event" && challenge.event === "connect.challenge") {
           // The broker validates this App-owned source binding before choosing
           // a credential namespace. Never trust a value supplied by the Host.
-          raw = JSON.stringify({ ...challenge, payload: {
-            ...challenge.payload, degraded: false, gatewayBinding: binding.digest,
-          } });
+          raw = JSON.stringify({
+            ...challenge,
+            payload: {
+              ...challenge.payload,
+              degraded: false,
+              gatewayBinding: binding.digest,
+            },
+          });
         }
         if (reconnecting) {
           const frame = safeParse(raw);
@@ -1608,9 +1933,12 @@ function startProxyGateway({
       // eight seconds, also interrupting healthy native histories. Retire only
       // that upstream and complete the ordinary local degraded handshake.
       const initialSocket = upstream;
-      reconnectHandshakeTimer = setTimeout(() => {
-        if (initialSocket === upstream && !authed && !upstreamDown) retireUpstream();
-      }, Math.max(10, Math.min(1500, Number(upstreamHandshakeTimeoutMs) || 8000)));
+      reconnectHandshakeTimer = setTimeout(
+        () => {
+          if (initialSocket === upstream && !authed && !upstreamDown) retireUpstream();
+        },
+        Math.max(10, Math.min(1500, Number(upstreamHandshakeTimeoutMs) || 8000)),
+      );
       reconnectHandshakeTimer.unref?.();
     }
 
@@ -1618,86 +1946,165 @@ function startProxyGateway({
     // ownership stays unchanged. Resolve their durable binding before the
     // ordinary owns()/passthrough routing, including replies and cancellation.
     const interceptExternalInspirationChat = async (frame) => {
-      if (!["chat.history", "chat.send", "chat.respond", "chat.abort"].includes(frame.method)
-        || registry?.hasExternalInspirationSessionBridge?.() !== true) return false;
+      if (
+        !["chat.history", "chat.send", "chat.respond", "chat.abort"].includes(frame.method) ||
+        registry?.hasExternalInspirationSessionBridge?.() !== true
+      )
+        return false;
       const sessionKey = frame.params?.sessionKey;
       const agentId = agentIdFromSessionKey(sessionKey);
       if (!agentId) return false;
       const owner = registry.route(agentId);
-      const backendId = owner?.id === "hermes" ? "hermes"
-        : owner === null && !claims(agentId) ? "openclaw" : null;
+      const backendId =
+        owner?.id === "hermes" ? "hermes" : owner === null && !claims(agentId) ? "openclaw" : null;
       if (!backendId) return false;
-      if (!authed) { denyUnauthed(frame.id); return true; }
+      if (!authed) {
+        denyUnauthed(frame.id);
+        return true;
+      }
       try {
-        const backend = await registry.getExternalInspirationSessionRoute({ backendId, agentId, sessionKey });
+        const backend = await registry.getExternalInspirationSessionRoute({
+          backendId,
+          agentId,
+          sessionKey,
+        });
         if (!backend) return false;
         if (clientWatchersClosed) return true;
         if (frame.method === "chat.history") {
-          if (!historyWatchGenerations.has(sessionKey)
-            && historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES) {
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-              error: { code: "BACKEND_BUSY", message: "活动会话恢复请求过多，请稍后重试" } }));
+          if (
+            !historyWatchGenerations.has(sessionKey) &&
+            historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES
+          ) {
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "BACKEND_BUSY", message: "活动会话恢复请求过多，请稍后重试" },
+              }),
+            );
             return true;
           }
           const watchGeneration = ++historyWatchSequence;
           historyWatchGenerations.set(sessionKey, watchGeneration);
           try {
             const actualBackend = registry.getBackend(backendId);
-            const payload = backendId === "hermes" && typeof actualBackend?.getHistory === "function"
-              ? await actualBackend.getHistory(sessionKey)
-              : backendId === "openclaw" && typeof actualBackend?.request === "function"
-                ? await actualBackend.request("chat.history", frame.params, 15_000)
-                : await Promise.reject(new Error("External Session history unavailable"));
-            const displayed = typeof backend.projectHistory === "function" ? await backend.projectHistory(payload) : payload;
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: displayed }));
+            const payload =
+              backendId === "hermes" && typeof actualBackend?.getHistory === "function"
+                ? await actualBackend.getHistory(sessionKey)
+                : backendId === "openclaw" && typeof actualBackend?.request === "function"
+                  ? await actualBackend.request("chat.history", frame.params, 15_000)
+                  : await Promise.reject(new Error("External Session history unavailable"));
+            const displayed =
+              typeof backend.projectHistory === "function"
+                ? await backend.projectHistory(payload)
+                : payload;
+            sendToClient(
+              JSON.stringify({ type: "res", id: frame.id, ok: true, payload: displayed }),
+            );
             const livePrompt = livePromptsBySession.get(sessionKey);
-            if (livePrompt) sendToClient(JSON.stringify({ type: "event", event: "chat", payload: {
-              runId: livePrompt.runId, sessionKey, state: "prompt", prompt: livePrompt.prompt,
-            } }));
+            if (livePrompt)
+              sendToClient(
+                JSON.stringify({
+                  type: "event",
+                  event: "chat",
+                  payload: {
+                    runId: livePrompt.runId,
+                    sessionKey,
+                    state: "prompt",
+                    prompt: livePrompt.prompt,
+                  },
+                }),
+              );
             queueSessionWatcher(backend, sessionKey, watchGeneration, displayed);
           } catch (error) {
-            if (historyWatchGenerations.get(sessionKey) === watchGeneration) historyWatchGenerations.delete(sessionKey);
+            if (historyWatchGenerations.get(sessionKey) === watchGeneration)
+              historyWatchGenerations.delete(sessionKey);
             throw error;
           }
         } else if (frame.method === "chat.send") {
           const attachments = frame.params?.attachments;
-          if (attachments !== undefined && (!Array.isArray(attachments) || attachments.length > 0)) {
+          if (
+            attachments !== undefined &&
+            (!Array.isArray(attachments) || attachments.length > 0)
+          ) {
             const error = new Error("灵感会话暂不支持附件");
             error.code = "INSPIRATION_UNSUPPORTED";
             throw error;
           }
           let leaveAdmission = workAdmissionGate?.enter(backendId, "chat.send");
-          const release = () => { const leave = leaveAdmission; leaveAdmission = null; leave?.(); };
+          const release = () => {
+            const leave = leaveAdmission;
+            leaveAdmission = null;
+            leave?.();
+          };
           const runId = frame.params?.idempotencyKey ?? frame.params?.runId;
           const promptOwner = {};
           const hooks = createChatHooks({ sessionKey, runId, broadcastFinal: true, promptOwner });
-          sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { status: "started" } }));
-          const observerBackend = { sendMessage: (key, message, clientRunId, observerHooks, opts) =>
-            backend.sendMessage(key, message, clientRunId, observerHooks, { ...opts, onAccepted: release }) };
-          startSendObserver(observerBackend, sessionKey, String(frame.params?.message ?? ""), runId,
-            hooks, promptOwner, undefined,
-            normalizeFederationInputProvenance(frame.params?.systemInputProvenance)).finally(release);
+          sendToClient(
+            JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { status: "started" } }),
+          );
+          const observerBackend = {
+            sendMessage: (key, message, clientRunId, observerHooks, opts) =>
+              backend.sendMessage(key, message, clientRunId, observerHooks, {
+                ...opts,
+                onAccepted: release,
+              }),
+          };
+          startSendObserver(
+            observerBackend,
+            sessionKey,
+            String(frame.params?.message ?? ""),
+            runId,
+            hooks,
+            promptOwner,
+            undefined,
+            normalizeFederationInputProvenance(frame.params?.systemInputProvenance),
+          ).finally(release);
         } else {
           let payload;
-          if (frame.method === "chat.abort") payload = await backend.abortChat(sessionKey, frame.params?.runId);
+          if (frame.method === "chat.abort")
+            payload = await backend.abortChat(sessionKey, frame.params?.runId);
           else {
             payload = await backend.respondChatPrompt(sessionKey, frame.params || {});
-            if (livePromptsBySession.get(sessionKey)?.prompt?.requestId === frame.params?.requestId) {
+            if (
+              livePromptsBySession.get(sessionKey)?.prompt?.requestId === frame.params?.requestId
+            ) {
               livePromptsBySession.delete(sessionKey);
             }
           }
-          sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: payload || {} }));
+          sendToClient(
+            JSON.stringify({ type: "res", id: frame.id, ok: true, payload: payload || {} }),
+          );
         }
       } catch (error) {
         // A failed binding lookup cannot safely become a second raw chat.send.
-        sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-          code: error?.code === "gateway_draining" ? "GATEWAY_DRAINING"
-            : ["SERVICE_UNAVAILABLE", "REQUEST_TIMEOUT", "SERVICE_DISCONNECTED", "FRAME_TIMEOUT"].includes(error?.code)
-              ? error.code : typeof error?.code === "string" && /^INSPIRATION_[A-Z_]+$/.test(error.code)
-                ? error.code : "INSPIRATION_UNAVAILABLE",
-          message: error?.code === "gateway_draining" ? error.message
-            : "暂时无法确认会话归属；消息未发送，请等待后台服务恢复后重试",
-        } }));
+        sendToClient(
+          JSON.stringify({
+            type: "res",
+            id: frame.id,
+            ok: false,
+            error: {
+              code:
+                error?.code === "gateway_draining"
+                  ? "GATEWAY_DRAINING"
+                  : [
+                        "SERVICE_UNAVAILABLE",
+                        "REQUEST_TIMEOUT",
+                        "SERVICE_DISCONNECTED",
+                        "FRAME_TIMEOUT",
+                      ].includes(error?.code)
+                    ? error.code
+                    : typeof error?.code === "string" && /^INSPIRATION_[A-Z_]+$/.test(error.code)
+                      ? error.code
+                      : "INSPIRATION_UNAVAILABLE",
+              message:
+                error?.code === "gateway_draining"
+                  ? error.message
+                  : "暂时无法确认会话归属；消息未发送，请等待后台服务恢复后重试",
+            },
+          }),
+        );
       }
       return true;
     };
@@ -1710,7 +2117,10 @@ function startProxyGateway({
         // Product pagination is consumed here, including the default backend.
         // Never forward its opaque cursor or `page` selector to a gateway.
         if (frame.method === "chat.history" && frame.params?.page === true) {
-          if (!authed) { denyUnauthed(frame.id); return; }
+          if (!authed) {
+            denyUnauthed(frame.id);
+            return;
+          }
           const sourceKey = frame.params.sessionKey;
           const taskId = frame.params.backgroundTaskId;
           const taskView = Object.hasOwn(frame.params, "backgroundTaskId");
@@ -1718,19 +2128,34 @@ function startProxyGateway({
           let sessionKey;
           let watchGeneration;
           try {
-            if (!isPlainRecord(frame.params) || Object.keys(frame.params).some(key => !["sessionKey", "page", "cursor", "limit", "backgroundTaskId"].includes(key))
-              || typeof sourceKey !== "string" || !/^agent:[^:]+:.+$/u.test(sourceKey)
-              || (taskView && (typeof taskId !== "string" || !/^bgt-[a-f0-9]{48}$/u.test(taskId)))) {
+            if (
+              !isPlainRecord(frame.params) ||
+              Object.keys(frame.params).some(
+                (key) =>
+                  !["sessionKey", "page", "cursor", "limit", "backgroundTaskId"].includes(key),
+              ) ||
+              typeof sourceKey !== "string" ||
+              !/^agent:[^:]+:.+$/u.test(sourceKey) ||
+              (taskView && (typeof taskId !== "string" || !/^bgt-[a-f0-9]{48}$/u.test(taskId)))
+            ) {
               throw Object.assign(new Error("历史分页参数无效"), { code: "INVALID_PARAMS" });
             }
             // A background observer emits to this viewer under a display-only key.
             sessionKey = taskView ? `background-task:${sourceKey}:${taskId}` : sourceKey;
-            if (typeof registry?.[taskView ? "getBackgroundTaskChatPage" : "getChatHistoryPage"] !== "function") {
+            if (
+              typeof registry?.[taskView ? "getBackgroundTaskChatPage" : "getChatHistoryPage"] !==
+              "function"
+            ) {
               throw Object.assign(new Error("历史分页暂不可用"), { code: "BACKEND_NOT_READY" });
             }
             if (firstPage) {
-              if (!historyWatchGenerations.has(sessionKey) && historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES) {
-                throw Object.assign(new Error("活动会话恢复请求过多，请稍后重试"), { code: "BACKEND_BUSY" });
+              if (
+                !historyWatchGenerations.has(sessionKey) &&
+                historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES
+              ) {
+                throw Object.assign(new Error("活动会话恢复请求过多，请稍后重试"), {
+                  code: "BACKEND_BUSY",
+                });
               }
               watchGeneration = ++historyWatchSequence;
               historyWatchGenerations.set(sessionKey, watchGeneration);
@@ -1742,20 +2167,44 @@ function startProxyGateway({
             if (clientWatchersClosed) return;
             sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload }));
             if (firstPage && historyWatchGenerations.get(sessionKey) === watchGeneration) {
-              const prompts = typeof observer?.getPendingChatPrompts === "function"
-                ? observer.getPendingChatPrompts(sessionKey) : [livePromptsBySession.get(sessionKey)].filter(Boolean);
-              for (const livePrompt of prompts) sendToClient(JSON.stringify({ type: "event", event: "chat", payload: {
-                runId: livePrompt.runId, sessionKey, state: "prompt", prompt: livePrompt.prompt,
-              } }));
-              if (typeof observer?.watchSession === "function") queueSessionWatcher(observer, sessionKey, watchGeneration, payload);
-              else if (historyWatchGenerations.get(sessionKey) === watchGeneration) historyWatchGenerations.delete(sessionKey);
+              const prompts =
+                typeof observer?.getPendingChatPrompts === "function"
+                  ? observer.getPendingChatPrompts(sessionKey)
+                  : [livePromptsBySession.get(sessionKey)].filter(Boolean);
+              for (const livePrompt of prompts)
+                sendToClient(
+                  JSON.stringify({
+                    type: "event",
+                    event: "chat",
+                    payload: {
+                      runId: livePrompt.runId,
+                      sessionKey,
+                      state: "prompt",
+                      prompt: livePrompt.prompt,
+                    },
+                  }),
+                );
+              if (typeof observer?.watchSession === "function")
+                queueSessionWatcher(observer, sessionKey, watchGeneration, payload);
+              else if (historyWatchGenerations.get(sessionKey) === watchGeneration)
+                historyWatchGenerations.delete(sessionKey);
             }
           } catch (error) {
-            if (firstPage && historyWatchGenerations.get(sessionKey) === watchGeneration) historyWatchGenerations.delete(sessionKey);
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-              code: SAFE_BACKEND_ERROR_CODE.test(error?.code || "") ? error.code : "BACKEND_ERROR",
-              message: error?.message || "历史加载失败，请重试",
-            } }));
+            if (firstPage && historyWatchGenerations.get(sessionKey) === watchGeneration)
+              historyWatchGenerations.delete(sessionKey);
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: {
+                  code: SAFE_BACKEND_ERROR_CODE.test(error?.code || "")
+                    ? error.code
+                    : "BACKEND_ERROR",
+                  message: error?.message || "历史加载失败，请重试",
+                },
+              }),
+            );
           }
           return;
         }
@@ -1763,12 +2212,35 @@ function startProxyGateway({
         // them until `connect` has succeeded, else anyone able to open this socket
         // could drive a Hermes agent (tools included) with no credentials at all.
         if (frame.method === "chat.ui.capabilities") {
-          if (!authed) { denyUnauthed(frame.id); return; }
-          if (!isPlainRecord(frame.params) || Object.keys(frame.params).length !== 1 || frame.params.nativeUiArtifactsV1 !== true) {
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: { code: "INVALID_PARAMS", message: "显示能力参数无效" } })); return;
+          if (!authed) {
+            denyUnauthed(frame.id);
+            return;
+          }
+          if (
+            !isPlainRecord(frame.params) ||
+            Object.keys(frame.params).length !== 1 ||
+            frame.params.nativeUiArtifactsV1 !== true
+          ) {
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "INVALID_PARAMS", message: "显示能力参数无效" },
+              }),
+            );
+            return;
           }
           nativeUiClients.add(client);
-          sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { nativeUiArtifactsV1: true } })); return;
+          sendToClient(
+            JSON.stringify({
+              type: "res",
+              id: frame.id,
+              ok: true,
+              payload: { nativeUiArtifactsV1: true },
+            }),
+          );
+          return;
         }
         if (!authed && FOREIGN_ROUTED_METHODS.has(frame.method)) {
           // Use static namespace ownership, not live readiness: during startup
@@ -1780,37 +2252,97 @@ function startProxyGateway({
           }
         }
         if (frame.params && Object.hasOwn(frame.params, "pluginSelection")) {
-          if (!authed) { denyUnauthed(frame.id); return; }
-          sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-            error: { code: "PLUGIN_PLATFORM_RETIRED", message: "旧插件选择已停用，请重新选择连接器账号后发送" } }));
+          if (!authed) {
+            denyUnauthed(frame.id);
+            return;
+          }
+          sendToClient(
+            JSON.stringify({
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: {
+                code: "PLUGIN_PLATFORM_RETIRED",
+                message: "旧插件选择已停用，请重新选择连接器账号后发送",
+              },
+            }),
+          );
           return;
         }
-        if (frame.params && ["connectorSelection", "capabilitySelection", "selection_dispatch"].some(key => Object.hasOwn(frame.params,key))) {
-          if (!authed) { denyUnauthed(frame.id); return; }
-          sendToClient(JSON.stringify({type:"res",id:frame.id,ok:false,error:{code:"OPEN_CONNECTOR_RETIRED",
-            message:"旧连接器账号选择已退役，原执行结果仍须核对；不能自动重新发送",receiptUncertain:true}}));
+        if (
+          frame.params &&
+          ["connectorSelection", "capabilitySelection", "selection_dispatch"].some((key) =>
+            Object.hasOwn(frame.params, key),
+          )
+        ) {
+          if (!authed) {
+            denyUnauthed(frame.id);
+            return;
+          }
+          sendToClient(
+            JSON.stringify({
+              type: "res",
+              id: frame.id,
+              ok: false,
+              error: {
+                code: "OPEN_CONNECTOR_RETIRED",
+                message: "旧连接器账号选择已退役，原执行结果仍须核对；不能自动重新发送",
+                receiptUncertain: true,
+              },
+            }),
+          );
           return;
         }
-        if (frame.method === "chat.send" && !authed) { denyUnauthed(frame.id); return; }
-        if (frame.method === "chat.send" && require("./chat-privacy.json").enabled && registry?.chatSecretRequest) {
+        if (frame.method === "chat.send" && !authed) {
+          denyUnauthed(frame.id);
+          return;
+        }
+        if (
+          frame.method === "chat.send" &&
+          require("./chat-privacy.json").enabled &&
+          registry?.chatSecretRequest
+        ) {
           try {
-            const prepared = await registry.chatSecretRequest("prepare", { sessionKey: frame.params?.sessionKey,
+            const prepared = await registry.chatSecretRequest("prepare", {
+              sessionKey: frame.params?.sessionKey,
               operationId: frame.params?.idempotencyKey ?? frame.params?.runId,
-              text: String(frame.params?.message ?? "") });
-            frame.params = { ...frame.params, message: prepared.text }; raw = JSON.stringify(frame);
+              text: String(frame.params?.message ?? ""),
+            });
+            frame.params = { ...frame.params, message: prepared.text };
+            raw = JSON.stringify(frame);
           } catch (error) {
             const messages = require("./chat-secret-contract").SECRET_MESSAGES;
-            const code = Object.hasOwn(messages, error?.code) ? error.code : "SECRET_PROCESSING_UNAVAILABLE";
+            const code = Object.hasOwn(messages, error?.code)
+              ? error.code
+              : "SECRET_PROCESSING_UNAVAILABLE";
             const systemIssue = storageIssueCode(error);
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-              error: { code, message: messages[code], admissionAccepted: false, ...(systemIssue ? { systemIssue } : {}) } })); return;
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: {
+                  code,
+                  message: messages[code],
+                  admissionAccepted: false,
+                  ...(systemIssue ? { systemIssue } : {}),
+                },
+              }),
+            );
+            return;
           }
         }
-        if (registry?.hasExternalInspirationSessionBridge?.() === true
-          && await interceptExternalInspirationChat(frame)) return;
+        if (
+          registry?.hasExternalInspirationSessionBridge?.() === true &&
+          (await interceptExternalInspirationChat(frame))
+        )
+          return;
         if (authed && frame.method === "chat.send" && registry?.stageUserCognitionTurn) {
-          try { await registry.stageUserCognitionTurn(frame.params); }
-          catch { /* Optional memory is unavailable. Never replay the chat. */ }
+          try {
+            await registry.stageUserCognitionTurn(frame.params);
+          } catch {
+            /* Optional memory is unavailable. Never replay the chat. */
+          }
         }
         if (frame.method === "connect") {
           connectReqIds.add(frame.id);
@@ -1820,57 +2352,112 @@ function startProxyGateway({
           frame.method === "sessions.list"
         ) {
           listRequestTracker.track(frame);
-        } else if (frame.method === "sessions.messages.subscribe" || frame.method === "sessions.messages.unsubscribe") {
+        } else if (
+          frame.method === "sessions.messages.subscribe" ||
+          frame.method === "sessions.messages.unsubscribe"
+        ) {
           // Foreign backends already use watchChat via chat.history. Do not send
           // their keys to the upstream gateway's session subscription service.
           const key = frame.params?.key;
           if (claims(agentIdFromSessionKey(key))) {
-            if (!authed) { denyUnauthed(frame.id); return; }
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true,
-              payload: { subscribed: false, key } }));
+            if (!authed) {
+              denyUnauthed(frame.id);
+              return;
+            }
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: true,
+                payload: { subscribed: false, key },
+              }),
+            );
             return;
           }
         } else if (frame.method === "chat.operation.reconcile") {
-          if (!authed) { denyUnauthed(frame.id); return; }
+          if (!authed) {
+            denyUnauthed(frame.id);
+            return;
+          }
           const sessionKey = frame.params?.sessionKey;
           try {
             const backend = registry?.route(agentIdFromSessionKey(sessionKey));
             if (typeof backend?.reconcileChatOperation !== "function") {
-              throw Object.assign(new Error("Native recovery unavailable"), { code: "BACKEND_NOT_READY" });
+              throw Object.assign(new Error("Native recovery unavailable"), {
+                code: "BACKEND_NOT_READY",
+              });
             }
-            const payload = await backend.reconcileChatOperation(sessionKey,
-              frame.params?.idempotencyKey, frame.params?.createdAt);
+            const payload = await backend.reconcileChatOperation(
+              sessionKey,
+              frame.params?.idempotencyKey,
+              frame.params?.createdAt,
+            );
             sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload }));
           } catch {
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-              error: { code: "BACKEND_NOT_READY", message: "暂时无法恢复原发送，请稍后核对" } }));
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "BACKEND_NOT_READY", message: "暂时无法恢复原发送，请稍后核对" },
+              }),
+            );
           }
           return;
         } else if (frame.method === "chat.operation.get") {
           const sessionKey = frame.params?.sessionKey;
           const agentId = agentIdFromSessionKey(sessionKey);
           const operationBackend = chatOperationOwner(agentId);
-          if (frame.params?.operationKind === "chat" && (operationBackend?.id === "openclaw"
-            || (!operationBackend && agentId && !claims(agentId)))) {
-            if (!authed) { denyUnauthed(frame.id); return; }
+          if (
+            frame.params?.operationKind === "chat" &&
+            (operationBackend?.id === "openclaw" ||
+              (!operationBackend && agentId && !claims(agentId)))
+          ) {
+            if (!authed) {
+              denyUnauthed(frame.id);
+              return;
+            }
             const socket = upstream;
             try {
               const payload = await require("./openclaw-chat-operation").getOpenClawChatOperation(
-                sessionKey, frame.params?.idempotencyKey,
-                { requestHost: (method, params) => requestHostControl(method, params, socket) });
-              if (upstream !== socket || !currentUpstream()) throw new Error("original observation connection changed");
+                sessionKey,
+                frame.params?.idempotencyKey,
+                { requestHost: (method, params) => requestHostControl(method, params, socket) },
+              );
+              if (upstream !== socket || !currentUpstream())
+                throw new Error("original observation connection changed");
               sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload }));
             } catch {
-              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false, error: {
-                code: "UPSTREAM_NEEDS_VERIFICATION", message: "暂时无法核验原消息，请稍后查询，不能自动重发",
-              } }));
+              sendToClient(
+                JSON.stringify({
+                  type: "res",
+                  id: frame.id,
+                  ok: false,
+                  error: {
+                    code: "UPSTREAM_NEEDS_VERIFICATION",
+                    message: "暂时无法核验原消息，请稍后查询，不能自动重发",
+                  },
+                }),
+              );
             }
             return;
           }
           if (operationBackend?.id === "openclaw") {
-            if (!authed) { denyUnauthed(frame.id); return; }
-            sendToClient(JSON.stringify({type:"res",id:frame.id,ok:false,error:{code:"OPEN_CONNECTOR_RETIRED",
-              message:"旧账号选择回执已退役；原结果仍待核实，不能自动重发"}}));
+            if (!authed) {
+              denyUnauthed(frame.id);
+              return;
+            }
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: {
+                  code: "OPEN_CONNECTOR_RETIRED",
+                  message: "旧账号选择回执已退役；原结果仍待核实，不能自动重发",
+                },
+              }),
+            );
             return;
           }
           if (owns(agentId)) {
@@ -1878,14 +2465,31 @@ function startProxyGateway({
             Promise.resolve()
               .then(() => {
                 if (typeof backend?.getChatOperation !== "function") {
-                  throw Object.assign(new Error("Chat operation lookup unavailable"), { code: "BACKEND_NOT_READY" });
+                  throw Object.assign(new Error("Chat operation lookup unavailable"), {
+                    code: "BACKEND_NOT_READY",
+                  });
                 }
                 return backend.getChatOperation(sessionKey, frame.params?.idempotencyKey);
               })
-              .then((payload) => sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload })))
-              .catch((error) => sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-                error: { code: typeof error?.code === "string" && SAFE_BACKEND_ERROR_CODE.test(error.code)
-                  ? error.code : "BACKEND_ERROR", message: "无法核验原发送，请稍后重试" } })));
+              .then((payload) =>
+                sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload })),
+              )
+              .catch((error) =>
+                sendToClient(
+                  JSON.stringify({
+                    type: "res",
+                    id: frame.id,
+                    ok: false,
+                    error: {
+                      code:
+                        typeof error?.code === "string" && SAFE_BACKEND_ERROR_CODE.test(error.code)
+                          ? error.code
+                          : "BACKEND_ERROR",
+                      message: "无法核验原发送，请稍后重试",
+                    },
+                  }),
+                ),
+              );
             return;
           }
         } else if (frame.method === "chat.history") {
@@ -1893,18 +2497,25 @@ function startProxyGateway({
           const agentId = agentIdFromSessionKey(sessionKey);
           const backend = owns(agentId) ? registry?.route(agentId) : null;
           if (backend?.getHistory) {
-            const previewOnly = frame.params?.previewOnly === true
-              || (Number.isSafeInteger(frame.params?.maxChars) && frame.params.maxChars > 0 && frame.params.maxChars <= 1024);
+            const previewOnly =
+              frame.params?.previewOnly === true ||
+              (Number.isSafeInteger(frame.params?.maxChars) &&
+                frame.params.maxChars > 0 &&
+                frame.params.maxChars <= 1024);
             let watchGeneration = null;
             if (!previewOnly) {
-              if (!historyWatchGenerations.has(sessionKey)
-                && historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES) {
-                sendToClient(JSON.stringify({
-                  type: "res",
-                  id: frame.id,
-                  ok: false,
-                  error: { code: "BACKEND_BUSY", message: "活动会话恢复请求过多，请稍后重试" },
-                }));
+              if (
+                !historyWatchGenerations.has(sessionKey) &&
+                historyWatchGenerations.size >= MAX_CLIENT_HISTORY_WATCHES
+              ) {
+                sendToClient(
+                  JSON.stringify({
+                    type: "res",
+                    id: frame.id,
+                    ok: false,
+                    error: { code: "BACKEND_BUSY", message: "活动会话恢复请求过多，请稍后重试" },
+                  }),
+                );
                 return;
               }
               watchGeneration = ++historyWatchSequence;
@@ -1914,26 +2525,35 @@ function startProxyGateway({
               cursor: frame.params?.cursor,
               limit: frame.params?.limit,
               ...(Number.isSafeInteger(frame.params?.maxChars) && frame.params.maxChars > 0
-                ? { maxChars: frame.params.maxChars } : {}),
+                ? { maxChars: frame.params.maxChars }
+                : {}),
             };
             // getHistory is async — historical sessions hit the backend
             // for messages on first access. Don't forward upstream either way.
             Promise.resolve()
               .then(() => backend.getHistory(sessionKey, historyOptions))
               .then((payload) => {
-                sendToClient(
-                  JSON.stringify({ type: "res", id: frame.id, ok: true, payload }),
-                );
+                sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: true, payload }));
                 if (previewOnly) return;
                 // An authoritative in-process queue can contain several pending
                 // Hermes requests. The connection-local cache holds only one.
-                const prompts = typeof backend.getPendingChatPrompts === "function"
-                  ? backend.getPendingChatPrompts(sessionKey)
-                  : [livePromptsBySession.get(sessionKey)].filter(Boolean);
+                const prompts =
+                  typeof backend.getPendingChatPrompts === "function"
+                    ? backend.getPendingChatPrompts(sessionKey)
+                    : [livePromptsBySession.get(sessionKey)].filter(Boolean);
                 for (const livePrompt of prompts) {
-                  sendToClient(JSON.stringify({ type: "event", event: "chat", payload: {
-                    runId: livePrompt.runId, sessionKey, state: "prompt", prompt: livePrompt.prompt,
-                  } }));
+                  sendToClient(
+                    JSON.stringify({
+                      type: "event",
+                      event: "chat",
+                      payload: {
+                        runId: livePrompt.runId,
+                        sessionKey,
+                        state: "prompt",
+                        prompt: livePrompt.prompt,
+                      },
+                    }),
+                  );
                 }
                 // The successful history frame is queued first. Observer
                 // discovery/stream errors are isolated to later chat events.
@@ -1952,8 +2572,8 @@ function startProxyGateway({
                     type: "res",
                     id: frame.id,
                     ok: false,
-                      error: { code: "BACKEND_ERROR", message: err?.message || String(err) },
-                    }),
+                    error: { code: "BACKEND_ERROR", message: err?.message || String(err) },
+                  }),
                 );
               });
             return;
@@ -1978,22 +2598,41 @@ function startProxyGateway({
               frame.params?.systemInputProvenance,
             );
             sendToClient(
-              JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { status: "started" } }),
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: true,
+                payload: { status: "started" },
+              }),
             );
             if (backend?.sendMessage) {
               const promptOwner = {};
               // Only a new chat.send can opt into the local observer. History
               // watchers, deltas and other clients' replay frames never do.
               let observer;
-              try { observer = observeChatSend?.(backend.id, sessionKey, idempotencyKey); } catch {}
-              const onProgress = observer && (event => {
-                try { observer?.progress(event); } catch { /* Speech cannot interrupt Chat delivery. */ }
-              });
-              const onFinal = observer && ((answer) => {
-                const complete = observer;
-                observer = undefined;
-                try { complete?.finish(answer); } catch { /* An observer cannot fail the chat. */ }
-              });
+              try {
+                observer = observeChatSend?.(backend.id, sessionKey, idempotencyKey);
+              } catch {}
+              const onProgress =
+                observer &&
+                ((event) => {
+                  try {
+                    observer?.progress(event);
+                  } catch {
+                    /* Speech cannot interrupt Chat delivery. */
+                  }
+                });
+              const onFinal =
+                observer &&
+                ((answer) => {
+                  const complete = observer;
+                  observer = undefined;
+                  try {
+                    complete?.finish(answer);
+                  } catch {
+                    /* An observer cannot fail the chat. */
+                  }
+                });
               const hooks = createChatHooks({
                 sessionKey,
                 runId: idempotencyKey,
@@ -2035,62 +2674,147 @@ function startProxyGateway({
           const owner = owns(agentId) ? registry?.route(agentId) : null;
           if (frame.method === "chat.steer" && frame.params?.expectedRunId !== undefined) {
             const expected = frame.params.expectedRunId;
-            if (typeof expected !== "string" || !expected.length || expected.length > 128
-              || owner?.getBackendDescriptor?.()?.surfaces?.agentHarness !== true) {
-              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-                error: { code: "WORK_RUN_CONTROL_MISMATCH", message: "无法确认这次插话对应的回合" } }));
+            if (
+              typeof expected !== "string" ||
+              !expected.length ||
+              expected.length > 128 ||
+              owner?.getBackendDescriptor?.()?.surfaces?.agentHarness !== true
+            ) {
+              sendToClient(
+                JSON.stringify({
+                  type: "res",
+                  id: frame.id,
+                  ok: false,
+                  error: {
+                    code: "WORK_RUN_CONTROL_MISMATCH",
+                    message: "无法确认这次插话对应的回合",
+                  },
+                }),
+              );
               return;
             }
           }
           let durableChatStop = false;
           if (frame.method === "chat.abort") {
-            try { durableChatStop = owner?.getBackendDescriptor?.()?.surfaces?.durableChatStop === true; }
-            catch { /* Adapters without a descriptor retain their existing stop contract. */ }
+            try {
+              durableChatStop = owner?.getBackendDescriptor?.()?.surfaces?.durableChatStop === true;
+            } catch {
+              /* Adapters without a descriptor retain their existing stop contract. */
+            }
           }
-          if (frame.method === "chat.abort"
-            && (Object.hasOwn(frame.params || {}, "idempotencyKey") || Object.hasOwn(frame.params || {}, "observeOnly")
-              || Object.hasOwn(frame.params || {}, "expectedBackendId"))
-            && (!durableChatStop
-              || (Object.hasOwn(frame.params, "expectedBackendId") && frame.params.expectedBackendId !== owner?.id)
-              || (Object.hasOwn(frame.params, "observeOnly") && frame.params.observeOnly !== true))) {
-            sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-              error: { code: "WORK_RUN_CONTROL_MISMATCH", message: "原停止请求不属于当前后端" } }));
+          if (
+            frame.method === "chat.abort" &&
+            (Object.hasOwn(frame.params || {}, "idempotencyKey") ||
+              Object.hasOwn(frame.params || {}, "observeOnly") ||
+              Object.hasOwn(frame.params || {}, "expectedBackendId")) &&
+            (!durableChatStop ||
+              (Object.hasOwn(frame.params, "expectedBackendId") &&
+                frame.params.expectedBackendId !== owner?.id) ||
+              (Object.hasOwn(frame.params, "observeOnly") && frame.params.observeOnly !== true))
+          ) {
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "WORK_RUN_CONTROL_MISMATCH", message: "原停止请求不属于当前后端" },
+              }),
+            );
             return;
           }
           if (frame.method === "chat.steer" && !owns(agentId) && !claims(agentId)) {
             const owner = registry?.getBackend?.("openclaw");
-            if (!authed || !currentUpstream() || upstreamDown || !upstreamReady
-              || owner?.getChatCapabilities?.(agentId)?.steer !== true) {
-              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-                error: { code: "STEERING_UNAVAILABLE", message: "OpenClaw 当前连接不支持引导消息" } }));
+            if (
+              !authed ||
+              !currentUpstream() ||
+              upstreamDown ||
+              !upstreamReady ||
+              owner?.getChatCapabilities?.(agentId)?.steer !== true
+            ) {
+              sendToClient(
+                JSON.stringify({
+                  type: "res",
+                  id: frame.id,
+                  ok: false,
+                  error: {
+                    code: "STEERING_UNAVAILABLE",
+                    message: "OpenClaw 当前连接不支持引导消息",
+                  },
+                }),
+              );
               return;
             }
             let message = String(frame.params?.message ?? "").trim();
             if (!message || steeringRuns.size >= 128) {
-              sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-                error: { code: "INVALID_PARAMS", message: "引导消息无效或仍有未确认的引导请求" } }));
+              sendToClient(
+                JSON.stringify({
+                  type: "res",
+                  id: frame.id,
+                  ok: false,
+                  error: { code: "INVALID_PARAMS", message: "引导消息无效或仍有未确认的引导请求" },
+                }),
+              );
               return;
             }
             const operationId = randomUUID();
             if (require("./chat-privacy.json").enabled && registry?.chatSecretRequest) {
-              try { message = (await registry.chatSecretRequest("prepare", { sessionKey: key, operationId, text: message })).text; }
-              catch (error) {
-                const code = Object.hasOwn(require("./chat-secret-contract").SECRET_MESSAGES, error?.code || "") ? error.code : "SECRET_PROCESSING_UNAVAILABLE";
-                sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-                  error: { code, message: require("./chat-secret-contract").SECRET_MESSAGES[code], admissionAccepted: false } }));
+              try {
+                message = (
+                  await registry.chatSecretRequest("prepare", {
+                    sessionKey: key,
+                    operationId,
+                    text: message,
+                  })
+                ).text;
+              } catch (error) {
+                const code = Object.hasOwn(
+                  require("./chat-secret-contract").SECRET_MESSAGES,
+                  error?.code || "",
+                )
+                  ? error.code
+                  : "SECRET_PROCESSING_UNAVAILABLE";
+                sendToClient(
+                  JSON.stringify({
+                    type: "res",
+                    id: frame.id,
+                    ok: false,
+                    error: {
+                      code,
+                      message: require("./chat-secret-contract").SECRET_MESSAGES[code],
+                      admissionAccepted: false,
+                    },
+                  }),
+                );
                 return;
               }
               if (!currentUpstream() || upstreamDown || !upstreamReady) {
-                sendToClient(JSON.stringify({ type: "res", id: frame.id, ok: false,
-                  error: { code: "STEERING_UNAVAILABLE", message: "连接已变化，引导消息尚未发送", admissionAccepted: false } }));
+                sendToClient(
+                  JSON.stringify({
+                    type: "res",
+                    id: frame.id,
+                    ok: false,
+                    error: {
+                      code: "STEERING_UNAVAILABLE",
+                      message: "连接已变化，引导消息尚未发送",
+                      admissionAccepted: false,
+                    },
+                  }),
+                );
                 return;
               }
             }
             steeringRequests.set(frame.id, operationId);
             steeringRuns.set(operationId, key);
-            const translated = { ...frame, method: "chat.send", params: {
-              sessionKey: key, message, idempotencyKey: operationId, queueMode: "steer",
-            } };
+            const translated = {
+              ...frame,
+              method: "chat.send",
+              params: {
+                sessionKey: key,
+                message,
+                idempotencyKey: operationId,
+                queueMode: "steer",
+              },
+            };
             if (!sendToUpstream(JSON.stringify(translated))) {
               steeringRequests.delete(frame.id);
               steeringRuns.delete(operationId);
@@ -2102,14 +2826,22 @@ function startProxyGateway({
             const run = async () => {
               if (frame.method === "chat.steer") {
                 if (!backend?.steerChat) throw new Error("该后端不支持追加当前回合");
-                return (await backend.steerChat(key, String(frame.params?.message ?? ""), frame.params?.expectedRunId)) ?? {};
+                return (
+                  (await backend.steerChat(
+                    key,
+                    String(frame.params?.message ?? ""),
+                    frame.params?.expectedRunId,
+                  )) ?? {}
+                );
               }
               if (frame.method === "chat.abort") {
                 if (durableChatStop) {
-                  return (await backend.abortChat(key, frame.params?.runId, {
-                    idempotencyKey: frame.params?.idempotencyKey,
-                    observeOnly: frame.params?.observeOnly === true,
-                  })) ?? {};
+                  return (
+                    (await backend.abortChat(key, frame.params?.runId, {
+                      idempotencyKey: frame.params?.idempotencyKey,
+                      observeOnly: frame.params?.observeOnly === true,
+                    })) ?? {}
+                  );
                 }
                 await backend?.abortChat?.(key, frame.params?.runId);
                 return {};
@@ -2118,22 +2850,28 @@ function startProxyGateway({
                 // Answer a blocking agent prompt (approval/clarify/sudo/secret)
                 // surfaced by the `chat` state:"prompt" event.
                 if (!backend?.respondChatPrompt) throw new Error("该后端不支持回应 agent 请求");
-                const hasAnswers = Object.prototype.hasOwnProperty.call(frame.params || {}, "answers");
+                const hasAnswers = Object.prototype.hasOwnProperty.call(
+                  frame.params || {},
+                  "answers",
+                );
                 if (hasAnswers && !isPlainRecord(frame.params.answers)) {
                   throw new Error("answers 必须是普通对象");
                 }
-                const result = (await backend.respondChatPrompt(key, {
-                  kind: frame.params?.kind,
-                  requestId: frame.params?.requestId,
-                  choice: frame.params?.choice,
-                  all: frame.params?.all,
-                  value: frame.params?.value,
-                  action: frame.params?.action,
-                  ...(hasAnswers ? { answers: frame.params.answers } : {}),
-                })) ?? {};
+                const result =
+                  (await backend.respondChatPrompt(key, {
+                    kind: frame.params?.kind,
+                    requestId: frame.params?.requestId,
+                    choice: frame.params?.choice,
+                    all: frame.params?.all,
+                    value: frame.params?.value,
+                    action: frame.params?.action,
+                    ...(hasAnswers ? { answers: frame.params.answers } : {}),
+                  })) ?? {};
                 const livePrompt = livePromptsBySession.get(key);
-                if (!frame.params?.requestId
-                  || livePrompt?.prompt?.requestId === frame.params.requestId) {
+                if (
+                  !frame.params?.requestId ||
+                  livePrompt?.prompt?.requestId === frame.params.requestId
+                ) {
                   livePromptsBySession.delete(key);
                 }
                 return result;
@@ -2163,17 +2901,23 @@ function startProxyGateway({
               }
               if (patchKeys.length === 1 && patchKeys[0] === "thinkingLevel") {
                 if (!backend?.setSessionThinking) throw new Error("该后端不支持设置思考档");
-                const r = await backend.setSessionThinking(key, { level: frame.params.thinkingLevel });
+                const r = await backend.setSessionThinking(key, {
+                  level: frame.params.thinkingLevel,
+                });
                 return { entry: { thinkingLevel: r?.level }, scope: r?.scope };
               }
               if (patchKeys.length === 1 && patchKeys[0] === "fastMode") {
                 if (!backend?.setSessionFast) throw new Error("该后端不支持快速模式");
-                const r = await backend.setSessionFast(key, { fast: frame.params.fastMode === true });
+                const r = await backend.setSessionFast(key, {
+                  fast: frame.params.fastMode === true,
+                });
                 return { entry: {}, scope: r?.scope };
               }
               if (patchKeys.length === 1 && patchKeys[0] === "permissionMode") {
                 if (!backend?.setSessionPermission) throw new Error("该后端不支持设置权限模式");
-                const r = await backend.setSessionPermission(key, { mode: frame.params.permissionMode });
+                const r = await backend.setSessionPermission(key, {
+                  mode: frame.params.permissionMode,
+                });
                 return { entry: { permissionMode: r?.mode }, scope: r?.scope };
               }
               const modelPatchKeys = new Set(["model", "modelProvider", "acpProviderRef"]);
@@ -2229,47 +2973,69 @@ function startProxyGateway({
           // session" since it doesn't know hermes-* sessions. Mint locally.
           const explicitAgentId = frame.params?.agentId;
           const parentAgentId = agentIdFromSessionKey(frame.params?.parentSessionKey);
-          if (typeof explicitAgentId === "string" && parentAgentId
-            && explicitAgentId !== parentAgentId
-            && (claims(explicitAgentId) || claims(parentAgentId))) {
-            sendToClient(JSON.stringify({
-              type: "res",
-              id: frame.id,
-              ok: false,
-              error: {
-                code: "BACKEND_ROUTE_CONFLICT",
-                message: "agentId 与 parentSessionKey 属于不同后端",
-              },
-            }));
+          if (
+            typeof explicitAgentId === "string" &&
+            parentAgentId &&
+            explicitAgentId !== parentAgentId &&
+            (claims(explicitAgentId) || claims(parentAgentId))
+          ) {
+            sendToClient(
+              JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: {
+                  code: "BACKEND_ROUTE_CONFLICT",
+                  message: "agentId 与 parentSessionKey 属于不同后端",
+                },
+              }),
+            );
             return;
           }
-          const targetAgentId = typeof explicitAgentId === "string"
-            ? (owns(explicitAgentId) ? explicitAgentId : null)
-            : (owns(parentAgentId) ? parentAgentId : null);
+          const targetAgentId =
+            typeof explicitAgentId === "string"
+              ? owns(explicitAgentId)
+                ? explicitAgentId
+                : null
+              : owns(parentAgentId)
+                ? parentAgentId
+                : null;
           const createBackend = targetAgentId ? registry?.route(targetAgentId) : null;
           if (createBackend?.createSession) {
             // Shoggoth creates a durable Service session asynchronously; Hermes
             // may persist through another transport. Normalize both contracts
             // and forward backend-neutral model hints before publishing the key.
             Promise.resolve()
-              .then(() => createBackend.createSession(targetAgentId, {
-                model: frame.params?.model,
-                provider: frame.params?.modelProvider,
-                acpProviderRef: frame.params?.acpProviderRef,
-                workspace: frame.params?.workspace,
-                parentSessionKey: frame.params?.parentSessionKey,
-              }))
+              .then(() =>
+                createBackend.createSession(targetAgentId, {
+                  model: frame.params?.model,
+                  provider: frame.params?.modelProvider,
+                  acpProviderRef: frame.params?.acpProviderRef,
+                  workspace: frame.params?.workspace,
+                  parentSessionKey: frame.params?.parentSessionKey,
+                }),
+              )
               .then((newKey) => {
                 if (typeof newKey !== "string" || !newKey) {
                   throw new Error("后端未返回有效的新会话 key");
                 }
                 // Native create publishes its durable child row before returning.
                 // Its mode may differ from the parent's derived display default.
-                const permissionMode = createBackend.getSessionRows?.()
+                const permissionMode = createBackend
+                  .getSessionRows?.()
                   ?.find((row) => row.key === newKey)?.permissionMode;
                 sendToClient(
-                  JSON.stringify({ type: "res", id: frame.id, ok: true, payload: { key: newKey,
-                    ...(typeof permissionMode === "string" && permissionMode ? { permissionMode } : {}) } }),
+                  JSON.stringify({
+                    type: "res",
+                    id: frame.id,
+                    ok: true,
+                    payload: {
+                      key: newKey,
+                      ...(typeof permissionMode === "string" && permissionMode
+                        ? { permissionMode }
+                        : {}),
+                    },
+                  }),
                 );
               })
               .catch((err) =>
@@ -2332,10 +3098,14 @@ function startProxyGateway({
           }
         }
       }
-      const defaultPermissionMode = frame?.method === "sessions.create"
-        ? registry?.getBackend?.("openclaw")?.getChatCapabilities?.(
-          frame.params?.agentId || agentIdFromSessionKey(frame.params?.parentSessionKey),
-        )?.permissions?.defaultMode : undefined;
+      const defaultPermissionMode =
+        frame?.method === "sessions.create"
+          ? registry
+              ?.getBackend?.("openclaw")
+              ?.getChatCapabilities?.(
+                frame.params?.agentId || agentIdFromSessionKey(frame.params?.parentSessionKey),
+              )?.permissions?.defaultMode
+          : undefined;
       sendToUpstream(adaptModelHintsForOpenClaw(frame, raw, defaultPermissionMode));
     });
 
@@ -2348,14 +3118,26 @@ function startProxyGateway({
       if (frame?.type === "res") sentUpstreamRequests.delete(frame.id);
       // The renderer may already have timed out its RPC promise. Publish a
       // correlated observation as well, so a late ACK can resume verification.
-      if (originalRequest?.method === "chat.send" && originalRequest.sessionKey && originalRequest.runId
-        && !steeringRequests.has(frame.id)
-        && frame.ok && frame.payload?.runId === originalRequest.runId
-        && ["started", "accepted", "queued"].includes(frame.payload.status)) {
+      if (
+        originalRequest?.method === "chat.send" &&
+        originalRequest.sessionKey &&
+        originalRequest.runId &&
+        !steeringRequests.has(frame.id) &&
+        frame.ok &&
+        frame.payload?.runId === originalRequest.runId &&
+        ["started", "accepted", "queued"].includes(frame.payload.status)
+      ) {
         sendToClient(raw);
-        sendToClient(JSON.stringify({ type: "event", event: "chat.operation.accepted", payload: {
-          sessionKey: originalRequest.sessionKey, runId: originalRequest.runId,
-        } }));
+        sendToClient(
+          JSON.stringify({
+            type: "event",
+            event: "chat.operation.accepted",
+            payload: {
+              sessionKey: originalRequest.sessionKey,
+              runId: originalRequest.runId,
+            },
+          }),
+        );
         return;
       }
       if (frame?.type === "res" && steeringRequests.has(frame.id)) {
@@ -2365,21 +3147,33 @@ function startProxyGateway({
         sendToClient(JSON.stringify(frame));
         return;
       }
-      if (frame?.type === "event" && frame.event === "chat"
-        && steeringRuns.get(frame.payload?.runId) === frame.payload?.sessionKey
-        && ["final", "error", "aborted"].includes(frame.payload?.state)) {
+      if (
+        frame?.type === "event" &&
+        frame.event === "chat" &&
+        steeringRuns.get(frame.payload?.runId) === frame.payload?.sessionKey &&
+        ["final", "error", "aborted"].includes(frame.payload?.state)
+      ) {
         steeringRuns.delete(frame.payload.runId);
         // OpenClaw sends an empty final for the admitted steering request while
         // the original run keeps streaming. A real follow-up answer still flows.
-        if (frame.payload.state === "final" && (!frame.payload.message
-          || (Array.isArray(frame.payload.message.content) && frame.payload.message.content.length === 0))) return;
+        if (
+          frame.payload.state === "final" &&
+          (!frame.payload.message ||
+            (Array.isArray(frame.payload.message.content) &&
+              frame.payload.message.content.length === 0))
+        )
+          return;
       }
       if (frame?.type === "res" && hostControlRequests.has(frame.id)) {
         const control = hostControlRequests.get(frame.id);
         hostControlRequests.delete(frame.id);
         clearTimeout(control.timer);
         if (control.socket !== upstream || !frame.ok) {
-          control.reject(Object.assign(new Error("后台查询未获得明确结果"), { code: "UPSTREAM_NEEDS_VERIFICATION" }));
+          control.reject(
+            Object.assign(new Error("后台查询未获得明确结果"), {
+              code: "UPSTREAM_NEEDS_VERIFICATION",
+            }),
+          );
         } else control.resolve(frame.payload);
         return;
       }
@@ -2403,7 +3197,11 @@ function startProxyGateway({
           upstreamReady = false;
           enterDegraded();
           scheduleUpstreamRetry();
-          try { rejectedUpstream?.close(); } catch { /* already closed */ }
+          try {
+            rejectedUpstream?.close();
+          } catch {
+            /* already closed */
+          }
           return;
         }
       }
@@ -2414,24 +3212,26 @@ function startProxyGateway({
         sendToClient(JSON.stringify(injectAgents(frame)));
         return;
       }
-      const modelsMeta = frame?.type === "res"
-        ? listRequestTracker.takeModels(frame.id)
-        : { tracked: false };
+      const modelsMeta =
+        frame?.type === "res" ? listRequestTracker.takeModels(frame.id) : { tracked: false };
       if (frame && frame.type === "res" && modelsMeta.tracked) {
         let choices = [];
         if (!modelsMeta.agentId) choices = registry?.aggregateModels() ?? [];
         else {
           const backend = registry?.route(modelsMeta.agentId);
           if (backend?.getModelChoices) {
-            try { choices = backend.getModelChoices() ?? []; } catch { choices = []; }
+            try {
+              choices = backend.getModelChoices() ?? [];
+            } catch {
+              choices = [];
+            }
           }
         }
         sendToClient(JSON.stringify(injectIntoModelsList(frame, choices)));
         return;
       }
-      const sessionsMeta = frame?.type === "res"
-        ? listRequestTracker.takeSessions(frame.id)
-        : { tracked: false };
+      const sessionsMeta =
+        frame?.type === "res" ? listRequestTracker.takeSessions(frame.id) : { tracked: false };
       if (frame && frame.type === "res" && sessionsMeta.tracked) {
         // Conditional injection:
         //   - no agentId: global list → inject all foreign rows.
@@ -2480,9 +3280,10 @@ function startProxyGateway({
           lastSessionMessageAt.set(sk, now);
         }
       }
-      const preview = frame?.type === "event" && (
-        (frame.event === "chat" && ["delta", "thinking"].includes(frame.payload?.state))
-        || (frame.event === "session.tool" && frame.payload?.data?.phase === "update"));
+      const preview =
+        frame?.type === "event" &&
+        ((frame.event === "chat" && ["delta", "thinking"].includes(frame.payload?.state)) ||
+          (frame.event === "session.tool" && frame.payload?.data?.phase === "update"));
       sendToClient(raw, preview ? frame.payload.sessionKey : null);
       if (replayPromptsAfterSend) replayFederationPrompts();
     }
@@ -2490,7 +3291,11 @@ function startProxyGateway({
     const releaseConnection = (forceUpstream = false) => {
       if (cleaned) {
         if (forceUpstream) {
-          try { upstream?.terminate(); } catch { /* already closed */ }
+          try {
+            upstream?.terminate();
+          } catch {
+            /* already closed */
+          }
         }
         return;
       }
@@ -2499,7 +3304,9 @@ function startProxyGateway({
       stopClientWatchers();
       for (const control of hostControlRequests.values()) {
         clearTimeout(control.timer);
-        control.reject(Object.assign(new Error("后台查询连接已关闭"), { code: "UPSTREAM_NEEDS_VERIFICATION" }));
+        control.reject(
+          Object.assign(new Error("后台查询连接已关闭"), { code: "UPSTREAM_NEEDS_VERIFICATION" }),
+        );
       }
       hostControlRequests.clear();
       steeringRequests.clear();

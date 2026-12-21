@@ -14,14 +14,25 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-chat-external-appro
 const outputDir = path.join(root, ".artifacts/chat-external-approval-ui-fixture");
 fs.mkdirSync(outputDir, { recursive: true });
 try {
-  await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-external-approval.tsx")],
-    bundle: true, format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+  await build({
+    entryPoints: [path.join(root, "scripts/fixtures/chat-external-approval.tsx")],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
-    outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")],
-    logLevel: "silent" });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>');
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script type="module" src="fixture.js"></script>',
+  );
   const main = path.join(temp, "main.cjs");
-  fs.writeFileSync(main, `const { app, BrowserWindow } = require("electron");
+  fs.writeFileSync(
+    main,
+    `const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs"), path = require("node:path");
 app.setPath("userData", ${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async () => {
@@ -51,9 +62,11 @@ app.whenReady().then(async () => {
       "JSON.stringify({errors:window.fixtureErrors,text:document.body.innerText})"));
     fs.writeFileSync(path.join(out, "failure.png"), (await w.webContents.capturePage()).toPNG());
   } finally { w.destroy(); app.exit(passed ? 0 : 1); }
-}).catch(error => { console.error(error); app.exit(1); });`);
+}).catch(error => { console.error(error); app.exit(1); });`,
+  );
   const result = spawnSync(createRequire(path.join(root, "package.json"))("electron"), [main], {
-    encoding: "utf8", timeout: 45_000,
+    encoding: "utf8",
+    timeout: 45_000,
     env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
   });
   process.stdout.write(result.stdout || "");
@@ -68,7 +81,11 @@ app.whenReady().then(async () => {
   for (const item of report.geometry) {
     assert.deepEqual(item.errors, []);
     assert(item.scrollWidth <= item.width, `horizontal overflow at ${item.width}/${item.theme}`);
-    assert(item.badge.left >= 0 && item.badge.right <= item.width,
-      `approval badge outside viewport at ${item.width}/${item.theme}`);
+    assert(
+      item.badge.left >= 0 && item.badge.right <= item.width,
+      `approval badge outside viewport at ${item.width}/${item.theme}`,
+    );
   }
-} finally { fs.rmSync(temp, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temp, { recursive: true, force: true });
+}

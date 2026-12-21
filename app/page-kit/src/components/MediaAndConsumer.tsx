@@ -151,8 +151,19 @@ export function PageHero({ children, eyebrow, eyebrowMark }: PageHeroProps): Rea
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {children}
       {eyebrow ? (
-        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 500, color: theme.text.secondary }}>
-          {markUrl ? <img src={markUrl} alt="" style={{ width: 16, height: 16, borderRadius: 4 }} /> : null}
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: 13,
+            fontWeight: 500,
+            color: theme.text.secondary,
+          }}
+        >
+          {markUrl ? (
+            <img src={markUrl} alt="" style={{ width: 16, height: 16, borderRadius: 4 }} />
+          ) : null}
           <span>{eyebrow}</span>
         </div>
       ) : null}
@@ -192,8 +203,14 @@ export function Gallery({ photos, height = 340 }: GalleryProps): React.JSX.Eleme
             onClick={() => setIndex((i) => (i - 1 + list.length) % list.length)}
           >
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">
-              <path d="M15.5 5 8.5 12l7 7" fill="none" stroke="currentColor"
-                strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M15.5 5 8.5 12l7 7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </button>
           <button
@@ -203,8 +220,14 @@ export function Gallery({ photos, height = 340 }: GalleryProps): React.JSX.Eleme
             onClick={() => setIndex((i) => (i + 1) % list.length)}
           >
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24">
-              <path d="M8.5 5 15.5 12l-7 7" fill="none" stroke="currentColor"
-                strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M8.5 5 15.5 12l-7 7"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </button>
           <div
@@ -251,13 +274,25 @@ export function RatingSummary({ rating, reviews }: RatingSummaryProps): React.JS
 
   return (
     <div style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-      <span style={{ fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums", color: theme.text.primary }}>
+      <span
+        style={{
+          fontSize: 22,
+          fontWeight: 600,
+          fontVariantNumeric: "tabular-nums",
+          color: theme.text.primary,
+        }}
+      >
         {clamped.toFixed(1)}
       </span>
       <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-        <div style={{ display: "inline-flex", gap: 2 }} aria-label={`评分 ${clamped.toFixed(1)} / 5`}>
+        {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute */}
+        <div
+          style={{ display: "inline-flex", gap: 2 }}
+          aria-label={`评分 ${clamped.toFixed(1)} / 5`}
+        >
           {[1, 2, 3, 4, 5].map((n) => (
             <svg
+              aria-hidden="true"
               key={n}
               width="14"
               height="14"
@@ -270,7 +305,9 @@ export function RatingSummary({ rating, reviews }: RatingSummaryProps): React.JS
         </div>
         {reviews !== undefined ? (
           <span style={{ fontSize: 12, color: theme.text.tertiary }}>
-            {typeof reviews === "number" ? `${reviews.toLocaleString("en-US")} 条评价` : `${reviews} 条评价`}
+            {typeof reviews === "number"
+              ? `${reviews.toLocaleString("en-US")} 条评价`
+              : `${reviews} 条评价`}
           </span>
         ) : null}
       </div>
@@ -308,23 +345,51 @@ export function PhotoStrip({
           >
             <div style={{ height: imgH, background: theme.bg.subtle }}>
               {resolved ? (
-                <img src={resolved} alt={item.alt || item.title || ""} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                <img
+                  src={resolved}
+                  alt={item.alt || item.title || ""}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
               ) : (
-                <div className="spk-image-placeholder" style={{ height: "100%", minHeight: 0, padding: 10 }}>
+                <div
+                  className="spk-image-placeholder"
+                  style={{ height: "100%", minHeight: 0, padding: 10 }}
+                >
                   {item.alt || item.title || ""}
                 </div>
               )}
             </div>
             {item.title ? (
-              <div style={{ padding: "10px 11px", display: "flex", flexDirection: "column", gap: 2 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 600, color: theme.text.primary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <div
+                style={{ padding: "10px 11px", display: "flex", flexDirection: "column", gap: 2 }}
+              >
+                <div
+                  style={{
+                    fontSize: 13.5,
+                    fontWeight: 600,
+                    color: theme.text.primary,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
                   {item.title}
                 </div>
                 {item.price ? (
-                  <div style={{ fontSize: 13, fontWeight: 500, color: theme.text.primary }}>{item.price}</div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: theme.text.primary }}>
+                    {item.price}
+                  </div>
                 ) : null}
                 {item.store || item.note ? (
-                  <div style={{ fontSize: 11.5, color: theme.text.tertiary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: theme.text.tertiary,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     {[item.store, item.note].filter(Boolean).join(" · ")}
                   </div>
                 ) : null}
@@ -374,9 +439,19 @@ export function ProductCard({
       {photos && photos.length > 1 ? (
         <Gallery photos={photos} height={compact ? 140 : imageHeight} />
       ) : image ? (
-        <div style={{ height: compact ? 140 : imageHeight, background: theme.bg.subtle, position: "relative" }}>
+        <div
+          style={{
+            height: compact ? 140 : imageHeight,
+            background: theme.bg.subtle,
+            position: "relative",
+          }}
+        >
           {imgSrc ? (
-            <img src={imgSrc} alt={alt || title} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+            <img
+              src={imgSrc}
+              alt={alt || title}
+              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            />
           ) : (
             <div className="spk-image-placeholder" style={{ height: "100%", minHeight: 0 }}>
               {alt || title}
@@ -402,22 +477,57 @@ export function ProductCard({
         </div>
       ) : null}
 
-      <div style={{ padding: compact ? "12px 13px" : "16px 18px", display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-          <div style={{ fontSize: compact ? 14 : 15.5, fontWeight: 600, color: theme.text.primary }}>
+      <div
+        style={{
+          padding: compact ? "12px 13px" : "16px 18px",
+          display: "flex",
+          flexDirection: "column",
+          gap: 6,
+          flex: 1,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "baseline",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <div
+            style={{ fontSize: compact ? 14 : 15.5, fontWeight: 600, color: theme.text.primary }}
+          >
             {title}
           </div>
           {price ? (
-            <div style={{ fontSize: compact ? 13.5 : 15, fontWeight: 600, fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>
+            <div
+              style={{
+                fontSize: compact ? 13.5 : 15,
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                flexShrink: 0,
+              }}
+            >
               {price}
             </div>
           ) : null}
         </div>
         {note ? (
-          <div style={{ fontSize: 13, lineHeight: "18px", color: theme.text.secondary }}>{note}</div>
+          <div style={{ fontSize: 13, lineHeight: "18px", color: theme.text.secondary }}>
+            {note}
+          </div>
         ) : null}
         {store || rating !== undefined ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12.5, color: theme.text.tertiary }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+              fontSize: 12.5,
+              color: theme.text.tertiary,
+            }}
+          >
             {store ? <span>{store}</span> : null}
             {rating !== undefined ? (
               <span>
@@ -433,7 +543,15 @@ export function ProductCard({
           </div>
         ) : null}
         {!compact && (children || href) ? (
-          <div style={{ marginTop: "auto", paddingTop: 10, display: "flex", gap: 8, alignItems: "center" }}>
+          <div
+            style={{
+              marginTop: "auto",
+              paddingTop: 10,
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+            }}
+          >
             {children}
             {href ? <LinkButton label={viewLabel} href={href} /> : null}
           </div>
@@ -449,7 +567,14 @@ export function ProductRows({ items }: ProductRowsProps): React.JSX.Element | nu
   if (!items || items.length === 0) return null;
 
   return (
-    <div style={{ border: `1px solid ${theme.border.default}`, borderRadius: 14, overflow: "hidden", background: theme.bg.base }}>
+    <div
+      style={{
+        border: `1px solid ${theme.border.default}`,
+        borderRadius: 14,
+        overflow: "hidden",
+        background: theme.bg.base,
+      }}
+    >
       {items.map((item, i) => {
         const imgSrc = resolveAssetUrl(item.image, host.assets);
         return (
@@ -464,29 +589,63 @@ export function ProductRows({ items }: ProductRowsProps): React.JSX.Element | nu
             }}
           >
             {item.image ? (
-              <div style={{ width: 52, height: 52, borderRadius: 10, overflow: "hidden", background: theme.bg.subtle, flexShrink: 0 }}>
+              <div
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: 10,
+                  overflow: "hidden",
+                  background: theme.bg.subtle,
+                  flexShrink: 0,
+                }}
+              >
                 {imgSrc ? (
-                  <img src={imgSrc} alt={item.alt || item.title} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                  <img
+                    src={imgSrc}
+                    alt={item.alt || item.title}
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
                 ) : null}
               </div>
             ) : null}
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 14.5, fontWeight: 600, color: theme.text.primary }}>{item.title}</span>
+                <span style={{ fontSize: 14.5, fontWeight: 600, color: theme.text.primary }}>
+                  {item.title}
+                </span>
                 {item.badge ? (
-                  <span style={{ fontSize: 11, padding: "1px 7px", borderRadius: 999, background: theme.fill.secondary, color: theme.text.secondary }}>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      padding: "1px 7px",
+                      borderRadius: 999,
+                      background: theme.fill.secondary,
+                      color: theme.text.secondary,
+                    }}
+                  >
                     {item.badge}
                   </span>
                 ) : null}
               </div>
               <div style={{ fontSize: 13, color: theme.text.secondary }}>
-                {[item.store, item.note, item.rating !== undefined ? `★ ${item.rating.toFixed(1)}` : null]
+                {[
+                  item.store,
+                  item.note,
+                  item.rating !== undefined ? `★ ${item.rating.toFixed(1)}` : null,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </div>
             </div>
             {item.price ? (
-              <div style={{ fontSize: 14.5, fontWeight: 600, fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>
+              <div
+                style={{
+                  fontSize: 14.5,
+                  fontWeight: 600,
+                  fontVariantNumeric: "tabular-nums",
+                  flexShrink: 0,
+                }}
+              >
                 {item.price}
               </div>
             ) : null}
@@ -501,6 +660,7 @@ export function CardCarousel({ children, label }: CardCarouselProps): React.JSX.
   const items = React.Children.toArray(children).filter(Boolean);
   if (items.length === 0) return null;
   return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
     <div
       aria-label={label}
       style={{
@@ -518,6 +678,7 @@ export function CardGrid({ children, label }: CardGridProps): React.JSX.Element 
   const items = React.Children.toArray(children).filter(Boolean);
   if (items.length === 0) return null;
   return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
     <div
       aria-label={label}
       style={{
@@ -534,16 +695,22 @@ export function CardGrid({ children, label }: CardGridProps): React.JSX.Element 
 export function PageMeta({ children }: PageMetaProps): React.JSX.Element {
   const theme = useGrokTheme();
   return (
-    <div style={{ fontSize: 13.5, lineHeight: "20px", color: theme.text.tertiary }}>
-      {children}
-    </div>
+    <div style={{ fontSize: 13.5, lineHeight: "20px", color: theme.text.tertiary }}>{children}</div>
   );
 }
 
 export function Footnote({ children }: FootnoteProps): React.JSX.Element {
   const theme = useGrokTheme();
   return (
-    <p style={{ margin: "12px 0 0", textAlign: "center", fontSize: 12.5, lineHeight: "18px", color: theme.text.tertiary }}>
+    <p
+      style={{
+        margin: "12px 0 0",
+        textAlign: "center",
+        fontSize: 12.5,
+        lineHeight: "18px",
+        color: theme.text.tertiary,
+      }}
+    >
       {children}
     </p>
   );

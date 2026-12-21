@@ -112,7 +112,14 @@ export default function Modal({
         <Dialog.Popup
           {...closingInteractionProps}
           {...(initialFocus === undefined ? {} : { initialFocus })}
-          className={[styles.panel, variant && styles[variant], nestedBackdrop && styles.nested, className].filter(Boolean).join(' ')}
+          className={[
+            styles.panel,
+            variant && styles[variant],
+            nestedBackdrop && styles.nested,
+            className,
+          ]
+            .filter(Boolean)
+            .join(" ")}
           data-modal-variant={variant}
           data-tone={visibleContent.tone}
           style={isReader ? undefined : { width }}
@@ -130,7 +137,8 @@ export default function Modal({
               <div className={styles.actions}>{visibleContent.actions}</div>
             )}
             <Dialog.Close
-              data-icon-button="" className={styles.close}
+              data-icon-button=""
+              className={styles.close}
               aria-label={t("common.close")}
               title={isReader ? t("common.close") : undefined}
               disabled={!dismissible}
@@ -138,7 +146,12 @@ export default function Modal({
               <IconClose size={22} />
             </Dialog.Close>
           </header>
-          <div ref={bodyRef} className={bodyClassName ? `${styles.body} ${bodyClassName}` : styles.body}>{visibleContent.children}</div>
+          <div
+            ref={bodyRef}
+            className={bodyClassName ? `${styles.body} ${bodyClassName}` : styles.body}
+          >
+            {visibleContent.children}
+          </div>
           {visibleContent.footer && (
             <footer className={styles.foot}>{visibleContent.footer}</footer>
           )}

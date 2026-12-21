@@ -42,41 +42,81 @@ assert.match(
   /onBackendSessionActivity[\s\S]*?activity\.kind !== "federation\.chat\.terminal"[\s\S]*?broadcastTerminal\([\s\S]*?event: "chat"/u,
   "目标 session 活动必须走已认证的 chat 终态广播",
 );
-assert.equal(isInterSessionUserMessage({
-  role: "user",
-  provenance: { kind: "inter_session", sourceTool: "federation_agent_run" },
-}, "agent input"), true, "带结构化 provenance 的 agent 输入必须隐藏");
-assert.equal(isInterSessionUserMessage({ role: "user" }, "human input"), false,
-  "真实用户输入必须继续显示");
-assert.equal(isInterSessionUserMessage({
-  role: "assistant",
-  provenance: { kind: "inter_session" },
-}, "answer"), false, "目标 Agent 的回答必须继续显示");
-assert.equal(isInterSessionUserMessage({
-  role: "user",
-  local: true,
-  provenance: { kind: "inter_session" },
-}, "local result"), false, "本地 UI 消息不能被外部 provenance 误隐藏");
-assert.equal(isInterSessionUserMessage({ role: "user" },
-  "[Inter-session message] sourceSession=agent:source:main isUser=false\nlegacy input"), true,
-"旧 transcript 的标准正文标记也必须隐藏");
-assert.match(source,
+assert.equal(
+  isInterSessionUserMessage(
+    {
+      role: "user",
+      provenance: { kind: "inter_session", sourceTool: "federation_agent_run" },
+    },
+    "agent input",
+  ),
+  true,
+  "带结构化 provenance 的 agent 输入必须隐藏",
+);
+assert.equal(
+  isInterSessionUserMessage({ role: "user" }, "human input"),
+  false,
+  "真实用户输入必须继续显示",
+);
+assert.equal(
+  isInterSessionUserMessage(
+    {
+      role: "assistant",
+      provenance: { kind: "inter_session" },
+    },
+    "answer",
+  ),
+  false,
+  "目标 Agent 的回答必须继续显示",
+);
+assert.equal(
+  isInterSessionUserMessage(
+    {
+      role: "user",
+      local: true,
+      provenance: { kind: "inter_session" },
+    },
+    "local result",
+  ),
+  false,
+  "本地 UI 消息不能被外部 provenance 误隐藏",
+);
+assert.equal(
+  isInterSessionUserMessage(
+    { role: "user" },
+    "[Inter-session message] sourceSession=agent:source:main isUser=false\nlegacy input",
+  ),
+  true,
+  "旧 transcript 的标准正文标记也必须隐藏",
+);
+assert.match(
+  source,
   /group\.msgs\.filter\([\s\S]*?!isInterSessionUserMessage\(message, msgText\(message\)\)/u,
-  "聊天投影必须过滤 inter-session 用户消息");
+  "聊天投影必须过滤 inter-session 用户消息",
+);
 assert.deepEqual(federationInputProvenanceForOperationId("federation-send-call-1"), {
   kind: "inter_session",
   sourceTool: "federation_agent_run",
 });
 assert.equal(federationInputProvenanceForOperationId("direct-send-1"), null);
-assert.equal(hasFederationPromptMarker(
-  "[Inter-session message] sourceTool=federation_agent_run isUser=false",
-), true, "持久化 marker 不能泄露到 Hermes 会话标题/预览");
-assert.equal(deriveSessionTitleFromEvents([{
-  kind: "user",
-  content: { text: "internal prompt", operationId: "federation-send-call-1" },
-}, {
-  kind: "user",
-  content: { text: "human title", operationId: "direct-send-1" },
-}]), "human title", "内部 prompt 不得成为会话标题");
+assert.equal(
+  hasFederationPromptMarker("[Inter-session message] sourceTool=federation_agent_run isUser=false"),
+  true,
+  "持久化 marker 不能泄露到 Hermes 会话标题/预览",
+);
+assert.equal(
+  deriveSessionTitleFromEvents([
+    {
+      kind: "user",
+      content: { text: "internal prompt", operationId: "federation-send-call-1" },
+    },
+    {
+      kind: "user",
+      content: { text: "human title", operationId: "direct-send-1" },
+    },
+  ]),
+  "human title",
+  "内部 prompt 不得成为会话标题",
+);
 
 console.log("PASS 联邦输入有结构化来源标记且不进入目标会话可见投影");

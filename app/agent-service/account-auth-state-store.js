@@ -17,12 +17,22 @@ const MAX_AUTH_SESSIONS = 128;
 const ACTIVE_AUTH_STATUSES = new Set(["starting", "waiting", "canceling"]);
 const AUTH_STATUSES = new Set([
   ...ACTIVE_AUTH_STATUSES,
-  "succeeded", "failed", "canceled", "timed_out", "interrupted", "unknown",
+  "succeeded",
+  "failed",
+  "canceled",
+  "timed_out",
+  "interrupted",
+  "unknown",
 ]);
 const AUTH_MODES = new Set(["browser", "deviceCode"]);
 const SESSION_FIELDS = Object.freeze([
-  "requestId", "runtimeAccountId", "mode", "status",
-  "createdAt", "updatedAt", "errorCode",
+  "requestId",
+  "runtimeAccountId",
+  "mode",
+  "status",
+  "createdAt",
+  "updatedAt",
+  "errorCode",
 ]);
 const RUNTIME_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
@@ -31,10 +41,14 @@ function authStateError(code, message) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function clone(value) {
@@ -47,17 +61,28 @@ function validRuntimeAccountId(value) {
 
 function validateSessionFields(input, fields, corrupt) {
   const fail = () => {
-    throw authStateError(corrupt ? "AUTH_STATE_CORRUPT" : "AUTH_STATE_INVALID", "Account auth state is invalid");
+    throw authStateError(
+      corrupt ? "AUTH_STATE_CORRUPT" : "AUTH_STATE_INVALID",
+      "Account auth state is invalid",
+    );
   };
   if (!exactObject(input, fields)) fail();
-  if (typeof input.requestId !== "string" || input.requestId.length > 128
-    || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(input.requestId)
-    || !AUTH_MODES.has(input.mode) || !AUTH_STATUSES.has(input.status)
-    || !Number.isSafeInteger(input.createdAt) || input.createdAt < 0
-    || !Number.isSafeInteger(input.updatedAt) || input.updatedAt < input.createdAt
-    || (input.errorCode !== null
-      && (typeof input.errorCode !== "string" || input.errorCode.length > 64
-        || !/^[A-Z][A-Z0-9_]*$/u.test(input.errorCode)))) fail();
+  if (
+    typeof input.requestId !== "string" ||
+    input.requestId.length > 128 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(input.requestId) ||
+    !AUTH_MODES.has(input.mode) ||
+    !AUTH_STATUSES.has(input.status) ||
+    !Number.isSafeInteger(input.createdAt) ||
+    input.createdAt < 0 ||
+    !Number.isSafeInteger(input.updatedAt) ||
+    input.updatedAt < input.createdAt ||
+    (input.errorCode !== null &&
+      (typeof input.errorCode !== "string" ||
+        input.errorCode.length > 64 ||
+        !/^[A-Z][A-Z0-9_]*$/u.test(input.errorCode)))
+  )
+    fail();
   return fail;
 }
 
@@ -68,12 +93,17 @@ function normalizeSession(input, corrupt = false) {
 }
 
 function validateContainer(value) {
-  if (!exactObject(value, ["version", "revision", "sessions"])
-    || value.version !== AUTH_STATE_VERSION
-    || !Number.isSafeInteger(value.revision) || value.revision < 0
-    || !value.sessions || typeof value.sessions !== "object" || Array.isArray(value.sessions)
-    || Object.getPrototypeOf(value.sessions) !== Object.prototype
-    || Object.keys(value.sessions).length > MAX_AUTH_SESSIONS) {
+  if (
+    !exactObject(value, ["version", "revision", "sessions"]) ||
+    value.version !== AUTH_STATE_VERSION ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 0 ||
+    !value.sessions ||
+    typeof value.sessions !== "object" ||
+    Array.isArray(value.sessions) ||
+    Object.getPrototypeOf(value.sessions) !== Object.prototype ||
+    Object.keys(value.sessions).length > MAX_AUTH_SESSIONS
+  ) {
     throw authStateError("AUTH_STATE_CORRUPT", "Account auth state is corrupt");
   }
   const sessions = {};
@@ -89,11 +119,17 @@ function validateContainer(value) {
 
 class AccountAuthStateStore {
   constructor(options = {}) {
-    if (!options.paths?.stateDir || !options.paths?.trustedRoot
-      || !options.paths?.accountAuthStateV2Path
-      || path.dirname(options.paths.accountAuthStateV2Path) !== options.paths.stateDir
-      || path.basename(options.paths.accountAuthStateV2Path) !== "account-auth-state-v2.json") {
-      throw authStateError("AUTH_STATE_PATHS_REQUIRED", "Account auth state requires fixed Service paths");
+    if (
+      !options.paths?.stateDir ||
+      !options.paths?.trustedRoot ||
+      !options.paths?.accountAuthStateV2Path ||
+      path.dirname(options.paths.accountAuthStateV2Path) !== options.paths.stateDir ||
+      path.basename(options.paths.accountAuthStateV2Path) !== "account-auth-state-v2.json"
+    ) {
+      throw authStateError(
+        "AUTH_STATE_PATHS_REQUIRED",
+        "Account auth state requires fixed Service paths",
+      );
     }
     this.paths = options.paths;
     this.fs = options.fs || fs;
@@ -113,10 +149,12 @@ class AccountAuthStateStore {
     });
     const stat = statIfExists(this.fs, this.paths.accountAuthStateV2Path);
     if (stat) {
-      this.container = this.#parse(readPrivateFile(this.paths.accountAuthStateV2Path, {
-        fs: this.fs,
-        maxBytes: MAX_AUTH_STATE_BYTES,
-      }));
+      this.container = this.#parse(
+        readPrivateFile(this.paths.accountAuthStateV2Path, {
+          fs: this.fs,
+          maxBytes: MAX_AUTH_STATE_BYTES,
+        }),
+      );
     } else {
       this.container = { version: AUTH_STATE_VERSION, revision: 0, sessions: {} };
     }
@@ -148,8 +186,10 @@ class AccountAuthStateStore {
   put(input) {
     this.#assertOpen();
     const session = normalizeSession(input);
-    if (!Object.prototype.hasOwnProperty.call(this.container.sessions, session.runtimeAccountId)
-      && Object.keys(this.container.sessions).length >= MAX_AUTH_SESSIONS) {
+    if (
+      !Object.prototype.hasOwnProperty.call(this.container.sessions, session.runtimeAccountId) &&
+      Object.keys(this.container.sessions).length >= MAX_AUTH_SESSIONS
+    ) {
       throw authStateError("AUTH_STATE_CAPACITY", "Account auth state capacity exceeded");
     }
     const candidate = {
@@ -224,7 +264,10 @@ class AccountAuthStateStore {
 
   #assertOpen() {
     if (this.commitUncertain) {
-      throw authStateError("AUTH_STATE_COMMIT_UNCERTAIN", "Account auth state commit is uncertain; reopen is required");
+      throw authStateError(
+        "AUTH_STATE_COMMIT_UNCERTAIN",
+        "Account auth state commit is uncertain; reopen is required",
+      );
     }
     if (!this.opened) throw authStateError("AUTH_STATE_CLOSED", "Account auth state is closed");
   }

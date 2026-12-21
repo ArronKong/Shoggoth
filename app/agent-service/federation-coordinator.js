@@ -7,11 +7,12 @@ const { serviceError } = require("./security");
 const EXTERNAL_BACKENDS = new Set(["openclaw", "hermes"]);
 const ACTIVE_STATUSES = new Set(["starting", "running"]);
 const WAITING_STATUSES = new Set(["waiting_approval", "waiting_input"]);
-const TERMINAL_STATUSES = new Set([
-  "completed", "failed", "canceled", "interrupted", "skipped",
-]);
+const TERMINAL_STATUSES = new Set(["completed", "failed", "canceled", "interrupted", "skipped"]);
 const TASK_STATUSES = new Set([
-  "queued", ...ACTIVE_STATUSES, ...WAITING_STATUSES, ...TERMINAL_STATUSES,
+  "queued",
+  ...ACTIVE_STATUSES,
+  ...WAITING_STATUSES,
+  ...TERMINAL_STATUSES,
 ]);
 const TASK_GET_WAIT_STATUSES = new Set(["queued", ...ACTIVE_STATUSES]);
 const HANDLE_VERSION = 1;
@@ -35,22 +36,31 @@ function bounded(value, maxBytes, nullable = false) {
   const bytes = Buffer.from(value, "utf8");
   if (bytes.length <= maxBytes) return value;
   for (let end = maxBytes; end >= Math.max(0, maxBytes - 3); end -= 1) {
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end)); } catch {}
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
+    } catch {}
   }
   return "";
 }
 
 function ownObject(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function sameSignature(left, right) {
   if (typeof left !== "string" || typeof right !== "string") return false;
   const a = Buffer.from(left, "utf8");
   const b = Buffer.from(right, "utf8");
-  try { return a.length === b.length && crypto.timingSafeEqual(a, b); } finally {
-    a.fill(0); b.fill(0);
+  try {
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } finally {
+    a.fill(0);
+    b.fill(0);
   }
 }
 
@@ -83,10 +93,17 @@ function publicExternalAgent(value, backendId) {
 function publicTask(value) {
   const taskId = bounded(value?.taskId, 256);
   const sessionKey = bounded(value?.sessionKey, 512);
-  if (!ownObject(value) || !TASK_STATUSES.has(value.status)
-    || !taskId || taskId !== value.taskId
-    || !sessionKey || sessionKey !== value.sessionKey
-    || !Number.isSafeInteger(value.turn) || value.turn < 1 || value.turn > MAX_TURNS) {
+  if (
+    !ownObject(value) ||
+    !TASK_STATUSES.has(value.status) ||
+    !taskId ||
+    taskId !== value.taskId ||
+    !sessionKey ||
+    sessionKey !== value.sessionKey ||
+    !Number.isSafeInteger(value.turn) ||
+    value.turn < 1 ||
+    value.turn > MAX_TURNS
+  ) {
     throw federationError("FEDERATION_RESPONSE_INVALID");
   }
   return {
@@ -95,7 +112,10 @@ function publicTask(value) {
     status: value.status,
     turn: value.turn,
     waitingFor: WAITING_STATUSES.has(value.status)
-      ? value.status === "waiting_approval" ? "approval" : "input" : null,
+      ? value.status === "waiting_approval"
+        ? "approval"
+        : "input"
+      : null,
     result: bounded(value.result ?? null, 32 * 1024, true),
     errorCode: bounded(value.errorCode ?? null, 128, true),
   };
@@ -105,22 +125,29 @@ class FederationCoordinator {
   constructor(options = {}) {
     requireMethods(options.productStore, ["listAgentProfiles", "getAgentProfile"], "ProductStore");
     requireMethods(options.federationClient, ["request"], "FederationHostClient");
-    if (typeof options.getChatServiceController !== "function"
-      || typeof options.getWorkRunCoordinator !== "function"
-      || (options.now !== undefined && typeof options.now !== "function")
-      || (options.randomUUID !== undefined && typeof options.randomUUID !== "function")
-      || (options.taskGetWaitMs !== undefined
-        && (!Number.isSafeInteger(options.taskGetWaitMs)
-          || options.taskGetWaitMs < 0 || options.taskGetWaitMs > DEFAULT_TASK_GET_WAIT_MS))
-      || (options.taskGetPollMs !== undefined
-        && (!Number.isSafeInteger(options.taskGetPollMs)
-          || options.taskGetPollMs < 1 || options.taskGetPollMs > 5_000))) {
+    if (
+      typeof options.getChatServiceController !== "function" ||
+      typeof options.getWorkRunCoordinator !== "function" ||
+      (options.now !== undefined && typeof options.now !== "function") ||
+      (options.randomUUID !== undefined && typeof options.randomUUID !== "function") ||
+      (options.taskGetWaitMs !== undefined &&
+        (!Number.isSafeInteger(options.taskGetWaitMs) ||
+          options.taskGetWaitMs < 0 ||
+          options.taskGetWaitMs > DEFAULT_TASK_GET_WAIT_MS)) ||
+      (options.taskGetPollMs !== undefined &&
+        (!Number.isSafeInteger(options.taskGetPollMs) ||
+          options.taskGetPollMs < 1 ||
+          options.taskGetPollMs > 5_000))
+    ) {
       throw new TypeError("FederationCoordinator 配置无效");
     }
     let secret = options.handleSecret;
-    if (secret === undefined && options.getHandleSecret === undefined) secret = crypto.randomBytes(32);
-    if ((secret !== undefined && (!Buffer.isBuffer(secret) || secret.length !== 32))
-      || (options.getHandleSecret !== undefined && typeof options.getHandleSecret !== "function")) {
+    if (secret === undefined && options.getHandleSecret === undefined)
+      secret = crypto.randomBytes(32);
+    if (
+      (secret !== undefined && (!Buffer.isBuffer(secret) || secret.length !== 32)) ||
+      (options.getHandleSecret !== undefined && typeof options.getHandleSecret !== "function")
+    ) {
       throw new TypeError("FederationCoordinator handle secret 无效");
     }
     this.productStore = options.productStore;
@@ -138,13 +165,14 @@ class FederationCoordinator {
 
   async list() {
     const statuses = await this.#backendStatuses();
-    const native = this.#nativeProfiles().map((profile) => (
-      publicNativeAgent(profile, statuses.get(profile.backendId))
-    ));
+    const native = this.#nativeProfiles().map((profile) =>
+      publicNativeAgent(profile, statuses.get(profile.backendId)),
+    );
     const externalIds = [...EXTERNAL_BACKENDS];
     const external = [];
-    const unavailableBackends = new Set(native.filter((agent) => !agent.connected)
-      .map((agent) => agent.backendId));
+    const unavailableBackends = new Set(
+      native.filter((agent) => !agent.connected).map((agent) => agent.backendId),
+    );
     for (const id of externalIds) {
       try {
         const result = await this.federationClient.request("agent.list", { backendId: id });
@@ -157,11 +185,12 @@ class FederationCoordinator {
       }
     }
     return {
-      agents: [...native, ...external].sort((left, right) => (
-        left.backendId.localeCompare(right.backendId)
-        || left.name.localeCompare(right.name)
-        || left.agentId.localeCompare(right.agentId)
-      )),
+      agents: [...native, ...external].sort(
+        (left, right) =>
+          left.backendId.localeCompare(right.backendId) ||
+          left.name.localeCompare(right.name) ||
+          left.agentId.localeCompare(right.agentId),
+      ),
       unavailableBackends: [...unavailableBackends],
     };
   }
@@ -199,7 +228,11 @@ class FederationCoordinator {
       createdAt: args.createdAt,
     });
     const result = this.#nativeResult(
-      target, sent.run, sessionResult.session.sessionKey, 1, authority,
+      target,
+      sent.run,
+      sessionResult.session.sessionKey,
+      1,
+      authority,
     );
     this.#recordNativeLineage(result.task, authority);
     return result;
@@ -238,8 +271,13 @@ class FederationCoordinator {
         message: args.message,
         createdAt: args.createdAt,
       });
-      const result = this.#nativeResult(target, coordinator.getRun(current.id), payload.sessionKey,
-        payload.turn + 1, authority);
+      const result = this.#nativeResult(
+        target,
+        coordinator.getRun(current.id),
+        payload.sessionKey,
+        payload.turn + 1,
+        authority,
+      );
       this.#recordNativeLineage(result.task, authority);
       return result;
     }
@@ -250,7 +288,11 @@ class FederationCoordinator {
       createdAt: args.createdAt,
     });
     const result = this.#nativeResult(
-      target, sent.run, payload.sessionKey, payload.turn + 1, authority,
+      target,
+      sent.run,
+      payload.sessionKey,
+      payload.turn + 1,
+      authority,
     );
     this.#recordNativeLineage(result.task, authority);
     return result;
@@ -276,7 +318,12 @@ class FederationCoordinator {
       const run = coordinator.getRun(payload.taskId);
       this.#assertNativeRun(run, target, payload.sessionKey);
       return this.#nativeResult(
-        target, run, payload.sessionKey, payload.turn, authority, args.handle,
+        target,
+        run,
+        payload.sessionKey,
+        payload.turn,
+        authority,
+        args.handle,
       );
     });
   }
@@ -306,14 +353,23 @@ class FederationCoordinator {
       });
       run = result.run || this.#workRuns().getRun(run.id);
     }
-    return this.#nativeResult(target, run, payload.sessionKey, payload.turn, authority, args.handle);
+    return this.#nativeResult(
+      target,
+      run,
+      payload.sessionKey,
+      payload.turn,
+      authority,
+      args.handle,
+    );
   }
 
   #nativeProfiles() {
     const profiles = this.productStore.listAgentProfiles();
     if (!Array.isArray(profiles)) throw federationError("FEDERATION_RESPONSE_INVALID");
-    return profiles.filter((profile) => ownObject(profile) && profile.enabled === true
-      && !EXTERNAL_BACKENDS.has(profile.backendId));
+    return profiles.filter(
+      (profile) =>
+        ownObject(profile) && profile.enabled === true && !EXTERNAL_BACKENDS.has(profile.backendId),
+    );
   }
 
   async #backendStatuses() {
@@ -322,8 +378,13 @@ class FederationCoordinator {
       if (!ownObject(result) || !Array.isArray(result.backends)) return new Map();
       const statuses = new Map();
       for (const row of result.backends) {
-        if (!ownObject(row) || typeof row.id !== "string" || statuses.has(row.id)
-          || typeof row.connected !== "boolean" || typeof row.disabled !== "boolean") {
+        if (
+          !ownObject(row) ||
+          typeof row.id !== "string" ||
+          statuses.has(row.id) ||
+          typeof row.connected !== "boolean" ||
+          typeof row.disabled !== "boolean"
+        ) {
           return new Map();
         }
         statuses.set(row.id, row);
@@ -337,14 +398,17 @@ class FederationCoordinator {
   }
 
   async #target(backendId, agentId) {
-    const matches = this.#nativeProfiles().filter((profile) => (
-      profile.backendId === backendId && profile.agentId === agentId
-    ));
+    const matches = this.#nativeProfiles().filter(
+      (profile) => profile.backendId === backendId && profile.agentId === agentId,
+    );
     if (matches.length > 1) throw federationError("FEDERATION_RESPONSE_INVALID");
     if (matches.length === 1) {
       const statuses = await this.#backendStatuses();
-      return { kind: "native", profile: matches[0],
-        agent: publicNativeAgent(matches[0], statuses.get(backendId)) };
+      return {
+        kind: "native",
+        profile: matches[0],
+        agent: publicNativeAgent(matches[0], statuses.get(backendId)),
+      };
     }
     if (!EXTERNAL_BACKENDS.has(backendId)) throw federationError("AGENT_NOT_FOUND");
     const result = await this.federationClient.request("agent.get", { backendId, agentId });
@@ -383,27 +447,39 @@ class FederationCoordinator {
 
   #principal(authority) {
     return authority.federationClient
-      ? `external:${authority.federationClient}` : `native:${authority.profileId}`;
+      ? `external:${authority.federationClient}`
+      : `native:${authority.profileId}`;
   }
 
   #assertNotSelf(target, authority) {
-    if (!authority.federationClient && target.kind === "native"
-      && target.profile.id === authority.profileId) {
+    if (
+      !authority.federationClient &&
+      target.kind === "native" &&
+      target.profile.id === authority.profileId
+    ) {
       throw federationError("FEDERATION_SELF_DISPATCH");
     }
   }
 
   #assertHandleTarget(payload, target) {
-    if (payload.kind !== target.kind
-      || (target.kind === "native" && payload.profileId !== target.profile.id)
-      || (target.kind === "external" && payload.profileId !== null)) {
+    if (
+      payload.kind !== target.kind ||
+      (target.kind === "native" && payload.profileId !== target.profile.id) ||
+      (target.kind === "external" && payload.profileId !== null)
+    ) {
       throw federationError("FEDERATION_HANDLE_STALE");
     }
   }
 
   #assertNativeRun(run, target, sessionKey) {
-    if (!ownObject(run) || run.id === undefined || run.profileId !== target.profile.id
-      || run.source !== "chat" || run.sourceId !== sessionKey || !TASK_STATUSES.has(run.status)) {
+    if (
+      !ownObject(run) ||
+      run.id === undefined ||
+      run.profileId !== target.profile.id ||
+      run.source !== "chat" ||
+      run.sourceId !== sessionKey ||
+      !TASK_STATUSES.has(run.status)
+    ) {
       throw federationError("FEDERATION_HANDLE_STALE");
     }
   }
@@ -477,8 +553,10 @@ class FederationCoordinator {
 
   #encodeHandle(payload) {
     const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-    const signature = crypto.createHmac("sha256", this.#secret())
-      .update(encoded).digest("base64url");
+    const signature = crypto
+      .createHmac("sha256", this.#secret())
+      .update(encoded)
+      .digest("base64url");
     return `${encoded}.${signature}`;
   }
 
@@ -487,26 +565,52 @@ class FederationCoordinator {
       throw federationError("FEDERATION_HANDLE_INVALID");
     }
     const parts = handle.split(".");
-    if (parts.length !== 2 || !/^[A-Za-z0-9_-]+$/u.test(parts[0])
-      || !/^[A-Za-z0-9_-]{43}$/u.test(parts[1])) {
+    if (
+      parts.length !== 2 ||
+      !/^[A-Za-z0-9_-]+$/u.test(parts[0]) ||
+      !/^[A-Za-z0-9_-]{43}$/u.test(parts[1])
+    ) {
       throw federationError("FEDERATION_HANDLE_INVALID");
     }
-    const expected = crypto.createHmac("sha256", this.#secret())
-      .update(parts[0]).digest("base64url");
+    const expected = crypto
+      .createHmac("sha256", this.#secret())
+      .update(parts[0])
+      .digest("base64url");
     if (!sameSignature(parts[1], expected)) throw federationError("FEDERATION_HANDLE_INVALID");
     let payload;
-    try { payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); } catch {
+    try {
+      payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    } catch {
       throw federationError("FEDERATION_HANDLE_INVALID");
     }
-    const fields = ["v", "principal", "kind", "backendId", "agentId", "profileId",
-      "sessionKey", "taskId", "turn", "issuedAt"];
-    if (!ownObject(payload) || Object.keys(payload).sort().join(",") !== fields.sort().join(",")
-      || payload.v !== HANDLE_VERSION || !["native", "external"].includes(payload.kind)
-      || typeof payload.backendId !== "string" || typeof payload.agentId !== "string"
-      || (payload.profileId !== null && typeof payload.profileId !== "string")
-      || typeof payload.sessionKey !== "string" || typeof payload.taskId !== "string"
-      || !Number.isSafeInteger(payload.turn) || payload.turn < 1 || payload.turn > MAX_TURNS
-      || !Number.isSafeInteger(payload.issuedAt) || payload.issuedAt < 0) {
+    const fields = [
+      "v",
+      "principal",
+      "kind",
+      "backendId",
+      "agentId",
+      "profileId",
+      "sessionKey",
+      "taskId",
+      "turn",
+      "issuedAt",
+    ];
+    if (
+      !ownObject(payload) ||
+      Object.keys(payload).sort().join(",") !== fields.sort().join(",") ||
+      payload.v !== HANDLE_VERSION ||
+      !["native", "external"].includes(payload.kind) ||
+      typeof payload.backendId !== "string" ||
+      typeof payload.agentId !== "string" ||
+      (payload.profileId !== null && typeof payload.profileId !== "string") ||
+      typeof payload.sessionKey !== "string" ||
+      typeof payload.taskId !== "string" ||
+      !Number.isSafeInteger(payload.turn) ||
+      payload.turn < 1 ||
+      payload.turn > MAX_TURNS ||
+      !Number.isSafeInteger(payload.issuedAt) ||
+      payload.issuedAt < 0
+    ) {
       throw federationError("FEDERATION_HANDLE_INVALID");
     }
     if (payload.principal !== this.#principal(authority)) {
@@ -518,7 +622,9 @@ class FederationCoordinator {
   #secret() {
     if (this.handleSecret) return this.handleSecret;
     let value;
-    try { value = this.getHandleSecret(); } catch {
+    try {
+      value = this.getHandleSecret();
+    } catch {
       throw federationError("FEDERATION_HANDLE_UNAVAILABLE");
     }
     if (!Buffer.isBuffer(value) || value.length !== 32) {

@@ -12,9 +12,9 @@ const {
   sessionBoardCapabilityMap,
 } = require("../app/core/session-board-projection");
 
-const methods = sessionBoardMethodMap(Object.fromEntries(
-  SESSION_BOARD_METHOD_NAMES.map((name) => [name, true]),
-));
+const methods = sessionBoardMethodMap(
+  Object.fromEntries(SESSION_BOARD_METHOD_NAMES.map((name) => [name, true])),
+);
 const capabilities = sessionBoardCapabilityMap({ [CANVAS_DOCUMENT_CAPABILITY]: true });
 
 function snapshot(sessionKey, extra = {}) {
@@ -22,21 +22,23 @@ function snapshot(sessionKey, extra = {}) {
     sessionKey,
     revision: 2,
     tabs: [{ tabId: "main", title: "Main", position: 0, chatDock: "right" }],
-    widgets: [{
-      name: "canvas-widget",
-      tabId: "main",
-      contentKind: "html",
-      sizeW: 6,
-      sizeH: 4,
-      position: 0,
-      grantState: "pending",
-      revision: 2,
-      instanceId: "instance-2",
-      declared: { netOrigins: ["https://api.example"], tools: ["prompt"] },
-      frameUrl: "https://secret.example/frame",
-      viewTicket: "secret-ticket",
-      props: { token: "secret-prop" },
-    }],
+    widgets: [
+      {
+        name: "canvas-widget",
+        tabId: "main",
+        contentKind: "html",
+        sizeW: 6,
+        sizeH: 4,
+        position: 0,
+        grantState: "pending",
+        revision: 2,
+        instanceId: "instance-2",
+        declared: { netOrigins: ["https://api.example"], tools: ["prompt"] },
+        frameUrl: "https://secret.example/frame",
+        viewTicket: "secret-ticket",
+        props: { token: "secret-prop" },
+      },
+    ],
     ...extra,
   };
 }
@@ -48,8 +50,12 @@ class BoardBackend extends AgentBackend {
     this.calls = [];
   }
 
-  get id() { return this.backendId; }
-  get name() { return this.backendId; }
+  get id() {
+    return this.backendId;
+  }
+  get name() {
+    return this.backendId;
+  }
   getBackendDescriptor() {
     return {
       id: this.id,
@@ -57,12 +63,22 @@ class BoardBackend extends AgentBackend {
       connectionMode: "gateway",
       disconnectable: true,
       surfaces: {
-        chat: false, agents: false, models: false, skills: false, usage: false,
-        oauth: false, dashboardRuns: false, agentHarness: false, cron: null, kanban: null,
+        chat: false,
+        agents: false,
+        models: false,
+        skills: false,
+        usage: false,
+        oauth: false,
+        dashboardRuns: false,
+        agentHarness: false,
+        cron: null,
+        kanban: null,
       },
     };
   }
-  ownsAgentId(agentId) { return agentId === `${this.id}-owned`; }
+  ownsAgentId(agentId) {
+    return agentId === `${this.id}-owned`;
+  }
 
   async getSessionBoard(agentId, sessionKey) {
     this.calls.push(["getSessionBoard", agentId, sessionKey]);
@@ -93,32 +109,43 @@ class BoardBackend extends AgentBackend {
 }
 
 class BrokenBackend extends BoardBackend {
-  async getSessionBoard() { throw new Error("raw backend secret"); }
+  async getSessionBoard() {
+    throw new Error("raw backend secret");
+  }
 }
 
 function request(base, method, pathname, body) {
   return new Promise((resolve, reject) => {
     const url = new URL(pathname, base);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = http.request({
-      hostname: url.hostname,
-      port: url.port,
-      path: `${url.pathname}${url.search}`,
-      method,
-      headers: payload ? {
-        "Content-Type": "application/json",
-        "Content-Length": payload.length,
-      } : {},
-    }, (res) => {
-      const chunks = [];
-      res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
-      res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        let json;
-        try { json = JSON.parse(text); } catch { json = null; }
-        resolve({ status: res.statusCode, json, text });
-      });
-    });
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: payload
+          ? {
+              "Content-Type": "application/json",
+              "Content-Length": payload.length,
+            }
+          : {},
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let json;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = null;
+          }
+          resolve({ status: res.statusCode, json, text });
+        });
+      },
+    );
     req.on("error", reject);
     req.end(payload || undefined);
   });
@@ -137,7 +164,11 @@ async function main() {
   const direct = await registry.getSessionBoard("explicit", "owner-owned", key);
   assert.equal(direct.snapshot.sessionKey, key, "registry must route by explicit backend id");
   assert.equal(explicit.calls.at(-1)[0], "getSessionBoard");
-  assert.equal(owner.calls.length, 0, "agent ownership must not override the explicit backend route");
+  assert.equal(
+    owner.calls.length,
+    0,
+    "agent ownership must not override the explicit backend route",
+  );
   assert.equal(JSON.stringify(direct).includes("secret-ticket"), false);
   assert.deepEqual(direct.snapshot.widgets[0].accessSummary, {
     networkOrigins: ["https://api.example"],
@@ -157,14 +188,21 @@ async function main() {
   assert.equal(failed.supported, false);
   assert.equal(failed.reason, "error");
   assert.equal(JSON.stringify(failed).includes("raw backend secret"), false);
-  assert.equal(logged.some((line) => line.includes("raw backend secret")), false);
+  assert.equal(
+    logged.some((line) => line.includes("raw backend secret")),
+    false,
+  );
   const unknown = await registry.getSessionBoard("missing", "main", "agent:main:main");
   assert.equal(unknown.reason, "unknown-backend");
   assert.equal(unknown.snapshot, null);
 
   const server = await startStaticServer(0, { registry });
   try {
-    const query = new URLSearchParams({ backend: "explicit", agentId: "owner-owned", sessionKey: key });
+    const query = new URLSearchParams({
+      backend: "explicit",
+      agentId: "owner-owned",
+      sessionKey: key,
+    });
     const get = await request(server.url, "GET", `/__api/session-board?${query}`);
     assert.equal(get.status, 200);
     assert.equal(get.json.snapshot.sessionKey, key);
@@ -174,35 +212,55 @@ async function main() {
 
     const ops = [{ kind: "widget_move", name: "canvas-widget", position: 0 }];
     const updated = await request(server.url, "POST", "/__api/session-board/ops", {
-      backend: "explicit", agentId: "owner-owned", sessionKey: key, ops,
+      backend: "explicit",
+      agentId: "owner-owned",
+      sessionKey: key,
+      ops,
     });
     assert.equal(updated.status, 200);
     assert.deepEqual(explicit.calls.at(-1), ["updateSessionBoard", "owner-owned", key, ops]);
     assert.equal(updated.text.includes("secret"), false);
 
     const canvasSpec = {
-      name: "canvas-widget", docId: "cv_0123456789abcdef", title: "Canvas",
+      name: "canvas-widget",
+      docId: "cv_0123456789abcdef",
+      title: "Canvas",
       placement: { tabId: "main", size: "md" },
     };
     const pinned = await request(server.url, "POST", "/__api/session-board/pin-canvas", {
-      backend: "explicit", agentId: "owner-owned", sessionKey: key, spec: canvasSpec,
+      backend: "explicit",
+      agentId: "owner-owned",
+      sessionKey: key,
+      spec: canvasSpec,
     });
     assert.equal(pinned.status, 200);
     assert.equal(pinned.json.resolvedWidgetName, "canvas-widget");
     assert.deepEqual(explicit.calls.at(-1), [
-      "pinSessionBoardCanvas", "owner-owned", key, canvasSpec,
+      "pinSessionBoardCanvas",
+      "owner-owned",
+      key,
+      canvasSpec,
     ]);
     assert.equal(pinned.text.includes("rawHtml"), false);
 
     const grantSpec = {
-      name: "canvas-widget", revision: 2, instanceId: "instance-2", decision: "rejected",
+      name: "canvas-widget",
+      revision: 2,
+      instanceId: "instance-2",
+      decision: "rejected",
     };
     const granted = await request(server.url, "POST", "/__api/session-board/grant", {
-      backend: "explicit", agentId: "owner-owned", sessionKey: key, spec: grantSpec,
+      backend: "explicit",
+      agentId: "owner-owned",
+      sessionKey: key,
+      spec: grantSpec,
     });
     assert.equal(granted.status, 200);
     assert.deepEqual(explicit.calls.at(-1), [
-      "decideSessionBoardWidgetGrant", "owner-owned", key, grantSpec,
+      "decideSessionBoardWidgetGrant",
+      "owner-owned",
+      key,
+      grantSpec,
     ]);
 
     const missing = await request(server.url, "GET", "/__api/session-board");
@@ -219,11 +277,7 @@ async function main() {
       "/__api/session-board?backend=explicit&agentId=owner-owned&sessionKey=agent%3Aowner-owned%3Amain%09bad",
     );
     assert.equal(controlKey.status, 400);
-    const unknownQuery = await request(
-      server.url,
-      "GET",
-      `/__api/session-board?${query}&extra=1`,
-    );
+    const unknownQuery = await request(server.url, "GET", `/__api/session-board?${query}&extra=1`);
     assert.equal(unknownQuery.status, 400);
     const duplicateQuery = await request(
       server.url,
@@ -232,11 +286,18 @@ async function main() {
     );
     assert.equal(duplicateQuery.status, 400);
     const emptyOps = await request(server.url, "POST", "/__api/session-board/ops", {
-      backend: "explicit", agentId: "owner-owned", sessionKey: key, ops: [],
+      backend: "explicit",
+      agentId: "owner-owned",
+      sessionKey: key,
+      ops: [],
     });
     assert.equal(emptyOps.status, 400);
     const unknownField = await request(server.url, "POST", "/__api/session-board/pin-canvas", {
-      backend: "explicit", agentId: "owner-owned", sessionKey: key, spec: canvasSpec, token: "secret",
+      backend: "explicit",
+      agentId: "owner-owned",
+      sessionKey: key,
+      spec: canvasSpec,
+      token: "secret",
     });
     assert.equal(unknownField.status, 400);
     const rawHtml = await request(server.url, "POST", "/__api/session-board/pin-canvas", {

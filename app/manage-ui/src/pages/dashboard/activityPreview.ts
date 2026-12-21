@@ -3,9 +3,17 @@ import { md } from "../../lib/markdown";
 import type { DashboardActivityEntry } from "../../types";
 
 function inlineText(body: string): string {
-  return md.parse(body, {}).filter(token => token.type === "inline").map(token =>
-    (token.children ?? []).map(part => part.type.endsWith("break") ? " " : part.content).join("")
-  ).join(" ").replace(/\s+/g, " ").trim();
+  return md
+    .parse(body, {})
+    .filter((token) => token.type === "inline")
+    .map((token) =>
+      (token.children ?? [])
+        .map((part) => (part.type.endsWith("break") ? " " : part.content))
+        .join(""),
+    )
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export default function activityPreview(entry: DashboardActivityEntry): string {
@@ -16,5 +24,8 @@ export default function activityPreview(entry: DashboardActivityEntry): string {
     const preview = inlineText(text);
     if (preview) return preview;
   }
-  return text.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+  return text
+    .replace(/[*_`#]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }

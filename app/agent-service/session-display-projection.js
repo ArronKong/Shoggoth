@@ -1,8 +1,6 @@
 "use strict";
 
-const {
-  federationInputProvenanceForOperationId,
-} = require("../federation-chat-provenance");
+const { federationInputProvenanceForOperationId } = require("../federation-chat-provenance");
 
 const SESSION_DERIVED_TITLE_MAX_CHARS = 60;
 
@@ -16,11 +14,12 @@ function deriveSessionTitle(text) {
 function textFromParts(value) {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return null;
-  const parts = value.map((part) => {
-    if (typeof part === "string") return part;
-    return part && typeof part === "object" && typeof part.text === "string"
-      ? part.text : "";
-  }).filter(Boolean);
+  const parts = value
+    .map((part) => {
+      if (typeof part === "string") return part;
+      return part && typeof part === "object" && typeof part.text === "string" ? part.text : "";
+    })
+    .filter(Boolean);
   return parts.length > 0 ? parts.join("\n") : null;
 }
 
@@ -42,9 +41,12 @@ function deriveSessionTitleFromEvents(events) {
     if (event.content?.historyItem?.payload?.message?.provenance?.kind === "inter_session") {
       continue;
     }
-    const directText = typeof event.content?.text === "string"
-      ? event.content.text
-      : typeof event.content?.message === "string" ? event.content.message : null;
+    const directText =
+      typeof event.content?.text === "string"
+        ? event.content.text
+        : typeof event.content?.message === "string"
+          ? event.content.message
+          : null;
     const title = deriveSessionTitle(directText ?? importedUserText(event.content));
     if (title !== null) return title;
   }

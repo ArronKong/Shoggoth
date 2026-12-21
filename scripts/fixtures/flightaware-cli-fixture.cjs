@@ -2,12 +2,17 @@
 
 // A test-only interpreter wrapper executes the actual bundled Python CLI with
 // urllib and socket transport blocked. No fixture switch enters production code.
-const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const fs = require("node:fs"),
+  os = require("node:os"),
+  path = require("node:path");
 const { resolveOnPath } = require("../../app/agent-service/mcp-package-launcher");
 
 function createFlightawareFixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "flightaware-connector-")); fs.chmodSync(root, 0o700);
-  const bin = path.join(root, "bin"), callsFile = path.join(root, "calls.jsonl"); fs.mkdirSync(bin, { mode: 0o700 });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "flightaware-connector-"));
+  fs.chmodSync(root, 0o700);
+  const bin = path.join(root, "bin"),
+    callsFile = path.join(root, "calls.jsonl");
+  fs.mkdirSync(bin, { mode: 0o700 });
   const python = resolveOnPath("python3");
   const bootstrap = `import base64, io, json, os, socket, sys, time, urllib.error, urllib.parse, urllib.request
 from unittest.mock import patch
@@ -93,10 +98,28 @@ for(const signal of ["SIGTERM","SIGINT"])process.once(signal,()=>child.kill(sign
 child.once("error",()=>{process.exitCode=91;});
 child.once("exit",code=>{process.exitCode=code===null?130:code;});
 `;
-  const interpreter = path.join(bin, "python3"); fs.writeFileSync(interpreter, wrapper, { mode: 0o700 });
-  const env = { ...process.env, HOME: root, PATH: `${bin}${path.delimiter}${process.env.PATH || ""}` };
-  return { root, bin, interpreter, env, callsFile,
-    calls: () => fs.existsSync(callsFile) ? fs.readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [],
+  const interpreter = path.join(bin, "python3");
+  fs.writeFileSync(interpreter, wrapper, { mode: 0o700 });
+  const env = {
+    ...process.env,
+    HOME: root,
+    PATH: `${bin}${path.delimiter}${process.env.PATH || ""}`,
+  };
+  return {
+    root,
+    bin,
+    interpreter,
+    env,
+    callsFile,
+    calls: () =>
+      fs.existsSync(callsFile)
+        ? fs
+            .readFileSync(callsFile, "utf8")
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line))
+        : [],
     close: () => fs.rmSync(root, { recursive: true, force: true }),
   };
 }

@@ -8,15 +8,17 @@ const ROOT = path.resolve(__dirname, "..");
 let createRunEventStream;
 let moduleLoadError = null;
 try {
-  ({ createRunEventStream } = require(path.join(
-    ROOT, "app", "agent-service", "run-event-stream.js",
-  )));
+  ({ createRunEventStream } = require(
+    path.join(ROOT, "app", "agent-service", "run-event-stream.js"),
+  ));
 } catch (error) {
   moduleLoadError = error;
 }
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 test("run-event-stream 模块可用", () => {
   assert.ifError(moduleLoadError);
@@ -24,40 +26,81 @@ test("run-event-stream 模块可用", () => {
 });
 
 test("only a stalled subscriber detaches and its cursor recovers the final snapshot", async () => {
-  const errors = [], fast = [], slow = [];
-  const stream = createRunEventStream({ runId: "slow-client", maxEvents: 4,
-    getSnapshot: () => ({ status: "completed" }), assertSecretSafe: () => true,
-    onSubscriberError: error => errors.push(error.code) });
+  const errors = [],
+    fast = [],
+    slow = [];
+  const stream = createRunEventStream({
+    runId: "slow-client",
+    maxEvents: 4,
+    getSnapshot: () => ({ status: "completed" }),
+    assertSecretSafe: () => true,
+    onSubscriberError: (error) => errors.push(error.code),
+  });
   let release;
-  const blocked = new Promise(resolve => { release = resolve; });
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
   const cursor = { streamId: null, afterSeq: 0 };
-  stream.subscribe(cursor, event => { slow.push(event.seq); return blocked; });
-  stream.subscribe(cursor, event => { fast.push(event.seq); });
+  stream.subscribe(cursor, (event) => {
+    slow.push(event.seq);
+    return blocked;
+  });
+  stream.subscribe(cursor, (event) => {
+    fast.push(event.seq);
+  });
   for (let i = 0; i < 8; i++) stream.append(i === 7 ? "terminal" : "status", { i });
   release();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(slow, [1]); assert.equal(fast.length, 8);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(slow, [1]);
+  assert.equal(fast.length, 8);
   assert.deepEqual(errors, ["RUN_EVENT_SUBSCRIBER_LAGGED"]);
   const replay = stream.subscribe({ streamId: stream.streamId, afterSeq: 1 }, () => {});
-  assert.equal(replay.gap.code, "CURSOR_GAP"); assert.equal(replay.snapshot.status, "completed");
+  assert.equal(replay.gap.code, "CURSOR_GAP");
+  assert.equal(replay.snapshot.status, "completed");
   stream.close();
 });
 
 test("a stalled WebSocket disconnects independently of other chat subscribers", () => {
   const send = require("../app/core/proxy-gateway").createClientFrameSender();
-  const makeClient = stalled => ({ readyState: 1, sent: 0, closed: null,
-    send(_frame, flushed) { this.sent++; if (!stalled) flushed(); }, close(code) { this.closed = code; } });
-  const slow = makeClient(true), fast = makeClient(false);
-  for (let index = 0; index < 300; index++) { send(slow, "preview"); send(fast, "preview"); }
-  assert.equal(slow.sent, 256); assert.equal(slow.closed, 1013);
-  assert.equal(fast.sent, 300); assert.equal(fast.closed, null);
+  const makeClient = (stalled) => ({
+    readyState: 1,
+    sent: 0,
+    closed: null,
+    send(_frame, flushed) {
+      this.sent++;
+      if (!stalled) flushed();
+    },
+    close(code) {
+      this.closed = code;
+    },
+  });
+  const slow = makeClient(true),
+    fast = makeClient(false);
+  for (let index = 0; index < 300; index++) {
+    send(slow, "preview");
+    send(fast, "preview");
+  }
+  assert.equal(slow.sent, 256);
+  assert.equal(slow.closed, 1013);
+  assert.equal(fast.sent, 300);
+  assert.equal(fast.closed, null);
 });
 
 test("preview overflow affects one session on a shared socket and preserves complete native fragments", () => {
   const send = require("../app/core/proxy-gateway").createClientFrameSender();
-  const sent = [], flush = [];
-  const socket = { readyState: 1, closed: null, close(code) { this.closed = code; },
-    send(frame, callback) { sent.push(frame); if (callback) flush.push(callback); } };
+  const sent = [],
+    flush = [];
+  const socket = {
+    readyState: 1,
+    closed: null,
+    close(code) {
+      this.closed = code;
+    },
+    send(frame, callback) {
+      sent.push(frame);
+      if (callback) flush.push(callback);
+    },
+  };
   for (let i = 0; i < 63; i++) send(socket, "text", "busy");
   send(socket, ["fragment-one", "fragment-two"], "busy");
   for (let i = 0; i < 300; i++) send(socket, "skipped", "busy");
@@ -67,7 +110,11 @@ test("preview overflow affects one session on a shared socket and preserves comp
   assert.equal(socket.closed, null);
   assert.deepEqual(sent.slice(63), ["another chat", "approval", "final-one", "final-two"]);
   while (flush.length) flush.shift()();
-  assert.deepEqual(JSON.parse(sent.at(-1)), { type: "event", event: "session.message", payload: { sessionKey: "busy" } });
+  assert.deepEqual(JSON.parse(sent.at(-1)), {
+    type: "event",
+    event: "session.message",
+    payload: { sessionKey: "busy" },
+  });
   assert.equal(sent.length, 68);
   send(socket, ["new-fragment-one", "new-fragment-two"], "busy");
   assert.deepEqual(sent.slice(-2), ["new-fragment-one", "new-fragment-two"]);
@@ -110,10 +157,13 @@ test("每个 RunEventStream 有独立 streamId、单调 seq 与 canonical secret
   });
   assert.equal(Object.isFrozen(one), true);
   assert.equal(two.seq, 2);
-  assert.deepEqual(checked.map((entry) => entry.context), [
-    { kind: "event", runId: "run-1", streamId: first.streamId, type: "assistant.delta" },
-    { kind: "event", runId: "run-1", streamId: first.streamId, type: "assistant.done" },
-  ]);
+  assert.deepEqual(
+    checked.map((entry) => entry.context),
+    [
+      { kind: "event", runId: "run-1", streamId: first.streamId, type: "assistant.delta" },
+      { kind: "event", runId: "run-1", streamId: first.streamId, type: "assistant.done" },
+    ],
+  );
   assert.deepEqual(first.stats(), {
     runId: "run-1",
     streamId: first.streamId,
@@ -150,7 +200,9 @@ test("subscribe(afterSeq) 在 cursor gap 返回当前 snapshot/baseSeq/nextSeq�
   assert.equal(stream.stats().baseSeq, 1);
 
   const live = [];
-  const subscription = stream.subscribe({ streamId: null, afterSeq: 0 }, (event) => live.push(event));
+  const subscription = stream.subscribe({ streamId: null, afterSeq: 0 }, (event) =>
+    live.push(event),
+  );
   assert.equal(subscription.runId, "run-gap");
   assert.equal(subscription.streamId, stream.streamId);
   assert.deepEqual(subscription.events, []);
@@ -201,14 +253,20 @@ test("subscriber 异常隔离，断开不取消 Run，close 清理全部订阅",
       errors.push({ message: error.message, context });
     },
   });
-  stream.subscribe({ streamId: null, afterSeq: 0 }, () => { throw new Error("subscriber boom"); });
-  const healthy = stream.subscribe({ streamId: null, afterSeq: 0 }, (event) => received.push(event));
+  stream.subscribe({ streamId: null, afterSeq: 0 }, () => {
+    throw new Error("subscriber boom");
+  });
+  const healthy = stream.subscribe({ streamId: null, afterSeq: 0 }, (event) =>
+    received.push(event),
+  );
   const first = stream.append("run.progress", { step: 1 });
   assert.deepEqual(received, [first]);
-  assert.deepEqual(errors, [{
-    message: "subscriber boom",
-    context: { runId: "run-subscribers", streamId: stream.streamId, seq: 1 },
-  }]);
+  assert.deepEqual(errors, [
+    {
+      message: "subscriber boom",
+      context: { runId: "run-subscribers", streamId: stream.streamId, seq: 1 },
+    },
+  ]);
 
   healthy.unsubscribe();
   stream.append("run.progress", { step: 2 });
@@ -242,18 +300,22 @@ test("非法 canonical payload 与 secret callback 拒绝均不消耗 seq 且不
   const accessor = {};
   Object.defineProperty(accessor, "secret", {
     enumerable: true,
-    get() { throw new Error("getter-secret-canary"); },
+    get() {
+      throw new Error("getter-secret-canary");
+    },
   });
   assert.throws(
     () => stream.append("run.bad", accessor),
-    (error) => error.code === "RUN_EVENT_INVALID"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes("getter-secret-canary"),
+    (error) =>
+      error.code === "RUN_EVENT_INVALID" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes("getter-secret-canary"),
   );
   assert.equal(checks, 0, "canonical 化失败时不能进入 secret callback");
   assert.throws(
     () => stream.append("run.secret", { allowed: false, value: "secret-canary" }),
-    (error) => error.code === "RUN_EVENT_SECRET_REJECTED"
-      && !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes("secret-canary"),
+    (error) =>
+      error.code === "RUN_EVENT_SECRET_REJECTED" &&
+      !JSON.stringify(error, Object.getOwnPropertyNames(error)).includes("secret-canary"),
   );
   assert.equal(stream.stats().nextSeq, 1);
   assert.equal(stream.append("run.safe", { allowed: true }).seq, 1);
@@ -313,7 +375,10 @@ test("cursor gap snapshot 按最终 JSON UTF8 受 64KiB 硬上限保护", () => 
     randomUUID: () => "88888888-8888-4888-8888-888888888888",
     maxEvents: 1,
     getSnapshot: () => ({ state: "x".repeat(2 * 1024 * 1024) }),
-    assertSecretSafe: () => { secretChecks += 1; return true; },
+    assertSecretSafe: () => {
+      secretChecks += 1;
+      return true;
+    },
   });
   stream.append("run.one", { value: 1 });
   stream.append("run.two", { value: 2 });
@@ -324,13 +389,14 @@ test("cursor gap snapshot 按最终 JSON UTF8 受 64KiB 硬上限保护", () => 
   assert.equal(stream.stats().subscriberCount, 0);
   assert.equal(secretChecks, 2, "超限 snapshot 不应进入下游 secret callback");
   assert.throws(
-    () => createRunEventStream({
-      runId: "run-bad-snapshot-cap",
-      maxSnapshotBytes: 64 * 1024 + 1,
-      randomUUID: () => "99999999-9999-4999-8999-999999999999",
-      getSnapshot: () => ({}),
-      assertSecretSafe: () => true,
-    }),
+    () =>
+      createRunEventStream({
+        runId: "run-bad-snapshot-cap",
+        maxSnapshotBytes: 64 * 1024 + 1,
+        randomUUID: () => "99999999-9999-4999-8999-999999999999",
+        getSnapshot: () => ({}),
+        assertSecretSafe: () => true,
+      }),
     (error) => error.code === "RUN_EVENT_STREAM_INVALID",
   );
 });
@@ -377,9 +443,8 @@ test("异步拒绝 callback/订阅者均被消费且同步固定拒绝", async (
         return Promise.reject(new Error("reporter-reject-canary"));
       },
     });
-    subscriber.subscribe(
-      { streamId: subscriber.streamId, afterSeq: 0 },
-      () => Promise.reject(new Error("subscriber-reject-canary")),
+    subscriber.subscribe({ streamId: subscriber.streamId, afterSeq: 0 }, () =>
+      Promise.reject(new Error("subscriber-reject-canary")),
     );
     subscriber.append("run.event", { value: 1 });
     await new Promise((resolve) => setImmediate(resolve));
@@ -456,7 +521,10 @@ test("append 在 secret callback 前按最终 event JSONL 预算拒绝超大与�
     runId: "run-preflight-budget",
     randomUUID: () => "12121212-1212-4212-8212-121212121212",
     getSnapshot: () => ({}),
-    assertSecretSafe: () => { checks += 1; return true; },
+    assertSecretSafe: () => {
+      checks += 1;
+      return true;
+    },
   });
   assert.throws(
     () => stream.append("run.megabyte", { text: "x".repeat(1024 * 1024) }),
@@ -484,7 +552,10 @@ test("append 在 secret callback 前按最终 event JSONL 预算拒绝超大与�
     maxEventBytes: 220,
     maxTotalBytes: 220,
     getSnapshot: () => ({}),
-    assertSecretSafe: () => { checks += 1; return true; },
+    assertSecretSafe: () => {
+      checks += 1;
+      return true;
+    },
   });
   assert.throws(
     () => envelope.append("run.envelope", { text: "y".repeat(180) }),

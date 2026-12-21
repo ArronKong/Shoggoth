@@ -151,8 +151,18 @@ const serviceRequest = async (method, params) => {
   assert.equal(JSON.stringify(snapshot).includes("providerRef"), false);
 
   assert.deepEqual(Object.keys(snapshot), ["accounts"]);
-  for (const method of ["prepareLegacyRuntimeHomeCleanup", "commitLegacyRuntimeHomeCleanup", "listRuntimeBackups", "prepareRuntimeBackupCleanup", "commitRuntimeBackupCleanup"]) assert.equal(host[method], undefined);
-  await assert.rejects(host.readRuntimeAccountStorage({ runtimeAccountId: ACCOUNT_ID, path: "/tmp/forged" }), { code: "HOST_RUNTIME_ACCOUNT_PARAMS_INVALID" });
+  for (const method of [
+    "prepareLegacyRuntimeHomeCleanup",
+    "commitLegacyRuntimeHomeCleanup",
+    "listRuntimeBackups",
+    "prepareRuntimeBackupCleanup",
+    "commitRuntimeBackupCleanup",
+  ])
+    assert.equal(host[method], undefined);
+  await assert.rejects(
+    host.readRuntimeAccountStorage({ runtimeAccountId: ACCOUNT_ID, path: "/tmp/forged" }),
+    { code: "HOST_RUNTIME_ACCOUNT_PARAMS_INVALID" },
+  );
 
   const mismatchedHost = createProductHostController({
     serviceRequest: async (method) => {
@@ -182,24 +192,32 @@ const serviceRequest = async (method, params) => {
     },
     launchAgent: { status: async () => ({ supported: false, reason: "unsupported-platform" }) },
   });
-  await assert.rejects(
-    mismatchedHost.listRuntimeAccounts(),
-    { code: "HOST_RUNTIME_ACCOUNT_RESPONSE_INVALID" },
-  );
+  await assert.rejects(mismatchedHost.listRuntimeAccounts(), {
+    code: "HOST_RUNTIME_ACCOUNT_RESPONSE_INVALID",
+  });
 
   let activeScans = 0;
   const queuedHost = createProductHostController({
     serviceRequest: async (method, params) => {
-      if (method === "runtime.account.list") return {
-        accounts: [account(), { ...account(), id: "native-pi-default-v1", runtime: "pi" }],
-        nextCursor: null, hasMore: false,
-      };
+      if (method === "runtime.account.list")
+        return {
+          accounts: [account(), { ...account(), id: "native-pi-default-v1", runtime: "pi" }],
+          nextCursor: null,
+          hasMore: false,
+        };
       if (method === "runtime.account.storage.read") {
-        assert.equal(activeScans, 0, "storage requests must not queue behind another synchronous scan");
+        assert.equal(
+          activeScans,
+          0,
+          "storage requests must not queue behind another synchronous scan",
+        );
         activeScans += 1;
         await new Promise((resolve) => setImmediate(resolve));
         activeScans -= 1;
-        return { ...(await serviceRequest(method, params)), runtimeAccountId: params.runtimeAccountId };
+        return {
+          ...(await serviceRequest(method, params)),
+          runtimeAccountId: params.runtimeAccountId,
+        };
       }
       return serviceRequest(method, params);
     },
@@ -208,7 +226,9 @@ const serviceRequest = async (method, params) => {
   const queued = await queuedHost.listRuntimeAccounts();
   assert.equal(queued.accounts.length, 2);
 
-  process.stdout.write("PASS RuntimeAccount product host current DTO, retired API absence and bounded sequential scans\n");
+  process.stdout.write(
+    "PASS RuntimeAccount product host current DTO, retired API absence and bounded sequential scans\n",
+  );
 })().catch((error) => {
   process.stderr.write(`${error?.stack || error}\n`);
   process.exitCode = 1;

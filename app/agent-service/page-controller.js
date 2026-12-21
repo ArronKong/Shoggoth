@@ -5,10 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { TextDecoder } = require("node:util");
 const { ShoggothPageStore, projectPageSummary } = require("./page-store");
-const {
-  PAGE_AUTHORING_DECISION_PROMPT,
-  PAGE_SDK_REFERENCE_MD,
-} = require("./page-sdk-types");
+const { PAGE_AUTHORING_DECISION_PROMPT, PAGE_SDK_REFERENCE_MD } = require("./page-sdk-types");
 const {
   ASSET_NAME_PATTERN,
   PAGE_PART_VERSION,
@@ -37,7 +34,8 @@ const ALLOWED_ASSET_MIME_BY_EXT = Object.freeze({
 });
 
 function pageEventId(authority, run) {
-  return `page-${crypto.createHash("sha256")
+  return `page-${crypto
+    .createHash("sha256")
     .update(`${authority.profileId}\0${run.id}\0${authority.callId}`)
     .digest("hex")
     .slice(0, 32)}`;
@@ -54,9 +52,14 @@ function sanitizeAssetName(filePath) {
  * or escaping the workspace root. Mirrors ChatUiController._sourceFile safety checks.
  */
 function readWorkspaceRegularFile(workspace, relativePath, { maxBytes, errorCode }) {
-  if (typeof workspace !== "string" || !path.isAbsolute(workspace)
-    || typeof relativePath !== "string" || !relativePath.trim()
-    || relativePath.includes("\\") || relativePath.includes("\0")) {
+  if (
+    typeof workspace !== "string" ||
+    !path.isAbsolute(workspace) ||
+    typeof relativePath !== "string" ||
+    !relativePath.trim() ||
+    relativePath.includes("\\") ||
+    relativePath.includes("\0")
+  ) {
     throw pageError(errorCode);
   }
   const segments = relativePath.split("/");
@@ -106,7 +109,9 @@ function readWorkspaceRegularFile(workspace, relativePath, { maxBytes, errorCode
     throw pageError(errorCode);
   } finally {
     if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch {}
+      try {
+        fs.closeSync(fd);
+      } catch {}
     }
   }
 }
@@ -148,7 +153,7 @@ function filterSdkMarkdownByTopic(topic) {
       PAGE_AUTHORING_DECISION_PROMPT,
       "",
       "## Hard Security & Compilation Rules",
-      "- Import everything (components, React hooks, usePageTheme / useGrokTheme) from \"shoggoth/page\" (or \"grok/canvas\") only.",
+      '- Import everything (components, React hooks, usePageTheme / useGrokTheme) from "shoggoth/page" (or "grok/canvas") only.',
       "- Export one default React component returning a single <Page title=... width='column'|'wide'|'full' lang=...>.",
       "- The compiler rejects native HTML substitutes for SDK components and custom chart styles. Use JSX and the matching SDK components. Basic flex grouping and inline text semantics are supported. Use Image for registered illustrations and SvgArrow to compose custom diagrams.",
       "- No <form>, no onSubmit, no fetch/XMLHttpRequest/WebSocket, no eval/Function, no window.top/document.cookie.",
@@ -199,7 +204,8 @@ class PageController {
     this.now = now;
     this.randomUUID = randomUUID;
     this.storageError = null;
-    this.sourceProvider = sourceProvider ?? require("./page-source-reader").createPageSourceProvider();
+    this.sourceProvider =
+      sourceProvider ?? require("./page-source-reader").createPageSourceProvider();
     this.sourceReads = new Map();
     this.sourceLifetime = new AbortController();
     this.sourceUploads = new Map();
@@ -271,15 +277,18 @@ class PageController {
     if (run && run.profileId !== authority.profileId) {
       throw pageError("PAGE_SCOPE_MISMATCH");
     }
-    const sessionKey = run && this.coordinator?.getRunSessionKey
-      ? this.coordinator.getRunSessionKey(run)
-      : null;
-    const session = sessionKey && this.chatSessionStore
-      ? this.chatSessionStore.getSession(sessionKey)
-      : null;
-    const owner = session && session.profileId === authority.profileId
-      ? { profileId: authority.profileId, sessionKey: session.sessionKey, transcriptSessionId: session.id }
-      : null;
+    const sessionKey =
+      run && this.coordinator?.getRunSessionKey ? this.coordinator.getRunSessionKey(run) : null;
+    const session =
+      sessionKey && this.chatSessionStore ? this.chatSessionStore.getSession(sessionKey) : null;
+    const owner =
+      session && session.profileId === authority.profileId
+        ? {
+            profileId: authority.profileId,
+            sessionKey: session.sessionKey,
+            transcriptSessionId: session.id,
+          }
+        : null;
     return { run, session, owner };
   }
 
@@ -294,11 +303,24 @@ class PageController {
       scope?.assertCurrent?.();
       if (args.uri) {
         const binding = { kind: "mcp-resource", serverId: args.serverId, uri: args.uri };
-        const value = await this.sourceProvider.read(binding, authority.profileId, this.sourceLifetime.signal);
+        const value = await this.sourceProvider.read(
+          binding,
+          authority.profileId,
+          this.sourceLifetime.signal,
+        );
         const json = JSON.stringify(value);
-        available = { serverId: args.serverId, uri: args.uri, sampleJson: json.slice(0, 2048), truncated: json.length > 2048 };
+        available = {
+          serverId: args.serverId,
+          uri: args.uri,
+          sampleJson: json.slice(0, 2048),
+          truncated: json.length > 2048,
+        };
       } else {
-        available = await this.sourceProvider.discover(authority.profileId, args.serverId, this.sourceLifetime.signal);
+        available = await this.sourceProvider.discover(
+          authority.profileId,
+          args.serverId,
+          this.sourceLifetime.signal,
+        );
       }
       scope?.assertCurrent?.();
     }
@@ -317,7 +339,10 @@ class PageController {
     this.#assertReady();
     const { run, owner } = this.#resolveRunContext(authority, scope);
     if (!run || !run.workspace) throw pageError("PAGE_SCOPE_MISMATCH");
-    const { mimeType, sizeBytes, dataUri } = readWorkspaceMediaAsDataUri(run.workspace, args.relativePath);
+    const { mimeType, sizeBytes, dataUri } = readWorkspaceMediaAsDataUri(
+      run.workspace,
+      args.relativePath,
+    );
     const assetName = args.assetName || sanitizeAssetName(args.relativePath);
     if (!ASSET_NAME_PATTERN.test(assetName)) throw pageError("PAGE_ASSET_INVALID");
     let assetRef;
@@ -339,7 +364,8 @@ class PageController {
   async #agentPage(pageId, profileId, revision) {
     const current = await this.store.getPage(pageId);
     if (!current) throw pageError("PAGE_NOT_FOUND");
-    if (current.profileId && current.profileId !== profileId) throw pageError("PAGE_SCOPE_MISMATCH");
+    if (current.profileId && current.profileId !== profileId)
+      throw pageError("PAGE_SCOPE_MISMATCH");
     if (revision === undefined || revision === current.revision) return current;
     const page = await this.store.getPage(pageId, revision);
     if (!page) throw pageError("PAGE_REVISION_UNAVAILABLE");
@@ -417,7 +443,8 @@ class PageController {
 
   async sendPage({ pageId, revision }, authority, scope) {
     this.#assertReady();
-    if (!scope?.runId || typeof scope.assertCurrent !== "function") throw pageError("PAGE_SCOPE_MISMATCH");
+    if (!scope?.runId || typeof scope.assertCurrent !== "function")
+      throw pageError("PAGE_SCOPE_MISMATCH");
     scope.assertCurrent();
     const page = await this.#agentPage(pageId, authority.profileId, revision);
     if (!page.compiledJs) throw pageError("PAGE_COMPILE_FAILED");
@@ -428,7 +455,14 @@ class PageController {
     if (!owner || !this.transcriptStore) throw pageError("PAGE_SCOPE_MISMATCH");
     const delivery = this.#publishPage(page, owner, run, pageEventId(authority, run), "page-send");
     const { part } = delivery;
-    return { ok: true, publishedInChat: true, pageId: part.pageId, revision: part.revision, title: part.title, ...delivery };
+    return {
+      ok: true,
+      publishedInChat: true,
+      pageId: part.pageId,
+      revision: part.revision,
+      title: part.title,
+      ...delivery,
+    };
   }
 
   #notifyPage(owner, run, part, event) {
@@ -438,18 +472,37 @@ class PageController {
     } catch (error) {
       // The transcript is authoritative. A dropped preview must not cause
       // another publication. Authorization and ownership errors still propagate.
-      if (!["RUN_EVENT_STREAM_CLOSED", "RUN_EVENT_TOO_LARGE", "RUN_EVENT_SNAPSHOT_TOO_LARGE"].includes(error?.code)) throw error;
-      return { part, liveDelivery: false, hint: "Saved in chat history. Refresh the chat to view the card. Do not resend." };
+      if (
+        ![
+          "RUN_EVENT_STREAM_CLOSED",
+          "RUN_EVENT_TOO_LARGE",
+          "RUN_EVENT_SNAPSHOT_TOO_LARGE",
+        ].includes(error?.code)
+      )
+        throw error;
+      return {
+        part,
+        liveDelivery: false,
+        hint: "Saved in chat history. Refresh the chat to view the card. Do not resend.",
+      };
     }
   }
 
   #publishPage(page, owner, run, sourceEventId, segmentKind = "page") {
     // A retry after the transcript commit must use the card already delivered,
     // even if the Page has since been revised.
-    const existing = this.transcriptStore.getEvent(owner.profileId, owner.transcriptSessionId, sourceEventId);
+    const existing = this.transcriptStore.getEvent(
+      owner.profileId,
+      owner.transcriptSessionId,
+      sourceEventId,
+    );
     if (existing) {
       const part = normalizePagePart(existing.content?.pageArtifact);
-      if (existing.runId !== run.id || part.sourceEventId !== sourceEventId || part.pageId !== page.id) {
+      if (
+        existing.runId !== run.id ||
+        part.sourceEventId !== sourceEventId ||
+        part.pageId !== page.id
+      ) {
         throw pageError("PAGE_SCOPE_MISMATCH");
       }
       return this.#notifyPage(owner, run, part, existing);
@@ -503,14 +556,25 @@ class PageController {
     const { run, owner } = this.#resolveRunContext(authority, scope);
     const sourceEventId = owner && run ? pageEventId(authority, run) : null;
     // An interrupted MCP receipt may already have committed its chat card.
-    const prior = sourceEventId && this.transcriptStore?.getEvent(owner.profileId, owner.transcriptSessionId, sourceEventId);
+    const prior =
+      sourceEventId &&
+      this.transcriptStore?.getEvent(owner.profileId, owner.transcriptSessionId, sourceEventId);
     if (prior) {
       const part = normalizePagePart(prior.content?.pageArtifact);
       const page = await this.#agentPage(part.pageId, authority.profileId, part.revision);
       scope.assertCurrent();
-      if (prior.runId !== run.id || part.sourceEventId !== sourceEventId || page.sourceEventId !== sourceEventId
-        || (args.pageId && args.pageId !== part.pageId)) throw pageError("PAGE_SCOPE_MISMATCH");
-      return this.#writeResult(page, page.compileDurationMs, this.#notifyPage(owner, run, part, prior));
+      if (
+        prior.runId !== run.id ||
+        part.sourceEventId !== sourceEventId ||
+        page.sourceEventId !== sourceEventId ||
+        (args.pageId && args.pageId !== part.pageId)
+      )
+        throw pageError("PAGE_SCOPE_MISMATCH");
+      return this.#writeResult(
+        page,
+        page.compileDurationMs,
+        this.#notifyPage(owner, run, part, prior),
+      );
     }
     let source = args.source;
     if (args.sourceFile) {
@@ -565,14 +629,18 @@ class PageController {
     }
 
     scope?.assertCurrent?.();
-    const delivery = sourceEventId && this.transcriptStore
-      ? this.#publishPage(saved.page, owner, run, sourceEventId) : null;
+    const delivery =
+      sourceEventId && this.transcriptStore
+        ? this.#publishPage(saved.page, owner, run, sourceEventId)
+        : null;
     return this.#writeResult(saved.page, saved.durationMs, delivery);
   }
 
   #writeResult(page, durationMs, delivery) {
     const registeredAssetSet = new Set(Object.keys(page.assets || {}));
-    const missingAssets = (page.referencedAssets || []).filter((ref) => !registeredAssetSet.has(ref));
+    const missingAssets = (page.referencedAssets || []).filter(
+      (ref) => !registeredAssetSet.has(ref),
+    );
 
     return {
       ok: true,
@@ -617,11 +685,21 @@ class PageController {
 
     if (method === "page.get") {
       const page = await this.store.getPage(params.id, params.revision);
-      if (!page) throw pageError(params.revision === undefined ? "PAGE_NOT_FOUND" : "PAGE_REVISION_UNAVAILABLE");
-      const { chunk, nextOffset, hasMore } = this.#sliceUtf8Chars(page.source || "", params.offset, params.maxBytes);
+      if (!page)
+        throw pageError(
+          params.revision === undefined ? "PAGE_NOT_FOUND" : "PAGE_REVISION_UNAVAILABLE",
+        );
+      const { chunk, nextOffset, hasMore } = this.#sliceUtf8Chars(
+        page.source || "",
+        params.offset,
+        params.maxBytes,
+      );
       return {
         ok: true,
-        page: params.offset === 0 ? { ...projectPageSummary(page), revisions: (page.revisions || []).slice(-12) } : { id: page.id, revision: page.revision },
+        page:
+          params.offset === 0
+            ? { ...projectPageSummary(page), revisions: (page.revisions || []).slice(-12) }
+            : { id: page.id, revision: page.revision },
         ...(params.includeChat && { chat: this.resolvePageChat?.(page) ?? null }),
         sourceChunk: chunk,
         offset: params.offset,
@@ -640,7 +718,8 @@ class PageController {
         entry = { chunks: [], totalBytes: 0, done: false, updatedAt: this.now() };
         this.sourceUploads.set(params.uploadId, entry);
       }
-      if (entry.done || params.index !== entry.chunks.length) throw pageError("PAGE_REQUEST_INVALID");
+      if (entry.done || params.index !== entry.chunks.length)
+        throw pageError("PAGE_REQUEST_INVALID");
       const chunkBytes = Buffer.byteLength(params.chunk, "utf8");
       if (entry.totalBytes + chunkBytes > 512 * 1024) {
         this.sourceUploads.delete(params.uploadId);
@@ -650,7 +729,12 @@ class PageController {
       entry.totalBytes += chunkBytes;
       entry.done = params.done;
       entry.updatedAt = this.now();
-      return { ok: true, uploadId: params.uploadId, receivedBytes: entry.totalBytes, done: entry.done };
+      return {
+        ok: true,
+        uploadId: params.uploadId,
+        receivedBytes: entry.totalBytes,
+        done: entry.done,
+      };
     }
 
     if (method === "page.sdk") {
@@ -675,8 +759,9 @@ class PageController {
 
     if (method === "page.source.read") {
       const page = await this.store.getPage(params.id);
-      if (page?.revision !== params.revision) return { ok: false, clear: true, error: "Page revision changed" };
-      const binding = page.dataSources?.find(source => source.id === params.sourceId);
+      if (page?.revision !== params.revision)
+        return { ok: false, clear: true, error: "Page revision changed" };
+      const binding = page.dataSources?.find((source) => source.id === params.sourceId);
       if (!binding) throw pageError("PAGE_REQUEST_INVALID");
       const key = JSON.stringify([page.id, page.revision, binding.id]);
       if (this.sourceReads.has(key)) return this.sourceReads.get(key);
@@ -686,11 +771,14 @@ class PageController {
           const { signal } = this.sourceLifetime;
           const value = await this.sourceProvider.read(binding, page.profileId, signal);
           signal.throwIfAborted();
-          if ((await this.store.getPage(page.id)) !== page) return { ok: false, clear: true, error: "Page revision changed" };
-          if (Buffer.byteLength(JSON.stringify(value)) > 40 * 1024) return { ok: false, error: "Source data exceeds 40 KiB" };
+          if ((await this.store.getPage(page.id)) !== page)
+            return { ok: false, clear: true, error: "Page revision changed" };
+          if (Buffer.byteLength(JSON.stringify(value)) > 40 * 1024)
+            return { ok: false, error: "Source data exceeds 40 KiB" };
           return { ok: true, value, asOf: new Date(this.now()).toISOString() };
         } catch (error) {
-          if (error?.code === "PAGE_SOURCE_ACCESS_DENIED") return { ok: false, clear: true, error: "Data source access revoked" };
+          if (error?.code === "PAGE_SOURCE_ACCESS_DENIED")
+            return { ok: false, clear: true, error: "Data source access revoked" };
           return { ok: false, error: "Data source unavailable" };
         }
       };
@@ -701,7 +789,12 @@ class PageController {
 
     if (method === "page.save") {
       const source = params.uploadId ? this.#consumeUploadedSource(params.uploadId) : params.source;
-      const saved = await this.store.savePage({ id: params.id, source, note: params.note, dataSources: params.dataSources });
+      const saved = await this.store.savePage({
+        id: params.id,
+        source,
+        note: params.note,
+        dataSources: params.dataSources,
+      });
       if (!saved.ok) {
         return {
           ok: false,
@@ -712,7 +805,10 @@ class PageController {
       return {
         ok: true,
         durationMs: saved.durationMs || 0,
-        page: { ...projectPageSummary(saved.page), revisions: (saved.page.revisions || []).slice(-12) },
+        page: {
+          ...projectPageSummary(saved.page),
+          revisions: (saved.page.revisions || []).slice(-12),
+        },
       };
     }
 

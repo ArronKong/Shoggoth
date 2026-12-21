@@ -31,10 +31,9 @@ const GATEWAY_URL = DEFAULT_GATEWAY_URL;
 // Dev-only proxy port (the Electron app owns 18790; avoid EADDRINUSE if it runs).
 const PROXY_PORT = Number(process.env.MANAGE_PROXY_PORT || 18795);
 // Dev config so the 设置 page is editable without Electron.
-const configStore = createConfigStore(
-  path.join(os.homedir(), ".shoggoth-dev-config.json"),
-  { defaultGatewayUrl: GATEWAY_URL },
-);
+const configStore = createConfigStore(path.join(os.homedir(), ".shoggoth-dev-config.json"), {
+  defaultGatewayUrl: GATEWAY_URL,
+});
 configStore.ensure();
 // 统一认证解析器(dev 态):与 Electron 主进程同构,凭证存 ~/.shoggoth-dev-credentials。
 const { createAuthResolver } = require("../app/core/device-auth");
@@ -73,12 +72,20 @@ async function main() {
     runtimeApply: openclawRuntimeApply,
     configurationMode: "native-config",
   });
-  const legacyOpenClawModelChange = createOpenClawModelChange({ backend: openclawBackend, runtimeApply: openclawRuntimeApply });
-  openclawBackend.attachModelChangeAdapter({ ...openclawModelChange,
-    apply: (spec, context, secret) => context.journalEntry?.mode === "native-config"
-      ? openclawModelChange.apply(spec, context, secret) : legacyOpenClawModelChange.apply(spec, context, secret),
-    recover: (entry, context) => entry.mode === "native-config"
-      ? openclawModelChange.recover(entry, context) : legacyOpenClawModelChange.recover(entry, context),
+  const legacyOpenClawModelChange = createOpenClawModelChange({
+    backend: openclawBackend,
+    runtimeApply: openclawRuntimeApply,
+  });
+  openclawBackend.attachModelChangeAdapter({
+    ...openclawModelChange,
+    apply: (spec, context, secret) =>
+      context.journalEntry?.mode === "native-config"
+        ? openclawModelChange.apply(spec, context, secret)
+        : legacyOpenClawModelChange.apply(spec, context, secret),
+    recover: (entry, context) =>
+      entry.mode === "native-config"
+        ? openclawModelChange.recover(entry, context)
+        : legacyOpenClawModelChange.recover(entry, context),
   });
   const registry = new BackendRegistry();
   registry.register(openclawBackend);
@@ -91,7 +98,9 @@ async function main() {
   // 独立 model journal 禁止内存降级；coordinator 初始保持未 ready，server 可先提供只读页面。
   const modelChangeCoordinator = new ModelChangeCoordinator({
     registry,
-    journal: createModelChangeJournal(path.join(os.homedir(), ".shoggoth-dev-model-change-journal.json")),
+    journal: createModelChangeJournal(
+      path.join(os.homedir(), ".shoggoth-dev-model-change-journal.json"),
+    ),
     workAdmissionGate,
   });
 
@@ -103,16 +112,21 @@ async function main() {
     // OpenClaw 断开时视作未配置 → proxy 走既有降级路径（只剩外籍后端）。
     getUpstreamUrl: () => {
       const cfg = configStore.read();
-      return cfg.disabledBackends.includes("openclaw") ? "" : (cfg.gatewayUrl || GATEWAY_URL);
+      return cfg.disabledBackends.includes("openclaw") ? "" : cfg.gatewayUrl || GATEWAY_URL;
     },
     origin: "http://127.0.0.1",
     registry,
     workAdmissionGate,
   });
 
-  const refreshHostConnections = require("../app/openclaw-gateway-discovery").createOpenclawGatewayDiscovery({
-    configStore, onConfigChanged: async () => { await openclawBackend.stop(); proxy.invalidateOpenClawUpstream?.(); },
-  });
+  const refreshHostConnections =
+    require("../app/openclaw-gateway-discovery").createOpenclawGatewayDiscovery({
+      configStore,
+      onConfigChanged: async () => {
+        await openclawBackend.stop();
+        proxy.invalidateOpenClawUpstream?.();
+      },
+    });
   void refreshHostConnections().catch(() => {});
   const server = await startStaticServer(PORT, {
     registry,
@@ -132,11 +146,17 @@ async function main() {
         try {
           if (disabled) await hbk.stop();
           else if (typeof hbk.reconfigure === "function") await hbk.reconfigure();
-        } catch (e) { console.error("[serve] hermes reconfigure:", e?.message || e); }
+        } catch (e) {
+          console.error("[serve] hermes reconfigure:", e?.message || e);
+        }
       }
       const oc = registry.backends.get("openclaw");
       if (oc && typeof oc.stop === "function") {
-        try { await oc.stop(); } catch { /* ignore */ }
+        try {
+          await oc.stop();
+        } catch {
+          /* ignore */
+        }
       }
     },
   });
@@ -147,13 +167,18 @@ async function main() {
     await modelChangeCoordinator.recoverPending();
     modelChangeCoordinator.markReady();
   } catch (error) {
-    console.error("[serve] model change recovery incomplete:", error?.code || error?.message || error);
+    console.error(
+      "[serve] model change recovery incomplete:",
+      error?.code || error?.message || error,
+    );
   } finally {
     registry.startDashboardHealthSampler();
   }
   console.log(`[serve] ready at ${server.url}`);
   console.log(`[serve]   React UI: ${server.url}/`);
-  console.log(`[serve]   chat WS:  ${server.url.replace("http", "ws")}/__chatws (proxy :${PROXY_PORT})`);
+  console.log(
+    `[serve]   chat WS:  ${server.url.replace("http", "ws")}/__chatws (proxy :${PROXY_PORT})`,
+  );
   console.log(`[serve]   REST:     ${server.url}/__api/cron/jobs`);
 
   const shutdown = async () => {

@@ -16,7 +16,11 @@ function requestJson(baseUrl, pathname, { method = "GET", headers = {}, body } =
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
         let json = null;
-        try { json = text ? JSON.parse(text) : null; } catch { /* status is enough */ }
+        try {
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          /* status is enough */
+        }
         resolve({ status: res.statusCode, json });
       });
     });
@@ -34,7 +38,8 @@ fs.mkdirSync(scanDir);
 fs.mkdirSync(rogueDir);
 const safePath = path.join(scanDir, "qa-safe-cli");
 const roguePath = path.join(rogueDir, "qa-rogue-cli");
-const executable = "#!/bin/sh\nprintf 'x' >> \"$CLI_EXEC_LOG\"\n/bin/sleep 0.3\nprintf 'qa-cli 1.0\\n'\n";
+const executable =
+  "#!/bin/sh\nprintf 'x' >> \"$CLI_EXEC_LOG\"\n/bin/sleep 0.3\nprintf 'qa-cli 1.0\\n'\n";
 fs.writeFileSync(safePath, executable, { mode: 0o755 });
 fs.writeFileSync(roguePath, executable, { mode: 0o755 });
 
@@ -46,14 +51,22 @@ process.env.CLI_EXEC_LOG = execLog;
 const server = await startStaticServer(0, { registry: { backends: new Map() } });
 try {
   const versionPath = "/__api/cli/version";
-  const post = (pathname, body, headers = {}) => requestJson(server.url, pathname, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body,
-  });
-  const legacyGet = await requestJson(server.url, `${versionPath}?path=${encodeURIComponent(roguePath)}`);
+  const post = (pathname, body, headers = {}) =>
+    requestJson(server.url, pathname, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body,
+    });
+  const legacyGet = await requestJson(
+    server.url,
+    `${versionPath}?path=${encodeURIComponent(roguePath)}`,
+  );
   assert.equal(legacyGet.status, 405, "执行型 CLI 接口不得保留可由资源标签触发的 GET");
-  const crossSite = await post(versionPath, { path: roguePath }, { "sec-fetch-site": "cross-site" });
+  const crossSite = await post(
+    versionPath,
+    { path: roguePath },
+    { "sec-fetch-site": "cross-site" },
+  );
   assert.equal(crossSite.status, 403, "无 Origin 的 cross-site Fetch Metadata 请求必须被拒绝");
   assert.equal(fs.existsSync(execLog), false, "跨站请求不得执行任何文件");
 
@@ -65,7 +78,10 @@ try {
 
   const scan = await requestJson(server.url, "/__api/cli");
   assert.equal(scan.status, 200);
-  assert.ok(scan.json?.tools?.some((tool) => tool.path === safePath), "扫描应返回 PATH 中的合法 CLI");
+  assert.ok(
+    scan.json?.tools?.some((tool) => tool.path === safePath),
+    "扫描应返回 PATH 中的合法 CLI",
+  );
 
   const native = await post(versionPath, { path: safePath });
   assert.equal(native.status, 200, "同时缺 Origin/Fetch Metadata 的 native 调用保持兼容");
@@ -80,8 +96,11 @@ try {
     post(versionPath, { path: safePath }),
     post(versionPath, { path: safePath }),
   ]);
-  assert.deepEqual(concurrent.map((item) => item.status).sort(), [200, 200, 429],
-    "CLI 执行型读取应有界并发，超限快速返回 429");
+  assert.deepEqual(
+    concurrent.map((item) => item.status).sort(),
+    [200, 200, 429],
+    "CLI 执行型读取应有界并发，超限快速返回 429",
+  );
 } finally {
   await server.close();
   if (originalPath === undefined) delete process.env.PATH;

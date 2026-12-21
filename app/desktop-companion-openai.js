@@ -12,10 +12,24 @@ function turnEvents(connection, rtc) {
     return {
       accept(event) {
         if (event.type === "session.delegation.created") {
-          return Number.isFinite(event.offset_ms) && event.offset_ms > boundary && firstSpeech != null && event.offset_ms >= firstSpeech;
+          return (
+            Number.isFinite(event.offset_ms) &&
+            event.offset_ms > boundary &&
+            firstSpeech != null &&
+            event.offset_ms >= firstSpeech
+          );
         }
-        if (event.type !== "session.input_transcript.delta" && event.type !== "session.output_transcript.delta") return true;
-        if (!Number.isFinite(event.end_ms) || !Number.isFinite(event.start_ms) || event.start_ms < boundary) return false;
+        if (
+          event.type !== "session.input_transcript.delta" &&
+          event.type !== "session.output_transcript.delta"
+        )
+          return true;
+        if (
+          !Number.isFinite(event.end_ms) ||
+          !Number.isFinite(event.start_ms) ||
+          event.start_ms < boundary
+        )
+          return false;
         if (event.type === "session.input_transcript.delta") firstSpeech ??= event.start_ms;
         connection.lastEnd = Math.max(connection.lastEnd ?? 0, event.end_ms);
         return true;
@@ -33,7 +47,7 @@ function turnEvents(connection, rtc) {
         item = event.item_id;
       }
       if (event.type?.startsWith("conversation.item.input_audio_transcription.")) {
-        const source = event.type.endsWith(".delta") ? (item || speech) : item;
+        const source = event.type.endsWith(".delta") ? item || speech : item;
         return !!source && source === event.item_id;
       }
       if (event.type === "response.created") {
@@ -72,19 +86,31 @@ function createOpenAISession(model) {
     }
     close();
     const socket = open();
-    const c = current = { key, socket, busy: true, recent: [], serial: 0, interval: 1050 };
-    const retire = () => { if (current === c) close(); };
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
+    const c = (current = { key, socket, busy: true, recent: [], serial: 0, interval: 1050 });
+    const retire = () => {
+      if (current === c) close();
+    };
     socket.on("error", () => queueMicrotask(retire));
     socket.once("close", retire);
-    socket.on("message", raw => {
+    socket.on("message", (raw) => {
       if (c !== current || c.busy) return;
       // Never attach a new utterance to a response still producing tool or
       // transcript events. The RTC receiver can keep returning silent audio.
       if (rtc && raw.includes('"session.output_audio.delta"')) return;
       try {
         const event = JSON.parse(raw.toString());
-        if (event.error || /^(?:response\.|session\.(?:error|ended|delegation|input_transcript|output_transcript)|conversation\.item\.input_audio_transcription)/.test(event.type)) retire();
-      } catch { retire(); }
+        if (
+          event.error ||
+          /^(?:response\.|session\.(?:error|ended|delegation|input_transcript|output_transcript)|conversation\.item\.input_audio_transcription)/.test(
+            event.type,
+          )
+        )
+          retire();
+      } catch {
+        retire();
+      }
     });
     return { socket, reused: false, events: turnEvents(c, rtc) };
   }
@@ -107,7 +133,7 @@ function createOpenAISession(model) {
       return resolve(null);
     }
     try {
-      const send = event => c.socket.send(JSON.stringify(event));
+      const send = (event) => c.socket.send(JSON.stringify(event));
       if (rtc) {
         // This is a local instruction to the isolated media bridge only.
         send({ type: "local.video", data });
@@ -116,15 +142,26 @@ function createOpenAISession(model) {
         // deleting the user's speech, transcripts, or any tool responses.
         // Item IDs are scoped to this new Realtime conversation.
         const id = "sg_frame_" + ++c.serial;
-        send({ type: "conversation.item.create", item: { id, type: "message", role: "user",
-          content: [{ type: "input_image", image_url: "data:image/jpeg;base64," + data }] } });
+        send({
+          type: "conversation.item.create",
+          item: {
+            id,
+            type: "message",
+            role: "user",
+            content: [{ type: "input_image", image_url: "data:image/jpeg;base64," + data }],
+          },
+        });
         c.recent.push(id);
-        if (c.recent.length > 3) send({ type: "conversation.item.delete", item_id: c.recent.shift() });
+        if (c.recent.length > 3)
+          send({ type: "conversation.item.delete", item_id: c.recent.shift() });
       }
       c.last = key;
       c.interval = 1050;
       resolve(true);
-    } catch { resolve(false); close(); }
+    } catch {
+      resolve(false);
+      close();
+    }
   }
   function update(frame) {
     const c = current;
@@ -148,7 +185,17 @@ function createOpenAISession(model) {
   function pauseVideo() {
     if (rtc && current?.busy) current.socket.pauseVideo?.();
   }
-  return { acquire, release, ready, close, update, pauseVideo, get interval() { return current?.interval ?? 1050; } };
+  return {
+    acquire,
+    release,
+    ready,
+    close,
+    update,
+    pauseVideo,
+    get interval() {
+      return current?.interval ?? 1050;
+    },
+  };
 }
 
 module.exports = { createOpenAISession };

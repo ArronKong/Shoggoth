@@ -49,7 +49,12 @@ function GapRow({
         <span className={styles.gapSpace} style={vertical ? { height: size } : { width: size }} />
         <span className={styles.gapBlock} />
       </div>
-      <Cell prop={prop} value={value} onChange={(v) => set(prop, v)} className={`${styles.bmCell} ${styles.gapCell}`} />
+      <Cell
+        prop={prop}
+        value={value}
+        onChange={(v) => set(prop, v)}
+        className={`${styles.bmCell} ${styles.gapCell}`}
+      />
     </div>
   );
 }
@@ -68,8 +73,19 @@ export function SpacingGap({ el, read, set, onSelect, t }: Props) {
     <>
       {ownsChildren ? (
         <>
-          <GapRow label={t("debug.gapCol")} prop="column-gap" value={read("column-gap")} set={set} />
-          <GapRow label={t("debug.gapRow")} prop="row-gap" value={read("row-gap")} vertical set={set} />
+          <GapRow
+            label={t("debug.gapCol")}
+            prop="column-gap"
+            value={read("column-gap")}
+            set={set}
+          />
+          <GapRow
+            label={t("debug.gapRow")}
+            prop="row-gap"
+            value={read("row-gap")}
+            vertical
+            set={set}
+          />
         </>
       ) : (
         <div className={styles.gapHint}>{t("debug.gapNotContainer")}</div>
@@ -80,7 +96,7 @@ export function SpacingGap({ el, read, set, onSelect, t }: Props) {
             sel: parent!.classList[0] ? `.${parent!.classList[0]}` : parent!.tagName.toLowerCase(),
             gap: `${pGap}px`,
           })}{" "}
-          <button className={styles.gapParentBtn} onClick={() => onSelect(parent!)}>
+          <button type="button" className={styles.gapParentBtn} onClick={() => onSelect(parent!)}>
             {t("debug.selectParent")}
           </button>
         </div>

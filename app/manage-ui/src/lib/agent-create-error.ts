@@ -40,7 +40,11 @@ export function openclawAgentIdFromName(name: string): string {
   const lower = latin.toLowerCase();
   const id = /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(latin)
     ? lower
-    : lower.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+/, "").replace(/-+$/, "").slice(0, 64);
+    : lower
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+/, "")
+        .replace(/-+$/, "")
+        .slice(0, 64);
   return !id || id === "main" ? "" : id;
 }
 

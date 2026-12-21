@@ -23,17 +23,24 @@ function federationInputProvenanceForOperationId(operationId) {
   if (operationId.startsWith("federation-send-")) {
     return createFederationInputProvenance(FEDERATION_AGENT_RUN_SOURCE_TOOL);
   }
-  if (operationId.startsWith("federation-message-")
-    || operationId.startsWith("federation-steer-")) {
+  if (
+    operationId.startsWith("federation-message-") ||
+    operationId.startsWith("federation-steer-")
+  ) {
     return createFederationInputProvenance(FEDERATION_AGENT_MESSAGE_SOURCE_TOOL);
   }
   return null;
 }
 
 function normalizeFederationInputProvenance(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || value.kind !== INTER_SESSION_PROVENANCE_KIND
-    || !FEDERATION_SOURCE_TOOLS.has(value.sourceTool)) return null;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    value.kind !== INTER_SESSION_PROVENANCE_KIND ||
+    !FEDERATION_SOURCE_TOOLS.has(value.sourceTool)
+  )
+    return null;
   return createFederationInputProvenance(value.sourceTool);
 }
 
@@ -61,8 +68,10 @@ function federationInputProvenanceFromPrompt(prompt) {
 }
 
 function hasFederationPromptMarker(prompt) {
-  return typeof prompt === "string"
-    && prompt.trimStart().startsWith(`${INTER_SESSION_PROMPT_PREFIX} sourceTool=federation_agent_`);
+  return (
+    typeof prompt === "string" &&
+    prompt.trimStart().startsWith(`${INTER_SESSION_PROMPT_PREFIX} sourceTool=federation_agent_`)
+  );
 }
 
 module.exports = {

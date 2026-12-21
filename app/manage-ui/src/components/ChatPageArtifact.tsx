@@ -9,7 +9,12 @@ import PageReader from "./PageReader";
 import ChatArtifactCard from "./ChatArtifactCard";
 import styles from "./ChatPageArtifact.module.css";
 
-export default function ChatPageArtifact({ part, previewScope, nestedBackdrop, excerptSource }: {
+export default function ChatPageArtifact({
+  part,
+  previewScope,
+  nestedBackdrop,
+  excerptSource,
+}: {
   part: NativePageArtifactPart;
   previewScope: string;
   nestedBackdrop?: boolean;
@@ -25,8 +30,15 @@ export default function ChatPageArtifact({ part, previewScope, nestedBackdrop, e
   const retriedPreview = useRef<string>();
   const { title, revision } = part;
   const previewKey = `chat-page-preview:${JSON.stringify([previewScope, part.sourceEventId, part.pageId, revision])}`;
-  const { data: previewTicketUrl, error: previewError, refreshExpired, setError: setPreviewError } = usePageCache(
-    previewKey, () => renderFrame(part.pageId, revision).then(frame => frame.url), { enabled: nearViewport, staleTime: Infinity },
+  const {
+    data: previewTicketUrl,
+    error: previewError,
+    refreshExpired,
+    setError: setPreviewError,
+  } = usePageCache(
+    previewKey,
+    () => renderFrame(part.pageId, revision).then((frame) => frame.url),
+    { enabled: nearViewport, staleTime: Infinity },
   );
   const previewUrl = nearViewport && previewError === null ? previewTicketUrl : undefined;
 
@@ -64,7 +76,10 @@ export default function ChatPageArtifact({ part, previewScope, nestedBackdrop, e
       }
     };
     const observer = new MutationObserver(() => postTheme(previewRef.current?.contentWindow));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
     window.addEventListener("message", onMessage);
     return () => {
       observer.disconnect();
@@ -76,16 +91,34 @@ export default function ChatPageArtifact({ part, previewScope, nestedBackdrop, e
   const unavailable = t("chat.pageArtifact.previewUnavailable");
   return (
     <>
-      <ChatArtifactCard cardRef={cardRef} openerRef={openerRef} title={title}
-        kind={`${t("chat.pageArtifact.page")} · v${revision}`} actionLabel={openLabel} actionDescription={`v${revision}`}
+      <ChatArtifactCard
+        cardRef={cardRef}
+        openerRef={openerRef}
+        title={title}
+        kind={`${t("chat.pageArtifact.page")} · v${revision}`}
+        actionLabel={openLabel}
+        actionDescription={`v${revision}`}
         onOpen={() => {
-          if (openReport && excerptSource && openerRef.current) openReport(part, excerptSource, openerRef.current);
+          if (openReport && excerptSource && openerRef.current)
+            openReport(part, excerptSource, openerRef.current);
           else setOpen(true);
-        }} data-page-artifact={part.pageId} data-page-revision={revision} data-page-segment={part.segmentId}>
+        }}
+        data-page-artifact={part.pageId}
+        data-page-revision={revision}
+        data-page-segment={part.segmentId}
+      >
         {previewUrl ? (
-          <iframe ref={previewRef} className={styles.thumbnailFrame} src={previewUrl + "&layout=thumbnail"} title={title}
-            sandbox="allow-scripts" referrerPolicy="no-referrer" tabIndex={-1} scrolling="no"
-            onLoad={event => postTheme(event.currentTarget.contentWindow)} />
+          <iframe
+            ref={previewRef}
+            className={styles.thumbnailFrame}
+            src={previewUrl + "&layout=thumbnail"}
+            title={title}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            tabIndex={-1}
+            scrolling="no"
+            onLoad={(event) => postTheme(event.currentTarget.contentWindow)}
+          />
         ) : (
           <div className={styles.thumbnailStatus}>
             {nearViewport ? (previewError !== null ? unavailable : t("common.loading")) : null}
@@ -93,11 +126,19 @@ export default function ChatPageArtifact({ part, previewScope, nestedBackdrop, e
         )}
       </ChatArtifactCard>
 
-      <PageReader pageId={part.pageId} title={title} entryRevision={revision}
-        dialog={{ open, nestedBackdrop, onClose: () => setOpen(false),
-          onOpenChangeComplete: nowOpen => {
+      <PageReader
+        pageId={part.pageId}
+        title={title}
+        entryRevision={revision}
+        dialog={{
+          open,
+          nestedBackdrop,
+          onClose: () => setOpen(false),
+          onOpenChangeComplete: (nowOpen) => {
             if (!nowOpen) openerRef.current?.focus({ preventScroll: true });
-          } }} />
+          },
+        }}
+      />
     </>
   );
 }

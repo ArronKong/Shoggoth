@@ -13,7 +13,9 @@ function verifyPackagedPageCompiler(appPath, electron = require("electron")) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-page-compiler-"));
   try {
     const output = execFileSync(electron, [__filename, archive], {
-      cwd: scratch, encoding: "utf8", timeout: 45_000,
+      cwd: scratch,
+      encoding: "utf8",
+      timeout: 45_000,
       env: { ELECTRON_RUN_AS_NODE: "1", HOME: scratch, PATH: "/usr/bin:/bin", TMPDIR: scratch },
     });
     assert.match(output, /PASS packaged Page compiler/u);
@@ -24,7 +26,10 @@ function verifyPackagedPageCompiler(appPath, electron = require("electron")) {
 }
 
 async function probe(archive) {
-  assert.ok(process.versions.electron && path.basename(archive) === "app.asar", "Use the packaged Electron archive");
+  assert.ok(
+    process.versions.electron && path.basename(archive) === "app.asar",
+    "Use the packaged Electron archive",
+  );
   const { PageCompiler } = require(path.join(archive, "app/agent-service/page-compiler.js"));
   const compiler = new PageCompiler();
   try {
@@ -41,13 +46,21 @@ async function probe(archive) {
     assert.equal(page.ok, true, JSON.stringify(page.diagnostics));
     assert.equal(page.metadata.title, "Itinerary");
     assert.ok(page.compiledJs.length > 0);
-    const invalid = await compiler.compile(source.replace("onChange={setDay}", "onChange={() => setDay(42)}"));
+    const invalid = await compiler.compile(
+      source.replace("onChange={setDay}", "onChange={() => setDay(42)}"),
+    );
     assert.equal(invalid.ok, false, "React hook types must be available offline");
-    assert.ok(invalid.diagnostics.some(d => d.stage === "type" && d.code === "TS2345"),
-      JSON.stringify(invalid.diagnostics));
+    assert.ok(
+      invalid.diagnostics.some((d) => d.stage === "type" && d.code === "TS2345"),
+      JSON.stringify(invalid.diagnostics),
+    );
     // skipLibCheck can hide missing transitive declarations in a valid Page.
     const inputs = path.join(path.dirname(archive), "page-compiler");
-    for (const file of ["@types/react/global.d.ts", "csstype/index.d.ts", "typescript/lib/lib.dom.d.ts"]) {
+    for (const file of [
+      "@types/react/global.d.ts",
+      "csstype/index.d.ts",
+      "typescript/lib/lib.dom.d.ts",
+    ]) {
       assert.ok(fs.statSync(path.join(inputs, file)).size > 0, file);
     }
     for (const asset of ["page-runtime.js", "page-runtime.css"]) {
@@ -60,7 +73,10 @@ async function probe(archive) {
 }
 
 if (require.main === module) {
-  probe(process.argv[2]).catch(error => { console.error(error); process.exitCode = 1; });
+  probe(process.argv[2]).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = { verifyPackagedPageCompiler };

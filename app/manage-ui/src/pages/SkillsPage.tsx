@@ -1,4 +1,8 @@
-import { startTelemetryOperation, telemetryCount, useTelemetrySnapshot } from "../lib/productTelemetry";
+import {
+  startTelemetryOperation,
+  telemetryCount,
+  useTelemetrySnapshot,
+} from "../lib/productTelemetry";
 import AgentAvatarView from "../components/AgentAvatar";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -58,9 +62,13 @@ export default function SkillsPage() {
   const [nativeRetry, setNativeRetry] = useState(0);
   const nativeRevision = useRef<string | null>(null);
   const [nativePageState, setNativePageState] = useState<{
-    key: string; page: NativeSkillPage; skills: UnifiedSkill[];
+    key: string;
+    page: NativeSkillPage;
+    skills: UnifiedSkill[];
   } | null>(null);
-  const [nativeErrorState, setNativeErrorState] = useState<{ key: string; error: string } | null>(null);
+  const [nativeErrorState, setNativeErrorState] = useState<{ key: string; error: string } | null>(
+    null,
+  );
   const skillMainRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const detailOpenerRef = useRef<HTMLButtonElement | null>(null);
@@ -73,7 +81,9 @@ export default function SkillsPage() {
   const [apiKey, setApiKey] = useState("");
   const [envText, setEnvText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState<{ key: string; content: string; error?: string } | null>(null);
+  const [preview, setPreview] = useState<{ key: string; content: string; error?: string } | null>(
+    null,
+  );
   const previewRequestId = useRef(0);
   const [packageBusy, setPackageBusy] = useState(false);
 
@@ -89,16 +99,19 @@ export default function SkillsPage() {
       setSelectedIdentity(null);
       nativeRevision.current = null;
       setPage(0);
-      setNativeReload(value => value + 1);
+      setNativeReload((value) => value + 1);
     };
     window.addEventListener("shoggoth:skills-changed", changed);
     return () => window.removeEventListener("shoggoth:skills-changed", changed);
   }, [backend, isNativeSkills]);
 
-  const { data: skillsData, loading: externalLoading, error: externalError,
-    refresh: refreshExternal } = usePageCache(
-    `skills:${backend}:default`,
-    () => isNativeSkills ? Promise.resolve([]) : listSkills(backend),
+  const {
+    data: skillsData,
+    loading: externalLoading,
+    error: externalError,
+    refresh: refreshExternal,
+  } = usePageCache(`skills:${backend}:default`, () =>
+    isNativeSkills ? Promise.resolve([]) : listSkills(backend),
   );
   const nativeKey = JSON.stringify([backend, nativeReload]);
   const nativeRequestKey = JSON.stringify([nativeKey, page, nativeRetry]);
@@ -106,14 +119,19 @@ export default function SkillsPage() {
     if (!isNativeSkills) return;
     let current = true;
     setNativeErrorState(null);
-    void listSkillsPage(backend, undefined, { query: "", status: "", pageIndex: page,
-      limit: SKILLS_PER_BATCH, expectedRevision: page === 0 ? null : nativeRevision.current })
+    void listSkillsPage(backend, undefined, {
+      query: "",
+      status: "",
+      pageIndex: page,
+      limit: SKILLS_PER_BATCH,
+      expectedRevision: page === 0 ? null : nativeRevision.current,
+    })
       .then((value) => {
         if (!current) return;
         nativeRevision.current = value.queryRevision;
-        setNativePageState(previous => {
+        setNativePageState((previous) => {
           const accumulated = page > 0 && previous?.key === nativeKey ? previous.skills : [];
-          const merged = new Map(accumulated.map(skill => [skillIdentity(skill), skill]));
+          const merged = new Map(accumulated.map((skill) => [skillIdentity(skill), skill]));
           for (const skill of value.skills) merged.set(skillIdentity(skill), skill);
           return { key: nativeKey, page: value, skills: [...merged.values()] };
         });
@@ -124,28 +142,42 @@ export default function SkillsPage() {
           nativeRevision.current = null;
           setSelectedIdentity(null);
           setPage(0);
-          setNativeReload(value => value + 1);
+          setNativeReload((value) => value + 1);
           return;
         }
-        setNativeErrorState({ key: nativeRequestKey,
-          error: error instanceof Error ? error.message : String(error) });
+        setNativeErrorState({
+          key: nativeRequestKey,
+          error: error instanceof Error ? error.message : String(error),
+        });
       });
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [backend, isNativeSkills, nativeKey, nativeRequestKey, page]);
   const nativeSnapshot = nativePageState?.key === nativeKey ? nativePageState : null;
   const nativePage = nativeSnapshot?.page;
   const completeSkills = isNativeSkills
-    ? nativePage && nativeSnapshot?.skills.length === nativePage.total ? nativeSnapshot.skills : null
-    : externalError ? null : skillsData;
-  useTelemetrySnapshot("skill", completeSkills, rows => {
-    const enabled = rows.filter(skill => skill.enabled);
-    const bundled = enabled.filter(skill => skill.source === "builtin").length;
-    const custom = enabled.filter(skill => skill.source === "user" || skill.source === "learned").length;
-    return { ...telemetryCount("enabled_skill_count", enabled.length), ...telemetryCount("skill_source_bundled_count", bundled),
-      skill_source_public_catalog_count: 0, ...telemetryCount("skill_source_custom_count", custom),
-      ...telemetryCount("skill_source_unknown_count", enabled.length - bundled - custom) };
+    ? nativePage && nativeSnapshot?.skills.length === nativePage.total
+      ? nativeSnapshot.skills
+      : null
+    : externalError
+      ? null
+      : skillsData;
+  useTelemetrySnapshot("skill", completeSkills, (rows) => {
+    const enabled = rows.filter((skill) => skill.enabled);
+    const bundled = enabled.filter((skill) => skill.source === "builtin").length;
+    const custom = enabled.filter(
+      (skill) => skill.source === "user" || skill.source === "learned",
+    ).length;
+    return {
+      ...telemetryCount("enabled_skill_count", enabled.length),
+      ...telemetryCount("skill_source_bundled_count", bundled),
+      skill_source_public_catalog_count: 0,
+      ...telemetryCount("skill_source_custom_count", custom),
+      ...telemetryCount("skill_source_unknown_count", enabled.length - bundled - custom),
+    };
   });
-  const skills = isNativeSkills ? nativeSnapshot?.skills ?? [] : skillsData ?? [];
+  const skills = isNativeSkills ? (nativeSnapshot?.skills ?? []) : (skillsData ?? []);
   const nativeError = nativeErrorState?.key === nativeRequestKey ? nativeErrorState.error : null;
   const loading = isNativeSkills ? nativePage?.pageIndex !== page && !nativeError : externalLoading;
   const error = isNativeSkills ? nativeError : externalError;
@@ -153,7 +185,7 @@ export default function SkillsPage() {
     if (isNativeSkills) {
       nativeRevision.current = null;
       setPage(0);
-      setNativeReload(value => value + 1);
+      setNativeReload((value) => value + 1);
     } else await refreshExternal();
   };
 
@@ -161,7 +193,8 @@ export default function SkillsPage() {
   // cli:usage），切 tab 不必重拉；失败静默——叠加层可有可无，不该把页面拖进错误态。
   const { data: usageData, refresh: refreshUsage } = usePageCache(
     `skills:usage:${isNativeSkills ? "native" : "external"}`,
-    () => isNativeSkills ? Promise.resolve([]) : getSkillUsage());
+    () => (isNativeSkills ? Promise.resolve([]) : getSkillUsage()),
+  );
   const usageLoaded = isNativeSkills || usageData != null;
   // 导航栏刷新要连「agent 使用次数」叠加层一起重拉——本页默认按使用次数排序，
   // 只刷 skills:${backend} 会让整页看起来毫无反应（R371）。
@@ -175,8 +208,12 @@ export default function SkillsPage() {
         counts.set(skillIdentity(skill), skill.usageCount ?? 0);
         byAgent.set(skillIdentity(skill), new Map(Object.entries(skill.usageAgents ?? {})));
       }
-      return { usage: counts, usageByAgent: byAgent,
-        usageSupported: nativePage?.usageSupported ?? false, scanLimit: undefined };
+      return {
+        usage: counts,
+        usageByAgent: byAgent,
+        usageSupported: nativePage?.usageSupported ?? false,
+        scanLimit: undefined,
+      };
     }
     const row = (usageData ?? []).find((b) => b.backend === backend);
     if (!row || !row.supported) return EMPTY_USAGE;
@@ -195,12 +232,15 @@ export default function SkillsPage() {
     return { usage: total, usageByAgent: byAgent, usageSupported: true, scanLimit: row.scanLimit };
   }, [usageData, backend, isNativeSkills, nativePage, skills]);
 
-  const totalCount = isNativeSkills ? nativePage?.total ?? 0 : skills.length;
-  const enabledCount = isNativeSkills ? nativePage?.enabledCount ?? 0
+  const totalCount = isNativeSkills ? (nativePage?.total ?? 0) : skills.length;
+  const enabledCount = isNativeSkills
+    ? (nativePage?.enabledCount ?? 0)
     : skills.filter((s) => s.enabled).length;
   const usedCount = useMemo(
-    () => isNativeSkills ? nativePage?.usedCount ?? 0
-      : skills.reduce((n, s) => ((usage.get(s.name) || 0) > 0 ? n + 1 : n), 0),
+    () =>
+      isNativeSkills
+        ? (nativePage?.usedCount ?? 0)
+        : skills.reduce((n, s) => ((usage.get(s.name) || 0) > 0 ? n + 1 : n), 0),
     [isNativeSkills, nativePage, skills, usage],
   );
 
@@ -218,34 +258,57 @@ export default function SkillsPage() {
   const hasMore = isNativeSkills
     ? Boolean(nativePage && nativePage.pageIndex + 1 < nativePage.pageCount)
     : visibleSkills.length < shown.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const target = loadMoreRef.current;
-    if (!target || !hasMore || loading || error || typeof IntersectionObserver === "undefined") return;
+    if (!target || !hasMore || loading || error || typeof IntersectionObserver === "undefined")
+      return;
     let requested = false;
-    const observer = new IntersectionObserver(entries => {
-      if (requested || !entries.some(entry => entry.isIntersecting)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (requested || !entries.some((entry) => entry.isIntersecting)) return;
+        requested = true;
+        observer.disconnect();
+        setPage((value) => value + 1);
+      },
+      { root: skillMainRef.current, rootMargin: "200px 0px" },
+    );
+    observer.observe(target);
+    return () => {
       requested = true;
       observer.disconnect();
-      setPage(value => value + 1);
-    }, { root: skillMainRef.current, rootMargin: "200px 0px" });
-    observer.observe(target);
-    return () => { requested = true; observer.disconnect(); };
+    };
   }, [hasMore, loading, error, visibleSkills.length, backend]);
 
   const selected = useMemo(() => {
     if (!selectedIdentity) return null;
-    return skills.find((skill) => skillIdentity(skill) === selectedIdentity)
+    return (
+      skills.find((skill) => skillIdentity(skill) === selectedIdentity) ||
       // 刷新期间保留当前详情；收到新快照后，已移除的技能仍会关闭弹窗。
-      || (loading && detailSnapshot.current && skillIdentity(detailSnapshot.current) === selectedIdentity
-        ? detailSnapshot.current : null);
+      (loading &&
+      detailSnapshot.current &&
+      skillIdentity(detailSnapshot.current) === selectedIdentity
+        ? detailSnapshot.current
+        : null)
+    );
   }, [skills, selectedIdentity, loading]);
-  useEffect(() => { detailSnapshot.current = selected; }, [selected]);
-  const learnedSelection = useMemo(() => selected?.source === "learned" && selected.id && selected.contentHash
-    ? { id: selected.id, versionHash: selected.contentHash } : null, [selected]);
+  useEffect(() => {
+    detailSnapshot.current = selected;
+  }, [selected]);
+  const learnedSelection = useMemo(
+    () =>
+      selected?.source === "learned" && selected.id && selected.contentHash
+        ? { id: selected.id, versionHash: selected.contentHash }
+        : null,
+    [selected],
+  );
   const selectedUsesGlobalSetting = selected?.globalSettingRevision !== undefined;
-  const previewKey = isNativeSkills && selected && selected.source !== "learned"
-    ? skillIdentity(selected) : null;
-  const skillDocument = useMemo(() => splitSkillDocument(preview?.key === previewKey ? preview.content : ""), [preview, previewKey]);
+  const previewKey =
+    isNativeSkills && selected && selected.source !== "learned" ? skillIdentity(selected) : null;
+  const skillDocument = useMemo(
+    () => splitSkillDocument(preview?.key === previewKey ? preview.content : ""),
+    [preview, previewKey],
+  );
 
   useEffect(() => {
     const requestId = ++previewRequestId.current;
@@ -277,19 +340,31 @@ export default function SkillsPage() {
     try {
       if (s.source === "learned") {
         if (!s.agentId) throw new Error(t("skills.errorPrefix", { msg: "Agent unavailable" }));
-        await selfImprovement(backend, s.agentId, "change", { skillId: s.id,
-          expectedRevision: s.learnedRevision, action: enabled ? "restore" : "archive" });
-        window.dispatchEvent(new CustomEvent("shoggoth:skills-changed", {
-          detail: { backendId: backend, agentId: s.agentId },
-        }));
-      } else await updateSkill(backend, s.name, {
-        enabled,
-        id: s.id,
-        source: s.source,
-        version: s.version,
-        expectedRevision: s.globalSettingRevision ?? (isNativeSkills && s.source === "user"
-          ? s.registryVersion : s.profileRevision),
-      }, s.agentId);
+        await selfImprovement(backend, s.agentId, "change", {
+          skillId: s.id,
+          expectedRevision: s.learnedRevision,
+          action: enabled ? "restore" : "archive",
+        });
+        window.dispatchEvent(
+          new CustomEvent("shoggoth:skills-changed", {
+            detail: { backendId: backend, agentId: s.agentId },
+          }),
+        );
+      } else
+        await updateSkill(
+          backend,
+          s.name,
+          {
+            enabled,
+            id: s.id,
+            source: s.source,
+            version: s.version,
+            expectedRevision:
+              s.globalSettingRevision ??
+              (isNativeSkills && s.source === "user" ? s.registryVersion : s.profileRevision),
+          },
+          s.agentId,
+        );
       telemetry?.finish("success");
       toast.success(
         enabled
@@ -334,22 +409,33 @@ export default function SkillsPage() {
     try {
       let uninstallRevision = selected.registryVersion;
       if (selected.enabled) {
-        const disabled = await updateSkill(backend, selected.name, {
-          enabled: false,
-          id: selected.id,
-          source: selected.source,
-          version: selected.version,
-          expectedRevision: selected.registryVersion,
-        }, selected.agentId);
+        const disabled = await updateSkill(
+          backend,
+          selected.name,
+          {
+            enabled: false,
+            id: selected.id,
+            source: selected.source,
+            version: selected.version,
+            expectedRevision: selected.registryVersion,
+          },
+          selected.agentId,
+        );
         uninstallRevision = disabled.registryVersion;
       }
-      await uninstallSkill(backend, { ...selected, registryVersion: uninstallRevision }, selected.agentId);
+      await uninstallSkill(
+        backend,
+        { ...selected, registryVersion: uninstallRevision },
+        selected.agentId,
+      );
       setSelectedIdentity(null);
       toast.success(t("skills.uninstalledToast", { name: selected.name }));
       await refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
-    } finally { setPackageBusy(false); }
+    } finally {
+      setPackageBusy(false);
+    }
   };
 
   const subtitle =
@@ -388,26 +474,37 @@ export default function SkillsPage() {
 
   return (
     <div className="page management-page management-page--scroll-card skills-page">
-      <PageHead
-        title={t("skills.pageTitle")}
-        subtitle={subtitle}
-      />
+      <PageHead title={t("skills.pageTitle")} subtitle={subtitle} />
       <div className="ui-toolbar">
-        <BackendTabs value={backend} onChange={(value) => {
-          setBackend(value); setPage(0); setSelectedIdentity(null); }} surface="skills" />
+        <BackendTabs
+          value={backend}
+          onChange={(value) => {
+            setBackend(value);
+            setPage(0);
+            setSelectedIdentity(null);
+          }}
+          surface="skills"
+        />
       </div>
 
       {/* 详情独立弹出，卡片网格保持原来的列数和滚动位置。 */}
       <div className="skill-body">
         <div className="skill-main-content management-page__scroll-card" ref={skillMainRef}>
-          {error && <div className="error">{t("skills.errorPrefix", { msg: error })}
-            {isNativeSkills && <button className="btn-secondary" onClick={() => setNativeRetry(value => value + 1)}>
-              {t("skills.retryLoad")}
-            </button>}
-          </div>}
-          {!loading && !error && totalCount === 0 && (
-            <p className="muted">{t("skills.empty")}</p>
+          {error && (
+            <div className="error">
+              {t("skills.errorPrefix", { msg: error })}
+              {isNativeSkills && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setNativeRetry((value) => value + 1)}
+                >
+                  {t("skills.retryLoad")}
+                </button>
+              )}
+            </div>
           )}
+          {!loading && !error && totalCount === 0 && <p className="muted">{t("skills.empty")}</p>}
           {visibleSkills.length > 0 && (
             <div className="skill-grid">
               {visibleSkills.map((s) => {
@@ -421,7 +518,9 @@ export default function SkillsPage() {
                     <button
                       type="button"
                       className="skill-card-open"
-                      aria-label={s.version ? `${s.title || s.name} v${s.version} · ${s.source}` : s.name}
+                      aria-label={
+                        s.version ? `${s.title || s.name} v${s.version} · ${s.source}` : s.name
+                      }
                       onClick={(event) => openDetail(s, event?.currentTarget)}
                     />
                     <div className="skill-card-top">
@@ -459,11 +558,20 @@ export default function SkillsPage() {
         width={880}
         subtitle={selected?.source === "learned" ? t("skills.learnedSource") : backendName}
       >
-        {isNativeSkills && learnedSelection && selected?.agentId && <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
-          <SelfImprovementPanel key={`${backend}:${selected.agentId}`} backend={backend} agentId={selected.agentId}
-            detailOnly skillSelection={learnedSelection} onSelectionClosed={closeDetail}
-            onBusyChange={setLearnedBusy} onSkillsChanged={() => void refresh()} />
-        </Suspense>}
+        {isNativeSkills && learnedSelection && selected?.agentId && (
+          <Suspense fallback={<p role="status">{t("common.loading")}</p>}>
+            <SelfImprovementPanel
+              key={`${backend}:${selected.agentId}`}
+              backend={backend}
+              agentId={selected.agentId}
+              detailOnly
+              skillSelection={learnedSelection}
+              onSelectionClosed={closeDetail}
+              onBusyChange={setLearnedBusy}
+              onSkillsChanged={() => void refresh()}
+            />
+          </Suspense>
+        )}
 
         {selected && selected.source !== "learned" && (
           <div className={`${styles.detail} skill-detail`}>
@@ -484,54 +592,86 @@ export default function SkillsPage() {
               <div className={styles.inspectorBody}>
                 <span className="skill-detail-meta">
                   {backendName}
-                  {isNativeSkills && selected.source !== "user" && !selectedUsesGlobalSetting
-                    && selected.agentName !== backendName ? ` · ${selected.agentName || selected.agentId}` : ""}
+                  {isNativeSkills &&
+                  selected.source !== "user" &&
+                  !selectedUsesGlobalSetting &&
+                  selected.agentName !== backendName
+                    ? ` · ${selected.agentName || selected.agentId}`
+                    : ""}
                   {selected.version ? ` · v${selected.version}` : ""}
                   {isNativeSkills && (selected.globalEnabled || selectedUsesGlobalSetting)
-                    ? ` · ${t("skills.globalScope")}` : ""}
+                    ? ` · ${t("skills.globalScope")}`
+                    : ""}
                   {selected.category ? ` · ${selected.category}` : ""}
                 </span>
                 {isNativeSkills && selected.description && skillDocument.body && (
                   <section className="skill-sec">
                     <h4>{t("skills.descriptionSection")}</h4>
-                    <ChatMarkdown className="chat-md markdown-document" text={selected.description} />
+                    <ChatMarkdown
+                      className="chat-md markdown-document"
+                      text={selected.description}
+                    />
                   </section>
                 )}
                 {!usageLoaded ? (
                   <section className="skill-sec">
-                    <div className="skill-sec-head"><h4>{t("skills.usageHeading")}</h4></div>
+                    <div className="skill-sec-head">
+                      <h4>{t("skills.usageHeading")}</h4>
+                    </div>
                     <p className="skill-sec-desc">{t("common.loading")}</p>
                   </section>
-                ) : usageSupported ? (() => {
-                  const agents = usageByAgent.get(isNativeSkills ? skillIdentity(selected) : selected.name);
-                  const rows = agents ? [...agents.entries()].sort((a, b) => b[1] - a[1]) : [];
-                  const total = rows.reduce((n, [, c]) => n + c, 0);
-                  const max = rows.length ? rows[0][1] : 0;
-                  return (
-                    <section className="skill-sec">
-                      <div className="skill-sec-head">
-                        <h4>{t("skills.usageHeading")}</h4>
-                        {total > 0 && <span className="skill-sec-aside">{t("skills.usageTotal", { count: total })}</span>}
-                      </div>
-                      {rows.length === 0 ? (
-                        <p className="skill-sec-desc">{t("skills.usageNever")}</p>
-                      ) : (
-                        <ul className="skill-usage-list">
-                          {rows.map(([agentId, count]) => (
-                            <li key={agentId} className="skill-u-row">
-                              <AgentAvatarView agentId={agentId} className="skill-u-avatar" />
-                              <span className="skill-u-label" title={agentId}>{agentId} · {count}x</span>
-                              <span className="skill-u-bar"><span style={{ width: `${max ? Math.round((count / max) * 100) : 0}%` }} /></span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {scanLimit ? <p className="skill-sec-desc">{t("skills.usageScanNote", { count: scanLimit })}</p> : null}
-                    </section>
-                  );
-                })() : (
+                ) : usageSupported ? (
+                  (() => {
+                    const agents = usageByAgent.get(
+                      isNativeSkills ? skillIdentity(selected) : selected.name,
+                    );
+                    const rows = agents ? [...agents.entries()].sort((a, b) => b[1] - a[1]) : [];
+                    const total = rows.reduce((n, [, c]) => n + c, 0);
+                    const max = rows.length ? rows[0][1] : 0;
+                    return (
+                      <section className="skill-sec">
+                        <div className="skill-sec-head">
+                          <h4>{t("skills.usageHeading")}</h4>
+                          {total > 0 && (
+                            <span className="skill-sec-aside">
+                              {t("skills.usageTotal", { count: total })}
+                            </span>
+                          )}
+                        </div>
+                        {rows.length === 0 ? (
+                          <p className="skill-sec-desc">{t("skills.usageNever")}</p>
+                        ) : (
+                          <ul className="skill-usage-list">
+                            {rows.map(([agentId, count]) => (
+                              <li key={agentId} className="skill-u-row">
+                                <AgentAvatarView agentId={agentId} className="skill-u-avatar" />
+                                <span className="skill-u-label" title={agentId}>
+                                  {agentId} · {count}x
+                                </span>
+                                <span className="skill-u-bar">
+                                  <span
+                                    style={{
+                                      width: `${max ? Math.round((count / max) * 100) : 0}%`,
+                                    }}
+                                  />
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {scanLimit ? (
+                          <p className="skill-sec-desc">
+                            {t("skills.usageScanNote", { count: scanLimit })}
+                          </p>
+                        ) : null}
+                      </section>
+                    );
+                  })()
+                ) : (
                   <section className="skill-sec">
-                    <div className="skill-sec-head"><h4>{t("skills.usageHeading")}</h4></div>
+                    <div className="skill-sec-head">
+                      <h4>{t("skills.usageHeading")}</h4>
+                    </div>
                     <p className="skill-sec-desc">{t("skills.usageUnsupported")}</p>
                   </section>
                 )}
@@ -545,19 +685,31 @@ export default function SkillsPage() {
                     </p>
                     <p className="skill-sec-desc">
                       {(selected.requiredRuntimeCapabilities || []).length
-                        ? t("skills.requiredRuntime", { capabilities: selected.requiredRuntimeCapabilities?.join(", ") })
+                        ? t("skills.requiredRuntime", {
+                            capabilities: selected.requiredRuntimeCapabilities?.join(", "),
+                          })
                         : t("skills.noRequiredRuntime")}
                     </p>
                   </section>
                 )}
-                {skillDocument.frontmatter && <details>
-                  <summary>{t("skills.documentMetadata")}</summary>
-                  <ChatMarkdown className="chat-md markdown-document" text={markdownCodeBlock(skillDocument.frontmatter, "yaml")} />
-                </details>}
-                {skillDocument.installation && <details>
-                  <summary>{t("skills.installationInfo")}</summary>
-                  <ChatMarkdown className="chat-md markdown-document" text={skillDocument.installation} />
-                </details>}
+                {skillDocument.frontmatter && (
+                  <details>
+                    <summary>{t("skills.documentMetadata")}</summary>
+                    <ChatMarkdown
+                      className="chat-md markdown-document"
+                      text={markdownCodeBlock(skillDocument.frontmatter, "yaml")}
+                    />
+                  </details>
+                )}
+                {skillDocument.installation && (
+                  <details>
+                    <summary>{t("skills.installationInfo")}</summary>
+                    <ChatMarkdown
+                      className="chat-md markdown-document"
+                      text={skillDocument.installation}
+                    />
+                  </details>
+                )}
                 {backend === "openclaw" && (
                   <section className="skill-sec">
                     <h4>{t("skills.configSection")}</h4>
@@ -579,7 +731,12 @@ export default function SkillsPage() {
                         placeholder={"FOO=bar\nBAZ=qux"}
                       />
                     </Field>
-                    <button className="btn-primary" onClick={saveConfig} disabled={saving}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={saveConfig}
+                      disabled={saving}
+                    >
                       {saving ? t("common.saving") : t("skills.saveConfig")}
                     </button>
                   </section>
@@ -589,14 +746,30 @@ export default function SkillsPage() {
             </details>
 
             <section aria-label={t("skills.instructionsSection")}>
-              {isNativeSkills && preview?.key !== previewKey ? <p className="skill-sec-desc" role="status">{t("common.loading")}</p>
-                : preview?.key === previewKey && preview.error ? <p className="skill-sec-desc" role="alert">{preview.error}</p>
-                : <ChatMarkdown className="chat-md markdown-document" text={skillDocument.body || selected.description || ""} />}
+              {isNativeSkills && preview?.key !== previewKey ? (
+                <p className="skill-sec-desc" role="status">
+                  {t("common.loading")}
+                </p>
+              ) : preview?.key === previewKey && preview.error ? (
+                <p className="skill-sec-desc" role="alert">
+                  {preview.error}
+                </p>
+              ) : (
+                <ChatMarkdown
+                  className="chat-md markdown-document"
+                  text={skillDocument.body || selected.description || ""}
+                />
+              )}
             </section>
 
             {isNativeSkills && selected.source === "user" && (
               <footer className={styles.detailActions}>
-                <button className="btn-danger" onClick={uninstallNative} disabled={packageBusy}>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={uninstallNative}
+                  disabled={packageBusy}
+                >
                   {t("skills.uninstall")}
                 </button>
               </footer>

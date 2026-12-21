@@ -8,12 +8,19 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
-const root = path.resolve(import.meta.dirname, ".."), require = createRequire(path.join(root, "app/manage-ui/package.json"));
+const root = path.resolve(import.meta.dirname, ".."),
+  require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const { build } = require("esbuild");
 const imageFile = process.env.GROUP_QUOTE_UI_IMAGE;
-assert(imageFile, "Set GROUP_QUOTE_UI_IMAGE to the actual PNG being quoted; image icons are not acceptance evidence");
+assert(
+  imageFile,
+  "Set GROUP_QUOTE_UI_IMAGE to the actual PNG being quoted; image icons are not acceptance evidence",
+);
 const temp = fs.mkdtempSync("/private/tmp/shoggoth-group-quote-ui-");
-const output = path.resolve(process.env.GROUP_QUOTE_UI_OUTPUT || path.join(root, ".artifacts/group-quote-attachments-20261017"));
+const output = path.resolve(
+  process.env.GROUP_QUOTE_UI_OUTPUT ||
+    path.join(root, ".artifacts/group-quote-attachments-20261017"),
+);
 const fixture = String.raw`
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -137,59 +144,166 @@ window.document.getElementById("run-fixture")!.onclick = async () => {
   catch (error) { window.document.getElementById("fixture-result")!.textContent = String(error); }
 };
 `;
-let server, serving = false;
+let server,
+  serving = false;
 try {
-  await build({ stdin: { contents: fixture, loader: "tsx", resolveDir: root }, bundle: true, format: "esm", jsx: "automatic",
-    nodePaths: [path.join(root, "app/manage-ui/node_modules")], define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" }, outfile: path.join(temp, "fixture.js"), logLevel: "silent",
-    plugins: process.env.GROUP_QUOTE_BASELINE_PANEL ? [{ name: "baseline-panel", setup(builder) {
-      builder.onLoad({ filter: /\/GroupChatPanel\.tsx$/ }, ({ path: file }) => ({ contents: fs.readFileSync(process.env.GROUP_QUOTE_BASELINE_PANEL, "utf8"), loader: "tsx", resolveDir: path.dirname(file) }));
-    } }] : [] });
-  fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>群聊图片引用验收</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}.fixture-controls{position:fixed;right:8px;top:8px;z-index:2000;background:var(--ui-surface-1);padding:6px;font-size:12px}</style><div id="root" class="chat-shell"></div><details class="fixture-controls"><summary>隔离验证</summary><button id="run-fixture">运行图片引用检查</button><p id="fixture-result"></p></details><script type="module" src="fixture.js"></script>');
+  await build({
+    stdin: { contents: fixture, loader: "tsx", resolveDir: root },
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    nodePaths: [path.join(root, "app/manage-ui/node_modules")],
+    define: { "process.env.NODE_ENV": '"production"' },
+    loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
+    outfile: path.join(temp, "fixture.js"),
+    logLevel: "silent",
+    plugins: process.env.GROUP_QUOTE_BASELINE_PANEL
+      ? [
+          {
+            name: "baseline-panel",
+            setup(builder) {
+              builder.onLoad({ filter: /\/GroupChatPanel\.tsx$/ }, ({ path: file }) => ({
+                contents: fs.readFileSync(process.env.GROUP_QUOTE_BASELINE_PANEL, "utf8"),
+                loader: "tsx",
+                resolveDir: path.dirname(file),
+              }));
+            },
+          },
+        ]
+      : [],
+  });
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>群聊图片引用验收</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;min-height:0}#root{display:flex;flex-direction:column}.fixture-controls{position:fixed;right:8px;top:8px;z-index:2000;background:var(--ui-surface-1);padding:6px;font-size:12px}</style><div id="root" class="chat-shell"></div><details class="fixture-controls"><summary>隔离验证</summary><button id="run-fixture">运行图片引用检查</button><p id="fixture-result"></p></details><script type="module" src="fixture.js"></script>',
+  );
   const image = fs.readFileSync(imageFile);
   server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fixture");
-    if (url.pathname === "/__api/inspirations/media") { res.setHeader("Content-Type", "image/png"); res.end(image); return; }
-    const file = { "/": "index.html", "/fixture.js": "fixture.js", "/fixture.css": "fixture.css" }[url.pathname];
-    if (!file) { res.writeHead(404); res.end(); return; }
-    res.setHeader("Content-Type", file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html");
+    if (url.pathname === "/__api/inspirations/media") {
+      res.setHeader("Content-Type", "image/png");
+      res.end(image);
+      return;
+    }
+    const file = { "/": "index.html", "/fixture.js": "fixture.js", "/fixture.css": "fixture.css" }[
+      url.pathname
+    ];
+    if (!file) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html",
+    );
     res.end(fs.readFileSync(path.join(temp, file)));
   });
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const origin = "http://127.0.0.1:" + server.address().port + "/";
   if (process.argv.includes("--serve")) {
-    serving = true; console.log("PREVIEW " + origin);
-    const close = () => { server.close(); server.closeAllConnections(); fs.rmSync(temp, { recursive: true, force: true }); process.exit(); };
-    process.on("SIGINT", close); process.on("SIGTERM", close);
+    serving = true;
+    console.log("PREVIEW " + origin);
+    const close = () => {
+      server.close();
+      server.closeAllConnections();
+      fs.rmSync(temp, { recursive: true, force: true });
+      process.exit();
+    };
+    process.on("SIGINT", close);
+    process.on("SIGTERM", close);
   } else {
     fs.mkdirSync(output, { recursive: true });
     const run = async ({ temp, output, origin, baseline }) => {
-      const { app, BrowserWindow } = require("electron"), fs = require("node:fs"), path = require("node:path");
-      app.setPath("userData", path.join(temp, "profile")); await app.whenReady(); app.on("window-all-closed", () => {});
-      let window, passed = false; const results = [];
+      const { app, BrowserWindow } = require("electron"),
+        fs = require("node:fs"),
+        path = require("node:path");
+      app.setPath("userData", path.join(temp, "profile"));
+      await app.whenReady();
+      app.on("window-all-closed", () => {});
+      let window,
+        passed = false;
+      const results = [];
       try {
-        const cases = baseline ? [[1200, "zh-CN", "light"]] : [1200, 390].flatMap(width => ["zh-CN", "en"].flatMap(language => ["light", "dark"].map(theme => [width, language, theme])));
+        const cases = baseline
+          ? [[1200, "zh-CN", "light"]]
+          : [1200, 390].flatMap((width) =>
+              ["zh-CN", "en"].flatMap((language) =>
+                ["light", "dark"].map((theme) => [width, language, theme]),
+              ),
+            );
         for (const [width, language, theme] of cases) {
-          window = new BrowserWindow({ show: false, width, height: 850, webPreferences: { backgroundThrottling: false, partition: "quotes-" + results.length } });
+          window = new BrowserWindow({
+            show: false,
+            width,
+            height: 850,
+            webPreferences: { backgroundThrottling: false, partition: "quotes-" + results.length },
+          });
           await window.loadURL(origin + "?" + new URLSearchParams({ language, theme }));
           const result = await window.webContents.executeJavaScript("window.runFixture()");
-          assert(result.passed); results.push(result); console.log(JSON.stringify(result));
-          fs.writeFileSync(path.join(output, [width, language, theme].join("-") + ".png"), (await window.webContents.capturePage()).toPNG());
-          window.destroy(); window = null;
+          assert(result.passed);
+          results.push(result);
+          console.log(JSON.stringify(result));
+          fs.writeFileSync(
+            path.join(output, [width, language, theme].join("-") + ".png"),
+            (await window.webContents.capturePage()).toPNG(),
+          );
+          window.destroy();
+          window = null;
         }
-        fs.writeFileSync(path.join(output, "results.json"), JSON.stringify(results, null, 2)); passed = results.length === cases.length;
+        fs.writeFileSync(path.join(output, "results.json"), JSON.stringify(results, null, 2));
+        passed = results.length === cases.length;
       } catch (error) {
         console.error(error.stack || error);
-        if (window && !window.isDestroyed()) fs.writeFileSync(path.join(output, "failed.png"), (await window.webContents.capturePage()).toPNG());
-      } finally { if (window && !window.isDestroyed()) window.destroy(); app.exit(passed ? 0 : 1); }
+        if (window && !window.isDestroyed())
+          fs.writeFileSync(
+            path.join(output, "failed.png"),
+            (await window.webContents.capturePage()).toPNG(),
+          );
+      } finally {
+        if (window && !window.isDestroyed()) window.destroy();
+        app.exit(passed ? 0 : 1);
+      }
     };
     // Keep all dependencies local to the serialized Electron entry.
     const main = path.join(temp, "main.cjs");
-    fs.writeFileSync(main, "const assert=require('node:assert/strict');(" + run.toString() + ")(" + JSON.stringify({ temp, output, origin, baseline: Boolean(process.env.GROUP_QUOTE_BASELINE_PANEL) }) + ").catch(error=>{console.error(error);require('electron').app.exit(1)});");
-    const child = spawn(require("electron"), [main], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }, stdio: ["ignore", "pipe", "pipe"] });
-    child.stdout.on("data", chunk => process.stdout.write(chunk)); child.stderr.on("data", chunk => process.stderr.write(chunk));
+    fs.writeFileSync(
+      main,
+      "const assert=require('node:assert/strict');(" +
+        run.toString() +
+        ")(" +
+        JSON.stringify({
+          temp,
+          output,
+          origin,
+          baseline: Boolean(process.env.GROUP_QUOTE_BASELINE_PANEL),
+        }) +
+        ").catch(error=>{console.error(error);require('electron').app.exit(1)});",
+    );
+    const child = spawn(require("electron"), [main], {
+      env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+    child.stderr.on("data", (chunk) => process.stderr.write(chunk));
     const timeout = setTimeout(() => child.kill("SIGTERM"), 120000);
-    let code; try { code = await new Promise((resolve, reject) => { child.once("exit", resolve); child.once("error", reject); }); } finally { clearTimeout(timeout); }
+    let code;
+    try {
+      code = await new Promise((resolve, reject) => {
+        child.once("exit", resolve);
+        child.once("error", reject);
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
     assert.equal(code, 0, "group image quote UI acceptance failed");
   }
-} finally { if (!serving) { server?.close(); server?.closeAllConnections(); fs.rmSync(temp, { recursive: true, force: true }); } }
+} finally {
+  if (!serving) {
+    server?.close();
+    server?.closeAllConnections();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}

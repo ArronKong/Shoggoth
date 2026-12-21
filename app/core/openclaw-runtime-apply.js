@@ -70,7 +70,8 @@ function createOpenClawRuntimeApply({
   if (!admissionGate || typeof admissionGate.beginDrain !== "function") {
     throw new TypeError("admissionGate 必须提供 beginDrain");
   }
-  if (typeof now !== "function" || typeof sleep !== "function") throw new TypeError("now/sleep 必须是函数");
+  if (typeof now !== "function" || typeof sleep !== "function")
+    throw new TypeError("now/sleep 必须是函数");
   const modeCache = new Map();
   let lastIdentityKey = null;
 
@@ -87,7 +88,13 @@ function createOpenClawRuntimeApply({
   const inspect = async () => {
     const { identity, key } = currentIdentity();
     const cached = modeCache.get(key);
-    if (cached) return { mode: cached, safeApply: true, identity, topology: supervisor?.topology || "unknown" };
+    if (cached)
+      return {
+        mode: cached,
+        safeApply: true,
+        identity,
+        topology: supervisor?.topology || "unknown",
+      };
     let declared = {};
     if (typeof backend.getModelRuntimeApplyCapabilities === "function") {
       declared = await backend.getModelRuntimeApplyCapabilities();
@@ -96,14 +103,14 @@ function createOpenClawRuntimeApply({
     if (declared?.mode === "hot" && declared?.verified === true) mode = "hot";
     else if (declared?.mode === "restart-required") mode = "restart-required";
     const capabilities = supervisorCapabilities(supervisor);
-    const safeApply = mode === "hot" || (
-      capabilities.drain
-      && capabilities.restartPaused
-      && capabilities.waitHealthy
-      && typeof supervisor?.acquireDrain === "function"
-      && typeof supervisor?.restartPaused === "function"
-      && typeof supervisor?.waitHealthy === "function"
-    );
+    const safeApply =
+      mode === "hot" ||
+      (capabilities.drain &&
+        capabilities.restartPaused &&
+        capabilities.waitHealthy &&
+        typeof supervisor?.acquireDrain === "function" &&
+        typeof supervisor?.restartPaused === "function" &&
+        typeof supervisor?.waitHealthy === "function");
     return { mode, safeApply, identity, topology: supervisor?.topology || "unknown" };
   };
 
@@ -118,20 +125,25 @@ function createOpenClawRuntimeApply({
   const requireSupervisor = (mode) => {
     if (mode === "hot") return;
     const capabilities = supervisorCapabilities(supervisor);
-    const restartCallable = typeof supervisor?.restartPaused === "function"
-      && typeof supervisor?.waitHealthy === "function";
-    if (supervisor?.topology === "remote"
-      && (!capabilities.restartPaused || !capabilities.waitHealthy || !restartCallable)) {
+    const restartCallable =
+      typeof supervisor?.restartPaused === "function" &&
+      typeof supervisor?.waitHealthy === "function";
+    if (
+      supervisor?.topology === "remote" &&
+      (!capabilities.restartPaused || !capabilities.waitHealthy || !restartCallable)
+    ) {
       throw new OpenClawRuntimeApplyError(
         "runtime_restart_unavailable",
         "远程 OpenClaw 未配置认证 restart/health controller",
       );
     }
-    if (!capabilities.drain
-      || !capabilities.restartPaused
-      || !capabilities.waitHealthy
-      || typeof supervisor?.acquireDrain !== "function"
-      || !restartCallable) {
+    if (
+      !capabilities.drain ||
+      !capabilities.restartPaused ||
+      !capabilities.waitHealthy ||
+      typeof supervisor?.acquireDrain !== "function" ||
+      !restartCallable
+    ) {
       throw new OpenClawRuntimeApplyError(
         "runtime_drain_unsupported",
         "OpenClaw 缺少安全 drain/paused restart/health 能力",
@@ -141,11 +153,13 @@ function createOpenClawRuntimeApply({
 
   /** supervisor lease 归一化；token/renew/release 任一缺失都不允许继续。 */
   const normalizeSupervisorLease = (lease, operationId) => {
-    if (!lease
-      || typeof lease.token !== "string"
-      || !lease.token
-      || typeof lease.renew !== "function"
-      || typeof lease.release !== "function") {
+    if (
+      !lease ||
+      typeof lease.token !== "string" ||
+      !lease.token ||
+      typeof lease.renew !== "function" ||
+      typeof lease.release !== "function"
+    ) {
       throw new OpenClawRuntimeApplyError(
         "runtime_drain_unsupported",
         "supervisor drain lease 契约不完整",
@@ -171,29 +185,27 @@ function createOpenClawRuntimeApply({
         result = await backend.request("tasks.list", { limit: TASK_PROBE_LIMIT });
       }
     } catch (error) {
-      throw new OpenClawRuntimeApplyError(
-        "runtime_drain_unsupported",
-        "tasks.list 探测失败",
-        { reason: error?.message || String(error) },
-      );
+      throw new OpenClawRuntimeApplyError("runtime_drain_unsupported", "tasks.list 探测失败", {
+        reason: error?.message || String(error),
+      });
     }
     const tasks = Array.isArray(result?.tasks) ? result.tasks : null;
-    if (result?.supported !== true
-      || tasks === null
-      || result?.truncated === true
-      || result?.hasMore === true
-      || tasks.length >= TASK_PROBE_LIMIT) {
+    if (
+      result?.supported !== true ||
+      tasks === null ||
+      result?.truncated === true ||
+      result?.hasMore === true ||
+      tasks.length >= TASK_PROBE_LIMIT
+    ) {
       throw new OpenClawRuntimeApplyError(
         "runtime_drain_unsupported",
         "tasks.list 未证明完整且受支持",
       );
     }
     if (tasks.length > 0) {
-      throw new OpenClawRuntimeApplyError(
-        "runtime_busy",
-        "OpenClaw 仍有运行中任务",
-        { tasks: tasks.map((task) => task?.id || task?.key || "unknown").slice(0, 20) },
-      );
+      throw new OpenClawRuntimeApplyError("runtime_busy", "OpenClaw 仍有运行中任务", {
+        tasks: tasks.map((task) => task?.id || task?.key || "unknown").slice(0, 20),
+      });
     }
   };
 
@@ -217,19 +229,25 @@ function createOpenClawRuntimeApply({
       const matchesContent = (model) => {
         if (!model || typeof model !== "object") return false;
         for (const field of ["name", "contextWindow", "maxTokens", "reasoning"]) {
-          if (Object.prototype.hasOwnProperty.call(safeSpec?.model || {}, field)
-            && model[field] !== safeSpec.model[field]) return false;
+          if (
+            Object.prototype.hasOwnProperty.call(safeSpec?.model || {}, field) &&
+            model[field] !== safeSpec.model[field]
+          )
+            return false;
         }
         return true;
       };
-      const configured = Array.isArray(config?.parsed?.models?.providers?.[providerKey]?.models)
-        && config.parsed.models.providers[providerKey].models.some((model) => (
-          model?.id === targetId && matchesContent(model)
-        ));
-      const runtimeReady = Array.isArray(runtime?.models)
-        && runtime.models.some((model) => {
-          const identityMatches = (model?.provider === providerKey && model?.id === targetId)
-            || model?.id === `${providerKey}/${targetId}`;
+      const configured =
+        Array.isArray(config?.parsed?.models?.providers?.[providerKey]?.models) &&
+        config.parsed.models.providers[providerKey].models.some(
+          (model) => model?.id === targetId && matchesContent(model),
+        );
+      const runtimeReady =
+        Array.isArray(runtime?.models) &&
+        runtime.models.some((model) => {
+          const identityMatches =
+            (model?.provider === providerKey && model?.id === targetId) ||
+            model?.id === `${providerKey}/${targetId}`;
           return identityMatches && matchesContent(model);
         });
       return configured && runtimeReady;
@@ -258,28 +276,32 @@ function createOpenClawRuntimeApply({
     let timer = null;
 
     if (supervisorLease) {
-      timer = setInterval(() => {
-        renewalTail = renewalTail
-          .then(() => supervisorLease.renew())
-          .then((renewed) => {
-            supervisorLease.expiresAt = Number.isFinite(renewed?.expiresAt)
-              ? renewed.expiresAt
-              : now() + drainTtlMs;
-          })
-          .catch((error) => {
-            heartbeatError ||= new OpenClawRuntimeApplyError(
-              "runtime_drain_lost",
-              "supervisor drain lease 续租失败",
-              { reason: error?.message || String(error) },
-            );
-          });
-      }, Math.max(5, Math.floor(drainTtlMs / 3)));
+      timer = setInterval(
+        () => {
+          renewalTail = renewalTail
+            .then(() => supervisorLease.renew())
+            .then((renewed) => {
+              supervisorLease.expiresAt = Number.isFinite(renewed?.expiresAt)
+                ? renewed.expiresAt
+                : now() + drainTtlMs;
+            })
+            .catch((error) => {
+              heartbeatError ||= new OpenClawRuntimeApplyError(
+                "runtime_drain_lost",
+                "supervisor drain lease 续租失败",
+                { reason: error?.message || String(error) },
+              );
+            });
+        },
+        Math.max(5, Math.floor(drainTtlMs / 3)),
+      );
       if (typeof timer.unref === "function") timer.unref();
     }
 
     /** 每个写入、重启、健康检查前调用，续租失败后立即停止后续动作。 */
     const checkpoint = () => {
-      if (released) throw new OpenClawRuntimeApplyError("runtime_drain_lost", "runtime lease 已释放");
+      if (released)
+        throw new OpenClawRuntimeApplyError("runtime_drain_lost", "runtime lease 已释放");
       if (heartbeatError) throw heartbeatError;
     };
 
@@ -288,10 +310,15 @@ function createOpenClawRuntimeApply({
       checkpoint();
       if (mode === "hot") {
         if (await waitForTarget(safeSpec, expectedConfig, hotWaitMs, checkpoint)) return true;
-        throw new OpenClawRuntimeApplyError("runtime_target_not_ready", "hot apply 后运行目录未收敛");
+        throw new OpenClawRuntimeApplyError(
+          "runtime_target_not_ready",
+          "hot apply 后运行目录未收敛",
+        );
       }
-      if (mode === "unknown"
-        && await waitForTarget(safeSpec, expectedConfig, hotWaitMs, checkpoint)) {
+      if (
+        mode === "unknown" &&
+        (await waitForTarget(safeSpec, expectedConfig, hotWaitMs, checkpoint))
+      ) {
         cacheMode("hot");
         return true;
       }
@@ -325,11 +352,17 @@ function createOpenClawRuntimeApply({
         );
       }
       if (healthy !== true) {
-        throw new OpenClawRuntimeApplyError("runtime_health_failed", "OpenClaw restart 后未恢复健康");
+        throw new OpenClawRuntimeApplyError(
+          "runtime_health_failed",
+          "OpenClaw restart 后未恢复健康",
+        );
       }
       checkpoint();
-      if (!await waitForTarget(safeSpec, expectedConfig, healthWaitMs, checkpoint)) {
-        throw new OpenClawRuntimeApplyError("runtime_target_not_ready", "restart 后目标模型未进入运行目录");
+      if (!(await waitForTarget(safeSpec, expectedConfig, healthWaitMs, checkpoint))) {
+        throw new OpenClawRuntimeApplyError(
+          "runtime_target_not_ready",
+          "restart 后目标模型未进入运行目录",
+        );
       }
       cacheMode("restart-required");
       return true;
@@ -388,13 +421,14 @@ function createOpenClawRuntimeApply({
       ? runtimeRequirement.mode
       : inspected.mode;
     const operationId = String(runtimeRequirement?.operationId || "").trim();
-    if (!operationId) throw new OpenClawRuntimeApplyError("runtime_operation_required", "operationId 不能为空");
+    if (!operationId)
+      throw new OpenClawRuntimeApplyError("runtime_operation_required", "operationId 不能为空");
     requireSupervisor(mode);
     const localDrain = admissionGate.beginDrain("openclaw", `model-apply:${operationId}`);
     let supervisorLease = null;
     let applyHandle = null;
     try {
-      if (!await localDrain.waitForIdle(admissionIdleMs)) {
+      if (!(await localDrain.waitForIdle(admissionIdleMs))) {
         throw new OpenClawRuntimeApplyError("runtime_busy", "本地工作入口未在时限内退出");
       }
       if (mode !== "hot") {
@@ -402,7 +436,11 @@ function createOpenClawRuntimeApply({
         try {
           supervisorLease = normalizeSupervisorLease(rawLease, operationId);
         } catch (error) {
-          try { await rawLease?.release?.(); } catch { /* 保留契约错误 */ }
+          try {
+            await rawLease?.release?.();
+          } catch {
+            /* 保留契约错误 */
+          }
           throw error;
         }
         // lease 一取得就开始 TTL/3 续租；tasks.list 可能很慢，不能等探测后才启动心跳。
@@ -412,9 +450,17 @@ function createOpenClawRuntimeApply({
       return applyHandle || createApplyHandle({ mode, operationId, localDrain, supervisorLease });
     } catch (error) {
       if (applyHandle) {
-        try { await applyHandle.release(); } catch { /* 保留原始阻断原因 */ }
+        try {
+          await applyHandle.release();
+        } catch {
+          /* 保留原始阻断原因 */
+        }
       } else {
-        try { await supervisorLease?.release(); } catch { /* 保留原始阻断原因 */ }
+        try {
+          await supervisorLease?.release();
+        } catch {
+          /* 保留原始阻断原因 */
+        }
         localDrain.release();
       }
       throw error;
@@ -424,7 +470,8 @@ function createOpenClawRuntimeApply({
   /** journal 恢复优先恢复同 operationId lease，失败再原子取得新 lease。 */
   const recoverLease = async (operationIdValue, runtimeRequirement = {}) => {
     const operationId = String(operationIdValue || "").trim();
-    if (!operationId) throw new OpenClawRuntimeApplyError("runtime_operation_required", "operationId 不能为空");
+    if (!operationId)
+      throw new OpenClawRuntimeApplyError("runtime_operation_required", "operationId 不能为空");
     const inspected = await inspect();
     const mode = ["hot", "restart-required", "unknown"].includes(runtimeRequirement?.mode)
       ? runtimeRequirement.mode
@@ -435,12 +482,19 @@ function createOpenClawRuntimeApply({
     let supervisorLease = null;
     let applyHandle = null;
     try {
-      if (!await localDrain.waitForIdle(admissionIdleMs)) {
+      if (!(await localDrain.waitForIdle(admissionIdleMs))) {
         throw new OpenClawRuntimeApplyError("runtime_busy", "恢复时本地工作入口未退出");
       }
       let recovered = null;
-      if (supervisorCapabilities(supervisor).recoverDrain && typeof supervisor.recoverDrain === "function") {
-        try { recovered = await supervisor.recoverDrain({ operationId, ttlMs: drainTtlMs }); } catch { /* 尝试重新取得 */ }
+      if (
+        supervisorCapabilities(supervisor).recoverDrain &&
+        typeof supervisor.recoverDrain === "function"
+      ) {
+        try {
+          recovered = await supervisor.recoverDrain({ operationId, ttlMs: drainTtlMs });
+        } catch {
+          /* 尝试重新取得 */
+        }
       }
       if (!recovered) {
         try {
@@ -456,7 +510,11 @@ function createOpenClawRuntimeApply({
       try {
         supervisorLease = normalizeSupervisorLease(recovered, operationId);
       } catch (error) {
-        try { await recovered?.release?.(); } catch { /* 保留契约错误 */ }
+        try {
+          await recovered?.release?.();
+        } catch {
+          /* 保留契约错误 */
+        }
         throw error;
       }
       applyHandle = createApplyHandle({ mode, operationId, localDrain, supervisorLease });
@@ -464,9 +522,17 @@ function createOpenClawRuntimeApply({
       return applyHandle;
     } catch (error) {
       if (applyHandle) {
-        try { await applyHandle.release(); } catch { /* 保留原始恢复错误 */ }
+        try {
+          await applyHandle.release();
+        } catch {
+          /* 保留原始恢复错误 */
+        }
       } else {
-        try { await supervisorLease?.release(); } catch { /* 保留原始恢复错误 */ }
+        try {
+          await supervisorLease?.release();
+        } catch {
+          /* 保留原始恢复错误 */
+        }
         localDrain.release();
       }
       throw error;
@@ -474,7 +540,8 @@ function createOpenClawRuntimeApply({
   };
 
   /** 无 lease 的公开 verifier 只做回读，不允许隐式重启。 */
-  const verifyTarget = async (safeSpec, expectedConfig) => verifyTargetOnce(safeSpec, expectedConfig);
+  const verifyTarget = async (safeSpec, expectedConfig) =>
+    verifyTargetOnce(safeSpec, expectedConfig);
 
   /** 无 lease 的收敛接口只委托纯回读/缓存收敛，不触发 restart。 */
   const convergeAfterRetire = async (safeSpec) => {

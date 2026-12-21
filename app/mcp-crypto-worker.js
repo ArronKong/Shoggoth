@@ -29,7 +29,9 @@ const {
   isLocalFileCiphertext,
 } = require("./agent-service/local-file-safe-storage");
 const {
-  assertMcpAuthSourceUnchanged, clearSource, readMcpAuthMigrationSource,
+  assertMcpAuthSourceUnchanged,
+  clearSource,
+  readMcpAuthMigrationSource,
 } = require("./agent-service/mcp-auth-legacy-migration");
 
 // 后台 Service/MCP 使用独立 profile，也必须使用独立的 Keychain service name。
@@ -43,7 +45,8 @@ const SHOGGOTH_AGENT_SERVICE_NAME = "Shoggoth Background Service v2";
 function readSingleJsonLineSync(fd, maxBytes = MAX_MCP_CRYPTO_REQUEST_BYTES) {
   const bytes = fs.readFileSync(fd);
   try {
-    if (bytes.length === 0 || bytes.length > maxBytes) throw cryptoError("MCP_CRYPTO_FRAME_INVALID");
+    if (bytes.length === 0 || bytes.length > maxBytes)
+      throw cryptoError("MCP_CRYPTO_FRAME_INVALID");
     const newline = bytes.indexOf(0x0a);
     if (newline < 0 || newline !== bytes.length - 1 || bytes.subarray(0, newline).includes(0x0a)) {
       throw cryptoError("MCP_CRYPTO_FRAME_INVALID");
@@ -67,8 +70,11 @@ async function readSingleJsonLine(input, maxBytes = MAX_MCP_CRYPTO_REQUEST_BYTES
       if (buffered.length > maxBytes) throw cryptoError("MCP_CRYPTO_FRAME_INVALID");
     }
     const newline = buffered.indexOf(0x0a);
-    if (newline < 0 || newline !== buffered.length - 1
-      || buffered.subarray(0, newline).includes(0x0a)) {
+    if (
+      newline < 0 ||
+      newline !== buffered.length - 1 ||
+      buffered.subarray(0, newline).includes(0x0a)
+    ) {
       throw cryptoError("MCP_CRYPTO_FRAME_INVALID");
     }
     return JSON.parse(buffered.subarray(0, newline).toString("utf8"));
@@ -102,15 +108,24 @@ async function readWorkerRequest(input, gate, maxBytes = MAX_MCP_CRYPTO_REQUEST_
 
 function parentProcessFields(pid) {
   try {
-    const parentPid = Number.parseInt(execFileSync("/bin/ps", ["-p", String(pid), "-o", "ppid="], {
-      encoding: "utf8", timeout: 500, maxBuffer: 4096,
-    }).trim(), 10);
+    const parentPid = Number.parseInt(
+      execFileSync("/bin/ps", ["-p", String(pid), "-o", "ppid="], {
+        encoding: "utf8",
+        timeout: 500,
+        maxBuffer: 4096,
+      }).trim(),
+      10,
+    );
     return {
       executable: execFileSync("/bin/ps", ["-p", String(pid), "-o", "comm="], {
-        encoding: "utf8", timeout: 500, maxBuffer: 4096,
+        encoding: "utf8",
+        timeout: 500,
+        maxBuffer: 4096,
       }).trim(),
       command: execFileSync("/bin/ps", ["-p", String(pid), "-o", "command="], {
-        encoding: "utf8", timeout: 500, maxBuffer: 16 * 1024,
+        encoding: "utf8",
+        timeout: 500,
+        maxBuffer: 16 * 1024,
       }).trim(),
       ppid: parentPid,
     };
@@ -168,35 +183,46 @@ function assertWorkerParent(gate, runtime = {}) {
   };
   const parent = runtime.parent || parentProcessFields(actual.pid);
   const rolePattern = new RegExp(`--shoggoth-internal-role=${gate.callerRole}(?:\\s|$)`, "u");
-  if (gate.parentPid !== actual.pid
-    || path.resolve(parent.executable || "") !== gate.parentExecutable
-    || gate.parentExecutable !== actual.execPath
-    || gate.appRoot !== actual.appRoot
-    || typeof parent.command !== "string"
-    || !rolePattern.test(parent.command)) {
+  if (
+    gate.parentPid !== actual.pid ||
+    path.resolve(parent.executable || "") !== gate.parentExecutable ||
+    gate.parentExecutable !== actual.execPath ||
+    gate.appRoot !== actual.appRoot ||
+    typeof parent.command !== "string" ||
+    !rolePattern.test(parent.command)
+  ) {
     throw cryptoError("MCP_CRYPTO_PARENT_INVALID");
   }
   if (actual.defaultApp !== true) {
     const applicationsRoot = path.resolve(runtime.applicationsRoot || "/Applications");
     const appPath = inferAppPath(actual.execPath, applicationsRoot);
-    assertStableAppPaths({
-      appPath,
-      executablePath: actual.execPath,
-      resourcesPath: actual.resourcesPath,
-      bootstrapPath: path.join(actual.resourcesPath, "app.asar", "app", "bootstrap.js"),
-    }, { applicationsRoot });
-    const verifyIdentity = runtime.verifyCodeIdentity
-      || ((executable, expected = {}, identityOptions = {}) => (
-        assertCodeIdentity(executable, expected, identityOptions)
-      ));
-    const identity = verifyIdentity(actual.execPath, {}, {
-      allowAdHocIdentifier: SHOGGOTH_APP_IDENTIFIER,
-      allowLocalSignedIdentifier: SHOGGOTH_APP_IDENTIFIER,
-    });
-    const signedIdentity = identity && typeof identity.teamIdentifier === "string"
-      && identity.teamIdentifier.length > 0
-      && typeof identity.designatedRequirement === "string"
-      && identity.designatedRequirement.length > 0;
+    assertStableAppPaths(
+      {
+        appPath,
+        executablePath: actual.execPath,
+        resourcesPath: actual.resourcesPath,
+        bootstrapPath: path.join(actual.resourcesPath, "app.asar", "app", "bootstrap.js"),
+      },
+      { applicationsRoot },
+    );
+    const verifyIdentity =
+      runtime.verifyCodeIdentity ||
+      ((executable, expected = {}, identityOptions = {}) =>
+        assertCodeIdentity(executable, expected, identityOptions));
+    const identity = verifyIdentity(
+      actual.execPath,
+      {},
+      {
+        allowAdHocIdentifier: SHOGGOTH_APP_IDENTIFIER,
+        allowLocalSignedIdentifier: SHOGGOTH_APP_IDENTIFIER,
+      },
+    );
+    const signedIdentity =
+      identity &&
+      typeof identity.teamIdentifier === "string" &&
+      identity.teamIdentifier.length > 0 &&
+      typeof identity.designatedRequirement === "string" &&
+      identity.designatedRequirement.length > 0;
     if (signedIdentity) return returnIdentity ? identity : true;
     if (isStrictLocalSignedAppIdentity(identity)) return returnIdentity ? identity : true;
     if (!isStrictAdHocAppIdentity(identity)) {
@@ -215,16 +241,21 @@ function assertWorkerParent(gate, runtime = {}) {
     }
     const codexExecutable = path.join(actual.resourcesPath, "codex", "package", "bin", "codex");
     const grandparent = runtime.grandparent || parentProcessFields(parent.ppid);
-    if (path.resolve(grandparent.executable || "") !== codexExecutable
-      || typeof grandparent.command !== "string" || grandparent.command.length === 0) {
+    if (
+      path.resolve(grandparent.executable || "") !== codexExecutable ||
+      typeof grandparent.command !== "string" ||
+      grandparent.command.length === 0
+    ) {
       throw cryptoError("MCP_CRYPTO_PARENT_INVALID");
     }
     const codexIdentity = verifyIdentity(codexExecutable, {
       teamIdentifier: CODEX_TEAM_IDENTIFIER,
       designatedRequirement: CODEX_DESIGNATED_REQUIREMENT,
     });
-    if (codexIdentity?.teamIdentifier !== CODEX_TEAM_IDENTIFIER
-      || codexIdentity?.designatedRequirement !== CODEX_DESIGNATED_REQUIREMENT) {
+    if (
+      codexIdentity?.teamIdentifier !== CODEX_TEAM_IDENTIFIER ||
+      codexIdentity?.designatedRequirement !== CODEX_DESIGNATED_REQUIREMENT
+    ) {
       throw cryptoError("MCP_CRYPTO_PARENT_INVALID");
     }
   }
@@ -232,9 +263,16 @@ function assertWorkerParent(gate, runtime = {}) {
 }
 
 function writeFrame(output, frame, timeoutMs = 2_000) {
-  if (!output || typeof output.write !== "function" || typeof output.once !== "function"
-    || typeof output.off !== "function" || !Buffer.isBuffer(frame)
-    || !Number.isSafeInteger(timeoutMs) || timeoutMs < 10 || timeoutMs > 10_000) {
+  if (
+    !output ||
+    typeof output.write !== "function" ||
+    typeof output.once !== "function" ||
+    typeof output.off !== "function" ||
+    !Buffer.isBuffer(frame) ||
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < 10 ||
+    timeoutMs > 10_000
+  ) {
     if (Buffer.isBuffer(frame)) frame.fill(0);
     return Promise.reject(cryptoError());
   }
@@ -266,11 +304,17 @@ function writeFrame(output, frame, timeoutMs = 2_000) {
       // 保留监听器跨过当前事件循环，收敛 write(true) 后紧随的异步 EPIPE。
       settleImmediate = setImmediate(() => settle());
     };
-    const onDrain = () => { drainCompleted = true; maybeSettle(); };
+    const onDrain = () => {
+      drainCompleted = true;
+      maybeSettle();
+    };
     const onError = () => settle(cryptoError());
     const onClose = () => settle(cryptoError());
     const onWrite = (error) => {
-      if (error) { onError(); return; }
+      if (error) {
+        onError();
+        return;
+      }
       writeCompleted = true;
       maybeSettle();
     };
@@ -291,21 +335,35 @@ function writeFrame(output, frame, timeoutMs = 2_000) {
 
 function assertEncryptionAvailable(safeStorage) {
   try {
-    if (!safeStorage || typeof safeStorage.isEncryptionAvailable !== "function"
-      || typeof safeStorage.encryptString !== "function"
-      || typeof safeStorage.decryptString !== "function"
-      || safeStorage.isEncryptionAvailable() !== true) throw new Error("locked");
+    if (
+      !safeStorage ||
+      typeof safeStorage.isEncryptionAvailable !== "function" ||
+      typeof safeStorage.encryptString !== "function" ||
+      typeof safeStorage.decryptString !== "function" ||
+      safeStorage.isEncryptionAvailable() !== true
+    )
+      throw new Error("locked");
   } catch {
     throw cryptoError();
   }
 }
 
-async function performWorkerOperation({ gate, request, payload = Buffer.alloc(0), safeStorage,
-  localSafeStorage, fs: fileSystem }) {
+async function performWorkerOperation({
+  gate,
+  request,
+  payload = Buffer.alloc(0),
+  safeStorage,
+  localSafeStorage,
+  fs: fileSystem,
+}) {
   if (request.operation === "service.rewrapLegacyMcpAuth") {
     let source, store, secret, encrypted, verified;
     try {
-      if (gate.callerRole !== "agent-service" || request.payloadBytes !== 0 || payload.length !== 0) {
+      if (
+        gate.callerRole !== "agent-service" ||
+        request.payloadBytes !== 0 ||
+        payload.length !== 0
+      ) {
         throw cryptoError();
       }
       assertEncryptionAvailable(safeStorage);
@@ -313,7 +371,10 @@ async function performWorkerOperation({ gate, request, payload = Buffer.alloc(0)
       source = readMcpAuthMigrationSource(request.paths, fileSystem);
       if (source.format !== "legacy-v10") throw cryptoError();
       store = new McpAuthSecretStore({
-        paths: request.paths, access: "helper", safeStorage, fs: fileSystem,
+        paths: request.paths,
+        access: "helper",
+        safeStorage,
+        fs: fileSystem,
       }).open();
       secret = store.readForHelper();
       encrypted = localSafeStorage.encryptString(secret.toString("base64url"));
@@ -368,18 +429,31 @@ async function performWorkerOperation({ gate, request, payload = Buffer.alloc(0)
   }
 
   const access = request.operation === "service.loadOrCreate" ? "service" : "helper";
-  const store = new McpAuthSecretStore({ paths: request.paths, access, safeStorage, fs: fileSystem });
+  const store = new McpAuthSecretStore({
+    paths: request.paths,
+    access,
+    safeStorage,
+    fs: fileSystem,
+  });
   let secret = null;
   try {
     await store.open();
     secret = access === "service" ? store.loadOrCreateForService() : store.readForHelper();
     return encodeWorkerResponse({ gate, secret, ok: true });
   } catch (error) {
-    return encodeWorkerResponse({ gate, ok: false, storageFailure: mcpAuthStorageFailure(error, { missingIsStorage: true }) });
+    return encodeWorkerResponse({
+      gate,
+      ok: false,
+      storageFailure: mcpAuthStorageFailure(error, { missingIsStorage: true }),
+    });
   } finally {
     payload.fill(0);
     if (secret) secret.fill(0);
-    try { await store.close(); } catch { /* one-shot process exits */ }
+    try {
+      await store.close();
+    } catch {
+      /* one-shot process exits */
+    }
   }
 }
 
@@ -391,8 +465,9 @@ async function startMcpCryptoWorker(options = {}) {
   const identity = assertWorkerParent(gate, {
     ...options.runtime,
     returnIdentity: true,
-    appRoot: options.runtime?.appRoot
-      || (typeof electronApp.getAppPath === "function" ? electronApp.getAppPath() : undefined),
+    appRoot:
+      options.runtime?.appRoot ||
+      (typeof electronApp.getAppPath === "function" ? electronApp.getAppPath() : undefined),
   });
   const usesLocalFileCrypto = isLocalFileCryptoAppIdentity(identity);
   // Electron fixes the macOS Keychain service/account during main-loop setup,
@@ -400,27 +475,45 @@ async function startMcpCryptoWorker(options = {}) {
   // controlled worker before awaiting stdin. Naming alone never accesses the
   // Keychain; ordinary local operations still use only the private file key.
   if (typeof electronApp.setName === "function") {
-    electronApp.setName(usesLocalFileCrypto
-      ? SHOGGOTH_AGENT_SERVICE_NAME : keychainServiceNameForIdentity(identity));
+    electronApp.setName(
+      usesLocalFileCrypto ? SHOGGOTH_AGENT_SERVICE_NAME : keychainServiceNameForIdentity(identity),
+    );
   }
   if (options.persistent === true || process.env.SHOGGOTH_CRYPTO_PERSISTENT === "1") {
     return require("./agent-service/persistent-crypto-session").runPersistentCryptoSession({
-      gate, electronApp, input: options.input || process.stdin, output: options.output || process.stdout,
+      gate,
+      electronApp,
+      input: options.input || process.stdin,
+      output: options.output || process.stdout,
       ...(options.getParentPid ? { getParentPid: options.getParentPid } : {}),
-      testStallMs: options.testCryptoStallMs ?? (process.env.NODE_ENV === "test"
-        ? Number.parseInt(process.env.SHOGGOTH_TEST_CRYPTO_STALL_MS || "", 10) : 0),
-      createStorage: paths => cryptoStorageForIdentity(identity, {
-        paths, electron, safeStorage: options.safeStorage, createLocalFileSafeStorage: options.createLocalFileSafeStorage,
-        fs: options.mcpAuthFs, randomBytes: options.localCryptoRandomBytes, readOnly: false,
-      }),
-      perform: input => performWorkerOperation({ ...input, fs: options.mcpAuthFs }), writeFrame,
+      testStallMs:
+        options.testCryptoStallMs ??
+        (process.env.NODE_ENV === "test"
+          ? Number.parseInt(process.env.SHOGGOTH_TEST_CRYPTO_STALL_MS || "", 10)
+          : 0),
+      createStorage: (paths) =>
+        cryptoStorageForIdentity(identity, {
+          paths,
+          electron,
+          safeStorage: options.safeStorage,
+          createLocalFileSafeStorage: options.createLocalFileSafeStorage,
+          fs: options.mcpAuthFs,
+          randomBytes: options.localCryptoRandomBytes,
+          readOnly: false,
+        }),
+      perform: (input) => performWorkerOperation({ ...input, fs: options.mcpAuthFs }),
+      writeFrame,
     });
   }
   const decodedRequest = options.request
-    ? { request: validateWorkerRequest(options.request, gate), payload: options.payload || Buffer.alloc(0) }
+    ? {
+        request: validateWorkerRequest(options.request, gate),
+        payload: options.payload || Buffer.alloc(0),
+      }
     : await readWorkerRequest(options.input || process.stdin, gate);
   const { request, payload } = decodedRequest;
-  const authStoreOperation = request.operation === "helper.read" || request.operation === "service.loadOrCreate";
+  const authStoreOperation =
+    request.operation === "helper.read" || request.operation === "service.loadOrCreate";
   const rewrapLegacy = request.operation === "service.rewrapLegacyMcpAuth";
   if (rewrapLegacy && (!usesLocalFileCrypto || gate.callerRole !== "agent-service")) {
     payload.fill(0);
@@ -429,7 +522,8 @@ async function startMcpCryptoWorker(options = {}) {
   const cryptoProfileDir = path.join(request.paths.profileDir, "mcp-crypto-worker");
   const cryptoSessionDir = path.join(cryptoProfileDir, "session");
   const cryptoCacheDir = path.join(request.paths.cacheDir, "mcp-crypto-worker");
-  const prepareDirectory = request.operation === "helper.read" ? assertPrivateDirectory : ensurePrivateDirectoryTree;
+  const prepareDirectory =
+    request.operation === "helper.read" ? assertPrivateDirectory : ensurePrivateDirectoryTree;
   // Runtime sandbox 只允许写受管 HOME。Helper 已创建这些目录，worker 只验证。
   let preparingCache = false;
   try {
@@ -443,10 +537,17 @@ async function startMcpCryptoWorker(options = {}) {
   } catch (error) {
     if (!authStoreOperation) throw error;
     const storageFailure = mcpAuthStorageFailure(error, { missingIsStorage: true });
-    const code = storageFailure === "MCP_HELPER_STORAGE_FULL" ? storageFailure
-      : preparingCache ? "MCP_HELPER_CACHE_UNAVAILABLE" : "MCP_HELPER_STORAGE_UNAVAILABLE";
+    const code =
+      storageFailure === "MCP_HELPER_STORAGE_FULL"
+        ? storageFailure
+        : preparingCache
+          ? "MCP_HELPER_CACHE_UNAVAILABLE"
+          : "MCP_HELPER_STORAGE_UNAVAILABLE";
     payload.fill(0);
-    await writeFrame(options.output || process.stdout, encodeWorkerResponse({ gate, ok: false, storageFailure: code }));
+    await writeFrame(
+      options.output || process.stdout,
+      encodeWorkerResponse({ gate, ok: false, storageFailure: code }),
+    );
     if (typeof electronApp.exit === "function") electronApp.exit(1);
     else electronApp.quit();
     return;
@@ -461,9 +562,11 @@ async function startMcpCryptoWorker(options = {}) {
       electronApp.setActivationPolicy("accessory");
     }
   }
-  const testStallMs = options.testCryptoStallMs
-    ?? (process.env.NODE_ENV === "test"
-      ? Number.parseInt(process.env.SHOGGOTH_TEST_CRYPTO_STALL_MS || "", 10) : 0);
+  const testStallMs =
+    options.testCryptoStallMs ??
+    (process.env.NODE_ENV === "test"
+      ? Number.parseInt(process.env.SHOGGOTH_TEST_CRYPTO_STALL_MS || "", 10)
+      : 0);
   if (Number.isSafeInteger(testStallMs) && testStallMs >= 10 && testStallMs <= 10_000) {
     await new Promise((resolve) => setTimeout(resolve, testStallMs));
   }
@@ -476,11 +579,16 @@ async function startMcpCryptoWorker(options = {}) {
         // This explicit service-only recovery is the sole local-build exception:
         // never create a replacement key and never choose Keychain at startup.
         localSafeStorage = (options.createLocalFileSafeStorage || createLocalFileSafeStorage)({
-          paths: request.paths, fs: options.mcpAuthFs, readOnly: true,
+          paths: request.paths,
+          fs: options.mcpAuthFs,
+          readOnly: true,
         });
         const source = readMcpAuthMigrationSource(request.paths, options.mcpAuthFs);
-        try { if (source.format !== "legacy-v10") throw cryptoError(); }
-        finally { clearSource(source); }
+        try {
+          if (source.format !== "legacy-v10") throw cryptoError();
+        } finally {
+          clearSource(source);
+        }
         safeStorage = options.safeStorage || electron.safeStorage;
       } else {
         safeStorage = cryptoStorageForIdentity(identity, {
@@ -494,11 +602,20 @@ async function startMcpCryptoWorker(options = {}) {
         });
       }
       frame = await performWorkerOperation({
-        gate, request, payload, safeStorage, localSafeStorage, fs: options.mcpAuthFs,
+        gate,
+        request,
+        payload,
+        safeStorage,
+        localSafeStorage,
+        fs: options.mcpAuthFs,
       });
     } catch (error) {
       if (!authStoreOperation) throw error;
-      frame = encodeWorkerResponse({ gate, ok: false, storageFailure: mcpAuthStorageFailure(error, { missingIsStorage: true }) });
+      frame = encodeWorkerResponse({
+        gate,
+        ok: false,
+        storageFailure: mcpAuthStorageFailure(error, { missingIsStorage: true }),
+      });
     }
     const exitCode = frame[0] === 0 ? 0 : 1;
     await writeFrame(options.output || process.stdout, frame);

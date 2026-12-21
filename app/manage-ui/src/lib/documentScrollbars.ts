@@ -24,10 +24,13 @@ export function installDocumentScrollbars() {
 
   const root = document.documentElement;
   const previousValues = new Map(
-    CSS_VARIABLES.map(([name]) => [name, {
-      value: root.style.getPropertyValue(name),
-      priority: root.style.getPropertyPriority(name),
-    }]),
+    CSS_VARIABLES.map(([name]) => [
+      name,
+      {
+        value: root.style.getPropertyValue(name),
+        priority: root.style.getPropertyPriority(name),
+      },
+    ]),
   );
   for (const [name, value] of CSS_VARIABLES) root.style.setProperty(name, value);
 
@@ -46,11 +49,13 @@ export function installDocumentScrollbars() {
     }
     return null;
   };
-  const isVisibleScrollTarget = (target: HTMLElement) => (
-    target.getAttribute("data-scrollbar") !== "hidden"
-    && (target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth)
-  );
-  const changedScrollAncestors = (target: EventTarget | null, relatedTarget: EventTarget | null): HTMLElement[] => {
+  const isVisibleScrollTarget = (target: HTMLElement) =>
+    target.getAttribute("data-scrollbar") !== "hidden" &&
+    (target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth);
+  const changedScrollAncestors = (
+    target: EventTarget | null,
+    relatedTarget: EventTarget | null,
+  ): HTMLElement[] => {
     const ancestors: HTMLElement[] = [];
     if (typeof Element === "undefined" || !(target instanceof Element)) return ancestors;
 
@@ -66,9 +71,9 @@ export function installDocumentScrollbars() {
     let element: Element | null = target;
     while (element && !relatedAncestors.has(element)) {
       if (
-        typeof HTMLElement !== "undefined"
-        && element instanceof HTMLElement
-        && isVisibleScrollTarget(element)
+        typeof HTMLElement !== "undefined" &&
+        element instanceof HTMLElement &&
+        isVisibleScrollTarget(element)
       ) {
         ancestors.push(element);
       }
@@ -82,19 +87,19 @@ export function installDocumentScrollbars() {
     fades.delete(target);
     fade.cancel();
   };
-  const prefersReducedMotion = () => (
-    typeof window !== "undefined"
-    && typeof window.matchMedia === "function"
-    && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const startFade = (target: HTMLElement) => {
     cancelFade(target);
     if (target.getAttribute("data-scrollbar") === "hidden" || prefersReducedMotion()) return;
     if (typeof target.animate !== "function") return;
 
-    const visibleColor = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
-      ? window.getComputedStyle(target).getPropertyValue(THUMB_VISIBLE_VARIABLE).trim()
-      : "";
+    const visibleColor =
+      typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+        ? window.getComputedStyle(target).getPropertyValue(THUMB_VISIBLE_VARIABLE).trim()
+        : "";
     const animation = target.animate(
       [
         { [THUMB_COLOR_VARIABLE]: visibleColor || `var(${THUMB_VISIBLE_VARIABLE})` } as Keyframe,

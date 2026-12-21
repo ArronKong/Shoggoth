@@ -8,28 +8,27 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const {
-  DEFAULT_RUNTIME_ACCOUNTS,
-  SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
-const {
-  RuntimeAccountResolver,
-  runtimePathsOverlap,
-  validateResolvedEnvironment,
-} = require(path.join(ROOT, "app", "agent-service", "runtime-account-resolver.js"));
-const {
-  prepareDeepSeekHarnessRuntimeAccountIntegration,
-} = require(path.join(ROOT, "app", "agent-service", "deepseek-harness-runtime-paths.js"));
-const {
-  CodexRuntimeConfigWriter,
-} = require(path.join(ROOT, "app", "agent-service", "codex-runtime-config.js"));
-const {
-  CODEX_VERSION,
-} = require(path.join(ROOT, "app", "agent-service", "codex-schema-contract.js"));
+const { DEFAULT_RUNTIME_ACCOUNTS, SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account.js"),
+);
+const { RuntimeAccountResolver, runtimePathsOverlap, validateResolvedEnvironment } = require(
+  path.join(ROOT, "app", "agent-service", "runtime-account-resolver.js"),
+);
+const { prepareDeepSeekHarnessRuntimeAccountIntegration } = require(
+  path.join(ROOT, "app", "agent-service", "deepseek-harness-runtime-paths.js"),
+);
+const { CodexRuntimeConfigWriter } = require(
+  path.join(ROOT, "app", "agent-service", "codex-runtime-config.js"),
+);
+const { CODEX_VERSION } = require(
+  path.join(ROOT, "app", "agent-service", "codex-schema-contract.js"),
+);
 
 const ACCOUNT_BY_RUNTIME = new Map(
-  DEFAULT_RUNTIME_ACCOUNTS.filter((account) => account.kind === "native-user")
-    .map((account) => [account.runtime, account]),
+  DEFAULT_RUNTIME_ACCOUNTS.filter((account) => account.kind === "native-user").map((account) => [
+    account.runtime,
+    account,
+  ]),
 );
 const INTERNAL_ACCOUNT = DEFAULT_RUNTIME_ACCOUNTS.find(
   (account) => account.id === SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
@@ -80,7 +79,9 @@ function assertFrozenEnvironment(environment, expectedBinding) {
 }
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 test("Runtime authority overlap detects equal, ancestor, and descendant paths", () => {
   assert.equal(runtimePathsOverlap("/tmp/runtime-home", "/tmp/runtime-home"), true);
@@ -118,12 +119,10 @@ test("native RuntimeAccounts reuse the real CLI Home across Profiles", () => {
       assert.equal(first.binaryPath, current.binary);
       assert.equal(first.nativeHome, expectedHomes[runtime]);
       if (runtime === "antigravity") {
-        assert.equal(first.home, path.join(
-          current.paths.runtimeIntegrationDir,
-          "antigravity",
-          account.id,
-          "home",
-        ));
+        assert.equal(
+          first.home,
+          path.join(current.paths.runtimeIntegrationDir, "antigravity", account.id, "home"),
+        );
         assert.equal(first.strategy, "account-integration");
       } else {
         assert.equal(first.home, expectedHomes[runtime]);
@@ -132,9 +131,15 @@ test("native RuntimeAccounts reuse the real CLI Home across Profiles", () => {
         assert.equal(first.configSourceHome, path.join(current.home, ".config"));
       }
     }
-    assert.equal(fs.existsSync(path.join(current.paths.stateDir, "grok-build", "profile-one")), false);
+    assert.equal(
+      fs.existsSync(path.join(current.paths.stateDir, "grok-build", "profile-one")),
+      false,
+    );
     assert.equal(fs.existsSync(path.join(current.paths.stateDir, "pi", "profile-one")), false);
-    assert.equal(fs.existsSync(path.join(current.paths.stateDir, "claude-code", "profile-one")), false);
+    assert.equal(
+      fs.existsSync(path.join(current.paths.stateDir, "claude-code", "profile-one")),
+      false,
+    );
     assert.equal(fs.existsSync(path.join(current.home, ".gemini")), false);
   } finally {
     fs.rmSync(current.root, { recursive: true, force: true });
@@ -156,21 +161,31 @@ test("native Codex uses the installed CLI while managed Codex keeps its bundled 
       `#!/bin/sh\nprintf 'codex-cli ${CODEX_VERSION}\\n'\n`,
       0o700,
     );
-    regularFile(path.join(packageRoot, "bin", "codex-code-mode-host"), "#!/bin/sh\nexit 0\n", 0o700);
+    regularFile(
+      path.join(packageRoot, "bin", "codex-code-mode-host"),
+      "#!/bin/sh\nexit 0\n",
+      0o700,
+    );
     regularFile(path.join(packageRoot, "bin", "codex-exec-server"), "#!/bin/sh\nexit 0\n", 0o700);
-    regularFile(path.join(packageRoot, "codex-package.json"), JSON.stringify({
-      layoutVersion: 1,
-      version: CODEX_VERSION,
-      variant: "codex",
-      entrypoint: "bin/codex",
-      execServer: "bin/codex-exec-server",
-    }));
-    regularFile(path.join(resourcesPath, "codex", "runtime-manifest.json"), JSON.stringify({
-      schemaVersion: 1,
-      runtime: { name: "codex", version: CODEX_VERSION },
-      schema: { version: CODEX_VERSION, includeExperimental: false },
-      platforms: { "darwin-arm64": {} },
-    }));
+    regularFile(
+      path.join(packageRoot, "codex-package.json"),
+      JSON.stringify({
+        layoutVersion: 1,
+        version: CODEX_VERSION,
+        variant: "codex",
+        entrypoint: "bin/codex",
+        execServer: "bin/codex-exec-server",
+      }),
+    );
+    regularFile(
+      path.join(resourcesPath, "codex", "runtime-manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        runtime: { name: "codex", version: CODEX_VERSION },
+        schema: { version: CODEX_VERSION, includeExperimental: false },
+        platforms: { "darwin-arm64": {} },
+      }),
+    );
     const resolver = new RuntimeAccountResolver({
       paths: current.paths,
       homedir: current.home,
@@ -193,7 +208,10 @@ test("native Codex uses the installed CLI while managed Codex keeps its bundled 
     assert.equal(environment.strategy, "native");
     assert.equal(environment.installationKind, "system");
 
-    const managed = resolver.resolve(binding("codex", "managed-profile", INTERNAL_ACCOUNT.id), INTERNAL_ACCOUNT);
+    const managed = resolver.resolve(
+      binding("codex", "managed-profile", INTERNAL_ACCOUNT.id),
+      INTERNAL_ACCOUNT,
+    );
     assert.equal(managed.binaryPath, runtimePath);
     assert.equal(managed.installationKind, "bundled");
     assert.equal(managed.strategy, "managed-shared");
@@ -219,8 +237,10 @@ test("native Codex uses the installed CLI while managed Codex keeps its bundled 
         },
       },
     });
-    assert.throws(() => missing.resolve(currentBinding, account),
-      (error) => error.code === "CODEX_SYSTEM_BINARY_NOT_FOUND");
+    assert.throws(
+      () => missing.resolve(currentBinding, account),
+      (error) => error.code === "CODEX_SYSTEM_BINARY_NOT_FOUND",
+    );
   } finally {
     fs.rmSync(current.root, { recursive: true, force: true });
   }
@@ -252,12 +272,10 @@ test("managed Codex uses one account Home and never a caller Profile Home", () =
     const second = resolver.resolve(secondBinding, custom);
     assertFrozenEnvironment(first, firstBinding);
     assert.equal(first.home, second.home);
-    assert.equal(first.home, path.join(
-      current.paths.runtimeAccountsDir,
-      "codex",
-      custom.id,
-      "home",
-    ));
+    assert.equal(
+      first.home,
+      path.join(current.paths.runtimeAccountsDir, "codex", custom.id, "home"),
+    );
     assert.equal(first.configurationMode, "overlay");
     assert.equal(fs.existsSync(path.join(current.paths.stateDir, "codex", "profile-one")), false);
     assert.equal(fs.existsSync(path.join(current.paths.stateDir, "codex", "profile-two")), false);
@@ -271,15 +289,14 @@ test("native Codex and bundled Codex Homes cannot share an authority tree", () =
   try {
     const nativeAccount = ACCOUNT_BY_RUNTIME.get("codex");
     const managedHomes = [
-      path.join(
-        current.paths.runtimeAccountsDir,
-        "codex",
-        INTERNAL_ACCOUNT.id,
-        "home",
-      ),
+      path.join(current.paths.runtimeAccountsDir, "codex", INTERNAL_ACCOUNT.id, "home"),
     ];
     for (const managedHome of managedHomes) {
-      for (const nativeHome of [managedHome, path.dirname(managedHome), path.join(managedHome, "native")]) {
+      for (const nativeHome of [
+        managedHome,
+        path.dirname(managedHome),
+        path.join(managedHome, "native"),
+      ]) {
         const resolver = new RuntimeAccountResolver({
           paths: current.paths,
           homedir: current.home,
@@ -287,18 +304,18 @@ test("native Codex and bundled Codex Homes cannot share an authority tree", () =
           repoRoot: ROOT,
         });
         assert.throws(
-          () => resolver.resolve(
-            binding("codex", "native-profile", nativeAccount.id),
-            nativeAccount,
-            { binaryPath: current.binary },
-          ),
+          () =>
+            resolver.resolve(binding("codex", "native-profile", nativeAccount.id), nativeAccount, {
+              binaryPath: current.binary,
+            }),
           (error) => error.code === "RUNTIME_ACCOUNT_HOME_CONFLICT",
         );
         assert.throws(
-          () => resolver.resolve(
-            binding("codex", "managed-profile", INTERNAL_ACCOUNT.id),
-            INTERNAL_ACCOUNT,
-          ),
+          () =>
+            resolver.resolve(
+              binding("codex", "managed-profile", INTERNAL_ACCOUNT.id),
+              INTERNAL_ACCOUNT,
+            ),
           (error) => error.code === "RUNTIME_ACCOUNT_HOME_CONFLICT",
         );
       }
@@ -329,21 +346,20 @@ test("native integration Homes cannot overlap Antigravity or DeepSeek account in
         repoRoot: ROOT,
       });
       assert.throws(
-        () => resolver.resolve(
-          binding("deepseek-harness", "dsh-profile", deepSeekAccount.id),
-          deepSeekAccount,
-          { binaryPath: current.binary },
-        ),
+        () =>
+          resolver.resolve(
+            binding("deepseek-harness", "dsh-profile", deepSeekAccount.id),
+            deepSeekAccount,
+            { binaryPath: current.binary },
+          ),
         (error) => error.code === "RUNTIME_ACCOUNT_HOME_CONFLICT",
       );
     }
 
     const antigravityAccount = ACCOUNT_BY_RUNTIME.get("antigravity");
-    const nestedNativeHome = privateDirectory(path.join(
-      current.paths.runtimeIntegrationDir,
-      "antigravity",
-      antigravityAccount.id,
-    ));
+    const nestedNativeHome = privateDirectory(
+      path.join(current.paths.runtimeIntegrationDir, "antigravity", antigravityAccount.id),
+    );
     let resolver = new RuntimeAccountResolver({
       paths: current.paths,
       homedir: nestedNativeHome,
@@ -351,11 +367,12 @@ test("native integration Homes cannot overlap Antigravity or DeepSeek account in
       repoRoot: ROOT,
     });
     assert.throws(
-      () => resolver.resolve(
-        binding("antigravity", "antigravity-profile", antigravityAccount.id),
-        antigravityAccount,
-        { binaryPath: current.binary },
-      ),
+      () =>
+        resolver.resolve(
+          binding("antigravity", "antigravity-profile", antigravityAccount.id),
+          antigravityAccount,
+          { binaryPath: current.binary },
+        ),
       (error) => error.code === "RUNTIME_ACCOUNT_HOME_CONFLICT",
     );
 
@@ -375,11 +392,12 @@ test("native integration Homes cannot overlap Antigravity or DeepSeek account in
       repoRoot: ROOT,
     });
     assert.throws(
-      () => resolver.resolve(
-        binding("antigravity", "antigravity-profile", antigravityAccount.id),
-        antigravityAccount,
-        { binaryPath: current.binary },
-      ),
+      () =>
+        resolver.resolve(
+          binding("antigravity", "antigravity-profile", antigravityAccount.id),
+          antigravityAccount,
+          { binaryPath: current.binary },
+        ),
       (error) => error.code === "RUNTIME_ACCOUNT_HOME_CONFLICT",
     );
   } finally {
@@ -390,34 +408,31 @@ test("native integration Homes cannot overlap Antigravity or DeepSeek account in
 test("default bundled Codex always uses the current account Home and leaves retired paths untouched", () => {
   const current = fixture();
   try {
-    const legacyHome = privateDirectory(path.join(
-      current.paths.stateDir,
-      "codex",
-      "shoggoth-f8a76c25-bd49-4c12-9d63-7b7d1eb1d0a4",
-    ));
+    const legacyHome = privateDirectory(
+      path.join(current.paths.stateDir, "codex", "shoggoth-f8a76c25-bd49-4c12-9d63-7b7d1eb1d0a4"),
+    );
     const resolver = new RuntimeAccountResolver({
       paths: current.paths,
       homedir: current.home,
       parentEnv: {},
       repoRoot: ROOT,
     });
-    const runtimeBinding = binding(
-      "codex",
-      "another-profile",
-      INTERNAL_ACCOUNT.id,
-    );
+    const runtimeBinding = binding("codex", "another-profile", INTERNAL_ACCOUNT.id);
     const environment = resolver.resolve(runtimeBinding, INTERNAL_ACCOUNT);
     assertFrozenEnvironment(environment, runtimeBinding);
     assert.notEqual(environment.home, legacyHome);
     assert.equal(fs.existsSync(legacyHome), true);
-    assert.equal(environment.home, path.join(current.paths.runtimeAccountsDir, "codex", INTERNAL_ACCOUNT.id, "home"));
+    assert.equal(
+      environment.home,
+      path.join(current.paths.runtimeAccountsDir, "codex", INTERNAL_ACCOUNT.id, "home"),
+    );
     assert.equal(environment.strategy, "managed-shared");
-    assert.equal(fs.existsSync(path.join(
-      current.paths.runtimeAccountsDir,
-      "codex",
-      INTERNAL_ACCOUNT.id,
-      "home",
-    )), true);
+    assert.equal(
+      fs.existsSync(
+        path.join(current.paths.runtimeAccountsDir, "codex", INTERNAL_ACCOUNT.id, "home"),
+      ),
+      true,
+    );
   } finally {
     fs.rmSync(current.root, { recursive: true, force: true });
   }
@@ -435,15 +450,17 @@ test("resolver validates the looked-up account and binding match", () => {
     const codex = ACCOUNT_BY_RUNTIME.get("codex");
     const grok = ACCOUNT_BY_RUNTIME.get("grok-build");
     assert.throws(
-      () => resolver.resolve(binding("codex", "profile", codex.id), grok, {
-        binaryPath: current.binary,
-      }),
+      () =>
+        resolver.resolve(binding("codex", "profile", codex.id), grok, {
+          binaryPath: current.binary,
+        }),
       (error) => error.code === "RUNTIME_ACCOUNT_BINDING_MISMATCH",
     );
     assert.throws(
-      () => resolver.resolve(binding("codex", "profile", codex.id), null, {
-        binaryPath: current.binary,
-      }),
+      () =>
+        resolver.resolve(binding("codex", "profile", codex.id), null, {
+          binaryPath: current.binary,
+        }),
       (error) => error.code === "RUNTIME_ACCOUNT_NOT_FOUND",
     );
   } finally {
@@ -464,10 +481,14 @@ test("resolved Runtime environments reject legacy persistent Profile-Home mode",
     });
     const environment = resolver.resolve(currentBinding, account, { binaryPath: current.binary });
     assert.throws(
-      () => validateResolvedEnvironment(Object.freeze({
-        ...environment,
-        configurationMode: "persistent",
-      }), currentBinding),
+      () =>
+        validateResolvedEnvironment(
+          Object.freeze({
+            ...environment,
+            configurationMode: "persistent",
+          }),
+          currentBinding,
+        ),
       (error) => error.code === "RUNTIME_ACCOUNT_ENVIRONMENT_INVALID",
     );
   } finally {
@@ -506,33 +527,29 @@ test("DeepSeek integration is account-shared and occupied roots fail closed", ()
   const current = fixture();
   try {
     const accountId = ACCOUNT_BY_RUNTIME.get("deepseek-harness").id;
-    const first = prepareDeepSeekHarnessRuntimeAccountIntegration(
-      current.paths,
-      accountId,
-      { bridgePath: current.bridge },
-    );
-    const second = prepareDeepSeekHarnessRuntimeAccountIntegration(
-      current.paths,
-      accountId,
-      { bridgePath: current.bridge },
-    );
+    const first = prepareDeepSeekHarnessRuntimeAccountIntegration(current.paths, accountId, {
+      bridgePath: current.bridge,
+    });
+    const second = prepareDeepSeekHarnessRuntimeAccountIntegration(current.paths, accountId, {
+      bridgePath: current.bridge,
+    });
     assert.deepEqual(first, second);
     assert.equal(first.profile, "headless");
-    assert.equal(fs.readFileSync(first.patchPath, "utf8").includes("shoggoth-runtime-bridge"), true);
+    assert.equal(
+      fs.readFileSync(first.patchPath, "utf8").includes("shoggoth-runtime-bridge"),
+      true,
+    );
 
     const conflictId = "native-deepseek-conflict-v1";
-    const conflictRoot = privateDirectory(path.join(
-      current.paths.runtimeIntegrationDir,
-      "deepseek-harness",
-      conflictId,
-    ));
+    const conflictRoot = privateDirectory(
+      path.join(current.paths.runtimeIntegrationDir, "deepseek-harness", conflictId),
+    );
     regularFile(path.join(conflictRoot, "foreign.txt"), "foreign\n");
     assert.throws(
-      () => prepareDeepSeekHarnessRuntimeAccountIntegration(
-        current.paths,
-        conflictId,
-        { bridgePath: current.bridge },
-      ),
+      () =>
+        prepareDeepSeekHarnessRuntimeAccountIntegration(current.paths, conflictId, {
+          bridgePath: current.bridge,
+        }),
       (error) => error.code === "DEEPSEEK_HARNESS_INTEGRATION_CONFLICT",
     );
   } finally {

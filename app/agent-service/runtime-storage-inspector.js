@@ -30,8 +30,9 @@ function assertOwned(stat, target) {
 
 function isContained(root, target) {
   const relative = path.relative(root, target);
-  return relative === "" || (
-    relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
   );
 }
 
@@ -185,6 +186,7 @@ function inspectRuntimeStorage(root, options = {}) {
         try {
           handle = fileSystem.opendirSync(current.target);
           let dirent;
+          // biome-ignore lint/suspicious/noAssignInExpressions: preserve baseline assignment expression
           while (!incomplete && (dirent = handle.readSync()) !== null) {
             if (now() - startedAt >= limits.maxDurationMs) {
               stop("duration");

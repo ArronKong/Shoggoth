@@ -2,13 +2,25 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { runStapler } = require("./release-stapler.cjs");
-const network = { status: 68, stdout: 'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."' };
+const network = {
+  status: 68,
+  stdout: 'Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."',
+};
 function scenario(results) {
-  const calls = [], waits = [];
-  return { calls, waits, options: {
-    execute: (file, args) => { calls.push([file, ...args]); return results[Math.min(calls.length - 1, results.length - 1)]; },
-    wait: ms => waits.push(ms), log: () => {},
-  } };
+  const calls = [],
+    waits = [];
+  return {
+    calls,
+    waits,
+    options: {
+      execute: (file, args) => {
+        calls.push([file, ...args]);
+        return results[Math.min(calls.length - 1, results.length - 1)];
+      },
+      wait: (ms) => waits.push(ms),
+      log: () => {},
+    },
+  };
 }
 test("a transient ticket lookup retries the same operation and requires actual success", () => {
   const f = scenario([network, { status: 0, stdout: "The validate action worked!" }]);
@@ -33,8 +45,12 @@ test("invalid, absent, revoked, unknown and TLS trust errors never retry", () =>
     { status: null, error: new Error("spawn timed out") },
   ]) {
     const f = scenario([result]);
-    assert.throws(() => runStapler("validate", "/tmp/fixture.app", f.options), /STAPLER_VALIDATE_FAILED/u);
-    assert.equal(f.calls.length, 1); assert.deepEqual(f.waits, []);
+    assert.throws(
+      () => runStapler("validate", "/tmp/fixture.app", f.options),
+      /STAPLER_VALIDATE_FAILED/u,
+    );
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(f.waits, []);
   }
 });
 test("a permanent failure after a transient error still stops immediately", () => {

@@ -15,8 +15,10 @@ const openclawRoot = path.join(root, "openclaw");
 const hermesRoot = path.join(root, "hermes");
 fs.mkdirSync(openclawRoot, { mode: 0o700 });
 fs.mkdirSync(hermesRoot, { mode: 0o700 });
-fs.writeFileSync(path.join(openclawRoot, "sentinel.json"), "{\"owner\":\"openclaw\"}\n", { mode: 0o600 });
-fs.writeFileSync(path.join(hermesRoot, "sentinel.json"), "{\"owner\":\"hermes\"}\n", { mode: 0o600 });
+fs.writeFileSync(path.join(openclawRoot, "sentinel.json"), '{"owner":"openclaw"}\n', {
+  mode: 0o600,
+});
+fs.writeFileSync(path.join(hermesRoot, "sentinel.json"), '{"owner":"hermes"}\n', { mode: 0o600 });
 
 function digestTree(target) {
   const hash = crypto.createHash("sha256");
@@ -38,7 +40,10 @@ const before = { openclaw: digestTree(openclawRoot), hermes: digestTree(hermesRo
 try {
   const { BackendRegistry } = require("../app/core/backend-registry");
   const { FederationHostClient } = require("../app/agent-service/federation-host-client");
-  const { buildCodexSpawnEnv, prepareCodexHome } = require("../app/agent-service/codex-runtime-paths");
+  const {
+    buildCodexSpawnEnv,
+    prepareCodexHome,
+  } = require("../app/agent-service/codex-runtime-paths");
   const { resolveServicePaths } = require("../app/agent-service/paths");
   const { DEFAULT_TOOL_REGISTRY } = require("../app/agent-service/mcp-product-tool-controller");
   const { contextFixture } = require("./fixtures/shoggoth-context-fixture.cjs");
@@ -50,9 +55,9 @@ try {
   });
   fs.mkdirSync(paths.runtimeDir, { recursive: true, mode: 0o700 });
   const client = new FederationHostClient({ paths, timeoutMs: 100 });
-  await assert.rejects(client.request("backend.status", {}), (error) => (
-    ["APP_HOST_UNAVAILABLE", "ENOENT", "ECONNREFUSED"].includes(error.code)
-  ));
+  await assert.rejects(client.request("backend.status", {}), (error) =>
+    ["APP_HOST_UNAVAILABLE", "ENOENT", "ECONNREFUSED"].includes(error.code),
+  );
   const publicCapabilities = DEFAULT_TOOL_REGISTRY.publicProjection();
   assert.equal(publicCapabilities.lifecycle.nativeWhenAppQuit, true);
   assert.equal(publicCapabilities.lifecycle.federationRequiresAppProcess, true);
@@ -61,9 +66,13 @@ try {
     .filter((tool) => tool.domain === "federation")
     .map((tool) => tool.tool);
   assert.equal(federationTools.includes("federation_agent_list"), true);
-  assert.equal(federationTools.every((tool) => (
-    tool === "backend_status" || tool.startsWith("federation_") || tool.startsWith("external_")
-  )), true);
+  assert.equal(
+    federationTools.every(
+      (tool) =>
+        tool === "backend_status" || tool.startsWith("federation_") || tool.startsWith("external_"),
+    ),
+    true,
+  );
   for (const hidden of ["external_agent_list", "external_agent_get", "external_agent_run"]) {
     assert.equal(federationTools.includes(hidden), false);
   }
@@ -102,7 +111,8 @@ try {
   assert.equal(registry.claimsAgentId("shoggoth-offline"), true);
   assert.equal(registry.route("hermes-offline"), null);
   assert.deepEqual((await registry.listModels()).map((row) => row.id).sort(), [
-    "openclaw-model", "shoggoth-model",
+    "openclaw-model",
+    "shoggoth-model",
   ]);
   console.log("PASS 三 Backend namespace 独立路由，Hermes 故障不拖垮 OpenClaw/Shoggoth 聚合");
 
@@ -124,30 +134,65 @@ try {
     updateDefinition("profile-1", "ALPHA_PROFILE_SENTINEL");
     updateDefinition("profile-2", "BETA_PROFILE_SENTINEL");
     context.memoryEngine.propose({
-      profileId: "profile-1", classification: "explicit", scope: "user", type: "semantic",
-      content: "shared alpha memory sentinel", sourceRefs: ["session-1:memory-alpha"],
+      profileId: "profile-1",
+      classification: "explicit",
+      scope: "user",
+      type: "semantic",
+      content: "shared alpha memory sentinel",
+      sourceRefs: ["session-1:memory-alpha"],
     });
     context.memoryEngine.propose({
-      profileId: "profile-2", classification: "explicit", scope: "user", type: "semantic",
-      content: "shared beta memory sentinel", sourceRefs: ["session-2:memory-beta"],
+      profileId: "profile-2",
+      classification: "explicit",
+      scope: "user",
+      type: "semantic",
+      content: "shared beta memory sentinel",
+      sourceRefs: ["session-2:memory-beta"],
     });
-    context.append({ id: "alpha-old", kind: "user", content: { text: "shared alpha transcript sentinel" } });
+    context.append({
+      id: "alpha-old",
+      kind: "user",
+      content: { text: "shared alpha transcript sentinel" },
+    });
     context.append({ id: "alpha-current", kind: "user", content: { text: "alpha current" } });
     for (const event of [
       { id: "beta-old", kind: "user", content: { text: "shared beta transcript sentinel" } },
       { id: "beta-current", kind: "user", content: { text: "beta current" } },
-    ]) context.transcripts.appendEvent({
-      profileId: "profile-2", sessionId: "session-2", runId: "run-2",
-      runtimeRef: null, contextExcluded: false, occurredAt: 500, ...event,
-    });
+    ])
+      context.transcripts.appendEvent({
+        profileId: "profile-2",
+        sessionId: "session-2",
+        runId: "run-2",
+        runtimeRef: null,
+        contextExcluded: false,
+        occurredAt: 500,
+        ...event,
+      });
     const toolName = DEFAULT_TOOL_REGISTRY.list()[0].tool;
-    context.permissions.setProfileOverride("profile-1", toolName, "deny", context.permissions.revision);
-    assert.equal(context.permissions.profileProjection("profile-1").tools
-      .find((tool) => tool.name === toolName).effect, "deny");
-    assert.equal(context.permissions.profileProjection("profile-2").tools
-      .find((tool) => tool.name === toolName).effect, "allow");
+    context.permissions.setProfileOverride(
+      "profile-1",
+      toolName,
+      "deny",
+      context.permissions.revision,
+    );
+    assert.equal(
+      context.permissions
+        .profileProjection("profile-1")
+        .tools.find((tool) => tool.name === toolName).effect,
+      "deny",
+    );
+    assert.equal(
+      context.permissions
+        .profileProjection("profile-2")
+        .tools.find((tool) => tool.name === toolName).effect,
+      "allow",
+    );
 
-    const alpha = context.compiler.compile({ profile: context.profile, run: context.run, query: "shared" });
+    const alpha = context.compiler.compile({
+      profile: context.profile,
+      run: context.run,
+      query: "shared",
+    });
     const beta = context.compiler.compile({
       profile: {
         id: "profile-2",
@@ -156,7 +201,10 @@ try {
         permissionPolicy: { approvalPolicy: "on-request", sandbox: "workspace-write" },
       },
       run: {
-        id: "run-2", source: "chat", sourceId: "session-2", profileId: "profile-2",
+        id: "run-2",
+        source: "chat",
+        sourceId: "session-2",
+        profileId: "profile-2",
         workspace: "/tmp/context-workspace-2",
       },
       query: "shared",
@@ -172,8 +220,18 @@ try {
     assert.match(beta.dynamicContext, /beta transcript sentinel/u);
     assert.doesNotMatch(beta.dynamicContext, /alpha (memory|transcript) sentinel/u);
     assert.notEqual(alpha.profileId, beta.profileId);
-    assert.equal(fs.existsSync(path.join(context.paths.agentsDir, "profile-1", "context-snapshots", `${alpha.id}.json`)), true);
-    assert.equal(fs.existsSync(path.join(context.paths.agentsDir, "profile-2", "context-snapshots", `${beta.id}.json`)), true);
+    assert.equal(
+      fs.existsSync(
+        path.join(context.paths.agentsDir, "profile-1", "context-snapshots", `${alpha.id}.json`),
+      ),
+      true,
+    );
+    assert.equal(
+      fs.existsSync(
+        path.join(context.paths.agentsDir, "profile-2", "context-snapshots", `${beta.id}.json`),
+      ),
+      true,
+    );
   } finally {
     context.cleanup();
   }

@@ -30,10 +30,7 @@ function sliceSource(startMarker, endMarker) {
   return uiEntrySource.slice(start, end);
 }
 
-const getConfigSlice = sliceSource(
-  'ipcMain.on("openclaw:get-config",',
-  "const followUpIpc =",
-);
+const getConfigSlice = sliceSource('ipcMain.on("openclaw:get-config",', "const followUpIpc =");
 const cliHandlersSlice = sliceSource(
   'ipcMain.handle("openclaw:scan-cli-tools",',
   "// Desktop notifications. The renderer-side Notifier",
@@ -53,7 +50,9 @@ function createLegacyIpcFixture(overrides = {}) {
 
   const notifications = [];
   class Notification extends EventEmitter {
-    static isSupported() { return true; }
+    static isSupported() {
+      return true;
+    }
     constructor(opts) {
       super();
       this.opts = opts;
@@ -122,7 +121,11 @@ function createLegacyIpcFixture(overrides = {}) {
     notificationPolicy,
     showNativeNotification: nativeNotifications.showNativeNotification,
     isInternalUrl: (url) => {
-      try { return new URL(url).origin === UI_ORIGIN; } catch { return false; }
+      try {
+        return new URL(url).origin === UI_ORIGIN;
+      } catch {
+        return false;
+      }
     },
     showMainWindow() {},
   });
@@ -142,9 +145,27 @@ function createLegacyIpcFixture(overrides = {}) {
     const otherWindow = makeWindow();
     return [
       { label: "empty event", event: {} },
-      { label: "wrong sender webContents", event: { sender: otherWindow.webContents, senderFrame: context.mainWindow.webContents.mainFrame } },
-      { label: "subframe (not mainFrame)", event: { sender: context.mainWindow.webContents, senderFrame: { url: `${UI_ORIGIN}/#/settings` } } },
-      { label: "evil origin", event: { sender: context.mainWindow.webContents, senderFrame: Object.assign(context.mainWindow.webContents.mainFrame, {}) } },
+      {
+        label: "wrong sender webContents",
+        event: {
+          sender: otherWindow.webContents,
+          senderFrame: context.mainWindow.webContents.mainFrame,
+        },
+      },
+      {
+        label: "subframe (not mainFrame)",
+        event: {
+          sender: context.mainWindow.webContents,
+          senderFrame: { url: `${UI_ORIGIN}/#/settings` },
+        },
+      },
+      {
+        label: "evil origin",
+        event: {
+          sender: context.mainWindow.webContents,
+          senderFrame: Object.assign(context.mainWindow.webContents.mainFrame, {}),
+        },
+      },
     ].slice(0, 3);
   }
 
@@ -157,8 +178,12 @@ function createLegacyIpcFixture(overrides = {}) {
     makeWindow,
     trustedEvent,
     untrustedEvents,
-    get scanCalls() { return scanCalls; },
-    get resolveCalls() { return resolveCalls; },
+    get scanCalls() {
+      return scanCalls;
+    },
+    get resolveCalls() {
+      return resolveCalls;
+    },
     getConfig(event) {
       const evt = { ...event };
       ipcMain.emit("openclaw:get-config", evt);
@@ -175,7 +200,11 @@ function requestJson(baseUrl, pathname, { method = "GET", headers = {}, body } =
       res.on("end", () => {
         const text = Buffer.concat(chunks).toString("utf8");
         let json = null;
-        try { json = text ? JSON.parse(text) : null; } catch { /* ignore */ }
+        try {
+          json = text ? JSON.parse(text) : null;
+        } catch {
+          /* ignore */
+        }
         resolve({ status: res.statusCode, json });
       });
     });
@@ -229,7 +258,12 @@ test("openclaw:scan-cli-tools, openclaw:resolve-cli-version, and openclaw:notify
     resolveCliVersion: async () => "1.0.0",
   });
 
-  const notifyPayload = { category: "chat", title: "Test", body: "Hello", target: "agent:test:main" };
+  const notifyPayload = {
+    category: "chat",
+    title: "Test",
+    body: "Hello",
+    target: "agent:test:main",
+  };
 
   for (const { label, event } of f.untrustedEvents()) {
     const scanRes = await f.handlers.get("openclaw:scan-cli-tools")(event);
@@ -252,14 +286,20 @@ test("openclaw:scan-cli-tools, openclaw:resolve-cli-version, and openclaw:notify
   ]) {
     f.context.mainWindow.webContents.mainFrame.url = badUrl;
     assert.equal((await f.handlers.get("openclaw:scan-cli-tools")(f.trustedEvent())).ok, false);
-    assert.equal((await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), "/bin/sh")).ok, false);
+    assert.equal(
+      (await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), "/bin/sh")).ok,
+      false,
+    );
     assert.equal(await f.handlers.get("openclaw:notify")(f.trustedEvent(), notifyPayload), false);
   }
 
   f.context.mainWindow.webContents.mainFrame.url = `${UI_ORIGIN}/#/settings`;
   f.context.appIsQuitting = true;
   assert.equal((await f.handlers.get("openclaw:scan-cli-tools")(f.trustedEvent())).ok, false);
-  assert.equal((await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), "/bin/sh")).ok, false);
+  assert.equal(
+    (await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), "/bin/sh")).ok,
+    false,
+  );
   assert.equal(await f.handlers.get("openclaw:notify")(f.trustedEvent(), notifyPayload), false);
 
   assert.equal(f.scanCalls, 0, "untrusted callers must never invoke scanInstalledClis");
@@ -281,7 +321,8 @@ test("openclaw:resolve-cli-version enforces shared cliExecutionGate allowlist an
 
   const safePath = path.join(scanDir, "safe-cli");
   const roguePath = path.join(rogueDir, "rogue-cli");
-  const script = "#!/bin/sh\nprintf 'x' >> \"$CLI_EXEC_LOG\"\n/bin/sleep 0.25\nprintf 'safe-cli 2.3.4\\n'\n";
+  const script =
+    "#!/bin/sh\nprintf 'x' >> \"$CLI_EXEC_LOG\"\n/bin/sleep 0.25\nprintf 'safe-cli 2.3.4\\n'\n";
   fs.writeFileSync(safePath, script, { mode: 0o755 });
   fs.writeFileSync(roguePath, script, { mode: 0o755 });
 
@@ -299,7 +340,10 @@ test("openclaw:resolve-cli-version enforces shared cliExecutionGate allowlist an
 
   try {
     // Before any scan, both safe and rogue paths must be rejected without execution.
-    const beforeScan = await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), safePath);
+    const beforeScan = await f.handlers.get("openclaw:resolve-cli-version")(
+      f.trustedEvent(),
+      safePath,
+    );
     assert.deepEqual(plain(beforeScan), {
       ok: false,
       error: "CLI path not in latest scan",
@@ -313,7 +357,10 @@ test("openclaw:resolve-cli-version enforces shared cliExecutionGate allowlist an
     assert.ok(scanRes.tools.some((tool) => tool.path === safePath));
 
     // Rogue path outside latest scan is still rejected.
-    const rogueRes = await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), roguePath);
+    const rogueRes = await f.handlers.get("openclaw:resolve-cli-version")(
+      f.trustedEvent(),
+      roguePath,
+    );
     assert.deepEqual(plain(rogueRes), {
       ok: false,
       error: "CLI path not in latest scan",
@@ -322,7 +369,10 @@ test("openclaw:resolve-cli-version enforces shared cliExecutionGate allowlist an
     assert.equal(fs.existsSync(execLog), false, "rogue binary must not execute");
 
     // Scanned path succeeds via IPC and via HTTP sharing the same gate.
-    const ipcVersion = await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), safePath);
+    const ipcVersion = await f.handlers.get("openclaw:resolve-cli-version")(
+      f.trustedEvent(),
+      safePath,
+    );
     assert.deepEqual(plain(ipcVersion), { ok: true, version: "safe-cli 2.3.4" });
     assert.equal(fs.readFileSync(execLog, "utf8"), "x");
 
@@ -346,15 +396,26 @@ test("openclaw:resolve-cli-version enforces shared cliExecutionGate allowlist an
     ]);
     const ipcOkCount = concurrent.slice(0, 2).filter((item) => item.ok).length;
     const httpOkCount = concurrent[2].status === 200 ? 1 : 0;
-    assert.equal(ipcOkCount + httpOkCount, 2, "only 2 concurrent executions allowed across IPC + HTTP");
+    assert.equal(
+      ipcOkCount + httpOkCount,
+      2,
+      "only 2 concurrent executions allowed across IPC + HTTP",
+    );
     if (httpOkCount === 0) {
       assert.equal(concurrent[2].status, 429);
     } else {
-      assert.ok(concurrent.slice(0, 2).some((item) => item.ok === false && item.error === "too many CLI executions"));
+      assert.ok(
+        concurrent
+          .slice(0, 2)
+          .some((item) => item.ok === false && item.error === "too many CLI executions"),
+      );
     }
 
     // Slots must be released in finally after completion (even after an error).
-    const afterConcurrent = await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), safePath);
+    const afterConcurrent = await f.handlers.get("openclaw:resolve-cli-version")(
+      f.trustedEvent(),
+      safePath,
+    );
     assert.equal(afterConcurrent.ok, true);
   } finally {
     await server.close();
@@ -389,7 +450,10 @@ test("openclaw:resolve-cli-version releases execution gate slot when resolveCliV
     assert.equal(failed2.ok, false);
 
     shouldThrow = false;
-    const recovered = await f.handlers.get("openclaw:resolve-cli-version")(f.trustedEvent(), binPath);
+    const recovered = await f.handlers.get("openclaw:resolve-cli-version")(
+      f.trustedEvent(),
+      binPath,
+    );
     assert.deepEqual(plain(recovered), { ok: true, version: "1.0" });
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -414,7 +478,11 @@ test("preload.js does not seed token into sessionStorage, strips token from getC
         return {
           ipcRenderer,
           webUtils: { getPathForFile: () => "" },
-          contextBridge: { exposeInMainWorld(_name, value) { exposed = value; } },
+          contextBridge: {
+            exposeInMainWorld(_name, value) {
+              exposed = value;
+            },
+          },
         };
       },
       process: { platform: "linux" },
@@ -443,7 +511,11 @@ test("preload.js does not seed token into sessionStorage, strips token from getC
     proxyUrl: "ws://127.0.0.1:18799",
     token: "must-not-be-stored",
   });
-  assert.equal(loaded.sessionStore.size, 0, "preload must not write any token key to sessionStorage");
+  assert.equal(
+    loaded.sessionStore.size,
+    0,
+    "preload must not write any token key to sessionStorage",
+  );
   const cfg = loaded.exposed.getConfig();
   assert.deepEqual(plain(cfg), {
     theme: "light",

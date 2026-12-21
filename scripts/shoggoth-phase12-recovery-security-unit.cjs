@@ -19,24 +19,21 @@ const {
   STORE_SCHEMA_VERSION,
 } = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
 const { resolveServicePaths } = require(path.join(ROOT, "app", "agent-service", "paths.js"));
-const {
-  ensurePrivateDirectoryTree,
-} = require(path.join(ROOT, "app", "agent-service", "security.js"));
-const {
-  MAX_FRAME_BYTES,
-  PROTOCOL_VERSION,
-  createAgentService,
-} = require(path.join(ROOT, "app", "agent-service", "server.js"));
-const {
-  readClientToken,
-  requestService,
-} = require(path.join(ROOT, "app", "agent-service", "client.js"));
-const {
-  startAgentServiceProcess,
-} = require(path.join(ROOT, "app", "agent-service.js"));
+const { ensurePrivateDirectoryTree } = require(
+  path.join(ROOT, "app", "agent-service", "security.js"),
+);
+const { MAX_FRAME_BYTES, PROTOCOL_VERSION, createAgentService } = require(
+  path.join(ROOT, "app", "agent-service", "server.js"),
+);
+const { readClientToken, requestService } = require(
+  path.join(ROOT, "app", "agent-service", "client.js"),
+);
+const { startAgentServiceProcess } = require(path.join(ROOT, "app", "agent-service.js"));
 
 const tests = [];
-function test(name, fn) { tests.push({ name, fn }); }
+function test(name, fn) {
+  tests.push({ name, fn });
+}
 
 function deferred() {
   let resolve;
@@ -144,7 +141,9 @@ test("Service stop drain 在 handler 返回后仍等待响应 write callback/EOF
   const service = createAgentService({
     paths,
     version: "phase12-flush",
-    onServerReady(server) { activeServer = server; },
+    onServerReady(server) {
+      activeServer = server;
+    },
   });
   await service.start();
   activeServer.on("connection", (socket) => {
@@ -157,7 +156,10 @@ test("Service stop drain 在 handler 返回后仍等待响应 write callback/EOF
   });
   const token = readClientToken(paths);
   const outcome = requestService(paths, {
-    token, version: PROTOCOL_VERSION, method: "service.status", params: {},
+    token,
+    version: PROTOCOL_VERSION,
+    method: "service.status",
+    params: {},
   }).then(
     (value) => ({ ok: true, value }),
     (error) => ({ ok: false, error }),
@@ -236,9 +238,18 @@ test("RED Service 基础方法拒绝额外 envelope/params，不忽略未知 aut
         (error) => error.code === "INVALID_PARAMS" || error.code === "INVALID_REQUEST",
       );
     }
-    assert.equal((await requestService(paths, {
-      token, version: PROTOCOL_VERSION, method: "service.status", params: {},
-    })).healthy, true, "invalid service.stop 必须零副作用");
+    assert.equal(
+      (
+        await requestService(paths, {
+          token,
+          version: PROTOCOL_VERSION,
+          method: "service.status",
+          params: {},
+        })
+      ).healthy,
+      true,
+      "invalid service.stop 必须零副作用",
+    );
   } finally {
     await service.stop({ notify: false });
   }
@@ -253,7 +264,9 @@ test("RED runtime server logger 对 hostile error descriptor 零读取且固定�
   const service = createAgentService({
     paths,
     version: "phase12-runtime-log",
-    onServerReady(server) { activeServer = server; },
+    onServerReady(server) {
+      activeServer = server;
+    },
   });
   await service.start();
   const originalStop = service.stop;
@@ -265,7 +278,9 @@ test("RED runtime server logger 对 hostile error descriptor 零读取且固定�
     return errorTriggeredStop;
   };
   let stopTimer;
-  console.error = (...values) => { logged.push(values.map(String).join(" ")); };
+  console.error = (...values) => {
+    logged.push(values.map(String).join(" "));
+  };
   try {
     const hostile = {};
     Object.defineProperty(hostile, "code", {
@@ -283,7 +298,10 @@ test("RED runtime server logger 对 hostile error descriptor 零读取且固定�
     await Promise.race([
       errorTriggeredStop,
       new Promise((_, reject) => {
-        stopTimer = setTimeout(() => reject(new Error("fixture Service stop did not settle")), 10_000);
+        stopTimer = setTimeout(
+          () => reject(new Error("fixture Service stop did not settle")),
+          10_000,
+        );
       }),
     ]);
     assert.equal(stopCalls, 1, "等待回执不得另行触发 stop");
@@ -296,7 +314,10 @@ test("RED runtime server logger 对 hostile error descriptor 零读取且固定�
     await service.stop({ notify: false }).catch(() => {});
   }
   assert.equal(getterCalls, 0);
-  assert.equal(logged.some((line) => line.includes("fixture-secret-canary")), false);
+  assert.equal(
+    logged.some((line) => line.includes("fixture-secret-canary")),
+    false,
+  );
   assert.equal(logged.length, 1);
   assert.deepEqual(logged, ["[agent-service] runtime server failure: SERVER_ERROR"]);
 });
@@ -311,9 +332,13 @@ test("agent-service 生产 runtime reporter 不读 hostile code 且不记录原�
   const service = await startAgentServiceProcess({
     paths,
     version: "phase12-process-log",
-    onServerReady(server) { activeServer = server; },
+    onServerReady(server) {
+      activeServer = server;
+    },
   });
-  console.error = (...values) => { logged.push(values.map(String).join(" ")); };
+  console.error = (...values) => {
+    logged.push(values.map(String).join(" "));
+  };
   try {
     const hostile = {};
     Object.defineProperty(hostile, "code", {
@@ -330,7 +355,10 @@ test("agent-service 生产 runtime reporter 不读 hostile code 且不记录原�
     await service.stop({ notify: false }).catch(() => {});
   }
   assert.equal(getterCalls, 0);
-  assert.equal(logged.some((line) => line.includes("fixture-secret-canary")), false);
+  assert.equal(
+    logged.some((line) => line.includes("fixture-secret-canary")),
+    false,
+  );
   assert.deepEqual(logged, ["[agent-service] shutdown failure: SERVICE_STOP_FAILED"]);
 });
 
@@ -348,39 +376,72 @@ test("bootstrap crash logger 对 hostile message getter 零读取并只输出固
       return "fixture-secret-canary";
     },
   });
-  await vm.runInNewContext(source, {
-    console: { error: (...values) => { logged.push(values.map(String).join(" ")); } },
-    module: { exports: {} },
-    exports: {},
-    Promise,
-    process: { exit: (code) => { exits.push(code); } },
-    require(specifier) {
-      if (specifier === "./background-role-activation") return {
-        prepareBackgroundRoleActivation() { calls.push("activation"); },
-      };
-      if (specifier === "./bootstrap-role") return {
-        main: () => { calls.push("main"); return Promise.reject(hostile); },
-        resolveTestRolePaths: () => { calls.push("paths"); return diagnosticPaths; },
-        bootstrapFailureCode: (error) => {
-          assert.equal(error, hostile);
-          calls.push("failure-code");
-          return "BOOTSTRAP_FAILED";
+  await vm.runInNewContext(
+    source,
+    {
+      console: {
+        error: (...values) => {
+          logged.push(values.map(String).join(" "));
         },
-      };
-      if (specifier === "./bootstrap-diagnostics") return {
-        recordBootstrapFailure(error, options) {
-          assert.equal(error, hostile);
-          assert.equal(options.paths, diagnosticPaths);
-          calls.push("diagnostic");
+      },
+      module: { exports: {} },
+      exports: {},
+      Promise,
+      process: {
+        exit: (code) => {
+          exits.push(code);
         },
-      };
-      if (specifier === "electron") return { app: { exit: (code) => { exits.push(code); } } };
-      throw new Error(`unexpected require: ${specifier}`);
+      },
+      require(specifier) {
+        if (specifier === "./background-role-activation")
+          return {
+            prepareBackgroundRoleActivation() {
+              calls.push("activation");
+            },
+          };
+        if (specifier === "./bootstrap-role")
+          return {
+            main: () => {
+              calls.push("main");
+              return Promise.reject(hostile);
+            },
+            resolveTestRolePaths: () => {
+              calls.push("paths");
+              return diagnosticPaths;
+            },
+            bootstrapFailureCode: (error) => {
+              assert.equal(error, hostile);
+              calls.push("failure-code");
+              return "BOOTSTRAP_FAILED";
+            },
+          };
+        if (specifier === "./bootstrap-diagnostics")
+          return {
+            recordBootstrapFailure(error, options) {
+              assert.equal(error, hostile);
+              assert.equal(options.paths, diagnosticPaths);
+              calls.push("diagnostic");
+            },
+          };
+        if (specifier === "electron")
+          return {
+            app: {
+              exit: (code) => {
+                exits.push(code);
+              },
+            },
+          };
+        throw new Error(`unexpected require: ${specifier}`);
+      },
     },
-  }, { filename: "bootstrap.js" });
+    { filename: "bootstrap.js" },
+  );
   assert.deepEqual(calls, ["activation", "main", "paths", "diagnostic", "failure-code"]);
   assert.equal(getterCalls, 0);
-  assert.equal(logged.some((line) => line.includes("fixture-secret-canary")), false);
+  assert.equal(
+    logged.some((line) => line.includes("fixture-secret-canary")),
+    false,
+  );
   assert.deepEqual(logged, ["[bootstrap] startup failure: BOOTSTRAP_FAILED"]);
   assert.deepEqual(exits, [1]);
 });
@@ -415,21 +476,39 @@ test("退出后台偏好等待 LaunchAgent 完成，失败可重试", async () =
     let prevented = 0;
     let failures = 0;
     let locked = false;
-    const event = { preventDefault: () => { prevented += 1; } };
+    const event = {
+      preventDefault: () => {
+        prevented += 1;
+      },
+    };
     const gate = createDesktopBackendQuitGate({
-      app: { quit: () => { quitCalls += 1; assert.equal(gate.deferCleanup(), false); } },
+      app: {
+        quit: () => {
+          quitCalls += 1;
+          assert.equal(gate.deferCleanup(), false);
+        },
+      },
       shouldStop: () => config.read().stopBackendOnQuit === true,
       suspendBackgroundActions: () => {
         assert.equal(locked, false);
         locked = true;
-        return () => { locked = false; };
+        return () => {
+          locked = false;
+        };
       },
       launchAgent: {
         whenIdle: () => startup.promise,
-        async status() { return { supported: true }; },
-        stop: () => { stopCalls += 1; return stop.promise; },
+        async status() {
+          return { supported: true };
+        },
+        stop: () => {
+          stopCalls += 1;
+          return stop.promise;
+        },
       },
-      onFailure: () => { failures += 1; },
+      onFailure: () => {
+        failures += 1;
+      },
     });
     assert.equal(gate.deferCleanup(), false, "legacy configs keep the backend running");
     config.write({ stopBackendOnQuit: "true" });
@@ -477,24 +556,59 @@ test("应用退出期间 renderer 消失不再显示崩溃弹窗", async () => {
   assert.match(quitPrelude, /appIsQuitting = true;/u);
   assert.doesNotMatch(quitPrelude, /\bawait\b/u, "退出标记必须在首次 await 前同步更新");
   for (const scenario of [
-    { name: "OpenClaw gate pending", openclaw: true, hermes: false, complete: false, quitting: false },
-    { name: "Hermes gate pending", openclaw: false, hermes: true, complete: false, quitting: false },
-    { name: "both managed gates complete", openclaw: true, hermes: true, complete: true, quitting: true },
+    {
+      name: "OpenClaw gate pending",
+      openclaw: true,
+      hermes: false,
+      complete: false,
+      quitting: false,
+    },
+    {
+      name: "Hermes gate pending",
+      openclaw: false,
+      hermes: true,
+      complete: false,
+      quitting: false,
+    },
+    {
+      name: "both managed gates complete",
+      openclaw: true,
+      hermes: true,
+      complete: true,
+      quitting: true,
+    },
     { name: "unmanaged hosts", openclaw: false, hermes: false, complete: false, quitting: true },
     { name: "absent hosts", openclaw: null, hermes: null, complete: false, quitting: true },
     { name: "background stop pending", backgroundPending: true, quitting: false },
-    { name: "automatic update preparing", updatePending: true, backgroundPending: true, quitting: false },
-    { name: "installer already stopped the backend", installing: true, backgroundPending: true, quitting: true },
+    {
+      name: "automatic update preparing",
+      updatePending: true,
+      backgroundPending: true,
+      quitting: false,
+    },
+    {
+      name: "installer already stopped the backend",
+      installing: true,
+      backgroundPending: true,
+      quitting: true,
+    },
   ]) {
     let handler;
-    const host = (managed) => managed === null ? null : { isManaged: () => managed };
+    const host = (managed) => (managed === null ? null : { isManaged: () => managed });
     const context = {
-      app: { on(name, callback) { assert.equal(name, "before-quit"); handler = callback; } },
+      app: {
+        on(name, callback) {
+          assert.equal(name, "before-quit");
+          handler = callback;
+        },
+      },
       managedOpenClawProductHost: host(scenario.openclaw),
       managedHermesProductHost: host(scenario.hermes),
       managedQuitGate: { complete: () => scenario.complete },
-      appUpdateController: { handleBeforeQuit: () => scenario.updatePending,
-        getState: () => ({ status: scenario.installing ? "installing" : "idle" }) },
+      appUpdateController: {
+        handleBeforeQuit: () => scenario.updatePending,
+        getState: () => ({ status: scenario.installing ? "installing" : "idle" }),
+      },
       desktopBackendQuitGate: { deferCleanup: () => scenario.backgroundPending },
       appIsQuitting: false,
       cleanupCalls: 0,
@@ -521,12 +635,21 @@ test("应用退出期间 renderer 消失不再显示崩溃弹窗", async () => {
   for (const quitting of [false, true]) {
     let closes = 0;
     let dialogs = 0;
-    const window = { isDestroyed: () => false, close: () => { closes += 1; } };
+    const window = {
+      isDestroyed: () => false,
+      close: () => {
+        closes += 1;
+      },
+    };
     vm.runInNewContext(`${recoverySource}\ncloseAfterRendererFailure();`, {
       mainWindow: window,
       windowForRecovery: window,
       appIsQuitting: quitting,
-      dialog: { showErrorBox: () => { dialogs += 1; } },
+      dialog: {
+        showErrorBox: () => {
+          dialogs += 1;
+        },
+      },
     });
     assert.equal(closes, 1);
     assert.equal(dialogs, quitting ? 0 : 1);
@@ -546,7 +669,8 @@ test("UI host 边界日志不转发依赖错误、路径或 dev URL 原文", () 
     /console\.error\([^\n;]*,\s*error\s*\)/u,
     /console\.warn\([^\n;]*e\?\.message\s*\|\|\s*e/u,
     /console\.log\(`\[Dev\][^`]*\$\{serverOrigin\}/u,
-  ]) assert.doesNotMatch(source, unsafe);
+  ])
+    assert.doesNotMatch(source, unsafe);
 });
 
 test("旧版与未来版 snapshot 拒绝且原 snapshot/event log 不变", () => {
@@ -565,20 +689,34 @@ test("旧版与未来版 snapshot 拒绝且原 snapshot/event log 不变", () =>
     const writeOpens = [];
     const guardedFs = Object.create(fs);
     guardedFs.openSync = (target, flags, ...args) => {
-      if (typeof flags !== "number" || (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR
-        | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND)) !== 0) {
+      if (
+        typeof flags !== "number" ||
+        (flags &
+          (fs.constants.O_WRONLY |
+            fs.constants.O_RDWR |
+            fs.constants.O_CREAT |
+            fs.constants.O_TRUNC |
+            fs.constants.O_APPEND)) !==
+          0
+      ) {
         writeOpens.push(target);
       }
       return fs.openSync(target, flags, ...args);
     };
     const rejected = new JsonlProductStore({ paths, fs: guardedFs, now: () => 101 });
-    assert.throws(() => rejected.open(), (error) => error.code === "STORE_SCHEMA_UNSUPPORTED");
+    assert.throws(
+      () => rejected.open(),
+      (error) => error.code === "STORE_SCHEMA_UNSUPPORTED",
+    );
     rejected.close();
     assert.deepEqual(writeOpens, []);
     assert.equal(fs.readFileSync(paths.stateSnapshotPath, "utf8"), unsupportedBytes);
     assert.deepEqual(fs.readFileSync(paths.eventLogPath), eventBytes);
     assert.deepEqual(fs.readdirSync(paths.stateDir).sort(), names);
-    assert.equal(names.some((name) => name.endsWith(".tmp")), false);
+    assert.equal(
+      names.some((name) => name.endsWith(".tmp")),
+      false,
+    );
   }
 });
 
@@ -605,11 +743,17 @@ test("当前 snapshot close rename fault 保留原文件和已提交日志，可
   const committedEvents = fs.readFileSync(paths.eventLogPath);
   assert.ok(committedEvents.length > 0);
   assert.equal(committedEvents.includes(Buffer.from(updatedName)), true);
-  assert.throws(() => failing.close(), (error) => error.code === "EIO");
+  assert.throws(
+    () => failing.close(),
+    (error) => error.code === "EIO",
+  );
   assert.equal(renameFaults, 1);
   assert.deepEqual(fs.readFileSync(paths.stateSnapshotPath), originalSnapshot);
   assert.deepEqual(fs.readFileSync(paths.eventLogPath), committedEvents);
-  assert.equal(fs.readdirSync(paths.stateDir).some((name) => name.endsWith(".tmp")), false);
+  assert.equal(
+    fs.readdirSync(paths.stateDir).some((name) => name.endsWith(".tmp")),
+    false,
+  );
 
   const recovered = new JsonlProductStore({ paths, now: () => 102 });
   recovered.open();
@@ -618,7 +762,10 @@ test("当前 snapshot close rename fault 保留原文件和已提交日志，可
   const persisted = JSON.parse(fs.readFileSync(paths.stateSnapshotPath, "utf8"));
   assert.equal(persisted.schemaVersion, STORE_SCHEMA_VERSION);
   assert.equal(persisted.checksum, snapshotChecksum(persisted));
-  assert.equal(fs.readdirSync(paths.stateDir).some((name) => name.endsWith(".tmp")), false);
+  assert.equal(
+    fs.readdirSync(paths.stateDir).some((name) => name.endsWith(".tmp")),
+    false,
+  );
   const reopened = new JsonlProductStore({ paths, now: () => 103 });
   reopened.open();
   assert.equal(reopened.getAgentProfile(DEFAULT_AGENT_PROFILE_ID).name, updatedName);
@@ -627,7 +774,8 @@ test("当前 snapshot close rename fault 保留原文件和已提交日志，可
 
 (async () => {
   const pattern = process.env.PHASE12_TEST_PATTERN
-    ? new RegExp(process.env.PHASE12_TEST_PATTERN, "u") : null;
+    ? new RegExp(process.env.PHASE12_TEST_PATTERN, "u")
+    : null;
   const selectedTests = pattern ? tests.filter(({ name }) => pattern.test(name)) : tests;
   let failed = 0;
   for (const { name, fn } of selectedTests) {
@@ -641,7 +789,9 @@ test("当前 snapshot close rename fault 保留原文件和已提交日志，可
     }
   }
   if (failed > 0) {
-    console.error(`RED shoggoth Phase12 recovery/security unit (${selectedTests.length - failed}/${selectedTests.length}, ${failed} gaps)`);
+    console.error(
+      `RED shoggoth Phase12 recovery/security unit (${selectedTests.length - failed}/${selectedTests.length}, ${failed} gaps)`,
+    );
     process.exitCode = 1;
   } else {
     console.log(`PASS shoggoth Phase12 recovery/security unit (${selectedTests.length})`);

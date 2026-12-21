@@ -14,9 +14,19 @@ const zh = {
   emptyFinished: "本次运行没有留下可显示的助理动态。",
   stale: "动态更新暂时中断，已保留当前内容。正在自动重试。",
   retry: "重新加载",
-  status: { queued: "排队中", starting: "准备中", running: "执行中", waiting_approval: "等待审批",
-    waiting_input: "等待补充信息", completed: "已完成", failed: "执行失败", canceled: "已取消",
-    interrupted: "已中断", skipped: "已跳过", unknown: "状态待确认" },
+  status: {
+    queued: "排队中",
+    starting: "准备中",
+    running: "执行中",
+    waiting_approval: "等待审批",
+    waiting_input: "等待补充信息",
+    completed: "已完成",
+    failed: "执行失败",
+    canceled: "已取消",
+    interrupted: "已中断",
+    skipped: "已跳过",
+    unknown: "状态待确认",
+  },
 };
 const en = {
   subtitle: "Task run details",
@@ -30,11 +40,22 @@ const en = {
   loading: "Loading task activity…",
   empty: "The assistant is preparing this task. New activity will appear here.",
   emptyFinished: "No assistant activity was recorded for this run.",
-  stale: "Updates are temporarily unavailable. Keeping the current activity and retrying automatically.",
+  stale:
+    "Updates are temporarily unavailable. Keeping the current activity and retrying automatically.",
   retry: "Reload",
-  status: { queued: "Queued", starting: "Preparing", running: "Running", waiting_approval: "Awaiting approval",
-    waiting_input: "Awaiting your input", completed: "Completed", failed: "Failed", canceled: "Canceled",
-    interrupted: "Interrupted", skipped: "Skipped", unknown: "Status unconfirmed" },
+  status: {
+    queued: "Queued",
+    starting: "Preparing",
+    running: "Running",
+    waiting_approval: "Awaiting approval",
+    waiting_input: "Awaiting your input",
+    completed: "Completed",
+    failed: "Failed",
+    canceled: "Canceled",
+    interrupted: "Interrupted",
+    skipped: "Skipped",
+    unknown: "Status unconfirmed",
+  },
 } satisfies typeof zh;
 i18n.addResourceBundle("zh-CN", "translation", { dashboardRun: zh }, true, true);
 i18n.addResourceBundle("en", "translation", { dashboardRun: en }, true, true);

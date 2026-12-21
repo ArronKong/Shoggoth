@@ -24,11 +24,19 @@ function runtimeError(code, message) {
 
 function prepareGrokBuildHome(paths, runtimeProfileId) {
   if (!validRuntimeProfileId(runtimeProfileId)) {
-    throw runtimeError("GROK_BUILD_RUNTIME_PROFILE_INVALID", "Grok Build runtime profile id is invalid");
+    throw runtimeError(
+      "GROK_BUILD_RUNTIME_PROFILE_INVALID",
+      "Grok Build runtime profile id is invalid",
+    );
   }
   const profileId = runtimeProfileId;
-  if (!paths || typeof paths.stateDir !== "string" || !path.isAbsolute(paths.stateDir)
-    || typeof paths.trustedRoot !== "string" || !path.isAbsolute(paths.trustedRoot)) {
+  if (
+    !paths ||
+    typeof paths.stateDir !== "string" ||
+    !path.isAbsolute(paths.stateDir) ||
+    typeof paths.trustedRoot !== "string" ||
+    !path.isAbsolute(paths.trustedRoot)
+  ) {
     throw runtimeError("GROK_BUILD_PATHS_INVALID", "Grok Build runtime paths are invalid");
   }
   const base = path.join(paths.stateDir, GROK_BUILD_RUNTIME);
@@ -69,9 +77,13 @@ function resolveGrokBuildBinary(options = {}) {
 }
 
 function normalizeGrokBuildPermissionPolicy(value = DEFAULT_GROK_BUILD_PERMISSION_POLICY) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || !new Set(["untrusted", "on-failure", "on-request", "never"]).has(value.approvalPolicy)
-    || !Object.prototype.hasOwnProperty.call(SANDBOX_PROFILES, value.sandbox)) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    !new Set(["untrusted", "on-failure", "on-request", "never"]).has(value.approvalPolicy) ||
+    !Object.prototype.hasOwnProperty.call(SANDBOX_PROFILES, value.sandbox)
+  ) {
     throw runtimeError(
       "GROK_BUILD_PERMISSION_POLICY_INVALID",
       "Grok Build permission policy is invalid",
@@ -88,7 +100,9 @@ function buildGrokBuildArgs(value, agentWorkspace = null) {
   return Object.freeze([
     "--sandbox",
     SANDBOX_PROFILES[policy.sandbox],
-    ...(agentWorkspace && policy.sandbox === "workspace-write" ? ["--add-dir", normalizeGrokBuildWorkspace(agentWorkspace)] : []),
+    ...(agentWorkspace && policy.sandbox === "workspace-write"
+      ? ["--add-dir", normalizeGrokBuildWorkspace(agentWorkspace)]
+      : []),
     "agent",
     "--no-leader",
     "stdio",
@@ -102,22 +116,34 @@ function grokBuildPermissionFingerprint(value) {
 
 function normalizeGrokBuildWorkspace(value) {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length === 0 || value.includes("\0")
-    || !value.isWellFormed() || !path.isAbsolute(value) || path.resolve(value) !== value) {
-    throw runtimeError("GROK_BUILD_WORKSPACE_INVALID", "Grok Build workspace must be canonical and absolute");
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    !value.isWellFormed() ||
+    !path.isAbsolute(value) ||
+    path.resolve(value) !== value
+  ) {
+    throw runtimeError(
+      "GROK_BUILD_WORKSPACE_INVALID",
+      "Grok Build workspace must be canonical and absolute",
+    );
   }
   return value;
 }
 
 function grokBuildWorkspaceShardId({ controlInstance = false, workspace = null } = {}) {
   if (typeof controlInstance !== "boolean") {
-    throw runtimeError("GROK_BUILD_WORKSPACE_INVALID", "Grok Build control instance flag is invalid");
+    throw runtimeError(
+      "GROK_BUILD_WORKSPACE_INVALID",
+      "Grok Build control instance flag is invalid",
+    );
   }
   const normalized = controlInstance ? null : normalizeGrokBuildWorkspace(workspace);
-  return crypto.createHash("sha256").update(JSON.stringify([
-    controlInstance ? "control" : "execution",
-    normalized,
-  ])).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(JSON.stringify([controlInstance ? "control" : "execution", normalized]))
+    .digest("hex");
 }
 
 module.exports = {

@@ -10,8 +10,12 @@ async function writeDesktopExport(destination, content) {
   const temporary = path.join(path.dirname(destination), `.shoggoth-export-${randomUUID()}.tmp`);
   const handle = await fs.open(temporary, "wx", 0o600);
   try {
-    try { await handle.writeFile(content); await handle.sync(); }
-    finally { await handle.close(); }
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await fs.rename(temporary, destination);
   } catch (error) {
     await fs.unlink(temporary).catch(() => {});

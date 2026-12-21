@@ -22,51 +22,99 @@ let serving = false;
 let server;
 let assetServer;
 try {
-  const bundle = await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-agent-capsule.tsx")], bundle: true, write: false,
-    format: "esm", external: ["/fonts/*"], define: { "process.env.NODE_ENV": '"production"' },
-    alias: { react: path.dirname(requireFromUi.resolve("react/package.json")), "react-dom": path.dirname(requireFromUi.resolve("react-dom/package.json")) },
+  const bundle = await build({
+    entryPoints: [path.join(root, "scripts/fixtures/chat-agent-capsule.tsx")],
+    bundle: true,
+    write: false,
+    format: "esm",
+    external: ["/fonts/*"],
+    define: { "process.env.NODE_ENV": '"production"' },
+    alias: {
+      react: path.dirname(requireFromUi.resolve("react/package.json")),
+      "react-dom": path.dirname(requireFromUi.resolve("react-dom/package.json")),
+    },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
-    outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")], logLevel: "silent",
-    plugins: [viteArtworkFixturePlugin(root)] });
+    outfile: path.join(temp, "fixture.js"),
+    nodePaths: [path.join(uiRoot, "node_modules")],
+    logLevel: "silent",
+    plugins: [viteArtworkFixturePlugin(root)],
+  });
   const title = avatarPreview ? "更换头像 · Shoggoth 预览" : "Agent 胶囊交互 · 隔离预览";
-  fs.writeFileSync(path.join(temp, "index.html"), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>`);
+  fs.writeFileSync(
+    path.join(temp, "index.html"),
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;width:100%;height:100%}#root{display:flex;flex-direction:column}</style><div id="root"></div><script type="module" src="fixture.js"></script>`,
+  );
   const userDataRoot = path.join(temp, "app-data");
   const avatarDir = path.join(userDataRoot, "agent-avatars");
   fs.mkdirSync(avatarDir, { recursive: true });
   const defaultAvatar = require("./app/assets/agent-avatars/builtin/manifest.json").entries[0].file;
-  fs.copyFileSync(path.join(root, "app/assets/agent-avatars/builtin", defaultAvatar), path.join(avatarDir, "capsule-shrimp.jpg"));
+  fs.copyFileSync(
+    path.join(root, "app/assets/agent-avatars/builtin", defaultAvatar),
+    path.join(avatarDir, "capsule-shrimp.jpg"),
+  );
   assetServer = await startStaticServer(0, { homeDir: path.join(temp, "home"), userDataRoot });
   server = http.createServer((req, res) => {
     const pathname = new URL(req.url, "http://fixture").pathname;
     if (pathname.startsWith("/fonts/")) {
       const fonts = path.join(uiRoot, "public/fonts");
       const font = path.resolve(fonts, pathname.slice("/fonts/".length));
-      if (!font.startsWith(fonts + path.sep) || !fs.existsSync(font)) { res.writeHead(404); res.end(); return; }
-      res.end(fs.readFileSync(font)); return;
+      if (!font.startsWith(fonts + path.sep) || !fs.existsSync(font)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.end(fs.readFileSync(font));
+      return;
     }
     if (pathname.startsWith("/avatar/")) {
-      const upstream = http.request({ hostname: "127.0.0.1", port: assetServer.port, path: req.url,
-        method: req.method, headers: req.headers }, incoming => {
-        res.writeHead(incoming.statusCode, incoming.headers);
-        incoming.pipe(res);
-      });
+      const upstream = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: assetServer.port,
+          path: req.url,
+          method: req.method,
+          headers: req.headers,
+        },
+        (incoming) => {
+          res.writeHead(incoming.statusCode, incoming.headers);
+          incoming.pipe(res);
+        },
+      );
       upstream.on("error", () => res.destroy());
       req.pipe(upstream);
       return;
     }
-    const file = ({ "/": "index.html", "/fixture.js": "fixture.js", "/fixture.css": "fixture.css" })[pathname];
-    if (!file) { res.writeHead(404); res.end(); return; }
-    res.setHeader("Content-Type", file.endsWith("js") ? "text/javascript" : file.endsWith("css") ? "text/css" : "text/html");
-    res.end(bundle.outputFiles.find(output => path.basename(output.path) === file)?.contents ?? fs.readFileSync(path.join(temp, file)));
+    const file = { "/": "index.html", "/fixture.js": "fixture.js", "/fixture.css": "fixture.css" }[
+      pathname
+    ];
+    if (!file) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      file.endsWith("js") ? "text/javascript" : file.endsWith("css") ? "text/css" : "text/html",
+    );
+    res.end(
+      bundle.outputFiles.find((output) => path.basename(output.path) === file)?.contents ??
+        fs.readFileSync(path.join(temp, file)),
+    );
   });
-  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
   const url = `http://127.0.0.1:${server.address().port}/${avatarPreview ? "?avatar-preview" : taskReceipts ? "?follow-ups&task-receipts" : followUps ? "?follow-ups" : ""}#/chat`;
   if (process.argv.includes("--serve") || avatarPreview) {
     serving = true;
     console.log(`PREVIEW ${url}`);
     const close = async () => {
-      server.close(); server.closeAllConnections(); await assetServer.close();
-      fs.rmSync(temp, { recursive: true, force: true }); process.exit();
+      server.close();
+      server.closeAllConnections();
+      await assetServer.close();
+      fs.rmSync(temp, { recursive: true, force: true });
+      process.exit();
     };
     process.on("SIGTERM", close);
     process.on("SIGINT", close);
@@ -74,7 +122,9 @@ try {
     const reviewDir = process.env.CHAT_CAPSULE_REVIEW_DIR || path.join(temp, "review");
     fs.mkdirSync(reviewDir, { recursive: true });
     const main = path.join(temp, "main.cjs");
-    fs.writeFileSync(main, `const { app, BrowserWindow } = require("electron");
+    fs.writeFileSync(
+      main,
+      `const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs");
 app.setPath("userData", ${JSON.stringify(path.join(temp, "profile"))});
 if (${followUps}) app.commandLine.appendSwitch("disable-http-cache");
@@ -161,31 +211,56 @@ app.whenReady().then(async () => {
     console.error(error);
     console.error(await window.webContents.executeJavaScript("JSON.stringify({ text: document.body.innerText.slice(0, 2500), error: window.fixtureError, requests: window.requests?.slice(-8) })").catch(String));
   } finally { window.destroy(); app.exit(passed ? 0 : 1); }
-});`);
+});`,
+    );
     const child = require("electron");
-    const result = await new Promise(resolve => {
+    const result = await new Promise((resolve) => {
       // Keep the loopback server responsive while Electron executes the fixture.
-      const childProcess = spawn(child, [main], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" } });
-      let stdout = "", stderr = "";
-      childProcess.stdout.on("data", value => { stdout += value; });
-      childProcess.stderr.on("data", value => { stderr += value; });
+      const childProcess = spawn(child, [main], {
+        env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" },
+      });
+      let stdout = "",
+        stderr = "";
+      childProcess.stdout.on("data", (value) => {
+        stdout += value;
+      });
+      childProcess.stderr.on("data", (value) => {
+        stderr += value;
+      });
       const timeout = setTimeout(() => childProcess.kill("SIGTERM"), followUps ? 120_000 : 60_000);
-      childProcess.on("error", error => { clearTimeout(timeout); resolve({ status: null, stdout, stderr: String(error) }); });
-      childProcess.on("close", (status, signal) => { clearTimeout(timeout); resolve({ status, signal, stdout, stderr }); });
+      childProcess.on("error", (error) => {
+        clearTimeout(timeout);
+        resolve({ status: null, stdout, stderr: String(error) });
+      });
+      childProcess.on("close", (status, signal) => {
+        clearTimeout(timeout);
+        resolve({ status, signal, stdout, stderr });
+      });
     });
-    server.close(); server.closeAllConnections();
+    server.close();
+    server.closeAllConnections();
     process.stdout.write(result.stdout);
     if (result.status !== 0) process.stderr.write(result.stderr);
     assert.equal(result.status, 0, "Agent capsule UI fixture must exit naturally with success");
     assert.match(result.stdout, /"passed":true/);
     if (followUps) {
-      assert.match(result.stdout, /"passed":true,"immersive":false/, "Standard follow-up regression must finish");
-      assert.match(result.stdout, /"passed":true,"immersive":true/, "Immersive follow-up regression must finish");
+      assert.match(
+        result.stdout,
+        /"passed":true,"immersive":false/,
+        "Standard follow-up regression must finish",
+      );
+      assert.match(
+        result.stdout,
+        /"passed":true,"immersive":true/,
+        "Immersive follow-up regression must finish",
+      );
     }
   }
 } finally {
   if (!serving) {
-    server?.close(); server?.closeAllConnections(); await assetServer?.close();
+    server?.close();
+    server?.closeAllConnections();
+    await assetServer?.close();
     fs.rmSync(temp, { recursive: true, force: true });
   }
 }

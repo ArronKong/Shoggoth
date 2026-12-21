@@ -6,32 +6,58 @@ const { createEvidenceReader } = require("../app/agent-service/follow-up-gmail-e
 const { FollowUpGmail } = require("../app/agent-service/follow-up-gmail");
 const { GmailReader } = require("../app/agent-service/composio-gmail-watch");
 
-const denied = { code: "WATCH_SOURCE_DENIED" }, evidence = { code: "WATCH_MAIL_EVIDENCE" };
-const originalId = "a", threadId = "abc", sent = 1_790_000_000_000;
-const owner = "owner@example.org", recipient = "recipient@example.org";
-const thread = "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", history = "GMAIL_LIST_HISTORY";
+const denied = { code: "WATCH_SOURCE_DENIED" },
+  evidence = { code: "WATCH_MAIL_EVIDENCE" };
+const originalId = "a",
+  threadId = "abc",
+  sent = 1_790_000_000_000;
+const owner = "owner@example.org",
+  recipient = "recipient@example.org";
+const thread = "GMAIL_FETCH_MESSAGE_BY_THREAD_ID",
+  history = "GMAIL_LIST_HISTORY";
 const threadArgs = { user_id: "me", thread_id: threadId };
-const historyArgs = { user_id: "me", start_history_id: "10", history_types: ["messageAdded", "messageDeleted"], max_results: 25 };
-const text = (s, mimeType = "text/plain") => ({ mimeType, body: { data: Buffer.from(s).toString("base64url"), size: Buffer.byteLength(s) } });
+const historyArgs = {
+  user_id: "me",
+  start_history_id: "10",
+  history_types: ["messageAdded", "messageDeleted"],
+  max_results: 25,
+};
+const text = (s, mimeType = "text/plain") => ({
+  mimeType,
+  body: { data: Buffer.from(s).toString("base64url"), size: Buffer.byteLength(s) },
+});
 const multipart = (...parts) => ({ mimeType: "multipart/alternative", parts });
 
 function message(id = originalId) {
   const self = id === originalId;
-  const headers = { From: self ? owner : recipient, To: self ? recipient : owner, Subject: "Quote",
-    "Message-ID": "<" + id + "@example.org>", ...(!self && { "In-Reply-To": "<a@example.org>" }) };
-  return { id, threadId, historyId: self ? "10" : "11", internalDate: String(sent + (self ? 0 : 500)), labelIds: self ? ["SENT"] : [],
-    payload: { headers: Object.entries(headers).map(([name, value]) => ({ name, value })) } };
+  const headers = {
+    From: self ? owner : recipient,
+    To: self ? recipient : owner,
+    Subject: "Quote",
+    "Message-ID": "<" + id + "@example.org>",
+    ...(!self && { "In-Reply-To": "<a@example.org>" }),
+  };
+  return {
+    id,
+    threadId,
+    historyId: self ? "10" : "11",
+    internalDate: String(sent + (self ? 0 : 500)),
+    labelIds: self ? ["SENT"] : [],
+    payload: { headers: Object.entries(headers).map(([name, value]) => ({ name, value })) },
+  };
 }
 
 function fixture() {
-  const paths = [], calls = [], source = { mail: message(), page: { id: threadId, messages: [message()] }, upper: "10" };
+  const paths = [],
+    calls = [],
+    source = { mail: message(), page: { id: threadId, messages: [message()] }, upper: "10" };
   const reader = new GmailReader(async (slug, args) => {
     calls.push([slug, args]);
     if (slug === "GMAIL_GET_PROFILE") return { emailAddress: owner, historyId: source.upper };
     if (slug === history) return { historyId: source.upper, history: [] };
     assert.fail("unexpected tool");
   });
-  const get = async path => {
+  const get = async (path) => {
     paths.push(path);
     if (path === "threads/abc?format=metadata") return source.page;
     if (["messages/a?format=metadata", "messages/a?format=full"].includes(path)) return source.mail;
@@ -43,22 +69,43 @@ function fixture() {
 
 test("pins reads to one original and one metadata thread, delegates only profile and scanner history", async () => {
   const { api, paths, calls, options } = fixture();
-  for (const bad of [{ originalId: "../b" }, { threadId: "abc?format=full" }, { threadId: undefined }])
+  for (const bad of [
+    { originalId: "../b" },
+    { threadId: "abc?format=full" },
+    { threadId: undefined },
+  ])
     assert.throws(() => createEvidenceReader({ ...options, ...bad }), denied);
   for (const full of [true, false]) await assert.rejects(api.message("b", full), denied);
   await assert.rejects(api.message("a", "raw"), denied);
-  for (const args of [{ thread_id: "b" }, { page_token: "p" }, { format: "full" }, { user_id: "someone" }])
+  for (const args of [
+    { thread_id: "b" },
+    { page_token: "p" },
+    { format: "full" },
+    { user_id: "someone" },
+  ])
     await assert.rejects(api.execute(thread, { ...threadArgs, ...args }), denied);
-  for (const args of [{ max_results: 100 }, { history_types: ["messageAdded"] }, { label_id: "INBOX" }, { start_history_id: "0" }])
+  for (const args of [
+    { max_results: 100 },
+    { history_types: ["messageAdded"] },
+    { label_id: "INBOX" },
+    { start_history_id: "0" },
+  ])
     await assert.rejects(api.execute(history, { ...historyArgs, ...args }), denied);
-  for (const slug of ["GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"])
+  for (const slug of [
+    "GMAIL_FETCH_EMAILS",
+    "GMAIL_SEND_EMAIL",
+    "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
+  ])
     await assert.rejects(api.execute(slug, threadArgs), denied);
   assert.deepEqual(paths, []);
   assert.deepEqual(calls, []);
   assert.deepEqual(await api.profile(), { email: owner, historyId: "10" });
   const args = { ...historyArgs, page_token: "next" };
   await api.execute(history, args);
-  assert.deepEqual(calls, [["GMAIL_GET_PROFILE", { user_id: "me" }], [history, args]]);
+  assert.deepEqual(calls, [
+    ["GMAIL_GET_PROFILE", { user_id: "me" }],
+    [history, args],
+  ]);
   assert.equal((await api.message("a")).id, "a");
   assert.deepEqual((await api.execute(thread, threadArgs)).messages, [message()]);
   assert.deepEqual(paths, ["messages/a?format=metadata", "threads/abc?format=metadata"]);
@@ -86,14 +133,21 @@ test("rejects foreign, incomplete or paginated evidence without following other 
 test("uses only inline text, prefers plain, strips quotations and discards MIME payloads", async () => {
   const { api, source, paths } = fixture();
   source.mail.messageText = "provider fallback";
-  Object.assign(source.mail.payload, multipart(
-    text("<p>HTML</p>", "text/html"),
-    { ...text("secret"), filename: "file.txt" },
-    { ...text("secret"), headers: [{ name: "Content-Disposition", value: "attachment" }] },
-    { ...text("secret"), headers: [{ name: "Content-Type", value: "text/plain; name=file.txt" }] },
-    { mimeType: "text/plain", body: { attachmentId: "secret" } },
-    { mimeType: "message/rfc822", parts: [text("secret")] },
-    multipart(text("确认\nOn Monday wrote:\nsecret"))));
+  Object.assign(
+    source.mail.payload,
+    multipart(
+      text("<p>HTML</p>", "text/html"),
+      { ...text("secret"), filename: "file.txt" },
+      { ...text("secret"), headers: [{ name: "Content-Disposition", value: "attachment" }] },
+      {
+        ...text("secret"),
+        headers: [{ name: "Content-Type", value: "text/plain; name=file.txt" }],
+      },
+      { mimeType: "text/plain", body: { attachmentId: "secret" } },
+      { mimeType: "message/rfc822", parts: [text("secret")] },
+      multipart(text("确认\nOn Monday wrote:\nsecret")),
+    ),
+  );
   const raw = await api.message(originalId, true);
   assert.equal(raw.mailBody, "确认");
   assert.deepEqual(raw.payload, message().payload);
@@ -113,10 +167,18 @@ test("fails closed on invalid or oversized MIME data without using snippets or a
   source.mail.snippet = source.mail.messageText = "unverified";
   let nested = text("deep");
   for (let i = 0; i < 9; ++i) nested = multipart(nested);
-  for (const item of [nested, multipart(...Array(64).fill(text("s"))), text("x".repeat(96_001)),
-    multipart(text("x".repeat(48_001)), text("y".repeat(48_000))), { ...text("a"), filename: "a.txt" },
+  for (const item of [
+    nested,
+    multipart(...Array(64).fill(text("s"))),
+    text("x".repeat(96_001)),
+    multipart(text("x".repeat(48_001)), text("y".repeat(48_000))),
+    { ...text("a"), filename: "a.txt" },
     { mimeType: "text/plain", body: { data: "YQ", size: 2 } },
-    ...["YQ=", "YQ!", "Y", "YR", "_w", ""].map(data => ({ mimeType: "text/plain", body: { data } }))]) {
+    ...["YQ=", "YQ!", "Y", "YR", "_w", ""].map((data) => ({
+      mimeType: "text/plain",
+      body: { data },
+    })),
+  ]) {
     source.mail.payload = { ...message().payload, ...item };
     await assert.rejects(api.message(originalId, true), evidence);
   }
@@ -124,24 +186,38 @@ test("fails closed on invalid or oversized MIME data without using snippets or a
 
 test("shared scanner still verifies the original, detects direct replies and disallows reply bodies", async () => {
   const { options, source, paths } = fixture();
-  const gmail = new FollowUpGmail({ now: () => sent + 1000,
-    evidenceReader: ({ reader }) => createEvidenceReader({ ...options, reader }), composio: {
-    preview: async () => ({ scope: "test" }), authorized: () => true,
-    gmail: () => options.reader, verifyGmailAccess: () => options.reader.profile(),
-  } });
-  const input = { profileId: "p", account: "mail", messageId: originalId, recipient, fromNow: true };
+  const gmail = new FollowUpGmail({
+    now: () => sent + 1000,
+    evidenceReader: ({ reader }) => createEvidenceReader({ ...options, reader }),
+    composio: {
+      preview: async () => ({ scope: "test" }),
+      authorized: () => true,
+      gmail: () => options.reader,
+      verifyGmailAccess: () => options.reader.profile(),
+    },
+  });
+  const input = {
+    profileId: "p",
+    account: "mail",
+    messageId: originalId,
+    recipient,
+    fromNow: true,
+  };
   const bound = await gmail.bind(input);
   Object.assign(source.mail.payload, text("original"));
   assert.equal(await gmail.readContent({ ...input, ...bound }), "original");
-  source.mail.payload.headers.find(row => row.name === "Subject").value = "changed";
+  source.mail.payload.headers.find((row) => row.name === "Subject").value = "changed";
   await assert.rejects(gmail.readContent({ ...input, ...bound }), denied);
   source.page.messages.push(message("b"));
   source.upper = "11";
   const result = await gmail.check({ ...input, ...bound, deadlineAt: sent + 10_000 });
   assert.equal(result.status, "replied");
   assert.equal(result.reply.messageId, "b");
-  await assert.rejects(gmail.readContent({ ...input, ...bound, mail: result.mail, messageId: "b" }), denied);
-  assert.ok(!paths.some(path => path.startsWith("messages/b")));
+  await assert.rejects(
+    gmail.readContent({ ...input, ...bound, mail: result.mail, messageId: "b" }),
+    denied,
+  );
+  assert.ok(!paths.some((path) => path.startsWith("messages/b")));
 });
 
 test("A/B supplemental metadata cannot select a new ID, thread, tool, search, history filter or body", async () => {
@@ -152,12 +228,23 @@ test("A/B supplemental metadata cannot select a new ID, thread, tool, search, hi
   const unbound = createMetadataReader({ reader, get, originalId });
   await assert.rejects(unbound.message(originalId, true), denied);
   await assert.rejects(unbound.execute(thread, threadArgs), denied);
-  const bound = createMetadataReader({ reader, get, originalId, mail: { messageId: originalId, threadId } });
+  const bound = createMetadataReader({
+    reader,
+    get,
+    originalId,
+    mail: { messageId: originalId, threadId },
+  });
   for (const full of [false, true]) await assert.rejects(bound.message("d", full), denied);
   await assert.rejects(bound.execute(thread, { ...threadArgs, thread_id: "d" }), denied);
   await assert.rejects(bound.execute(thread, { ...threadArgs, format: "full" }), denied);
-  await assert.rejects(bound.execute("GMAIL_LIST_HISTORY", { user_id: "me", query: "any" }), denied);
+  await assert.rejects(
+    bound.execute("GMAIL_LIST_HISTORY", { user_id: "me", query: "any" }),
+    denied,
+  );
   await assert.rejects(bound.execute("GMAIL_FETCH_EMAILS", { user_id: "me" }), denied);
-  await assert.rejects(bound.execute("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", { user_id: "me", message_id: "a" }), denied);
+  await assert.rejects(
+    bound.execute("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", { user_id: "me", message_id: "a" }),
+    denied,
+  );
   assert.deepEqual(unexpected, []);
 });

@@ -11,20 +11,29 @@ const { resolveServicePaths } = require("../app/agent-service/paths");
 const { importPath } = require("../app/agent-service/agent-file-store");
 const { ShoggothBackend } = require("../app/core/shoggoth-backend");
 const { DEFAULT_AGENT_PROFILE_ID } = require("../app/agent-service/product-store");
-const { AgentArchiveRetention, AGENT_ARCHIVE_RETENTION_MS: WEEK,
-  AGENT_ARCHIVE_RETRY_DELAY_MS: RETRY } = require("../app/agent-service/agent-archive-retention");
+const {
+  AgentArchiveRetention,
+  AGENT_ARCHIVE_RETENTION_MS: WEEK,
+  AGENT_ARCHIVE_RETRY_DELAY_MS: RETRY,
+} = require("../app/agent-service/agent-archive-retention");
 
 function testLedgerTargets() {
   const retention = new AgentArchiveRetention({ paths: { stateDir: "/state", trustedRoot: "/" } });
-  const ledgers = (runtime) => retention._fileTargets({ profileId: "profile", runtime, runtimeProfileId: "runtime" })
-    .filter(([kind]) => kind.startsWith("ledger"));
+  const ledgers = (runtime) =>
+    retention
+      ._fileTargets({ profileId: "profile", runtime, runtimeProfileId: "runtime" })
+      .filter(([kind]) => kind.startsWith("ledger"));
   assert.deepEqual(ledgers("antigravity"), [
     ["ledger", "/state/runtime-ledgers/antigravity-acp/runtime"],
     ["ledger-antigravity", "/state/runtime-ledgers/antigravity/runtime"],
   ]);
   assert.deepEqual(ledgers("codex"), [["ledger", "/state/runtime-ledgers/codex/runtime"]]);
-  assert.deepEqual(retention._fileTargets({ profileId: "profile", runtime: "codex", runtimeProfileId: "runtime" })
-    .find(([kind]) => kind === "browser-use"), ["browser-use", "/state/browser-use/profiles/profile"]);
+  assert.deepEqual(
+    retention
+      ._fileTargets({ profileId: "profile", runtime: "codex", runtimeProfileId: "runtime" })
+      .find(([kind]) => kind === "browser-use"),
+    ["browser-use", "/state/browser-use/profiles/profile"],
+  );
   console.log("PASS purge covers the current and the retired Antigravity ledger");
 }
 
@@ -41,10 +50,16 @@ async function testDeadlineScheduler() {
   let failPurge = false;
   let stopProfile = async () => {};
   const retention = new AgentArchiveRetention({
-    paths: { trustedRoot: root, stateDir }, now: () => now,
+    paths: { trustedRoot: root, stateDir },
+    now: () => now,
     productStore: {
-      listAgentProfiles() { scans += 1; return [...profiles.values()]; },
-      getAgentProfile: (id) => profiles.get(id), listWorkRuns: () => [], listMcpToolCalls: () => [],
+      listAgentProfiles() {
+        scans += 1;
+        return [...profiles.values()];
+      },
+      getAgentProfile: (id) => profiles.get(id),
+      listWorkRuns: () => [],
+      listMcpToolCalls: () => [],
     },
     stopProfile: (profile) => stopProfile(profile),
     purgeProfile(profile) {
@@ -61,12 +76,21 @@ async function testDeadlineScheduler() {
   });
   const start = async () => {
     retention.open();
-    retention.start((action) => Promise.resolve().then(action), (error) => errors.push(error));
+    retention.start(
+      (action) => Promise.resolve().then(action),
+      (error) => errors.push(error),
+    );
     await retention.inFlight;
   };
   const archive = (id) => {
-    const profile = { id, runtime: "codex", runtimeProfileId: `native-${id}`,
-      enabled: false, isDefault: false, updatedAt: now };
+    const profile = {
+      id,
+      runtime: "codex",
+      runtimeProfileId: `native-${id}`,
+      enabled: false,
+      isDefault: false,
+      updatedAt: now,
+    };
     profiles.set(id, profile);
     retention.recordArchive(profile);
     return retention.entries[id].deleteAfter;
@@ -147,9 +171,16 @@ async function testDeadlineScheduler() {
     now += 1;
     archive("later");
     let entered;
-    const stopping = new Promise((resolve) => { entered = resolve; });
+    const stopping = new Promise((resolve) => {
+      entered = resolve;
+    });
     let release;
-    stopProfile = () => { entered(); return new Promise((resolve) => { release = resolve; }); };
+    stopProfile = () => {
+      entered();
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    };
     const timer = nextTimer();
     now = timer.at;
     timers.delete(timer);
@@ -174,32 +205,60 @@ async function testDeadlineScheduler() {
 async function main() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sagr-")));
   fs.chmodSync(root, 0o700);
-  const paths = resolveServicePaths({ homeDir: root, trustedRoot: root, stateRoot: path.join(root, "state"),
-    profileRoot: path.join(root, "profile"), cacheRoot: path.join(root, "cache") });
+  const paths = resolveServicePaths({
+    homeDir: root,
+    trustedRoot: root,
+    stateRoot: path.join(root, "state"),
+    profileRoot: path.join(root, "profile"),
+    cacheRoot: path.join(root, "cache"),
+  });
   const backend = new ShoggothBackend({ paths });
   let time = Date.now();
   let service;
   let operation = 0;
   const errors = [];
   const start = async () => {
-    service = createAgentService({ paths, runtimeStorageHomedir: () => root, version: "archive-retention-test", now: () => time,
-      onRuntimeError: (error) => errors.push(error) });
+    service = createAgentService({
+      paths,
+      runtimeStorageHomedir: () => root,
+      version: "archive-retention-test",
+      now: () => time,
+      onRuntimeError: (error) => errors.push(error),
+    });
     await service.start();
     assert.ok(service.agentArchiveRetention, "production cleanup is wired to all Stores");
     await service.agentArchiveRetention.inFlight;
   };
-  const create = async (name) => (await service.agentLifecycleServiceController.handle("agent.create", {
-    operationId: `create-${++operation}`, backendId: "shoggoth", name, defaultCwd: null, createdAt: time,
-  })).profile;
-  const archive = async (profile) => (await service.agentLifecycleServiceController.handle("agent.archive", {
-    operationId: `archive-${++operation}`, profileId: profile.id,
-    expectedUpdatedAt: service.productStore.getAgentProfile(profile.id).updatedAt, createdAt: time,
-  })).profile;
-  const restore = async (profile) => service.agentLifecycleServiceController.handle("agent.restore", {
-    operationId: `restore-${++operation}`, profileId: profile.id,
-    expectedUpdatedAt: service.productStore.getAgentProfile(profile.id).updatedAt, createdAt: time,
-  });
-  const sweep = () => service.agentLifecycleServiceController.runMaintenance(() => service.agentArchiveRetention.sweep());
+  const create = async (name) =>
+    (
+      await service.agentLifecycleServiceController.handle("agent.create", {
+        operationId: `create-${++operation}`,
+        backendId: "shoggoth",
+        name,
+        defaultCwd: null,
+        createdAt: time,
+      })
+    ).profile;
+  const archive = async (profile) =>
+    (
+      await service.agentLifecycleServiceController.handle("agent.archive", {
+        operationId: `archive-${++operation}`,
+        profileId: profile.id,
+        expectedUpdatedAt: service.productStore.getAgentProfile(profile.id).updatedAt,
+        createdAt: time,
+      })
+    ).profile;
+  const restore = async (profile) =>
+    service.agentLifecycleServiceController.handle("agent.restore", {
+      operationId: `restore-${++operation}`,
+      profileId: profile.id,
+      expectedUpdatedAt: service.productStore.getAgentProfile(profile.id).updatedAt,
+      createdAt: time,
+    });
+  const sweep = () =>
+    service.agentLifecycleServiceController.runMaintenance(() =>
+      service.agentArchiveRetention.sweep(),
+    );
   const dir = (profile) => path.join(paths.agentsDir, profile.id);
   const finderLink = (profile) => path.join(paths.userDataRoot, "agents-by-name", profile.name);
   const saveFile = async (profile) => {
@@ -209,56 +268,171 @@ async function main() {
     fs.mkdirSync(path.dirname(staging), { recursive: true, mode: 0o700 });
     fs.writeFileSync(staging, bytes, { mode: 0o600 });
     try {
-      return (await backend._call("agent.files.import", { profileId: profile.id,
-        operationId: crypto.randomUUID(), uploadId, name: "Report.txt", mimeType: "text/plain",
-        sizeBytes: bytes.length, sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
-      })).file.fileId;
-    } finally { fs.unlinkSync(staging); }
+      return (
+        await backend._call("agent.files.import", {
+          profileId: profile.id,
+          operationId: crypto.randomUUID(),
+          uploadId,
+          name: "Report.txt",
+          mimeType: "text/plain",
+          sizeBytes: bytes.length,
+          sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+        })
+      ).file.fileId;
+    } finally {
+      fs.unlinkSync(staging);
+    }
   };
-  const getFile = (profile, fileId) => backend._call("agent.files.get", { profileId: profile.id, fileId });
+  const getFile = (profile, fileId) =>
+    backend._call("agent.files.get", { profileId: profile.id, fileId });
   const seed = (profile) => {
-    const session = service.chatSessionStore.createSession({ operationId: `session-${++operation}`,
-      profileId: profile.id, workspace: root, createdAt: time });
-    service.transcriptStore.appendEvent({ profileId: profile.id, sessionId: session.id,
-      id: `message-${operation}`, kind: "user", content: { text: `private-${profile.name}` }, occurredAt: time });
-    const run = service.productStore.putWorkRun({ id: `run-${++operation}`, source: "chat", sourceId: session.sessionKey,
-      idempotencyKey: `run-key-${operation}`, profileId: profile.id, workspace: root, status: "completed",
-      contextSnapshotId: null, runtimeSessionRef: null, runtimeTurnRef: null, eventSeq: 1,
-      waitingRequestId: null, startedAt: time, finishedAt: time, resultSummary: `private-${profile.name}`,
-      errorCode: null, retryOf: null });
+    const session = service.chatSessionStore.createSession({
+      operationId: `session-${++operation}`,
+      profileId: profile.id,
+      workspace: root,
+      createdAt: time,
+    });
+    service.transcriptStore.appendEvent({
+      profileId: profile.id,
+      sessionId: session.id,
+      id: `message-${operation}`,
+      kind: "user",
+      content: { text: `private-${profile.name}` },
+      occurredAt: time,
+    });
+    const run = service.productStore.putWorkRun({
+      id: `run-${++operation}`,
+      source: "chat",
+      sourceId: session.sessionKey,
+      idempotencyKey: `run-key-${operation}`,
+      profileId: profile.id,
+      workspace: root,
+      status: "completed",
+      contextSnapshotId: null,
+      runtimeSessionRef: null,
+      runtimeTurnRef: null,
+      eventSeq: 1,
+      waitingRequestId: null,
+      startedAt: time,
+      finishedAt: time,
+      resultSummary: `private-${profile.name}`,
+      errorCode: null,
+      retryOf: null,
+    });
     service.permissionEngine.setProfileOverride(profile.id, "app_status", "deny");
-    const job = service.nativeCronStore.createJob({ operationId: `job-${++operation}`, name: "Keep until expiry",
-      enabled: false, profileId: profile.id, prompt: "private cron content", workspace: root,
-      schedule: { kind: "every", everyMs: 86400000, anchorMs: time }, misfirePolicy: "latest",
-      maxCatchUp: 1, overlapPolicy: "skip", threadPolicy: "new", threadId: null, nextRunAt: null, createdAt: time });
-    const board = service.nativeKanbanStore.listBoards().find((item) => item.profileId === profile.id);
-    const card = service.nativeKanbanStore.createCard({ operationId: `card-${++operation}`,
-      boardId: board.id, profileId: profile.id, title: "Private card", body: "Private instructions",
-      status: "backlog", position: 0, createdAt: time });
-    const operationHash = crypto.createHash("sha256").update(`artifact-run-${++operation}`).digest("hex");
-    const intentHash = crypto.createHash("sha256").update(JSON.stringify([card.id, root, null, time])).digest("hex");
-    const artifactRun = service.productStore.putWorkRun({ ...run, id: `artifact-run-${operation}`,
-      idempotencyKey: `shoggoth:kanban:v2:${operationHash}:${time}:${intentHash}`, source: "kanban", sourceId: card.id });
-    service.nativeKanbanStore.linkCardRun({ operationId: `link-${++operation}`,
-      cardId: card.id, runId: artifactRun.id, retryOf: null, createdAt: time });
+    const job = service.nativeCronStore.createJob({
+      operationId: `job-${++operation}`,
+      name: "Keep until expiry",
+      enabled: false,
+      profileId: profile.id,
+      prompt: "private cron content",
+      workspace: root,
+      schedule: { kind: "every", everyMs: 86400000, anchorMs: time },
+      misfirePolicy: "latest",
+      maxCatchUp: 1,
+      overlapPolicy: "skip",
+      threadPolicy: "new",
+      threadId: null,
+      nextRunAt: null,
+      createdAt: time,
+    });
+    const board = service.nativeKanbanStore
+      .listBoards()
+      .find((item) => item.profileId === profile.id);
+    const card = service.nativeKanbanStore.createCard({
+      operationId: `card-${++operation}`,
+      boardId: board.id,
+      profileId: profile.id,
+      title: "Private card",
+      body: "Private instructions",
+      status: "backlog",
+      position: 0,
+      createdAt: time,
+    });
+    const operationHash = crypto
+      .createHash("sha256")
+      .update(`artifact-run-${++operation}`)
+      .digest("hex");
+    const intentHash = crypto
+      .createHash("sha256")
+      .update(JSON.stringify([card.id, root, null, time]))
+      .digest("hex");
+    const artifactRun = service.productStore.putWorkRun({
+      ...run,
+      id: `artifact-run-${operation}`,
+      idempotencyKey: `shoggoth:kanban:v2:${operationHash}:${time}:${intentHash}`,
+      source: "kanban",
+      sourceId: card.id,
+    });
+    service.nativeKanbanStore.linkCardRun({
+      operationId: `link-${++operation}`,
+      cardId: card.id,
+      runId: artifactRun.id,
+      retryOf: null,
+      createdAt: time,
+    });
     const storageKey = `artifacts/${crypto.createHash("sha256").update(profile.id).digest("hex")}`;
     const artifactFile = path.join(paths.stateDir, storageKey);
     fs.mkdirSync(path.dirname(artifactFile), { recursive: true, mode: 0o700 });
     fs.writeFileSync(artifactFile, "private artifact", { mode: 0o600 });
-    service.nativeKanbanStore.addArtifact({ operationId: `artifact-${++operation}`, cardId: card.id,
-      runId: artifactRun.id, name: "result.txt", kind: "file", mimeType: "text/plain", sizeBytes: 16,
-      sha256: crypto.createHash("sha256").update("private artifact").digest("hex"), storageKey, createdAt: time });
-    service.tokenUsageStore.record({ profileId: profile.id, runId: artifactRun.id, runtime: profile.runtime,
-      runtimeAccountId: profile.runtimeAccountId, agentId: profile.agentId, agentName: profile.name,
-      source: "chat", sourceId: session.sessionKey, threadId: "fixture-thread", turnId: "fixture-turn",
-      responseId: `response-${++operation}`, model: "fixture-model", provider: "fixture-provider",
-      usage: { totalTokens: 3, inputTokens: 1, cachedInputTokens: 0, cacheWriteInputTokens: 0,
-        outputTokens: 2, reasoningOutputTokens: 0 }, costUsd: 0.125, createdAt: time });
-    const binding = { runtime: profile.runtime, runtimeProfileId: profile.runtimeProfileId,
-      runtimeAccountId: profile.runtimeAccountId };
-    service.runtimeSessionOwnershipStore.claim({ ...binding, profileId: profile.id, sessionId: `native-${operation}`, workspace: root });
-    const computerDir = path.join(paths.computerArtifactsDir, crypto.createHash("sha256").update(profile.id).digest("hex").slice(0, 32));
-    const ledgerDir = path.join(paths.stateDir, "runtime-ledgers", profile.runtime, profile.runtimeProfileId);
+    service.nativeKanbanStore.addArtifact({
+      operationId: `artifact-${++operation}`,
+      cardId: card.id,
+      runId: artifactRun.id,
+      name: "result.txt",
+      kind: "file",
+      mimeType: "text/plain",
+      sizeBytes: 16,
+      sha256: crypto.createHash("sha256").update("private artifact").digest("hex"),
+      storageKey,
+      createdAt: time,
+    });
+    service.tokenUsageStore.record({
+      profileId: profile.id,
+      runId: artifactRun.id,
+      runtime: profile.runtime,
+      runtimeAccountId: profile.runtimeAccountId,
+      agentId: profile.agentId,
+      agentName: profile.name,
+      source: "chat",
+      sourceId: session.sessionKey,
+      threadId: "fixture-thread",
+      turnId: "fixture-turn",
+      responseId: `response-${++operation}`,
+      model: "fixture-model",
+      provider: "fixture-provider",
+      usage: {
+        totalTokens: 3,
+        inputTokens: 1,
+        cachedInputTokens: 0,
+        cacheWriteInputTokens: 0,
+        outputTokens: 2,
+        reasoningOutputTokens: 0,
+      },
+      costUsd: 0.125,
+      createdAt: time,
+    });
+    const binding = {
+      runtime: profile.runtime,
+      runtimeProfileId: profile.runtimeProfileId,
+      runtimeAccountId: profile.runtimeAccountId,
+    };
+    service.runtimeSessionOwnershipStore.claim({
+      ...binding,
+      profileId: profile.id,
+      sessionId: `native-${operation}`,
+      workspace: root,
+    });
+    const computerDir = path.join(
+      paths.computerArtifactsDir,
+      crypto.createHash("sha256").update(profile.id).digest("hex").slice(0, 32),
+    );
+    const ledgerDir = path.join(
+      paths.stateDir,
+      "runtime-ledgers",
+      profile.runtime,
+      profile.runtimeProfileId,
+    );
     for (const target of [computerDir, ledgerDir]) {
       fs.mkdirSync(target, { recursive: true, mode: 0o700 });
       fs.writeFileSync(path.join(target, "owned-data"), "private data", { mode: 0o600 });
@@ -269,16 +443,22 @@ async function main() {
     const params = { range: "all", backendId: "shoggoth" };
     const series = await backend._call("usage.series", params);
     const breakdown = await backend._call("usage.breakdown", params);
-    const agentIds = profiles.map(profile => profile.agentId).sort();
+    const agentIds = profiles.map((profile) => profile.agentId).sort();
     const totalTokens = 3 * profiles.length;
     assert.equal(series.totals.totalTokens, totalTokens);
     assert.equal(series.totals.totalCost, 0.125 * profiles.length);
-    assert.equal(series.daily.reduce((sum, day) => sum + day.totalTokens, 0), totalTokens);
+    assert.equal(
+      series.daily.reduce((sum, day) => sum + day.totalTokens, 0),
+      totalTokens,
+    );
     assert.equal(breakdown.totals.totalTokens, totalTokens);
-    assert.deepEqual(breakdown.bySource.map(row => row.id).sort(), agentIds);
-    assert.deepEqual(breakdown.topSessions.map(row => row.agentId).sort(), agentIds);
+    assert.deepEqual(breakdown.bySource.map((row) => row.id).sort(), agentIds);
+    assert.deepEqual(breakdown.topSessions.map((row) => row.agentId).sort(), agentIds);
     assert.equal(breakdown.byModel[0].totalTokens, totalTokens);
-    assert.equal(breakdown.modelDaily.reduce((sum, day) => sum + day.tokens, 0), totalTokens);
+    assert.equal(
+      breakdown.modelDaily.reduce((sum, day) => sum + day.tokens, 0),
+      totalTokens,
+    );
     assert.equal(breakdown.messages.user, profiles.length);
   };
   try {
@@ -296,10 +476,24 @@ async function main() {
     const outside = path.join(root, "workspace-file.txt");
     fs.writeFileSync(outside, "user workspace must survive");
     fs.symlinkSync(outside, path.join(dir(a), "external-link"));
-    const idea = service.inspirationStore.create({ operationId: `idea-${++operation}`, body: "Shared user note" });
-    const execution = service.inspirationStore.prepareExecution({ operationId: `execute-${++operation}`,
-      id: idea.id, expectedRevision: idea.revision, instruction: "Private instruction",
-      agentId: a.agentId, backendId: a.backendId, profileId: a.id, workspace: root }, () => true, dataA.session.sessionKey);
+    const idea = service.inspirationStore.create({
+      operationId: `idea-${++operation}`,
+      body: "Shared user note",
+    });
+    const execution = service.inspirationStore.prepareExecution(
+      {
+        operationId: `execute-${++operation}`,
+        id: idea.id,
+        expectedRevision: idea.revision,
+        instruction: "Private instruction",
+        agentId: a.agentId,
+        backendId: a.backendId,
+        profileId: a.id,
+        workspace: root,
+      },
+      () => true,
+      dataA.session.sessionKey,
+    );
     await assertUsage(a, b);
     await archive(a);
     await assertUsage(b);
@@ -317,17 +511,28 @@ async function main() {
     await assertUsage(a, b);
     assert.equal((await getFile(a, fileA)).path, privatePayload);
     assert.equal(service.agentArchiveRetention.entries[a.id], undefined);
-    assert.equal(service.agentArchiveRetention.timer, null, "real lifecycle restore cancels the last timer");
-    const interruptedEdit = service.productStore.beginMcpToolCall({ profileId: DEFAULT_AGENT_PROFILE_ID,
-      callId: crypto.randomUUID(), name: "native_agent_file_update", fingerprint: "a".repeat(64),
-      binding: { targetProfileId: a.id }, createdAt: time });
+    assert.equal(
+      service.agentArchiveRetention.timer,
+      null,
+      "real lifecycle restore cancels the last timer",
+    );
+    const interruptedEdit = service.productStore.beginMcpToolCall({
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      callId: crypto.randomUUID(),
+      name: "native_agent_file_update",
+      fingerprint: "a".repeat(64),
+      binding: { targetProfileId: a.id },
+      createdAt: time,
+    });
     await archive(a);
     assert.ok(service.agentArchiveRetention.entries[a.id].deleteAfter > firstDeadline);
     console.log("PASS seven-day boundary, restore cancellation and re-archive deadline");
 
     time = service.agentArchiveRetention.entries[a.id].deleteAfter;
     const purgeInspiration = service.inspirationStore.purgeProfile.bind(service.inspirationStore);
-    service.inspirationStore.purgeProfile = () => { throw new Error("injected cleanup failure"); };
+    service.inspirationStore.purgeProfile = () => {
+      throw new Error("injected cleanup failure");
+    };
     await assert.rejects(sweep, /injected cleanup failure/u);
     assert.equal(service.agentArchiveRetention.entries[a.id].phase, "purging");
     await assert.rejects(() => restore(a), { code: "AGENT_RETENTION_EXPIRED" });
@@ -350,7 +555,10 @@ async function main() {
     assert.equal(service.nativeKanbanStore.getBoard(dataA.board.id), null);
     assert.equal(service.nativeKanbanStore.getCard(dataA.card.id), null);
     assert.equal(service.productStore.getWorkRun(dataA.run.id), null);
-    assert.equal(service.inspirationStore.executions(idea.id).some((item) => item.id === execution.id), false);
+    assert.equal(
+      service.inspirationStore.executions(idea.id).some((item) => item.id === execution.id),
+      false,
+    );
     assert.equal(service.inspirationStore.get(idea.id).body, "Shared user note");
     assert.equal(service.tokenUsageStore.list({ profileId: a.id }).length, 0);
     await assertUsage(b);
@@ -363,13 +571,17 @@ async function main() {
     assert.ok(service.nativeKanbanStore.getCard(dataB.card.id));
     assert.equal(fs.readFileSync(path.join(dir(b), "manifest.json"), "utf8"), originalDefinition);
     assert.equal(service.agentArchiveRetention.entries[a.id], undefined);
-    console.log("PASS interrupted cleanup recovery, owned data deletion and other-Agent/shared-data isolation");
+    console.log(
+      "PASS interrupted cleanup recovery, owned data deletion and other-Agent/shared-data isolation",
+    );
 
     const interruptedFiles = await create("Finish deleting files after restart");
     const interruptedData = seed(interruptedFiles);
     await archive(interruptedFiles);
     time = service.agentArchiveRetention.entries[interruptedFiles.id].deleteAfter;
-    service.agentArchiveRetention._removeFiles = () => { throw new Error("injected file cleanup failure"); };
+    service.agentArchiveRetention._removeFiles = () => {
+      throw new Error("injected file cleanup failure");
+    };
     await assert.rejects(sweep, /injected file cleanup failure/u);
     assert.equal(service.productStore.getAgentProfile(interruptedFiles.id), null);
     assert.ok(fs.existsSync(dir(interruptedFiles)));
@@ -383,8 +595,8 @@ async function main() {
     const interruptedAnchor = await create("Finish recall-policy anchor after restart");
     service.memoryEngine.recallPolicy.assertReady(interruptedAnchor.id);
     service.memoryEngine.recallPolicy.assertReady(b.id);
-    const anchor = (profile) => path.join(paths.agentsDir,
-      ".recall-policy-installations", `${profile.id}.json`);
+    const anchor = (profile) =>
+      path.join(paths.agentsDir, ".recall-policy-installations", `${profile.id}.json`);
     assert.ok(fs.existsSync(anchor(interruptedAnchor)));
     assert.ok(fs.existsSync(anchor(b)));
     await archive(interruptedAnchor);
@@ -395,11 +607,17 @@ async function main() {
     await assert.rejects(sweep, /injected recall-policy anchor cleanup failure/u);
     assert.equal(service.productStore.getAgentProfile(interruptedAnchor.id), null);
     assert.equal(service.agentArchiveRetention.entries[interruptedAnchor.id].phase, "purging");
-    assert.ok(fs.existsSync(anchor(interruptedAnchor)), "failed finalizer leaves an outside-Profile anchor");
+    assert.ok(
+      fs.existsSync(anchor(interruptedAnchor)),
+      "failed finalizer leaves an outside-Profile anchor",
+    );
     await service.stop();
     await start();
-    assert.equal(fs.existsSync(anchor(interruptedAnchor)), false,
-      "startup resumes anchor cleanup before dropping the journal");
+    assert.equal(
+      fs.existsSync(anchor(interruptedAnchor)),
+      false,
+      "startup resumes anchor cleanup before dropping the journal",
+    );
     assert.equal(fs.existsSync(dir(interruptedAnchor)), false);
     assert.equal(service.agentArchiveRetention.entries[interruptedAnchor.id], undefined);
     assert.ok(fs.existsSync(anchor(b)), "another Agent's anchor remains intact");
@@ -418,13 +636,16 @@ async function main() {
     const originalFs = policy.fs;
     policy.fs = Object.assign(Object.create(originalFs), {
       fsyncSync(fd) {
-        if (fs.fstatSync(fd).isDirectory()) throw new Error("injected anchor directory fsync failure");
+        if (fs.fstatSync(fd).isDirectory())
+          throw new Error("injected anchor directory fsync failure");
         return originalFs.fsyncSync(fd);
       },
     });
     try {
       await assert.rejects(sweep, /injected anchor directory fsync failure/u);
-    } finally { policy.fs = originalFs; }
+    } finally {
+      policy.fs = originalFs;
+    }
     assert.equal(fs.existsSync(anchor(interruptedFsync)), false);
     assert.equal(service.agentArchiveRetention.entries[interruptedFsync.id].phase, "purging");
     assert.equal(service.memoryEngine.hosts.has(interruptedFsync.id), false);
@@ -447,7 +668,9 @@ async function main() {
     await start();
     assert.equal(service.agentArchiveRetention.entries[legacy.id].deleteAfter, time + WEEK);
     assert.equal(service.productStore.getAgentProfile(a.id), null);
-    console.log("PASS legacy archive grace period and deadlines surviving restart without resurrection");
+    console.log(
+      "PASS legacy archive grace period and deadlines surviving restart without resurrection",
+    );
 
     const hostile = await create("Unsafe path");
     await archive(hostile);
@@ -456,7 +679,10 @@ async function main() {
     fs.symlinkSync(dir(b), dir(hostile));
     time = service.agentArchiveRetention.entries[hostile.id].deleteAfter;
     await assert.rejects(sweep);
-    assert.ok(service.productStore.getAgentProfile(hostile.id), "path preflight precedes metadata deletion");
+    assert.ok(
+      service.productStore.getAgentProfile(hostile.id),
+      "path preflight precedes metadata deletion",
+    );
     assert.ok(fs.existsSync(path.join(dir(b), "manifest.json")));
     fs.unlinkSync(dir(hostile));
     fs.renameSync(parked, dir(hostile));
@@ -468,5 +694,11 @@ async function main() {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
-Promise.resolve().then(testLedgerTargets).then(testDeadlineScheduler).then(main)
-  .catch((error) => { console.error(error); process.exitCode = 1; });
+Promise.resolve()
+  .then(testLedgerTargets)
+  .then(testDeadlineScheduler)
+  .then(main)
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

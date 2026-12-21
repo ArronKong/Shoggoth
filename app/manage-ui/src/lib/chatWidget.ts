@@ -13,8 +13,15 @@ const BOARD_WIDGET_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const BACKEND_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CANVAS_PART_KEYS = new Set(["type", "preview", "rawText"]);
 const CANVAS_PREVIEW_KEYS = new Set([
-  "kind", "surface", "render", "viewId", "url", "title", "preferredHeight",
-  "sandbox", "boardWidgetName",
+  "kind",
+  "surface",
+  "render",
+  "viewId",
+  "url",
+  "title",
+  "preferredHeight",
+  "sandbox",
+  "boardWidgetName",
 ]);
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
@@ -23,11 +30,12 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string
 
 function decodedCanvasSegments(rawPath: string): string[] | null {
   if (
-    rawPath.length > 4_096
-    || !rawPath.startsWith(CANVAS_PREFIX)
-    || rawPath.includes("?")
-    || rawPath.includes("#")
-  ) return null;
+    rawPath.length > 4_096 ||
+    !rawPath.startsWith(CANVAS_PREFIX) ||
+    rawPath.includes("?") ||
+    rawPath.includes("#")
+  )
+    return null;
   const rawSegments = rawPath.slice(CANVAS_PREFIX.length).split("/");
   if (rawSegments.length < 2 || rawSegments.length > 32) return null;
   const decoded: string[] = [];
@@ -40,12 +48,14 @@ function decodedCanvasSegments(rawPath: string): string[] | null {
       return null;
     }
     if (
-      !segment
-      || segment.length > 255
-      || segment === "."
-      || segment === ".."
-      || /[\\/:\u0000-\u001f\u007f]/u.test(segment)
-    ) return null;
+      !segment ||
+      segment.length > 255 ||
+      segment === "." ||
+      segment === ".." ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character pattern
+      /[\\/:\u0000-\u001f\u007f]/u.test(segment)
+    )
+      return null;
     decoded.push(segment);
   }
   return decoded;
@@ -56,35 +66,44 @@ export function normalizeChatCanvasWidgetPart(raw: unknown): ChatCanvasWidgetPar
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const item = raw as Record<string, unknown>;
   if (
-    !hasOnlyKeys(item, CANVAS_PART_KEYS)
-    || item.type !== "canvas"
-    || !item.preview
-    || typeof item.preview !== "object"
-    || Array.isArray(item.preview)
+    !hasOnlyKeys(item, CANVAS_PART_KEYS) ||
+    item.type !== "canvas" ||
+    !item.preview ||
+    typeof item.preview !== "object" ||
+    Array.isArray(item.preview)
   ) {
     return null;
   }
   const preview = item.preview as Record<string, unknown>;
   if (
-    !hasOnlyKeys(preview, CANVAS_PREVIEW_KEYS)
-    || preview.kind !== "canvas"
-    || preview.surface !== "assistant_message"
-    || preview.render !== "url"
-    || typeof preview.viewId !== "string"
-    || !DOC_ID_RE.test(preview.viewId)
-    || typeof preview.url !== "string"
-  ) return null;
+    !hasOnlyKeys(preview, CANVAS_PREVIEW_KEYS) ||
+    preview.kind !== "canvas" ||
+    preview.surface !== "assistant_message" ||
+    preview.render !== "url" ||
+    typeof preview.viewId !== "string" ||
+    !DOC_ID_RE.test(preview.viewId) ||
+    typeof preview.url !== "string"
+  )
+    return null;
   const segments = decodedCanvasSegments(preview.url);
   if (!segments || segments[0] !== preview.viewId) return null;
   if (preview.sandbox !== undefined && preview.sandbox !== "scripts") return null;
-  if (preview.boardWidgetName !== undefined && (
-    typeof preview.boardWidgetName !== "string"
-    || !BOARD_WIDGET_NAME_RE.test(preview.boardWidgetName)
-  )) return null;
-  if (preview.title !== undefined && (typeof preview.title !== "string" || preview.title.length > 256)) return null;
-  if (preview.preferredHeight !== undefined && (
-    typeof preview.preferredHeight !== "number" || !Number.isFinite(preview.preferredHeight)
-  )) return null;
+  if (
+    preview.boardWidgetName !== undefined &&
+    (typeof preview.boardWidgetName !== "string" ||
+      !BOARD_WIDGET_NAME_RE.test(preview.boardWidgetName))
+  )
+    return null;
+  if (
+    preview.title !== undefined &&
+    (typeof preview.title !== "string" || preview.title.length > 256)
+  )
+    return null;
+  if (
+    preview.preferredHeight !== undefined &&
+    (typeof preview.preferredHeight !== "number" || !Number.isFinite(preview.preferredHeight))
+  )
+    return null;
   if (item.rawText !== undefined && typeof item.rawText !== "string") return null;
   return {
     type: "canvas",
@@ -95,24 +114,38 @@ export function normalizeChatCanvasWidgetPart(raw: unknown): ChatCanvasWidgetPar
       viewId: preview.viewId,
       url: preview.url,
       ...(preview.title !== undefined ? { title: preview.title } : {}),
-      ...(preview.preferredHeight !== undefined ? { preferredHeight: preview.preferredHeight } : {}),
-      ...(preview.boardWidgetName !== undefined ? { boardWidgetName: preview.boardWidgetName } : {}),
+      ...(preview.preferredHeight !== undefined
+        ? { preferredHeight: preview.preferredHeight }
+        : {}),
+      ...(preview.boardWidgetName !== undefined
+        ? { boardWidgetName: preview.boardWidgetName }
+        : {}),
     },
     ...(typeof item.rawText === "string" ? { rawText: item.rawText.slice(0, 4_000) } : {}),
   };
 }
 
 /** Collect Canvas items from cumulative live content without retaining unknown fields. */
-export function normalizeChatCanvasWidgetParts(content: unknown): Array<ChatCanvasWidgetPart | null> {
+export function normalizeChatCanvasWidgetParts(
+  content: unknown,
+): Array<ChatCanvasWidgetPart | null> {
   const items = Array.isArray(content)
     ? content
-    : content && typeof content === "object" && !Array.isArray(content)
-      && (content as { type?: unknown }).type === "canvas"
+    : content &&
+        typeof content === "object" &&
+        !Array.isArray(content) &&
+        (content as { type?: unknown }).type === "canvas"
       ? [content]
       : [];
   const parts: Array<ChatCanvasWidgetPart | null> = [];
   for (const item of items) {
-    if (!item || typeof item !== "object" || Array.isArray(item) || (item as { type?: unknown }).type !== "canvas") continue;
+    if (
+      !item ||
+      typeof item !== "object" ||
+      Array.isArray(item) ||
+      (item as { type?: unknown }).type !== "canvas"
+    )
+      continue;
     parts.push(normalizeChatCanvasWidgetPart(item));
   }
   return parts;
@@ -124,7 +157,10 @@ export function buildChatWidgetUrl(backendId: string, canvasPath: string): strin
 }
 
 export function clampChatWidgetHeight(value: unknown): number {
-  const height = typeof value === "number" && Number.isFinite(value) ? Math.ceil(value) : CHAT_WIDGET_DEFAULT_HEIGHT;
+  const height =
+    typeof value === "number" && Number.isFinite(value)
+      ? Math.ceil(value)
+      : CHAT_WIDGET_DEFAULT_HEIGHT;
   return Math.min(CHAT_WIDGET_MAX_HEIGHT, Math.max(CHAT_WIDGET_MIN_HEIGHT, height));
 }
 
@@ -137,10 +173,10 @@ export interface ChatWidgetPinSpec {
 export function chatWidgetPinSpec(part: ChatCanvasWidgetPart | null): ChatWidgetPinSpec | null {
   const name = part?.preview.boardWidgetName;
   const docId = part?.preview.viewId;
-  return typeof name === "string"
-    && BOARD_WIDGET_NAME_RE.test(name)
-    && typeof docId === "string"
-    && DOC_ID_RE.test(docId)
+  return typeof name === "string" &&
+    BOARD_WIDGET_NAME_RE.test(name) &&
+    typeof docId === "string" &&
+    DOC_ID_RE.test(docId)
     ? { name, docId }
     : null;
 }
@@ -153,8 +189,17 @@ export interface ChatWidgetPromptContext {
 }
 
 /** Fail closed before an untrusted widget prompt reaches ChatPage's ordinary send gate. */
-export function normalizeChatWidgetPrompt(raw: unknown, context: ChatWidgetPromptContext): string | null {
-  if (!context.documentVisible || !context.documentFocused || !context.frameFocused || !context.userActivated) return null;
+export function normalizeChatWidgetPrompt(
+  raw: unknown,
+  context: ChatWidgetPromptContext,
+): string | null {
+  if (
+    !context.documentVisible ||
+    !context.documentFocused ||
+    !context.frameFocused ||
+    !context.userActivated
+  )
+    return null;
   if (typeof raw !== "string") return null;
   const text = raw.trim();
   if (!text || text.length > CHAT_WIDGET_PROMPT_MAX_CHARS || text.startsWith("/")) return null;

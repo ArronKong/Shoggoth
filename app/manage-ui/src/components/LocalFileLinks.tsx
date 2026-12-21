@@ -19,8 +19,13 @@ export default function LocalFileLinks() {
           event.preventDefault();
           void revealManagedAgentFile(file.backend, file.agentId, file.fileId).catch((error) => {
             const code = error instanceof ApiError ? error.code : undefined;
-            toast.error(code ? t(`agents.managedFiles.errors.${code}`, { defaultValue: t("agents.managedFiles.unavailable") })
-              : t("agents.managedFiles.unavailable"));
+            toast.error(
+              code
+                ? t(`agents.managedFiles.errors.${code}`, {
+                    defaultValue: t("agents.managedFiles.unavailable"),
+                  })
+                : t("agents.managedFiles.unavailable"),
+            );
           });
           return;
         }
@@ -34,7 +39,11 @@ export default function LocalFileLinks() {
         const ref = params.get("ref") || "";
         if (!backend || !key || !ref) return;
         void revealSessionFile(backend, key, ref).catch((error) => {
-          toast.error(t("chat.artifactsRevealFailed", { msg: error instanceof Error ? error.message : String(error) }));
+          toast.error(
+            t("chat.artifactsRevealFailed", {
+              msg: error instanceof Error ? error.message : String(error),
+            }),
+          );
         });
         return;
       }
@@ -42,10 +51,18 @@ export default function LocalFileLinks() {
       if (!anchor) return;
       event.preventDefault();
       let filePath = "";
-      try { filePath = decodeURIComponent(anchor.dataset.localPath || ""); } catch { /* invalid markers stay inert */ }
+      try {
+        filePath = decodeURIComponent(anchor.dataset.localPath || "");
+      } catch {
+        /* invalid markers stay inert */
+      }
       if (!filePath) return;
       void revealPath(filePath).catch((error) => {
-        toast.error(t("chat.artifactsRevealFailed", { msg: error instanceof Error ? error.message : String(error) }));
+        toast.error(
+          t("chat.artifactsRevealFailed", {
+            msg: error instanceof Error ? error.message : String(error),
+          }),
+        );
       });
     };
     document.addEventListener("click", onClick);

@@ -1,6 +1,12 @@
 "use strict";
 
-const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, ENVELOPE_BYTES, fitsToolResult } = require("./runtime-capacity");
+const {
+  MESSAGE_BYTES,
+  LARGE_RESULT_BYTES,
+  MEDIA_BYTES,
+  ENVELOPE_BYTES,
+  fitsToolResult,
+} = require("./runtime-capacity");
 
 // A separate native-event field carries the bounded original. UI snapshots
 // keep their existing limits. Conversation originals retain user information;
@@ -13,8 +19,13 @@ function contextToolContent(value) {
     const bytes = Buffer.byteLength(JSON.stringify(content));
     if (typeof content?.text === "string") {
       if (Buffer.byteLength(content.text) > MESSAGE_BYTES || bytes > LARGE_RESULT_BYTES) return {};
-    } else if (result ? !fitsToolResult(bytes, content.output) : bytes > MESSAGE_BYTES - ENVELOPE_BYTES) return {};
+    } else if (
+      result ? !fitsToolResult(bytes, content.output) : bytes > MESSAGE_BYTES - ENVELOPE_BYTES
+    )
+      return {};
     return { contextTool: content };
-  } catch { return {}; }
+  } catch {
+    return {};
+  }
 }
 module.exports = { contextToolContent };

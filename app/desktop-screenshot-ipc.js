@@ -4,15 +4,18 @@ const { MAX_MEDIA_BYTES } = require("./agent-service/inspiration-media");
 
 const CAPTURE_CHANNEL = "shoggoth:screen-capture:capture";
 const OPEN_SETTINGS_CHANNEL = "shoggoth:screen-capture:open-settings";
-const SCREEN_RECORDING_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+const SCREEN_RECORDING_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 const DEFAULT_HIDE_DELAY_MS = 220;
 const DEFAULT_FULLSCREEN_HIDE_DELAY_MS = 400;
 const MAX_FALLBACK_WIDTH = 2560;
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function isUsableWindow(window) {
-  return Boolean(window && !window.isDestroyed?.() && window.webContents && !window.webContents.isDestroyed?.());
+  return Boolean(
+    window && !window.isDestroyed?.() && window.webContents && !window.webContents.isDestroyed?.(),
+  );
 }
 
 function isVisibleWindow(window) {
@@ -22,17 +25,29 @@ function isVisibleWindow(window) {
 function resolveTargetDisplay(screen, owner) {
   try {
     const bounds = owner?.getBounds?.();
-    if (bounds && bounds.width > 0 && bounds.height > 0 && typeof screen?.getDisplayMatching === "function") {
+    if (
+      bounds &&
+      bounds.width > 0 &&
+      bounds.height > 0 &&
+      typeof screen?.getDisplayMatching === "function"
+    ) {
       const matched = screen.getDisplayMatching(bounds);
       if (matched) return matched;
     }
-  } catch { /* fall through to cursor/primary display */ }
+  } catch {
+    /* fall through to cursor/primary display */
+  }
   try {
-    if (typeof screen?.getCursorScreenPoint === "function" && typeof screen?.getDisplayNearestPoint === "function") {
+    if (
+      typeof screen?.getCursorScreenPoint === "function" &&
+      typeof screen?.getDisplayNearestPoint === "function"
+    ) {
       const nearest = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       if (nearest) return nearest;
     }
-  } catch { /* fall through to primary display */ }
+  } catch {
+    /* fall through to primary display */
+  }
   try {
     return typeof screen?.getPrimaryDisplay === "function" ? screen.getPrimaryDisplay() : null;
   } catch {
@@ -54,20 +69,24 @@ function selectDisplaySource(sources, targetDisplay, screen) {
   if (!Array.isArray(sources) || !sources.length) return null;
   if (targetDisplay?.id !== undefined && targetDisplay?.id !== null) {
     const expectedId = String(targetDisplay.id);
-    const byId = sources.find(source => source && String(source.display_id ?? "") === expectedId);
+    const byId = sources.find((source) => source && String(source.display_id ?? "") === expectedId);
     if (byId) return byId;
     try {
       const displays = typeof screen?.getAllDisplays === "function" ? screen.getAllDisplays() : [];
-      const index = displays.findIndex(item => item && String(item.id) === expectedId);
+      const index = displays.findIndex((item) => item && String(item.id) === expectedId);
       if (index >= 0 && sources[index]) return sources[index];
-    } catch { /* fall back to first screen source */ }
+    } catch {
+      /* fall back to first screen source */
+    }
   }
   return sources[0];
 }
 
 function toUint8Array(buffer) {
   if (!buffer || !buffer.byteLength) return null;
-  return new Uint8Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
+  return new Uint8Array(
+    buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+  );
 }
 
 function encodeThumbnail(thumbnail, maxBytes = MAX_MEDIA_BYTES) {
@@ -85,7 +104,10 @@ function encodeThumbnail(thumbnail, maxBytes = MAX_MEDIA_BYTES) {
     }
     if (typeof thumbnail.resize === "function") {
       const size = thumbnail.getSize?.();
-      const targetWidth = size?.width > MAX_FALLBACK_WIDTH ? MAX_FALLBACK_WIDTH : Math.max(1, Math.round((size?.width || MAX_FALLBACK_WIDTH) * 0.75));
+      const targetWidth =
+        size?.width > MAX_FALLBACK_WIDTH
+          ? MAX_FALLBACK_WIDTH
+          : Math.max(1, Math.round((size?.width || MAX_FALLBACK_WIDTH) * 0.75));
       const resized = thumbnail.resize({ width: targetWidth });
       const jpeg = toUint8Array(resized?.toJPEG?.(82));
       if (jpeg && jpeg.byteLength <= maxBytes) {
@@ -117,11 +139,11 @@ function registerDesktopScreenshotIpc({
   let capturing = false;
   let disposed = false;
 
-  const trustedWindow = event => {
+  const trustedWindow = (event) => {
     const wc = event?.sender;
     if (!wc || wc.isDestroyed?.() || event.senderFrame !== wc.mainFrame) return null;
     const windows = [getMainWindow?.(), getDesktopWindow?.()].filter(isUsableWindow);
-    const owner = windows.find(window => window.webContents === wc);
+    const owner = windows.find((window) => window.webContents === wc);
     if (!owner) return null;
     try {
       return new URL(wc.getURL()).origin === new URL(getUiOrigin()).origin ? owner : null;
@@ -131,7 +153,8 @@ function registerDesktopScreenshotIpc({
   };
 
   const ensureScreenPermission = async () => {
-    if (platform !== "darwin" || typeof systemPreferences?.getMediaAccessStatus !== "function") return true;
+    if (platform !== "darwin" || typeof systemPreferences?.getMediaAccessStatus !== "function")
+      return true;
     const status = systemPreferences.getMediaAccessStatus("screen");
     if (status === "granted") return true;
     // On macOS, CGPreflightScreenCaptureAccess maps both first-run and denied to
@@ -139,8 +162,13 @@ function registerDesktopScreenshotIpc({
     // Settings and displays macOS's prompt when still undetermined.
     if (status !== "restricted" && typeof desktopCapturer?.getSources === "function") {
       try {
-        await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } });
-      } catch { /* fall through to re-check status */ }
+        await desktopCapturer.getSources({
+          types: ["screen"],
+          thumbnailSize: { width: 1, height: 1 },
+        });
+      } catch {
+        /* fall through to re-check status */
+      }
     }
     return systemPreferences.getMediaAccessStatus("screen") === "granted";
   };
@@ -150,7 +178,8 @@ function registerDesktopScreenshotIpc({
     if (!owner) throw new Error("Untrusted screen capture request");
     if (args.length) return { ok: false, error: "captureFailed" };
     if (disposed || capturing) return { ok: false, error: "busy" };
-    if (typeof desktopCapturer?.getSources !== "function") return { ok: false, error: "unsupported" };
+    if (typeof desktopCapturer?.getSources !== "function")
+      return { ok: false, error: "unsupported" };
 
     capturing = true;
     let hiddenMain = false;
@@ -164,7 +193,11 @@ function registerDesktopScreenshotIpc({
     try {
       const allowed = await ensureScreenPermission();
       if (!allowed) return { ok: false, error: "permissionDenied" };
-      if (disposed || trustedWindow(event) !== owner || owner.webContents.mainFrame !== ownerFrame) {
+      if (
+        disposed ||
+        trustedWindow(event) !== owner ||
+        owner.webContents.mainFrame !== ownerFrame
+      ) {
         return { ok: false, error: "canceled" };
       }
 
@@ -173,7 +206,8 @@ function registerDesktopScreenshotIpc({
 
       const mainVisible = isVisibleWindow(mainWindow);
       const desktopVisible = isVisibleWindow(desktopWindow);
-      const ownerFullScreen = platform === "darwin" && !ownerIsDesktop && owner.isFullScreen?.() === true;
+      const ownerFullScreen =
+        platform === "darwin" && !ownerIsDesktop && owner.isFullScreen?.() === true;
 
       if (desktopVisible) {
         if (typeof suspendDesktopWindow === "function") {
@@ -192,13 +226,21 @@ function registerDesktopScreenshotIpc({
         hiddenMain = true;
       }
 
-      const waitMs = usedAppHide ? fullscreenHideDelayMs : (hiddenMain || hiddenDesktop ? hideDelayMs : 0);
+      const waitMs = usedAppHide
+        ? fullscreenHideDelayMs
+        : hiddenMain || hiddenDesktop
+          ? hideDelayMs
+          : 0;
       if (waitMs > 0) await delay(waitMs);
 
       const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize });
       const source = selectDisplaySource(sources, targetDisplay, screen);
       const encoded = encodeThumbnail(source?.thumbnail, maxBytes);
-      if (disposed || trustedWindow(event) !== owner || owner.webContents.mainFrame !== ownerFrame) {
+      if (
+        disposed ||
+        trustedWindow(event) !== owner ||
+        owner.webContents.mainFrame !== ownerFrame
+      ) {
         return { ok: false, error: "canceled" };
       }
       return encoded;
@@ -207,33 +249,46 @@ function registerDesktopScreenshotIpc({
     } finally {
       try {
         if (usedAppHide && typeof app?.show === "function") app.show();
-      } catch { /* best-effort restore */ }
+      } catch {
+        /* best-effort restore */
+      }
       // Restore background Shoggoth windows first, then restore and focus the caller.
       if (ownerIsDesktop) {
         if (hiddenMain && isUsableWindow(mainWindow)) {
           try {
             if (typeof mainWindow.showInactive === "function") mainWindow.showInactive();
             else mainWindow.show();
-          } catch { /* best-effort restore */ }
+          } catch {
+            /* best-effort restore */
+          }
         }
         if (hiddenDesktop) {
           try {
             if (typeof restoreDesktopWindow === "function") restoreDesktopWindow(true);
-            else if (isUsableWindow(desktopWindow)) { desktopWindow.showInactive?.(); desktopWindow.focus?.(); }
-          } catch { /* best-effort restore */ }
+            else if (isUsableWindow(desktopWindow)) {
+              desktopWindow.showInactive?.();
+              desktopWindow.focus?.();
+            }
+          } catch {
+            /* best-effort restore */
+          }
         }
       } else {
         if (hiddenDesktop) {
           try {
             if (typeof restoreDesktopWindow === "function") restoreDesktopWindow(false);
             else if (isUsableWindow(desktopWindow)) desktopWindow.showInactive?.();
-          } catch { /* best-effort restore */ }
+          } catch {
+            /* best-effort restore */
+          }
         }
         if (hiddenMain && isUsableWindow(mainWindow)) {
           try {
             mainWindow.show();
             mainWindow.focus();
-          } catch { /* best-effort restore */ }
+          } catch {
+            /* best-effort restore */
+          }
         }
       }
       capturing = false;
@@ -243,7 +298,8 @@ function registerDesktopScreenshotIpc({
   ipcMain.handle(OPEN_SETTINGS_CHANNEL, async (event, ...args) => {
     const owner = trustedWindow(event);
     if (!owner) throw new Error("Untrusted screen settings request");
-    if (args.length || platform !== "darwin" || typeof shell?.openExternal !== "function") return false;
+    if (args.length || platform !== "darwin" || typeof shell?.openExternal !== "function")
+      return false;
     try {
       await shell.openExternal(SCREEN_RECORDING_SETTINGS_URL);
       return true;

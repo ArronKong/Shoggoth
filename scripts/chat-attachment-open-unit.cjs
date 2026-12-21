@@ -3,11 +3,18 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { test } = require("node:test");
 const { startStaticServer } = require("../app/static-server");
-const { createChatAttachmentRevealer, validAttachmentName, MAX_OPEN_ATTACHMENT_BYTES } = require("../app/chat-attachment-open");
+const {
+  createChatAttachmentRevealer,
+  validAttachmentName,
+  MAX_OPEN_ATTACHMENT_BYTES,
+} = require("../app/chat-attachment-open");
 
 test("private attachment copies preserve bytes, separate same-name files, and clean up", async (t) => {
   const paths = [];
-  const opener = createChatAttachmentRevealer(async (file) => { paths.push(file); return true; });
+  const opener = createChatAttachmentRevealer(async (file) => {
+    paths.push(file);
+    return true;
+  });
   t.after(() => opener.dispose());
   const bytes = Buffer.from([0, 255, 127, 42]);
   await opener.reveal("中文 附件.md", bytes);
@@ -21,7 +28,10 @@ test("private attachment copies preserve bytes, separate same-name files, and cl
     assert.equal(validAttachmentName(name), false);
     await assert.rejects(opener.reveal(name, bytes), /Invalid attachment/);
   }
-  await assert.rejects(opener.reveal("large.bin", Buffer.alloc(MAX_OPEN_ATTACHMENT_BYTES + 1)), /Invalid attachment/);
+  await assert.rejects(
+    opener.reveal("large.bin", Buffer.alloc(MAX_OPEN_ATTACHMENT_BYTES + 1)),
+    /Invalid attachment/,
+  );
   opener.dispose();
   assert.ok(paths.every((file) => !fs.existsSync(file)));
 });
@@ -29,14 +39,26 @@ test("private attachment copies preserve bytes, separate same-name files, and cl
 test("attachment routes only reveal exact bytes, report failures, and retain origin protection", async (t) => {
   const opened = [];
   const directOpens = [];
-  const server = await startStaticServer(0, { registry: {}, hostOps: {
-    reveal: async (file) => { opened.push({ file, bytes: fs.readFileSync(file) }); return !file.endsWith("failed.md"); },
-    openPath: async (file) => { directOpens.push(file); return ""; },
-  } });
-  t.after(() => server.close());
-  const post = (name, body, headers = {}, route = "reveal-attachment") => fetch(`${server.url}/__api/host/${route}?name=${encodeURIComponent(name)}`, {
-    method: "POST", body, headers: { "Content-Type": "application/octet-stream", ...headers },
+  const server = await startStaticServer(0, {
+    registry: {},
+    hostOps: {
+      reveal: async (file) => {
+        opened.push({ file, bytes: fs.readFileSync(file) });
+        return !file.endsWith("failed.md");
+      },
+      openPath: async (file) => {
+        directOpens.push(file);
+        return "";
+      },
+    },
   });
+  t.after(() => server.close());
+  const post = (name, body, headers = {}, route = "reveal-attachment") =>
+    fetch(`${server.url}/__api/host/${route}?name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      body,
+      headers: { "Content-Type": "application/octet-stream", ...headers },
+    });
   const bytes = Buffer.from("# 文档\n\0exact bytes");
   assert.equal((await post("需求.md", bytes)).status, 200);
   assert.deepEqual(opened[0].bytes, bytes);
@@ -48,18 +70,28 @@ test("attachment routes only reveal exact bytes, report failures, and retain ori
   assert.equal(opened.length, 2);
   assert.equal((await post("需求.md", bytes, {}, "open-attachment")).status, 200);
   assert.equal(opened[2].file, opened[0].file, "legacy clients also reveal the same copy");
-  assert.deepEqual(directOpens, [], "never launch a default application, including on reveal failure");
+  assert.deepEqual(
+    directOpens,
+    [],
+    "never launch a default application, including on reveal failure",
+  );
   await server.close();
   assert.ok(opened.every(({ file }) => !fs.existsSync(file)));
 });
 
 test("attachments cannot fall back to a default application when Finder is unavailable", async (t) => {
-  const server = await startStaticServer(0, { registry: {}, hostOps: {
-    openPath: async () => assert.fail("must not directly open an attachment"),
-  } });
+  const server = await startStaticServer(0, {
+    registry: {},
+    hostOps: {
+      openPath: async () => assert.fail("must not directly open an attachment"),
+    },
+  });
   t.after(() => server.close());
   for (const route of ["reveal-attachment", "open-attachment"]) {
-    const response = await fetch(`${server.url}/__api/host/${route}?name=report.txt`, { method: "POST", body: "report" });
+    const response = await fetch(`${server.url}/__api/host/${route}?name=report.txt`, {
+      method: "POST",
+      body: "report",
+    });
     assert.equal(response.status, 501);
   }
 });

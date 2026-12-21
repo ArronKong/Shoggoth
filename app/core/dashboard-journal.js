@@ -27,13 +27,34 @@ function sanitizeReason(reason) {
 }
 
 const MAX_KANBAN_EVENTS_PER_KEY = 2000;
-const CHAT_FAILURE_CODES = new Set(["rate_limit", "auth", "billing", "connection", "reasoning_effort", "format_error", "model_not_found", "empty", "error"]);
-const validChatFailure = row => row && CHAT_FAILURE_CODES.has(row.code)
-  && Number.isSafeInteger(row.at) && row.at > 0 && Number.isSafeInteger(row.userAt) && row.userAt >= 0
-  && (row.userRowId === null || Number.isSafeInteger(row.userRowId) && row.userRowId > 0);
+const CHAT_FAILURE_CODES = new Set([
+  "rate_limit",
+  "auth",
+  "billing",
+  "connection",
+  "reasoning_effort",
+  "format_error",
+  "model_not_found",
+  "empty",
+  "error",
+]);
+const validChatFailure = (row) =>
+  row &&
+  CHAT_FAILURE_CODES.has(row.code) &&
+  Number.isSafeInteger(row.at) &&
+  row.at > 0 &&
+  Number.isSafeInteger(row.userAt) &&
+  row.userAt >= 0 &&
+  (row.userRowId === null || (Number.isSafeInteger(row.userRowId) && row.userRowId > 0));
 
 function emptyState() {
-  return { version: VERSION, health: { lastStates: {}, events: [] }, kanbanCursors: {}, kanbanEvents: {}, chatFailures: {} };
+  return {
+    version: VERSION,
+    health: { lastStates: {}, events: [] },
+    kanbanCursors: {},
+    kanbanEvents: {},
+    chatFailures: {},
+  };
 }
 
 function createDashboardJournal(filePath, { now = Date.now } = {}) {
@@ -51,13 +72,24 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
           lastStates: (parsed.health && parsed.health.lastStates) || {},
           events: Array.isArray(parsed.health && parsed.health.events) ? parsed.health.events : [],
         },
-        kanbanCursors: parsed.kanbanCursors && typeof parsed.kanbanCursors === "object" ? parsed.kanbanCursors : {},
-        kanbanEvents: parsed.kanbanEvents && typeof parsed.kanbanEvents === "object" ? parsed.kanbanEvents : {},
+        kanbanCursors:
+          parsed.kanbanCursors && typeof parsed.kanbanCursors === "object"
+            ? parsed.kanbanCursors
+            : {},
+        kanbanEvents:
+          parsed.kanbanEvents && typeof parsed.kanbanEvents === "object" ? parsed.kanbanEvents : {},
         // Only typed diagnostics survive a restart. Provider error text and
         // user/tool content may contain credentials and never enter this file.
-        chatFailures: Object.fromEntries(Object.entries(parsed.chatFailures || {}).filter(([key, row]) =>
-          /^[a-f0-9]{64}$/u.test(key) && validChatFailure(row)).sort((a, b) => b[1].at - a[1].at).slice(0, 256).map(([key, row]) =>
-          [key, { code: row.code, at: row.at, userAt: row.userAt, userRowId: row.userRowId }])),
+        chatFailures: Object.fromEntries(
+          Object.entries(parsed.chatFailures || {})
+            .filter(([key, row]) => /^[a-f0-9]{64}$/u.test(key) && validChatFailure(row))
+            .sort((a, b) => b[1].at - a[1].at)
+            .slice(0, 256)
+            .map(([key, row]) => [
+              key,
+              { code: row.code, at: row.at, userAt: row.userAt, userRowId: row.userRowId },
+            ]),
+        ),
       };
     }
   } catch (err) {
@@ -65,7 +97,9 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
       try {
         fs.renameSync(filePath, `${filePath}.corrupt-${now()}`);
         console.warn(`[dashboard-journal] corrupt file backed up: ${filePath}`);
-      } catch { /* 备份失败也继续空状态 */ }
+      } catch {
+        /* 备份失败也继续空状态 */
+      }
     }
   }
 
@@ -80,8 +114,12 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
     events.sort((a, b) => a.at - b.at);
     if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
     state.health.events = events;
-    state.chatFailures = Object.fromEntries(Object.entries(state.chatFailures)
-      .filter(([, row]) => row.at >= cutoff).sort((a, b) => b[1].at - a[1].at).slice(0, 256));
+    state.chatFailures = Object.fromEntries(
+      Object.entries(state.chatFailures)
+        .filter(([, row]) => row.at >= cutoff)
+        .sort((a, b) => b[1].at - a[1].at)
+        .slice(0, 256),
+    );
   }
 
   function flush() {
@@ -94,7 +132,9 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
     } catch (err) {
       if (!warnedWriteFailure) {
         warnedWriteFailure = true;
-        console.warn(`[dashboard-journal] write failed (degrading to memory-only): ${err?.message || err}`);
+        console.warn(
+          `[dashboard-journal] write failed (degrading to memory-only): ${err?.message || err}`,
+        );
       }
     }
   }
@@ -102,7 +142,12 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
   return {
     recordChatFailure(key, row) {
       if (!/^[a-f0-9]{64}$/u.test(key) || !validChatFailure(row)) return;
-      state.chatFailures[key] = { code: row.code, at: row.at, userAt: row.userAt, userRowId: row.userRowId };
+      state.chatFailures[key] = {
+        code: row.code,
+        at: row.at,
+        userAt: row.userAt,
+        userRowId: row.userRowId,
+      };
       flush();
     },
 
@@ -131,7 +176,11 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
         if (last && last.state === t.state) continue; // 无变化
         if (!last && t.state === "connected") {
           // 首次正常静默，只记基线
-          state.health.lastStates[t.targetId] = { state: t.state, targetType: t.targetType, backendId: t.backendId };
+          state.health.lastStates[t.targetId] = {
+            state: t.state,
+            targetType: t.targetType,
+            backendId: t.backendId,
+          };
           dirty = true;
           continue;
         }
@@ -144,9 +193,14 @@ function createDashboardJournal(filePath, { now = Date.now } = {}) {
         };
         const reason = sanitizeReason(t.reason);
         if (reason && t.state === "disconnected") event.reason = reason;
-        if (last && restoredTargets.has(t.targetId) && firstConfirm) event.detectedAfterRestart = true;
+        if (last && restoredTargets.has(t.targetId) && firstConfirm)
+          event.detectedAfterRestart = true;
         state.health.events.push(event);
-        state.health.lastStates[t.targetId] = { state: t.state, targetType: t.targetType, backendId: t.backendId };
+        state.health.lastStates[t.targetId] = {
+          state: t.state,
+          targetType: t.targetType,
+          backendId: t.backendId,
+        };
         emitted.push(event);
         dirty = true;
       }

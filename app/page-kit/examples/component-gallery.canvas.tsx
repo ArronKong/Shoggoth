@@ -113,11 +113,7 @@ export default function App() {
     review: "验收",
   };
 
-  const stepCopy = [
-    "选择示例范围",
-    "预览示例结果",
-    "确认只切换视图，不写入数据",
-  ];
+  const stepCopy = ["选择示例范围", "预览示例结果", "确认只切换视图，不写入数据"];
 
   const countRows = [
     ["示例甲", "12", "8"],
@@ -161,12 +157,11 @@ export default function App() {
           { label: "数据来源标记", id: "sources" },
         ]}
       />
-      <Callout tone="info">
-        所有示例使用本地数据。可以直接试用切换、输入、确认和媒体播放。
-      </Callout>
+      <Callout tone="info">所有示例使用本地数据。可以直接试用切换、输入、确认和媒体播放。</Callout>
       <Section heading="页面骨架" id="shell">
         <Text>
-          整页由 `Page` 包裹，标题、摘要、中文语言和宽版宽度都写在页面属性上。`TableOfContents` 在摘要之后列出各节。`Section` 提供分节标题，`Text` 写说明，开篇的提示是 `Callout`。
+          整页由 `Page` 包裹，标题、摘要、中文语言和宽版宽度都写在页面属性上。`TableOfContents`
+          在摘要之后列出各节。`Section` 提供分节标题，`Text` 写说明，开篇的提示是 `Callout`。
         </Text>
         <Divider />
         <Text>`Divider` 用在没有新标题、但需要分开两段内容的时候。</Text>
@@ -204,9 +199,7 @@ export default function App() {
             { title: "试用清单", detail: "点一下条目即可勾选，再点一次取消。" },
           ]}
         />
-        <Text>
-          `Checklist` 支持逐项勾选。重新打开同一版本，可继续上次的进度。
-        </Text>
+        <Text>`Checklist` 支持逐项勾选。重新打开同一版本，可继续上次的进度。</Text>
         <Checklist
           items={[
             { text: "查看页面骨架", done: true, meta: "页面骨架" },
@@ -297,12 +290,7 @@ width: wide`}</CodeBlock>
         <Text>`Avatar` 是单人首字母头像，`AvatarStack` 是多人叠放。人名均为虚构。</Text>
         <Avatar name="林小秋" size={32} />
         <AvatarStack
-          people={[
-            { name: "林小秋" },
-            { name: "周南" },
-            { name: "陈一鸣" },
-            { name: "苏晚" },
-          ]}
+          people={[{ name: "林小秋" }, { name: "周南" }, { name: "陈一鸣" }, { name: "苏晚" }]}
           max={3}
           size={32}
           label="示例成员"
@@ -312,19 +300,14 @@ width: wide`}</CodeBlock>
           columns={["成员", "角色"]}
           rows={[
             [<Avatar name="林小秋" size={24} />, "示例负责人"],
-            [
-              <AvatarStack
-                people={[{ name: "周南" }, { name: "陈一鸣" }]}
-                size={24}
-              />,
-              "示例协作",
-            ],
+            [<AvatarStack people={[{ name: "周南" }, { name: "陈一鸣" }]} size={24} />, "示例协作"],
           ]}
         />
       </Section>
       <Section heading="布局与控件" id="controls">
         <Text>
-          `Grid` 把块并排，窄屏会折成一列。下面的分段、输入和按钮只改变本页看到的文字，不会写入数据。
+          `Grid`
+          把块并排，窄屏会折成一列。下面的分段、输入和按钮只改变本页看到的文字，不会写入数据。
         </Text>
         <Text>`Segmented`：在示例计数和占比之间切换表格。</Text>
         <Segmented
@@ -359,9 +342,7 @@ width: wide`}</CodeBlock>
         </Text>
         <Toggle label="显示补充说明" value={showExtra} onChange={setShowExtra} />
         {showExtra ? (
-          <Text>
-            这是由 `Toggle` 打开的补充说明，关闭后只是不再显示，没有保存任何设置。
-          </Text>
+          <Text>这是由 `Toggle` 打开的补充说明，关闭后只是不再显示，没有保存任何设置。</Text>
         ) : null}
         <Text>`Checkbox` 是只读状态，截至 2026 年 11 月 28 日（北京时间）。</Text>
         <Checkbox label="示例核对已完成，截至 2026 年 11 月 28 日" value={true} />
@@ -407,7 +388,8 @@ width: wide`}</CodeBlock>
       </Section>
       <Section heading="图表" id="charts">
         <Text>
-          `Bars` 和 `Columns` 适合少量可比数值，放在两列网格里，避免在宽页上被拉得过宽。数据均为虚构。
+          `Bars` 和 `Columns`
+          适合少量可比数值，放在两列网格里，避免在宽页上被拉得过宽。数据均为虚构。
         </Text>
         <Grid columns={2}>
           <Bars
@@ -610,7 +592,8 @@ width: wide`}</CodeBlock>
       </Section>
       <Section heading="公式" id="math">
         <Text>
-          `Equation` 是独立一行的展示公式。下面 (1) 用到 `Frac`、`Pow`、`Sqrt`；第二行用到 `Sum` 与 `Paren`。
+          `Equation` 是独立一行的展示公式。下面 (1) 用到 `Frac`、`Pow`、`Sqrt`；第二行用到 `Sum` 与
+          `Paren`。
         </Text>
         <Equation label="(1)">
           {"x ="}
@@ -640,11 +623,7 @@ width: wide`}</CodeBlock>
           下面的商品、店铺和评分都是中性虚构示例，不冒充真实品牌。`PageHero` 是主图与眉题行。
         </Text>
         <PageHero eyebrow="示例陈列">
-          <Image
-            src="asset:sample-b.png"
-            alt="青绿色底上的圆形色块，标有示例照片乙"
-            ratio="3/2"
-          />
+          <Image src="asset:sample-b.png" alt="青绿色底上的圆形色块，标有示例照片乙" ratio="3/2" />
         </PageHero>
         <Text>`Gallery`：可滑动的示例相册。</Text>
         <Gallery
@@ -873,9 +852,10 @@ width: wide`}</CodeBlock>
       </Section>
       <Section heading="绘图工具" id="tools">
         <Text>
-          `Legend` 只放在自定义图形上方。`computeDAGLayout` 计算节点位置，`SvgArrow` 画箭头，颜色和字体取自 `useGrokTheme()`。
+          `Legend` 只放在自定义图形上方。`computeDAGLayout` 计算节点位置，`SvgArrow`
+          画箭头，颜色和字体取自 `useGrokTheme()`。
         </Text>
-        <Legend names={["示例步骤"] } dots />
+        <Legend names={["示例步骤"]} dots />
         <svg
           width="100%"
           height={dag.height}

@@ -17,7 +17,8 @@ const { openAILive } = require("../app/desktop-companion-providers");
 const { spokenSample } = require("./fixtures/companion-speech.cjs");
 
 const mode = process.env.COMPANION_OPENAI_LIVE;
-if (!["both", "realtime", "live", "mandarin"].includes(mode)) throw new Error("Select both, realtime, live or mandarin.");
+if (!["both", "realtime", "live", "mandarin"].includes(mode))
+  throw new Error("Select both, realtime, live or mandarin.");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "sg-openai-check-"));
 app.setPath("userData", root);
 app.setPath("sessionData", root);
@@ -26,37 +27,69 @@ app.on("window-all-closed", () => {});
 const screenText = "测试卡片　水果名称：蓝莓";
 const continuous = process.env.COMPANION_OPENAI_CONTINUOUS === "1";
 const followup = !continuous && process.env.COMPANION_OPENAI_FOLLOWUP === "1";
-const sample = followup ? {
-  text: "上轮我提到的城市是哪里？请只说城市名。", ask: /城市/, reply: /厦门/,
-  context: { name: "小晴", identity: "A test travel assistant.", history: [
-    { role: "user", text: "我计划周末去厦门。" }, { role: "assistant", text: "听起来不错。" },
-  ] },
-} : { text: "屏幕上的水果叫什么名字？请只说水果名。", ask: /水果/, reply: /蓝莓/ };
+const sample = followup
+  ? {
+      text: "上轮我提到的城市是哪里？请只说城市名。",
+      ask: /城市/,
+      reply: /厦门/,
+      context: {
+        name: "小晴",
+        identity: "A test travel assistant.",
+        history: [
+          { role: "user", text: "我计划周末去厦门。" },
+          { role: "assistant", text: "听起来不错。" },
+        ],
+      },
+    }
+  : { text: "屏幕上的水果叫什么名字？请只说水果名。", ask: /水果/, reply: /蓝莓/ };
 async function card(label = screenText) {
-  const win = new BrowserWindow({ show: false, frame: false, width: 640, height: 240,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const win = new BrowserWindow({
+    show: false,
+    frame: false,
+    width: 640,
+    height: 240,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  });
   try {
-    await win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(
-      '<meta charset="utf-8"><body style="background:white;font:bold 56px system-ui;text-align:center;line-height:220px">' + label));
+    await win.loadURL(
+      "data:text/html;charset=utf-8," +
+        encodeURIComponent(
+          '<meta charset="utf-8"><body style="background:white;font:bold 56px system-ui;text-align:center;line-height:220px">' +
+            label,
+        ),
+    );
     const image = await win.webContents.capturePage();
     if (image.isEmpty()) throw new Error();
     return { data: image.toJPEG(90).toString("base64") };
-  } finally { win.destroy(); }
+  } finally {
+    win.destroy();
+  }
 }
 
 // Report only status fields. Error strings and request data can contain credentials.
-const code = value => typeof value === "string" && /^[a-zA-Z0-9_.]{1,72}$/.test(value) ? value : undefined;
+const code = (value) =>
+  typeof value === "string" && /^[a-zA-Z0-9_.]{1,72}$/.test(value) ? value : undefined;
 function check(profile, pcm, frame, stream, replacement) {
   const live = profile.model === openAILive;
-  const stats = { model: profile.model, voice: profile.voice,
-    scenario: replacement ? "changed" : stream ? "continuous" : followup ? "followup" : "screen" };
+  const stats = {
+    model: profile.model,
+    voice: profile.voice,
+    scenario: replacement ? "changed" : stream ? "continuous" : followup ? "followup" : "screen",
+  };
   const abort = new AbortController();
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   const silence = Buffer.alloc(1920); // 40 ms at 24 kHz mono PCM16
-  let offset = 0, ticker, total = 0, firstSound, lastSpeech, startAudio, refresh;
+  let offset = 0,
+    ticker,
+    total = 0,
+    firstSound,
+    lastSpeech,
+    startAudio,
+    refresh;
   function audible(data) {
-    for (let i = 0; i + 1 < data.length; i += 2) if (Math.abs(data.readInt16LE(i)) > 100) return true;
+    for (let i = 0; i + 1 < data.length; i += 2)
+      if (Math.abs(data.readInt16LE(i)) > 100) return true;
     return false;
   }
   return new Promise((resolve, reject) => {
@@ -70,7 +103,9 @@ function check(profile, pcm, frame, stream, replacement) {
       Promise.resolve(drain).then(() => {
         stats.error = code(error);
         stats.recognized = sample.ask.test(question);
-        stats.correct = replacement ? /西瓜/.test(answer) && !/蓝莓/.test(answer) : sample.reply.test(answer);
+        stats.correct = replacement
+          ? /西瓜/.test(answer) && !/蓝莓/.test(answer)
+          : sample.reply.test(answer);
         if (stream) {
           stats.connections = stream.count;
           stats.frames = stream.frames;
@@ -82,10 +117,19 @@ function check(profile, pcm, frame, stream, replacement) {
         }
         stats.audioMs = Math.round(total / 48);
         if (firstSound != null && lastSpeech != null) stats.firstAudioMs = firstSound - lastSpeech;
-        stats.passed = !error && !stats.delegated && stats.readyMs != null && stats.recognized &&
-          stats.correct && firstSound != null && stats.audioMs > 100 && stats.modelMatch === true &&
-          (!stream || (stats.connections === 1 && stats.frames >= (replacement ? 2 : 1)
-            && (!live || (stats.framesEncoded > 0 && stats.bytesSent > 0))));
+        stats.passed =
+          !error &&
+          !stats.delegated &&
+          stats.readyMs != null &&
+          stats.recognized &&
+          stats.correct &&
+          firstSound != null &&
+          stats.audioMs > 100 &&
+          stats.modelMatch === true &&
+          (!stream ||
+            (stats.connections === 1 &&
+              stats.frames >= (replacement ? 2 : 1) &&
+              (!live || (stats.framesEncoded > 0 && stats.bytesSent > 0))));
         resolve(stats);
       }, reject);
     }
@@ -101,24 +145,38 @@ function check(profile, pcm, frame, stream, replacement) {
         void turn.screen(frame);
       }
       offset += chunk.length;
-      if (live || !last) ticker = setTimeout(pump, Math.max(0, startAudio + offset / 48 - elapsed()));
+      if (live || !last)
+        ticker = setTimeout(pump, Math.max(0, startAudio + offset / 48 - elapsed()));
     }
     function track(ws) {
       if (stream) {
         stream.count++;
-        ws.on("video-sent", () => { stream.frames++; });
-        ws.on("video-stats", ({ framesEncoded, bytesSent }) => { stream.rtp = { framesEncoded, bytesSent }; });
-        ws.on("message", bytes => {
+        ws.on("video-sent", () => {
+          stream.frames++;
+        });
+        ws.on("video-stats", ({ framesEncoded, bytesSent }) => {
+          stream.rtp = { framesEncoded, bytesSent };
+        });
+        ws.on("message", (bytes) => {
           const event = JSON.parse(bytes.toString());
           if (event.type === "conversation.item.deleted") stream.deleted++;
           if (event.error) stream.apiError = code(event.error.code);
-          if (event.session?.model) stream.modelMatch = event.session.model === profile.model || event.session.model.startsWith(profile.model + "-");
+          if (event.session?.model)
+            stream.modelMatch =
+              event.session.model === profile.model ||
+              event.session.model.startsWith(profile.model + "-");
         });
       }
-      ws.on("error", e => { stats.network = code(e.code); });
-      ws.on("message", bytes => {
+      ws.on("error", (e) => {
+        stats.network = code(e.code);
+      });
+      ws.on("message", (bytes) => {
         let event;
-        try { event = JSON.parse(bytes.toString()); } catch { return; }
+        try {
+          event = JSON.parse(bytes.toString());
+        } catch {
+          return;
+        }
         if (event.error) {
           stats.apiError = code(event.error.code);
           stats.param = code(event.error.param);
@@ -131,29 +189,54 @@ function check(profile, pcm, frame, stream, replacement) {
       return ws;
     }
     const turn = createRealtimeTurn({
-      profile: { ...profile, agentContext: followup, continuousScreen: !!stream }, agentContext: sample.context,
+      profile: { ...profile, agentContext: followup, continuousScreen: !!stream },
+      agentContext: sample.context,
       session: stream?.session,
-      onFrame(view) { if (stream && !live && view && view.data !== stream.last) { stream.last = view.data; stream.frames++; } },
-      microphone: true, signal: abort.signal, onCaption() {}, onFinish: finish,
-      delegate: async () => { stats.delegated = true; return "Unavailable"; },
+      onFrame(view) {
+        if (stream && !live && view && view.data !== stream.last) {
+          stream.last = view.data;
+          stream.frames++;
+        }
+      },
+      microphone: true,
+      signal: abort.signal,
+      onCaption() {},
+      onFinish: finish,
+      delegate: async () => {
+        stats.delegated = true;
+        return "Unavailable";
+      },
       socketFactory(url, options) {
-        if (new URL(url).origin !== "wss://api.openai.com" || options.followRedirects !== false) throw new Error();
+        if (new URL(url).origin !== "wss://api.openai.com" || options.followRedirects !== false)
+          throw new Error();
         if (stream && live) throw new Error();
         return track(new WebSocket(url, options));
       },
-      rtcFactory: options => track(require("../app/desktop-companion-live-rtc").createLiveRTC(options)),
-      onDiagnostic(stage, status, info) { stats.stage = stage; stats.statusCode = info.protocolCode; },
+      rtcFactory: (options) =>
+        track(require("../app/desktop-companion-live-rtc").createLiveRTC(options)),
+      onDiagnostic(stage, status, info) {
+        stats.stage = stage;
+        stats.statusCode = info.protocolCode;
+      },
       onReady() {
         stats.readyMs = elapsed();
-        const start = () => { startAudio = elapsed(); pump(); };
-        if (!stream) { ticker = setTimeout(start, 0); return; }
+        const start = () => {
+          startAudio = elapsed();
+          pump();
+        };
+        if (!stream) {
+          ticker = setTimeout(start, 0);
+          return;
+        }
         ticker = setTimeout(async () => {
-          for (const image of (!replacement && !live ? [...stream.warmup, frame] : [frame])) {
+          for (const image of !replacement && !live ? [...stream.warmup, frame] : [frame]) {
             if (abort.signal.aborted) return;
             await turn.screen(image);
           }
           if (!abort.signal.aborted) {
-            refresh = setInterval(() => { void turn.screen(frame); }, 1050);
+            refresh = setInterval(() => {
+              void turn.screen(frame);
+            }, 1050);
             ticker = setTimeout(start, replacement ? 100 : 1300);
           }
         }, 0);
@@ -175,16 +258,20 @@ function check(profile, pcm, frame, stream, replacement) {
 async function checkChanges(profile, input) {
   const stream = { session: createOpenAISession(profile.model), count: 0, frames: 0, deleted: 0 };
   try {
-    const first = await card("水果：蓝莓"), second = await card("水果：西瓜");
+    const first = await card("水果：蓝莓"),
+      second = await card("水果：西瓜");
     // Exercise evicting old image items on Realtime without additional speech.
-    if (profile.model !== openAILive) stream.warmup = [await card("水果：香蕉"), await card("水果：葡萄")];
+    if (profile.model !== openAILive)
+      stream.warmup = [await card("水果：香蕉"), await card("水果：葡萄")];
     const result = await check(profile, input, first, stream);
     console.log(JSON.stringify(result));
     if (!result.passed) return false;
     const changed = await check(profile, input, first, stream, second);
     console.log(JSON.stringify(changed));
     return changed.passed && (profile.model === openAILive || stream.deleted > 0);
-  } finally { stream.session.close(); }
+  } finally {
+    stream.session.close();
+  }
 }
 
 async function auditions(saved) {
@@ -193,10 +280,17 @@ async function auditions(saved) {
     try {
       const profile = await saved.previewProfile({ model: openAILive, voice });
       const data = await previewRealtime({ profile, signal: AbortSignal.timeout(30000) });
-      if (data.length < 48044 || !data.subarray(44).some(byte => byte !== 0)) throw new Error();
+      if (data.length < 48044 || !data.subarray(44).some((byte) => byte !== 0)) throw new Error();
       const dir = process.env.COMPANION_PREVIEW_DIR;
       if (dir) fs.writeFileSync(path.join(dir, voice + ".wav"), data, { flag: "wx", mode: 0o600 });
-      console.log(JSON.stringify({ model: profile.model, voice, audioMs: Math.round((data.length - 44) / 48), passed: true }));
+      console.log(
+        JSON.stringify({
+          model: profile.model,
+          voice,
+          audioMs: Math.round((data.length - 44) / 48),
+          passed: true,
+        }),
+      );
     } catch (e) {
       console.log(JSON.stringify({ model: openAILive, voice, error: code(e.code) || "fixture" }));
       failed = true;
@@ -206,20 +300,25 @@ async function auditions(saved) {
 }
 
 async function main() {
-  const configStore = createConfigStore(path.join(app.getPath("appData"), "Shoggoth", "config.json"));
+  const configStore = createConfigStore(
+    path.join(app.getPath("appData"), "Shoggoth", "config.json"),
+  );
   const saved = createCompanionVoice({ configStore, safeStorage });
   if (mode === "mandarin") return auditions(saved);
   const pcm = await spokenSample(root, sample.text, 24000);
   const input = Buffer.concat([pcm, Buffer.alloc(24000)]);
   let failed = false;
-  for (const [choice, model] of [["realtime", "gpt-realtime-2.1"], ["live", openAILive]]) {
+  for (const [choice, model] of [
+    ["realtime", "gpt-realtime-2.1"],
+    ["live", openAILive],
+  ]) {
     if (mode !== "both" && choice !== mode) continue;
     try {
-      const preset = saved.realtimeModels().find(item => item.model === model)?.saved;
+      const preset = saved.realtimeModels().find((item) => item.model === model)?.saved;
       if (!preset) throw Object.assign(new Error(), { code: "VOICE_KEY" });
       const profile = await saved.previewProfile({ model, voice: preset.voice });
       if (continuous) {
-        if (!await checkChanges(profile, input)) failed = true;
+        if (!(await checkChanges(profile, input))) failed = true;
         continue;
       }
       const result = await check(profile, input, choice === "live" ? { screenText } : await card());
@@ -232,7 +331,14 @@ async function main() {
   }
   return failed ? 1 : 0;
 }
-app.whenReady().then(main).catch(() => { console.error("OpenAI test fixture failed"); return 1; }).then(status => {
-  fs.rmSync(root, { recursive: true, force: true });
-  app.exit(status);
-});
+app
+  .whenReady()
+  .then(main)
+  .catch(() => {
+    console.error("OpenAI test fixture failed");
+    return 1;
+  })
+  .then((status) => {
+    fs.rmSync(root, { recursive: true, force: true });
+    app.exit(status);
+  });

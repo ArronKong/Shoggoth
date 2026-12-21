@@ -56,6 +56,7 @@ export function ToolKeyRow({
   const [busy, setBusy] = useState(false);
   const revealGeneration = useRef(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     revealGeneration.current += 1;
     setEditValue(null);
@@ -134,7 +135,7 @@ export function ToolKeyRow({
         </div>
         <div className={styles.rowActions}>
           {getKeyLink}
-          <button className={styles.smallBtn} onClick={() => setEditValue("")}>
+          <button type="button" className={styles.smallBtn} onClick={() => setEditValue("")}>
             {t("keys.set")}
           </button>
         </div>
@@ -168,11 +169,14 @@ export function ToolKeyRow({
 
       {editValue === null ? (
         <div className={styles.rowActions}>
-          <div className={`${styles.value} mono ${revealedValue !== null ? styles.valueShown : ""}`}>
+          <div
+            className={`${styles.value} mono ${revealedValue !== null ? styles.valueShown : ""}`}
+          >
             {item.isSet ? (revealedValue ?? item.redactedValue ?? "—") : "—"}
           </div>
           {item.isSet && item.canReveal && (
             <button
+              type="button"
               className={styles.smallBtn}
               disabled={busy}
               aria-label={revealedValue !== null ? t("keys.hide") : t("keys.reveal")}
@@ -182,6 +186,7 @@ export function ToolKeyRow({
             </button>
           )}
           <button
+            type="button"
             className={styles.smallBtn}
             aria-label={item.isSet ? t("keys.replace") : t("keys.set")}
             onClick={() => setEditValue("")}
@@ -190,6 +195,7 @@ export function ToolKeyRow({
           </button>
           {item.isSet && item.canClear && (
             <button
+              type="button"
               className={`${styles.smallBtn} btn-danger`}
               disabled={busy}
               aria-label={t("keys.clear")}
@@ -220,6 +226,7 @@ export function ToolKeyRow({
             }
           />
           <button
+            type="button"
             className={styles.smallBtn}
             disabled={busy || !editValue}
             aria-label={t("common.save")}
@@ -229,6 +236,7 @@ export function ToolKeyRow({
           </button>
           {item.canValidate && (
             <button
+              type="button"
               className={styles.smallBtn}
               disabled={busy || !editValue}
               aria-label={t("keys.validate")}
@@ -238,6 +246,7 @@ export function ToolKeyRow({
             </button>
           )}
           <button
+            type="button"
             className={styles.smallBtn}
             disabled={busy}
             aria-label={t("common.cancel")}
@@ -277,9 +286,12 @@ export function ToolKeysCard({
   const addGeneration = useRef(0);
   const visibleUnsetEntries = showUnsetDirectory && showAll ? unsetEntries : [];
 
-  useEffect(() => () => {
-    addGeneration.current += 1;
-  }, []);
+  useEffect(
+    () => () => {
+      addGeneration.current += 1;
+    },
+    [],
+  );
 
   const clearAdd = () => {
     addGeneration.current += 1;
@@ -308,6 +320,7 @@ export function ToolKeysCard({
           <h4 className={styles.cardTitle}>{title}</h4>
           {canAdd ? (
             <button
+              type="button"
               className={styles.smallBtn}
               disabled={addingBusy}
               onClick={() => {
@@ -319,6 +332,7 @@ export function ToolKeysCard({
             </button>
           ) : showUnsetDirectory && unsetEntries.length > 0 ? (
             <button
+              type="button"
               className={styles.linkBtn}
               aria-expanded={showAll}
               onClick={() => setShowAll((value) => !value)}
@@ -329,7 +343,12 @@ export function ToolKeysCard({
         </div>
         <p className={styles.cardDesc}>{description}</p>
       </div>
-      {(loading || adding || setEntries.length > 0 || visibleUnsetEntries.length > 0 || emptyText || errorText) && (
+      {(loading ||
+        adding ||
+        setEntries.length > 0 ||
+        visibleUnsetEntries.length > 0 ||
+        emptyText ||
+        errorText) && (
         <div className={styles.cardBody}>
           {errorText && <div className="error">{errorText}</div>}
           {adding && (
@@ -364,6 +383,7 @@ export function ToolKeysCard({
                   }}
                 />
                 <button
+                  type="button"
                   className={styles.smallBtn}
                   disabled={addingBusy || !newKey.trim() || !newValue.trim()}
                   aria-label={t("common.save")}
@@ -375,9 +395,11 @@ export function ToolKeysCard({
             </div>
           )}
           {loading && <p className="muted">{t("common.loading")}</p>}
-          {!loading && setEntries.length === 0 && visibleUnsetEntries.length === 0 && !adding && emptyText && (
-            <p className="muted">{emptyText}</p>
-          )}
+          {!loading &&
+            setEntries.length === 0 &&
+            visibleUnsetEntries.length === 0 &&
+            !adding &&
+            emptyText && <p className="muted">{emptyText}</p>}
           {setEntries.map((item) => (
             <ToolKeyRow
               key={item.key}

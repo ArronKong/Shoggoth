@@ -9,44 +9,89 @@ const LEDGER_VERSION = 2;
 const MAX_LEDGER_BYTES = 8 * 1024 * 1024;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
 // abandoned: the system task and its one retry failed; no automatic restart.
-const STATES = new Set(["idle", "no_source", "running", "deferred", "completed", "abandoned", "failed"]);
+const STATES = new Set([
+  "idle",
+  "no_source",
+  "running",
+  "deferred",
+  "completed",
+  "abandoned",
+  "failed",
+]);
 const CHUNK_STATES = new Set(["pending", "proposed", "done", "skipped"]);
 
-function ledgerError(code, message) { return serviceError(code, message); }
-function plain(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+function ledgerError(code, message) {
+  return serviceError(code, message);
 }
-function count(value) { return Number.isSafeInteger(value) && value >= 0; }
+function plain(value) {
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+function count(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
 
 function emptyLedger(profileId) {
   return {
-    version: LEDGER_VERSION, profileId, revision: 0, state: "idle", reason: null,
-    sources: [], chunks: {}, evidence: {},
+    version: LEDGER_VERSION,
+    profileId,
+    revision: 0,
+    state: "idle",
+    reason: null,
+    sources: [],
+    chunks: {},
+    evidence: {},
     totals: { modelCalls: 0, inputTokens: 0, outputTokens: 0 },
-    updatedAt: null, completedAt: null,
+    updatedAt: null,
+    completedAt: null,
   };
 }
 
 function validLedger(value, profileId) {
-  return plain(value) && [1, LEDGER_VERSION].includes(value.version) && value.profileId === profileId
-    && (value.version !== 1 || value.task === undefined)
-    && count(value.revision) && STATES.has(value.state)
-    && (value.reason === null || (typeof value.reason === "string" && ID.test(value.reason)))
-    && Array.isArray(value.sources) && plain(value.chunks) && plain(value.evidence)
-    && Object.values(value.chunks).every((chunk) => plain(chunk) && CHUNK_STATES.has(chunk.state)
-      && count(chunk.attempts) && count(chunk.imported) && plain(chunk.skipped)
-      && (chunk.facts === null || Array.isArray(chunk.facts)))
-    && Object.values(value.evidence).every((entry) => plain(entry) && typeof entry.excerpt === "string")
-    && plain(value.totals) && ["modelCalls", "inputTokens", "outputTokens"].every((key) => count(value.totals[key]))
-    && (value.task === undefined || (plain(value.task) && plain(value.task.create)
-      && typeof value.task.create.operationId === "string" && typeof value.task.create.prompt === "string"
-      && (value.task.jobId === null || typeof value.task.jobId === "string")
-      && (value.task.retry === null || (plain(value.task.retry)
-        && typeof value.task.retry.operationId === "string" && typeof value.task.retry.retryOf === "string"
-        && typeof value.task.retry.jobId === "string" && count(value.task.retry.createdAt)))))
-    && (value.updatedAt === null || count(value.updatedAt))
-    && (value.completedAt === null || count(value.completedAt));
+  return (
+    plain(value) &&
+    [1, LEDGER_VERSION].includes(value.version) &&
+    value.profileId === profileId &&
+    (value.version !== 1 || value.task === undefined) &&
+    count(value.revision) &&
+    STATES.has(value.state) &&
+    (value.reason === null || (typeof value.reason === "string" && ID.test(value.reason))) &&
+    Array.isArray(value.sources) &&
+    plain(value.chunks) &&
+    plain(value.evidence) &&
+    Object.values(value.chunks).every(
+      (chunk) =>
+        plain(chunk) &&
+        CHUNK_STATES.has(chunk.state) &&
+        count(chunk.attempts) &&
+        count(chunk.imported) &&
+        plain(chunk.skipped) &&
+        (chunk.facts === null || Array.isArray(chunk.facts)),
+    ) &&
+    Object.values(value.evidence).every(
+      (entry) => plain(entry) && typeof entry.excerpt === "string",
+    ) &&
+    plain(value.totals) &&
+    ["modelCalls", "inputTokens", "outputTokens"].every((key) => count(value.totals[key])) &&
+    (value.task === undefined ||
+      (plain(value.task) &&
+        plain(value.task.create) &&
+        typeof value.task.create.operationId === "string" &&
+        typeof value.task.create.prompt === "string" &&
+        (value.task.jobId === null || typeof value.task.jobId === "string") &&
+        (value.task.retry === null ||
+          (plain(value.task.retry) &&
+            typeof value.task.retry.operationId === "string" &&
+            typeof value.task.retry.retryOf === "string" &&
+            typeof value.task.retry.jobId === "string" &&
+            count(value.task.retry.createdAt))))) &&
+    (value.updatedAt === null || count(value.updatedAt)) &&
+    (value.completedAt === null || count(value.completedAt))
+  );
 }
 
 // Progress of a one-time Codex memory import for one Agent. It also keeps the
@@ -67,8 +112,13 @@ class CodexMemoryImportStore {
     const target = this._path(profileId);
     if (!lstatIfExists(target)) return emptyLedger(profileId);
     let value;
-    try { value = JSON.parse(readPrivateFile(target, { fs: this.fs, maxBytes: MAX_LEDGER_BYTES }).toString("utf8")); }
-    catch { throw ledgerError("CODEX_MEMORY_IMPORT_LEDGER_CORRUPT", "Codex 记忆导入记录损坏"); }
+    try {
+      value = JSON.parse(
+        readPrivateFile(target, { fs: this.fs, maxBytes: MAX_LEDGER_BYTES }).toString("utf8"),
+      );
+    } catch {
+      throw ledgerError("CODEX_MEMORY_IMPORT_LEDGER_CORRUPT", "Codex 记忆导入记录损坏");
+    }
     if (!validLedger(value, profileId)) {
       throw ledgerError("CODEX_MEMORY_IMPORT_LEDGER_CORRUPT", "Codex 记忆导入记录损坏");
     }
@@ -87,7 +137,10 @@ class CodexMemoryImportStore {
     if (Buffer.byteLength(encoded, "utf8") > MAX_LEDGER_BYTES) {
       throw ledgerError("CODEX_MEMORY_IMPORT_LEDGER_FULL", "Codex 记忆导入记录超过容量");
     }
-    atomicWritePrivateFile(this._path(profileId), encoded, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
+    atomicWritePrivateFile(this._path(profileId), encoded, {
+      fs: this.fs,
+      trustedRoot: this.paths.trustedRoot,
+    });
     return next;
   }
   excerpt(profileId, sourceRef) {

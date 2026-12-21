@@ -4,8 +4,15 @@ import type { Plugin } from "vite";
 import { imageId, videoId } from "./sampleData.ts";
 
 const avatars = new URL("../../../assets/agent-avatars/", import.meta.url);
-const library = readdirSync(new URL("library/", avatars)).filter(name => name.endsWith(".jpg")).slice(0, 24);
-const libraryPaths = new Map(library.map((name, index) => [`/avatar/library/preset-${index + 1}`, new URL(`library/${name}`, avatars)]));
+const library = readdirSync(new URL("library/", avatars))
+  .filter((name) => name.endsWith(".jpg"))
+  .slice(0, 24);
+const libraryPaths = new Map(
+  library.map((name, index) => [
+    `/avatar/library/preset-${index + 1}`,
+    new URL(`library/${name}`, avatars),
+  ]),
+);
 const builtins = new Map([
   ["/avatar/preview-studio", "Shoggoth.jpg"],
   ["/avatar/preview-writer", "shoggoth_claude.jpg"],
@@ -30,7 +37,11 @@ export function chatOverlayPreviewAssets(): Plugin {
         }
         if (path === "/avatar/library/") {
           response.setHeader("Content-Type", "application/json");
-          response.end(JSON.stringify({ presets: [...libraryPaths.keys()].map(path => path.split("/").pop()) }));
+          response.end(
+            JSON.stringify({
+              presets: [...libraryPaths.keys()].map((path) => path.split("/").pop()),
+            }),
+          );
           return;
         }
         if (path === "/__immersive/bg-manifest") {
@@ -39,24 +50,35 @@ export function chatOverlayPreviewAssets(): Plugin {
           return;
         }
         const builtin = builtins.get(path);
-        const avatar = libraryPaths.get(path) ?? (builtin ? new URL(`builtin/${builtin}`, avatars) : undefined);
+        const avatar =
+          libraryPaths.get(path) ?? (builtin ? new URL(`builtin/${builtin}`, avatars) : undefined);
         const mediaId = path === "/__api/inspirations/media" ? url.searchParams.get("id") : null;
         if (mediaId === videoId) {
           response.writeHead(302, { Location: "/glass-bg.mp4" }).end();
           return;
         }
         const isPicture = mediaId === imageId;
-        const isPage = path === "/__api/pages/frame" && url.searchParams.get("ticket") === "a".repeat(32);
+        const isPage =
+          path === "/__api/pages/frame" && url.searchParams.get("ticket") === "a".repeat(32);
         const file = avatar ?? (isPicture ? picture : isPage ? page : undefined);
         if (!file) {
-          if (path.startsWith("/__api/") || path.startsWith("/avatar/")) response.writeHead(404).end();
+          if (path.startsWith("/__api/") || path.startsWith("/avatar/"))
+            response.writeHead(404).end();
           else next();
           return;
         }
-        void readFile(file).then(data => {
-          response.setHeader("Content-Type", avatar ? "image/jpeg" : isPicture ? "image/png" : "text/html; charset=utf-8");
-          response.end(request.method === "HEAD" ? undefined : data);
-        }, () => { response.writeHead(404).end(); });
+        void readFile(file).then(
+          (data) => {
+            response.setHeader(
+              "Content-Type",
+              avatar ? "image/jpeg" : isPicture ? "image/png" : "text/html; charset=utf-8",
+            );
+            response.end(request.method === "HEAD" ? undefined : data);
+          },
+          () => {
+            response.writeHead(404).end();
+          },
+        );
       });
     },
   };

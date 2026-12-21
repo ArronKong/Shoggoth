@@ -1,4 +1,9 @@
-export type DesktopPrinterGeometry = { top: number; center: number; tray: { x: number; y: number }; presentationId?: number };
+export type DesktopPrinterGeometry = {
+  top: number;
+  center: number;
+  tray: { x: number; y: number };
+  presentationId?: number;
+};
 export type DesktopShortcutState = { accelerator: string; registered: boolean };
 export type DesktopInspirationBridge = {
   surface?: boolean;
@@ -15,8 +20,15 @@ export type DesktopInspirationBridge = {
   onGeometry?: (callback: (geometry: DesktopPrinterGeometry) => void) => () => void;
   getPreferences?: () => Promise<DesktopShortcutState>;
   captureShortcut?: (value: boolean) => Promise<DesktopShortcutState>;
-  setShortcut?: (accelerator: string) => Promise<DesktopShortcutState & { ok: boolean; error?: string }>;
+  setShortcut?: (
+    accelerator: string,
+  ) => Promise<DesktopShortcutState & { ok: boolean; error?: string }>;
 };
-export const desktopInspirationBridge = () => (window as unknown as { openclawDesktop?: {
-  desktopInspiration?: DesktopInspirationBridge;
-} }).openclawDesktop?.desktopInspiration;
+export const desktopInspirationBridge = () =>
+  (
+    window as unknown as {
+      openclawDesktop?: {
+        desktopInspiration?: DesktopInspirationBridge;
+      };
+    }
+  ).openclawDesktop?.desktopInspiration;

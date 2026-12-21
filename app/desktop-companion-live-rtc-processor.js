@@ -11,13 +11,15 @@ class LiveAudio extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       const block = new Int16Array(data);
       if (block.length + this.length > this.input.length) return this.port.postMessage("overflow");
-      for (const sample of block) this.input[(this.read + this.length++) % this.input.length] = sample;
+      for (const sample of block)
+        this.input[(this.read + this.length++) % this.input.length] = sample;
     };
     this.output = new Int16Array(sampleRate / 25);
     this.position = this.peak = this.tail = 0;
   }
   process(inputs, outputs) {
-    const remote = inputs[0][0], local = outputs[0][0];
+    const remote = inputs[0][0],
+      local = outputs[0][0];
     for (let i = 0; i < local.length; i++) {
       if (this.length) {
         local[i] = this.input[this.read] / 32768;

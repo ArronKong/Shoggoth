@@ -86,14 +86,25 @@ function isPayloadKey(key: string): boolean {
 }
 
 function isMediaContainerKey(key: string): boolean {
-  return /^(?:image|images|audio|video|media|attachment|attachments|file|files|thumbnail|preview|source|src|url|dataUrl)$/i.test(key);
+  return /^(?:image|images|audio|video|media|attachment|attachments|file|files|thumbnail|preview|source|src|url|dataUrl)$/i.test(
+    key,
+  );
 }
 
 function isMediaPayloadObject(value: Record<string, unknown>): boolean {
-  return value.type === "base64" || typeof value.media_type === "string" || typeof value.mediaType === "string";
+  return (
+    value.type === "base64" ||
+    typeof value.media_type === "string" ||
+    typeof value.mediaType === "string"
+  );
 }
 
-function sanitize(value: unknown, seen: WeakSet<object>, key = "", mediaContext = false): unknown | typeof DROP {
+function sanitize(
+  value: unknown,
+  seen: WeakSet<object>,
+  key = "",
+  mediaContext = false,
+): unknown | typeof DROP {
   if (value == null || typeof value === "boolean") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : DROP;
   if (typeof value === "string") {
@@ -119,17 +130,30 @@ function sanitize(value: unknown, seen: WeakSet<object>, key = "", mediaContext 
     if (prototype !== Object.prototype && prototype !== null) return DROP;
 
     const source = value as Record<string, unknown>;
-    const childMediaContext = mediaContext || isMediaContainerKey(key) || isMediaPayloadObject(source);
+    const childMediaContext =
+      mediaContext || isMediaContainerKey(key) || isMediaPayloadObject(source);
     const result: Record<string, unknown> = {};
     for (const [childKey, childValue] of Object.entries(source)) {
-      if (childKey === "__proto__" || childKey === "constructor" || childKey === "prototype") continue;
+      if (childKey === "__proto__" || childKey === "constructor" || childKey === "prototype")
+        continue;
       if (isPayloadKey(childKey)) continue;
       if (childMediaContext && childKey === "data") continue;
-      const cleaned = sanitize(childValue, seen, childKey, childMediaContext || isMediaContainerKey(childKey));
+      const cleaned = sanitize(
+        childValue,
+        seen,
+        childKey,
+        childMediaContext || isMediaContainerKey(childKey),
+      );
       if (cleaned === DROP) continue;
       if (isMediaContainerKey(childKey)) {
         if (Array.isArray(cleaned) && cleaned.length === 0) continue;
-        if (cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) && Object.keys(cleaned).length === 0) continue;
+        if (
+          cleaned &&
+          typeof cleaned === "object" &&
+          !Array.isArray(cleaned) &&
+          Object.keys(cleaned).length === 0
+        )
+          continue;
       }
       result[childKey] = cleaned;
     }
@@ -143,7 +167,9 @@ function jsonBytes(value: unknown): number {
   return utf8ByteLength(JSON.stringify(value));
 }
 
-function prepareMessages(messages: unknown[]): { messages: unknown[]; byteSize: number } | undefined {
+function prepareMessages(
+  messages: unknown[],
+): { messages: unknown[]; byteSize: number } | undefined {
   if (messages.length === 0) return { messages: [], byteSize: jsonBytes([]) };
 
   // Count each sanitized message once, including the JSON array brackets and
@@ -171,16 +197,18 @@ function validIndex(value: unknown): HistoryIndex {
   const entries = raw.filter((entry): entry is HistoryIndexEntry => {
     if (!entry || typeof entry !== "object") return false;
     const item = entry as Partial<HistoryIndexEntry>;
-    return typeof item.key === "string"
-      && item.key.startsWith(KEY_PREFIX)
-      && item.key !== INDEX_KEY
-      && typeof item.scope === "string"
-      && typeof item.sessionKey === "string"
-      && typeof item.updatedAt === "number"
-      && Number.isFinite(item.updatedAt)
-      && typeof item.byteSize === "number"
-      && Number.isFinite(item.byteSize)
-      && item.byteSize >= 0;
+    return (
+      typeof item.key === "string" &&
+      item.key.startsWith(KEY_PREFIX) &&
+      item.key !== INDEX_KEY &&
+      typeof item.scope === "string" &&
+      typeof item.sessionKey === "string" &&
+      typeof item.updatedAt === "number" &&
+      Number.isFinite(item.updatedAt) &&
+      typeof item.byteSize === "number" &&
+      Number.isFinite(item.byteSize) &&
+      item.byteSize >= 0
+    );
   });
   return { version: 1, entries };
 }
@@ -188,16 +216,18 @@ function validIndex(value: unknown): HistoryIndex {
 function isEnvelope(value: unknown, scope: string, sessionKey: string): value is HistoryEnvelope {
   if (!value || typeof value !== "object") return false;
   const envelope = value as Partial<HistoryEnvelope>;
-  return envelope.version === 1
-    && envelope.scope === scope
-    && envelope.sessionKey === sessionKey
-    && Array.isArray(envelope.messages)
-    && typeof envelope.updatedAt === "number"
-    && Number.isFinite(envelope.updatedAt)
-    && typeof envelope.byteSize === "number"
-    && Number.isFinite(envelope.byteSize)
-    && envelope.byteSize >= 0
-    && envelope.byteSize <= MAX_ENTRY_BYTES;
+  return (
+    envelope.version === 1 &&
+    envelope.scope === scope &&
+    envelope.sessionKey === sessionKey &&
+    Array.isArray(envelope.messages) &&
+    typeof envelope.updatedAt === "number" &&
+    Number.isFinite(envelope.updatedAt) &&
+    typeof envelope.byteSize === "number" &&
+    Number.isFinite(envelope.byteSize) &&
+    envelope.byteSize >= 0 &&
+    envelope.byteSize <= MAX_ENTRY_BYTES
+  );
 }
 
 function nextTimestamp(minimum = 0): number {
@@ -208,8 +238,10 @@ function nextTimestamp(minimum = 0): number {
 function waitForTransaction(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
-    transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB transaction failed"));
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error("IndexedDB transaction aborted"));
+    transaction.onerror = () =>
+      reject(transaction.error ?? new Error("IndexedDB transaction failed"));
   });
 }
 
@@ -228,7 +260,11 @@ async function touchEntry(key: string): Promise<void> {
       try {
         store.put(index, INDEX_KEY);
       } catch {
-        try { transaction.abort(); } catch { /* transaction already closed */ }
+        try {
+          transaction.abort();
+        } catch {
+          /* transaction already closed */
+        }
       }
     };
     await waitForTransaction(transaction);
@@ -237,7 +273,10 @@ async function touchEntry(key: string): Promise<void> {
   }
 }
 
-export async function getCachedChatHistory(scope: string, sessionKey: string): Promise<unknown[] | undefined> {
+export async function getCachedChatHistory(
+  scope: string,
+  sessionKey: string,
+): Promise<unknown[] | undefined> {
   if (!isValidPart(scope) || !isValidPart(sessionKey)) return undefined;
   try {
     const database = await openDb();
@@ -252,14 +291,21 @@ export async function getCachedChatHistory(scope: string, sessionKey: string): P
     // IndexedDB structured clone already returns a fresh object graph, so a
     // second JSON round-trip is pure overhead. Refresh LRU recency in the
     // background and serialize subsequent mutations behind pendingTouch.
-    pendingTouch = pendingTouch.then(() => touchEntry(key), () => touchEntry(key));
+    pendingTouch = pendingTouch.then(
+      () => touchEntry(key),
+      () => touchEntry(key),
+    );
     return envelope.messages;
   } catch {
     return undefined;
   }
 }
 
-export async function putCachedChatHistory(scope: string, sessionKey: string, messages: unknown[]): Promise<void> {
+export async function putCachedChatHistory(
+  scope: string,
+  sessionKey: string,
+  messages: unknown[],
+): Promise<void> {
   if (!isValidPart(scope) || !isValidPart(sessionKey) || !Array.isArray(messages)) return;
   let prepared: { messages: unknown[]; byteSize: number } | undefined;
   try {
@@ -304,11 +350,19 @@ export async function putCachedChatHistory(scope: string, sessionKey: string, me
         }
         store.put({ version: 1, entries } satisfies HistoryIndex, INDEX_KEY);
       } catch {
-        try { transaction.abort(); } catch { /* transaction already closed */ }
+        try {
+          transaction.abort();
+        } catch {
+          /* transaction already closed */
+        }
       }
     };
     indexRequest.onerror = () => {
-      try { transaction.abort(); } catch { /* transaction already closed */ }
+      try {
+        transaction.abort();
+      } catch {
+        /* transaction already closed */
+      }
     };
     await waitForTransaction(transaction);
   } catch {
@@ -332,11 +386,19 @@ export async function deleteCachedChatHistory(scope: string, sessionKey: string)
         index.entries = index.entries.filter((entry) => entry.key !== key);
         store.put(index, INDEX_KEY);
       } catch {
-        try { transaction.abort(); } catch { /* transaction already closed */ }
+        try {
+          transaction.abort();
+        } catch {
+          /* transaction already closed */
+        }
       }
     };
     indexRequest.onerror = () => {
-      try { transaction.abort(); } catch { /* transaction already closed */ }
+      try {
+        transaction.abort();
+      } catch {
+        /* transaction already closed */
+      }
     };
     await waitForTransaction(transaction);
   } catch {
@@ -354,7 +416,9 @@ export async function clearCachedChatHistoryExcept(scope: string): Promise<void>
     const retained: HistoryIndexEntry[] = [];
     const indexRequest = store.get(INDEX_KEY);
     indexRequest.onsuccess = () => {
-      const currentEntries = new Map(validIndex(indexRequest.result).entries.map((entry) => [entry.key, entry]));
+      const currentEntries = new Map(
+        validIndex(indexRequest.result).entries.map((entry) => [entry.key, entry]),
+      );
       const cursorRequest = store.openCursor(IDBKeyRange.bound(KEY_PREFIX, `${KEY_PREFIX}\uffff`));
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
@@ -362,21 +426,41 @@ export async function clearCachedChatHistoryExcept(scope: string): Promise<void>
           try {
             store.put({ version: 1, entries: retained } satisfies HistoryIndex, INDEX_KEY);
           } catch {
-            try { transaction.abort(); } catch { /* transaction already closed */ }
+            try {
+              transaction.abort();
+            } catch {
+              /* transaction already closed */
+            }
           }
           return;
         }
         const key = typeof cursor.key === "string" ? cursor.key : "";
         if (key.startsWith(KEY_PREFIX) && key !== INDEX_KEY) {
           const value = cursor.value;
-          if (value && typeof value === "object" && (value as Partial<HistoryEnvelope>).version === 1 && (value as Partial<HistoryEnvelope>).scope === scope) {
+          if (
+            value &&
+            typeof value === "object" &&
+            (value as Partial<HistoryEnvelope>).version === 1 &&
+            (value as Partial<HistoryEnvelope>).scope === scope
+          ) {
             const envelope = value as HistoryEnvelope;
-            if (typeof envelope.sessionKey === "string" && typeof envelope.updatedAt === "number" && typeof envelope.byteSize === "number") {
+            if (
+              typeof envelope.sessionKey === "string" &&
+              typeof envelope.updatedAt === "number" &&
+              typeof envelope.byteSize === "number"
+            ) {
               const indexed = currentEntries.get(key);
-              const updatedAt = indexed?.scope === scope && indexed.sessionKey === envelope.sessionKey
-                ? indexed.updatedAt
-                : envelope.updatedAt;
-              retained.push({ key, scope, sessionKey: envelope.sessionKey, updatedAt, byteSize: envelope.byteSize });
+              const updatedAt =
+                indexed?.scope === scope && indexed.sessionKey === envelope.sessionKey
+                  ? indexed.updatedAt
+                  : envelope.updatedAt;
+              retained.push({
+                key,
+                scope,
+                sessionKey: envelope.sessionKey,
+                updatedAt,
+                byteSize: envelope.byteSize,
+              });
             }
           } else {
             cursor.delete();
@@ -385,11 +469,19 @@ export async function clearCachedChatHistoryExcept(scope: string): Promise<void>
         cursor.continue();
       };
       cursorRequest.onerror = () => {
-        try { transaction.abort(); } catch { /* transaction already closed */ }
+        try {
+          transaction.abort();
+        } catch {
+          /* transaction already closed */
+        }
       };
     };
     indexRequest.onerror = () => {
-      try { transaction.abort(); } catch { /* transaction already closed */ }
+      try {
+        transaction.abort();
+      } catch {
+        /* transaction already closed */
+      }
     };
     await waitForTransaction(transaction);
   } catch {

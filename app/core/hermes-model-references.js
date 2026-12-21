@@ -31,7 +31,10 @@ function clone(value) {
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -44,7 +47,10 @@ function fingerprint(value) {
 /** 解析 backend 桥接返回的 JSON body，并拒绝未知形状。 */
 function parseBody(response, store, profile) {
   if (!response || Number(response.status) !== 200) {
-    throw new HermesModelReferenceError(`${store}_enumeration_incomplete`, `${store} 读取失败`, { store, profile });
+    throw new HermesModelReferenceError(`${store}_enumeration_incomplete`, `${store} 读取失败`, {
+      store,
+      profile,
+    });
   }
   if (response.body && typeof response.body === "object") return clone(response.body);
   try {
@@ -53,14 +59,20 @@ function parseBody(response, store, profile) {
   } catch {
     // 下方统一抛稳定 shape 错误。
   }
-  throw new HermesModelReferenceError(`${store}_enumeration_incomplete`, `${store} 返回未知 shape`, { store, profile });
+  throw new HermesModelReferenceError(
+    `${store}_enumeration_incomplete`,
+    `${store} 返回未知 shape`,
+    { store, profile },
+  );
 }
 
 /** 能力只接受非空 ETag 与明确 if-match，不根据成功状态猜测。 */
 function capabilityOf(response, store, profile) {
   const headers = response?.headers || {};
   const etag = typeof headers.etag === "string" ? headers.etag.trim() : "";
-  const declaration = String(headers["x-hermes-conditional-write"] || "").trim().toLowerCase();
+  const declaration = String(headers["x-hermes-conditional-write"] || "")
+    .trim()
+    .toLowerCase();
   return {
     store,
     profile,
@@ -73,7 +85,8 @@ function capabilityOf(response, store, profile) {
 /** Provider models 的在野 list/dict 统一为公开条目。 */
 function modelEntries(raw) {
   if (Array.isArray(raw)) {
-    return raw.map((item) => typeof item === "string" ? { id: item } : item)
+    return raw
+      .map((item) => (typeof item === "string" ? { id: item } : item))
       .filter((item) => item && typeof item === "object" && typeof item.id === "string" && item.id);
   }
   if (raw && typeof raw === "object") {
@@ -118,9 +131,15 @@ function profilesOf(backend) {
 /** 调用 backend 受限原始桥接，scanner 不复制 HTTP/Authorization 逻辑。 */
 async function readStore(backend, profile, store, options = {}) {
   if (typeof backend?.readHermesModelReferenceStore !== "function") {
-    throw new HermesModelReferenceError("hermes_reference_transport_missing", "backend 缺少引用读取桥接", {
-      status: 500, store, profile,
-    });
+    throw new HermesModelReferenceError(
+      "hermes_reference_transport_missing",
+      "backend 缺少引用读取桥接",
+      {
+        status: 500,
+        store,
+        profile,
+      },
+    );
   }
   return backend.readHermesModelReferenceStore(profile, store, options);
 }
@@ -134,9 +153,15 @@ async function readReference(backend, item) {
 /** 可写 store 的条件写统一委托 backend。 */
 async function writeReference(backend, item, value = item.after) {
   if (typeof backend?.writeHermesModelReference !== "function") {
-    throw new HermesModelReferenceError("hermes_reference_transport_missing", "backend 缺少引用写入桥接", {
-      status: 500, store: item.store, profile: item.profile,
-    });
+    throw new HermesModelReferenceError(
+      "hermes_reference_transport_missing",
+      "backend 缺少引用写入桥接",
+      {
+        status: 500,
+        store: item.store,
+        profile: item.profile,
+      },
+    );
   }
   return backend.writeHermesModelReference(item, clone(value));
 }
@@ -173,19 +198,47 @@ const providerConfigScanner = {
       try {
         const response = await readStore(backend, profile, "provider");
         const body = parseBody(response, "provider", profile);
-        const providers = body.providers && typeof body.providers === "object" ? body.providers : {};
+        const providers =
+          body.providers && typeof body.providers === "object" ? body.providers : {};
         const provider = providers[safeSpec.providerKey];
         const models = modelEntries(provider?.models);
         const snapshot = capabilityOf(response, "provider", profile);
         const source = models.find((model) => model.id === safeSpec.sourceModelId);
         if (source) {
-          const before = { profile, provider: safeSpec.providerKey, modelId: source.id, model: clone(source) };
+          const before = {
+            profile,
+            provider: safeSpec.providerKey,
+            modelId: source.id,
+            model: clone(source),
+          };
           const afterModel = { ...clone(source), ...clone(safeSpec.model), id: safeSpec.model.id };
-          const after = { profile, provider: safeSpec.providerKey, modelId: afterModel.id, model: afterModel };
-          references.push(reference(this.id, this.store, profile, `${profile}:${safeSpec.providerKey}:${source.id}`, before, after, snapshot, { definition: true }));
-          if (!snapshot.supported) blockers.push(blocker(
-            "hermes_conditional_write_unsupported", this.store, profile, "Provider store 不支持 If-Match",
-          ));
+          const after = {
+            profile,
+            provider: safeSpec.providerKey,
+            modelId: afterModel.id,
+            model: afterModel,
+          };
+          references.push(
+            reference(
+              this.id,
+              this.store,
+              profile,
+              `${profile}:${safeSpec.providerKey}:${source.id}`,
+              before,
+              after,
+              snapshot,
+              { definition: true },
+            ),
+          );
+          if (!snapshot.supported)
+            blockers.push(
+              blocker(
+                "hermes_conditional_write_unsupported",
+                this.store,
+                profile,
+                "Provider store 不支持 If-Match",
+              ),
+            );
         }
         const publicRows = Object.entries(providers).map(([providerKey, entry]) => ({
           provider: providerKey,
@@ -216,8 +269,16 @@ const providerConfigScanner = {
           capability: snapshot,
         };
       } catch (error) {
-        blockers.push(blocker("provider_enumeration_incomplete", this.store, profile, "Provider 枚举不完整"));
-        meta[profile] = { complete: false, count: 0, pagination: "single", endReached: false, fingerprint: fingerprint(null) };
+        blockers.push(
+          blocker("provider_enumeration_incomplete", this.store, profile, "Provider 枚举不完整"),
+        );
+        meta[profile] = {
+          complete: false,
+          count: 0,
+          pagination: "single",
+          endReached: false,
+          fingerprint: fingerprint(null),
+        };
       }
     }
     return { rows, references, blockers, meta };
@@ -245,14 +306,46 @@ const mainModelScanner = {
         const snapshot = capabilityOf(response, "main", profile);
         rows.push({ profile, ...row });
         if (row.provider === safeSpec.providerKey && row.model === safeSpec.sourceModelId) {
-          references.push(reference(this.id, this.store, profile, `${profile}:main`,
-            { profile, ...row }, { profile, provider: safeSpec.providerKey, model: safeSpec.model.id }, snapshot));
-          if (!snapshot.supported) blockers.push(blocker("hermes_conditional_write_unsupported", this.store, profile, "Main store 不支持 If-Match"));
+          references.push(
+            reference(
+              this.id,
+              this.store,
+              profile,
+              `${profile}:main`,
+              { profile, ...row },
+              { profile, provider: safeSpec.providerKey, model: safeSpec.model.id },
+              snapshot,
+            ),
+          );
+          if (!snapshot.supported)
+            blockers.push(
+              blocker(
+                "hermes_conditional_write_unsupported",
+                this.store,
+                profile,
+                "Main store 不支持 If-Match",
+              ),
+            );
         }
-        meta[profile] = { complete: true, count: row.model ? 1 : 0, pagination: "single", endReached: true, fingerprint: fingerprint(row), capability: snapshot };
+        meta[profile] = {
+          complete: true,
+          count: row.model ? 1 : 0,
+          pagination: "single",
+          endReached: true,
+          fingerprint: fingerprint(row),
+          capability: snapshot,
+        };
       } catch {
-        blockers.push(blocker("main_enumeration_incomplete", this.store, profile, "Main 枚举不完整"));
-        meta[profile] = { complete: false, count: 0, pagination: "single", endReached: false, fingerprint: fingerprint(null) };
+        blockers.push(
+          blocker("main_enumeration_incomplete", this.store, profile, "Main 枚举不完整"),
+        );
+        meta[profile] = {
+          complete: false,
+          count: 0,
+          pagination: "single",
+          endReached: false,
+          fingerprint: fingerprint(null),
+        };
       }
     }
     return { rows, references, blockers, meta };
@@ -280,23 +373,67 @@ const auxiliaryModelScanner = {
         const snapshot = capabilityOf(response, "auxiliary", profile);
         const mainProvider = context.mainProviderByProfile?.[profile] || "";
         for (const task of body.tasks) {
-          const row = { task: String(task?.task || ""), provider: String(task?.provider || ""), model: String(task?.model || "") };
+          const row = {
+            task: String(task?.task || ""),
+            provider: String(task?.provider || ""),
+            model: String(task?.model || ""),
+          };
           rows.push({ profile, ...row });
           if (row.model !== safeSpec.sourceModelId) continue;
           const provider = row.provider === "auto" ? mainProvider : row.provider;
           if (row.provider === "auto" && provider !== safeSpec.providerKey) {
-            blockers.push(blocker("ambiguous_auto_provider", this.store, profile, "Aux auto Provider 无法安全消歧", { referenceKey: row.task }));
+            blockers.push(
+              blocker(
+                "ambiguous_auto_provider",
+                this.store,
+                profile,
+                "Aux auto Provider 无法安全消歧",
+                { referenceKey: row.task },
+              ),
+            );
             continue;
           }
           if (provider !== safeSpec.providerKey) continue;
-          references.push(reference(this.id, this.store, profile, `${profile}:${row.task}`,
-            { profile, ...row }, { profile, task: row.task, provider: row.provider, model: safeSpec.model.id }, snapshot));
-          if (!snapshot.supported) blockers.push(blocker("hermes_conditional_write_unsupported", this.store, profile, "Aux store 不支持 If-Match"));
+          references.push(
+            reference(
+              this.id,
+              this.store,
+              profile,
+              `${profile}:${row.task}`,
+              { profile, ...row },
+              { profile, task: row.task, provider: row.provider, model: safeSpec.model.id },
+              snapshot,
+            ),
+          );
+          if (!snapshot.supported)
+            blockers.push(
+              blocker(
+                "hermes_conditional_write_unsupported",
+                this.store,
+                profile,
+                "Aux store 不支持 If-Match",
+              ),
+            );
         }
-        meta[profile] = { complete: true, count: body.tasks.length, pagination: "single", endReached: true, fingerprint: fingerprint(rows.filter((row) => row.profile === profile)), capability: snapshot };
+        meta[profile] = {
+          complete: true,
+          count: body.tasks.length,
+          pagination: "single",
+          endReached: true,
+          fingerprint: fingerprint(rows.filter((row) => row.profile === profile)),
+          capability: snapshot,
+        };
       } catch {
-        blockers.push(blocker("auxiliary_enumeration_incomplete", this.store, profile, "Aux 枚举不完整"));
-        meta[profile] = { complete: false, count: 0, pagination: "single", endReached: false, fingerprint: fingerprint(null) };
+        blockers.push(
+          blocker("auxiliary_enumeration_incomplete", this.store, profile, "Aux 枚举不完整"),
+        );
+        meta[profile] = {
+          complete: false,
+          count: 0,
+          pagination: "single",
+          endReached: false,
+          fingerprint: fingerprint(null),
+        };
       }
     }
     return { rows, references, blockers, meta };
@@ -324,8 +461,9 @@ const cronModelScanner = {
         const body = parseBody(response, "cron", profile);
         const jobs = Array.isArray(body) ? body : Array.isArray(body.jobs) ? body.jobs : null;
         if (!jobs) throw new Error("unknown shape");
-        const explicitEnd = body.has_more === false
-          || (Number.isSafeInteger(body.total) && body.total === jobs.length);
+        const explicitEnd =
+          body.has_more === false ||
+          (Number.isSafeInteger(body.total) && body.total === jobs.length);
         if (!explicitEnd) throw new Error("cron end unproven");
         const snapshot = capabilityOf(response, "cron", profile);
         for (const job of jobs) {
@@ -341,25 +479,59 @@ const cronModelScanner = {
             fallbacks: Array.isArray(job.fallbacks) ? job.fallbacks.map(String) : [],
           };
           rows.push(row);
-          const matches = row.provider === safeSpec.providerKey
-            && (row.model === safeSpec.sourceModelId || row.fallbacks.includes(safeSpec.sourceModelId));
+          const matches =
+            row.provider === safeSpec.providerKey &&
+            (row.model === safeSpec.sourceModelId ||
+              row.fallbacks.includes(safeSpec.sourceModelId));
           if (!matches) continue;
           const after = {
             ...row,
             model: row.model === safeSpec.sourceModelId ? safeSpec.model.id : row.model,
-            fallbacks: row.fallbacks.map((model) => model === safeSpec.sourceModelId ? safeSpec.model.id : model),
+            fallbacks: row.fallbacks.map((model) =>
+              model === safeSpec.sourceModelId ? safeSpec.model.id : model,
+            ),
           };
-          references.push(reference(this.id, this.store, profile, `${profile}:${id}`, row, after, snapshot));
-          if (!snapshot.supported) blockers.push(blocker("hermes_conditional_write_unsupported", this.store, profile, "Cron store 不支持 If-Match"));
+          references.push(
+            reference(this.id, this.store, profile, `${profile}:${id}`, row, after, snapshot),
+          );
+          if (!snapshot.supported)
+            blockers.push(
+              blocker(
+                "hermes_conditional_write_unsupported",
+                this.store,
+                profile,
+                "Cron store 不支持 If-Match",
+              ),
+            );
         }
-        meta[profile] = { complete: true, count: jobs.length, pagination: "single", endReached: true, fingerprint: fingerprint(jobs), capability: snapshot };
+        meta[profile] = {
+          complete: true,
+          count: jobs.length,
+          pagination: "single",
+          endReached: true,
+          fingerprint: fingerprint(jobs),
+          capability: snapshot,
+        };
       } catch {
-        blockers.push(blocker("cron_enumeration_incomplete", this.store, profile, "Cron 枚举不完整"));
-        meta[profile] = { complete: false, count: 0, pagination: "single", endReached: false, fingerprint: fingerprint(null) };
+        blockers.push(
+          blocker("cron_enumeration_incomplete", this.store, profile, "Cron 枚举不完整"),
+        );
+        meta[profile] = {
+          complete: false,
+          count: 0,
+          pagination: "single",
+          endReached: false,
+          fingerprint: fingerprint(null),
+        };
       }
     }
     for (const [id, ownerProfiles] of owners) {
-      if (ownerProfiles.length > 1) blockers.push(blocker("cron_owner_ambiguous", this.store, null, "Cron owner 重复", { referenceKey: id }));
+      if (ownerProfiles.length > 1)
+        blockers.push(
+          blocker("cron_owner_ambiguous", this.store, null, "Cron owner 重复", {
+            referenceKey: id,
+          }),
+        );
     }
     return { rows, references, blockers, meta };
   },
@@ -393,7 +565,8 @@ const sessionBlockerScanner = {
           const body = parseBody(response, "sessions", profile);
           if (!Array.isArray(body.sessions)) throw new Error("unknown shape");
           if (Number.isSafeInteger(body.total)) {
-            if (declaredTotal !== null && declaredTotal !== body.total) throw new Error("total changed");
+            if (declaredTotal !== null && declaredTotal !== body.total)
+              throw new Error("total changed");
             declaredTotal = body.total;
           }
           let newRows = 0;
@@ -407,27 +580,51 @@ const sessionBlockerScanner = {
               throw new Error("duplicate changed row");
             }
           }
-          if (body.has_more === false || (declaredTotal !== null && unique.size === declaredTotal)) {
+          if (
+            body.has_more === false ||
+            (declaredTotal !== null && unique.size === declaredTotal)
+          ) {
             complete = true;
             break;
           }
-          if (body.has_more !== true || !Number.isSafeInteger(body.next_offset)
-            || body.next_offset <= offset || newRows === 0) throw new Error("pagination incomplete");
+          if (
+            body.has_more !== true ||
+            !Number.isSafeInteger(body.next_offset) ||
+            body.next_offset <= offset ||
+            newRows === 0
+          )
+            throw new Error("pagination incomplete");
           offset = body.next_offset;
         }
-        if (!complete || (declaredTotal !== null && unique.size !== declaredTotal)) throw new Error("end not proved");
+        if (!complete || (declaredTotal !== null && unique.size !== declaredTotal))
+          throw new Error("end not proved");
       } catch {
         failed = true;
-        blockers.push(blocker("session_enumeration_incomplete", this.store, profile, "Session 枚举不完整"));
+        blockers.push(
+          blocker("session_enumeration_incomplete", this.store, profile, "Session 枚举不完整"),
+        );
       }
-      const profileRows = [...unique.values()].sort((a, b) => String(a.key || a.id).localeCompare(String(b.key || b.id)));
+      const profileRows = [...unique.values()].sort((a, b) =>
+        String(a.key || a.id).localeCompare(String(b.key || b.id)),
+      );
       rows.push(...profileRows.map((row) => ({ profile, ...row })));
       for (const session of profileRows) {
         const model = String(session.model || "");
-        if (model === safeSpec.sourceModelId || model === `${safeSpec.providerKey}/${safeSpec.sourceModelId}`) {
-          blockers.push(blocker("session_model_reference", this.store, profile, "Session 使用源模型且不可安全改写", {
-            referenceKey: String(session.key || session.id),
-          }));
+        if (
+          model === safeSpec.sourceModelId ||
+          model === `${safeSpec.providerKey}/${safeSpec.sourceModelId}`
+        ) {
+          blockers.push(
+            blocker(
+              "session_model_reference",
+              this.store,
+              profile,
+              "Session 使用源模型且不可安全改写",
+              {
+                referenceKey: String(session.key || session.id),
+              },
+            ),
+          );
         }
       }
       meta[profile] = {
@@ -457,15 +654,28 @@ const HERMES_REFERENCE_SCANNERS = Object.freeze([
 /** 模块启动门：五个 scanner id/store 唯一且五方法齐全。 */
 function validateHermesReferenceScanners(scanners) {
   if (!Array.isArray(scanners) || scanners.length !== 5) {
-    throw new HermesModelReferenceError("invalid_hermes_reference_scanner", "Hermes scanner registry 必须恰好五项", { status: 500 });
+    throw new HermesModelReferenceError(
+      "invalid_hermes_reference_scanner",
+      "Hermes scanner registry 必须恰好五项",
+      { status: 500 },
+    );
   }
   const ids = new Set();
   const stores = new Set();
   for (const scanner of scanners) {
-    if (!scanner || typeof scanner.id !== "string" || typeof scanner.store !== "string"
-      || ids.has(scanner.id) || stores.has(scanner.store)
-      || REQUIRED_METHODS.some((method) => typeof scanner[method] !== "function")) {
-      throw new HermesModelReferenceError("invalid_hermes_reference_scanner", "Hermes scanner schema 不完整", { status: 500 });
+    if (
+      !scanner ||
+      typeof scanner.id !== "string" ||
+      typeof scanner.store !== "string" ||
+      ids.has(scanner.id) ||
+      stores.has(scanner.store) ||
+      REQUIRED_METHODS.some((method) => typeof scanner[method] !== "function")
+    ) {
+      throw new HermesModelReferenceError(
+        "invalid_hermes_reference_scanner",
+        "Hermes scanner schema 不完整",
+        { status: 500 },
+      );
     }
     ids.add(scanner.id);
     stores.add(scanner.store);
@@ -487,7 +697,10 @@ async function scanHermesReferences(backend, safeSpec, capabilitySnapshot = {}) 
   const references = [];
   const blockers = [];
   const stores = {};
-  const context = { pageLimit: capabilitySnapshot.pageLimit || DEFAULT_PAGE_LIMIT, mainProviderByProfile: {} };
+  const context = {
+    pageLimit: capabilitySnapshot.pageLimit || DEFAULT_PAGE_LIMIT,
+    mainProviderByProfile: {},
+  };
   for (const scanner of HERMES_REFERENCE_SCANNERS) {
     const result = await scanner.enumerate(backend, safeSpec, profiles, context);
     references.push(...result.references);
@@ -506,7 +719,9 @@ async function scanHermesReferences(backend, safeSpec, capabilitySnapshot = {}) 
     fingerprints: {
       scannerVersion: HERMES_SCANNER_VERSION,
       topology: fingerprint(profiles),
-      ...Object.fromEntries(Object.entries(stores).map(([store, meta]) => [store, fingerprint(meta)])),
+      ...Object.fromEntries(
+        Object.entries(stores).map(([store, meta]) => [store, fingerprint(meta)]),
+      ),
     },
   };
 }

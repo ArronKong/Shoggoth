@@ -27,43 +27,103 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-conversation-bench-"));
   fs.chmodSync(root, 0o700);
   const paths = resolveServicePaths({
-    trustedRoot: root, stateRoot: path.join(root, "state"),
-    profileRoot: path.join(root, "profile"), cacheRoot: path.join(root, "cache"),
+    trustedRoot: root,
+    stateRoot: path.join(root, "state"),
+    profileRoot: path.join(root, "profile"),
+    cacheRoot: path.join(root, "cache"),
   });
   const current = {
     id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
     sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
-    profileId: "profile-1", workspace: "/synthetic/project-a", status: "ready",
+    profileId: "profile-1",
+    workspace: "/synthetic/project-a",
+    status: "ready",
   };
   const history = {
     id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
     sessionKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
-    profileId: "profile-1", workspace: "/synthetic/project-a", status: "ready",
+    profileId: "profile-1",
+    workspace: "/synthetic/project-a",
+    status: "ready",
   };
-  const caller = { id: "run-current", profileId: "profile-1", source: "chat",
-    sourceId: current.sessionKey, workspace: current.workspace, status: "running" };
-  const priorRun = { id: "run-history", profileId: "profile-1", source: "chat",
-    sourceId: history.sessionKey, workspace: history.workspace, status: "completed" };
-  const currentEvents = [{ id: "ev-current", sessionId: current.id, runId: caller.id,
-    seq: 1, kind: "user", content: { text: "请查找旧会话。" },
-    runtimeRef: null, contextExcluded: false, occurredAt: 1 }];
+  const caller = {
+    id: "run-current",
+    profileId: "profile-1",
+    source: "chat",
+    sourceId: current.sessionKey,
+    workspace: current.workspace,
+    status: "running",
+  };
+  const priorRun = {
+    id: "run-history",
+    profileId: "profile-1",
+    source: "chat",
+    sourceId: history.sessionKey,
+    workspace: history.workspace,
+    status: "completed",
+  };
+  const currentEvents = [
+    {
+      id: "ev-current",
+      sessionId: current.id,
+      runId: caller.id,
+      seq: 1,
+      kind: "user",
+      content: { text: "请查找旧会话。" },
+      runtimeRef: null,
+      contextExcluded: false,
+      occurredAt: 1,
+    },
+  ];
   const historyEvents = Array.from({ length: messageCount }, (_, index) => ({
-    id: `ev-${index}`, sessionId: history.id, runId: priorRun.id,
-    seq: index + 1, kind: "user",
-    content: { text: index === 4827
-      ? "晨舟项目构建号 QK-4827，验收时间定在周四。"
-      : `合成会话消息 ${index}，流程标签 FX-${index}，状态是待检查。` },
-    runtimeRef: null, contextExcluded: false, occurredAt: index + 2,
+    id: `ev-${index}`,
+    sessionId: history.id,
+    runId: priorRun.id,
+    seq: index + 1,
+    kind: "user",
+    content: {
+      text:
+        index === 4827
+          ? "晨舟项目构建号 QK-4827，验收时间定在周四。"
+          : `合成会话消息 ${index}，流程标签 FX-${index}，状态是待检查。`,
+    },
+    runtimeRef: null,
+    contextExcluded: false,
+    occurredAt: index + 2,
   }));
-  const bySession = new Map([[current.id, currentEvents], [history.id, historyEvents]]);
-  const userRunIds = new Map([...bySession].map(([sessionId, events]) => [sessionId,
-    new Set(events.filter((event) => event.kind === "user" && !event.contextExcluded
-      && typeof event.content?.text === "string").map((event) => event.runId))]));
-  const eventBySession = new Map([...bySession].map(([sessionId, events]) => [
-    sessionId, new Map(events.map((event) => [event.id, event])),
-  ]));
-  const byKey = new Map([[current.sessionKey, current], [history.sessionKey, history]]);
-  const byRun = new Map([[caller.id, caller], [priorRun.id, priorRun]]);
+  const bySession = new Map([
+    [current.id, currentEvents],
+    [history.id, historyEvents],
+  ]);
+  const userRunIds = new Map(
+    [...bySession].map(([sessionId, events]) => [
+      sessionId,
+      new Set(
+        events
+          .filter(
+            (event) =>
+              event.kind === "user" &&
+              !event.contextExcluded &&
+              typeof event.content?.text === "string",
+          )
+          .map((event) => event.runId),
+      ),
+    ]),
+  );
+  const eventBySession = new Map(
+    [...bySession].map(([sessionId, events]) => [
+      sessionId,
+      new Map(events.map((event) => [event.id, event])),
+    ]),
+  );
+  const byKey = new Map([
+    [current.sessionKey, current],
+    [history.sessionKey, history],
+  ]);
+  const byRun = new Map([
+    [caller.id, caller],
+    [priorRun.id, priorRun],
+  ]);
   let listEventsCalls = 0;
   let listEventsPageCalls = 0;
   let clonedEvents = 0;
@@ -74,8 +134,11 @@ async function main() {
       assert.equal(profileId, "profile-1");
       listEventsCalls++;
       const original = bySession.get(sessionId) || [];
-      const filtered = original.filter((event) => (options.afterSeq === undefined || event.seq > options.afterSeq)
-        && (options.throughSeq === undefined || event.seq <= options.throughSeq));
+      const filtered = original.filter(
+        (event) =>
+          (options.afterSeq === undefined || event.seq > options.afterSeq) &&
+          (options.throughSeq === undefined || event.seq <= options.throughSeq),
+      );
       clonedEvents += filtered.length;
       return filtered.map((event) => structuredClone(event));
     },
@@ -106,7 +169,8 @@ async function main() {
       const event = eventBySession.get(sessionId)?.get(eventId);
       if (!event) return null;
       const events = bySession.get(sessionId);
-      return events.slice(Math.max(0, event.seq - 1 - radius), event.seq + radius)
+      return events
+        .slice(Math.max(0, event.seq - 1 - radius), event.seq + radius)
         .map((item) => structuredClone(item));
     },
     getRevision: () => 1,
@@ -118,12 +182,25 @@ async function main() {
     getCronSessionOrigin: () => null,
   };
   const policy = { assertReady() {}, isEventVisible: () => true, getRevision: () => 1 };
-  const service = new ConversationRecallService({ paths, transcriptStore: transcripts,
-    chatSessionStore: sessions, workDispatcher: { getRun: (id) => byRun.get(id) || null },
-    getRunSessionKey: (run) => run.sourceId, recallPolicy: policy });
-  const search = (query) => service.search({ profileId: "profile-1", args: {
-    source: "chat", sourceId: current.sessionKey, query, limit: 5,
-  }, run: caller });
+  const service = new ConversationRecallService({
+    paths,
+    transcriptStore: transcripts,
+    chatSessionStore: sessions,
+    workDispatcher: { getRun: (id) => byRun.get(id) || null },
+    getRunSessionKey: (run) => run.sourceId,
+    recallPolicy: policy,
+  });
+  const search = (query) =>
+    service.search({
+      profileId: "profile-1",
+      args: {
+        source: "chat",
+        sourceId: current.sessionKey,
+        query,
+        limit: 5,
+      },
+      run: caller,
+    });
   try {
     const coldStart = performance.now();
     const cold = search("晨舟");
@@ -144,20 +221,45 @@ async function main() {
         assert.equal(result.results[0]?.eventId, "ev-4827");
         times.push(performance.now() - started);
       }
-      queries[query] = { p50Ms: percentile(times, 0.5), p95Ms: percentile(times, 0.95),
-        maxMs: percentile(times, 1) };
+      queries[query] = {
+        p50Ms: percentile(times, 0.5),
+        p95Ms: percentile(times, 0.95),
+        maxMs: percentile(times, 1),
+      };
     }
-    process.stdout.write(`${JSON.stringify({
-      kind: "conversation-recall-service-hot-path", node: process.version,
-      platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model || "unknown",
-      messages: messageCount, sessions: 2, iterations, coldReturnMs, coldBuildMs,
-      indexMiB, queries, listEventsCalls, listEventsPageCalls, clonedEvents, getEventCalls, userProbeCalls,
-      note: "Synthetic in-memory TranscriptStore mirrors targeted/page read APIs; SQLite index is real. Cold search returns rebuilding immediately. Excludes journal I/O and full App packaging.",
-    }, null, 2)}\n`);
+    process.stdout.write(
+      `${JSON.stringify(
+        {
+          kind: "conversation-recall-service-hot-path",
+          node: process.version,
+          platform: process.platform,
+          arch: process.arch,
+          cpu: os.cpus()[0]?.model || "unknown",
+          messages: messageCount,
+          sessions: 2,
+          iterations,
+          coldReturnMs,
+          coldBuildMs,
+          indexMiB,
+          queries,
+          listEventsCalls,
+          listEventsPageCalls,
+          clonedEvents,
+          getEventCalls,
+          userProbeCalls,
+          note: "Synthetic in-memory TranscriptStore mirrors targeted/page read APIs; SQLite index is real. Cold search returns rebuilding immediately. Excludes journal I/O and full App packaging.",
+        },
+        null,
+        2,
+      )}\n`,
+    );
   } finally {
     service.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -16,10 +16,17 @@ const ATTACHMENT_LINE = /^\s*(?:attachment|附件)[:：]\s*(\S.*?)\s*$/iu;
  */
 function parseReplyHeader(text) {
   const lines = String(text ?? "").split(/\r?\n/u);
-  const first = lines.findIndex(line => line.trim() !== "");
+  const first = lines.findIndex((line) => line.trim() !== "");
   const match = first >= 0 ? REPLY_LINE.exec(lines[first]) : null;
-  return { body: match ? lines.slice(first + 1).join("\n").trim() : String(text ?? ""),
-    replyToSeq: match ? Number(match[1]) : null };
+  return {
+    body: match
+      ? lines
+          .slice(first + 1)
+          .join("\n")
+          .trim()
+      : String(text ?? ""),
+    replyToSeq: match ? Number(match[1]) : null,
+  };
 }
 
 function parseMemberReply(text) {
@@ -33,7 +40,10 @@ function parseMemberReply(text) {
     const match = ATTACHMENT_LINE.exec(lines[index]);
     if (!match || attachmentLines.length >= MAX_REPLY_ATTACHMENTS) break;
     // 路径两侧的引号、反引号是模型常见的写法，去掉。
-    attachmentLines.unshift({ line: lines[index], path: match[1].replace(/^[`"'“「]+|[`"'”」]+$/gu, "") });
+    attachmentLines.unshift({
+      line: lines[index],
+      path: match[1].replace(/^[`"'“「]+|[`"'”」]+$/gu, ""),
+    });
     end = index;
   }
   return { body: lines.slice(0, end).join("\n").trim(), replyToSeq, attachmentLines };

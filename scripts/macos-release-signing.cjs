@@ -21,9 +21,15 @@ function macSigningPolicy(env = process.env) {
   const mode = env.SHOGGOTH_CODESIGN_MODE ?? "developer-id";
   const distribution = releaseDistribution(mode, env.SHOGGOTH_RELEASE_DISTRIBUTION ?? "internal");
   if (env.SHOGGOTH_ISOLATED_PREVIEW === "1") {
-    if (mode !== "adhoc" || distribution !== "internal"
-      || env.SHOGGOTH_CODESIGN_IDENTITY || env.SHOGGOTH_CODESIGN_KEYCHAIN) {
-      throw new Error("An isolated preview requires internal ad-hoc signing without a configured identity");
+    if (
+      mode !== "adhoc" ||
+      distribution !== "internal" ||
+      env.SHOGGOTH_CODESIGN_IDENTITY ||
+      env.SHOGGOTH_CODESIGN_KEYCHAIN
+    ) {
+      throw new Error(
+        "An isolated preview requires internal ad-hoc signing without a configured identity",
+      );
     }
   } else if (mode !== "developer-id") {
     throw new Error("Shoggoth upgrade packages require " + DEVELOPER_IDENTITY);
@@ -47,38 +53,67 @@ function resolveMacSigning(env = process.env, run = execFileSync) {
   const listing = run("/usr/bin/security", args, { encoding: "utf8", timeout: 30_000 });
   const requested = env.SHOGGOTH_CODESIGN_IDENTITY;
   const matching = new Set();
-  for (const [, fingerprint, name] of listing.matchAll(/^\s*\d+\)\s+([a-f0-9]{40})\s+"([^"\r\n]+)"[ \t]*$/gimu)) {
-    if (name === DEVELOPER_IDENTITY
-      && (requested === undefined || requested === name || requested.toUpperCase() === fingerprint.toUpperCase())) {
+  for (const [, fingerprint, name] of listing.matchAll(
+    /^\s*\d+\)\s+([a-f0-9]{40})\s+"([^"\r\n]+)"[ \t]*$/gimu,
+  )) {
+    if (
+      name === DEVELOPER_IDENTITY &&
+      (requested === undefined ||
+        requested === name ||
+        requested.toUpperCase() === fingerprint.toUpperCase())
+    ) {
       matching.add(fingerprint.toUpperCase());
     }
   }
   if (matching.size !== 1) {
-    throw new Error("Expected one valid signing identity for " + DEVELOPER_IDENTITY
-      + "; check the keychain or select its certificate fingerprint with SHOGGOTH_CODESIGN_IDENTITY");
+    throw new Error(
+      "Expected one valid signing identity for " +
+        DEVELOPER_IDENTITY +
+        "; check the keychain or select its certificate fingerprint with SHOGGOTH_CODESIGN_IDENTITY",
+    );
   }
   const [identity] = matching;
   return { ...policy, identity, keychainPath, timestamp: policy.distribution === "official" };
 }
 
-function verifyMacAppSigning(appPath, { mode = "developer-id", distribution } = {}, run = execFileSync) {
-  const marker = JSON.parse(fs.readFileSync(path.join(appPath, "Contents", "Resources", "shoggoth-release.json"), "utf8"));
-  if (!["developer-id", "adhoc"].includes(mode) || marker?.schemaVersion !== 1 || marker.signingMode !== mode
-    || !["internal", "official"].includes(marker.distribution)
-    || (distribution !== undefined && marker.distribution !== distribution)
-    || marker.updateChannel !== (marker.distribution === "official" ? "stable" : null)
-    || (marker.distribution === "official" && mode !== "developer-id")) {
-    throw new Error("The App release marker does not match the expected macOS signing mode and distribution");
+function verifyMacAppSigning(
+  appPath,
+  { mode = "developer-id", distribution } = {},
+  run = execFileSync,
+) {
+  const marker = JSON.parse(
+    fs.readFileSync(path.join(appPath, "Contents", "Resources", "shoggoth-release.json"), "utf8"),
+  );
+  if (
+    !["developer-id", "adhoc"].includes(mode) ||
+    marker?.schemaVersion !== 1 ||
+    marker.signingMode !== mode ||
+    !["internal", "official"].includes(marker.distribution) ||
+    (distribution !== undefined && marker.distribution !== distribution) ||
+    marker.updateChannel !== (marker.distribution === "official" ? "stable" : null) ||
+    (marker.distribution === "official" && mode !== "developer-id")
+  ) {
+    throw new Error(
+      "The App release marker does not match the expected macOS signing mode and distribution",
+    );
   }
   const options = { stdio: "pipe", timeout: 180_000 };
   if (mode === "developer-id") {
     try {
       // Check the requirement on the outer App only. Nested vendor binaries
       // have their own identities and are covered by deep, strict verification.
-      run("/usr/bin/codesign", ["--verify", "--strict", "-R=" + UPGRADE_REQUIREMENT, appPath], options);
+      run(
+        "/usr/bin/codesign",
+        ["--verify", "--strict", "-R=" + UPGRADE_REQUIREMENT, appPath],
+        options,
+      );
     } catch (cause) {
-      throw new Error("The App signature must satisfy the Shoggoth Developer ID upgrade requirement ("
-        + TEAM_ID + ")", { cause });
+      throw new Error(
+        "The App signature must satisfy the Shoggoth Developer ID upgrade requirement (" +
+          TEAM_ID +
+          ")",
+        { cause },
+      );
     }
   }
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], options);
@@ -95,12 +130,17 @@ if (require.main === module) {
     const [command, appPath, ...extra] = process.argv.slice(2);
     if (command === "preflight" && appPath === undefined) {
       const { mode } = resolveMacSigning();
-      console.log("macOS signing preflight: " + (mode === "developer-id" ? DEVELOPER_IDENTITY : "isolated ad-hoc preview"));
+      console.log(
+        "macOS signing preflight: " +
+          (mode === "developer-id" ? DEVELOPER_IDENTITY : "isolated ad-hoc preview"),
+      );
     } else if (command === "verify" && appPath && extra.length === 0) {
       verifyMacAppSigning(path.resolve(appPath));
       console.log("Verified macOS upgrade signature: " + DEVELOPER_IDENTITY);
     } else {
-      throw new Error("Usage: node scripts/macos-release-signing.cjs preflight | verify <App path>");
+      throw new Error(
+        "Usage: node scripts/macos-release-signing.cjs preflight | verify <App path>",
+      );
     }
   } catch (error) {
     console.error(error.message);

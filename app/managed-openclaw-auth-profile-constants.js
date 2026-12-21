@@ -9,5 +9,10 @@ const NATIVE_AUTH_SECRET_PREFIX = "openclaw-auth-profile-credential-";
 // Preserve the existing encrypted container schema and namespace ownership.
 const NATIVE_AUTH_SECRET_KIND = "external-provider-api-key";
 
-module.exports = Object.freeze({ NATIVE_AUTH_API, NATIVE_AUTH_PREFIX, NATIVE_AUTH_KEY,
-  NATIVE_AUTH_SECRET_PREFIX, NATIVE_AUTH_SECRET_KIND });
+module.exports = Object.freeze({
+  NATIVE_AUTH_API,
+  NATIVE_AUTH_PREFIX,
+  NATIVE_AUTH_KEY,
+  NATIVE_AUTH_SECRET_PREFIX,
+  NATIVE_AUTH_SECRET_KIND,
+});

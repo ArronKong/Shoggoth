@@ -6,11 +6,13 @@ const { canonicalWorkspace } = require("./work-run");
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
-const ACTIVE_RUN_STATUSES = new Set([
-  "starting", "running", "waiting_approval", "waiting_input",
-]);
+const ACTIVE_RUN_STATUSES = new Set(["starting", "running", "waiting_approval", "waiting_input"]);
 const TERMINAL_RUN_STATUSES = new Set([
-  "completed", "failed", "canceled", "interrupted", "skipped",
+  "completed",
+  "failed",
+  "canceled",
+  "interrupted",
+  "skipped",
 ]);
 const MAX_RUN_ERROR_RECORDS = 64;
 const MAX_FATAL_ERROR_PROTOTYPE_DEPTH = 16;
@@ -32,17 +34,15 @@ const RUN_STATUS_TO_CARD_STATUS = Object.freeze({
   canceled: "canceled",
   skipped: "canceled",
 });
-const DISPATCH_FIELDS = Object.freeze([
-  "operationId", "cardId", "workspace", "createdAt",
-]);
-const RETRY_FIELDS = Object.freeze([
-  "operationId", "cardId", "retryOf", "workspace", "createdAt",
-]);
-const COMPLETION_REQUEST_FIELDS = Object.freeze([
-  "operationId", "cardId", "runId", "createdAt",
-]);
+const DISPATCH_FIELDS = Object.freeze(["operationId", "cardId", "workspace", "createdAt"]);
+const RETRY_FIELDS = Object.freeze(["operationId", "cardId", "retryOf", "workspace", "createdAt"]);
+const COMPLETION_REQUEST_FIELDS = Object.freeze(["operationId", "cardId", "runId", "createdAt"]);
 const MANUAL_COMPLETION_FIELDS = Object.freeze([
-  "operationId", "cardId", "actorId", "note", "createdAt",
+  "operationId",
+  "cardId",
+  "actorId",
+  "note",
+  "createdAt",
 ]);
 
 function kanbanServiceError(code, message) {
@@ -76,15 +76,23 @@ function probeDataProperty(target, property) {
 }
 
 function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.prototype.hasOwnProperty.call(value, field))
+  );
 }
 
 function validOpaqueId(value, maxLength = 128) {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && OPAQUE_ID_PATTERN.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    OPAQUE_ID_PATTERN.test(value)
+  );
 }
 
 function validTimestamp(value) {
@@ -92,7 +100,8 @@ function validTimestamp(value) {
 }
 
 function internalOperationId(kind, ...parts) {
-  const digest = crypto.createHash("sha256")
+  const digest = crypto
+    .createHash("sha256")
     .update(JSON.stringify([kind, ...parts]))
     .digest("hex");
   return `ks-${kind}-${digest}`;
@@ -107,9 +116,9 @@ function operationHash(operationId) {
 }
 
 function intentFingerprint(intent) {
-  return sha256(JSON.stringify([
-    intent.cardId, intent.workspace, intent.retryOf, intent.createdAt,
-  ]));
+  return sha256(
+    JSON.stringify([intent.cardId, intent.workspace, intent.retryOf, intent.createdAt]),
+  );
 }
 
 function workRunIdempotencyKey(operationId, intent) {
@@ -136,20 +145,41 @@ class KanbanRunService {
     const dispatcher = options.dispatcher;
     const kanbanStore = options.kanbanStore;
     const executor = options.executor;
-    if (!dispatcher || ["enqueue", "enqueueSkipped", "getRun", "listRuns", "transition"].some(
-      (method) => typeof dispatcher[method] !== "function",
-    )) {
-      throw kanbanServiceError("KANBAN_DISPATCHER_REQUIRED", "KanbanRunService 需要 WorkDispatcher");
+    if (
+      !dispatcher ||
+      ["enqueue", "enqueueSkipped", "getRun", "listRuns", "transition"].some(
+        (method) => typeof dispatcher[method] !== "function",
+      )
+    ) {
+      throw kanbanServiceError(
+        "KANBAN_DISPATCHER_REQUIRED",
+        "KanbanRunService 需要 WorkDispatcher",
+      );
     }
-    if (!kanbanStore || [
-      "getCard", "listCardRunLinks", "getCardRunLinkByRunId", "linkCardRun",
-      "setCardStatus", "requestCardCompletion", "completeCardByProduct",
-      "completeCardManually", "preflightOperationTimestamp",
-      "preflightDurableOperationTimestamp", "preflightCardRunLink", "trustedRepairTimestamp",
-    ].every((method) => typeof kanbanStore[method] === "function") === false) {
+    if (
+      !kanbanStore ||
+      [
+        "getCard",
+        "listCardRunLinks",
+        "getCardRunLinkByRunId",
+        "linkCardRun",
+        "setCardStatus",
+        "requestCardCompletion",
+        "completeCardByProduct",
+        "completeCardManually",
+        "preflightOperationTimestamp",
+        "preflightDurableOperationTimestamp",
+        "preflightCardRunLink",
+        "trustedRepairTimestamp",
+      ].every((method) => typeof kanbanStore[method] === "function") === false
+    ) {
       throw kanbanServiceError("KANBAN_STORE_REQUIRED", "KanbanRunService 需要 NativeKanbanStore");
     }
-    if (!executor || typeof executor.schedule !== "function" || typeof executor.recover !== "function") {
+    if (
+      !executor ||
+      typeof executor.schedule !== "function" ||
+      typeof executor.recover !== "function"
+    ) {
       throw kanbanServiceError("KANBAN_EXECUTOR_REQUIRED", "KanbanRunService 需要 executor");
     }
     if (typeof options.resolveWorkspace !== "function") {
@@ -234,10 +264,15 @@ class KanbanRunService {
       const replay = this.#findRunByIntent(input.operationId, input, null, card.profileId);
       if (replay) return this.#resumeDispatch(replay, card, input.createdAt, false);
       const intent = this.#canonicalIntent(input, null, card.profileId);
-      if (card.archivedAt !== null || card.status !== "backlog" || this.#latestRunForCard(card.id) !== null
-        || this.kanbanStore.listCardRunLinks(card.id).length > 0) {
+      if (
+        card.archivedAt !== null ||
+        card.status !== "backlog" ||
+        this.#latestRunForCard(card.id) !== null ||
+        this.kanbanStore.listCardRunLinks(card.id).length > 0
+      ) {
         throw kanbanServiceError(
-          "KANBAN_CARD_NOT_DISPATCHABLE", "Card 已派发；失败或取消后请创建 retry WorkRun",
+          "KANBAN_CARD_NOT_DISPATCHABLE",
+          "Card 已派发；失败或取消后请创建 retry WorkRun",
         );
       }
       const runId = this.#newRunId();
@@ -252,11 +287,13 @@ class KanbanRunService {
       });
       const linkInput = this.#runLinkInput(runId, card.id, null, intent.createdAt);
       const preparedLink = this.kanbanStore.preflightCardRunLink(linkInput, runInput);
-      const run = targetState === "disabled"
-        ? this.dispatcher.enqueueSkipped(runInput, "KANBAN_TARGET_DISABLED")
-        : this.dispatcher.enqueue(runInput);
+      const run =
+        targetState === "disabled"
+          ? this.dispatcher.enqueueSkipped(runInput, "KANBAN_TARGET_DISABLED")
+          : this.dispatcher.enqueue(runInput);
       return this.#resumeDispatch(run, card, input.createdAt, false, null, {
-        input: linkInput, token: preparedLink,
+        input: linkInput,
+        token: preparedLink,
       });
     } catch (error) {
       throw this.#fatalOrOriginal(error);
@@ -270,9 +307,7 @@ class KanbanRunService {
       const card = this.#requireCard(input.cardId);
       const targetState = this.#targetState(card.profileId);
       this.kanbanStore.preflightOperationTimestamp(input.createdAt);
-      const replay = this.#findRunByIntent(
-        input.operationId, input, input.retryOf, card.profileId,
-      );
+      const replay = this.#findRunByIntent(input.operationId, input, input.retryOf, card.profileId);
       if (replay) return this.#resumeDispatch(replay, card, input.createdAt, false, input.retryOf);
       const intent = this.#canonicalIntent(input, input.retryOf, card.profileId);
       if (card.archivedAt !== null || !["failed", "canceled"].includes(card.status)) {
@@ -281,14 +316,24 @@ class KanbanRunService {
       const prior = this.dispatcher.getRun(input.retryOf);
       const latest = this.#latestRunForCard(card.id);
       const priorLink = this.kanbanStore.getCardRunLinkByRunId(input.retryOf);
-      if (!prior || prior.source !== "kanban" || prior.sourceId !== card.id
-        || prior.profileId !== card.profileId || latest?.id !== prior.id
-        || priorLink?.cardId !== card.id || !TERMINAL_RUN_STATUSES.has(prior.status)) {
-        throw kanbanServiceError("KANBAN_RETRY_REFERENCE_INVALID", "retryOf 不是 Card 的最新终态 WorkRun");
+      if (
+        !prior ||
+        prior.source !== "kanban" ||
+        prior.sourceId !== card.id ||
+        prior.profileId !== card.profileId ||
+        latest?.id !== prior.id ||
+        priorLink?.cardId !== card.id ||
+        !TERMINAL_RUN_STATUSES.has(prior.status)
+      ) {
+        throw kanbanServiceError(
+          "KANBAN_RETRY_REFERENCE_INVALID",
+          "retryOf 不是 Card 的最新终态 WorkRun",
+        );
       }
       if (input.createdAt < priorLink.createdAt) {
         throw kanbanServiceError(
-          "KANBAN_RETRY_TIMESTAMP_INVALID", "retry 的 createdAt 不能早于 prior CardRunLink",
+          "KANBAN_RETRY_TIMESTAMP_INVALID",
+          "retry 的 createdAt 不能早于 prior CardRunLink",
         );
       }
       const runId = this.#newRunId();
@@ -304,11 +349,13 @@ class KanbanRunService {
       const linkCreatedAt = Math.max(intent.createdAt, priorLink.createdAt);
       const linkInput = this.#runLinkInput(runId, card.id, prior.id, linkCreatedAt);
       const preparedLink = this.kanbanStore.preflightCardRunLink(linkInput, runInput);
-      const run = targetState === "disabled"
-        ? this.dispatcher.enqueueSkipped(runInput, "KANBAN_TARGET_DISABLED")
-        : this.dispatcher.enqueue(runInput);
+      const run =
+        targetState === "disabled"
+          ? this.dispatcher.enqueueSkipped(runInput, "KANBAN_TARGET_DISABLED")
+          : this.dispatcher.enqueue(runInput);
       return this.#resumeDispatch(run, card, input.createdAt, false, prior.id, {
-        input: linkInput, token: preparedLink,
+        input: linkInput,
+        token: preparedLink,
       });
     } catch (error) {
       throw this.#fatalOrOriginal(error);
@@ -329,16 +376,23 @@ class KanbanRunService {
 
   requestCompletionFromAgent(input) {
     this.#assertOpen();
-    if (!exactObject(input, COMPLETION_REQUEST_FIELDS) || !validOpaqueId(input.operationId)
-      || !UUID_PATTERN.test(input.cardId) || !validOpaqueId(input.runId)
-      || !validTimestamp(input.createdAt)) {
+    if (
+      !exactObject(input, COMPLETION_REQUEST_FIELDS) ||
+      !validOpaqueId(input.operationId) ||
+      !UUID_PATTERN.test(input.cardId) ||
+      !validOpaqueId(input.runId) ||
+      !validTimestamp(input.createdAt)
+    ) {
       throw kanbanServiceError("KANBAN_COMPLETION_REQUEST_INVALID", "Agent 完成请求无效");
     }
     try {
       const card = this.#requireCard(input.cardId);
       const run = this.#requireBoundRun(input.runId, card);
       if (this.#latestRunForCard(card.id)?.id !== run.id) {
-        throw kanbanServiceError("KANBAN_COMPLETION_REQUEST_INVALID", "Agent 完成请求未引用最新 WorkRun");
+        throw kanbanServiceError(
+          "KANBAN_COMPLETION_REQUEST_INVALID",
+          "Agent 完成请求未引用最新 WorkRun",
+        );
       }
       return this.kanbanStore.requestCardCompletion(input);
     } catch (error) {
@@ -348,11 +402,19 @@ class KanbanRunService {
 
   completeCardManually(input) {
     this.#assertOpen();
-    if (!exactObject(input, MANUAL_COMPLETION_FIELDS) || !validOpaqueId(input.operationId)
-      || !UUID_PATTERN.test(input.cardId) || !validOpaqueId(input.actorId)
-      || !(input.note === null || (typeof input.note === "string" && !input.note.includes("\0")
-        && Buffer.byteLength(input.note, "utf8") <= 4096))
-      || !validTimestamp(input.createdAt)) {
+    if (
+      !exactObject(input, MANUAL_COMPLETION_FIELDS) ||
+      !validOpaqueId(input.operationId) ||
+      !UUID_PATTERN.test(input.cardId) ||
+      !validOpaqueId(input.actorId) ||
+      !(
+        input.note === null ||
+        (typeof input.note === "string" &&
+          !input.note.includes("\0") &&
+          Buffer.byteLength(input.note, "utf8") <= 4096)
+      ) ||
+      !validTimestamp(input.createdAt)
+    ) {
       throw kanbanServiceError("KANBAN_MANUAL_COMPLETION_INVALID", "人工完成输入无效");
     }
     try {
@@ -399,12 +461,19 @@ class KanbanRunService {
 
   #assertDispatchInput(input, retry) {
     const fields = retry ? RETRY_FIELDS : DISPATCH_FIELDS;
-    if (!exactObject(input, fields) || !validOpaqueId(input.operationId)
-      || !UUID_PATTERN.test(input.cardId)
-      || (retry && !validOpaqueId(input.retryOf))
-      || !(input.workspace === null || (typeof input.workspace === "string"
-        && input.workspace.trim().length > 0 && !input.workspace.includes("\0")))
-      || !validTimestamp(input.createdAt)) {
+    if (
+      !exactObject(input, fields) ||
+      !validOpaqueId(input.operationId) ||
+      !UUID_PATTERN.test(input.cardId) ||
+      (retry && !validOpaqueId(input.retryOf)) ||
+      !(
+        input.workspace === null ||
+        (typeof input.workspace === "string" &&
+          input.workspace.trim().length > 0 &&
+          !input.workspace.includes("\0"))
+      ) ||
+      !validTimestamp(input.createdAt)
+    ) {
       throw kanbanServiceError(
         retry ? "KANBAN_RETRY_INVALID" : "KANBAN_DISPATCH_INVALID",
         retry ? "Kanban retry 输入无效" : "Kanban dispatch 输入无效",
@@ -423,7 +492,8 @@ class KanbanRunService {
       currentRun = settled;
     }
     if (currentRun.status === "queued") this.#launch("schedule", currentRun, recovered);
-    else if (ACTIVE_RUN_STATUSES.has(currentRun.status)) this.#launch("recover", currentRun, recovered);
+    else if (ACTIVE_RUN_STATUSES.has(currentRun.status))
+      this.#launch("recover", currentRun, recovered);
     return Object.freeze({ run: currentRun, card: projected, link });
   }
 
@@ -437,8 +507,10 @@ class KanbanRunService {
       }
       return existing;
     }
-    const priorLink = run.retryOf === null || run.retryOf === undefined
-      ? null : this.kanbanStore.getCardRunLinkByRunId(run.retryOf);
+    const priorLink =
+      run.retryOf === null || run.retryOf === undefined
+        ? null
+        : this.kanbanStore.getCardRunLinkByRunId(run.retryOf);
     if (run.retryOf !== null && run.retryOf !== undefined && !priorLink) {
       throw kanbanServiceError("KANBAN_RETRY_REFERENCE_INVALID", "retryOf 缺少 prior CardRunLink");
     }
@@ -482,7 +554,8 @@ class KanbanRunService {
       return completed;
     }
     const target = run.status === "completed" ? "waiting" : RUN_STATUS_TO_CARD_STATUS[run.status];
-    if (!target) throw kanbanServiceError("KANBAN_RUN_STATUS_INVALID", "WorkRun 状态无法投影到 Card");
+    if (!target)
+      throw kanbanServiceError("KANBAN_RUN_STATUS_INVALID", "WorkRun 状态无法投影到 Card");
     const projected = this.#projectCardStatus(card, target, run);
     if (TERMINAL_RUN_STATUSES.has(run.status)) this.launchedRunIds.delete(run.id);
     return projected;
@@ -495,8 +568,10 @@ class KanbanRunService {
     if (card.status === "running" && target === "queued") {
       card = this.#setCardStatus(card, "waiting", run, "bridge-waiting");
     }
-    if (["backlog", "failed", "canceled"].includes(card.status)
-      && !["queued", "canceled"].includes(target)) {
+    if (
+      ["backlog", "failed", "canceled"].includes(card.status) &&
+      !["queued", "canceled"].includes(target)
+    ) {
       card = this.#setCardStatus(card, "queued", run, "bridge-queued");
     }
     if (card.status !== target) card = this.#setCardStatus(card, target, run, "target");
@@ -529,45 +604,55 @@ class KanbanRunService {
       onStateChange: () => this.reconcileRun(run.id),
     });
     let tail;
-    tail = Promise.resolve().then(async () => {
-      if (this.poisonError || !this.opened || generation !== this.generation) {
-        if (this.#releaseOwnership(run.id, tail)) this.#handoffCurrentRun(run.id);
-        return;
-      }
-      const currentRun = this.dispatcher.getRun(run.id);
-      if (currentRun?.status === "queued"
-        && this.#settleDisabledTarget(currentRun).status !== "queued") return;
-      await this.executor[method](payload);
-      if (this.poisonError) return;
-      if (this.opened && generation === this.generation) this.#reconcileRun(run.id);
-      else if (this.#releaseOwnership(run.id, tail)) this.#handoffCurrentRun(run.id);
-    }).catch((error) => {
-      const fatalCode = this.#fatalCode(error);
-      let safeError = fatalCode ? this.#poison(fatalCode) : (this.poisonError || kanbanServiceError(
-        "KANBAN_EXECUTOR_FAILED", "Kanban executor 执行失败",
-      ));
-      if (this.#releaseOwnership(run.id, tail)) {
-        // close/open 会沿用尚未 settle 的旧 executor ownership；若它在新代打开后才失败，
-        // open 的恢复扫描已经过去，必须由旧 tail 恰好触发一次新代接管。
-        if (this.poisonError) {
-          // durable uncertainty 对整个 Service 实例是 sticky 的，不能把旧 Run 交给新 generation。
-        } else if (this.opened && generation !== this.generation) {
-          try {
-            this.#handoffCurrentRun(run.id);
-            return;
-          } catch (handoffError) {
-            const handoffFatalCode = this.#fatalCode(handoffError);
-            if (handoffFatalCode) safeError = this.#poison(handoffFatalCode);
-            else this.#rememberRunError(run.id, safeError);
-          }
-        } else if (this.opened) this.#rememberRunError(run.id, safeError);
-      }
-      throw safeError;
-    });
+    tail = Promise.resolve()
+      .then(async () => {
+        if (this.poisonError || !this.opened || generation !== this.generation) {
+          if (this.#releaseOwnership(run.id, tail)) this.#handoffCurrentRun(run.id);
+          return;
+        }
+        const currentRun = this.dispatcher.getRun(run.id);
+        if (
+          currentRun?.status === "queued" &&
+          this.#settleDisabledTarget(currentRun).status !== "queued"
+        )
+          return;
+        await this.executor[method](payload);
+        if (this.poisonError) return;
+        if (this.opened && generation === this.generation) this.#reconcileRun(run.id);
+        else if (this.#releaseOwnership(run.id, tail)) this.#handoffCurrentRun(run.id);
+      })
+      .catch((error) => {
+        const fatalCode = this.#fatalCode(error);
+        let safeError = fatalCode
+          ? this.#poison(fatalCode)
+          : this.poisonError ||
+            kanbanServiceError("KANBAN_EXECUTOR_FAILED", "Kanban executor 执行失败");
+        if (this.#releaseOwnership(run.id, tail)) {
+          // close/open 会沿用尚未 settle 的旧 executor ownership；若它在新代打开后才失败，
+          // open 的恢复扫描已经过去，必须由旧 tail 恰好触发一次新代接管。
+          if (this.poisonError) {
+            // durable uncertainty 对整个 Service 实例是 sticky 的，不能把旧 Run 交给新 generation。
+          } else if (this.opened && generation !== this.generation) {
+            try {
+              this.#handoffCurrentRun(run.id);
+              return;
+            } catch (handoffError) {
+              const handoffFatalCode = this.#fatalCode(handoffError);
+              if (handoffFatalCode) safeError = this.#poison(handoffFatalCode);
+              else this.#rememberRunError(run.id, safeError);
+            }
+          } else if (this.opened) this.#rememberRunError(run.id, safeError);
+        }
+        throw safeError;
+      });
     this.runTails.set(run.id, tail);
     // 调用方可选择 waitForIdle 观察失败；无人订阅时也不能制造未处理 rejection。
     tail.catch(() => {});
-    tail.finally(() => { this.#releaseOwnership(run.id, tail); }).catch(() => {});
+    tail
+      .finally(() => {
+        this.#releaseOwnership(run.id, tail);
+      })
+      .catch(() => {});
   }
 
   #releaseOwnership(runId, tail) {
@@ -626,13 +711,17 @@ class KanbanRunService {
 
   #durableRunIntent(run) {
     const parsed = parseWorkRunIntent(run?.idempotencyKey);
-    if (!parsed || run.source !== "kanban"
-      || parsed.fingerprint !== intentFingerprint({
-        cardId: run.sourceId,
-        workspace: run.workspace,
-        retryOf: run.retryOf ?? null,
-        createdAt: parsed.createdAt,
-      })) {
+    if (
+      !parsed ||
+      run.source !== "kanban" ||
+      parsed.fingerprint !==
+        intentFingerprint({
+          cardId: run.sourceId,
+          workspace: run.workspace,
+          retryOf: run.retryOf ?? null,
+          createdAt: parsed.createdAt,
+        })
+    ) {
       throw kanbanServiceError("KANBAN_RUN_INTENT_INVALID", "WorkRun durable dispatch intent 无效");
     }
     this.kanbanStore.preflightDurableOperationTimestamp(parsed.createdAt);
@@ -653,9 +742,11 @@ class KanbanRunService {
   #findRunByIntent(operationId, input, retryOf, profileId) {
     const expectedHash = operationHash(operationId);
     const prefix = `${KANBAN_INTENT_PREFIX}:${expectedHash}:`;
-    const matches = this.dispatcher.listRuns({ source: "kanban" })
-      .filter((run) => typeof run.idempotencyKey === "string"
-        && run.idempotencyKey.startsWith(prefix));
+    const matches = this.dispatcher
+      .listRuns({ source: "kanban" })
+      .filter(
+        (run) => typeof run.idempotencyKey === "string" && run.idempotencyKey.startsWith(prefix),
+      );
     if (matches.length > 1) {
       throw kanbanServiceError("KANBAN_OPERATION_ID_CONFLICT", "operationId 已属于多个 WorkRun");
     }
@@ -665,18 +756,21 @@ class KanbanRunService {
     // A null workspace means "use the Profile default at first admission". That
     // binding is durable on the WorkRun; replay must not reinterpret the same
     // operation through a later defaultCwd value.
-    const expectedWorkspace = input.workspace === null
-      ? run.workspace
-      : canonicalWorkspace(this.resolveWorkspace(profileId, input.workspace));
+    const expectedWorkspace =
+      input.workspace === null
+        ? run.workspace
+        : canonicalWorkspace(this.resolveWorkspace(profileId, input.workspace));
     const expectedIntent = {
       cardId: input.cardId,
       workspace: expectedWorkspace,
       retryOf,
       createdAt: input.createdAt,
     };
-    if (persisted.operationHash !== expectedHash
-      || persisted.createdAt !== expectedIntent.createdAt
-      || persisted.fingerprint !== intentFingerprint(expectedIntent)) {
+    if (
+      persisted.operationHash !== expectedHash ||
+      persisted.createdAt !== expectedIntent.createdAt ||
+      persisted.fingerprint !== intentFingerprint(expectedIntent)
+    ) {
       throw kanbanServiceError("KANBAN_OPERATION_ID_CONFLICT", "operationId 已用于不同派发输入");
     }
     return run;
@@ -693,9 +787,7 @@ class KanbanRunService {
       if (run.retryOf !== null && run.retryOf !== undefined) continue;
       const existing = rootRunByCard.get(run.sourceId);
       if (existing) {
-        throw kanbanServiceError(
-          "KANBAN_RUN_LINEAGE_INVALID", "同一 Card 存在多个 root WorkRun",
-        );
+        throw kanbanServiceError("KANBAN_RUN_LINEAGE_INVALID", "同一 Card 存在多个 root WorkRun");
       }
       rootRunByCard.set(run.sourceId, run.id);
     }
@@ -719,8 +811,13 @@ class KanbanRunService {
   }
 
   #assertRunIdentity(run, card, retryOf) {
-    if (!run || run.source !== "kanban" || run.sourceId !== card.id
-      || run.profileId !== card.profileId || (run.retryOf ?? null) !== retryOf) {
+    if (
+      !run ||
+      run.source !== "kanban" ||
+      run.sourceId !== card.id ||
+      run.profileId !== card.profileId ||
+      (run.retryOf ?? null) !== retryOf
+    ) {
       throw kanbanServiceError("KANBAN_RUN_BINDING_INVALID", "WorkRun 与 Card 绑定不匹配");
     }
   }
@@ -758,17 +855,17 @@ class KanbanRunService {
     const committedProbe = probeDataProperty(error, "committedUncertain");
     if (!committedProbe.ok) return "KANBAN_COMMIT_UNCERTAIN";
     const code = codeProbe.value;
-    if (committedProbe.value !== true
-      && !(typeof code === "string" && code.endsWith("COMMIT_UNCERTAIN"))) return null;
-    return CANONICAL_COMMIT_UNCERTAIN_CODES.has(code)
-      ? code : "KANBAN_COMMIT_UNCERTAIN";
+    if (
+      committedProbe.value !== true &&
+      !(typeof code === "string" && code.endsWith("COMMIT_UNCERTAIN"))
+    )
+      return null;
+    return CANONICAL_COMMIT_UNCERTAIN_CODES.has(code) ? code : "KANBAN_COMMIT_UNCERTAIN";
   }
 
   #poison(code) {
     if (this.poisonError) return this.poisonError;
-    const fatal = kanbanServiceError(
-      code, "Kanban 持久化状态不确定，必须重启 Service",
-    );
+    const fatal = kanbanServiceError(code, "Kanban 持久化状态不确定，必须重启 Service");
     fatal.committedUncertain = true;
     Object.freeze(fatal);
     // 先发布 sticky poison，callback 重入的任何操作都只能观察到同一个脱敏主错。

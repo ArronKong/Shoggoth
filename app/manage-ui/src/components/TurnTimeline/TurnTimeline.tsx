@@ -3,7 +3,15 @@
 // 历史回放 / 将来聊天页的实时流都一样)。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { deriveRelations, formatDuration, toolActivityTitles, toolLabelKey, type StepStatus, type TurnStep, type TurnTimelineState } from "../../lib/turnTimeline";
+import {
+  deriveRelations,
+  formatDuration,
+  toolActivityTitles,
+  toolLabelKey,
+  type StepStatus,
+  type TurnStep,
+  type TurnTimelineState,
+} from "../../lib/turnTimeline";
 import { TrajChevron, TrajGlyph } from "./trajectoryIcons";
 import styles from "./TurnTimeline.module.css";
 import { PluginAppCard, pluginAppCallReference } from "../PluginAppCard";
@@ -25,8 +33,13 @@ export interface TurnTimelineProps {
   onUserScrollAway?: () => void;
   emptyHint?: ReactNode;
   className?: string;
-  pluginConversation?: { backendId: string; sessionKey: string;
-    agentId?: string; sessionId?: string; duplicateToolCallIds?: ReadonlySet<string> };
+  pluginConversation?: {
+    backendId: string;
+    sessionKey: string;
+    agentId?: string;
+    sessionId?: string;
+    duplicateToolCallIds?: ReadonlySet<string>;
+  };
 }
 
 const ENTER_KEYFRAMES: Keyframe[] = [
@@ -37,7 +50,9 @@ const ENTER_MS = 240;
 const ENTER_EASE = "cubic-bezier(0.215, 0.61, 0.355, 1)"; // 与 usage uc-grow 同曲线
 
 function reducedMotion(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return (
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
 }
 
 function oneLine(text: string | undefined, max = 90): string {
@@ -62,7 +77,7 @@ function nodeAccent(step: TurnStep): string {
 }
 
 function nodeGlyph(step: TurnStep): ReactNode {
-  return <TrajGlyph kind={step.kind === "tool" ? step.category ?? "execute" : step.kind} />;
+  return <TrajGlyph kind={step.kind === "tool" ? (step.category ?? "execute") : step.kind} />;
 }
 
 function SubagentActivity({ progress }: { progress: SubagentProgress }) {
@@ -70,25 +85,78 @@ function SubagentActivity({ progress }: { progress: SubagentProgress }) {
   const running = progress.status === "running";
   const [open, setOpen] = useState(running || progress.status === "pending");
   const failed = progress.status === "failed" || progress.status === "timeout";
-  const status = running ? "running" : failed ? "error" : progress.status === "done" ? "ok"
-    : progress.status === "killed" || progress.status === "interrupted" ? "aborted" : "pending";
-  const labels: Record<string, string> = { running: "turnLab.running", done: "turnLab.done", failed: "turnLab.failed",
-    timeout: "turnLab.subagentTimeout", killed: "turnLab.aborted", interrupted: "turnLab.aborted", pending: "turnLab.subagentWaiting" };
-  return <section className={styles.subagent} data-subagent-key={progress.key}>
-    <button type="button" className={styles.head} aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <span className={styles.title}>{t("turnLab.subagentTask", { label: progress.label || t("turnLab.subagentDefault") })}</span>
-      {progress.status !== "queued" && <span className={styles.chip} data-st={status}>{t(labels[progress.status] || "turnLab.subagentWaiting")}</span>}
-      <span className={styles.chev} data-show="1" data-open={open ? "1" : undefined}><TrajChevron /></span>
-    </button>
-    {progress.unavailable ? <p className={styles.subagentHint}>{t("turnLab.subagentUnavailable")}</p> : null}
-    {progress.error ? <p className={styles.subagentHint}>{progress.error}</p> : null}
-    {open ? <TurnTimeline steps={progress.steps} status={running ? "running" : failed ? "error" : "done"}
-      showDurations={false} autoFollow={running} emptyHint={t(running || status === "pending" ? "turnLab.subagentWaiting" : "turnLab.subagentNoSteps")} /> : null}
-    {open && progress.truncated ? <p className={styles.subagentHint}>{t("turnLab.subagentTruncated")}</p> : null}
-  </section>;
+  const status = running
+    ? "running"
+    : failed
+      ? "error"
+      : progress.status === "done"
+        ? "ok"
+        : progress.status === "killed" || progress.status === "interrupted"
+          ? "aborted"
+          : "pending";
+  const labels: Record<string, string> = {
+    running: "turnLab.running",
+    done: "turnLab.done",
+    failed: "turnLab.failed",
+    timeout: "turnLab.subagentTimeout",
+    killed: "turnLab.aborted",
+    interrupted: "turnLab.aborted",
+    pending: "turnLab.subagentWaiting",
+  };
+  return (
+    <section className={styles.subagent} data-subagent-key={progress.key}>
+      <button
+        type="button"
+        className={styles.head}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className={styles.title}>
+          {t("turnLab.subagentTask", { label: progress.label || t("turnLab.subagentDefault") })}
+        </span>
+        {progress.status !== "queued" && (
+          <span className={styles.chip} data-st={status}>
+            {t(labels[progress.status] || "turnLab.subagentWaiting")}
+          </span>
+        )}
+        <span className={styles.chev} data-show="1" data-open={open ? "1" : undefined}>
+          <TrajChevron />
+        </span>
+      </button>
+      {progress.unavailable ? (
+        <p className={styles.subagentHint}>{t("turnLab.subagentUnavailable")}</p>
+      ) : null}
+      {progress.error ? <p className={styles.subagentHint}>{progress.error}</p> : null}
+      {open ? (
+        <TurnTimeline
+          steps={progress.steps}
+          status={running ? "running" : failed ? "error" : "done"}
+          showDurations={false}
+          autoFollow={running}
+          emptyHint={t(
+            running || status === "pending" ? "turnLab.subagentWaiting" : "turnLab.subagentNoSteps",
+          )}
+        />
+      ) : null}
+      {open && progress.truncated ? (
+        <p className={styles.subagentHint}>{t("turnLab.subagentTruncated")}</p>
+      ) : null}
+    </section>
+  );
 }
 
-export default function TurnTimeline({ steps, status, showDurations = true, autoFollow = true, detail = false, onOpenPreview, onUserScrollAway, emptyHint, className, pluginConversation }: TurnTimelineProps) {
+export default function TurnTimeline({
+  steps,
+  status,
+  showDurations = true,
+  autoFollow = true,
+  detail = false,
+  onOpenPreview,
+  onUserScrollAway,
+  emptyHint,
+  className,
+  pluginConversation,
+}: TurnTimelineProps) {
   const { t } = useTranslation();
   const preview = !!onOpenPreview;
   const [open, setOpen] = useState<Set<string>>(() => new Set());
@@ -100,7 +168,7 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
   const followedStepsRef = useRef<TurnStep[]>([]);
   const followedAutoRef = useRef(false);
 
-  const relations = useMemo(() => preview ? null : deriveRelations(steps), [steps, preview]);
+  const relations = useMemo(() => (preview ? null : deriveRelations(steps)), [steps, preview]);
   const activityTitles = useMemo(() => toolActivityTitles(steps, t), [steps, t]);
   const duplicateStepCallIds = useMemo(() => {
     const seen = new Set<string>();
@@ -130,7 +198,11 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
       if (!el || reducedMotion()) continue;
       el.animate(ENTER_KEYFRAMES, { duration: ENTER_MS, easing: ENTER_EASE });
       const rail = el.querySelector(`.${styles.rail}`);
-      if (rail instanceof HTMLElement) rail.animate([{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }], { duration: ENTER_MS, easing: ENTER_EASE });
+      if (rail instanceof HTMLElement)
+        rail.animate([{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }], {
+          duration: ENTER_MS,
+          easing: ENTER_EASE,
+        });
     }
   }, [steps, preview]);
 
@@ -141,9 +213,11 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
     const prevSteps = followedStepsRef.current;
     // The loading preview follows new steps; partial output updates within a row
     // leave its scroll position alone.
-    const stepsChanged = prevSteps.length !== steps.length || (preview
-      ? prevSteps.at(-1)?.id !== steps.at(-1)?.id
-      : steps.some((step, index) => step !== prevSteps[index]));
+    const stepsChanged =
+      prevSteps.length !== steps.length ||
+      (preview
+        ? prevSteps.at(-1)?.id !== steps.at(-1)?.id
+        : steps.some((step, index) => step !== prevSteps[index]));
     const autoFollowEnabled = autoFollow && !followedAutoRef.current;
     followedStepsRef.current = steps;
     followedAutoRef.current = autoFollow;
@@ -153,6 +227,7 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
   });
 
   const hasSteps = steps.length > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useLayoutEffect(() => {
     const viewport = wrapRef.current;
     const list = listRef.current;
@@ -160,7 +235,11 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
     const updateFade = () => {
       // Entrance transforms can extend scrollHeight without changing the layout.
       const style = getComputedStyle(viewport);
-      const overflow = list.offsetHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) - viewport.clientHeight;
+      const overflow =
+        list.offsetHeight +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) -
+        viewport.clientHeight;
       viewport.toggleAttribute("data-scrolled", overflow > 1 && viewport.scrollTop > 1);
       viewport.toggleAttribute("data-more", overflow > 1 && viewport.scrollTop < overflow - 1);
     };
@@ -191,9 +270,15 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
 
   // Choices read as the card's buttons did, never as internal choice ids.
   const choiceLabel = (s: TurnStep, choice: string): string => {
-    const prompt = s.prompt as { approvalOptions?: InteractiveApprovalOption[]; approvalDetails?: ApprovalFacts } | undefined;
-    return approvalChoiceLabel(choice, t, prompt?.approvalOptions?.filter(approvalOptionIsVisible),
-      prompt?.approvalDetails?.kind === "permissions");
+    const prompt = s.prompt as
+      | { approvalOptions?: InteractiveApprovalOption[]; approvalDetails?: ApprovalFacts }
+      | undefined;
+    return approvalChoiceLabel(
+      choice,
+      t,
+      prompt?.approvalOptions?.filter(approvalOptionIsVisible),
+      prompt?.approvalDetails?.kind === "permissions",
+    );
   };
 
   const chipLabel = (s: TurnStep): string => {
@@ -202,7 +287,8 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
       return t("plugins.externalHostToolEnded");
     }
     if (s.kind === "prompt") {
-      if (s.promptOutcome === "answered") return t("turnLab.promptAnswered", { choice: choiceLabel(s, s.promptChoice ?? "") });
+      if (s.promptOutcome === "answered")
+        return t("turnLab.promptAnswered", { choice: choiceLabel(s, s.promptChoice ?? "") });
       if (s.promptOutcome === "expired") return t("turnLab.promptExpired");
       if (s.status === "pending") return t("turnLab.pending");
     }
@@ -218,15 +304,24 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
 
   const kindLabel = (s: TurnStep): string => {
     switch (s.kind) {
-      case "user": return t("turnLab.stepUser");
-      case "thinking": return t("turnLab.stepThinking");
-      case "text": return t("turnLab.stepSegment");
-      case "plan": return t("turnLab.stepPlan");
-      case "prompt": return t("turnLab.stepPrompt");
-      case "status": return s.statusKind === "recalling" || s.statusKind === "recalled"
-        ? t("turnLab.stepRecall") : t("turnLab.stepStatus");
-      case "error": return t("turnLab.stepError");
-      case "final": return t("turnLab.stepFinal");
+      case "user":
+        return t("turnLab.stepUser");
+      case "thinking":
+        return t("turnLab.stepThinking");
+      case "text":
+        return t("turnLab.stepSegment");
+      case "plan":
+        return t("turnLab.stepPlan");
+      case "prompt":
+        return t("turnLab.stepPrompt");
+      case "status":
+        return s.statusKind === "recalling" || s.statusKind === "recalled"
+          ? t("turnLab.stepRecall")
+          : t("turnLab.stepStatus");
+      case "error":
+        return t("turnLab.stepError");
+      case "final":
+        return t("turnLab.stepFinal");
       default: {
         // 工具显示名(R340):中文模式映射人话,en 的映射值就是原标识符;
         // 未收录(MCP 长名等)回退原名。原始标识符恒在行悬停 title 上。
@@ -239,7 +334,8 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
   const titleFor = (s: TurnStep): string => {
     if (s.startupWait) return "";
     switch (s.kind) {
-      case "tool": return activityTitles.get(s.id) || "";
+      case "tool":
+        return activityTitles.get(s.id) || "";
       case "plan": {
         const total = s.planEntries?.length ?? 0;
         const done = s.planEntries?.filter((e) => e.status === "completed").length ?? 0;
@@ -247,53 +343,101 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
       }
       case "prompt": {
         // Same plain-language action as the approval card, without the subject.
-        const details = (s.prompt as { approvalDetails?: ApprovalFacts } | undefined)?.approvalDetails;
+        const details = (s.prompt as { approvalDetails?: ApprovalFacts } | undefined)
+          ?.approvalDetails;
         const phrase = details ? describeApproval(details) : null;
-        if (!phrase) return oneLine(s.prompt?.command || s.prompt?.question || s.prompt?.message || s.prompt?.title, 80);
+        if (!phrase)
+          return oneLine(
+            s.prompt?.command || s.prompt?.question || s.prompt?.message || s.prompt?.title,
+            80,
+          );
         const action = approvalActionText(phrase, t);
-        return phrase.target?.kind === "command" ? `${action} · ${oneLine(phrase.target.text, 60)}` : action;
+        return phrase.target?.kind === "command"
+          ? `${action} · ${oneLine(phrase.target.text, 60)}`
+          : action;
       }
       case "status":
         // 进度使用界面语言；后端原文保留在展开详情。
         if (s.statusKind === "recalling" || s.statusKind === "recalled") {
-          return s.status === "running" ? t("chat.recallingMemory") : s.statusKind === "recalled" ? t("chat.recalledMemory") : "";
+          return s.status === "running"
+            ? t("chat.recallingMemory")
+            : s.statusKind === "recalled"
+              ? t("chat.recalledMemory")
+              : "";
         }
-        return s.status === "running" ? t("chat.compactingCtx")
-          : s.statusKind === "compacted" ? t("chat.compactedCtx") : oneLine(s.text, 90);
+        return s.status === "running"
+          ? t("chat.compactingCtx")
+          : s.statusKind === "compacted"
+            ? t("chat.compactedCtx")
+            : oneLine(s.text, 90);
       case "final": {
         const u = s.usage;
-        const meta = [s.model, u ? `↑${fmtK(u.input)} ↓${fmtK(u.output)}` : ""].filter(Boolean).join(" · ");
+        const meta = [s.model, u ? `↑${fmtK(u.input)} ↓${fmtK(u.output)}` : ""]
+          .filter(Boolean)
+          .join(" · ");
         return meta || oneLine(s.text, 80);
       }
-      default: return oneLine(s.text, 90);
+      default:
+        return oneLine(s.text, 90);
     }
   };
 
   const bodyFor = (s: TurnStep): ReactNode => {
     if (s.kind === "tool") {
       const argsText = s.args !== undefined ? JSON.stringify(s.args, null, 2) : "";
-      const appCall = pluginConversation && (validPluginAppCallId(s.pluginAppCallId) || pluginAppCallReference(s.output));
+      const appCall =
+        pluginConversation &&
+        (validPluginAppCallId(s.pluginAppCallId) || pluginAppCallReference(s.output));
       return (
         <>
-          <div className={styles.secLabel}>{t("turnLab.argsLabel")}{s.toolName ? ` · ${s.toolName}` : ""}</div>
-          {argsText ? <pre className={styles.pre}>{argsText}</pre> : <div className={styles.noArgs}>{t("turnLab.noArgs")}</div>}
+          <div className={styles.secLabel}>
+            {t("turnLab.argsLabel")}
+            {s.toolName ? ` · ${s.toolName}` : ""}
+          </div>
+          {argsText ? (
+            <pre className={styles.pre}>{argsText}</pre>
+          ) : (
+            <div className={styles.noArgs}>{t("turnLab.noArgs")}</div>
+          )}
           {s.diffText || s.diff ? (
             <>
               <div className={styles.secLabel}>{t("turnLab.diffLabel")}</div>
               <pre className={styles.pre}>
-                {s.diffText
-                  ? s.diffText.split("\n").map((ln, i) => (
-                      <div key={i} className={ln.startsWith("+") ? styles.diffAdd : ln.startsWith("-") ? styles.diffDel : ln.startsWith("@@") ? styles.diffHunk : styles.diffCtx}>
-                        {ln}
+                {s.diffText ? (
+                  s.diffText.split("\n").map((ln, i) => (
+                    <div
+                      // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                      key={i}
+                      className={
+                        ln.startsWith("+")
+                          ? styles.diffAdd
+                          : ln.startsWith("-")
+                            ? styles.diffDel
+                            : ln.startsWith("@@")
+                              ? styles.diffHunk
+                              : styles.diffCtx
+                      }
+                    >
+                      {ln}
+                    </div>
+                  ))
+                ) : (
+                  <>
+                    <div className={styles.diffHunk}>{s.diff!.path}</div>
+                    {s.diff!.oldText.split("\n").map((ln, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                      <div key={`o${i}`} className={styles.diffDel}>
+                        - {ln}
                       </div>
-                    ))
-                  : (
-                      <>
-                        <div className={styles.diffHunk}>{s.diff!.path}</div>
-                        {s.diff!.oldText.split("\n").map((ln, i) => <div key={`o${i}`} className={styles.diffDel}>- {ln}</div>)}
-                        {s.diff!.newText.split("\n").map((ln, i) => <div key={`n${i}`} className={styles.diffAdd}>+ {ln}</div>)}
-                      </>
-                    )}
+                    ))}
+                    {s.diff!.newText.split("\n").map((ln, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+                      <div key={`n${i}`} className={styles.diffAdd}>
+                        + {ln}
+                      </div>
+                    ))}
+                  </>
+                )}
               </pre>
             </>
           ) : null}
@@ -301,11 +445,18 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
             <>
               <div className={styles.secLabel}>{t("turnLab.resultLabel")}</div>
               <pre className={styles.pre}>{s.output}</pre>
-              {s.outputTruncated ? <div className={styles.noArgs}>{t("turnLab.truncatedNote")}</div> : null}
+              {s.outputTruncated ? (
+                <div className={styles.noArgs}>{t("turnLab.truncatedNote")}</div>
+              ) : null}
             </>
           ) : null}
-          {appCall && pluginConversation && <PluginAppCard key={`${pluginConversation.sessionKey}:${appCall}`}
-            callId={appCall} {...pluginConversation} />}
+          {appCall && pluginConversation && (
+            <PluginAppCard
+              key={`${pluginConversation.sessionKey}:${appCall}`}
+              callId={appCall}
+              {...pluginConversation}
+            />
+          )}
         </>
       );
     }
@@ -313,8 +464,17 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
       return (
         <div className={styles.planList}>
           {(s.planEntries ?? []).map((e, i) => (
-            <div key={i} className={styles.planLine} data-st={e.status === "completed" ? "done" : e.status === "in_progress" ? "run" : "todo"}>
-              <span className={styles.planMark}>{e.status === "completed" ? "✓" : e.status === "in_progress" ? "▸" : "○"}</span>
+            <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: preserve baseline list key
+              key={i}
+              className={styles.planLine}
+              data-st={
+                e.status === "completed" ? "done" : e.status === "in_progress" ? "run" : "todo"
+              }
+            >
+              <span className={styles.planMark}>
+                {e.status === "completed" ? "✓" : e.status === "in_progress" ? "▸" : "○"}
+              </span>
               <span>{e.content}</span>
             </div>
           ))}
@@ -324,9 +484,15 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
     if (s.kind === "prompt") {
       return (
         <>
-          {s.prompt?.message || s.prompt?.description ? <div className={styles.bodyText}>{s.prompt.message || s.prompt.description}</div> : null}
+          {s.prompt?.message || s.prompt?.description ? (
+            <div className={styles.bodyText}>{s.prompt.message || s.prompt.description}</div>
+          ) : null}
           {s.prompt?.command ? <pre className={styles.pre}>{s.prompt.command}</pre> : null}
-          {s.prompt?.choices?.length ? <div className={styles.noArgs}>{s.prompt.choices.map((choice) => choiceLabel(s, choice)).join(" / ")}</div> : null}
+          {s.prompt?.choices?.length ? (
+            <div className={styles.noArgs}>
+              {s.prompt.choices.map((choice) => choiceLabel(s, choice)).join(" / ")}
+            </div>
+          ) : null}
         </>
       );
     }
@@ -335,26 +501,62 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
   };
 
   const hasBody = (s: TurnStep): boolean => {
-    if (s.kind === "tool") return s.args !== undefined || !!s.output || !!s.diffText || !!s.diff
-      || !!validPluginAppCallId(s.pluginAppCallId);
+    if (s.kind === "tool")
+      return (
+        s.args !== undefined ||
+        !!s.output ||
+        !!s.diffText ||
+        !!s.diff ||
+        !!validPluginAppCallId(s.pluginAppCallId)
+      );
     if (s.kind === "plan") return (s.planEntries?.length ?? 0) > 0;
-    if (s.kind === "prompt") return !!(s.prompt?.message || s.prompt?.description || s.prompt?.command || s.prompt?.choices?.length);
+    if (s.kind === "prompt")
+      return !!(
+        s.prompt?.message ||
+        s.prompt?.description ||
+        s.prompt?.command ||
+        s.prompt?.choices?.length
+      );
     return !!s.text?.trim();
   };
 
-  if (!hasSteps) return <div ref={wrapRef} className={`${styles.wrap} ${className ?? ""}`}>{emptyHint ?? null}</div>;
+  if (!hasSteps)
+    return (
+      <div ref={wrapRef} className={`${styles.wrap} ${className ?? ""}`}>
+        {emptyHint ?? null}
+      </div>
+    );
 
-  const timelineClassName = [styles.wrap, preview && styles.preview, detail && styles.detailTimeline, className].filter(Boolean).join(" ");
+  const timelineClassName = [
+    styles.wrap,
+    preview && styles.preview,
+    detail && styles.detailTimeline,
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div ref={wrapRef} className={timelineClassName} data-status={status}
-      data-chat-activity-preview={preview || undefined} tabIndex={preview ? 0 : undefined}
-      role={preview ? "button" : undefined} aria-label={preview ? t("turnLab.processOpen") : undefined}
-      aria-haspopup={preview ? "dialog" : undefined} onClick={onOpenPreview}
-      onKeyDown={onOpenPreview && (event => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        if (!event.repeat) onOpenPreview();
-      })}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: preserve baseline interactive container
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: preserve baseline ARIA attribute
+    <div
+      ref={wrapRef}
+      className={timelineClassName}
+      data-status={status}
+      data-chat-activity-preview={preview || undefined}
+      tabIndex={preview ? 0 : undefined}
+      role={preview ? "button" : undefined}
+      aria-label={preview ? t("turnLab.processOpen") : undefined}
+      aria-haspopup={preview ? "dialog" : undefined}
+      onClick={onOpenPreview}
+      onKeyDown={
+        onOpenPreview &&
+        ((event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          if (!event.repeat) onOpenPreview();
+        })
+      }
+    >
       <ol ref={detail ? listRef : undefined} className={styles.list}>
         {steps.map((s, i) => {
           const expandable = !preview && hasBody(s);
@@ -375,11 +577,17 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
               aria-current={running ? "step" : undefined}
             >
               <div className={styles.gutter}>
-                <span className={styles.node} data-accent={nodeAccent(s)} data-running={running ? "1" : undefined}>
+                <span
+                  className={styles.node}
+                  data-accent={nodeAccent(s)}
+                  data-running={running ? "1" : undefined}
+                >
                   {nodeGlyph(s)}
                 </span>
                 {/* 连接下一项；随标签行增高而延长，当前项展开时隐藏。 */}
-                {i < steps.length - 1 ? <span className={styles.rail} data-hidden={isOpen ? "1" : undefined} /> : null}
+                {i < steps.length - 1 ? (
+                  <span className={styles.rail} data-hidden={isOpen ? "1" : undefined} />
+                ) : null}
               </div>
               <div className={styles.main}>
                 {rel ? (
@@ -388,42 +596,109 @@ export default function TurnTimeline({ steps, status, showDurations = true, auto
                     {rel.type === "retry" ? t("turnLab.retryBadge") : t("turnLab.switchBadge")}
                   </span>
                 ) : null}
-                <StepHead className={styles.head}
+                <StepHead
+                  className={styles.head}
                   {...(expandable && {
-                    type: "button" as const, "aria-expanded": isOpen,
-                    onClick: () => setOpen((prev) => { const n = new Set(prev); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n; }),
-                  })}>
-                  {!s.startupWait && !actionTitle && !isTextStep ? <span
-                    className={styles.name}
-                    data-mono={s.kind === "tool" && /^[\w.:-]+$/.test(kindLabel(s)) ? "1" : undefined}
-                    title={s.kind === "tool" ? s.toolName : undefined}
-                  >
-                    {kindLabel(s)}
-                  </span> : null}
-                  <span className={styles.title} data-action={actionTitle ? "1" : undefined}
+                    type: "button" as const,
+                    "aria-expanded": isOpen,
+                    onClick: () =>
+                      setOpen((prev) => {
+                        const n = new Set(prev);
+                        if (n.has(s.id)) n.delete(s.id);
+                        else n.add(s.id);
+                        return n;
+                      }),
+                  })}
+                >
+                  {!s.startupWait && !actionTitle && !isTextStep ? (
+                    <span
+                      className={styles.name}
+                      data-mono={
+                        s.kind === "tool" && /^[\w.:-]+$/.test(kindLabel(s)) ? "1" : undefined
+                      }
+                      title={s.kind === "tool" ? s.toolName : undefined}
+                    >
+                      {kindLabel(s)}
+                    </span>
+                  ) : null}
+                  <span
+                    className={styles.title}
+                    data-action={actionTitle ? "1" : undefined}
                     data-progress={isTextStep ? "1" : undefined}
-                    title={actionTitle && s.kind === "tool" ? `${actionTitle} (${s.toolName})` : isTextStep || actionTitle ? s.text : undefined}>{s.startupWait ? <ChatRunWait state={s.startupWait} /> : titleFor(s)}</span>
-                  <span className={styles.dur}>{s.kind === "tool" || s.kind === "status" && !!s.durationS
-                    ? (showDurations ? formatDuration(s.durationS) : "—") : ""}</span>
-                  {!s.startupWait && <span className={styles.chip} data-st={s.kind === "prompt" && s.promptOutcome === "expired" ? "aborted" : s.status}
-                    data-external-plugin={s.kind === "tool" && s.toolName === "shoggoth_plugin_call" ? "1" : undefined}>{chipLabel(s)}</span>}
-                  {!preview && <span className={styles.chev} data-show={expandable ? "1" : undefined} data-open={isOpen ? "1" : undefined}><TrajChevron /></span>}
+                    title={
+                      actionTitle && s.kind === "tool"
+                        ? `${actionTitle} (${s.toolName})`
+                        : isTextStep || actionTitle
+                          ? s.text
+                          : undefined
+                    }
+                  >
+                    {s.startupWait ? <ChatRunWait state={s.startupWait} /> : titleFor(s)}
+                  </span>
+                  <span className={styles.dur}>
+                    {s.kind === "tool" || (s.kind === "status" && !!s.durationS)
+                      ? showDurations
+                        ? formatDuration(s.durationS)
+                        : "—"
+                      : ""}
+                  </span>
+                  {!s.startupWait && (
+                    <span
+                      className={styles.chip}
+                      data-st={
+                        s.kind === "prompt" && s.promptOutcome === "expired" ? "aborted" : s.status
+                      }
+                      data-external-plugin={
+                        s.kind === "tool" && s.toolName === "shoggoth_plugin_call" ? "1" : undefined
+                      }
+                    >
+                      {chipLabel(s)}
+                    </span>
+                  )}
+                  {!preview && (
+                    <span
+                      className={styles.chev}
+                      data-show={expandable ? "1" : undefined}
+                      data-open={isOpen ? "1" : undefined}
+                    >
+                      <TrajChevron />
+                    </span>
+                  )}
                 </StepHead>
-                {!preview && s.subagent ? <SubagentActivity key={s.subagent.key} progress={s.subagent} /> : null}
-                {!preview && s.kind === "tool" && s.toolName === "shoggoth_plugin_call"
-                  && s.toolCallId && pluginConversation?.agentId && pluginConversation.sessionId
-                  && !pluginConversation.duplicateToolCallIds?.has(s.toolCallId)
-                  && !duplicateStepCallIds.has(s.toolCallId)
-                  && (pluginConversation.backendId === "openclaw" || pluginConversation.backendId === "hermes")
-                  ? <ExternalPluginCallOutcome identity={{
+                {!preview && s.subagent ? (
+                  <SubagentActivity key={s.subagent.key} progress={s.subagent} />
+                ) : null}
+                {!preview &&
+                s.kind === "tool" &&
+                s.toolName === "shoggoth_plugin_call" &&
+                s.toolCallId &&
+                pluginConversation?.agentId &&
+                pluginConversation.sessionId &&
+                !pluginConversation.duplicateToolCallIds?.has(s.toolCallId) &&
+                !duplicateStepCallIds.has(s.toolCallId) &&
+                (pluginConversation.backendId === "openclaw" ||
+                  pluginConversation.backendId === "hermes") ? (
+                  <ExternalPluginCallOutcome
+                    identity={{
                       backendId: pluginConversation.backendId,
                       agentId: pluginConversation.agentId,
                       sessionId: pluginConversation.sessionId,
                       toolCallId: s.toolCallId,
-                    }} running={running} /> : null}
-                {!preview && <div className={styles.bodyClip} data-open={isOpen ? "1" : undefined}>
-                  <div className={styles.bodyInner}>{isOpen ? <div className={styles.body}>{bodyFor(s)}</div> : <div className={styles.body} />}</div>
-                </div>}
+                    }}
+                    running={running}
+                  />
+                ) : null}
+                {!preview && (
+                  <div className={styles.bodyClip} data-open={isOpen ? "1" : undefined}>
+                    <div className={styles.bodyInner}>
+                      {isOpen ? (
+                        <div className={styles.body}>{bodyFor(s)}</div>
+                      ) : (
+                        <div className={styles.body} />
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </li>
           );

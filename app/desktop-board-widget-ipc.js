@@ -13,21 +13,30 @@ const NONCE = /^[A-Za-z0-9_-]{32}$/u;
 const MAX_ACTIVE_LEASES = 128;
 
 function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype ||
+    Reflect.ownKeys(value).some((key) => typeof key !== "string")
+  )
+    return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value")
-      && descriptor.value !== undefined;
+    return (
+      descriptor?.enumerable === true &&
+      Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+      descriptor.value !== undefined
+    );
   });
 }
 
 function closedObject(value, required) {
-  return ownDataObject(value)
-    && Object.keys(value).length === required.length
-    && required.every((key) => Object.hasOwn(value, key));
+  return (
+    ownDataObject(value) &&
+    Object.keys(value).length === required.length &&
+    required.every((key) => Object.hasOwn(value, key))
+  );
 }
 
 function data(value, key) {
@@ -35,17 +44,31 @@ function data(value, key) {
 }
 
 function safeText(value, maxLength) {
-  return typeof value === "string" && value.length > 0 && value.length <= maxLength
-    && value === value.trim() && value.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(value);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    value === value.trim() &&
+    value.isWellFormed() &&
+    !/[\p{Cc}\p{Cf}]/u.test(value)
+  );
 }
 
 function trustedRenderer(event, getMainWindow) {
   let window;
-  try { window = getMainWindow(); } catch { return false; }
-  if (!window || window.isDestroyed?.() === true || !window.webContents
-    || window.webContents.isDestroyed?.() === true) return false;
-  return event?.sender === window.webContents
-    && event.senderFrame === window.webContents.mainFrame;
+  try {
+    window = getMainWindow();
+  } catch {
+    return false;
+  }
+  if (
+    !window ||
+    window.isDestroyed?.() === true ||
+    !window.webContents ||
+    window.webContents.isDestroyed?.() === true
+  )
+    return false;
+  return event?.sender === window.webContents && event.senderFrame === window.webContents.mainFrame;
 }
 
 function failure(code, message) {
@@ -58,14 +81,24 @@ function parseMint(raw) {
   const agentId = data(raw, "agentId");
   const sessionKey = data(raw, "sessionKey");
   const spec = data(raw, "spec");
-  if (!BACKEND_ID.test(backend) || !safeText(agentId, 256) || /[:\\/]/u.test(agentId)
-    || !safeText(sessionKey, 4096)
-    || !closedObject(spec, ["name", "revision", "instanceId"])) return null;
+  if (
+    !BACKEND_ID.test(backend) ||
+    !safeText(agentId, 256) ||
+    /[:\\/]/u.test(agentId) ||
+    !safeText(sessionKey, 4096) ||
+    !closedObject(spec, ["name", "revision", "instanceId"])
+  )
+    return null;
   const name = data(spec, "name");
   const revision = data(spec, "revision");
   const instanceId = data(spec, "instanceId");
-  if (!WIDGET_NAME.test(name) || !Number.isSafeInteger(revision) || revision < 1
-    || !safeText(instanceId, 1024)) return null;
+  if (
+    !WIDGET_NAME.test(name) ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1 ||
+    !safeText(instanceId, 1024)
+  )
+    return null;
   return { backend, agentId, sessionKey, spec: { name, revision, instanceId } };
 }
 
@@ -80,25 +113,35 @@ function parseTicket(raw, withNonce) {
 
 function validFetched(value, requested) {
   const identity = value?.widgetIdentity;
-  return value?.supported === true && value.ok === true && Buffer.isBuffer(value.html)
-    && value.html.length <= 262_144
-    && Number.isSafeInteger(value.boardRevision) && value.boardRevision >= 0
-    && typeof value.viewGeneration === "string" && /^[a-f0-9]{32}$/u.test(value.viewGeneration)
-    && ownDataObject(identity)
-    && identity.name === requested.name
-    && identity.revision === requested.revision
-    && identity.instanceId === requested.instanceId;
+  return (
+    value?.supported === true &&
+    value.ok === true &&
+    Buffer.isBuffer(value.html) &&
+    value.html.length <= 262_144 &&
+    Number.isSafeInteger(value.boardRevision) &&
+    value.boardRevision >= 0 &&
+    typeof value.viewGeneration === "string" &&
+    /^[a-f0-9]{32}$/u.test(value.viewGeneration) &&
+    ownDataObject(identity) &&
+    identity.name === requested.name &&
+    identity.revision === requested.revision &&
+    identity.instanceId === requested.instanceId
+  );
 }
 
 function registerDesktopBoardWidgetIpc(options = {}) {
-  const {
-    ipcMain, getMainWindow, getRegistry, getHost, navigationGuard,
-  } = options;
-  if (!ipcMain || typeof ipcMain.handle !== "function" || typeof ipcMain.removeHandler !== "function"
-    || typeof getMainWindow !== "function" || typeof getRegistry !== "function"
-    || typeof getHost !== "function" || !navigationGuard
-    || typeof navigationGuard.allowTicket !== "function"
-    || typeof navigationGuard.revokeTicket !== "function") {
+  const { ipcMain, getMainWindow, getRegistry, getHost, navigationGuard } = options;
+  if (
+    !ipcMain ||
+    typeof ipcMain.handle !== "function" ||
+    typeof ipcMain.removeHandler !== "function" ||
+    typeof getMainWindow !== "function" ||
+    typeof getRegistry !== "function" ||
+    typeof getHost !== "function" ||
+    !navigationGuard ||
+    typeof navigationGuard.allowTicket !== "function" ||
+    typeof navigationGuard.revokeTicket !== "function"
+  ) {
     throw new TypeError("registerDesktopBoardWidgetIpc requires desktop host dependencies");
   }
 
@@ -106,9 +149,10 @@ function registerDesktopBoardWidgetIpc(options = {}) {
   const ownerGenerations = new Map();
   let pendingMints = 0;
   let disposed = false;
-  const authorize = (event) => trustedRenderer(event, getMainWindow)
-    ? null
-    : failure("PRIVILEGED_RENDERER_REQUIRED", "仅桌面应用可加载 Board Widget");
+  const authorize = (event) =>
+    trustedRenderer(event, getMainWindow)
+      ? null
+      : failure("PRIVILEGED_RENDERER_REQUIRED", "仅桌面应用可加载 Board Widget");
 
   ipcMain.handle(CHANNELS.mint, async (event, raw) => {
     const denied = authorize(event);
@@ -123,15 +167,21 @@ function registerDesktopBoardWidgetIpc(options = {}) {
     } catch {
       return failure("BOARD_WIDGET_UNAVAILABLE", "Board Widget 宿主不可用");
     }
-    if (!registry || typeof registry.fetchSessionBoardHtmlWidget !== "function"
-      || !host || typeof host.issue !== "function") {
+    if (
+      !registry ||
+      typeof registry.fetchSessionBoardHtmlWidget !== "function" ||
+      !host ||
+      typeof host.issue !== "function"
+    ) {
       return failure("BOARD_WIDGET_UNAVAILABLE", "Board Widget 宿主不可用");
     }
     for (const [ticketId, lease] of leases) {
       if (lease.expiresAt > Date.now()) continue;
       leases.delete(ticketId);
       navigationGuard.revokeTicket(ticketId);
-      try { void Promise.resolve(host.revokeTicket?.(ticketId)).catch(() => {}); } catch {}
+      try {
+        void Promise.resolve(host.revokeTicket?.(ticketId)).catch(() => {});
+      } catch {}
     }
     if (leases.size + pendingMints >= MAX_ACTIVE_LEASES) {
       return failure("BOARD_WIDGET_MINT_FAILED", "Board Widget 宿主容量不足");
@@ -146,7 +196,10 @@ function registerDesktopBoardWidgetIpc(options = {}) {
     const scope = `${request.backend}\0${request.agentId}\0${request.sessionKey}`;
     try {
       fetched = await registry.fetchSessionBoardHtmlWidget(
-        request.backend, request.agentId, request.sessionKey, request.spec,
+        request.backend,
+        request.agentId,
+        request.sessionKey,
+        request.spec,
       );
       if (!validFetched(fetched, request.spec)) {
         return failure("BOARD_WIDGET_FETCH_FAILED", "无法验证 Board Widget 内容");
@@ -167,13 +220,22 @@ function registerDesktopBoardWidgetIpc(options = {}) {
           ...fetched.widgetIdentity,
         },
       });
-      if (!issued || !TICKET.test(issued.ticket) || !NONCE.test(issued.nonce)
-        || typeof issued.url !== "string" || !Number.isFinite(issued.expiresAt)) {
-        try { host.revokeTicket?.(issued?.ticket); } catch {}
+      if (
+        !issued ||
+        !TICKET.test(issued.ticket) ||
+        !NONCE.test(issued.nonce) ||
+        typeof issued.url !== "string" ||
+        !Number.isFinite(issued.expiresAt)
+      ) {
+        try {
+          host.revokeTicket?.(issued?.ticket);
+        } catch {}
         return failure("BOARD_WIDGET_MINT_FAILED", "无法创建 Board Widget 票据");
       }
       if (disposed || (ownerGenerations.get(owner) || 0) !== ownerGeneration || authorize(event)) {
-        try { await host.revokeTicket?.(issued.ticket); } catch {}
+        try {
+          await host.revokeTicket?.(issued.ticket);
+        } catch {}
         return failure("BOARD_WIDGET_UNAVAILABLE", "Board Widget 宿主不可用");
       }
       try {
@@ -184,7 +246,9 @@ function registerDesktopBoardWidgetIpc(options = {}) {
           expiresAt: issued.expiresAt,
         });
       } catch {
-        try { host.revokeTicket?.(issued.ticket); } catch {}
+        try {
+          host.revokeTicket?.(issued.ticket);
+        } catch {}
         return failure("BOARD_WIDGET_MINT_FAILED", "无法创建 Board Widget 票据");
       }
       leases.set(issued.ticket, {
@@ -248,7 +312,9 @@ function registerDesktopBoardWidgetIpc(options = {}) {
     const lease = leases.get(request.ticketId);
     if (lease?.owner === event.sender.id) {
       leases.delete(request.ticketId);
-      try { await getHost().revokeTicket(request.ticketId); } catch {}
+      try {
+        await getHost().revokeTicket(request.ticketId);
+      } catch {}
       navigationGuard.revokeTicket(request.ticketId);
     }
     return { ok: true, value: { revoked: true } };
@@ -264,7 +330,9 @@ function registerDesktopBoardWidgetIpc(options = {}) {
       leases.delete(ticket);
       navigationGuard.revokeTicket(ticket);
     }
-    try { await getHost()?.revokeOwner?.(owner); } catch {}
+    try {
+      await getHost()?.revokeOwner?.(owner);
+    } catch {}
     navigationGuard.revokeOwner?.(owner);
   };
 
@@ -278,7 +346,9 @@ function registerDesktopBoardWidgetIpc(options = {}) {
       ipcMain.removeHandler(CHANNELS.revoke);
       leases.clear();
       ownerGenerations.clear();
-      try { await getHost()?.revokeAll?.(); } catch {}
+      try {
+        await getHost()?.revokeAll?.();
+      } catch {}
       navigationGuard.clear?.();
     },
   });

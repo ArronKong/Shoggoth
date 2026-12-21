@@ -29,9 +29,13 @@ class JsonlFrameBuffer {
     if (this.extendLimit && this.frameLimit === this.limit) {
       // A prefix only grants room to receive the remainder. The decoder
       // still verifies the parsed envelope before dispatching the message.
-      const prefix = this.length >= 4096 ? this.storage.subarray(0, 4096)
-        : Buffer.concat([this.storage?.subarray(0, this.length) ?? Buffer.alloc(0),
-          bytes.subarray(0, 4096 - this.length)]);
+      const prefix =
+        this.length >= 4096
+          ? this.storage.subarray(0, 4096)
+          : Buffer.concat([
+              this.storage?.subarray(0, this.length) ?? Buffer.alloc(0),
+              bytes.subarray(0, 4096 - this.length),
+            ]);
       this.frameLimit = this.extendLimit(prefix);
       if (length <= this.frameLimit) return;
     }
@@ -44,7 +48,10 @@ class JsonlFrameBuffer {
     this.checkSize(bytes);
     const needed = this.length + bytes.length;
     if (!this.storage || this.storage.length < needed) {
-      const capacity = Math.min(this.frameLimit, Math.max(needed, (this.storage?.length ?? 512) * 2));
+      const capacity = Math.min(
+        this.frameLimit,
+        Math.max(needed, (this.storage?.length ?? 512) * 2),
+      );
       const next = Buffer.allocUnsafe(capacity);
       if (this.storage) this.storage.copy(next, 0, 0, this.length);
       this.storage = next;

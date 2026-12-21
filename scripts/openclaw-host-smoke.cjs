@@ -10,8 +10,13 @@ const { detectOpenclawHost, createOpenclawHostController } = require("../app/ope
 
 let failed = false;
 const check = async (name, fn) => {
-  try { await fn(); console.log(`ok  ${name}`); }
-  catch (e) { failed = true; console.error(`FAIL ${name}: ${e?.message || e}`); }
+  try {
+    await fn();
+    console.log(`ok  ${name}`);
+  } catch (e) {
+    failed = true;
+    console.error(`FAIL ${name}: ${e?.message || e}`);
+  }
 };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oh-smoke-"));
 
@@ -51,22 +56,25 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oh-smoke-"));
     const h = await detectOpenclawHost({ gatewayUrl: "ws://127.0.0.1:1" });
     assert.strictEqual(h.gatewayRunning, false);
   });
-  await check("paths 沙箱:config/identity 缺失 → 对应布尔 false;bin 注入不存在 → binPath null", async () => {
-    const h = await detectOpenclawHost({
-      gatewayUrl: "ws://127.0.0.1:1",
-      paths: {
-        configPath: path.join(tmp, "none.json"),
-        identityPath: path.join(tmp, "no-device.json"),
-        binPath: path.join(tmp, "no-openclaw"),
-      },
-    });
-    assert.strictEqual(h.binPath, null);
-    assert.strictEqual(h.version, null);
-    assert.strictEqual(h.configExists, false);
-    assert.strictEqual(h.identityExists, false);
-    assert.strictEqual(h.localTokenReadable, false);
-    assert.strictEqual(h.localGatewayUrl, null); // 无 bin → 问不了 status
-  });
+  await check(
+    "paths 沙箱:config/identity 缺失 → 对应布尔 false;bin 注入不存在 → binPath null",
+    async () => {
+      const h = await detectOpenclawHost({
+        gatewayUrl: "ws://127.0.0.1:1",
+        paths: {
+          configPath: path.join(tmp, "none.json"),
+          identityPath: path.join(tmp, "no-device.json"),
+          binPath: path.join(tmp, "no-openclaw"),
+        },
+      });
+      assert.strictEqual(h.binPath, null);
+      assert.strictEqual(h.version, null);
+      assert.strictEqual(h.configExists, false);
+      assert.strictEqual(h.identityExists, false);
+      assert.strictEqual(h.localTokenReadable, false);
+      assert.strictEqual(h.localGatewayUrl, null); // 无 bin → 问不了 status
+    },
+  );
   await check("检测结果缓存:同参数 3s 内第二次调用应命中缓存(<50ms)", async () => {
     await detectOpenclawHost({ gatewayUrl: "ws://127.0.0.1:18792" });
     const t0 = Date.now();

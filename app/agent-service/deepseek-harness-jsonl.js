@@ -5,7 +5,12 @@ const { serviceError } = require("./security");
 
 const { JsonlFrameBuffer } = require("./jsonl-frame-buffer");
 const { fitsEnvelope } = require("./jsonl-result-capacity");
-const { MESSAGE_BYTES: DEFAULT_MAX_FRAME_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, fitsToolResult } = require("./runtime-capacity");
+const {
+  MESSAGE_BYTES: DEFAULT_MAX_FRAME_BYTES,
+  LARGE_RESULT_BYTES,
+  MEDIA_BYTES,
+  fitsToolResult,
+} = require("./runtime-capacity");
 // Streaming peers may run for many turns. Consumed frames do not occupy the
 // decoder's buffer, so only an explicitly bounded caller gets a lifetime cap.
 const DEFAULT_MAX_STREAM_BYTES = null;
@@ -15,8 +20,12 @@ function transportError(code, message) {
 }
 
 function plain(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
 }
 
 function frameTooLarge() {
@@ -31,28 +40,47 @@ function extendedLimit(prefix) {
 
 function largeResult(value, wireBytes) {
   const event = value.event;
-  return value.type === "event" && event?.known === true && event.type === "tool_result"
-    && event.method === "deepseek-harness/tool_result" && event.tool?.output != null
-    && fitsToolResult(wireBytes, event.contextOutput)
-    && fitsEnvelope({ ...value, event: { ...event, contextOutput: undefined,
-      tool: event.contextOutput === undefined ? { ...event.tool, output: undefined } : event.tool } });
+  return (
+    value.type === "event" &&
+    event?.known === true &&
+    event.type === "tool_result" &&
+    event.method === "deepseek-harness/tool_result" &&
+    event.tool?.output != null &&
+    fitsToolResult(wireBytes, event.contextOutput) &&
+    fitsEnvelope({
+      ...value,
+      event: {
+        ...event,
+        contextOutput: undefined,
+        tool: event.contextOutput === undefined ? { ...event.tool, output: undefined } : event.tool,
+      },
+    })
+  );
 }
 
 class DeepSeekHarnessJsonlDecoder {
   constructor(options = {}) {
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     this.maxStreamBytes = options.maxStreamBytes ?? DEFAULT_MAX_STREAM_BYTES;
-    if (!Number.isSafeInteger(this.maxFrameBytes) || this.maxFrameBytes < 1024
-      || this.maxFrameBytes > 256 * 1024 * 1024
-      || (this.maxStreamBytes !== null && (!Number.isSafeInteger(this.maxStreamBytes)
-        || this.maxStreamBytes < this.maxFrameBytes || this.maxStreamBytes > 256 * 1024 * 1024))) {
+    if (
+      !Number.isSafeInteger(this.maxFrameBytes) ||
+      this.maxFrameBytes < 1024 ||
+      this.maxFrameBytes > 256 * 1024 * 1024 ||
+      (this.maxStreamBytes !== null &&
+        (!Number.isSafeInteger(this.maxStreamBytes) ||
+          this.maxStreamBytes < this.maxFrameBytes ||
+          this.maxStreamBytes > 256 * 1024 * 1024))
+    ) {
       throw transportError(
         "DEEPSEEK_HARNESS_DECODER_OPTIONS_INVALID",
         "DeepSeek decoder limits are invalid",
       );
     }
-    this.buffer = new JsonlFrameBuffer(this.maxFrameBytes, frameTooLarge,
-      options.maxFrameBytes == null ? extendedLimit : null);
+    this.buffer = new JsonlFrameBuffer(
+      this.maxFrameBytes,
+      frameTooLarge,
+      options.maxFrameBytes == null ? extendedLimit : null,
+    );
     this.totalBytes = 0;
     this.finished = false;
     this.decoder = new TextDecoder("utf-8", { fatal: true });
@@ -71,18 +99,17 @@ class DeepSeekHarnessJsonlDecoder {
       );
     }
     const messages = [];
-    this.buffer.push(incoming, frame => {
+    this.buffer.push(incoming, (frame) => {
       const wireBytes = frame.length;
       if (frame.length > 0 && frame[frame.length - 1] === 0x0d) frame = frame.subarray(0, -1);
       if (frame.length === 0) {
         throw transportError("DEEPSEEK_HARNESS_FRAME_INVALID", "DeepSeek emitted an empty frame");
       }
       let value;
-      try { value = JSON.parse(this.decoder.decode(frame)); } catch {
-        throw transportError(
-          "DEEPSEEK_HARNESS_FRAME_INVALID",
-          "DeepSeek emitted malformed JSON",
-        );
+      try {
+        value = JSON.parse(this.decoder.decode(frame));
+      } catch {
+        throw transportError("DEEPSEEK_HARNESS_FRAME_INVALID", "DeepSeek emitted malformed JSON");
       }
       if (!plain(value) || typeof value.type !== "string" || value.type.length === 0) {
         throw transportError(
@@ -101,10 +128,7 @@ class DeepSeekHarnessJsonlDecoder {
     this.finished = true;
     if (this.buffer.length !== 0) {
       this.buffer.clear();
-      throw transportError(
-        "DEEPSEEK_HARNESS_FRAME_TRUNCATED",
-        "DeepSeek stream ended mid-frame",
-      );
+      throw transportError("DEEPSEEK_HARNESS_FRAME_TRUNCATED", "DeepSeek stream ended mid-frame");
     }
     return [];
   }
@@ -112,10 +136,7 @@ class DeepSeekHarnessJsonlDecoder {
 
 function encodeDeepSeekHarnessMessage(value) {
   if (!plain(value) || typeof value.type !== "string" || value.type.length === 0) {
-    throw transportError(
-      "DEEPSEEK_HARNESS_COMMAND_INVALID",
-      "DeepSeek command is invalid",
-    );
+    throw transportError("DEEPSEEK_HARNESS_COMMAND_INVALID", "DeepSeek command is invalid");
   }
   const encoded = `${JSON.stringify(value)}\n`;
   if (Buffer.byteLength(encoded, "utf8") > DEFAULT_MAX_FRAME_BYTES) {

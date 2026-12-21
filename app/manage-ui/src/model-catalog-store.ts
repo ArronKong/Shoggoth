@@ -14,10 +14,7 @@ export interface ModelCatalogStore {
     backendId: string,
     fetcher: (knownRevision?: string) => Promise<ModelCatalogWireResponse>,
   ): Promise<ModelCatalogSnapshot>;
-  subscribe(
-    backendId: string,
-    listener: (snapshot: ModelCatalogSnapshot) => void,
-  ): () => void;
+  subscribe(backendId: string, listener: (snapshot: ModelCatalogSnapshot) => void): () => void;
 }
 
 interface StoreDependencies {
@@ -51,18 +48,23 @@ function legacyKey(backendId: string): string {
 function normalizeModel(raw: unknown, backendId: string): UnifiedModel | null {
   if (!raw || typeof raw !== "object") return null;
   const model = raw as Partial<UnifiedModel>;
-  if (typeof model.id !== "string" || !model.id.trim()
-    || typeof model.name !== "string" || !model.name.trim()
-    || typeof model.provider !== "string" || !model.provider.trim()) return null;
+  if (
+    typeof model.id !== "string" ||
+    !model.id.trim() ||
+    typeof model.name !== "string" ||
+    !model.name.trim() ||
+    typeof model.provider !== "string" ||
+    !model.provider.trim()
+  )
+    return null;
   return { ...model, id: model.id, name: model.name, provider: model.provider, backendId };
 }
 
 // TTL 的边界是严格 `<24h`；未来时间也不能作为可信首屏数据。
 function isFreshTimestamp(value: unknown, now: number): value is number {
-  return typeof value === "number"
-    && Number.isFinite(value)
-    && value <= now
-    && now - value < TTL_MS;
+  return (
+    typeof value === "number" && Number.isFinite(value) && value <= now && now - value < TTL_MS
+  );
 }
 
 // 校验持久快照的 backend、revision、时间与每一条模型结构。
@@ -73,11 +75,14 @@ function normalizeSnapshot(
 ): ModelCatalogSnapshot | null {
   if (!raw || typeof raw !== "object") return null;
   const value = raw as Partial<ModelCatalogSnapshot>;
-  if (value.backendId !== backendId
-    || typeof value.catalogRevision !== "string"
-    || !REVISION_RE.test(value.catalogRevision)
-    || !isFreshTimestamp(value.verifiedAt, now)
-    || !Array.isArray(value.models)) return null;
+  if (
+    value.backendId !== backendId ||
+    typeof value.catalogRevision !== "string" ||
+    !REVISION_RE.test(value.catalogRevision) ||
+    !isFreshTimestamp(value.verifiedAt, now) ||
+    !Array.isArray(value.models)
+  )
+    return null;
   const models = value.models.map((model) => normalizeModel(model, backendId));
   if (models.some((model) => model === null)) return null;
   return {
@@ -123,7 +128,11 @@ export function createModelCatalogStore({
     const key = entryKey(backendId, revision);
     const snapshot = normalizeSnapshot(parseStored(storage, key), backendId, readNow());
     if (!snapshot || snapshot.legacyPlaceholder) {
-      try { storage.removeItem(key); } catch { /* 忽略 Storage 清理失败 */ }
+      try {
+        storage.removeItem(key);
+      } catch {
+        /* 忽略 Storage 清理失败 */
+      }
       return null;
     }
     return snapshot;
@@ -159,7 +168,10 @@ export function createModelCatalogStore({
     if (!normalized || normalized.legacyPlaceholder) return false;
     memoryCurrent.set(normalized.backendId, normalized);
     try {
-      storage.setItem(entryKey(normalized.backendId, normalized.catalogRevision), JSON.stringify(normalized));
+      storage.setItem(
+        entryKey(normalized.backendId, normalized.catalogRevision),
+        JSON.stringify(normalized),
+      );
       storage.setItem(currentKey(normalized.backendId), normalized.catalogRevision);
       storage.removeItem(legacyKey(normalized.backendId));
       retainRecent(normalized.backendId);
@@ -175,7 +187,11 @@ export function createModelCatalogStore({
     const memory = memoryCurrent.get(backendId);
     if (memory) return memory;
     let revision: string | null = null;
-    try { revision = storage.getItem(currentKey(backendId)); } catch { /* 尝试 legacy */ }
+    try {
+      revision = storage.getItem(currentKey(backendId));
+    } catch {
+      /* 尝试 legacy */
+    }
     if (revision) {
       if (!REVISION_RE.test(revision)) {
         removeCurrent(backendId, revision);
@@ -193,12 +209,20 @@ export function createModelCatalogStore({
     const verifiedAt = legacy.savedAt ?? legacy.verifiedAt;
     const currentNow = readNow();
     if (!isFreshTimestamp(verifiedAt, currentNow) || !Array.isArray(legacy.models)) {
-      try { storage.removeItem(legacyKey(backendId)); } catch { /* 忽略清理失败 */ }
+      try {
+        storage.removeItem(legacyKey(backendId));
+      } catch {
+        /* 忽略清理失败 */
+      }
       return null;
     }
     const models = legacy.models.map((model) => normalizeModel(model, backendId));
     if (models.some((model) => model === null)) {
-      try { storage.removeItem(legacyKey(backendId)); } catch { /* 忽略清理失败 */ }
+      try {
+        storage.removeItem(legacyKey(backendId));
+      } catch {
+        /* 忽略清理失败 */
+      }
       return null;
     }
     return {
@@ -225,7 +249,11 @@ export function createModelCatalogStore({
     if (!normalized || normalized.legacyPlaceholder) return;
 
     const current = read(backendId);
-    if (!current || current.legacyPlaceholder || current.catalogRevision !== normalized.catalogRevision) {
+    if (
+      !current ||
+      current.legacyPlaceholder ||
+      current.catalogRevision !== normalized.catalogRevision
+    ) {
       if (!persistVerified(normalized)) return;
     }
     for (const listener of listeners.get(backendId) || []) listener(normalized);
@@ -237,13 +265,16 @@ export function createModelCatalogStore({
     fetcher: (knownRevision?: string) => Promise<ModelCatalogWireResponse>,
   ): Promise<ModelCatalogSnapshot> {
     const initial = read(backendId);
-    const initialRevision = initial && !initial.legacyPlaceholder ? initial.catalogRevision : undefined;
+    const initialRevision =
+      initial && !initial.legacyPlaceholder ? initial.catalogRevision : undefined;
     let wire = await fetcher(initialRevision);
 
     // 请求期间 apply 已发布时，当前目录胜出；迟到 GET 不能作为 Promise 结果泄漏 loser。
     const afterFetch = read(backendId);
-    const afterRevision = afterFetch && !afterFetch.legacyPlaceholder ? afterFetch.catalogRevision : undefined;
-    if (afterRevision !== initialRevision && afterFetch && !afterFetch.legacyPlaceholder) return afterFetch;
+    const afterRevision =
+      afterFetch && !afterFetch.legacyPlaceholder ? afterFetch.catalogRevision : undefined;
+    if (afterRevision !== initialRevision && afterFetch && !afterFetch.legacyPlaceholder)
+      return afterFetch;
 
     if (wire.unchanged === true) {
       const known = REVISION_RE.test(String(wire.catalogRevision || ""))
@@ -253,9 +284,8 @@ export function createModelCatalogStore({
       // 本地没有服务端所指 revision 时必须重新取完整响应，不能把省略 models 当空目录。
       wire = await fetcher(undefined);
       const retryWinner = read(backendId);
-      const retryRevision = retryWinner && !retryWinner.legacyPlaceholder
-        ? retryWinner.catalogRevision
-        : undefined;
+      const retryRevision =
+        retryWinner && !retryWinner.legacyPlaceholder ? retryWinner.catalogRevision : undefined;
       if (retryRevision !== initialRevision && retryWinner && !retryWinner.legacyPlaceholder) {
         return retryWinner;
       }
@@ -263,9 +293,8 @@ export function createModelCatalogStore({
 
     const snapshot = toModelCatalogSnapshot(backendId, wire, readNow());
     const beforePublish = read(backendId);
-    const currentRevision = beforePublish && !beforePublish.legacyPlaceholder
-      ? beforePublish.catalogRevision
-      : undefined;
+    const currentRevision =
+      beforePublish && !beforePublish.legacyPlaceholder ? beforePublish.catalogRevision : undefined;
     if (currentRevision !== initialRevision && beforePublish && !beforePublish.legacyPlaceholder) {
       return beforePublish;
     }

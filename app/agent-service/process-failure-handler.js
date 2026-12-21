@@ -21,8 +21,8 @@ function installServiceProcessFailureHandler(options = {}) {
       exit(1);
     }
   };
-  const onException = (error, origin) => fail(error,
-    origin === "unhandledRejection" ? origin : "uncaughtException");
+  const onException = (error, origin) =>
+    fail(error, origin === "unhandledRejection" ? origin : "uncaughtException");
   const onRejection = (error) => fail(error, "unhandledRejection");
   emitter.on("uncaughtException", onException);
   emitter.on("unhandledRejection", onRejection);

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { fetchBgManifest, resolveBgMedia, type BgManifest, type BgMedia, type ImmersivePhase } from "./immersiveBg";
+import {
+  fetchBgManifest,
+  resolveBgMedia,
+  type BgManifest,
+  type BgMedia,
+  type ImmersivePhase,
+} from "./immersiveBg";
 import styles from "./ImmersiveBackdrop.module.css";
 
 // 沉浸模式背景媒体层：按 agent 状态相位实时切换视频/图片素材。
@@ -34,7 +40,10 @@ export default function ImmersiveBackdrop({
   const [front, setFront] = useState<SlotKey>("a");
   const [retryTick, setRetryTick] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const elsRef = useRef<Record<SlotKey, HTMLVideoElement | HTMLImageElement | null>>({ a: null, b: null });
+  const elsRef = useRef<Record<SlotKey, HTMLVideoElement | HTMLImageElement | null>>({
+    a: null,
+    b: null,
+  });
   const readyRef = useRef<Record<SlotKey, boolean>>({ a: false, b: false });
   const blacklistRef = useRef<Set<string>>(new Set());
   const lastCommitAtRef = useRef(0);
@@ -65,7 +74,11 @@ export default function ImmersiveBackdrop({
     return () => clearTimeout(t);
   }, [phase, committed]);
 
-  const target = useMemo(() => resolveBgMedia(committed, manifest, blacklistRef.current), [committed, manifest, retryTick]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const target = useMemo(
+    () => resolveBgMedia(committed, manifest, blacklistRef.current),
+    [committed, manifest, retryTick],
+  );
 
   // 翻转后延时清空旧槽：等淡出走完（元素卸载即停播/释放解码器）。只清「仍是当时那张」
   // 的槽——期间编排可能已把该槽装填成新的加载目标，无脑清会把合法加载打断。
@@ -80,6 +93,7 @@ export default function ImmersiveBackdrop({
   // 槽位编排。关键：翻转后「变成后台的旧前台」正在淡出，必须留给 scheduleCleanup 的
   // 延时清理——effect 里即时清会让旧画面瞬间消失、crossfade 退化成暗底闪现（实测踩过）。
   // effect 只清「还没就绪的过期加载目标」。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     const frontMedia = front === "a" ? slotA : slotB;
     const backKey: SlotKey = front === "a" ? "b" : "a";
@@ -136,6 +150,7 @@ export default function ImmersiveBackdrop({
   };
 
   // 前台变化后同步纹理源。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
   useEffect(() => {
     syncSourceRef();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -183,8 +198,16 @@ export default function ImmersiveBackdrop({
     }
     elsRef.current[k] = el;
   };
-  const bindA = useCallback((el: HTMLVideoElement | HTMLImageElement | null) => bindEl("a", el), []);
-  const bindB = useCallback((el: HTMLVideoElement | HTMLImageElement | null) => bindEl("b", el), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const bindA = useCallback(
+    (el: HTMLVideoElement | HTMLImageElement | null) => bindEl("a", el),
+    [],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: preserve existing React hook dependency list
+  const bindB = useCallback(
+    (el: HTMLVideoElement | HTMLImageElement | null) => bindEl("b", el),
+    [],
+  );
 
   const renderSlot = (k: SlotKey, media: BgMedia | null) => {
     if (!media) return null;
@@ -203,7 +226,15 @@ export default function ImmersiveBackdrop({
         onError={() => onError(k, media.url)}
       />
     ) : (
-      <img key={media.url} ref={k === "a" ? bindA : bindB} className={cls} src={media.url} alt="" onLoad={() => onReady(k)} onError={() => onError(k, media.url)} />
+      <img
+        key={media.url}
+        ref={k === "a" ? bindA : bindB}
+        className={cls}
+        src={media.url}
+        alt=""
+        onLoad={() => onReady(k)}
+        onError={() => onError(k, media.url)}
+      />
     );
   };
 

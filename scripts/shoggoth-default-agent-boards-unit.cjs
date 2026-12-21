@@ -4,12 +4,12 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
-const { DEFAULT_AGENT_PROFILE_ID } = require(path.join(ROOT, "app", "agent-service", "product-store"));
-const {
-  defaultBoardSlug,
-  ensureAgentBoard,
-  ensureDefaultAgentBoards,
-} = require(path.join(ROOT, "app", "agent-service", "default-agent-boards"));
+const { DEFAULT_AGENT_PROFILE_ID } = require(
+  path.join(ROOT, "app", "agent-service", "product-store"),
+);
+const { defaultBoardSlug, ensureAgentBoard, ensureDefaultAgentBoards } = require(
+  path.join(ROOT, "app", "agent-service", "default-agent-boards"),
+);
 
 function test(name, action) {
   try {
@@ -44,15 +44,23 @@ function fixture({ profiles, boards = [] }) {
 
 test("每个启用 Agent 恰好补一个独立默认 Board", () => {
   const codexId = "2c0d5a3e-7b91-4a6f-9d42-0d3a8c5f1e72";
-  const ctx = fixture({ profiles: [
-    { id: DEFAULT_AGENT_PROFILE_ID, name: "Shoggoth", enabled: true },
-    { id: codexId, name: "Codex", enabled: true },
-    { id: "disabled", name: "Disabled", enabled: false },
-  ] });
+  const ctx = fixture({
+    profiles: [
+      { id: DEFAULT_AGENT_PROFILE_ID, name: "Shoggoth", enabled: true },
+      { id: codexId, name: "Codex", enabled: true },
+      { id: "disabled", name: "Disabled", enabled: false },
+    ],
+  });
   const created = ensureDefaultAgentBoards(ctx.productStore, ctx.kanbanStore);
   assert.equal(created.length, 2);
-  assert.deepEqual(created.map((board) => board.profileId), [DEFAULT_AGENT_PROFILE_ID, codexId]);
-  assert.deepEqual(created.map((board) => board.slug), ["default", `agent-${codexId}`]);
+  assert.deepEqual(
+    created.map((board) => board.profileId),
+    [DEFAULT_AGENT_PROFILE_ID, codexId],
+  );
+  assert.deepEqual(
+    created.map((board) => board.slug),
+    ["default", `agent-${codexId}`],
+  );
   assert.equal(new Set(created.map((board) => board.operationId)).size, 2);
   assert.equal(ensureDefaultAgentBoards(ctx.productStore, ctx.kanbanStore).length, 0);
   assert.equal(ctx.writes.length, 2);
@@ -74,9 +82,12 @@ test("生命周期初始化可在 publish enabled 前为目标 Agent 建板", ()
     includeDisabled: true,
   });
   assert.equal(created.profileId, profile.id);
-  assert.equal(ensureAgentBoard(ctx.productStore, ctx.kanbanStore, profile.id, {
-    includeDisabled: true,
-  }).id, created.id);
+  assert.equal(
+    ensureAgentBoard(ctx.productStore, ctx.kanbanStore, profile.id, {
+      includeDisabled: true,
+    }).id,
+    created.id,
+  );
   assert.equal(ctx.writes.length, 1);
 });
 

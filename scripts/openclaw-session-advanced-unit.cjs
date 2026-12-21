@@ -30,10 +30,15 @@ async function main() {
     calls.push({ method, params });
     if (method === "environments.list") {
       return {
-        environments: [{
-          id: "gateway", type: "local", status: "available", sessionHost: true,
-          invocableCommands: ["secret-command"],
-        }],
+        environments: [
+          {
+            id: "gateway",
+            type: "local",
+            status: "available",
+            sessionHost: true,
+            invocableCommands: ["secret-command"],
+          },
+        ],
       };
     }
     if (method === "sessions.describe") {
@@ -98,8 +103,11 @@ async function main() {
     assert.equal(result.supported, false);
     assert.equal(result.reason, "invalid-request");
   }
-  assert.equal(calls.length, callsBeforeOwnerMismatch,
-    "a session key owned by another agent must be rejected before any Gateway RPC");
+  assert.equal(
+    calls.length,
+    callsBeforeOwnerMismatch,
+    "a session key owned by another agent must be rejected before any Gateway RPC",
+  );
 
   backend._acceptGatewayHello(hello({ scopes: ["operator.read"] }));
   let calledWithoutWrite = false;
@@ -117,8 +125,12 @@ async function main() {
   const writeImpliesRead = await backend.listEnvironments();
   assert.equal(writeImpliesRead.methods["environments.list"], true);
 
-  backend._acceptGatewayHello(hello({ methods: ["sessions.describe"], scopes: ["operator.admin"] }));
-  backend.request = async () => { throw new Error("raw upstream secret"); };
+  backend._acceptGatewayHello(
+    hello({ methods: ["sessions.describe"], scopes: ["operator.admin"] }),
+  );
+  backend.request = async () => {
+    throw new Error("raw upstream secret");
+  };
   const failedDescription = await backend.describeSession("main", "agent:main:main");
   assert.equal(failedDescription.supported, false);
   assert.equal(failedDescription.reason, "error");
