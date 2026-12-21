@@ -3196,7 +3196,7 @@ const ChatThreadView = memo(function ChatThreadView({
                           className="chat-att-videowrap"
                           title={attachmentChipTitle(f)}
                           onContextMenu={e => openMenu?.(e, g, undefined, messageFile(m, f))}
-                          onClick={() => setLightbox?.({ src: f.src as string, kind: "video" })}
+                          onClick={() => setLightbox?.({ src: f.src as string, kind: "video", alt: f.name })}
                         >
                           <video
                             className="chat-att-thumb chat-att-video"
@@ -3955,7 +3955,7 @@ function useChatMarkdownImages(setLightbox: (value: ChatLightboxMedia) => void) 
       const image = (event.target as HTMLElement)?.closest?.("img.markdown-inline-image") as HTMLImageElement | null;
       if (image) {
         event.preventDefault();
-        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image", trigger: image });
+        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image", alt: image.alt || undefined, trigger: image });
         return;
       }
     };

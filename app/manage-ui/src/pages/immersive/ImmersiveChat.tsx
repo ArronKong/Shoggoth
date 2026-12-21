@@ -890,7 +890,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                 {files.map((f, i) =>
                   // 视频（带 src）= 可播放预览窗，点击进灯箱；其余 = 文件 chip（与普通模式同规则）
                   f.kind === "video" && f.src ? (
-                    <span key={`f${i}`} className={styles.attVideo} title={f.name} onClick={() => openLightbox({ src: f.src as string, kind: "video" })}
+                    <span key={`f${i}`} className={styles.attVideo} title={f.name} onClick={() => openLightbox({ src: f.src as string, kind: "video", alt: f.name })}
                       onContextMenu={event => m.onAttachmentContextMenu?.(event, "file", i)}>
                       <video className={styles.attThumb} src={f.src} preload="metadata" muted playsInline />
                       <span className={styles.attPlay}>▶</span>

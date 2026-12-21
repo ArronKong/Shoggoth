@@ -120,7 +120,7 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
       <div className={styles.media} hidden={!loaded} data-chat-published-image={!video || undefined} data-chat-published-video={video || undefined}>
         {coverSrc && (
           <button type="button" className={video ? `${styles.open} ${styles.play}` : styles.open}
-            onClick={event => onOpen({ src, kind, trigger: event.currentTarget })} aria-label={openLabel} title={openLabel}>
+            onClick={event => onOpen({ src, kind, alt: name, trigger: event.currentTarget })} aria-label={openLabel} title={openLabel}>
             <img className="chat-att-thumb" data-chat-image={!video || undefined} src={coverSrc} alt={name} decoding="async"
               onLoad={event => showPreview(event.currentTarget)} onError={() => setMedia(undefined)} />
             {video && <span className="chat-att-play" aria-hidden="true">▶</span>}
@@ -169,7 +169,7 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
   };
   return (
     <div className={styles.media} hidden={!loaded} data-chat-session-image>
-      <button type="button" className={styles.open} onClick={event => onOpen({ src, kind: "image", trigger: event.currentTarget })} aria-label={openLabel} title={openLabel}>
+      <button type="button" className={styles.open} onClick={event => onOpen({ src, kind: "image", alt: label, trigger: event.currentTarget })} aria-label={openLabel} title={openLabel}>
         <img className="chat-att-thumb" data-chat-image src={src} alt={label} decoding="async"
           onLoad={event => showPreview(event.currentTarget)} onError={() => setFailed(true)} />
       </button>

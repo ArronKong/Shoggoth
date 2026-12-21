@@ -1334,7 +1334,7 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       {messageAttachments.get(message.id)!.map((item) => item.mimeType.startsWith("image/") ? (
         <img key={item.id} className="chat-att-thumb" src={inspirationMediaUrl(item.id, true)} alt={item.name}
           data-chat-attachment={item.id} data-chat-image
-          onClick={event => setLightbox({ src: inspirationMediaUrl(item.id, true), kind: "image", trigger: event.currentTarget })} />
+          onClick={event => setLightbox({ src: inspirationMediaUrl(item.id, true), kind: "image", alt: item.name, trigger: event.currentTarget })} />
       ) : (
         <ChatFileButton key={item.id} name={item.name}
           data-chat-attachment={item.id}
