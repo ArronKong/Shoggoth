@@ -70,6 +70,19 @@ const images = () => Array.from((document.querySelector('[data-testid="immersive
   .filter(image => image.getClientRects().length > 0);
 const normalChatVisible = () => !document.querySelector('[data-testid="immersive-chat"]') && !!document.querySelector(".chat-thread")?.getClientRects().length;
 const loaded = (image: HTMLImageElement) => image.complete && image.naturalWidth > 0;
+async function checkGallery(source: HTMLImageElement) {
+  const message = source.closest("[data-message-key], [data-immersive-message]")!;
+  const sources = [...new Set(images().filter(image => message.contains(image)).map(image => image.src))];
+  const start = sources.indexOf(source.src);
+  check(sources.length >= 2 && start >= 0, "inline and MEDIA images belong to one reply");
+  const at = (index: number) => document.querySelector<HTMLImageElement>(".chat-lightbox__img")?.src === sources[index]
+    && document.querySelector(".chat-lightbox__count")?.textContent === `${index + 1} / ${sources.length}`;
+  await wait(() => at(start), "viewer opens at the clicked image, with repeated URLs counted once");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  await wait(() => at((start + 1) % sources.length), "next inline or MEDIA image");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+  await wait(() => at(start), "return to the clicked image");
+}
 const snapshot = () => images().map(image => ({ alt: image.alt, loaded: loaded(image), width: image.getBoundingClientRect().width,
   naturalWidth: image.naturalWidth, scoped: new URL(image.src).searchParams.get("key") === key }));
 state.runFixture = async () => {
@@ -94,6 +107,7 @@ state.runFixture = async () => {
   source.scrollIntoView({ block: "center" });
   source.click(); await wait(() => document.querySelector(".chat-lightbox__img"), "click opens the image viewer");
   check((document.querySelector(".chat-lightbox__img") as HTMLImageElement).src === source.src, "image viewer uses the exact clicked source");
+  await checkGallery(source);
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await wait(() => !document.querySelector(".chat-lightbox"), "Escape closes the image viewer");
   window.location.hash = `/chat?session=${encodeURIComponent(otherKey)}`;
@@ -107,6 +121,7 @@ state.runFixture = async () => {
   check(immersive.every(image => image.width <= Math.min(380, window.innerWidth)), "images fit the immersive viewport");
   images().find(image => image.alt === "宽图")!.click();
   await wait(() => document.querySelector(".chat-lightbox__img"), "immersive click opens the image viewer");
+  await checkGallery(images().find(image => image.alt === "宽图")!);
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await wait(() => !document.querySelector(".chat-lightbox"), "immersive Escape closes the image viewer");
   const a = toSanitizedMarkdownHtml("![image](./relative.png)", true, { backendId, sessionKey: key });

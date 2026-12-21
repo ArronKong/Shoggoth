@@ -37,6 +37,77 @@ test("prefix evidence survives appends and rejects rewrites, glued text and brok
     "only Markdown memory carries a prefix proof");
 });
 
+test("one fresh file sync serves both trigger reads, never general search or changed files", { timeout: 60000 }, async t => {
+  // Exercise receipt admission with explicit syncs. Native search can
+  // independently schedule an on-search refresh of a dirty manager.
+  const f = await fixture(t, {
+    memorySearch: { sources: ["memory"], rememberAcrossConversations: false,
+      sync: { watch: false, onSearch: false, onSessionStart: false } },
+  });
+  // File changes also schedule a separate Service warmup, independent of
+  // watcher settings. Join any admitted warmup before issuing receipts.
+  t.mock.method(f.owner, "scheduleIndexWarm", () => {});
+  clearTimeout(f.owner.indexWarmTimers.get(A));
+  f.owner.indexWarmTimers.delete(A);
+  await f.owner.indexWarmFlights.get(A);
+  await f.saveUser(FACT);
+  const index = f.owner.host(A).searchIndex;
+  index.backgroundSync = false;
+  await index.sync();
+  const signal = new AbortController().signal;
+  const retainProof = scope => f.owner.withAsyncMemoryReadView(A, scope, view => view.retainProof());
+  const prepare = async () => index.prepareTriggerRead(signal, await retainProof(signal));
+  const sync = t.mock.method(index, "sync");
+  // A native owner can still enqueue its own provenance repair during
+  // curated lookup. The receipt only authorizes the foreground barrier.
+  const foregroundSyncs = () => sync.mock.calls.filter(call => call.arguments[0]?.foreground === true);
+  const read = await prepare();
+  assert.ok(read);
+  await index.listTriggerCandidates({ triggerRead: read, signal });
+  const args = { sources: ["memory"], lexicalOnly: true, minScore: 0, record: false, signal, triggerRead: read };
+  const search = (query, options) => f.owner.searchScope.run({ profileId: A, workspace: f.workspace, maxSensitivity: "private" },
+    () => index.search(query, options));
+  const hits = await search("amber telescope", args);
+  assert.ok(hits.some(hit => hit.snippet.includes("telescope")));
+  assert.equal(foregroundSyncs().length, 1);
+  await search("amber", args);
+  assert.equal(foregroundSyncs().length, 2, "a receipt is single-use per lane");
+  const changed = await prepare();
+  fs.appendFileSync(path.join(f.owner.store.workspace(A), "USER.md"), "\nNew zephyr marker.\n");
+  assert.ok((await search("zephyr", { ...args, triggerRead: changed })).some(hit => hit.snippet.includes("zephyr")));
+  assert.equal(foregroundSyncs().length, 4, "even additions require fresh discovery");
+  const semantic = await prepare();
+  await search("amber", { ...args, triggerRead: semantic, lexicalOnly: false });
+  assert.equal(foregroundSyncs().length, 6);
+  const stale = await prepare();
+  await index.sync({ foreground: true });
+  await index.listTriggerCandidates({ triggerRead: stale, signal });
+  assert.equal(foregroundSyncs().length, 9, "a new queue generation wins");
+  await index.searchOwner.awaitManagerIdle();
+  const parent = new AbortController();
+  const parentProof = await retainProof(signal);
+  const preparation = index.prepareTriggerRead(parent.signal, parentProof);
+  const parentGeneration = index.tail;
+  const cancelled = await preparation;
+  assert.ok(cancelled, "the parent receives a preflight receipt before cancellation");
+  assert.equal(index.tail, parentGeneration, "the parent receipt still belongs to the current queue generation");
+  assert.equal(parentProof.current(), true);
+  assert.equal(foregroundSyncs().length, 10);
+  const recipient = new AbortController().signal;
+  parent.abort();
+  assert.equal(parentProof.current(), true, "the independently retained file proof survives parent cancellation");
+  await index.listTriggerCandidates({ triggerRead: cancelled, signal: recipient });
+  const afterCancellation = foregroundSyncs();
+  assert.equal(afterCancellation.length, 11, "a cancelled parent cannot delegate its receipt");
+  assert.equal(afterCancellation.at(-1).arguments[0].signal, recipient);
+  await index.searchOwner.awaitManagerIdle();
+  const configured = await prepare();
+  assert.ok(configured);
+  f.config.memory.search.query = { minScore: 0.45 };
+  await index.listTriggerCandidates({ triggerRead: configured, signal });
+  assert.equal(foregroundSyncs().length, 13, "changed settings invalidate the preflight");
+});
+
 test("legacy evidence without a prefix proof keeps the whole-file comparison", () => {
   const original = `# User\n\n${ENTRY("a", "A fact.")}`;
   const files = { "USER.md": original }, index = fakeIndex(files);
@@ -159,6 +230,52 @@ function mcpRead(f, input, name, args, authority = { profileId: A, callId: crypt
 }
 
 const mcpSearch = (f, input, authority) => mcpRead(f, input, "memory_search", { query: "amber telescope", minScore: 0 }, authority);
+
+for (const change of ["append", "withdrawal", "continued changes", "cancellation"]) {
+  test(`foreground memory search refreshes a stale session proof only when safe: ${change}`, { timeout: 30000 }, async t => {
+    const f = await fixture(t, { secondary: false, memorySearch: { sources: ["sessions"] } });
+    const prior = f.session(), sessions = f.service.chatSessionStore;
+    sessions.requestBinding(prior.sessionKey, "prior-binding", f.now());
+    sessions.completeBinding(prior.sessionKey, "prior-binding", "prior-runtime");
+    await f.finish(f.turn(FACT, prior));
+    const index = f.owner.host(A).searchIndex;
+    index.backgroundSync = false; // Isolate the foreground barrier from independent session reconciliation.
+    await index.sync();
+    const update = f.turn("The amber telescope moves north.", prior);
+    await f.finish(update);
+    const input = f.turn("What do you remember about the amber telescope?");
+    const controller = new AbortController();
+    const sync = t.mock.method(index, "sync"), rank = t.mock.method(index.searchOwner, "search");
+    const executor = index.embeddingExecutor, retain = executor.retainSessionProof.bind(executor);
+    let changes = 0;
+    t.mock.method(executor, "retainSessionProof", descriptors => {
+      // Change the actual transcript while its captured index entry awaits
+      // validation. The production proof check, not a stub, raises the error.
+      if (!changes || change === "continued changes") {
+        changes++;
+        if (change === "withdrawal") {
+          f.service.transcriptStore.setContextExcluded({ profileId: A, sessionId: prior.id, eventId: update.event.id, contextExcluded: true });
+        } else f.noise(prior);
+        if (change === "cancellation") controller.abort(new Error("cancelled lookup"));
+      }
+      return retain(descriptors);
+    });
+    if (change === "append") {
+      const found = await mcpSearch(f, input);
+      assert.ok(found.results.some(row => row.snippet.includes("moves north")), "freshly indexed content reaches the first call");
+    } else if (change === "cancellation") {
+      const memory = f.service.mcpProductToolController.conversationMemoryService;
+      await assert.rejects(memory.searchWithSemantic(A, { source: "chat", sourceId: input.session.sessionKey,
+        query: "amber telescope", minScore: 0 }, input.run, controller.signal), /cancelled lookup/);
+    } else {
+      await assert.rejects(mcpSearch(f, input), { code: change === "withdrawal" ? "MCP_TOOL_STATE_CONFLICT" : "MCP_TOOL_UNAVAILABLE" });
+    }
+    assert.ok(changes);
+    assert.equal(sync.mock.calls.filter(c => c.arguments[0]?.foreground).length, ["append", "continued changes"].includes(change) ? 2 : 1);
+    assert.equal(rank.mock.callCount(), change === "append" ? 1 : 0);
+    await f.finish(input);
+  });
+}
 
 for (const mutation of ["transcript append", "session timestamp", "memory append"]) {
   test(`MCP memory search preserves valid results across ${mutation}`, { timeout: 60000 }, async t => {

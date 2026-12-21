@@ -30,10 +30,12 @@ test("manual compact shares global and session admission, and cancel settles sib
     service.nativeRuntimeConfig.apply({ ...config, revision: 1, maxActive: 1,
       flags: { ...config.flags, runtimeAdmissionV1: true } });
     const profile = service.productStore.listAgentProfiles()[0];
+    // Both sessions share the Agent workspace. Use read-only turns so that
+    // the writer lock cannot mask the capacity and session gates under test.
     const sessions = ["first", "second"].map(name => {
       const workspace = path.join(root, name); fs.mkdirSync(workspace);
       return service.chatSessionStore.createSession({ operationId: `compact-${name}`,
-        profileId: profile.id, workspace, createdAt: Date.now() });
+        profileId: profile.id, workspace, permissionMode: "read-only", createdAt: Date.now() });
     });
     const send = (index, operationId, prompt) => service.workRunCoordinator.send({
       operationId, sessionKey: sessions[index].sessionKey, prompt,

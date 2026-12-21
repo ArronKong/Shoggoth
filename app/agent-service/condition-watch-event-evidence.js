@@ -11,6 +11,17 @@ function scalarAt(data, field) {
 }
 
 function eventEvidence({ source, predicate }, data, provider) {
+  // Native Gmail events may already contain a preview of the body. Keep
+  // that out of predicates, history and prompts for metadata-only watches.
+  if (source.mail?.readBody === false && source.kind === "connector_event") {
+    if (provider === "agently-mail") {
+      const { subject, from, message_id, created_at } = data.message ?? {};
+      data = { message: { subject, from: { email: from?.email }, message_id, created_at } };
+    } else {
+      const { id, threadId, subject, sender, date } = data;
+      data = { id, threadId, subject, sender, date };
+    }
+  }
   if (predicate.field) {
     const value = scalarAt(data, predicate.field);
     if (predicate.equals !== undefined ? value !== predicate.equals : !value?.includes(predicate.contains)) return null;
@@ -31,6 +42,17 @@ function eventEvidence({ source, predicate }, data, provider) {
     const raw = scalarAt(data, field);
     if (raw) summary.push({ field, value: literalText(raw.slice(0, 2048), 240) });
     if (summary.length === 6) break;
+  }
+  // Keep the event's own web page so the delivered notice can link its source.
+  // API URLs serve JSON, so only browser pages qualify.
+  if (!summary.some(item => /(?:^|[._])(?:url|link|href)$/iu.test(item.field))) {
+    for (const field of ["html_url", "url", "pull_request.html_url", "issue.html_url", "release.html_url", "head_commit.url"]) {
+      const raw = scalarAt(data, field);
+      if (raw && /^https:\/\//iu.test(raw) && !/^https:\/\/api\./iu.test(raw) && raw.length <= 2048) {
+        summary.push({ field, value: literalText(raw, 2048) });
+        break;
+      }
+    }
   }
   return { summary };
 }

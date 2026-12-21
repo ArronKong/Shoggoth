@@ -7,6 +7,7 @@ const { openAcpLedger, acpMetadata, acpId: boundedId, acpPlain: plain, acpData }
 const { projectAcpUpdate, acpSessionCatalogs, sealAcpContent } = require("./runtime-acp-events");
 const { normalizeRuntimeCommands, parseRuntimeCommand } = require("./runtime-commands");
 const { unknownRuntimeContextUsage } = require("./runtime-context-usage");
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, ENVELOPE_BYTES } = require("./runtime-capacity");
 const fail = code => serviceError(code, "ACP execution could not be confirmed");
 const hash = value => crypto.createHash("sha256").update(value).digest("hex");
 const TERMINALS = new Set(["end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"]);
@@ -54,7 +55,8 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
     void Promise.resolve().then(() => stop()).catch(() => {}); };
   const scheduleSave = () => { if (!flushTimer) { flushTimer = setTimeout(() => { flushTimer = null;
     try { save(); } catch { retire(); } }, 50); flushTimer.unref?.(); } };
-  Promise.resolve(terminated).then(() => { failed = true; cancelFlush(); ledger.release(); }, () => { failed = true; cancelFlush(); });
+  const releaseLedger = () => { failed = true; cancelFlush(); ledger.release(); };
+  Promise.resolve(terminated).then(releaseLedger, releaseLedger);
   const assertCurrent = a => { if (failed || a?.canceled) throw fail("RUNTIME_TURN_CANCELED");
     host.assertRuntimeIdentityCurrent?.(); if (a?.signal?.aborted) throw fail("RUNTIME_TURN_CANCELED"); syncCall(a?.observer?.assertCurrent); };
   const authenticatedRequest = async (method, params, options) => {
@@ -74,11 +76,33 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
   const emit = value => { for (const listener of listeners) { try { listener({ known: true, method: "session/update", ...value }); }
     catch { retire(); } } };
   const find = id => { const s = state.sessions.find(v => v.id === id); if (!s || s.cwd !== workspace) throw fail("RUNTIME_SESSION_NOT_FOUND"); return s; };
-  const project = (session, includeTurns = true, includeItems = true) => ({ id: session.id, source: session.source, cwd: session.cwd, archived: session.archived,
-    ...(session.name ? { name: session.name } : {}), createdAt: session.createdAt, updatedAt: session.createdAt,
-    compactions: JSON.parse(JSON.stringify(session.metadata.compactions || [])),
-    ...(includeTurns ? { turns: [...session.replay.map(turn => ({ ...turn, ...(includeItems ? {} : { itemsView: "partial", items: [] }) })), ...session.turns.map(turn => ({ id: turn.id, status: turn.status, itemsView: includeItems ? "full" : "partial",
-      items: includeItems ? JSON.parse(JSON.stringify(turn.items)) : [], execution: execution({ ...turn, sessionId: session.id }) }))] } : {}) });
+  const project = (session, includeTurns = true, includeItems = true, scope = {}) => {
+    const dto = { id: session.id, source: session.source, cwd: session.cwd, archived: session.archived,
+      ...(session.name ? { name: session.name } : {}), createdAt: session.createdAt, updatedAt: session.createdAt,
+      compactions: JSON.parse(JSON.stringify(session.metadata.compactions || [])) };
+    if (!includeTurns) return dto;
+    const { operationId, turnId } = scope;
+    if ((operationId != null && !boundedId(operationId)) || (turnId != null && !boundedId(turnId))) {
+      throw fail("RUNTIME_SESSION_PARAMS_INVALID");
+    }
+    const budget = { remaining: LARGE_RESULT_BYTES - Buffer.byteLength(JSON.stringify(dto)) };
+    // ACP has local execution facts, never a clientId echo. Scope only
+    // matching receipts and keep the original execution identity intact.
+    dto.turns = operationId ? [] : session.replay.map(turn => ({ ...turn, ...(includeItems
+      ? { items: ledger.projectItems(session.id, turn.items, budget) } : { itemsView: "partial", items: [] }) }));
+    for (const turn of session.turns) {
+      if (operationId && (turn.operationId !== operationId || (turnId && turn.id !== turnId))) continue;
+      dto.turns.push({ id: turn.id, status: turn.status, itemsView: includeItems ? "full" : "partial",
+        items: includeItems ? ledger.projectItems(session.id, turn.items, budget) : [],
+        execution: execution({ ...turn, sessionId: session.id }) });
+    }
+    return dto;
+  };
+  const receipt = (session, turn) => {
+    const compact = ledger.hasBodies(turn.items) || Buffer.byteLength(JSON.stringify(turn.items)) > MESSAGE_BYTES - ENVELOPE_BYTES;
+    return { turn: { id: turn.id, status: turn.status, items: compact ? [] : turn.items,
+      ...(compact ? { itemsView: "notLoaded" } : {}) }, execution: execution({ ...turn, sessionId: session.id }) };
+  };
   const reportDiagnostic = (stage, code, outcome) => {
     // The trusted local sink receives fixed metadata only, never native update
     // names/content. Its failure cannot change execution or retirement facts.
@@ -150,7 +174,7 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
     promptCapabilities: Object.freeze(Object.fromEntries(["image", "audio", "embeddedContext"].map(k => [k, hello.agentCapabilities?.promptCapabilities?.[k] === true]))) });
   host.acpDiagnostics = () => Object.freeze({ unknownUpdates: Object.fromEntries(diagnostics) });
   const caps = runtimeCapabilities({ "session.start": true, "session.resume": host.agentCapabilities.loadSession || host.agentCapabilities.sessionCapabilities.resume !== null,
-    "session.read": true, "session.list": true, "session.rename": true, "session.archive": true, "session.unarchive": true,
+    "session.read": true, "session.read.scoped": true, "session.list": true, "session.rename": true, "session.archive": true, "session.unarchive": true,
     "turn.start": true, "turn.start.prepare": true, "turn.interrupt": true, "models.list": true,
     "commands.list": true, "commands.execute": true, "context.compact.auto": false, serverRequests: !!host.acpBridge?.registerServerRequestHandler, events: true });
   const checkPolicy = input => {
@@ -210,7 +234,7 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
     async sessionStart(input) {
       assertCurrent(); checkPolicy(input);
       if (input.cwd !== workspace || !boundedId(input.source)) throw fail("RUNTIME_SESSION_PARAMS_INVALID");
-      const existing = state.sessions.find(s => s.source === input.source); if (existing) return { session: project(existing) };
+      const existing = state.sessions.find(s => s.source === input.source); if (existing) return { session: project(existing, true, false) };
       if (state.pending.includes(input.source)) throw fail("RUNTIME_SESSION_ACCEPTANCE_UNKNOWN");
       const { bridge, params } = await sessionParams("new"); rpc.preflightRequest("session/new", params);
       state.pending.push(input.source); flush(); const pending = { updates: [], bytes: 0 }; creating.set(input.source, pending);
@@ -237,8 +261,10 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
         if (active.has(session.id) || loads.has(session.id)) throw fail("RUNTIME_SESSION_BUSY");
         const { bridge, params } = await sessionParams("load", session.id);
         const replayId = `acp-load-${hash(session.id).slice(0, 32)}`;
-        const replay = { session: { ...session, turns: JSON.parse(JSON.stringify(session.turns)), metadata: { ...acpMetadata(), compactions: JSON.parse(JSON.stringify(session.metadata.compactions || [])) } },
-          turn: { id: replayId, items: [], sequence: 0, segments: {} } };
+        const replay = { session: { ...session, turns: session.turns.map(turn => ({ id: turn.id, segments: {},
+          items: JSON.parse(JSON.stringify(turn.items.filter(item => item.type === "contextCompaction"))) })),
+          metadata: { ...acpMetadata(), compactions: JSON.parse(JSON.stringify(session.metadata.compactions || [])) } },
+          turn: { id: replayId, items: [], sequence: 0, segments: {}, replayOnly: true, skipReplayText: session.turns.length > 0 } };
         loads.set(session.id, replay);
         try {
           const result = await authenticatedRequest(host.agentCapabilities.loadSession ? "session/load" : "session/resume", params);
@@ -260,9 +286,13 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
         } catch (error) { await bridge?.revoke?.(); throw error; }
         finally { loads.delete(session.id); }
       }
-      configured.set(session.id, input.developerInstructions || ""); return { session: project(session) };
+      configured.set(session.id, input.developerInstructions || "");
+      const smallReplay = !session.turns.length && !session.replay.some(turn => ledger.hasBodies(turn.items))
+        && Buffer.byteLength(JSON.stringify(session.replay)) <= 2 * 1024 * 1024;
+      return { session: project(session, true, smallReplay) };
     },
-    sessionRead(input) { return { session: project(find(input.sessionId), input.includeTurns !== false, input.includeItems !== false) }; },
+    sessionRead(input) { return { session: project(find(input.sessionId), input.includeTurns !== false,
+      input.includeItems !== false, input) }; },
     sessionList(input = {}) {
       const limit = input.limit ?? 100;
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (input.archived !== undefined && typeof input.archived !== "boolean")) throw fail("RUNTIME_SESSION_PARAMS_INVALID");
@@ -345,7 +375,7 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
         if (!turn.facts.notSent) {
           if (!turn.facts.terminal) { const error = fail("RUNTIME_TURN_ACCEPTANCE_UNKNOWN"); error.dispatchState = turn.facts.writeAttempted ? "write_attempted" : "not_sent";
             error.execution = execution({ ...turn, sessionId: session.id }); throw error; }
-          return { turn: { id: turn.id, status: turn.status, items: turn.items }, execution: execution({ ...turn, sessionId: session.id }) };
+          return receipt(session, turn);
         }
       }
       if (active.has(session.id) || session.turns.some(t => !t.facts.terminal && !t.facts.notSent)) throw fail("RUNTIME_TURN_ACCEPTANCE_UNKNOWN");
@@ -421,7 +451,7 @@ async function createAcpHandle({ binding, rpc, home, workspace, stateDir, truste
         host.acpBridge?.finishTurn?.(a.dto);
         for (const event of finalContent) emit(event);
         emit({ type: "complete", sessionId: session.id, turnId: turn.id, status: turn.status, stopReason: result.stopReason });
-        return { turn: { id: turn.id, status: turn.status, items: turn.items }, execution: execution({ ...turn, sessionId: session.id }) };
+        return receipt(session, turn);
       } catch (cause) {
         const attempted = turn.facts.writeAttempted;
         if (!terminalCommitted) turn.facts.terminal = false;

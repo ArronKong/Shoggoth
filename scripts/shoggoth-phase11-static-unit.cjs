@@ -59,6 +59,9 @@ async function request(base, path, options = {}) {
     },
     async deleteAgent(id, options) {
       calls.push(["codex.agent.archive", id, options]);
+      if (id === "cleanup-failed") throw Object.assign(new Error("private runtime path"), {
+        code: "AGENT_RUNTIME_CLEANUP_FAILED",
+      });
     },
     async restoreAgent(id, options) {
       calls.push(["codex.agent.restore", id, options]);
@@ -91,8 +94,8 @@ async function request(base, path, options = {}) {
     backends: new Map([["shoggoth", shoggoth], ["codex", codex]]),
     getBackend(id) { return this.backends.get(id) || null; },
     listBackendDescriptors() { return descriptors; },
-    async getDashboardLiveWork() {
-      calls.push(["dashboard.live"]);
+    async getDashboardLiveWork(options) {
+      calls.push(["dashboard.live", options]);
       return { generatedAt: 42, running: [{ backend: "codex", supported: true, items: [{ id: "run:codex", kind: "inspiration" }] }], approvals: [] };
     },
     async getDashboardSection(section, options) {
@@ -288,6 +291,10 @@ async function request(base, path, options = {}) {
     assert.equal(result.status, 200);
     assert.equal(result.body.running[0].items[0].kind, "inspiration");
     assert.equal(result.body.generatedAt, 42);
+    assert.deepEqual(calls.at(-1), ["dashboard.live", { chatCronOnly: false }]);
+    result = await request(server.url, "/__api/dashboard/live?scope=chat-cron", { headers });
+    assert.equal(result.status, 200);
+    assert.deepEqual(calls.at(-1), ["dashboard.live", { chatCronOnly: true }]);
     result = await request(server.url, "/__api/dashboard/live", { method: "POST", headers });
     assert.equal(result.status, 405);
     for (const section of ["activity", "usage", "artifacts"]) {
@@ -374,6 +381,12 @@ async function request(base, path, options = {}) {
         operationId: "agent-archive-static", expectedUpdatedAt: 11, createdAt: 1_800_000_000_012,
       },
     ]);
+
+    result = await request(server.url, "/__api/agents/cleanup-failed?backend=codex", { method: "DELETE", headers });
+    assert.equal(result.status, 503);
+    assert.equal(result.body.code, "AGENT_RUNTIME_CLEANUP_FAILED");
+    assert.match(result.body.error, /清理尚未完成/);
+    assert.doesNotMatch(result.text, /private runtime path/);
 
     result = await request(server.url, "/__api/agents/codex-created/restore?backend=codex", {
       method: "POST", headers,

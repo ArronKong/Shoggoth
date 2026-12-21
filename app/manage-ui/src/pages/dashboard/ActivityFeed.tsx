@@ -19,7 +19,8 @@ import { useStickyState } from "../../lib/useStickyState";
 import ApprovalRow from "./ApprovalRow";
 import { activityStatusRows } from "./activityStatusRows";
 import { DashboardActivitySkeleton } from "./DashboardSkeleton";
-import WatchActivityModal, { watchActivityPreview } from "./WatchActivityModal";
+import activityPreview from "./activityPreview";
+import WatchActivityModal from "./WatchActivityModal";
 
 // 任务包含定时任务与已投递的「帮你盯」消息。灵感单列。
 // - 首屏来自 summary.activityPage（默认筛选第一页）；筛选/加载更多走
@@ -47,8 +48,6 @@ export function isVisibleDashboardActivity(entry: DashboardActivityEntry): entry
 function fmtClock(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
-
-const stripMdMarks = (s: string): string => s.replace(/[*_`#]{1,}/g, "").replace(/\s+/g, " ").trim();
 
 const entryOrder = (a: DashboardActivityEntry, b: DashboardActivityEntry): number =>
   a.occurredAt !== b.occurredAt ? b.occurredAt - a.occurredAt : a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
@@ -131,7 +130,9 @@ export default function ActivityFeed({
   canOpenRunning,
   getAgentDisplayName,
   onOpenInspiration,
+  initialKind,
 }: {
+  initialKind?: typeof KIND_FILTERS[number];
   status: DashboardSectionScope["status"];
   firstPage?: DashboardActivityPage;
   sinceMs: number;
@@ -149,14 +150,19 @@ export default function ActivityFeed({
   onOpenInspiration: (entry: Extract<DashboardActivityEntry, { kind: "inspiration" }>) => void;
 }) {
   const { t } = useTranslation();
-  const [savedBackendFilter, setBackendFilter] = useStickyState("dashboard.backendFilter", "");
+  // The design preview and a custom page must not change the default page's saved filters.
+  const defaultBackend = useStickyState("dashboard.backendFilter", "");
+  const customBackend = useState("");
+  const [savedBackendFilter, setBackendFilter] = initialKind === undefined ? defaultBackend : customBackend;
   const activeBackendIds = useMemo(() => new Set(status.filter(backend => !backend.disabled).map(backend => backend.id)), [status]);
   const backendScopeKey = [...activeBackendIds].sort().join(",");
   const backendFilter = activeBackendIds.has(savedBackendFilter) ? savedBackendFilter : "";
   useEffect(() => {
     if (savedBackendFilter !== backendFilter) setBackendFilter(backendFilter);
   }, [savedBackendFilter, backendFilter, setBackendFilter]);
-  const [savedKindFilter, setKindFilter] = useStickyState<typeof KIND_FILTERS[number]>("dashboard.kindFilter", "");
+  const defaultKind = useStickyState<typeof KIND_FILTERS[number]>("dashboard.kindFilter", "");
+  const customKind = useState<typeof KIND_FILTERS[number]>(initialKind ?? "");
+  const [savedKindFilter, setKindFilter] = initialKind === undefined ? defaultKind : customKind;
   // 旧版本保存的「系统」或「看板」筛选回到「全部」，首帧就使用有效分类。
   const kindFilter = KIND_FILTERS.includes(savedKindFilter) ? savedKindFilter : "";
   useEffect(() => {
@@ -170,13 +176,14 @@ export default function ActivityFeed({
   const loadedScope = useRef(queryScope);
 
   // 无筛选时以 summary 首屏为基底；有筛选时以服务端筛选页为基底。
-  const [entries, setEntries] = useState<DashboardActivityEntry[]>(() => mergeEntries([], firstPage?.items || []));
+  const initialPage = filtered ? undefined : firstPage;
+  const [entries, setEntries] = useState<DashboardActivityEntry[]>(() => mergeEntries([], initialPage?.items || []));
   const [openWatch, setOpenWatch] = useState<DashboardActivityWatchHit | null>(null);
   const visibleEntries = useMemo(() => (loading || unavailable ? [] : entries.filter(isVisibleDashboardActivity)
     .filter(entry => activeBackendIds.has(entry.backendId))), [entries, activeBackendIds, loading, unavailable]);
-  const [hasMore, setHasMore] = useState(!!firstPage?.hasMore);
-  const [nextCursor, setNextCursor] = useState<string | undefined>(firstPage?.nextCursor);
-  const [busy, setBusy] = useState(false);
+  const [hasMore, setHasMore] = useState(!!initialPage?.hasMore);
+  const [nextCursor, setNextCursor] = useState<string | undefined>(initialPage?.nextCursor);
+  const [busy, setBusy] = useState(filtered);
   const [fetchError, setFetchError] = useState(false);
   const requestGeneration = useRef(0);
   const statusOrder = useRef<string[]>([]);
@@ -193,7 +200,7 @@ export default function ActivityFeed({
     if (dayRef.current !== sinceMs) {
       dayRef.current = sinceMs;
       setBackendFilter("");
-      setKindFilter("");
+      setKindFilter(initialKind ?? "");
     }
     // 下方按 queryScope 重置列表和分页；这里只处理换日筛选。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -217,6 +224,11 @@ export default function ActivityFeed({
       setHasMore(!!firstPage?.hasMore);
       setNextCursor(firstPage?.nextCursor);
     } else {
+      if (scopeChanged) {
+        setEntries([]);
+        setHasMore(false);
+        setNextCursor(undefined);
+      }
       setBusy(true);
       getDashboardActivities({ backend: backendFilter || undefined, kind: queryKind })
         .then((page) => {
@@ -261,7 +273,6 @@ export default function ActivityFeed({
   }, [hasMore, nextCursor, busy, fetchError, loading, unavailable]);
 
   const rowSubtitle = (e: VisibleActivity): string => {
-    if (e.kind === "condition_watch") return watchActivityPreview(e.summary);
     if (e.kind === "cron" && e.backendId === "shoggoth" && e.severity === "error" && e.run.error) {
       return translateGatewayError(e.run.error, t);
     }
@@ -269,9 +280,9 @@ export default function ActivityFeed({
     if (e.kind === "cron" && e.run.deliveryTarget === "group" && e.run.status === "ok" && !e.run.groupChat) return "";
     if (e.kind === "inspiration") {
       const state = t(`inspiration.status.${e.inspiration.status}`);
-      return e.summary ? `${state} · ${stripMdMarks(e.summary)}` : state;
+      return e.summary ? `${state} · ${activityPreview(e)}` : state;
     }
-    return e.summary ? stripMdMarks(e.summary) : "";
+    return activityPreview(e);
   };
 
   const kindLabel = (k: typeof KIND_FILTERS[number]): string =>
@@ -344,7 +355,7 @@ export default function ActivityFeed({
 
         {visibleEntries.length === 0 ? (
           loading || busy ? <DashboardActivitySkeleton />
-            : !unavailable && liveRows.length === 0 && <div className="dash-empty">{t("dashboard.feedEmpty")}</div>
+            : !unavailable && !fetchError && liveRows.length === 0 && <div className="dash-empty">{t("dashboard.feedEmpty")}</div>
         ) : (
           <div className="dash-feed">
             {visibleEntries.map((e) => {

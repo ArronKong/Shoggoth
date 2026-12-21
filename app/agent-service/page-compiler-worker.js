@@ -4,12 +4,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parentPort } = require("node:worker_threads");
 
-// The packaged worker runs inside app.asar. The release uses explicit
-// locked compiler inputs in Resources rather than including all UI dependencies.
-const sourceRoot = path.resolve(__dirname, "../..");
-const compilerRoot = path.basename(sourceRoot) === "app.asar"
-  ? path.resolve(sourceRoot, "../page-compiler")
-  : path.resolve(__dirname, "../manage-ui/node_modules");
+// The packaged worker runs in app.asar. Resolve all compiler inputs from the
+// same locked distribution, independent of the user's workspace and NODE_PATH.
+const appRoot = path.resolve(__dirname, "../..");
+const compilerRoot = path.basename(appRoot) === "app.asar"
+  ? path.join(path.dirname(appRoot), "page-compiler")
+  : path.join(appRoot, "app/manage-ui/node_modules");
 const tsModule = require.resolve(path.join(compilerRoot, "typescript"));
 const ts = require(tsModule);
 const { loadPageSdkDeclaration } = require("./page-sdk-types");

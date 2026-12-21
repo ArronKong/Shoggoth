@@ -24,6 +24,21 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const MAX_REQUESTS = 512;
 const EXPIRES_MS = 24 * 60 * 60 * 1000;
 const RETIRED_TOOLS = Object.freeze(["connector_list_apps", "connector_list_connections", "connector_search_actions", "connector_get_action_guide", "connector_execute_action"]);
+const canSeeStatus = (server, profileId) => server?.enabled && !server.disabledProfileIds.includes(profileId);
+const READINESS_ERRORS = new Set([
+  "MCP_AUTH_REQUIRED", "MCP_SIGN_IN_REQUIRED", "MCP_CREDENTIALS_LOCKED", "MCP_API_KEY_INVALID",
+  "MCP_SERVER_CONNECTION_FAILED", "MCP_SERVER_ACCESS_DENIED", "MCP_SERVER_TIMEOUT", "MCP_SERVER_URL_INVALID",
+  ...Object.keys(CONNECTOR_PUBLIC_MESSAGES).filter(code => code.startsWith("MCP_OAUTH_")),
+]);
+function readinessError(server) {
+  // Probe codes can originate in a third-party process. Only project known
+  // connection errors, never provider text, arbitrary codes or access decisions.
+  const code = server.lastCheck?.errorCode;
+  if (server.status === "signedOut") return code === "MCP_AUTH_REQUIRED" ? code : "MCP_SIGN_IN_REQUIRED";
+  if (server.status === "needsSetup") return "MCP_SETUP_REQUIRED";
+  if (server.status === "failed" && READINESS_ERRORS.has(code)) return code;
+  return "MCP_CONNECTOR_NOT_READY";
+}
 const publicRequest = r => Object.fromEntries(["requestId", "kind", "serverId", "registryName", "url", "title", "purpose", "status", "requiredFields", "expiresAt", "createdAt", "updatedAt", ...(r.kind === "setup" ? ["serverIds", "continuation"] : [])].map(k => [k, copy(r[k])]));
 function publicUrl(raw) { if (!raw) return null; const u = new URL(raw); u.username = ""; u.password = ""; u.search = ""; u.hash = ""; return u.href; }
 function matchesCatalogAlias(registryName, server) {
@@ -98,9 +113,12 @@ class McpConnectorController {
   }
   assertOpen() { if (this.closed) fail("MCP_CONNECTORS_UNAVAILABLE"); }
   stopAdmission() {
-    this.closed = true; this.runs.clear(); this.toolDescriptions.clear(); this.agentSetup.stop();
+    this.closed = true;
+    for (const id of this.runs.keys()) this.releaseRun(id);
+    this.toolDescriptions.clear(); this.agentSetup.stop();
     for (const timer of this.googleSignInTimers.values()) clearTimeout(timer);
     this.googleSignInTimers.clear();
+    this.registry?.cancelPendingReads?.();
   }
   // A Personal-mode callback may arrive after the settings sheet closes.
   // Poll only pending Google connections. Unchanged sign-in state never writes to the registry.
@@ -138,7 +156,12 @@ class McpConnectorController {
     this.mutationQueue = pending; return pending;
   }
   expectRevision(revision) { if (revision !== this.store.revision) fail("MCP_REGISTRY_REVISION_CONFLICT"); }
-  revokeRuns(id, profiles = null) { for (const snapshot of this.runs.values()) if (!profiles || profiles.includes(snapshot.profileId)) snapshot.ids.delete(id); }
+  revokeRuns(id, profiles = null, { keepStatus = false } = {}) {
+    for (const snapshot of this.runs.values()) if (!profiles || profiles.includes(snapshot.profileId)) {
+      snapshot.ids.delete(id);
+      if (!keepStatus) snapshot.statusIds.delete(id);
+    }
+  }
   invalidate(id) { const generation = (this.generations.get(id) || 0) + 1; this.generations.set(id, generation); this.checks.delete(id); this.toolDescriptions.delete(id); return generation; }
   authorizationChanged(event) {
     this.assertOpen();
@@ -147,7 +170,7 @@ class McpConnectorController {
     const record = this.store.get(event.id);
     // Preserve anonymous readiness or let an in-flight public probe finish.
     if (!record || event.status === "failed" && record.auth.kind === "none" && ["ready", "checking"].includes(record.status)) return Promise.resolve();
-    this.invalidate(event.id); this.revokeRuns(event.id);
+    this.invalidate(event.id); this.revokeRuns(event.id, null, { keepStatus: true });
     const errorCode = event.status === "signedOut" ? "MCP_SIGN_IN_REQUIRED"
       : Object.hasOwn(CONNECTOR_PUBLIC_MESSAGES, event.errorCode) ? event.errorCode : "MCP_OAUTH_FAILED";
     this.store.setStatus(event.id, event.status, { at: this.now(), toolCount: 0, errorCode });
@@ -199,20 +222,59 @@ class McpConnectorController {
     try { this.persistRequests(); } catch (error) { this.requests.delete(request.requestId); throw error; }
     this.projectRequest(request);
   }
-  captureRun(run) {
+  captureRun(run, { external = false } = {}) {
     if (this.closed || !run?.id) return;
     if (this.runs.has(run.id)) return;
-    this.runs.set(run.id, { profileId: run.profileId, ids: new Set(this.store.list().servers.filter(s => this.store.isAvailable(s.id, run.profileId)).map(s => s.id)) });
-    if (this.runs.size > 512) this.runs.delete(this.runs.keys().next().value);
+    // Losing OAuth readiness revokes calls but still lets the authorized Agent
+    // explain the failure. Removing a connector or an Agent grant revokes both.
+    const servers = this.store.list().servers.filter(s => canSeeStatus(s, run.profileId));
+    const statusIds = new Set(servers.map(s => s.id));
+    const ids = new Set(servers.filter(s => this.store.isAvailable(s.id, run.profileId)).map(s => s.id));
+    // Keep virtual servers out of the shared connector registry and federation.
+    const extensions = external ? null : this.nativeExtensions;
+    extensions?.captureRun(run);
+    this.runs.set(run.id, { profileId: run.profileId, ids, statusIds, extensions });
+    if (this.runs.size > 512) this.releaseRun(this.runs.keys().next().value);
   }
-  releaseRun(id) { this.runs.delete(id); }
-  available(profileId, runId) {
+  releaseRun(id) {
+    const snapshot = this.runs.get(id);
+    this.runs.delete(id);
+    snapshot?.extensions?.releaseRun(id);
+  }
+  extensionsForRun(profileId, runId) {
+    const snapshot = this.runs.get(runId);
+    return !this.closed && snapshot?.profileId === profileId && snapshot?.extensions === this.nativeExtensions
+      ? snapshot?.extensions : null;
+  }
+  availabilityError(server, profileId, snapshot) {
+    if (!canSeeStatus(server, profileId) || (snapshot && !snapshot.statusIds.has(server.id))) return "MCP_CONNECTOR_ACCESS_DENIED";
+    if (!this.store.isAvailable(server.id, profileId)) return readinessError(server);
+    return snapshot && !snapshot.ids.has(server.id) ? "MCP_CONNECTOR_NEXT_RUN" : null;
+  }
+  listForAgent(profileId, runId) {
     this.assertOpen();
     const snapshot = runId ? this.runs.get(runId) : null;
-    if (runId && (!snapshot || snapshot.profileId !== profileId)) return [];
-    return this.store.list().servers.filter(s => this.store.isAvailable(s.id, profileId) && (!snapshot || snapshot.ids.has(s.id)));
+    const servers = [], unavailable = [];
+    if (runId && (!snapshot || snapshot.profileId !== profileId)) return { servers, unavailable };
+    for (const server of this.store.list().servers) {
+      const errorCode = this.availabilityError(server, profileId, snapshot);
+      if (!errorCode) servers.push(server);
+      else if (errorCode !== "MCP_CONNECTOR_ACCESS_DENIED") {
+        const { id, name, status } = server;
+        try { this.assertSecretSafe(JSON.stringify({ id, name })); } catch { continue; }
+        unavailable.push({ id, name, status, errorCode, message: CONNECTOR_PUBLIC_MESSAGES[errorCode] });
+      }
+    }
+    return { servers, unavailable };
   }
-  assertAvailable(id, profileId, runId) { if (!this.available(profileId, runId).some(s => s.id === id)) fail("MCP_CONNECTOR_ACCESS_DENIED"); }
+  available(profileId, runId) { return this.listForAgent(profileId, runId).servers; }
+  assertAvailable(id, profileId, runId) {
+    this.assertOpen();
+    const snapshot = runId ? this.runs.get(runId) : null;
+    const code = runId && (!snapshot || snapshot.profileId !== profileId)
+      ? "MCP_CONNECTOR_ACCESS_DENIED" : this.availabilityError(this.store.get(id), profileId, snapshot);
+    if (code) throw serviceError(code, CONNECTOR_PUBLIC_MESSAGES[code]);
+  }
   async verify(id, { refresh = false } = {}) {
     const { operation } = await this.mutate(() => {
       const record = this.store.getPrivate(id); if (!record) fail("MCP_SERVER_NOT_FOUND");

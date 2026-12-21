@@ -1,3 +1,4 @@
+import { IconChevronDown } from "../../components/ActionIcons";
 import AgentAvatarView from "../../components/AgentAvatar";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -43,7 +44,7 @@ export function CronAssignedAgent({ agentId, agentName, backendName, noAgent }: 
 export default function CronAgentPicker({ value, onChange, backends, agents, loading, failedBackends, onRetry, disabled }: {
   value: Assistant;
   onChange: (value: Assistant) => void;
-  backends: BackendDescriptor[];
+  backends: Pick<BackendDescriptor, "id" | "name">[];
   agents: Record<string, UnifiedAgent[]>;
   loading: boolean;
   failedBackends: string[];
@@ -73,7 +74,7 @@ export default function CronAgentPicker({ value, onChange, backends, agents, loa
         aria-label={`${t("cronForm.agentRequiredLabel")} · ${selectedLabel}`}>
         {selected && <AgentAvatar agent={selected} />}
         <span className={selected ? styles.value : styles.placeholder}>{selectedLabel}</span>
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <IconChevronDown size={12} />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className={styles.positioner} side="bottom" sideOffset={8} align="start" collisionPadding={12}>

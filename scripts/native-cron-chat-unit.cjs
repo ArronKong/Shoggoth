@@ -213,6 +213,105 @@ test("Dashboard reads the full report by run ID even when a scheduled run starts
   assert.deepEqual(await ctx.backend.getCronRunResult(`shoggoth:${other.id}`, row.runId), { source: "none" });
 });
 
+test("Dashboard previews a delivered long cron reply by run without rewriting its summary or loading chat history", async (t) => {
+  const ctx = await fixture(t);
+  const job = await ctx.create("continue");
+  const report = "📄 [日报文件](/__api/agents/demo/managed-files/report/content)\n\n# 全球 AI 新闻深度日报\n"
+    + "今天的变化🌏".repeat(1300) + "【报告结尾】";
+  const first = await ctx.complete(await ctx.trigger(job), report);
+  assert.ok(Buffer.byteLength(report) > 16 * 1024);
+  assert.equal(first.resultSummary, null);
+  const next = await ctx.complete(await ctx.trigger(job), "同一会话的另一份报告");
+  const params = { jobId: job.id, status: null, cursor: null, limit: 100 };
+  const list = async extra => (await ctx.ipc("cron.run.list", { ...params, ...extra })).runs;
+  assert.ok((await list({})).every(item => item.replyPreview === undefined));
+  const page = ctx.backend._page.bind(ctx.backend);
+  ctx.backend._page = (method, ...args) => {
+    assert.notEqual(method, "chat.history");
+    return page(method, ...args);
+  };
+  const { runs } = await ctx.backend.getRecentCronRuns({ sinceMs: first.finishedAt });
+  const activity = cronRunToActivity(runs.find(row => row.runId === first.id));
+  assert.ok(activity.summary?.includes("全球 AI 新闻深度日报"));
+  assert.ok(report.startsWith(activity.summary));
+  assert.ok(Buffer.byteLength(activity.summary) <= 1024);
+  assert.ok((await list({ previewSinceMs: first.finishedAt + 1 })).every(item => item.replyPreview === undefined));
+  assert.equal(runs.find(row => row.runId === next.id).summary, "同一会话的另一份报告");
+  assert.equal(ctx.service.workDispatcher.getRun(first.id).resultSummary, null);
+  ctx.backend._page = page;
+  const detail = await ctx.backend.getCronRunResult(`shoggoth:${job.id}`, first.id);
+  assert.equal(detail.fullText, report);
+  assert.equal(ctx.host.turnStarts, 2);
+});
+
+test("Cron report pages only read the selected public reply and bind cursors to the run", async t => {
+  const ctx = await fixture(t);
+  const job = await ctx.create("continue");
+  const report = "第一份长报告。".repeat(4800) + "【全文末尾】";
+  const first = await ctx.complete(await ctx.trigger(job), report);
+  const next = await ctx.complete(await ctx.trigger(job), "第二份报告");
+  const [session] = await ctx.sessions();
+  const query = { sessionKey: session.sessionKey, cronReportRunId: first.id, cursor: null, limit: 1 };
+  const firstPage = await ctx.ipc("chat.history", query);
+  assert.equal(firstPage.hasMore, true);
+  assert.equal(firstPage.messages[0].runId, first.id);
+  const cursor = firstPage.nextCursor;
+  await assert.rejects(ctx.ipc("chat.history", { ...query, cursor, cronReportRunId: next.id }),
+    { code: "CHAT_HISTORY_CURSOR_INVALID" });
+  await assert.rejects(ctx.ipc("chat.history", { sessionKey: session.sessionKey, cursor, limit: 1 }),
+    { code: "CHAT_HISTORY_CURSOR_INVALID" });
+  await assert.rejects(ctx.ipc("chat.history", { ...query, cronReportRunId: id() }),
+    { code: "RUN_REQUEST_NOT_FOUND" });
+  const page = ctx.backend._page.bind(ctx.backend);
+  const reads = [];
+  let legacy = false;
+  ctx.backend._page = async (method, params, ...args) => {
+    if (method !== "chat.history") return page(method, params, ...args);
+    reads.push(params);
+    if (legacy && params.cronReportRunId) throw Object.assign(Error("old Service"), { code: "INVALID_PARAMS" });
+    const items = await page(method, params, ...args);
+    if (!legacy) assert.ok(items.every(item => item.runId === first.id && item.role === "assistant"));
+    return items;
+  };
+  const read = () => ctx.backend.getCronRunResult(`shoggoth:${job.id}`, first.id);
+  assert.equal((await read()).fullText, report);
+  const scoped = { sessionKey: session.sessionKey, cronReportRunId: first.id };
+  assert.deepEqual(reads.splice(0), [scoped]);
+  legacy = true;
+  assert.equal((await read()).fullText, report);
+  assert.deepEqual(reads, [scoped, { sessionKey: session.sessionKey }]);
+  legacy = false;
+  for (const content of [{ phase: "commentary", text: "进度说明" }, { delivery: "async", text: "后续通知" }]) {
+    ctx.service.transcriptStore.appendEvent({ profileId: session.profileId, sessionId: session.id,
+      id: id(), runId: first.id, kind: "assistant", content: { ...content, transcriptType: "text" } });
+  }
+  assert.equal((await read()).fullText, report, "late commentary and notifications cannot replace the final reply");
+});
+
+test("Dashboard never bypasses a rejected preview or loses other results on an older Service", async (t) => {
+  const ctx = await fixture(t, undefined, {
+    sanitizeSummary: text => text.includes("restricted-fixture") ? null : text,
+  });
+  const job = await ctx.create("continue");
+  const hidden = await ctx.complete(await ctx.trigger(job), "a".repeat(1020) + "restricted-fixture" + "报告".repeat(3000));
+  const visible = await ctx.complete(await ctx.trigger(job), "可公开的短结果");
+  const { runs } = await ctx.backend.getRecentCronRuns();
+  assert.equal(runs.find(run => run.id === hidden.id).summary, undefined);
+  const requestPage = ctx.backend._domainPage.bind(ctx.backend);
+  let retried = false;
+  ctx.backend._domainPage = async (method, params, ...args) => {
+    if (method === "cron.run.list" && Object.hasOwn(params, "previewSinceMs")) {
+      retried = true;
+      throw Object.assign(new Error("Legacy Service"), { code: "INVALID_PARAMS" });
+    }
+    return requestPage(method, params, ...args);
+  };
+  const fallback = (await ctx.backend.getRecentCronRuns()).runs;
+  assert.equal(retried, true);
+  assert.equal(fallback.find(run => run.id === visible.id).summary, "可公开的短结果");
+  assert.equal(fallback.find(run => run.id === hidden.id).summary, undefined);
+});
+
 test("Dashboard shows the saved provider reason for the exact failed cron occurrence", async (t) => {
   const ctx = await fixture(t);
   const job = await ctx.create("continue");
@@ -276,8 +375,10 @@ test("silent cron keeps its audit but emits no chat history, delivery or termina
   ctx.host.emit({ known: true, type: "text", method: "item/completed", threadId: run.runtimeSessionRef.sessionId,
     turnId: run.runtimeTurnRef.turnId, itemId: "progress", phase: "commentary", text: "Checking the watermark." });
   const history = () => ctx.ipc("chat.history", { sessionKey: session.sessionKey, cursor: null, limit: 100 });
+  const reportHistory = () => ctx.ipc("chat.history", { sessionKey: session.sessionKey, cronReportRunId: run.id, cursor: null, limit: 100 });
   await until(() => ctx.service.workRunCoordinator.getRunSnapshot(run.id).run.status === "running");
   assert.deepEqual((await history()).messages, [], "pending cron output must not enter public history");
+  assert.deepEqual((await reportHistory()).messages, []);
   await ctx.complete(run, "NO_REPLY");
   await observe;
   assert.equal(live.length, 1, "only an empty terminal signal may reach the live observer");
@@ -285,6 +386,7 @@ test("silent cron keeps its audit but emits no chat history, delivery or termina
   assert.equal(live[0][1], "");
   assert.equal(live[0][2].outputDisposition, "silent");
   assert.deepEqual((await history()).messages, [], "silent output must remain hidden after completion");
+  assert.deepEqual((await reportHistory()).messages, []);
   const delivery = await ctx.backend.getCronLatestDelivery(`shoggoth:${job.id}`);
   assert.equal(delivery.outputDisposition, "silent");
   assert.equal(delivery.fullText, null);

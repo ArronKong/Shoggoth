@@ -10,6 +10,70 @@ const { startStaticServer } = require("../app/static-server");
 const { DEFAULT_RUNTIME_ACCOUNTS, SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID,
   NATIVE_CODEX_RUNTIME_ACCOUNT_ID } = require("../app/agent-service/runtime-account");
 const { createConfigStore, projectNativeRuntimeConfig } = require("../app/core/config-store");
+const { BUILTIN_CLI_AGENT_PROFILES, createBuiltinCliAgentProfile } = require("../app/agent-service/builtin-cli-profiles");
+
+async function checkPausedRuntimeHandoff(f, backend, server, request) {
+  const { productStore, chatSessionStore, transcriptStore } = f.service;
+  const spec = BUILTIN_CLI_AGENT_PROFILES.find(entry => entry.runtime === "claude-code");
+  assert.equal(productStore.getAgentProfile(spec.id), null);
+  const profile = productStore.putAgentProfile({ ...createBuiltinCliAgentProfile(spec), name: "Saved assistant", enabled: false });
+  const restored = await backend.restoreAgent(profile.agentId);
+  assert.equal(restored.name, profile.name);
+  const session = chatSessionStore.createSession({ operationId: "saved-claude-chat", profileId: profile.id,
+    workspace: f.workspace, createdAt: Date.now() });
+  chatSessionStore.requestBinding(session.sessionKey, "prior-release", Date.now());
+  chatSessionStore.completeBinding(session.sessionKey, "prior-release", "saved-claude-thread");
+  transcriptStore.ensureSession({ profileId: profile.id, sessionId: session.id });
+  const history = transcriptStore.appendEvent({ profileId: profile.id, sessionId: session.id, id: "saved-message",
+    kind: "user", content: { text: "Remember this conversation" }, runtimeRef: null });
+  await backend._refreshManagedProfiles();
+  const key = `agent:${profile.agentId}:${session.sessionKey}`;
+  const route = `/__api/agents/${profile.agentId}/runtime-models?backend=shoggoth&sessionKey=${encodeURIComponent(key)}`;
+  const catalog = await request(undefined, server.url, route);
+  assert.equal(catalog.status, 200, JSON.stringify(catalog.body));
+  assert.equal(catalog.body.defaultRuntime, "claude-code");
+  assert.equal(catalog.body.selection.runtime, "claude-code");
+  assert.ok(catalog.body.runtimes.every(group => group.runtime !== "claude-code"));
+  await assert.rejects(backend.createAgent({ name: "Paused connection", runtimeAccountId: profile.runtimeAccountId }),
+    { code: "NATIVE_RUNTIME_DISABLED" });
+  const before = await request(undefined, server.url, "/__api/agents?backend=shoggoth");
+  assert.ok(before.body.agents.some(agent => agent.id === profile.agentId && agent.name === profile.name));
+  const page = await backend.getHistoryPage(key);
+  assert.ok(page.messages.some(message => message.content.some(part => part.text === "Remember this conversation")));
+  const { revision } = await backend.getAgentRuntimeBindings(profile.agentId);
+  const pausedBinding = { runtime: "claude-code", runtimeAccountId: profile.runtimeAccountId };
+  await assert.rejects(backend.addAgentRuntimeBinding(profile.agentId, pausedBinding,
+    { revision, operationId: "paused-add" }), { code: "AGENT_BINDING_DISABLED" });
+  await assert.rejects(backend.updateAgentRuntimeBinding(profile.agentId, profile.defaultBindingId,
+    { enabled: true }, { revision }), { code: "AGENT_BINDING_DISABLED" });
+  await assert.rejects(backend.setAgentDefaultBinding(profile.agentId, profile.defaultBindingId, { revision }),
+    { code: "AGENT_BINDING_DISABLED" });
+  await assert.rejects(backend.sendMessage(key, "Blocked before switching", "paused-send"),
+    { code: "NATIVE_RUNTIME_DISABLED", admissionAccepted: false });
+  const harness = catalog.body.runtimes.find(group => group.name === "Shoggoth");
+  const changed = await request({ bindingId: harness.bindingId, model: "codex-only",
+    revision: catalog.body.selection.revision, acceptAdjustments: true }, server.url, route);
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  await backend._assertSessionRuntimeEnabled(backend._sessionTarget(key));
+  const run = await f.send(session.sessionKey, "continue-saved-chat");
+  assert.equal(run.status, "running", run.errorCode);
+  assert.equal(run.runtimeSessionRef.runtime, "codex");
+  await f.complete(run, "Continued on Codex");
+  const saved = chatSessionStore.getSession(session.sessionKey);
+  assert.equal(saved.profileId, profile.id);
+  assert.equal(saved.retiredRuntimeSessions.at(-1).runtimeSessionId, "saved-claude-thread");
+  assert.equal(productStore.getAgentProfile(profile.id).defaultBindingId, profile.defaultBindingId);
+  const events = transcriptStore.listEvents(profile.id, session.id);
+  assert.deepEqual(events.find(event => event.id === history.id), history);
+  assert.ok(events.some(event => event.content?.text === "Continued on Codex"));
+  const defaults = await backend.getAgentDefaultModels(profile.agentId);
+  const pi = defaults.models.find(model => model.runtime === "pi" && model.id === "pi-only");
+  const selected = await backend.selectAgentDefaultModel(profile.agentId,
+    { bindingId: pi.bindingId, model: pi.id, revision: defaults.selection.revision });
+  assert.equal(productStore.getAgentProfile(profile.id).defaultBindingId, selected.bindingId);
+  assert.equal(chatSessionStore.getSession(session.sessionKey).runtimeBindingId, harness.bindingId);
+  assert.ok(f.transport.acquisitions.every(acquisition => acquisition.binding.runtime !== "claude-code"));
+}
 
 async function run() {
   const f = await openHandoffFixture({ builtinCliProfiles: true, catalogs: {
@@ -60,6 +124,7 @@ async function run() {
         ...(body ? { body: JSON.stringify(body) } : {}) });
       return { status: response.status, body: await response.json() };
     };
+    await checkPausedRuntimeHandoff(f, backend, server, request);
     const otherRoute = `/__api/agents/${otherProfile.agentId}/runtime-models?backend=shoggoth&sessionKey=${encodeURIComponent(
       `agent:${otherProfile.agentId}:${otherSession.sessionKey}`)}`;
     const otherCatalog = await request(undefined, server.url, otherRoute);
@@ -102,7 +167,7 @@ async function run() {
     let catalog = await request();
     assert.equal(catalog.status, 200, JSON.stringify(catalog.body));
     assert.equal(catalog.body.selection.canSwitch, true, "fresh App must allow cross-Runtime selection");
-    assert.deepEqual(new Set(catalog.body.runtimes.map(runtime => runtime.runtime)), new Set(["codex", "pi", "opencode", "deepseek-harness", "claude-code"]));
+    assert.deepEqual(new Set(catalog.body.runtimes.map(runtime => runtime.runtime)), new Set(["codex", "pi", "opencode", "deepseek-harness"]));
     assert.deepEqual(catalog.body.runtimes.filter(runtime => runtime.runtime === "codex")
       .map(runtime => runtime.name), ["Shoggoth", "Codex"]);
     assert.equal(catalog.body.models.length, 10, JSON.stringify(catalog.body));

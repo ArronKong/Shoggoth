@@ -239,6 +239,11 @@ test("reported cost overrides estimates, zero is valid, unknown prices stay miss
     assert.throws(() => store.record(usage({ costUsd: -1 })), { code: "TOKEN_USAGE_INVALID" });
     const totals = store.summarize("today").series.totals;
     assert.equal(totals.missingCostEntries, 1);
+    const { validateUsageSeries } = require("../app/agent-service/token-usage-protocol");
+    const week = validateUsageSeries(store.summarize("7d").series);
+    assert.equal(week.daily[0].missingCostEntries, 1);
+    week.daily[0].missingCostEntries = -1;
+    assert.throws(() => validateUsageSeries(week), /invalid usage daily row/);
     assert.equal(totals.estimatedCostEntries, 1);
     assert.ok(totals.totalCost > 0.25 && totals.totalCost < 0.26);
     store.close();

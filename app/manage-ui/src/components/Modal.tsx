@@ -3,6 +3,7 @@
 // ARCHITECTURE.md §5「UI 组件层」）。Focus-trap / scroll-lock / Escape + backdrop
 // dismiss / ARIA come from base-ui; centered chrome lives in Modal.module.css.
 
+import { IconClose } from "./ActionIcons";
 import { type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useTranslation } from "react-i18next";
@@ -31,7 +32,7 @@ export default function Modal({
   open: boolean;
   title?: ReactNode;
   subtitle?: ReactNode;
-  onClose: () => void;
+  onClose: (reason: Dialog.Root.ChangeEventReason) => void;
   // Base UI 在入场/退场过渡结束后调用；页面可据此延后重内容加载或状态清理。
   onOpenChangeComplete?: (open: boolean) => void;
   initialFocus?: boolean;
@@ -45,7 +46,7 @@ export default function Modal({
   nestedBackdrop?: boolean;
   className?: string;
   // report = 运行结果弹窗（设计稿 246:1193）：渐变底、24px 标题、右上角图标按钮。
-  variant?: "connector" | "report" | "activity" | "reader";
+  variant?: "connector" | "report" | "activity" | "reader" | "settings";
   // 标题行关闭键左侧的图标按钮。
   actions?: ReactNode;
   // report 变体出错时的红色渐变（设计稿 426:1071）。
@@ -96,8 +97,8 @@ export default function Modal({
     <Dialog.Root
       open={open}
       modal={isReader ? "trap-focus" : true}
-      onOpenChange={(next) => {
-        if (!next && dismissible) onClose();
+      onOpenChange={(next, event) => {
+        if (!next && dismissible) onClose(event.reason);
       }}
       onOpenChangeComplete={handleOpenChangeComplete}
     >
@@ -129,17 +130,12 @@ export default function Modal({
               <div className={styles.actions}>{visibleContent.actions}</div>
             )}
             <Dialog.Close
-              className={styles.close}
+              data-icon-button="" className={styles.close}
               aria-label={t("common.close")}
               title={isReader ? t("common.close") : undefined}
               disabled={!dismissible}
             >
-              {variant === "report" || isReader ? (
-                // 设计稿的细线 X，与同一行的图标按钮同一描边。
-                <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                  <path d="M10.85 10.85L22.15 22.15M22.15 10.85L10.85 22.15" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-                </svg>
-              ) : "✕"}
+              <IconClose size={22} />
             </Dialog.Close>
           </header>
           <div ref={bodyRef} className={bodyClassName ? `${styles.body} ${bodyClassName}` : styles.body}>{visibleContent.children}</div>
