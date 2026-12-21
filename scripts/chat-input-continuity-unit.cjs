@@ -119,10 +119,11 @@ test("text written before the request stays above the answer and the run continu
 });
 
 test("interaction cards follow the streaming text in pending bubbles", () => {
-  const source = fs.readFileSync(path.resolve(__dirname, "../app/manage-ui/src/pages/ChatPage.tsx"), "utf8");
-  const compose = source.slice(source.indexOf("function composePendingParts("), source.indexOf("function isPendingTailPart("));
+  const modelSource = fs.readFileSync(path.resolve(__dirname, "../app/manage-ui/src/pages/chat/chatMessageModel.ts"), "utf8");
+  const compose = modelSource.slice(modelSource.indexOf("function composePendingParts("), modelSource.indexOf("function isPendingTailPart("));
   assert.ok(compose.indexOf('{ type: "text", text }') < compose.indexOf('type: "prompt"'), "cards render after the text the runtime wrote first");
-  assert.equal(/pi === m\.parts\.length - 1/.test(source.slice(source.indexOf("if (m.pending) {"), source.indexOf("if (m.pending) {") + 1200)), false,
+  const threadSource = fs.readFileSync(path.resolve(__dirname, "../app/manage-ui/src/pages/chat/ChatThreadView.tsx"), "utf8");
+  assert.equal(/pi === m\.parts\.length - 1/.test(threadSource.slice(threadSource.indexOf("if (m.pending) {"), threadSource.indexOf("if (m.pending) {") + 1200)), false,
     "the streaming cursor ignores trailing cards");
   const scroll = fs.readFileSync(path.resolve(__dirname, "../app/manage-ui/src/lib/chatReplyScroll.ts"), "utf8");
   assert.match(scroll, /\.chat-prompt\)/, "a card at the start of a long reply anchors the reply top");

@@ -51,7 +51,16 @@ export const FALLBACK_BACKEND_DESCRIPTORS: readonly BackendDescriptor[] = ([
     connectionMode: "gateway",
     disconnectable: true,
     agentLifecycle: agentLifecycle("gateway"),
-    surfaces: allSurfaces("gateway", { kind: "openclaw" }, { kind: "workboard" }),
+    surfaces: {
+      ...allSurfaces("gateway", { kind: "openclaw" }, { kind: "workboard" }),
+      agentModelCatalog: true,
+      optimisticHistory: true,
+      sessionArchive: true,
+      legacyThinkingDefaults: true,
+      chatOperationKind: true,
+      defaultAttachments: true,
+      clientBuiltinSlash: true,
+    },
   },
   {
     id: "hermes",
@@ -59,7 +68,10 @@ export const FALLBACK_BACKEND_DESCRIPTORS: readonly BackendDescriptor[] = ([
     connectionMode: "managed-service",
     disconnectable: true,
     agentLifecycle: agentLifecycle("managed-service"),
-    surfaces: allSurfaces("managed-service", { kind: "hermes" }, { kind: "hermes" }),
+    surfaces: {
+      ...allSurfaces("managed-service", { kind: "hermes" }, { kind: "hermes" }),
+      quietModelPatch: true,
+    },
   },
   {
     id: "shoggoth",
@@ -67,7 +79,18 @@ export const FALLBACK_BACKEND_DESCRIPTORS: readonly BackendDescriptor[] = ([
     connectionMode: "builtin-service",
     disconnectable: true,
     agentLifecycle: agentLifecycle("builtin-service"),
-    surfaces: { ...allSurfaces("builtin-service", { kind: "native" }, { kind: "native" }), durableChatStop: true, nativeCapacity: true, runtimeBindings: true, runtimeStatus: true, sessionRuntimeSwitch: true, runtimeUsage: true },
+    surfaces: {
+      ...allSurfaces("builtin-service", { kind: "native" }, { kind: "native" }),
+      durableChatStop: true,
+      structuredChatContinuation: true,
+      authoritativeOperationRecovery: true,
+      localFileReference: true,
+      nativeCapacity: true,
+      runtimeBindings: true,
+      runtimeStatus: true,
+      sessionRuntimeSwitch: true,
+      runtimeUsage: true,
+    },
   },
 ] as const).filter(isAvailableBackend);
 
@@ -94,10 +117,28 @@ function hasSurface(descriptor: BackendDescriptor, surface?: BackendSurface): bo
 let cachedDescriptors: BackendDescriptor[] | null = null;
 let descriptorRequest: Promise<BackendDescriptor[]> | null = null;
 
+const FALLBACK_DESCRIPTORS_BY_ID = new Map(
+  FALLBACK_BACKEND_DESCRIPTORS.map((descriptor) => [descriptor.id, descriptor]),
+);
+
+function hydrateDescriptorSurfaces(item: BackendDescriptor): BackendDescriptor {
+  const fallback = FALLBACK_DESCRIPTORS_BY_ID.get(item.id);
+  if (!fallback) return item;
+  const mergedSurfaces: BackendDescriptor["surfaces"] = { ...item.surfaces };
+  for (const [key, value] of Object.entries(fallback.surfaces)) {
+    if ((mergedSurfaces as Record<string, unknown>)[key] === undefined && value !== undefined) {
+      (mergedSurfaces as Record<string, unknown>)[key] = value;
+    }
+  }
+  return { ...item, surfaces: mergedSurfaces };
+}
+
 function loadDescriptors(): Promise<BackendDescriptor[]> {
   descriptorRequest ??= getBackendDescriptors()
     .then((items) => {
-      cachedDescriptors = items.length > 0 ? items.filter(isAvailableBackend) : [...FALLBACK_BACKEND_DESCRIPTORS];
+      cachedDescriptors = items.length > 0
+        ? items.filter(isAvailableBackend).map(hydrateDescriptorSurfaces)
+        : [...FALLBACK_BACKEND_DESCRIPTORS];
       return cachedDescriptors;
     })
     .catch(() => [...FALLBACK_BACKEND_DESCRIPTORS]);
