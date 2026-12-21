@@ -182,6 +182,32 @@ test("input answer bubbles use option labels and exact multiline text while pres
   assert.equal((await history(f, session.sessionKey, 1)).filter(message => message.id === stored.id)[0].content[0].text, expected);
 });
 
+test("with chat masking off, password fields still require an explicit local reference", async t => {
+  const f = await fixture(t), idea = await f.start(await f.create()), run = await f.running(idea);
+  const ref = "{{SHOGGOTH_SECRET_0123456789abcdef0123456789abcdef}}";
+  const request = f.host.request("mcpServer/elicitation/request", {
+    threadId: run.runtimeSessionRef.sessionId, turnId: run.runtimeTurnRef.turnId, serverName: "fixture", mode: "form",
+    message: "Login", requestedSchema: { type: "object", properties: {
+      password: { type: "string", format: "password" }, token: { type: "string", writeOnly: true }, note: { type: "string" },
+    }, required: ["password", "token"] },
+  });
+  await until(() => f.dispatcher.getRun(run.id).status === "waiting_input");
+  const requestId = f.dispatcher.getRun(run.id).waitingRequestId;
+  assert.equal(f.coordinator.chatSecrets, null);
+  let calls = 0;
+  f.coordinator.temporarySecrets = { async prepare({ selections, text }) {
+    assert.equal(selections.length, 2);
+    if (!calls++) throw Object.assign(Error("offline"), { code: "SECRET_PROCESSING_UNAVAILABLE" });
+    return { text: JSON.stringify({ password: ref, token: ref, note: JSON.parse(text).note }) };
+  } };
+  const respond = () => f.coordinator.respondInput({ operationId: crypto.randomUUID(), runId: run.id, requestId, action: "submit",
+    answers: { password: "private-password", token: "private-token", note: "ordinary" } });
+  await assert.rejects(respond(), { code: "SECRET_PROCESSING_UNAVAILABLE" });
+  assert.equal(f.dispatcher.getRun(run.id).status, "waiting_input");
+  await respond();
+  assert.deepEqual((await request).content, { password: ref, token: ref, note: "ordinary" });
+});
+
 test("legacy input response prefixes are hidden only for the matching run and question", async t => {
   const f = await fixture(t), idea = await f.start(await f.create()), run = await f.running(idea);
   const session = f.sessions.getSession(idea.latestExecution.sessionKey), requestId = crypto.randomUUID();
