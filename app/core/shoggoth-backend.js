@@ -7408,6 +7408,34 @@ class ShoggothBackend extends AgentBackend {
 
   async getRecentKanbanActivities({ sinceMs = 0 } = {}) {
     this._assertDomainReady();
+    const activity = (cardId, boardId, agentId, title, action, at, identity, summary) => ({
+      id: `kanban:${this.id}:${cardId}:${identity}`, backendId: this.id, kind: "kanban",
+      occurredAt: at, severity: action === "completed" ? "success" : "error",
+      title, agentId,
+      ...(summary ? { summary } : {}),
+      kanban: { taskId: cardId, board: boardId, action },
+    });
+    if (Number.isSafeInteger(sinceMs) && sinceMs >= 0) {
+      try {
+        const scoped = await this._domainPage("kanban.activities", { backendId: this.id, sinceMs }, "items");
+        return {
+          supported: true,
+          items: scoped.map((item) => activity(
+            item.cardId,
+            item.boardId,
+            item.agentId,
+            item.title,
+            item.action,
+            item.occurredAt,
+            item.action === "completed" ? `completed:${item.occurredAt}` : item.runId,
+            item.summary,
+          )),
+        };
+      } catch (error) {
+        // Older Services on the same wire version do not know kanban.activities.
+        if (error?.code !== "INVALID_PARAMS") throw error;
+      }
+    }
     const profiles = await this._dashboardProfiles();
     if (!profiles.length) return { supported: true, items: [] };
     const pageBudget = { maxBytes: MAX_DOMAIN_AGGREGATE_BYTES, maxItems: MAX_DOMAIN_AGGREGATE_ITEMS };
@@ -7481,21 +7509,20 @@ class ShoggothBackend extends AgentBackend {
     const items = [];
     for (const { profile, board, cards } of cardsByBoard) {
       for (const card of cards) {
-        const activity = (action, at, identity, summary) => ({
-          id: `kanban:${this.id}:${card.id}:${identity}`, backendId: this.id, kind: "kanban",
-          occurredAt: at, severity: action === "completed" ? "success" : "error",
-          title: card.title, agentId: profile.agentId,
-          ...(summary ? { summary } : {}),
-          kanban: { taskId: card.id, board: board.id, action },
-        });
         if (card.completion && card.completion.at >= sinceMs) {
-          items.push(activity("completed", card.completion.at, `completed:${card.completion.at}`, card.completion.note));
+          items.push(activity(
+            card.id, board.id, profile.agentId, card.title,
+            "completed", card.completion.at, `completed:${card.completion.at}`, card.completion.note,
+          ));
         }
         if (card.updatedAt < sinceMs) continue;
         for (const run of runsByCard.get(card.id) || []) {
           if (run.profileId !== profile.id) throw safeError(null, "KANBAN_PROFILE_MISMATCH");
           if (run.status === "failed" && run.finishedAt >= sinceMs) {
-            items.push(activity("failed", run.finishedAt, run.id, run.errorCode));
+            items.push(activity(
+              card.id, board.id, profile.agentId, card.title,
+              "failed", run.finishedAt, run.id, run.errorCode,
+            ));
           }
         }
       }
