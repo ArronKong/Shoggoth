@@ -94,7 +94,7 @@ class SessionCapture {
     const cfg = this.service.config(profileId);
     const config = core.resolveMemoryDeepDreamingConfig({ cfg, pluginConfig: core.resolveMemoryDreamingPluginConfig(cfg) });
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone || undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-    return { day: core.formatMemoryDreamingDay(time, config.timezone), clock: clock.format(time) };
+    return { day: core.formatMemoryDreamingDay(time, config.timezone), clock: clock.format(time), timezone: clock.resolvedOptions().timeZone };
   }
 
   async withLock(profileId, sessionId, task) {
@@ -192,7 +192,7 @@ class SessionCapture {
   // done for excerpts and the nightly review alike.
   async captureProfile(profileId, { reason, idleMs = IDLE_MS, exceptSessionId = null, signal } = {}) {
     const since = await this.baseline(profileId), transcripts = this.service.transcriptStore;
-    let written = 0;
+    let written = 0, failed = 0, errorCode;
     for (const session of this.sessions(profileId)) {
       signal?.throwIfAborted();
       if (session.id === exceptSessionId) continue;
@@ -208,10 +208,11 @@ class SessionCapture {
         written += (await this.capture(profileId, session.id, { reason, idleMs, signal })).written;
       } catch (error) {
         if (signal?.aborted) throw error;
+        failed++; errorCode ??= diagnosticCode(error);
         this.service.logger?.warn?.(`memory: session excerpt skipped: ${diagnosticCode(error)}`);
       }
     }
-    return { written };
+    return { written, ...(failed ? { failed, errorCode } : {}) };
   }
 
   async sweep({ reason = "idle", idleMs = IDLE_MS, signal } = {}) {

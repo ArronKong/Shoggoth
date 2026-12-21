@@ -659,19 +659,19 @@ test("runtime catalog/provider stays bound to each visible Agent", async () => {
   const codexCaps = backend.getChatCapabilities(codex.agentId);
   assert.deepEqual({ ...codexCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codex.id, permissions: undefined,
   });
   const codexOtherCaps = backend.getChatCapabilities(codexOther.agentId);
   assert.deepEqual({ ...codexOtherCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: true, modelProvider: "codex", modelScope: codexOther.id, permissions: undefined,
   });
   const grokCaps = backend.getChatCapabilities(grok.agentId);
   assert.deepEqual({ ...grokCaps, permissions: undefined }, {
     attachments,
-    backgroundTasks: true, prewarm: true,
+    backgroundTasks: true, backgroundChat: true, prewarm: true,
     maxPromptBytes: 61440, maxAttachmentBytes: 52428800, maxAttachments: 8, slash: true, steer: false, modelProvider: "grok-build", modelScope: grok.id, permissions: undefined,
   });
   assert.deepEqual(codexCaps.permissions.options.map((option) => option.id), ["request-approval", "auto-review", "full-access"]);
@@ -1662,6 +1662,44 @@ test("the facade creates, updates, archives and restores a long-lived Agent", as
   );
   await value.backend.restoreAgent(created.agentId, restoreOptions);
   assert.equal(value.backend.ownsAgentId(created.agentId), true);
+});
+
+test("archive retry after a roster refresh requires the original pending operation", async () => {
+  const target = profile({ id: "profile-codex", agentId: "shoggoth-codex", name: "Codex",
+    runtimeProfileId: "shoggoth-codex-cli-v1", isDefault: false });
+  const retry = { operationId: "archive-retry", expectedUpdatedAt: target.updatedAt, createdAt: 1234 };
+  let pending = null;
+  const attempts = [];
+  const { backend } = fakeBackend(request => {
+    if (request.method === "profile.list") return page("profiles", [profile(), target].filter(p => p.enabled));
+    if (request.method === "chat.session.list") return page("sessions", []);
+    if (request.method === "agent.lifecycle.list") return { agents: [
+      { profile: profile(), state: "active", pendingOperationId: null },
+      { profile: target, state: target.enabled ? "active" : pending ? "archive-repair" : "archived",
+        pendingOperationId: pending },
+    ] };
+    assert.equal(request.method, "agent.archive");
+    attempts.push(request.params);
+    if (attempts.length === 1) {
+      target.enabled = false;
+      target.updatedAt++;
+      pending = request.params.operationId;
+      throw Object.assign(new Error("failed to stop"), { code: "AGENT_RUNTIME_CLEANUP_FAILED" });
+    }
+    pending = null;
+    return { profile: target };
+  });
+  try {
+    assert.equal(await backend.start(), true);
+    await assert.rejects(backend.deleteAgent(target.agentId, retry), { code: "AGENT_RUNTIME_CLEANUP_FAILED" });
+    await backend._refreshManagedProfiles();
+    assert.equal(backend.ownsAgentId(target.agentId), false);
+    await assert.rejects(backend.deleteAgent(target.agentId, { ...retry, operationId: "other" }), { code: "AGENT_NOT_FOUND" });
+    await assert.rejects(backend.deleteAgent("missing", retry), { code: "AGENT_NOT_FOUND" });
+    await backend.deleteAgent(target.agentId, retry);
+    await assert.rejects(backend.deleteAgent(target.agentId), { code: "AGENT_NOT_FOUND" });
+    assert.deepEqual(attempts, [1, 2].map(() => ({ profileId: target.id, ...retry })));
+  } finally { await backend.stop(); }
 });
 
 test("a new Agent shows in Chat with its greeting, on the runtime chosen when creating it", async () => {
@@ -2747,6 +2785,60 @@ test("native federation terminal becomes a target-session activity in the live r
   } finally {
     await registry.stop();
   }
+});
+
+test("detached watch approvals survive a cursor gap without replacing the foreground chat", async () => {
+  const watchId = "watch-" + "c".repeat(64);
+  const watch = run("waiting_approval", { id: "watch-run-" + "d".repeat(64), source: "watch", sourceId: watchId });
+  const requestId = watch.waitingRequestId;
+  const approval = { requestId, method: "item/commandExecution/requestApproval", kind: "command",
+    command: "pwd", reason: "确认访问", sessionApprovalAvailable: false, expiresAt: null };
+  const event = { runId: watch.id, profileId: watch.profileId, sessionKey: SESSION_B, watchId,
+    interaction: { phase: "requested", eventType: "approval", requestId, payload: approval } };
+  const activities = [];
+  let access = "bound";
+  const { backend, calls } = await readyBackend(request => {
+    if (request.method === "events.subscribe") return serviceEventPage([{ seq: 1, type: "federation.chat.interaction", payload: event }]);
+    if (request.method === "run.get") return { run: watch };
+    if (request.method === "run.list") return page("runs", request.params.status === watch.status ? [watch] : []);
+    if (request.method === "run.subscribe") return federationInteractionReset(request, watch, approval);
+    if (request.method === "followUp.detail") return { item: {
+      kind: "watch", sourceKind: "connector_event", id: watchId, name: "New mail", agentId: profile().agentId,
+      sessionKey: SESSION_B, revision: 1, createdAt: 1, updatedAt: 2, state: "processing", reason: null,
+      lastVerifiedAt: null, deadlineAt: null, nextCheckAt: null, intervalMs: null, stopAfterDelivery: false, canResume: false,
+      tracking: { group: "active", action: "agent_run", access, actions: [], timeline: [],
+        usage: { checks: 1, modelCalls: 1, tokens: null } },
+    } };
+    if (request.method === "run.approval.respond") return { requestId, state: "responded",
+      run: { ...watch, status: "running", waitingRequestId: null } };
+    throw new Error("unexpected " + request.method);
+  }, { sessions: [session(), session(SESSION_B)] });
+  try {
+    const foreground = { runId: "chat-active", status: "running" };
+    backend._activeBySession.set(SESSION_B, foreground);
+    backend._sessionActivityNotifier = activity => activities.push(activity);
+    const key = "agent:shoggoth-default:" + SESSION_B;
+    const { events } = await backend._call("events.subscribe", { streamId: STREAM_A, afterSeq: 0 });
+    await backend._applyFederationInteractionActivity({ ...event, watchId: "watch-" + "e".repeat(64) }, backend._generation);
+    assert.equal(activities.length, 0);
+    await backend._applyFederationInteractionActivity(events[0].payload, backend._generation);
+    assert.equal(activities.at(-1).watchId, watchId);
+    assert.equal(activities.at(-1).sessionKey, key);
+    assert.equal(backend._activeBySession.get(SESSION_B), foreground);
+    await backend._reconcileFederationInteractions(backend._generation);
+    assert.equal(activities.at(-2).kind, "federation.chat.interaction.reset");
+    assert.equal(activities.at(-1).watchId, watchId);
+    assert.equal(activities.at(-1).sessionKey, key);
+    await assert.rejects(backend.respondChatPrompt("agent:shoggoth-default:" + SESSION_A, { requestId, choice: "deny" }),
+      { code: "RUN_REQUEST_NOT_FOUND" });
+    assert.equal((await backend.respondChatPrompt(key, { requestId, choice: "deny" })).state, "responded");
+    assert.equal(backend._activeBySession.get(SESSION_B), foreground);
+    assert.equal(calls.filter(entry => entry.request.method === "run.approval.respond").length, 1);
+    access = "required";
+    await backend._reconcileFederationInteractions(backend._generation);
+    assert.equal(activities.at(-1).kind, "federation.chat.interaction.reset");
+    assert.equal(backend._promptByRequest.has(requestId), false);
+  } finally { await backend.stop(); }
 });
 
 test("native federation interaction becomes an actionable prompt on the target session", async () => {
@@ -3908,6 +4000,57 @@ test("pending start must fully quiesce before stop permits a fresh generation", 
   await backend.stop();
 });
 
+test("automatic startup reuses the same Service when its health check beats the first readiness sample", async () => {
+  const firstSample = Promise.withResolvers();
+  const { backend, calls } = fakeBackend(request => request.method === "profile.list"
+    ? page("profiles", [profile()]) : page("sessions", [session()]), {
+    serviceStatus: call => call === 0 ? firstSample.promise : readyStatus(true, INSTANCE_A),
+  });
+  const starting = backend.start();
+  try {
+    const reusing = backend.reuseStartupSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.filter(({ request }) => request.method === "service.status").length, 2);
+    assert.deepEqual(backend.getAgents(), []);
+    firstSample.resolve(readyStatus(true, INSTANCE_A));
+    assert.equal(await starting, true);
+    assert.equal(await reusing, true);
+    assert.equal(calls.filter(({ request }) => request.method === "profile.list").length, 1);
+  } finally {
+    firstSample.resolve(readyStatus(false));
+    await backend.stop();
+  }
+});
+
+test("automatic startup still rejects mismatched, locked, failed or stopped early probes", async () => {
+  const ready = readyStatus(true, INSTANCE_A);
+  const locked = readyStatus(false, INSTANCE_A);
+  for (const [scenario, sample, check, shouldStart] of [
+    ["different instance", readyStatus(true, INSTANCE_B), ready, true],
+    ["locked check", ready, locked, true],
+    ["failed readiness", locked, ready, false],
+    ["stopped", ready, ready, false],
+  ]) {
+    const firstSample = Promise.withResolvers();
+    const { backend } = fakeBackend(request => request.method === "profile.list"
+      ? page("profiles", [profile()]) : page("sessions", [session()]), {
+      readinessMaxAttempts: 1,
+      serviceStatus: call => call === 0 ? firstSample.promise : check,
+    });
+    const starting = backend.start();
+    const reusing = backend.reuseStartupSnapshot();
+    await new Promise(resolve => setImmediate(resolve));
+    const stopping = scenario === "stopped" ? backend.stop() : null;
+    firstSample.resolve(sample);
+    try {
+      assert.equal(await starting, shouldStart, scenario);
+      assert.equal(await reusing, false, scenario);
+    } finally {
+      await (stopping ?? backend.stop());
+    }
+  }
+});
+
 test("automatic startup reuses the in-flight roster of the same Service instance", async () => {
   const rosterEntered = Promise.withResolvers();
   const releaseRoster = Promise.withResolvers();
@@ -4478,7 +4621,7 @@ test("history enforces its total budget while pages are accumulated", async () =
     () => backend.getHistory(`agent:shoggoth-default:${SESSION_A}`),
     (error) => error.code === "CHAT_HISTORY_TOO_LARGE",
   );
-  assert.equal(historyCalls < 240, true, "must fail near 8MiB rather than retaining every page");
+  assert.ok(historyCalls > 800 && historyCalls < 830, "must fail near 32MiB rather than retaining every page");
 });
 
 test("send streams cumulative hooks, preserves cursor over a transient failure, and terminates exactly once", async () => {
@@ -6352,6 +6495,38 @@ test("public runtime failures reach both live chat and canonical history", async
   }
 });
 
+test("only the same interrupted chat turn uses a verified follow-up notice live and on reload", async () => {
+  const original = "RUNTIME_TURN_INTERRUPTED", display = "FOLLOW_UP_CREATED_REPLY_INTERRUPTED";
+  const { transcriptHistoryItem } = require("../app/agent-service/chat-service-controller");
+  const item = transcriptHistoryItem({ id: "terminal-error", runId: "run-1", kind: "error", occurredAt: 200, seq: 1,
+    contextExcluded: false, content: { transcriptType: "terminal", status: "interrupted", errorCode: display } });
+  item.payload.message.notice = "followUpCreated";
+  const { backend } = await readyBackend(request => {
+    assert.equal(request.method, "chat.history");
+    return page("messages", [item]);
+  });
+  const errors = [], key = `agent:shoggoth-default:${SESSION_A}`;
+  const context = { key, sessionKey: SESSION_A, run: run(), poll: { cancelled: false }, generation: backend._generation,
+    hooks: { error: (text, meta) => errors.push({ text, code: meta.code }) } };
+  await backend._consumeEvent(context, { settled: false }, event(1, "terminal", { status: "interrupted", errorCode: original }));
+  const [saved] = (await backend.getHistory(key)).messages;
+  assert.equal(saved.notice, "followUpCreated");
+  assert.deepEqual(errors, [{ code: display, text: saved.content[0].text }]);
+  assert.match(errors[0].text, /^跟进已创建，无需重复确认/u);
+  const other = run("interrupted", { id: "run-2", errorCode: original });
+  await backend._settleTerminal({ ...context, run: other }, { settled: false }, other);
+  assert.equal(errors[1].code, original);
+  assert.match(errors[1].text, /尚无法确认完整执行结果/u);
+  for (const errorCode of ["OPENCODE_POLL_TIMEOUT", "RUNTIME_CONNECTION_LOST"]) {
+    await backend._consumeEvent(context, { settled: false }, event(1, "terminal", { status: "interrupted", errorCode }));
+    assert.equal(errors.at(-1).code, display);
+    const otherTurn = run("interrupted", { id: "run-2", errorCode });
+    await backend._settleTerminal({ ...context, run: otherTurn }, { settled: false }, otherTurn);
+    assert.equal(errors.at(-1).code, errorCode);
+    assert.equal(errors.at(-1).text, require("../app/agent-service/chat-error-messages.json").runtime[errorCode]);
+  }
+});
+
 test("real failure detail is identical in live errors, history and terminal snapshot recovery", async () => {
   const code = "ANTIGRAVITY_REGION_UNSUPPORTED";
   const failure = { message: "User location is not supported for the API use.", httpStatus: 400, upstreamCode: "FAILED_PRECONDITION" };
@@ -6927,6 +7102,111 @@ test("a stale, foreign or invalid targeted abort never falls back to the active 
   }
   assert.deepEqual(aborts, []);
   assert.deepEqual(backend._activeBySession.get(SESSION_A), producer);
+});
+
+test("sendMessage evicts _acceptedChatOperations in finally when confirmation returns null or throws", async () => {
+  let seenDuringConfirm = false;
+  let throwOnRead = false;
+  const { backend } = await readyBackend((request) => {
+    if (request.method === "chat.send.accept") {
+      return {
+        version: 1,
+        operationId: request.params.operationId,
+        sessionKey: SESSION_A,
+        runId: "run-unconfirmed",
+        acceptedAt: 100,
+      };
+    }
+    if (request.method === "chat.operation.get") {
+      seenDuringConfirm = backend._acceptedChatOperations.has(SESSION_A);
+      if (throwOnRead) throw Object.assign(new Error("boom"), { code: "INTERNAL_ERROR" });
+      return { status: "unresolved", run: null };
+    }
+    if (request.method === "memory.active.status") return { status: "idle" };
+    throw new Error(`unexpected ${request.method}`);
+  });
+  backend._chatAcceptanceV1 = true;
+  backend.maxPollErrors = 1;
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+  const statuses = [];
+  await backend.sendMessage(key, "first", "op-null", { status: s => statuses.push(s) });
+  assert.equal(seenDuringConfirm, true);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.ok(statuses.some(s => s?.kind === "needs_verification"));
+
+  seenDuringConfirm = false;
+  throwOnRead = true;
+  await backend.sendMessage(key, "second", "op-throw", { status: s => statuses.push(s) });
+  assert.equal(seenDuringConfirm, true);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+});
+
+test("_clearSessionRuntime evicts matching or unconditional _acceptedChatOperations entries", () => {
+  const backend = new ShoggothBackend({});
+  const receipt = { version: 1, operationId: "op-1", sessionKey: SESSION_A, runId: "run-1", acceptedAt: 100 };
+  backend._acceptedChatOperations.set(SESSION_A, receipt);
+  backend._clearSessionRuntime(SESSION_A, "run-other");
+  assert.equal(backend._acceptedChatOperations.get(SESSION_A), receipt);
+  backend._clearSessionRuntime(SESSION_A, "run-1");
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  backend._acceptedChatOperations.set(SESSION_A, receipt);
+  backend._clearSessionRuntime(SESSION_A);
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+});
+
+test("bare abortChat validates cached receipt, evicts stale entries, and falls back to _findActiveRun", async () => {
+  const staleReceipt = {
+    version: 1,
+    operationId: "op-stale",
+    sessionKey: SESSION_A,
+    runId: "run-stale",
+    acceptedAt: 100,
+  };
+  const currentRun = run("running", { id: "run-current", idempotencyKey: "shoggoth:chat-send:op-current" });
+  let operationGetResponse = {
+    status: "found",
+    run: run("completed", { id: "run-stale", idempotencyKey: `shoggoth:chat-send:${staleReceipt.operationId}` }),
+  };
+  const methods = [];
+  const aborts = [];
+  const { backend } = await readyBackend((request) => {
+    methods.push(request.method);
+    if (request.method === "chat.operation.get") {
+      assert.equal(request.params.operationId, staleReceipt.operationId);
+      return operationGetResponse;
+    }
+    if (request.method === "run.list") return page("runs", [currentRun]);
+    if (request.method === "chat.abort") {
+      aborts.push(structuredClone(request.params));
+      return { run: run("canceled", { id: currentRun.id, idempotencyKey: currentRun.idempotencyKey }) };
+    }
+    throw new Error(`unexpected ${request.method}`);
+  });
+  backend._chatAcceptanceV1 = true;
+  const key = `agent:shoggoth-default:${SESSION_A}`;
+
+  // Case 1: cached receipt already completed -> evict and abort current active run
+  backend._acceptedChatOperations.set(SESSION_A, staleReceipt);
+  assert.deepEqual(
+    await backend.abortChat(key),
+    { stateAuthority: "native-service", status: "terminal", runId: currentRun.id, runStatus: "canceled" },
+  );
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.equal(aborts.length, 1);
+  assert.equal(aborts[0].runId, currentRun.id);
+  assert.equal(methods.includes("chat.send.cancel"), false);
+
+  // Case 2: cached receipt is unresolved -> evict and abort current active run
+  operationGetResponse = { status: "unresolved", run: null };
+  backend._acceptedChatOperations.set(SESSION_A, staleReceipt);
+  assert.deepEqual(
+    await backend.abortChat(key),
+    { stateAuthority: "native-service", status: "terminal", runId: currentRun.id, runStatus: "canceled" },
+  );
+  assert.equal(backend._acceptedChatOperations.has(SESSION_A), false);
+  assert.equal(aborts.length, 2);
+  assert.equal(aborts[1].runId, currentRun.id);
+  assert.equal(methods.includes("chat.send.cancel"), false);
 });
 
 test("abort is best-effort, while local cancellation and stop never call chat.abort", async () => {

@@ -1,5 +1,7 @@
 "use strict";
 // Plugin SDK V1. The same bounded JSONL protocol works over stdio and TLS.
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, ENVELOPE_BYTES, pluginEventLimit } = require("./runtime-capacity");
+const { JsonlFrameBuffer } = require("./jsonl-frame-buffer");
 const crypto = require("node:crypto");
 const { runtimeData, RUNTIME_V1_METHODS, validateRuntimeEvent } = require("./runtime-handle-v1");
 const { runtimeBinding, runtimeCapabilities } = require("./runtime-adapter");
@@ -8,12 +10,15 @@ const allowed = new Set([...Object.keys(RUNTIME_V1_METHODS), "authenticationStat
 const fail = () => serviceError("RUNTIME_PLUGIN_PROTOCOL_INVALID", "Plugin protocol rejected the request");
 function serveRuntimePlugin({ input = process.stdin, output = process.stdout, factory, authorize = () => true,
   token = null, onError = () => {} }) {
-  let buffer = Buffer.alloc(0), handle = null, initializing = false, closed = false, pending = 0;
+  const buffer = new JsonlFrameBuffer(MESSAGE_BYTES, fail);
+  let handle = null, initializing = false, closed = false, pending = 0;
   let remove = () => {}, closePromise = null; const replies = new Map(), inFlight = new Set(); let nextId = 0;
-  const send = value => {
+  const send = (value, limit = MESSAGE_BYTES) => {
     if (closed) throw fail();
-    const text = JSON.stringify(runtimeData(value));
-    if (Buffer.byteLength(text) > 8 * 1024 * 1024 || output.writableLength > 8 * 1024 * 1024) throw fail();
+    const text = JSON.stringify(runtimeData(value, limit));
+    const bytes = Buffer.byteLength(text);
+    // A terminal notification may follow a single large event before drain.
+    if (bytes > limit || output.writableLength + bytes > MEDIA_BYTES + ENVELOPE_BYTES) throw fail();
     output.write(text + "\n");
   };
   const close = () => {
@@ -54,7 +59,10 @@ function serveRuntimePlugin({ input = process.stdin, output = process.stdout, fa
         if (token !== null && (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected))) throw fail();
         const binding = runtimeBinding(message.params.binding);
         const context = { binding, workspace: message.params.workspace, permissionPolicy: message.params.permissionPolicy,
-          hostRequest, emit(event) { const checked = validateRuntimeEvent(event); if (checked) send({ jsonrpc: "2.0", method: "runtime/event", params: checked }); } };
+          hostRequest, emit(event) {
+            const checked = validateRuntimeEvent(event);
+            if (checked) send({ jsonrpc: "2.0", method: "runtime/event", params: checked }, pluginEventLimit(checked));
+          } };
         if (await authorize(context) !== true || closed) throw fail();
         handle = await factory(context);
         if (closed) { await handle?.stop?.(); return; }
@@ -66,20 +74,20 @@ function serveRuntimePlugin({ input = process.stdin, output = process.stdout, fa
         if (!handle || !allowed.has(name) || typeof handle[name] !== "function") throw fail();
         result = await handle[name](runtimeData(message.params || {}));
       }
-      if (!closed) send({ jsonrpc: "2.0", id: message.id, result: result ?? null });
+      if (!closed) send({ jsonrpc: "2.0", id: message.id, result: result ?? null },
+        message.method === "runtime/sessionRead" ? LARGE_RESULT_BYTES : MESSAGE_BYTES);
     } catch (error) {
       if (!closed) send({ jsonrpc: "2.0", id: message.id, error: { code: -32000,
         message: "Runtime request failed", data: { code: /^[A-Z][A-Z0-9_]{1,79}$/u.test(error.code || "") ? error.code : "RUNTIME_PLUGIN_FAILED" } } });
     } finally { pending--; inFlight.delete(message.id); }
   }
   function consume(chunk) {
-    buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
-    if (buffer.length > 8 * 1024 * 1024) { closeObserved(); input.destroy?.(); return; }
-    let newline;
-    while ((newline = buffer.indexOf(10)) !== -1) {
-      const frame = buffer.subarray(0, newline); buffer = buffer.subarray(newline + 1);
-      void dispatch(frame).catch(error => { onError(error); closeObserved(); input.destroy?.(); });
-    }
+    try {
+      buffer.push(chunk, frame => {
+        void dispatch(frame).catch(error => { onError(error); closeObserved(); input.destroy?.(); });
+        return !closed;
+      });
+    } catch (error) { onError(error); closeObserved(); input.destroy?.(); }
   }
   input.on("data", consume); input.once("end", closeObserved); input.once("error", closeObserved); output.once("error", closeObserved);
   return { close };

@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import Modal from "../../components/Modal";
+import ChatAgentTitle from "../../components/ChatAgentTitle";
+import ScrollBlur from "../../components/ScrollBlur";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { ChatPopupContainerContext } from "../../components/ChatPopupContainerContext";
 import type { ChatPromptEntry, ChatPromptResponse } from "../ChatPromptCard";
@@ -44,7 +46,8 @@ function errorText(t: (key: string, options?: Record<string, unknown>) => string
 }
 
 /** Details of one background task opened from its card or report in the source chat. */
-export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideChat, onStarted, agentName, revision, onChanged, onClose, initialFocus, Conversation, connectChat }: {
+export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideChat, onStarted, agentName, revision, onChanged, onClose,
+  initialFocus, inline, renderInline, onSend, Conversation, connectChat }: {
   sessionKey: string;
   taskId: string;
   agentName?: string;
@@ -52,6 +55,11 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
   sideChat?: boolean;
   onStarted?(task: BackgroundTask): void;
   initialFocus?: boolean;
+  /** The report reader supplies the window, title and close controls. */
+  inline?: boolean;
+  /** Select a single host for this task's shared conversation and draft. */
+  renderInline?: (content: ReactNode) => ReactNode;
+  onSend?: () => void;
   Conversation: ComponentType<BackgroundTaskConversationProps>;
   connectChat?: ConnectBackgroundChat;
   /** Changes when the Service reports a task change for this chat. */
@@ -81,7 +89,8 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useLayoutEffect(() => {
-    if (!scrollBody) return;
+    // In the reader, the shared chat scroll timeline drives both edges.
+    if (!scrollBody || inline) return;
     const updateFade = () => {
       const { scrollTop, scrollHeight, clientHeight } = scrollBody;
       scrollBody.toggleAttribute("data-scrolled", scrollTop > 1);
@@ -96,7 +105,7 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
       observer.disconnect();
       scrollBody.removeEventListener("scroll", updateFade);
     };
-  }, [scrollBody]);
+  }, [scrollBody, inline]);
 
   useEffect(() => {
     let current = true, timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,11 +165,13 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
     }
   };
 
+  const isInline = scrollBody?.parentElement?.hasAttribute("data-report-background");
+  const focusInline = isInline && initialFocus && !!detail;
   useEffect(() => {
-    if (!opening || !scrollBody) return;
+    if ((!opening && !focusInline) || !scrollBody) return;
     const frame = requestAnimationFrame(() => inputRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [opening, scrollBody]);
+  }, [opening, focusInline, scrollBody]);
 
   const task = detail?.task;
   const isSideChat = !!(opening || sideChat || task?.selection);
@@ -182,6 +193,7 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
   const composerQuote = opening ?? quote;
   const sendDraft = async () => {
     if (!canSend || pending.current) return;
+    onSend?.();
     const outgoing = formatChatAnnotations(quote ? prependChatQuote(draft, quote.text) : draft, draftExcerpts,
       t("excerpt.count", { count: draftExcerpts.length }));
     const operation = sendOperation.current?.text === outgoing ? sendOperation.current : { text: outgoing, id: crypto.randomUUID() };
@@ -211,10 +223,8 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
   ].filter(Boolean).join(" · ") : undefined;
   const fileLinks = detail?.files.filter(file => file.url).map(file => `- [${file.name.replace(/[\\[\]]/gu, "\\$&")}](${file.url})`).join("\n");
 
-  const modal = <Modal open title={isSideChat ? t("excerpt.background") : task?.title || t("backgroundTask.detailTitle")} subtitle={subtitle} width={920} onClose={onClose}
-    className={`chat-surface ${styles.panel}${isSideChat ? ` ${styles.sideChat}` : ""}`} initialFocus={initialFocus} bodyRef={attachScrollBody}
-    bodyClassName={opening && !error ? styles.initialBody : styles.scrollBody}
-    footer={task || opening ? <div className={`chat-surface chat-composer ${styles.composer}`} data-chat-composer>
+  const footer = task || opening ? (
+    <div className={`chat-surface chat-composer${inline ? "" : ` ${styles.composer}`}`} data-chat-composer>
       {actionError && <p className={styles.error} role="alert">{actionError}</p>}
       {excerptScope && scrollBody && <ChatSelectionTools scope={excerptScope} items={excerpts} scrollContainer={scrollBody} />}
       {composerQuote && <ChatComposerQuote text={composerQuote.text} onRemove={opening ? undefined : () => setQuote(null)} />}
@@ -242,7 +252,10 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
           )}
         </div>
       </div>
-    </div> : undefined}>
+    </div>
+  ) : undefined;
+  const initialBody = opening && !error;
+  const body = (
     <div className={styles.body} data-tone={task ? backgroundTaskTone(task.status) : undefined}>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {!opening && !detail && !error ? <p className={styles.muted}>{t("backgroundTask.loading")}</p> : null}
@@ -272,6 +285,25 @@ export default function BackgroundTaskModal({ sessionKey, taskId, opening, sideC
       </section> : null}
       {finished && !isSideChat ? <p className={styles.muted}>{t("backgroundTask.continueHint")}</p> : null}
     </div>
-  </Modal>;
-  return <ChatPopupContainerContext.Provider value={scrollBody?.parentElement ?? null}>{modal}</ChatPopupContainerContext.Provider>;
+  );
+  const content = inline ? (
+    <div className={`chat-surface ${styles.inline}`} data-report-background>
+      <div ref={attachScrollBody} className={`chat-thread ${styles.inlineBody}${initialBody ? ` ${styles.initialBody}` : ""}`}>{body}</div>
+      <ScrollBlur className="chat-thread-blur" />
+      {footer}
+    </div>
+  ) : (
+    <Modal open title={isSideChat
+      ? <ChatAgentTitle name={agentName} context={t("excerpt.background")} />
+      : task?.title || t("backgroundTask.detailTitle")} subtitle={subtitle} width={920} onClose={onClose}
+      className={`chat-surface ${styles.panel}${isSideChat ? ` ${styles.sideChat}` : ""}`} initialFocus={initialFocus} bodyRef={attachScrollBody}
+      bodyClassName={initialBody ? styles.initialBody : styles.scrollBody} footer={footer}>
+      {body}
+    </Modal>
+  );
+  // The small report window may clip its contents. Position popups in the reader's focus scope.
+  const popupContainer = (isInline && scrollBody?.closest<HTMLElement>('[data-modal-variant="reader"]')) || scrollBody?.parentElement || null;
+  return <ChatPopupContainerContext.Provider value={popupContainer}>
+    {inline && renderInline ? renderInline(content) : content}
+  </ChatPopupContainerContext.Provider>;
 }

@@ -154,9 +154,6 @@
   align-items: center;
   justify-content: center;
 }
-.pickerAction:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
 .pickerAction svg {
   width: 15px;
   height: 15px;
@@ -243,7 +240,7 @@
   justify-content: center;
   filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
 }
-.tool:hover:not(:disabled) {
+.tool:is(:hover, :focus-visible):not(:disabled) {
   color: #fff;
 }
 .tool:disabled {
@@ -482,10 +479,11 @@
   height: 18px;
 }
 .stop svg { width: 12px; height: 12px; }
-.send:disabled {
+.send:disabled:not([aria-busy="true"]) {
   opacity: 0.4;
   cursor: default;
 }
+.send[aria-busy="true"] { cursor: progress; }
 
 /* ── composer 工具行（两行 composer 的下行）：左组 pills + 右组 icon ── */
 .bar {
@@ -569,9 +567,6 @@
   width: 16px;
   height: 16px;
 }
-.iconBtnActive {
-  background: rgba(255, 255, 255, 0.22);
-}
 
 /* 复用的 ChatModelMenu 在沉浸 composer 内的深色玻璃样式（覆盖其对 .chat-shell 变量的依赖）。
    scope 在 .bar 内 → 不影响普通聊天页的同名 class。 */
@@ -647,6 +642,12 @@
   background: transparent;
   color: #f3f5f9;
 }
+.asstCard[data-watch-bubble] {
+  box-sizing: border-box;
+  min-width: 0;
+  width: min(100%, 572px);
+  padding-bottom: 20px;
+}
 .activityBubble {
   width: 100%;
   min-width: 0;
@@ -669,10 +670,28 @@
 }
 /* 用户气泡与 assistant 卡同底：背景透明，折射由下层 WebGL 提供（data-glass-panel）。 */
 .userBubble {
+  box-sizing: border-box;
+  max-width: 100%;
   padding: 16px 20px;
   border-radius: 20px;
   background: transparent;
   color: #f3f5f9;
+}
+.userBubble :global(.chat-quote-ref) {
+  background: rgba(255, 255, 255, 0.09);
+  color: #d3dae4;
+  margin-bottom: 4px;
+}
+.userBubble :global(.chat-quote-icon) { color: inherit; }
+/* The desktop column's fixed inset and minimum width can hide the answer
+   and its quoted question together on a narrow viewport. */
+@media (max-width: 535px) {
+  .root { --imm-colw: calc(100vw - 32px); }
+  .root .thread, .root .composerDock, .root .topleft { left: 16px; }
+  .root .topright { top: 70px; right: 16px; }
+  .root .topleft { top: 10px; }
+  .root .colHandle { display: none; }
+  .root .jump { left: 50%; }
 }
 .footer {
   display: flex;
@@ -1019,6 +1038,9 @@
   font-weight: 600;
 }
 .errRetry {
+  display: grid;
+  place-items: center;
+  padding: 0;
   flex: 0 0 auto;
   width: 24px;
   height: 24px;
@@ -1113,7 +1135,7 @@
 }
 .actBtn,
 .quoteBar .quoteIco { color: rgba(255, 255, 255, 0.8); }
-.actBtn:hover {
+.actBtn:is(:hover, :focus-visible) {
   background: rgba(255, 255, 255, 0.16);
 }
 .actBtn svg,
@@ -1242,6 +1264,14 @@
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.2);
   color: rgba(255, 255, 255, 0.75);
+}
+
+/* 固定尺寸的纯图标按钮不需要全局文字按钮内边距，避免 flex 将图标横向压缩。 */
+:is(.actBtn, .iconBtn, .pickerAction, .send, .tool) {
+  padding: 0;
+}
+:is(.actBtn, .capsuleSend, .iconBtn, .pickerAction, .send, .tool) > svg {
+  flex: none;
 }
 
 /* 图标描边并入全站 1.2 CSS px 口径（R376）。类名经 CSS module 哈希，全局样式表选不到。

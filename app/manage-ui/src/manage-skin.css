@@ -727,7 +727,7 @@ header.page-head {
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-compact);
   background: var(--ui-surface-1);
-  box-shadow: var(--ui-shadow-hover);
+  box-shadow: var(--ui-floating-surface-shadow);
 }
 
 .cron-menu-item {
@@ -749,7 +749,8 @@ header.page-head {
 .management-page.cron-page .table-wrap {
   width: 100%;
   max-width: 100%;
-  padding: 8px 16px;
+  --cron-table-inset: 8px;
+  padding: var(--cron-table-inset) 16px;
   overflow-x: auto;
   background: var(--ui-surface-1);
   border: 0;
@@ -787,11 +788,14 @@ header.page-head {
 }
 
 .management-page.cron-page .cron-table th {
+  anchor-name: --cron-heading;
   position: sticky;
   top: 0;
   z-index: 1;
   padding-block: 11px;
   background: var(--ui-surface-1);
+  /* Cover the padding above the sticky headings as the first row passes behind. */
+  box-shadow: 0 calc(-1 * var(--cron-table-inset)) var(--ui-surface-1);
   color: var(--cron-secondary);
   font-size: 12px;
   font-weight: 600;

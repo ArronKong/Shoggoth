@@ -1,8 +1,9 @@
+import { IconClose } from "../../components/ActionIcons";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { getCronModels } from "../../api/client";
 import { usePageCache } from "../../lib/usePageCache";
-import type { BackendCronKind, CronModelChoice, UnifiedModel } from "../../types";
+import type { BackendCronKind, CronModelChoice, CronModels, UnifiedModel } from "../../types";
 import ChatModelMenu, { type ModelMenuChoice } from "../ChatModelMenu";
 
 export function openClawModelReference(id: string, provider?: string): string {
@@ -34,24 +35,35 @@ function findInheritedModel(models: ModelMenuChoice[], selection: CronModelChoic
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function CronTaskModelField({ backendId, agentId, kind, value, defaultModelHint, onChange, disabled }: {
+export function CronTaskModelField({ backendId, agentId, kind, value, defaultModelHint, onChange, disabled, allowedBindingIds, catalog, label, popupBoundary }: {
   backendId: string;
   agentId: string;
   kind?: BackendCronKind;
   value: CronModelChoice | null;
   defaultModelHint?: string;
+  /** A background follow-up can only use bindings with tool-free generation. */
+  allowedBindingIds?: string[];
+  /** Session-scoped callers provide their own catalog instead of reading task defaults. */
+  catalog?: { data: CronModels; error: boolean; refresh: () => void };
+  label?: string;
+  popupBoundary?: React.ComponentProps<typeof ChatModelMenu>["popupBoundary"];
   onChange: (value: CronModelChoice | null) => void;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const labelId = useId();
   const ready = Boolean(backendId && agentId && kind);
-  const { data, loading, error, refresh } = usePageCache(
+  const cache = usePageCache(
     `cron-models:${JSON.stringify([backendId, agentId])}`,
     () => getCronModels(backendId, agentId),
-    { enabled: ready, staleTime: 15_000, loadingOnEmptyRefresh: true },
+    { enabled: ready && !catalog, staleTime: 15_000, loadingOnEmptyRefresh: true },
   );
-  const models: ModelMenuChoice[] = ready ? data?.models.map(model => ({ ...model, provider: model.provider ?? undefined })) ?? [] : [];
+  const data = catalog ? catalog.data : cache.data;
+  const loading = !catalog && cache.loading;
+  const allowed = (id?: string) => !allowedBindingIds || !!id && allowedBindingIds.includes(id);
+  const models: ModelMenuChoice[] = ready ? data?.models
+    .filter(model => allowed("bindingId" in model ? model.bindingId : undefined))
+    .map(model => ({ ...model, provider: model.provider ?? undefined })) ?? [] : [];
   const inherited = ready ? data?.defaultSelection : undefined;
   const inheritedModel = findInheritedModel(models, inherited, kind);
   const inheritedName = inheritedModel?.name || inherited?.model || defaultModelHint;
@@ -63,7 +75,7 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
   const provider = value && "provider" in value ? value.provider : current?.provider;
   return (
     <div className="field">
-      <span className="field-label" id={labelId}>{t("cronForm.taskModelLabel")}</span>
+      <span className="field-label" id={labelId}>{label ?? t("cronForm.taskModelLabel")}</span>
       <div className="cron-model-picker">
         <ChatModelMenu
           key={JSON.stringify([backendId, agentId])}
@@ -72,13 +84,14 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
           activeProvider={provider}
           activeBindingId={native?.bindingId ?? current?.bindingId}
           activeModelProviderRef={native?.modelProviderRef ?? current?.modelProviderRef}
-          runtimeGroups={ready ? data?.runtimes : undefined}
+          runtimeGroups={ready ? data?.runtimes?.filter(group => allowed(group.bindingId)) : undefined}
           labelledBy={labelId}
           triggerLabel={!ready ? t("cronForm.modelSelectAgent") : !value ? defaultLabel : undefined}
+          emptyLabel={allowedBindingIds && value ? t("chat.followUp.tracking.inheritModel") : undefined}
           disabled={disabled || !ready}
           loading={ready && loading}
-          loadError={Boolean(error)}
-          onRefresh={() => { if (!loading) void refresh().catch(() => {}); }}
+          loadError={catalog ? catalog.error : Boolean(cache.error)}
+          onRefresh={catalog?.refresh ?? (() => { if (!loading) void cache.refresh().catch(() => {}); })}
           onSelect={(model, source, bindingId, modelProviderRef) => {
             const usesDefault = inheritedModel?.id === model && inheritedModel.provider === source
               && inheritedModel.bindingId === bindingId && inheritedModel.modelProviderRef === modelProviderRef;
@@ -89,6 +102,7 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
             else onChange({ model, provider: source });
           }}
           portalInDialog
+          popupBoundary={popupBoundary}
         />
       </div>
     </div>
@@ -185,7 +199,7 @@ export function OpenClawFallbackPicker({ models, loading, value, onChange }: {
       {refs.map((reference) => (
         <span className="cron-model-chip" key={reference}>
           <span>{reference}</span>
-          <button type="button" onClick={() => remove(reference)} aria-label={t("cronForm.modelRemove", { model: reference })}>×</button>
+          <button type="button" onClick={() => remove(reference)} aria-label={t("cronForm.modelRemove", { model: reference })}><IconClose size={14} /></button>
         </span>
       ))}
       <div className="cron-model-picker">

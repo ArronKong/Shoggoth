@@ -118,6 +118,9 @@ function portablePath(relativePath) {
 function minimalAuthorityPathDisposition(relativePath) {
   const parts = relativePath.split(path.sep);
   const [root] = parts;
+  // Discardable receipts and uncommitted copies can be rebuilt from the
+  // original snapshot paths after restore, including on a different volume.
+  if (root === ".storage-optimization-v1") return "exclude";
   if (root === "temporary-secrets") return "exclude";
   if (root === "agents" && parts.length === 3
     && /^native-memory-semantic\.sqlite(?:-(?:wal|shm|journal))?$/u.test(parts[2])) return "exclude";
@@ -1125,6 +1128,10 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
       nativeMcpRestore = quarantineNativeMcpRegistryForRestore({ paths: restoredPaths });
       fsyncFile(restoredPaths.nativeMcpRegistryPath);
     }
+    if (verified.manifest.entries.some(entry => entry.path === "native-extensions-v1")) {
+      const { NativeExtensionService } = require("./native-extension-service");
+      new NativeExtensionService({ paths: { ...paths, stateDir: staging } }).revokeRestoredGrants();
+    }
     if (verified.manifest.entries.some(entry => entry.type === "file" && entry.path === "apple-device-policy.json")) {
       const restoredPaths = { ...paths, stateDir: staging };
       require("./apple-device-restore").quarantineAppleDevicePolicyForRestore({ paths: restoredPaths });
@@ -1132,7 +1139,7 @@ function restoreAuthorityBackup({ paths, backupId, destinationStateDir }) {
     }
     const { ConditionWatchStore, WATCH_DB } = require("./condition-watch-store");
     if (verified.manifest.entries.some(entry => entry.type === "file" && entry.path === WATCH_DB)) {
-      const watches = new ConditionWatchStore({ paths: { ...paths, stateDir: staging } }).open();
+      const watches = new ConditionWatchStore({ paths: { ...paths, stateDir: staging }, upgradeFollowUps: false }).open();
       try { watches.recover({ restore: true }); } finally { watches.close(); }
       fsyncFile(path.join(staging, WATCH_DB));
     }
