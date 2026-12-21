@@ -51,7 +51,7 @@ function exactObject(value, allowed, required = allowed) {
     || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const keys = Object.keys(value);
   return keys.every((key) => allowed.includes(key))
-    && required.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+    && required.every((key) => Object.hasOwn(value, key));
 }
 
 function wellFormedString(value, maxBytes) {
@@ -307,7 +307,7 @@ class CodexRuntimeHost {
       && prepared.runtimeConfig.provider.kind !== "chatgpt") this.nativeAuthEligible = false;
     const explicitSpawnEnv = this.options.spawnEnv || {};
     for (const key of Object.keys(preparedSpawnEnv)) {
-      if (Object.prototype.hasOwnProperty.call(explicitSpawnEnv, key)
+      if (Object.hasOwn(explicitSpawnEnv, key)
         && explicitSpawnEnv[key] !== preparedSpawnEnv[key]) {
         throw runtimeError("CODEX_RUNTIME_PREPARE_INVALID", "Codex runtime environment conflicts");
       }

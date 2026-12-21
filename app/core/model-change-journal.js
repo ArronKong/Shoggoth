@@ -202,20 +202,20 @@ function validatePublicModel(value, label) {
   }
   assertRequiredString(value.id, `${label}.id`);
   for (const field of ["name", "provider", "backendId", "profile", "acpProviderRef"]) {
-    if (Object.prototype.hasOwnProperty.call(value, field) && value[field] !== null) {
+    if (Object.hasOwn(value, field) && value[field] !== null) {
       assertRequiredString(value[field], `${label}.${field}`);
     }
   }
   for (const field of ["contextWindow", "maxTokens"]) {
-    if (Object.prototype.hasOwnProperty.call(value, field)
+    if (Object.hasOwn(value, field)
       && (!Number.isSafeInteger(value[field]) || value[field] <= 0)) {
       throw schemaError(`${label}.${field} 必须是正安全整数`);
     }
   }
-  if (Object.prototype.hasOwnProperty.call(value, "reasoning") && typeof value.reasoning !== "boolean") {
+  if (Object.hasOwn(value, "reasoning") && typeof value.reasoning !== "boolean") {
     throw schemaError(`${label}.reasoning 必须是布尔值`);
   }
-  if (Object.prototype.hasOwnProperty.call(value, "pricing")) {
+  if (Object.hasOwn(value, "pricing")) {
     if (!isPlainObject(value.pricing)) throw schemaError(`${label}.pricing 必须是普通对象`);
     for (const [key, amount] of Object.entries(value.pricing)) {
       if (!PRICING_FIELDS.has(key) || !Number.isFinite(amount)) {
@@ -229,7 +229,7 @@ function validatePublicModel(value, label) {
 /** modelDiff 固定为 before/after 两个公共模型快照，create/delete 可使用 null。 */
 function validateModelDiff(modelDiff, label = "modelDiff") {
   if (modelDiff === null) return;
-  const fields = Object.prototype.hasOwnProperty.call(modelDiff, "profiles")
+  const fields = Object.hasOwn(modelDiff, "profiles")
     ? ["before", "after", "profiles"]
     : ["before", "after"];
   assertExactKeys(modelDiff, fields, label);
@@ -258,7 +258,7 @@ function validateModelDiff(modelDiff, label = "modelDiff") {
 /** Provider 更新只持久化变更前后公开配置摘要，禁止 URL 或凭证进入 journal。 */
 function validateProviderDiff(providerDiff, label = "providerDiff") {
   if (providerDiff === null) return;
-  const fields = Object.prototype.hasOwnProperty.call(providerDiff, "profiles")
+  const fields = Object.hasOwn(providerDiff, "profiles")
     ? ["beforeDigest", "afterDigest", "profiles"]
     : ["beforeDigest", "afterDigest"];
   assertExactKeys(providerDiff, fields, label);
@@ -961,7 +961,7 @@ function createModelChangeJournal(filePath, {
       assertSafeJson(patch, "setStage patch");
       return mutate((next) => {
         const entry = requireOperation(next, operationId);
-        if (Object.prototype.hasOwnProperty.call(patch, "commitState")) {
+        if (Object.hasOwn(patch, "commitState")) {
           if (!COMMIT_STATES.includes(patch.commitState)) throw schemaError("commitState 不受支持");
           const before = COMMIT_STATES.indexOf(entry.commitState);
           const after = COMMIT_STATES.indexOf(patch.commitState);
@@ -969,13 +969,13 @@ function createModelChangeJournal(filePath, {
             throw new ModelChangeJournalError("journal_transition", "commitState 只能单向逐级推进", { status: 409 });
           }
         }
-        if (Object.prototype.hasOwnProperty.call(patch, "status") && !ALL_STATUSES.has(patch.status)) {
+        if (Object.hasOwn(patch, "status") && !ALL_STATUSES.has(patch.status)) {
           throw schemaError("status 不受支持");
         }
-        if (Object.prototype.hasOwnProperty.call(patch, "createdProvider") && typeof patch.createdProvider !== "boolean") {
+        if (Object.hasOwn(patch, "createdProvider") && typeof patch.createdProvider !== "boolean") {
           throw schemaError("createdProvider 必须是布尔值");
         }
-        if (Object.prototype.hasOwnProperty.call(patch, "secretStep")) assertRequiredString(patch.secretStep, "secretStep");
+        if (Object.hasOwn(patch, "secretStep")) assertRequiredString(patch.secretStep, "secretStep");
         Object.assign(entry, cloneJson(patch), { stage, updatedAt: now() });
         validateEntry(entry);
         return entry;

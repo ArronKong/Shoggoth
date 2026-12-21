@@ -44,7 +44,7 @@ function bootstrapFailure(code, cause) {
 function bootstrapFailureCode(error) {
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, "code");
-    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, "value")
+    return descriptor && Object.hasOwn(descriptor, "value")
       && PUBLIC_BOOTSTRAP_FAILURE_CODES.has(descriptor.value)
       ? descriptor.value : "BOOTSTRAP_FAILED";
   } catch {

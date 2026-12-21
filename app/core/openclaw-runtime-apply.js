@@ -217,7 +217,7 @@ function createOpenClawRuntimeApply({
       const matchesContent = (model) => {
         if (!model || typeof model !== "object") return false;
         for (const field of ["name", "contextWindow", "maxTokens", "reasoning"]) {
-          if (Object.prototype.hasOwnProperty.call(safeSpec?.model || {}, field)
+          if (Object.hasOwn(safeSpec?.model || {}, field)
             && model[field] !== safeSpec.model[field]) return false;
         }
         return true;

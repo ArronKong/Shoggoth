@@ -115,7 +115,7 @@ class KanbanProjectStore {
     if (!key) throw new Error("project key is required");
     if (key === "default") throw new Error("Default 项目不能删除");
     const state = structuredClone(this._load());
-    let changed = Object.prototype.hasOwnProperty.call(state.projects, key);
+    let changed = Object.hasOwn(state.projects, key);
     delete state.projects[key];
     for (const [identity, boundProject] of Object.entries(state.taskProjects)) {
       if (boundProject !== key) continue;
@@ -131,7 +131,7 @@ class KanbanProjectStore {
     const key = normalizeProjectKey(projectKey, "");
     if (!backendId || !taskId || !key) throw new Error("task project binding is invalid");
     const state = structuredClone(this._load());
-    if (!Object.prototype.hasOwnProperty.call(state.taskProjects, identity)
+    if (!Object.hasOwn(state.taskProjects, identity)
       && Object.keys(state.taskProjects).length >= MAX_TASK_BINDINGS) {
       throw new Error("too many kanban task bindings");
     }
@@ -142,7 +142,7 @@ class KanbanProjectStore {
   removeTaskBinding(backendId, taskId) {
     const identity = taskIdentity(backendId, taskId);
     const state = structuredClone(this._load());
-    if (!Object.prototype.hasOwnProperty.call(state.taskProjects, identity)) return;
+    if (!Object.hasOwn(state.taskProjects, identity)) return;
     delete state.taskProjects[identity];
     this._write(state);
   }

@@ -34,7 +34,7 @@ function ownDataObject(value) {
   return Reflect.ownKeys(value).every((key) => {
     if (typeof key !== "string") return false;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
   });
 }
 
@@ -49,7 +49,7 @@ function text(value, fallback = "", maxBytes = MAX_TEXT_BYTES) {
 
 function exactKeys(value, keys) {
   return ownDataObject(value) && Object.keys(value).length === keys.length
-    && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+    && keys.every((key) => Object.hasOwn(value, key));
 }
 
 function deepFreeze(value) {
@@ -132,7 +132,7 @@ function normalizeFields(schema) {
     || requiredValues.some((value) => !safeString(value, 128))) throw interactionError();
   const required = new Set(requiredValues);
   if (required.size !== requiredValues.length
-    || [...required].some((id) => !Object.prototype.hasOwnProperty.call(schema.properties, id))) {
+    || [...required].some((id) => !Object.hasOwn(schema.properties, id))) {
     throw interactionError();
   }
   const ids = new Set();
@@ -286,8 +286,8 @@ function normalizeInteractiveRequestV1(input) {
     try {
       encodedPayloadBytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
     } catch {}
-    const reasonPresent = Object.prototype.hasOwnProperty.call(payload, "reason");
-    const messagePresent = Object.prototype.hasOwnProperty.call(payload, "message");
+    const reasonPresent = Object.hasOwn(payload, "reason");
+    const messagePresent = Object.hasOwn(payload, "message");
     const nativeOptions = Object.hasOwn(payload, "approvalOptions") ? payload.approvalOptions : undefined;
     const detailCannotBeRendered = payload.redacted === true || invalidDetails
       || (nativeOptions !== undefined && !validInteractiveApprovalOptions(nativeOptions))
@@ -386,7 +386,7 @@ function validateInteractiveResponseV1(request, response) {
   }
   const answers = {};
   for (const field of request.fields) {
-    const hasValue = Object.prototype.hasOwnProperty.call(response.answers, field.id);
+    const hasValue = Object.hasOwn(response.answers, field.id);
     if (!hasValue) {
       if (field.required) throw interactionError("INTERACTION_RESPONSE_INVALID");
       continue;

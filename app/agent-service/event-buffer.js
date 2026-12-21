@@ -37,7 +37,7 @@ function cloneJsonValue(value, ancestors = new Set(), location = "payload") {
         throw invalidEvent(`${location} 数组描述符不可读取`);
       }
       const length = lengthDescriptor
-        && Object.prototype.hasOwnProperty.call(lengthDescriptor, "value")
+        && Object.hasOwn(lengthDescriptor, "value")
         ? lengthDescriptor.value : -1;
       if (!Number.isSafeInteger(length) || length < 0 || keys.length !== length + 1
         || keys.some((key) => key !== "length"
@@ -51,7 +51,7 @@ function cloneJsonValue(value, ancestors = new Set(), location = "payload") {
           throw invalidEvent(`${location}[${index}] 描述符不可读取`);
         }
         if (!descriptor || descriptor.enumerable !== true
-          || !Object.prototype.hasOwnProperty.call(descriptor, "value")) {
+          || !Object.hasOwn(descriptor, "value")) {
           throw invalidEvent(`${location}[${index}] 使用 accessor 或 sparse 项`);
         }
         clone.push(cloneJsonValue(descriptor.value, ancestors, `${location}[${index}]`));

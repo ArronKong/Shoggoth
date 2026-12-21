@@ -222,10 +222,10 @@ function createHermesModelChange({
           provider: {
             ...provider,
             ...(safeSpec.patch?.clearBaseUrl === true ? { base_url: "" } : {}),
-            ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "baseUrl")
+            ...(Object.hasOwn(safeSpec.patch || {}, "baseUrl")
               ? { base_url: safeSpec.patch.baseUrl }
               : {}),
-            ...(Object.prototype.hasOwnProperty.call(safeSpec.patch || {}, "api")
+            ...(Object.hasOwn(safeSpec.patch || {}, "api")
               ? { api_mode: safeSpec.patch.api }
               : {}),
           },
@@ -324,7 +324,7 @@ function createHermesModelChange({
         return backend._hermesModelEntries(provider?.models).some((model) => {
           if (model.id !== safeSpec.model?.id) return false;
           // Hermes 当前只持久化 ID 与 context_length；验证必须覆盖全部受支持普通字段。
-          if (Object.prototype.hasOwnProperty.call(safeSpec.model || {}, "contextWindow")) {
+          if (Object.hasOwn(safeSpec.model || {}, "contextWindow")) {
             return Number(model.context_length || model.contextLength) === Number(safeSpec.model.contextWindow);
           }
           return true;
@@ -544,7 +544,7 @@ function createHermesModelChange({
         ? models.find((model) => model.id === safeSpec.model.id)
         : null;
       const targetMatches = !!target && (
-        !Object.prototype.hasOwnProperty.call(safeSpec.model || {}, "contextWindow")
+        !Object.hasOwn(safeSpec.model || {}, "contextWindow")
         || Number(target.context_length || target.contextLength) === Number(safeSpec.model.contextWindow)
       );
       return {
@@ -682,7 +682,7 @@ function createHermesModelChange({
           ? entry.modelDiff.profiles.find((item) => item.profile === row.profile)?.before
           : beforeModel;
         return row.targetModel?.id === profileBefore?.id
-          && (!Object.prototype.hasOwnProperty.call(profileBefore || {}, "contextWindow")
+          && (!Object.hasOwn(profileBefore || {}, "contextWindow")
             || Number(row.targetModel?.contextWindow) === Number(profileBefore.contextWindow));
       })();
     if (state.rows.some((row) => row.targetExists && !row.targetMatches && !matchesBefore(row))) {

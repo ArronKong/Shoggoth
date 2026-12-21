@@ -128,7 +128,7 @@ class GrokBuildRuntimePool {
   _get(binding, options) {
     const id = binding.runtimeProfileId;
     const accountId = binding.runtimeAccountId;
-    const controlInstance = !Object.prototype.hasOwnProperty.call(options, "workspace");
+    const controlInstance = !Object.hasOwn(options, "workspace");
     const workspace = controlInstance ? null : normalizeGrokBuildWorkspace(options.workspace);
     let executionRunId;
     try { executionRunId = executionRunIdForPool(options); } catch (error) { return Promise.reject(error); }

@@ -307,8 +307,8 @@ class CodexJsonlRpcClient {
       this._fail(rpcError("RPC_INVALID_MESSAGE", "Codex protocol message must be an object"));
       return;
     }
-    const hasId = Object.prototype.hasOwnProperty.call(message, "id");
-    const hasMethod = Object.prototype.hasOwnProperty.call(message, "method");
+    const hasId = Object.hasOwn(message, "id");
+    const hasMethod = Object.hasOwn(message, "method");
     if (hasId && !hasMethod) {
       this._handleResponse(message);
       return;
@@ -362,8 +362,8 @@ class CodexJsonlRpcClient {
       ));
       return;
     }
-    const hasResult = Object.prototype.hasOwnProperty.call(message, "result");
-    const hasError = Object.prototype.hasOwnProperty.call(message, "error");
+    const hasResult = Object.hasOwn(message, "result");
+    const hasError = Object.hasOwn(message, "error");
     if (hasResult === hasError) {
       this._fail(rpcError("RPC_INVALID_RESPONSE", "Codex response must contain exactly one result or error"));
       return;

@@ -68,7 +68,7 @@ function clone(value) {
 }
 
 function own(value, key) {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return Object.hasOwn(value, key);
 }
 
 function safeOwnDataValue(target, property) {

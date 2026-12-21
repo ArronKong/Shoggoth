@@ -159,7 +159,7 @@ function TrajectoryIcon({ name, size = 16 }: { name: IconName; size?: number }):
 
 // 未匹配工具与 execute 共用终端轮廓；工具分类与状态仍由时间线保留。
 export function TrajGlyph({ kind }: { kind: string }): ReactNode {
-  const name = Object.prototype.hasOwnProperty.call(SHAPES, kind) ? kind as IconName : "execute";
+  const name = Object.hasOwn(SHAPES, kind) ? kind as IconName : "execute";
   return <TrajectoryIcon name={name} />;
 }
 

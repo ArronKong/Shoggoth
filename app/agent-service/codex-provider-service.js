@@ -32,7 +32,7 @@ function providerError(code, message) {
 }
 
 function own(value, key) {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return Object.hasOwn(value, key);
 }
 
 function assertNoFields(input, fields) {

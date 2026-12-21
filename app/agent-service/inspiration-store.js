@@ -37,7 +37,7 @@ const OPERATION_FIELDS = Object.freeze(["fingerprint", "type", "id"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const clone = (value) => value == null ? value : structuredClone(value);
-const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+const own = (value, key) => Object.hasOwn(value, key);
 const validId = (value) => typeof value === "string" && ID.test(value);
 const time = (value) => Number.isSafeInteger(value) && value >= 0;
 const exact = (value, fields) => value && typeof value === "object" && !Array.isArray(value)

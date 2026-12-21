@@ -95,7 +95,7 @@ class ClaudeCodeRuntimePool {
     try { binding = poolBinding(value); } catch (error) { return Promise.reject(error); }
     const id = binding.runtimeProfileId;
     const accountId = binding.runtimeAccountId;
-    const controlInstance = !Object.prototype.hasOwnProperty.call(options, "workspace");
+    const controlInstance = !Object.hasOwn(options, "workspace");
     const workspace = controlInstance ? null : normalizeClaudeCodeWorkspace(options.workspace);
     let executionRunId;
     try { executionRunId = executionRunIdForPool(options); } catch (error) { return Promise.reject(error); }

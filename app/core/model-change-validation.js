@@ -232,7 +232,7 @@ function stableJson(value) {
 
 /** 计算 safeSpec 的稳定 SHA-256 摘要，并防止凭证进入可记录对象。 */
 function modelChangeRequestDigest(spec) {
-  if (spec && Object.prototype.hasOwnProperty.call(spec, "apiKey")) {
+  if (spec && Object.hasOwn(spec, "apiKey")) {
     throw new ModelChangeError("secret_in_safe_spec", "safeSpec 不得包含凭证", { status: 500 });
   }
   return createHash("sha256").update(stableJson(spec)).digest("hex");

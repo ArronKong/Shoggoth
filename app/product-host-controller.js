@@ -46,13 +46,13 @@ function ownDataObject(value) {
   if (Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
   return Object.keys(value).every((key) => {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
+    return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
   });
 }
 
 function exactObject(value, fields) {
   return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
+    && fields.every((field) => Object.hasOwn(value, field));
 }
 
 function data(value, key) {
@@ -85,7 +85,7 @@ function baseUrlHost(value) {
 }
 
 function projectSafeProvider(value) {
-  const hasModels = ownDataObject(value) && Object.prototype.hasOwnProperty.call(value, "models");
+  const hasModels = ownDataObject(value) && Object.hasOwn(value, "models");
   const fields = [
     "id", "kind", "name", "baseUrl", "model", "credentialRef", "headers",
     "awsRegion", "awsProfile", "validationStatus", ...(hasModels ? ["models"] : []),
@@ -348,7 +348,7 @@ function createProductHostController(options = {}) {
   async function profileAndAuth(profileId = null) {
     const profile = await configurableProfile(profileId);
     const auth = await serviceRequest("auth.read", { runtimeProfileId: profile.runtimeProfileId });
-    if (!ownDataObject(auth) || !Object.prototype.hasOwnProperty.call(auth, "account")) {
+    if (!ownDataObject(auth) || !Object.hasOwn(auth, "account")) {
       throw hostError("HOST_AUTH_RESPONSE_INVALID", "Account authority response is invalid");
     }
     const account = data(auth, "account");
