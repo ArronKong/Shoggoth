@@ -680,12 +680,18 @@ class RemoteMcpClient {
     if (response.status === 401 || response.status === 403) {
       await this.oauth?.noteUnauthorized?.(this.spec.id, response);
       void response.body?.cancel().catch(() => {});
-      if (response.status === 401 && this.oauth && ["oauth-dcr", "oauth-client"].includes(this.spec.auth?.kind)) {
+      if (response.status === 401 && !retried && this.oauth && ["oauth-dcr", "oauth-client"].includes(this.spec.auth?.kind)) {
         try {
           await this.oauth.authorization(this.spec.id, { forceRefresh: true });
           // Only read-only negotiation/listing can be replayed. A tools/call is never sent twice.
-          if (!business && !retried && (!message || ["initialize", "server/discover", "tools/list"].includes(message.method))) return this._fetch(input, init, true);
-        } catch {}
+          if (!business && (!message || ["initialize", "server/discover", "tools/list"].includes(message.method))) return this._fetch(input, init, true);
+        } catch (error) {
+          // An interrupted refresh during a readiness check is not a sign-out.
+          // Already dispatched business calls still have an unknown outcome.
+          if ((!business || checkingAccount) && Object.hasOwn(CONNECTOR_PUBLIC_MESSAGES, error?.code)) {
+            throw clientError(error.code, CONNECTOR_PUBLIC_MESSAGES[error.code]);
+          }
+        }
       }
       if (checkingAccount && response.status === 403) throw clientError("MCP_SERVER_ACCESS_DENIED", CONNECTOR_PUBLIC_MESSAGES.MCP_SERVER_ACCESS_DENIED);
       throw business && !checkingAccount

@@ -90,8 +90,10 @@ function ComposioWatchRequests({ agentId, sessionKey, visible }: {
         await cancelComposioWatchCard({ ...owner, setupId });
         if (!controller.signal.aborted) setItems(current => current.filter(item => item.setupId !== setupId));
       } else {
+        const account = selectedAccount(card);
+        if (card.status === "chooseAccount" && !account) return;
         const next = await startComposioWatchCard({ ...owner, setupId,
-          ...(card.status === "chooseAccount" && { accountId: choices[setupId] }),
+          ...(account && { accountId: account.id }),
         });
         if (controller.signal.aborted) return;
         started.current.add(setupId);
@@ -109,32 +111,44 @@ function ComposioWatchRequests({ agentId, sessionKey, visible }: {
     }
   }
 
+  function selectedAccount(card: ComposioWatchCard) {
+    if (card.status !== "chooseAccount") return;
+    if (card.toolkit === "agently-mail" && card.accounts?.length === 1) return card.accounts[0];
+    return card.accounts?.find(account => account.id === choices[card.setupId]);
+  }
+
   if (!visible || !items.length) return null;
   return <div className={s.requestList} data-composio-watch-requests aria-label={tr("title")}>
     {items.map(card => {
-      const name = card.toolkit === "gmail" ? "Gmail" : "GitHub";
+      const mail = card.toolkit === "agently-mail";
+      const name = mail ? "Agent Mail" : card.toolkit === "gmail" ? "Gmail" : "GitHub";
+      const choosing = card.status === "chooseAccount";
+      const account = selectedAccount(card);
+      const single = mail && card.accounts?.length === 1;
       const connecting = card.status === "connecting" || card.status === "continuing";
-      const error = errors[card.setupId] || (card.errorCode && formatMcpError({ code: card.errorCode }, t));
+      const error = errors[card.setupId] || (mail && card.errorCode === "MCP_REQUEST_ACCESS_DENIED"
+        ? tr("mailUnavailable") : card.errorCode && formatMcpError({ code: card.errorCode }, t));
       const action = card.status === "ready" ? "connect" : card.status === "failed" ? "retry"
-        : card.status === "chooseAccount" ? "useAccount" : card.authorizationUrl ? "openBrowser" : null;
+        : choosing ? mail ? "allowMail" : "useAccount" : card.authorizationUrl ? "openBrowser" : null;
       return <section key={card.setupId} className={`${s.requestCard} ${s.requestConnection}`}>
         <McpConnectorIcon name={name} identity={card.toolkit} iconId={card.toolkit} />
         <div className={s.requestIdentity}>
           <h3>{t("mcpConnectors.composioWatch.accountTitle", { name })}</h3>
-          <p role="status">{tr(card.status)}</p>
+          {choosing && single && <bdi>{account?.name}</bdi>}
+          <p role="status">{tr(choosing && mail ? card.accounts?.length ? "mailEvents" : "mailUnavailable" : card.status)}</p>
         </div>
         <div className={s.requestActions}>
           {action && <button type="button" className="btn-secondary btn-sm"
-            disabled={Boolean(busyId) || (card.status === "chooseAccount" && !choices[card.setupId])}
+            disabled={Boolean(busyId) || (choosing && !account)}
             onClick={() => card.authorizationUrl ? openAuthorization(card) : void update(card)}>
             {tr(busyId === card.setupId ? "connecting" : action)}
           </button>}
           {!connecting && <button type="button" className={s.textButton} disabled={Boolean(busyId)}
             onClick={() => void update(card, true)}>{tr("cancel")}</button>}
         </div>
-        {card.status === "chooseAccount" && <label className={`${s.field} ${s.requestError}`}>
+        {choosing && !single && !!card.accounts?.length && <label className={`${s.field} ${s.requestError}`}>
           <span>{tr("account")}</span>
-          <select value={choices[card.setupId] || ""} onChange={event => {
+          <select value={account?.id || ""} onChange={event => {
             const value = event.target.value;
             setChoices(current => ({ ...current, [card.setupId]: value }));
           }}>

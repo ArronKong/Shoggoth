@@ -46,13 +46,13 @@ export function PageReaderLayout({ dialog, title, heading = title, actions, refr
     return <Modal {...dialog} variant="reader" title={heading} bodyClassName={styles.readerBody} actions={actions}>{children}</Modal>;
   }
   return (
-    <section className={styles.pinnedReader} aria-label={title}>
+    <section className={styles.pinnedReader} data-pinned-reader aria-label={title}>
       {refreshControl}
       <header className={styles.pinnedHeader}>
         <h1>{heading}</h1>
         <div className={styles.readerActions}>{actions}</div>
       </header>
-      {children}
+      <div className={styles.readerBody}>{children}</div>
     </section>
   );
 }

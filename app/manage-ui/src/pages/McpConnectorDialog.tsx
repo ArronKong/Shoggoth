@@ -45,6 +45,7 @@ const googleWorkspaceCopy = {
     choosingFile: "请选择从 Google 下载的 JSON 文件。",
     signingIn: "正在准备 Google 授权…", waitingForConsent: "请在浏览器完成 Google 授权。授权后会自动连接。",
     signedIn: "已检测到本机的 Google 授权。", checking: "正在连接 Google Workspace…",
+    gmailSendMissing: "已登录 Google，尚未授权 Gmail 发信。如需发信，请在「其他设置」中选择「授权读写权限」。",
     advanced: "其他设置", enable: "在 Google Cloud 启用全部 17 个 API",
     check: "重新检测并连接",
     errors: {
@@ -70,6 +71,7 @@ const googleWorkspaceCopy = {
     choosingFile: "Select the JSON file you downloaded from Google.",
     signingIn: "Preparing Google authorization…", waitingForConsent: "Finish authorization in your browser. Shoggoth will connect automatically.",
     signedIn: "A local Google authorization was found.", checking: "Connecting Google Workspace…",
+    gmailSendMissing: "Signed in to Google. To send email with Gmail, choose “Authorize write access” under “More settings”.",
     advanced: "More settings", enable: "Enable all 17 APIs in Google Cloud",
     check: "Check and connect again",
     errors: {
@@ -158,7 +160,7 @@ function GoogleWorkspaceSetup({ locked, connectOnOpen, connect }: {
 
   const problem = error || (errorCode && { code: errorCode });
   const code = (problem as { code?: keyof typeof copy.errors } | undefined)?.code;
-  const hint = phase ? tr(phase) : state === "signedIn" ? tr(locked ? "checking" : "signedIn") : undefined;
+  const hint = phase ? tr(phase) : state === "signedIn" ? tr(locked ? "checking" : status?.gmailSendMissing ? "gmailSendMissing" : "signedIn") : undefined;
   const personal = <a href="https://console.cloud.google.com/auth/overview/personal?apis=ws%2Cwsmcp%2Ctasksmcp&amp;clientType=desktop&amp;isAgent=true" target="_blank" rel="noreferrer">{tr("personal")}</a>;
   const disabled = locked || opening || !!phase;
   return <div className={s.desktopConnection}>
@@ -491,7 +493,21 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
     }).catch(error => { if (active) setError(formatMcpError(error, t)); }).finally(() => { polling = false; }); }, 1500);
     return () => { active = false; clearInterval(timer); };
   }, [signIn?.signInId, signIn?.status, signIn?.phase, server?.id]);
-  const act = async (action: () => Promise<void>) => { if (actionLock.current) return; actionLock.current = true; setBusy(true); setError(""); try { await action(); } catch (error) { if (mounted.current) { if ((error as { code?: string })?.code === "MCP_OAUTH_CLIENT_REQUIRED") { setClientRequired(true); setCredentialsOpen(true); } setError((error as Error)?.message === "INVALID_JSON" || error instanceof SyntaxError || (error as { code?: string })?.code === "MCP_IMPORT_INVALID" ? tr("invalidJson") : formatMcpError(error, t)); } } finally { actionLock.current = false; if (mounted.current) setBusy(false); } };
+  const act = async (action: () => Promise<void>) => {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    setError("");
+    setSignIn(previous => previous && ["failed", "expired", "cancelled"].includes(previous.status || previous.phase || "") ? null : previous);
+    try { await action(); }
+    catch (error) {
+      if (!mounted.current) return;
+      const code = (error as { code?: string })?.code;
+      if (code === "MCP_OAUTH_CLIENT_REQUIRED") { setClientRequired(true); setCredentialsOpen(true); }
+      setError((error as Error)?.message === "INVALID_JSON" || error instanceof SyntaxError || code === "MCP_IMPORT_INVALID"
+        ? tr("invalidJson") : formatMcpError(error, t));
+    } finally { actionLock.current = false; if (mounted.current) setBusy(false); }
+  };
   const checkDesktop = () => act(async () => {
     const snapshot = await listMcpConnectors();
     const current = server ? snapshot.servers.find(value => value.id === server.id) : snapshot.servers.find(isFigmaDesktopConnector);
@@ -626,7 +642,11 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
   const ready = server?.status === "ready";
   const preAdd = catalogEntry && !server && !added;
   const setupVisible = !preAdd && (!ready || editing || credentialsOnly);
-  const needsForm = setupFields.length > 0 || ["token", "api-key", "oauth-client", "instance", "endpoint", "local"].includes(recommendation?.setup || "") || !recommendation && !item;
+  const savedOAuth = server?.transport.kind === "remote" && server.auth?.kind === "oauth-dcr";
+  const needsForm = setupFields.length > 0 || ["token", "api-key", "oauth-client", "instance", "endpoint", "local"].includes(recommendation?.setup || "") || !recommendation && !item && !savedOAuth;
+  const lastError = server?.lastCheck?.errorCode;
+  const connectionFailed = server?.status === "failed" && server.transport.kind === "remote" && !!lastError
+    && ["MCP_OAUTH_DNS_BLOCKED", "MCP_SERVER_URL_INVALID", "MCP_SERVER_CONNECTION_FAILED", "MCP_SERVER_TIMEOUT"].includes(lastError);
   const previewIdentity = registryName || item?.registryName;
   const registrySummary = previewIdentity ? mcpRegistrySummary(previewIdentity) : undefined;
   const savedName = server?.name === registryName ? registrySummary?.name || server?.name : server?.name;
@@ -679,7 +699,8 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
   const primaryLabel = verifying ? "flow.verifying" : signingIn ? "flow.waiting" : busy ? "working"
     : notebookChooseFile ? "geminiNotebook.import"
       : notebookApiDisabled && !editing && !notebookManual ? "verify"
-      : geminiNotebook && !managed ? "geminiNotebook.signIn" : needsForm || editing ? "flow.saveConnect"
+      : geminiNotebook && !managed ? "geminiNotebook.signIn" : needsForm || editing || credentialsOpen ? "flow.saveConnect"
+      : connectionFailed ? "verify"
       : isRemote && canSignIn ? "flow.authorize" : "flow.checkConnect";
   const primaryAction = <button type="button" className="btn-dark btn-sm"
     disabled={locked || geminiNotebook && !notebookManual && sharedGoogleClient === undefined || !notebookChooseFile && !useSharedGoogleClient && (recommendationMissingSetup || notebookMissingClient)
@@ -779,8 +800,8 @@ function McpSingleConnectorDialog({ server: initialServer, item, latest, onLates
         </>}
       </>}
       {recommendation?.setupSteps && <ol className={s.setupSteps}>{recommendation.setupSteps.map((step, index) => <li key={index}>{mcpRecommendationText(step, language)}</li>)}</ol>}
-      {server && ["failed", "needsSetup", "disabled"].includes(server.status) && <p className={s.notice}>
-        {tr("failedHint")}{server.lastCheck?.errorCode && !clientRequired && <span> {formatMcpError({ code: server.lastCheck.errorCode }, t)}</span>}
+      {server && ["failed", "needsSetup", "disabled"].includes(server.status) && !signingIn && !verifying && !error && !signIn?.errorCode && !connectionRequest?.error && <p className={s.notice}>
+        {!connectionFailed && tr("failedHint")}{lastError && !clientRequired && <span> {formatMcpError({ code: lastError }, t)}</span>}
         {server.transport.kind !== "remote" && getDesktopOpenLogsFolder() && <>{" "}<button type="button" className={s.textButton} data-reveal-mcp-log={server.id} onClick={() => void getDesktopOpenLogsFolder()?.(`mcp-${sanitizeMcpLogId(server.id)}.log`)}>{tr("revealServerLog")}</button></>}
       </p>}
       {clientRequired && !error && server?.status !== "ready" && <p className={s.notice}>{tr("errors.client")}</p>}

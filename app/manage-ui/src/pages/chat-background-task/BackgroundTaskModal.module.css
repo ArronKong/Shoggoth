@@ -48,3 +48,22 @@
 .composer:global(.chat-composer) { width: 100%; min-height: 0; margin: 0; }
 .composer :global(.chat-composer__bar) { margin-top: 4px; padding-top: 0; }
 .composer :global(.chat-composer__input) { min-height: 48px; max-height: 150px; }
+
+.inline {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.inlineBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 12px;
+}
+.inline .conversation :global(.chat-group) { margin-block: 12px; }
+.inline .conversation :global(.chat-group__stack) { max-width: 100%; }
+.inline .conversation :global(.is-user .chat-group__stack) { max-width: 90%; }

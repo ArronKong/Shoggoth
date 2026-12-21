@@ -35,6 +35,7 @@ function loadTs(relative, customRequire = uiRequire, globals = {}) {
 
 function makeT(locale = "en") {
   const dict = loadTs(`i18n/locales/${locale}.ts`, (name) => {
+    if (name === "../dashboardDesignResources") return loadTs("i18n/dashboardDesignResources.ts");
     if (name === "../productToolLabels") return loadTs("i18n/productToolLabels.ts");
     if (name === "../gatewayErrors.en") return loadTs("i18n/gatewayErrors.en.ts");
     return uiRequire(name);

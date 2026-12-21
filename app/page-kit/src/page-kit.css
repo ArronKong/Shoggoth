@@ -202,6 +202,9 @@
   position: relative;
 }
 
+[data-spk-chat-reader] .spk-page { padding-bottom: 120px; }
+[data-spk-chat-reader] ::highlight(page-excerpts) { background: rgb(20 132 255 / 13%); }
+
 .spk-page--column {
   max-width: var(--spk-page-column-width);
 }
@@ -1419,8 +1422,9 @@
 }
 
 .spk-select-popup {
-  width: var(--anchor-width);
-  max-width: var(--available-width);
+  width: max-content;
+  min-width: min(var(--available-width), max(var(--anchor-width), 144px));
+  max-width: min(var(--available-width), 28rem);
   max-height: min(20rem, var(--available-height));
   padding: 5px;
   overflow-y: auto;
@@ -1436,9 +1440,10 @@
 }
 
 .spk-select-item {
-  display: flex;
+  display: grid;
+  /* Allow for the check even when the longest option is unselected. */
+  grid-template-columns: minmax(0, 1fr) 14px;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   min-height: 32px;
   padding: 4px 10px;

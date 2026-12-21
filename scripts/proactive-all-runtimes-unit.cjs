@@ -123,6 +123,8 @@ for (const runtime of RUNTIMES) {
     for (const text of Object.values(expected.definitions)) assert.ok(context.includes(text));
     for (const text of [expected.user, expected.agent, expected.daily]) assert.ok(context.includes(text));
     assert.match(context, /Frozen permission context/u);
+    assert.equal(context.match(/Apply thoughtful follow-through\./gu)?.length ?? 0,
+      process.env.SHOGGOTH_THOUGHTFUL_FOLLOW_THROUGH === "0" ? 0 : 1);
     assert.equal(f.service.contextSnapshotStore.get(f.profileId, first.contextSnapshotId).report.inputOrigin, "system");
     f.service.proactiveService.respond(first, f.response(first, "A useful reminder.", "Reviewed state A."));
     assert.equal((await f.complete(first, "Private structured response acknowledgement")).state, "published");

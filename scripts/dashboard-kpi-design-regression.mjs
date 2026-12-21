@@ -46,6 +46,14 @@ const trends = aggregateKpiTrendPoints([
 
 assert.deepEqual(Array.from(trends.tokens), [20, 30, 40, 50, 60, 77, 88], "Tokens 曲线只保留最近 7 天并跨后端求和");
 assert.deepEqual(Array.from(trends.costs), [2, 3, 4, 5, 6, 7.7, 8.8], "Cost 曲线必须与 Tokens 共用最近 7 天窗口");
+const pricing = aggregateKpiTrendPoints([{ daily: [
+  { date: "2026-08-07", totalTokens: 10, totalCost: 0, missingCostEntries: 1 },
+  { date: "2026-08-08", totalTokens: 10, totalCost: 0 },
+] }]);
+assert.deepEqual(Array.from(pricing.days, d => d.cost), [null, 0], "Unknown cost must stay distinct from reported zero");
+assert.equal(aggregateKpiTrendPoints([{ incompleteCost: true, daily: [
+  { date: "2026-08-07", totalTokens: 10, totalCost: 0 },
+] }]).days[0].cost, null, "Legacy source with incomplete weekly coverage");
 
 assert.match(page, /aggregateKpiTrendPoints\(usageData\?\.trends/, "趋势必须复用用量分区的数据");
 assert.doesNotMatch(page, /function KpiCostBars\(/, "Today's cost 不应保留独立柱状趋势组件");
@@ -62,4 +70,4 @@ assert.doesNotMatch(css, /\.kpi-cost-bars?\b/, "成本卡不应残留柱图样�
 assert.match(css, /\.tb-cols\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*149px\)\);/s, "Task Board 两列必须按最新 Figma 保持 149px");
 assert.match(css, /\.tb-row\s*\{[^}]*gap:\s*4px;/s, "Task Board 头像与名称必须按最新 Figma 保持 4px 间距");
 
-console.log("dashboard-kpi-design-regression: 13/13 passed");
+console.log("dashboard-kpi-design-regression: passed");

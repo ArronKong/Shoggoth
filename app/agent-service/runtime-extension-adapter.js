@@ -146,8 +146,9 @@ class RuntimeExtensionAdapter {
     ensurePrivateDirectoryTree(home, this.paths.trustedRoot);
     const workspace = options.workspace ?? home;
     if (!path.isAbsolute(workspace) || !fs.statSync(workspace).isDirectory()) throw error("RUNTIME_WORKSPACE_INVALID");
-    let child, socket, close, rpc, token = null, resolveClosed, stopping = null;
-    const terminated = new Promise(resolve => { resolveClosed = resolve; });
+    let child, socket, close, rpc, token = null, resolveClosed, rejectClosed, stopping = null;
+    const terminated = new Promise((resolve, reject) => { resolveClosed = resolve; rejectClosed = reject; });
+    terminated.catch(() => {});
     const host = entry.host = { ...binding, home, workspace, transport: m.transport, runtimeIdentity,
       accountGeneration: entry.accountGeneration, permissionPolicy: entry.permissionPolicy,
       mcpExecutionRunId: entry.executionRunId, runtimeProcessExecutable: entry.observed.interpreterPath || entry.observed.observation?.binaryPath || null,
@@ -175,7 +176,10 @@ class RuntimeExtensionAdapter {
         }).then(() => {
           rpc?.terminate(); host.cleanupIncomplete = false; host.state = "stopped";
           if (this.handles.get(entry.key) === entry) this.handles.delete(entry.key);
-          resolveClosed();
+          // Report a size failure only after physical stop, so a reader can
+          // safely reacquire the same binding and verify the original turn.
+          if (rpc?.fatalError?.code === "ACP_FRAME_TOO_LARGE") rejectClosed(error("RUNTIME_OUTPUT_LIMIT_EXCEEDED"));
+          else resolveClosed();
         }, () => { host.cleanupIncomplete = true; host.state = "cleanupIncomplete"; throw error("RUNTIME_STOP_UNCONFIRMED"); })
           .finally(() => { stopping = null; });
         return stopping;
@@ -257,7 +261,8 @@ class RuntimeExtensionAdapter {
         };
       }
       host.child = child;
-      rpc = host.rpc = new AcpJsonlClient(child, { requestTimeoutMs: 180_000, maxFrameBytes: 8 * 1024 * 1024,
+      rpc = host.rpc = new AcpJsonlClient(child, { requestTimeoutMs: 180_000,
+        runtimePlugin: m.transport !== "acp",
         stderrAuthHints: m.transport !== "acp" });
       rpc.terminated.catch(() => { void host.stop().catch(() => {}); });
       let handle;
