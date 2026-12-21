@@ -2,7 +2,8 @@
 const crypto = require("node:crypto"), path = require("node:path");
 const { atomicWritePrivateFile, readPrivateFile, recoverInterruptedPrivateFile } = require("./private-file");
 const { lstatIfExists, serviceError } = require("./security");
-const MAX_BYTES = 16 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_BYTES } = require("./runtime-capacity");
+const { validLedgerText, readBody, storeBody, removeBodies } = require("./runtime-ledger-content");
 // Per-run ACP hosts in one Service must share one synchronous authority.
 const stores = new Map();
 const invalid = () => { throw serviceError("RUNTIME_LEDGER_INVALID", "ACP execution ledger is invalid"); };
@@ -10,6 +11,23 @@ const id = v => typeof v === "string" && v.length > 0 && v.length <= 512 && v.is
 const plain = v => v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype;
 const exact = (v, keys) => plain(v) && Object.keys(v).sort().join() === [...keys].sort().join();
 const digest = v => crypto.createHash("sha256").update(v).digest("hex");
+
+// References are allowed exclusively in native, generated text slots. No
+// tool payload, echoed permission or caller-provided path is ever followed.
+function textSlots(items, visit) {
+  for (const item of items) {
+    if (item?.type === "agentMessage") visit(item, "text");
+    else if (item?.type === "reasoning" && Array.isArray(item.content) && item.content.length) visit(item.content, 0);
+    else if (item?.type === "userMessage" && item.content?.[0]?.type === "text") visit(item.content[0], "text");
+  }
+}
+
+function hasBodies(items) {
+  let found = false;
+  textSlots(items, (owner, key) => { if (typeof owner[key] !== "string") found = true; });
+  return found;
+}
+
 function safeData(value, maxBytes = 2 * 1024 * 1024) {
   let nodes = 0;
   const walk = (v, depth) => {
@@ -62,7 +80,12 @@ function validateV2(state, workspace) {
       || s.cwd !== workspace || !Number.isSafeInteger(s.createdAt) || s.createdAt < 0 || typeof s.archived !== "boolean"
       || (s.name !== undefined && !id(s.name)) || !Array.isArray(s.turns) || s.turns.length > 65536
       || !Array.isArray(s.replay) || s.replay.length > 4096 || !plain(s.metadata)) invalid();
-    safeData(s.metadata); safeData(s.replay);
+    safeData(s.metadata); safeData(s.replay, MAX_BYTES);
+    const validateText = (owner, key) => { if (!validLedgerText(owner[key])) invalid(); };
+    for (const replay of s.replay) {
+      if (!Array.isArray(replay?.items)) invalid();
+      textSlots(replay.items, validateText);
+    }
     sessions.add(s.id); sources.add(s.source); const ops = new Set(), turns = new Set();
     for (const t of s.turns) {
       if (!exact(t, ["id", "operationId", "attemptId", "fingerprint", "status", "items", "segments", "sequence", "facts", "contextDelivery", "legacy"])
@@ -75,7 +98,8 @@ function validateV2(state, workspace) {
         || !t.facts.prepared || (t.facts.frameWritten && !t.facts.writeAttempted) || (t.facts.remoteAccepted && !t.facts.writeAttempted)
         || (t.facts.terminal && !t.legacy && !t.facts.remoteAccepted) || (t.facts.notSent && t.facts.writeAttempted)
         || (t.facts.stopReason !== null && !id(t.facts.stopReason))) invalid();
-      safeData(t.items); safeData(t.segments); safeData(t.contextDelivery);
+      safeData(t.items, MAX_BYTES); textSlots(t.items, validateText);
+      safeData(t.segments); safeData(t.contextDelivery);
       const itemIds = new Set(); for (const item of t.items) {
         if (!plain(item) || !id(item.id) || !id(item.type) || itemIds.has(item.id)) invalid();
         itemIds.add(item.id);
@@ -103,9 +127,26 @@ function migrateV1(state, workspace) {
 }
 function openAcpLedger({ binding, workspace, stateDir, trustedRoot, writer = atomicWritePrivateFile }) {
   const file = path.join(stateDir, "runtime-acp-ledgers", digest(JSON.stringify([binding, workspace])) + ".json");
+  // A session ID is only unique within one extension profile/workspace.
+  const bodies = { file: path.join(file + ".contents", "index"), fs: require("node:fs"), trustedRoot };
+  function projectItems(sessionId, items, budget) {
+    const encoded = JSON.stringify(items);
+    const charge = count => {
+      budget.remaining -= count;
+      if (budget.remaining < 0) throw serviceError("RUNTIME_OUTPUT_LIMIT_EXCEEDED", "ACP history exceeds its limit");
+    };
+    charge(Buffer.byteLength(encoded));
+    const output = JSON.parse(encoded);
+    textSlots(output, (owner, key) => {
+      if (typeof owner[key] === "string") return;
+      charge(owner[key].bytes);
+      owner[key] = readBody(bodies, sessionId, owner[key]);
+    });
+    return output;
+  }
   const lease = store => {
     store.assertFileCurrent(); store.refs += 1; let released = false;
-    return { state: store.state, file, save() {
+    return { state: store.state, file, projectItems, hasBodies, save() {
       if (released) throw serviceError("RUNTIME_LEDGER_OWNER_CLOSED", "ACP execution ledger owner terminated");
       return store.save();
     }, release() {
@@ -155,9 +196,34 @@ function openAcpLedger({ binding, workspace, stateDir, trustedRoot, writer = ato
       throw serviceError("RUNTIME_LEDGER_CHANGED", "ACP execution ledger changed outside its owner");
     }
   };
-  const save = () => { assertFileCurrent(); const bytes = JSON.stringify(validateV2(state, workspace)) + "\n";
-    if (Buffer.byteLength(bytes) > MAX_BYTES) throw serviceError("RUNTIME_LEDGER_FULL", "ACP execution ledger is full");
-    writer(file, bytes, { trustedRoot }); expectedStat = lstatIfExists(file); expectedHash = digest(bytes); };
+  const save = () => {
+    assertFileCurrent();
+    const changed = [], created = [];
+    let committed = false;
+    try {
+      for (const s of state.sessions) {
+        const separate = (owner, key) => {
+          const text = owner[key];
+          if (typeof text !== "string" || Buffer.byteLength(text) <= 64 * 1024) return;
+          changed.push([owner, key, text]);
+          owner[key] = storeBody(bodies, s.id, text, created);
+        };
+        // Active content can still receive deltas. Seal it only once the
+        // matching request has reached a durable terminal or stopped.
+        for (const t of s.turns) if (t.facts.terminal || t.facts.unknown) textSlots(t.items, separate);
+        for (const t of s.replay) textSlots(t.items, separate);
+      }
+      const bytes = JSON.stringify(validateV2(state, workspace)) + "\n";
+      if (Buffer.byteLength(bytes) > MAX_BYTES) throw serviceError("RUNTIME_LEDGER_FULL", "ACP execution ledger is full");
+      writer(file, bytes, { trustedRoot });
+      committed = true;
+      expectedStat = lstatIfExists(file); expectedHash = digest(bytes);
+    } catch (error) {
+      for (const [owner, key, text] of changed) owner[key] = text;
+      if (!committed && !error.committed && !error.committedUncertain) removeBodies(bodies, created);
+      throw error;
+    }
+  };
   // Once all actual owning processes terminated, a fresh acquisition reads the
   // file again. Durable absence of a write marker is proof of never-dispatched;
   // a marker without a terminal stays unknown even when zero events arrived.

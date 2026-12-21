@@ -1,3 +1,4 @@
+import { IconChevronDown } from "../../components/ActionIcons";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { getNativeMemoryConfig, getNativeMemoryContext, updateNativeMemoryConfig } from "../../api/client";
@@ -216,7 +217,7 @@ export default function SettingsMemory() {
   }}>
     <summary className="settings-advanced-summary"><div><h3 className="settings-h">{t("nativeMemory.title")}</h3>
       <p className="settings-sech">{t("nativeMemory.description")}</p></div>
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m5 6 3 3 3-3" /></svg>
+      <IconChevronDown />
     </summary>
     {open && <div className="settings-memory-body">
       {busy && !snapshot && <p role="status">{t("common.loading")}</p>}

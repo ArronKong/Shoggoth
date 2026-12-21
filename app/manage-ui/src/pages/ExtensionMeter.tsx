@@ -250,7 +250,7 @@ export default function ExtensionMeter({ agents, available, revision, version }:
     month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
   });
   const choose = (id: string, runId: string | null = null) => setSelection({ id, runId });
-  return <div className={s.page} data-extension-meter="" aria-busy={loading}>
+  return <div className={s.page} data-extension-meter="" data-page-scroll="" aria-busy={loading}>
     <div className={s.filters}>
       {agent && <div><span>{t("meterAgent")}</span>
         <Select title={t("meterAgent")} value={profileId} onChange={value => {

@@ -14,13 +14,14 @@ const { encodeInputChoicesDescription } = require("../app/core/shoggoth-interact
 const INPUT_DESCRIPTION = encodeInputChoicesDescription("Choose a skill version", [
   { label: "stable", description: "Current version" }, { label: "next", description: "Upcoming version" },
 ]);
-const { MCP_PRODUCT_TOOL_DEFINITIONS, validateMcpProductToolArguments } = require(
+const { DEFAULT_TOOL_REGISTRY, MCP_PRODUCT_TOOL_DEFINITIONS, validateMcpProductToolArguments } = require(
   path.join(ROOT, "app", "agent-service", "mcp-product-tool-controller.js"),
 );
 const CRON_CREATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "cron_create");
 const CRON_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "cron_update");
-const KANBAN_CARD_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "kanban_card_update");
-const KANBAN_LIST_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "kanban_list");
+// Simulate a legacy server to keep the adapter's nullable and nested argument coverage.
+const KANBAN_CARD_UPDATE_TOOL = DEFAULT_TOOL_REGISTRY.get("kanban_card_update").definition;
+const KANBAN_LIST_TOOL = DEFAULT_TOOL_REGISTRY.get("kanban_list").definition;
 const MCP_SERVER_CALL_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "mcp_server_call");
 const NATIVE_AGENT_UPDATE_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "native_agent_update");
 const REQUEST_USER_INPUT_TOOL = MCP_PRODUCT_TOOL_DEFINITIONS.find((tool) => tool.name === "request_user_input");

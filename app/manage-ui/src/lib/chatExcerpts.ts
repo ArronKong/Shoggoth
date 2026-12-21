@@ -7,6 +7,7 @@ export interface ChatExcerpt extends ChatSelectionAnchor, ChatAnnotation {
   id: string;
   sent: boolean;
 }
+export type AskAboutExcerpt = (anchor: ChatSelectionAnchor, text: string) => void;
 export interface ExcerptSource {
   scope: string;
   eventId: string;

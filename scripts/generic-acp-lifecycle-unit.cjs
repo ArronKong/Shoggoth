@@ -57,6 +57,46 @@ const session = async (f, source = "source", extra = {}) => (await f.handle.sess
 const turn = (f, sessionId, extra = {}, obs = observer()) => f.handle.turnStart({ cwd: f.root, sessionId, operationId: "operation", prompt: "USER", ...extra }, obs);
 const chunk = text => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 
+test("large ACP replies survive restart and scoped reads without claiming a client echo or replaying history", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync("/tmp/acp-large-reply-"));
+  let original, resumed;
+  const body = "界".repeat(1024 * 1024), output = "R".repeat(256 * 1024);
+  try {
+    original = await fixture({ root, prompt(params, emit) {
+      for (let index = 0; index < 3; index++) emit(params.sessionId, chunk(body));
+      emit(params.sessionId, { sessionUpdate: "tool_call", toolCallId: "t", title: "Test" });
+      emit(params.sessionId, { sessionUpdate: "tool_call_update", toolCallId: "t", status: "completed", rawOutput: output });
+      return { stopReason: "end_turn" };
+    } });
+    const sessionId = await session(original);
+    const first = await turn(original, sessionId);
+    assert.equal(first.execution.remoteAccepted, true);
+    const event = original.events.find(v => v.type === "tool_result");
+    assert.equal(event.contextTool.output, output);
+    assert.ok(Buffer.byteLength(JSON.stringify(event.tool.output)) <= 64 * 1024);
+    assert.ok(fs.statSync(ledgerPath(root)).size < 128 * 1024);
+    await original.close(); original = null;
+    resumed = await fixture({ root, load(params, emit) {
+      for (let index = 0; index < 12; index++) emit(params.sessionId, chunk(body));
+    }, prompt(params, emit) { emit(params.sessionId, chunk("next")); return { stopReason: "end_turn" }; } });
+    assert.equal(resumed.handle.capabilities["session.read.scoped"], true);
+    const restored = await resumed.handle.sessionResume({ sessionId });
+    assert.deepEqual(restored.session.turns[0].items, []);
+    assert.equal(restored.session.turns[0].execution.operationId, "operation");
+    assert.equal(resumed.events.length, 0);
+    const second = await turn(resumed, sessionId, { operationId: "next" });
+    const firstRead = await resumed.handle.sessionRead({ sessionId, operationId: "operation", turnId: first.turn.id });
+    assert.equal(firstRead.session.turns.length, 1);
+    assert.equal(firstRead.session.turns[0].items[0].text, body.repeat(3));
+    assert.equal(firstRead.session.turns[0].items.some(v => v.clientId), false);
+    const other = await resumed.handle.sessionRead({ sessionId, operationId: "next", turnId: first.turn.id });
+    assert.deepEqual(other.session.turns, []);
+    const last = await resumed.handle.sessionRead({ sessionId, operationId: "next", turnId: second.turn.id });
+    assert.equal(last.session.turns[0].items[0].text, "next");
+    assert.equal(resumed.calls.filter(v => v.method === "session/prompt").length, 1);
+  } finally { await original?.close(); await resumed?.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a late run authority denial leaves the prepared ACP prompt definitely unsent", async () => {
   let accepted = 0;
   const f = await fixture({ prompt() { accepted++; return { stopReason: "end_turn" }; } });

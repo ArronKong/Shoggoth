@@ -134,6 +134,47 @@ test("Run availability freezes additions and immediately narrows revocation",asy
     assert.equal(f.controller.available("agent-b").some(s=>s.id===id),true);
   }finally{await f.remove();}
 });
+test("OAuth failure revokes dispatch while preserving visible status only for admitted Agents", async () => {
+  const f = fixture();
+  try {
+    const { server: { id } } = await f.call("connector.mcp.add", { source: { kind: "custom" },
+      option: { kind: "remote", protocol: "streamable-http", url: "https://fixture.example/mcp" },
+      auth: { kind: "oauth-dcr" }, expectedRevision: f.store.revision });
+    const setExclusions = disabledProfileIds => f.call("connector.mcp.agents.set", { id, disabledProfileIds, expectedRevision: f.store.revision });
+    await setExclusions(["agent-b"]);
+    f.controller.captureRun({ id: "run-a", profileId: "agent-a" });
+    f.controller.captureRun({ id: "run-b", profileId: "agent-b" });
+    const assertBlocked = (code, agent = "agent-a", run = "run-a") => {
+      assert.throws(() => f.controller.assertAvailable(id, agent, run), { code });
+      assert.deepEqual(f.controller.available(agent, run), []);
+      assert.deepEqual(f.controller.listForAgent(agent, run).unavailable.map(s => s.errorCode),
+        code === "MCP_CONNECTOR_ACCESS_DENIED" ? [] : [code]);
+    };
+    f.controller.assertAvailable(id, "agent-a", "run-a");
+    await f.controller.authorizationChanged({ id, status: "signedOut" });
+    assertBlocked("MCP_SIGN_IN_REQUIRED");
+    assertBlocked("MCP_CONNECTOR_ACCESS_DENIED", "agent-b", "run-b");
+    assertBlocked("MCP_CONNECTOR_ACCESS_DENIED", "agent-b", "run-a");
+    assertBlocked("MCP_CONNECTOR_ACCESS_DENIED", "agent-a", "expired");
+    for (const errorCode of ["MCP_OAUTH_DNS_BLOCKED", "MCP_SERVER_CONNECTION_FAILED", "MCP_OAUTH_REGISTRATION_DENIED"]) {
+      await f.controller.authorizationChanged({ id, status: "failed", errorCode });
+      assertBlocked(errorCode);
+    }
+    await f.controller.verify(id);
+    assertBlocked("MCP_CONNECTOR_NEXT_RUN");
+    f.controller.captureRun({ id: "next", profileId: "agent-a" });
+    f.controller.assertAvailable(id, "agent-a", "next");
+    await setExclusions(["agent-a"]);
+    await setExclusions([]);
+    await f.controller.authorizationChanged({ id, status: "signedOut" });
+    assertBlocked("MCP_CONNECTOR_ACCESS_DENIED", "agent-a", "next");
+    assertBlocked("MCP_CONNECTOR_ACCESS_DENIED", "agent-b", "run-b");
+    f.controller.captureRun({ id: "new", profileId: "agent-b" });
+    assertBlocked("MCP_SIGN_IN_REQUIRED", "agent-b", "new");
+    await f.call("connector.mcp.remove", { id, expectedRevision: f.store.revision });
+    assertBlocked("MCP_CONNECTOR_ACCESS_DENIED", "agent-b", "new");
+  } finally { await f.remove(); }
+});
 test("request completion validates target, owner, expiry and duplicate delivery",async()=>{
   const f=fixture();try{
     const added=await f.add(),id=added.server.id;
