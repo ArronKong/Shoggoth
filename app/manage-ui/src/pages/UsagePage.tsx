@@ -2,6 +2,7 @@ import AgentAvatarView from "../components/AgentAvatar";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import { SkeletonShape } from "../components/Skeleton";
 import { animate } from "animejs";
 import "./usage/UsagePage.css";
@@ -410,8 +411,14 @@ export default function UsagePage() {
         />
       </div>
 
-      {err && <div className="error">{t("usage.error", { msg: err })}</div>}
-      {usageUnavailable && <div className="error" role="alert">{t(series?.availabilityReason === "unsupported-range" ? "usage.rangeUnavailable" : "usage.dataUnavailable")}</div>}
+      {err && <ErrorBanner message={t("usage.error", { msg: err })} onRetry={refresh} loading={seriesPending || breakdownPending} />}
+      {usageUnavailable && (
+        <ErrorBanner
+          message={t(series?.availabilityReason === "unsupported-range" ? "usage.rangeUnavailable" : "usage.dataUnavailable")}
+          onRetry={refresh}
+          loading={seriesPending || breakdownPending}
+        />
+      )}
       {refreshing && !usageUnavailable && <div className="usage-hint">{t("usage.refreshing")}</div>}
 
       {(showSeries || showBreakdown) && <div className="usage-row usage-row--hero">

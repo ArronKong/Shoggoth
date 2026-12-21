@@ -3,6 +3,7 @@ import AgentAvatarView from "../components/AgentAvatar";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PageHead } from "../components/PageHead";
+import { ErrorBanner } from "../components/ErrorBanner";
 import type { NativeSkillPage, UnifiedSkill } from "../types";
 import {
   ApiError,
@@ -400,11 +401,20 @@ export default function SkillsPage() {
       {/* 详情独立弹出，卡片网格保持原来的列数和滚动位置。 */}
       <div className="skill-body">
         <div className="skill-main-content management-page__scroll-card" ref={skillMainRef}>
-          {error && <div className="error">{t("skills.errorPrefix", { msg: error })}
-            {isNativeSkills && <button className="btn-secondary" onClick={() => setNativeRetry(value => value + 1)}>
-              {t("skills.retryLoad")}
-            </button>}
-          </div>}
+          {error && (
+            <ErrorBanner
+              message={t("skills.errorPrefix", { msg: error })}
+              onRetry={() => {
+                if (isNativeSkills) {
+                  setNativeRetry(value => value + 1);
+                  return;
+                }
+                return refreshExternal();
+              }}
+              loading={loading}
+              retryLabel={t("skills.retryLoad")}
+            />
+          )}
           {!loading && !error && totalCount === 0 && (
             <p className="muted">{t("skills.empty")}</p>
           )}
