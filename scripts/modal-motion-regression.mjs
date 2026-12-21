@@ -28,7 +28,7 @@ const models = fs.readFileSync(modelsPath, "utf8");
 const editor = fs.readFileSync(editorPath, "utf8");
 const workboard = fs.readFileSync(workboardPath, "utf8");
 
-// Base UI 的完成回调是页面延后加载/清理内容的唯一时序边界。
+// Base UI 的完成回调是页面退场清理内容的时序边界。
 assert.match(modal, /onOpenChangeComplete\?: \(open: boolean\) => void;/);
 assert.match(modal, /<Dialog\.Root[\s\S]*?onOpenChangeComplete=\{handleOpenChangeComplete\}/);
 
@@ -48,18 +48,16 @@ assert.match(closeRunModalBody, /setRunModalOpen\(false\);/);
 assert.doesNotMatch(closeRunModalBody, /setOpenRun\(null\)|setDelivery\(null\)|setDeliveryLoading\(false\)/);
 assert.match(
   dashboard,
-  /const handleRunModalOpenChangeComplete = \(open: boolean\) => \{[\s\S]*?if \(open\) \{[\s\S]*?return;[\s\S]*?setOpenRun\(null\);[\s\S]*?setDelivery\(null\);[\s\S]*?setDeliveryLoading\(false\);/,
+  /const handleRunModalOpenChangeComplete = \(open: boolean\) => \{\s*if \(open\) return;[\s\S]*?setOpenRun\(null\);[\s\S]*?setDelivery\(null\);[\s\S]*?setDeliveryLoading\(false\);/,
 );
 assert.match(dashboard, /open=\{runModalOpen\}/);
 assert.match(dashboard, /onOpenChangeComplete=\{handleRunModalOpenChangeComplete\}/);
 
-// 全文请求在入场完成后启动。群报告读完前先显示加载状态。
+// 点击即读取，不等入场完成。私聊、群聊均不把列表摘要临时当成全文。
 const openRunModalBody = dashboard.match(/const openRunModal = \(run: DashboardRunEntry\) => \{([\s\S]*?)\n  \};/)?.[1] || "";
-assert.doesNotMatch(openRunModalBody, /getCronLatestDelivery/);
-assert.match(
-  dashboard,
-  /if \(open\) \{[\s\S]*?getCronLatestDelivery\(run\.jobId, run\.startedAt \?\? undefined\)/,
-);
+assert.match(openRunModalBody, /if \(run\.synthesized\) return;[\s\S]*getNativeCronRunDelivery\(run\.jobId, runId\)/);
+assert.match(openRunModalBody, /getCronLatestDelivery\(run\.jobId, run\.startedAt \?\? undefined\)/);
+assert.doesNotMatch(dashboard.match(/const handleRunModalOpenChangeComplete = [\s\S]*?\n  \};/)?.[0] || "", /get(?:NativeCronRun|CronLatest)Delivery/);
 assert.match(
   dashboard,
   /\.then\(\(nextDelivery\) => \{\s*if \(runDeliveryRequestRef\.current === requestId && \(!runId \|\| nextDelivery\.runId === runId\)\) \{\s*setDelivery\(nextDelivery\);/,
@@ -73,7 +71,7 @@ assert.match(
   /\.finally\(\(\) => \{\s*if \(runDeliveryRequestRef\.current === requestId\) setDeliveryLoading\(false\);/,
 );
 assert.match(dashboard, /const runHandoff = selectCronRunHandoffSource\(openRun, delivery\);/);
-assert.match(dashboard, /const visibleRunText = openRun\?\.deliveryTarget === "group" && deliveryLoading \? null : runHandoff\.report;/);
+assert.match(dashboard, /const visibleRunText = deliveryLoading \? null : runHandoff\.report;/);
 
 // 入场保持舒展，退场更快；两者都只过渡合成友好的 opacity/transform。
 assert.match(globalStyles, /--ui-motion-modal-enter:\s*220ms;/);
@@ -135,7 +133,7 @@ assert.match(editor, /onOpenChangeComplete[\s\S]*?<Modal[\s\S]*?onOpenChangeComp
 // 只关闭 visible，payload 只能由完成回调（或后端强制切换）释放。
 assert.match(
   endpoints,
-  /const openModal = \(endpoint: CustomEndpoint \| null\) => \{\s*const generation = \+\+modalGeneration\.current;\s*setModal\(\{ endpoint, generation \}\);\s*setModalOpen\(true\);\s*\};/,
+  /const openModal = \(endpoint: CustomEndpoint \| null\) => \{\s*if \(recoveryUnknown \|\| endpoint && modelOperationRecoveryBlocks\(controller\.backend, endpoint\.id\)\) \{\s*toast\.info\(t\("models.dirManagedPending"\)\); return;\s*\}\s*const generation = \+\+modalGeneration\.current;\s*setModal\(\{ endpoint, generation \}\);\s*setModalOpen\(true\);\s*\};/,
 );
 assert.match(endpoints, /<EndpointModal\s+key=\{modal\.generation\}/);
 assert.match(endpoints, /onClose=\{\(\) => setModalOpen\(false\)\}/);

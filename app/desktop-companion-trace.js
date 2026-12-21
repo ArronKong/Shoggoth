@@ -6,7 +6,7 @@ const path = require("node:path");
 // model arguments, app/window names, coordinates, URLs or screen data here.
 function createCompanionTrace(root) {
   const file = path.join(root, "companion-operations.jsonl");
-  return ({ turnId, operationId, stage, steps, completed, status, verification, elapsedMs }) => {
+  return ({ turnId, operationId, stage, steps, completed, status, verification, elapsedMs, protocolCode, attempt, delayMs }) => {
     let fd;
     try {
       if (!/^[a-f\d-]{36}$/u.test(turnId)) return;
@@ -14,7 +14,10 @@ function createCompanionTrace(root) {
       const row = { at: new Date().toISOString(), turnId,
         operationId: /^[a-f\d-]{36}$/u.test(operationId) ? operationId : undefined,
         stage: tag(stage), steps: steps?.map(tag), completed: Number.isInteger(completed) ? completed : undefined,
-        status: tag(status), verification: tag(verification), elapsedMs: Math.round(elapsedMs || 0) };
+        status: tag(status), verification: tag(verification), elapsedMs: Math.round(elapsedMs || 0),
+        protocolCode: Number.isInteger(protocolCode) && protocolCode >= 100 && protocolCode < 5000 ? protocolCode : undefined,
+        attempt: Number.isInteger(attempt) && attempt > 0 && attempt <= 10 ? attempt : undefined,
+        delayMs: Number.isInteger(delayMs) && delayMs >= 0 && delayMs <= 30000 ? delayMs : undefined };
       fd = fs.openSync(file, fs.constants.O_APPEND | fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
       const stat = fs.fstatSync(fd);
       if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || stat.mode & 0o077) return;

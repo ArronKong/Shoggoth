@@ -1,4 +1,6 @@
 /* blocking agent prompt card (approval / clarify / sudo / secret) */
+.chat-watch-request { max-height: min(40vh, 400px); overflow: auto; }
+.chat-watch-request > .chat-prompt { max-width: none; }
 .chat-prompt {
   --chat-text: #1a1a1a;
   --ui-focus: #2563eb;

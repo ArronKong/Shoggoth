@@ -54,7 +54,7 @@ export default function FollowUpGmailPermissions({ backend, agentId }: { backend
               time: new Date(row.expiresAt).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" }),
             }) : t("chat.followUp.sendPermission.off")}</span>
           </div>
-          <button type="button" disabled={busy || !row.email && !canGrant} className={row.email ? "btn-secondary btn-md" : "btn-primary btn-md"}
+          <button type="button" disabled={busy || !row.email && !canGrant} className={row.email ? "btn-secondary btn-md" : "btn-dark btn-md"}
             data-follow-up-scope={scope(row)} data-follow-up-gmail-permission={row.account}
             onClick={event => { if (event.isTrusted) void act(row); }}>
             {t(row.email ? "chat.followUp.sendPermission.revoke" : "chat.followUp.sendPermission.enable")}

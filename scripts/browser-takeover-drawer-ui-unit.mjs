@@ -23,7 +23,7 @@ function load(file, stubs = {}, globals = {}) {
     module,
     require(name) {
       if (Object.hasOwn(stubs, name)) return stubs[name];
-      if (name === "../productToolLabels" || name === "../gatewayErrors.en") {
+      if (["../productToolLabels", "../gatewayErrors.en", "../dashboardDesignResources"].includes(name)) {
         return load(`app/manage-ui/src/i18n/${name.slice(3)}.ts`);
       }
       return require(name);
