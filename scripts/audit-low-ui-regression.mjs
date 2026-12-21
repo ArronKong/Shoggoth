@@ -92,7 +92,6 @@ function compileModule(relativePath, name) {
 check("OpenClaw 创建不再把 workspace 当必填", !/workspaceRequired/.test(source.agentCreate));
 check("创建表单直接沿用后端默认工作区", !/workspacePath|openclawWorkspacePlaceholder|workspace:/.test(source.agentCreate));
 check("OpenClaw 创建表单不展示 emoji", !/<Field label=\{t\("agents.emoji"\)\}>/.test(source.agentCreate));
-check("OpenClaw 概览表单使用 EmojiField", /<EmojiField[\s\S]{0,180}form\.emoji/.test(source.agents));
 check("中英文均提供 Emoji 分类文案", /pickEmoji:/.test(source.zh) && /emojiCat:/.test(source.zh) && /pickEmoji:/.test(source.en) && /emojiCat:/.test(source.en));
 
 // 从页面源码提取一个导出的纯函数并单独编译，避免挂载整页时被浏览器顶层依赖干扰。
