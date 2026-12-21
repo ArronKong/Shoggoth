@@ -2,6 +2,15 @@
 
 const { MAX_FRAME_BYTES, validateChatServiceResult } = require("./chat-service-protocol");
 const { GREETING_LOCALES } = require("./agent-greeting");
+const {
+  cloneShallowOwnData: cloneParams,
+  createProtocolErrorFactory,
+  createPublicErrorMapper,
+  exactObject,
+  ownDataObject,
+  validOpaqueId,
+  validString,
+} = require("./service-protocol-common");
 
 const AGENT_LIFECYCLE_METHODS = Object.freeze([
   "agent.create",
@@ -17,7 +26,6 @@ const LIFECYCLE_STATES = Object.freeze([
   "active", "updating", "provisioning", "archiving", "archive-repair", "archived", "restoring",
 ]);
 const LIFECYCLE_STATE_SET = new Set(LIFECYCLE_STATES);
-const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u;
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const MAX_INITIAL_SOUL_BYTES = 32 * 1024;
 
@@ -45,43 +53,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   INTERNAL_ERROR: "Service 内部请求处理失败",
 });
 
-function protocolError(code) {
-  const safeCode = Object.hasOwn(PUBLIC_MESSAGES, code) ? code : "INTERNAL_ERROR";
-  const error = new Error(PUBLIC_MESSAGES[safeCode]);
-  error.code = safeCode;
-  return error;
-}
-
-function ownDataObject(value) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Reflect.ownKeys(value).every((key) => {
-      if (typeof key !== "string") return false;
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      return descriptor?.enumerable === true && Object.hasOwn(descriptor, "value");
-    });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.hasOwn(value, field));
-}
-
-function validString(value, maxBytes, nullable = false) {
-  if (nullable && value === null) return true;
-  return typeof value === "string" && value.length > 0 && value.isWellFormed()
-    && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= maxBytes;
-}
-
-function validOpaqueId(value, nullable = false) {
-  return validString(value, 128, nullable) && (value === null || OPAQUE_ID_PATTERN.test(value));
-}
-
-function cloneParams(value) {
-  return Object.fromEntries(Object.keys(value).map((key) => [
-    key, Object.getOwnPropertyDescriptor(value, key).value,
-  ]));
-}
+const protocolError = createProtocolErrorFactory(PUBLIC_MESSAGES);
 
 function validMutationEnvelope(params) {
   return validOpaqueId(params.operationId)
@@ -190,17 +162,7 @@ function validateAgentLifecycleResult(method, result) {
   return { agents };
 }
 
-function mapAgentLifecycleError(error) {
-  let code = null;
-  try {
-    const descriptor = error && (typeof error === "object" || typeof error === "function")
-      ? Object.getOwnPropertyDescriptor(error, "code") : null;
-    if (descriptor && Object.hasOwn(descriptor, "value")
-      && typeof descriptor.value === "string") code = descriptor.value;
-  } catch {}
-  if (!Object.hasOwn(PUBLIC_MESSAGES, code)) code = "INTERNAL_ERROR";
-  return Object.freeze({ code, message: PUBLIC_MESSAGES[code] });
-}
+const mapAgentLifecycleError = createPublicErrorMapper(PUBLIC_MESSAGES);
 
 module.exports = {
   AGENT_LIFECYCLE_METHODS,
