@@ -10,6 +10,7 @@ const {
   statIfExists,
 } = require("./private-file");
 const { serviceError } = require("./security");
+const { exactObject } = require("../core/object-json-helpers");
 
 const AUTH_STATE_VERSION = 2;
 const MAX_AUTH_STATE_BYTES = 1024 * 1024;
@@ -28,13 +29,6 @@ const RUNTIME_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
 function authStateError(code, message) {
   return serviceError(code, message);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function clone(value) {

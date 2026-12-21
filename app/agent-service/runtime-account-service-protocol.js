@@ -2,6 +2,8 @@
 
 const { RUNTIME_ACCOUNT_RUNTIMES } = require("./runtime-account");
 const { validQuotaSnapshot } = require("../core/oauth-account-quota");
+const { ownDataObject, exactObject: isExactObject } = require("../core/object-json-helpers");
+const exactObject = (value, fields) => isExactObject(value, fields, { ownData: true });
 const RUNTIME_ACCOUNT_QUOTA_RUNTIMES = new Set(["codex", "grok-build", "deepseek-harness", "claude-code"]);
 
 const RUNTIME_ACCOUNT_SERVICE_METHODS = Object.freeze([
@@ -65,22 +67,6 @@ function protocolError(code) {
   const error = new Error(PUBLIC_MESSAGES[safeCode]);
   error.code = safeCode;
   return error;
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype
-    || Reflect.ownKeys(value).some((key) => typeof key !== "string")) return false;
-  return Object.keys(value).every((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true
-      && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
-}
-
-function exactObject(value, fields) {
-  return ownDataObject(value) && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validString(value, maxBytes, nullable = false) {

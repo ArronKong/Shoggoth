@@ -14,6 +14,7 @@ const { captureLegacyAuthorizationSnapshot, captureLegacyAuthorizationAuxiliaryA
   retainedAuthorizationRecords, authorizationPlanBinding, openLegacyAuthorizationResources, verifyLegacyAuthorizationSnapshot } = require("./legacy-authorization-verifier.cjs");
 
 const { captureLegacyAcceptedReviewProof, acceptedReviewPlanBinding, reuseLegacyAcceptedReviewProof } = require("./legacy-accepted-review-verifier.cjs");
+const { stableJson } = require("../../core/object-json-helpers");
 const originalAuthorizationPlanBinding = authorizationPlanBinding;
 const planBinding = plan => ({ ...originalAuthorizationPlanBinding(plan), ...acceptedReviewPlanBinding(plan) });
 
@@ -25,11 +26,6 @@ const FIELDS = ["id", "profileId", "scope", "type", "content", "sourceRefs", "co
 const META_FIELDS = new Set([...FIELDS, "memoryPath", "contentHash", "contentRevision", "migrated"]);
 const HASH = /^[a-f0-9]{64}$/;
 const fail = (code, message) => { throw serviceError(code, message); };
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
 function freeze(value) {
   if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); }
   return value;

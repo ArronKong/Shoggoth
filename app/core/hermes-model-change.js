@@ -10,6 +10,7 @@ const {
   validateHermesReferenceScanners,
   scanHermesReferences,
 } = require("./hermes-model-references");
+const { stableJson } = require("./object-json-helpers");
 
 /** Hermes adapter 依赖/状态机稳定错误。 */
 class HermesModelChangeError extends Error {
@@ -20,15 +21,6 @@ class HermesModelChangeError extends Error {
     this.stage = stage;
     this.status = status;
   }
-}
-
-/** 稳定 JSON 仅用于公开 fingerprint 比较。 */
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 /** 对 journal 公开 JSON 摘要做隔离拷贝，避免恢复过程改写持久对象。 */

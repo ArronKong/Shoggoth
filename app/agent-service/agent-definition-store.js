@@ -19,6 +19,7 @@ const { createLegacyV4Identity, createLegacyV6Identity, LEGACY_INITIAL_IDENTITY_
   LEGACY_TEMPLATE_HASHES, matchesCreationSoul } = require("./agent-definition-legacy-defaults");
 const { BUILTIN_CLI_AGENT_PROFILES } = require("./builtin-cli-profiles");
 const { advanceProvenance } = require("./agent-definition-provenance");
+const { stableJson } = require("../core/object-json-helpers");
 
 const DEFINITION_SCHEMA_VERSION = 1;
 const DEFINITION_EXPORT_FORMAT = "shoggoth-agent-definition-v1";
@@ -45,16 +46,6 @@ function clone(value) {
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
-}
-
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) => (
-      `${JSON.stringify(key)}:${stableJson(value[key])}`
-    )).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 function assertProfileId(profileId) {

@@ -5,6 +5,7 @@ const net = require("node:net");
 const path = require("node:path");
 const { SERVICE_PROTOCOL_VERSION } = require("./agent-service/service-protocol-version");
 const { MCP_AUTH_STORAGE_CODES } = require("./agent-service/mcp-helper-diagnostics");
+const { exactObject } = require("./core/object-json-helpers");
 
 const RUNTIME_MCP_BRIDGE_TIMEOUT_MS = 10_000;
 const RUNTIME_MCP_BRIDGE_ACK_MAX_BYTES = 4 * 1024;
@@ -17,13 +18,6 @@ function relayError(code) {
   const error = new Error(code);
   Object.defineProperty(error, "code", { value: code, enumerable: true });
   return error;
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validateBridgeContext(context) {

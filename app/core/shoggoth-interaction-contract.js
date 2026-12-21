@@ -1,5 +1,8 @@
 "use strict";
 
+const { ownDataObject: isOwnDataObject } = require("./object-json-helpers");
+const ownDataObject = (value) => isOwnDataObject(value, { rejectNonEnumerable: true });
+
 const MAX_FIELDS = 32;
 const MAX_OPTIONS = 32;
 const MAX_TEXT_BYTES = 16 * 1024;
@@ -26,16 +29,6 @@ function interactionError(code = "INTERACTION_REQUEST_INVALID") {
   const error = new Error(code);
   error.code = code;
   return error;
-}
-
-function ownDataObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)
-    || Object.getPrototypeOf(value) !== Object.prototype) return false;
-  return Reflect.ownKeys(value).every((key) => {
-    if (typeof key !== "string") return false;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    return descriptor?.enumerable === true && Object.prototype.hasOwnProperty.call(descriptor, "value");
-  });
 }
 
 function safeString(value, maxBytes = MAX_TEXT_BYTES, allowEmpty = false) {

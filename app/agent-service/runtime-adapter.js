@@ -2,6 +2,7 @@
 
 const { serviceError } = require("./security");
 const { validQuotaScope } = require("../core/oauth-account-quota");
+const { exactObject } = require("../core/object-json-helpers");
 
 const RUNTIME_CAPABILITY_KEYS = Object.freeze([
   "session.start",
@@ -39,13 +40,6 @@ const RUNTIME_CAPABILITY_KEYS = Object.freeze([
 
 function runtimeError(code, message) {
   return serviceError(code, message);
-}
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
 }
 
 function validRuntime(value) {

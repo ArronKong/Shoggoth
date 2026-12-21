@@ -1,5 +1,7 @@
 "use strict";
 
+const { exactObject } = require("../core/object-json-helpers");
+
 const USAGE_RANGES = new Set(["today", "7d", "30d", "90d", "1y", "all"]);
 const MAX_USAGE_RESULT_BYTES = 60 * 1024;
 const PART_FIELDS = Object.freeze([
@@ -7,13 +9,6 @@ const PART_FIELDS = Object.freeze([
   "cacheReadTokens", "cacheWriteTokens", "reasoningTokens",
 ]);
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
-
-function exactObject(value, fields) {
-  return value && typeof value === "object" && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Object.keys(value).length === fields.length
-    && fields.every((field) => Object.prototype.hasOwnProperty.call(value, field));
-}
 
 function boundedString(value, maxBytes = 512, nullable = false) {
   return (nullable && value === null) || (typeof value === "string" && value.length > 0

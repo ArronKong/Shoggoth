@@ -8,6 +8,7 @@ const {
   statIfExists, validatePrivateStat,
 } = require("./private-file");
 const { ensurePrivateDirectoryTree, serviceError } = require("./security");
+const { stableJson } = require("../core/object-json-helpers");
 
 const SCHEMA_VERSION = 3;
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -20,12 +21,6 @@ const STATUSES = new Set(["pending", "accepted", "rejected"]);
 const OPERATION_STATUSES = new Set(["started", "completed", "failed", "interrupted", "canceled"]);
 
 function error(code, message) { return serviceError(code, message); }
-function stableJson(value) {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort()
-    .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
 function checksum(value) {
   const copy = { ...value };
   delete copy.checksum;
