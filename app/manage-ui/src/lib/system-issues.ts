@@ -1,6 +1,8 @@
 export const SYSTEM_ISSUE_KEYS = {
   STORAGE_FULL: "common.diskFull",
   UI_RESOURCE_UNAVAILABLE: "common.uiResourceUnavailable",
+  AGENT_SERVICE_UNAVAILABLE: "common.agentServiceRecovering",
+  NETWORK_UNAVAILABLE: "common.networkUnavailable",
 } as const;
 
 export type SystemIssueCode = keyof typeof SYSTEM_ISSUE_KEYS;
@@ -12,7 +14,9 @@ let lastStorageIssueAt = -Infinity;
 export function parseSystemIssue(value: unknown): SystemIssueCode | null {
   if (!value || typeof value !== "object") return null;
   const code = (value as { code?: unknown }).code;
-  return code === "STORAGE_FULL" || code === "UI_RESOURCE_UNAVAILABLE" ? code : null;
+  return typeof code === "string" && Object.hasOwn(SYSTEM_ISSUE_KEYS, code)
+    ? code as SystemIssueCode
+    : null;
 }
 
 // Bootstrap/API failures can precede React mounting. Keep at most one pending
