@@ -30,6 +30,8 @@
 .settings-directory {
   position: relative;
   isolation: isolate;
+  /* The isolated highlight needs an opaque backdrop inside the directory. */
+  background: var(--settings-directory-bg);
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -103,9 +105,19 @@
 }
 
 .settings-directory[data-sliding] button { background: transparent; }
-:root:not([data-theme="dark"]) .settings-directory[data-sliding] :is(button, h2) { mix-blend-mode: difference; }
-:root:not([data-theme="dark"]) .settings-directory[data-sliding] button:not([aria-current]) { color: #dcdcdc; }
-:root:not([data-theme="dark"]) .settings-directory[data-sliding] h2 { color: #858583; }
+
+/* Blend only the moving pill. Matching the backdrop turns it black and inverts just the ink it covers. */
+:root:not([data-theme="dark"]) .settings-directory[data-sliding] .settings-directory-highlight {
+  z-index: 1;
+  mix-blend-mode: difference;
+}
+:root:not([data-theme="dark"]) .settings-directory[data-sliding] .settings-directory-highlight > span {
+  background: var(--settings-directory-bg);
+}
+:root:not([data-theme="dark"]) .settings-directory[data-sliding] button[aria-current] {
+  color: #000;
+  outline-color: currentColor;
+}
 
 .settings-service-jump {
   flex: none;

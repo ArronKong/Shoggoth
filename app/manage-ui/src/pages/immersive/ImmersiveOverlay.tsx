@@ -1,3 +1,4 @@
+import { IconClose } from "../../components/ActionIcons";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import styles from "./ImmersiveOverlay.module.css";
@@ -16,8 +17,8 @@ export default function ImmersiveOverlay({ title, heading, onClose, children }: 
       <div className={styles.panel} data-glass-panel role="dialog" aria-label={title}>
         <div className={styles.head}>
           {heading ?? <div className={styles.title}>{title}</div>}
-          <button type="button" className={styles.close} onClick={onClose} title={t("common.close")}>
-            ×
+          <button type="button" className={styles.close} onClick={onClose} aria-label={t("common.close")} title={t("common.close")}>
+            <IconClose size={18} />
           </button>
         </div>
         <div className={heading ? `${styles.body} ${styles.tabbed}` : styles.body}>{children}</div>

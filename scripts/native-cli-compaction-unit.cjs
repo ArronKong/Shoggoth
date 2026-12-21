@@ -547,12 +547,12 @@ test("Antigravity: /compact renews the thread instead of sending the command to 
   } finally { await f.close(); }
 });
 
-test("Codex limits isolated generation to summaries and supports inline images in chat", () => {
+test("Codex limits isolated generation to summaries and Dashboard design and supports inline images in chat", () => {
   const { CodexRuntimeAdapter } = require("../app/agent-service/codex-runtime-adapter");
   const adapter = new CodexRuntimeAdapter({ runtimePool: { get: async () => ({}) } });
   assert.equal(adapter.modelOnly, true);
   assert.equal(adapter.chatInlineImages, true);
-  assert.deepEqual(adapter.modelOnlyPurposes, ["conversation_compaction"]);
+  assert.deepEqual(adapter.modelOnlyPurposes, ["conversation_compaction", "dashboard_design"]);
 });
 
 test("a thread's historical scope starts after a recent-originals seed and covers the session otherwise", () => {

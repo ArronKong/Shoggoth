@@ -12,7 +12,11 @@ const { cjkContentWords, cjkQueryVariants, foldChinese } = require("./shoggoth-m
 
 const MAX_INSPIRATION_RECALL = 100;
 const INSPIRATION_CONTEXT_ID = "inspiration-chat-recall";
-const RECALL_RULE = "Bring up an Inspiration note only when it directly changes the advice or adds a concrete example or constraint. Answer standalone facts and routine operations directly. Give each note mention its own natural sentence and put your advice in a separate sentence. Every note mention must link the phrase describing its idea as [[spark:UUID|short phrase]], using the supplied UUID, even if you mentioned it before. Use the user's language and attribute ideas to their notes without assuming a current decision or permission to act.";
+const RECALL_RULE = "Bring up an Inspiration note only when it directly changes the advice or adds a concrete example or constraint. Answer standalone facts and routine operations directly. "
+  + (require("./thoughtful-follow-through").thoughtfulFollowThrough()
+    ? "Respect prior refusals. Distinguish the user's idea from your own advice. "
+    : "Give each note mention its own natural sentence and put your advice in a separate sentence. ")
+  + "Every note mention must link the phrase describing its idea as [[spark:UUID|short phrase]], using the supplied UUID, even if you mentioned it before. Use the user's language and attribute ideas to their notes without assuming a current decision or permission to act.";
 const NOTE_MARKER = /\[\[spark:([a-f0-9-]{1,36})(?:\|([^\[\]\r\n]{0,160}))?\]\]/gu;
 const INCOMPLETE_MARKER = /(?:\[\[spark:[a-f0-9-]{0,36}(?:\|[^\[\]\r\n]{0,160})?\]?|\[\[?(?:s(?:p(?:a(?:r(?:k)?)?)?)?)?)$/u;
 const FEEDBACK = /^(?:(这条以后别再提|别再提这条|以后不要主动提起这条|不要再提这条)|(这次先不聊|这次先不提|先不聊这条)|(don['’]t bring (?:it|this) up again|never bring (?:it|this) up)|(not this time|let['’]s skip (?:it|this) for now))[。！.!]?$/iu;

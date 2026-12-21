@@ -57,6 +57,7 @@ const { NATIVE_RUNTIME_CONFIG_PUBLIC_MESSAGES } = require("./agent-service/nativ
 const { AGENT_BINDING_PUBLIC_MESSAGES, validateAgentBindingParams } = require("./agent-service/agent-runtime-binding-protocol");
 const { PUBLIC_MESSAGES: AGENT_LIFECYCLE_PUBLIC_MESSAGES } = require("./agent-service/agent-lifecycle-service-protocol");
 const agentFileProtocol = require("./agent-service/agent-file-protocol");
+const dashboardDesign = require("./agent-service/dashboard-design");
 const { SESSION_RUNTIME_PUBLIC_MESSAGES, validateSessionRuntimeParams } = require("./agent-service/session-runtime-protocol");
 const {
   projectWidgetResourceResult,
@@ -1770,6 +1771,35 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
       }
       return sendJson(res, 405, { error: "method not allowed" });
+    }
+
+    if (segs[0] === "dashboard" && segs[1] === "design" && segs.length === 2) {
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      const params = requestUrl?.searchParams;
+      const backendId = params?.get("backend");
+      if (params?.size !== 1 || !backendId || !/^[a-z0-9][a-z0-9_-]{0,63}$/iu.test(backendId)) {
+        return sendJson(res, 400, { code: "DASHBOARD_DESIGN_INVALID", error: "Invalid backend" });
+      }
+      const body = await readJsonBody(req);
+      if (res.destroyed) return;
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
+      try {
+        const input = dashboardDesign.validateInput(body);
+        const result = await withWorkAdmission(workAdmissionGate, backendId, dashboardDesign.METHOD,
+          () => registry.generateDashboardDesign(backendId, input, { signal: controller.signal }));
+        if (!res.destroyed) sendJson(res, 200, dashboardDesign.validateResult(result));
+      } catch (error) {
+        const code = dashboardDesign.publicCode(error);
+        const status = code === "DASHBOARD_DESIGN_INVALID" ? 400 : code === "DASHBOARD_DESIGN_BUSY" ? 409
+          : code === "DASHBOARD_DESIGN_TIMEOUT" ? 504 : 503;
+        if (!res.destroyed) sendJson(res, status, { error: "Dashboard design unavailable", code });
+      } finally {
+        res.removeListener("close", cancel);
+      }
+      return;
     }
 
     if (segs[0] === "dashboard" && segs[1] === "runs" && segs.length === 3) {
@@ -3875,6 +3905,17 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         }
         return sendJson(res, 405, { error: "method not allowed" });
       }
+      if (segs.length === 3 && segs[2] === "user-cognition") {
+        res.setHeader("Cache-Control", "no-store");
+        if ((method === "POST" || req.headers.origin) && !hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+        if (method !== "GET" && method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+        const action = method === "GET" ? { action: "list", cursor: Number(url.searchParams.get("cursor") ?? 0),
+          limit: Number(url.searchParams.get("limit") ?? 30) } : await readJsonBody(req);
+        if (method === "POST" && !["add", "update", "trim", "delete"].includes(action?.action)) {
+          return sendJson(res, 400, { error: "Invalid user memory operation" });
+        }
+        return sendJson(res, 200, await registry.userCognition(backend.id, id, action));
+      }
       if (segs.length === 3 && segs[2] === "memories") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
         return sendJson(res, 200, { memories: await backend.listAgentMemories(id, {
@@ -4461,6 +4502,9 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
     }
     if (segs[0] === "agents" && method === "POST" && err?.code === "AGENT_CREATE_MODEL_UNAVAILABLE") {
       return sendJson(res, 409, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
+    }
+    if (segs[0] === "agents" && segs.length === 2 && method === "DELETE" && err?.code === "AGENT_RUNTIME_CLEANUP_FAILED") {
+      return sendJson(res, 503, { code: err.code, error: AGENT_LIFECYCLE_PUBLIC_MESSAGES[err.code] });
     }
     if (segs[0] === "agents" && segs.length === 2 && method === "DELETE"
       && (err?.code === "AGENT_ACTIVE_RUNS" || err?.code === "AGENT_CHAT_STATE_UNAVAILABLE")) {

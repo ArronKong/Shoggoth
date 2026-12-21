@@ -75,6 +75,16 @@ async function startPreview(port) {
   await f.complete(pricingRun, `结论：B 最便宜，基础版每月 8 元，专业版 28 元。\n\n| 产品 | 基础版 | 专业版 |\n| --- | --- | --- |\n| A | 10 | 30 |\n| B | 8 | 28 |\n| C | 12 | 35 |\n\n完整表格：[pricing.csv](${published.file.url})`);
   await waitUntil(() => f.service.backgroundTaskStore.get(pricing.taskId).generations[0].report.state === "delivered", "report", 8000);
 
+  const server = await startFixtureServer(port, f);
+  const researchRun = await childRun(f, research.taskId);
+  const publishResearchPage = title => publishPage(f, researchRun, "background-research-report", title);
+  const completeResearch = () => f.complete(researchRun,
+    "三家竞品上季度各有两次主要发布：A 在 7 月和 9 月，B 在 8 月和 9 月，C 在 7 月和 8 月。");
+  return { ...server, tasks: { pricing: pricing.taskId, research: research.taskId }, researchTitle,
+    pricingPage, publishResearchPage, completeResearch, sessionKey: `agent:${f.profile.agentId}:${source.sessionKey}` };
+}
+
+async function startFixtureServer(port, f) {
   // The App starts with these conversations already known to its backend.
   const registry = new BackendRegistry();
   const backend = new ShoggothBackend({ paths: f.paths, pollIntervalMs: 50, readinessIntervalMs: 10, readinessTimeoutMs: 5000 });
@@ -101,14 +111,8 @@ async function startPreview(port) {
     homeDir: f.root, userDataRoot: path.join(f.root, "desktop-assets"),
     authResolver: { resolveConnectAuth: () => ({ ...identity, token: "background-preview", scopes: DEFAULT_OPERATOR_SCOPES }), storeDeviceToken() {} } });
 
-  const researchRun = await childRun(f, research.taskId);
-  const publishResearchPage = title => publishPage(f, researchRun, "background-research-report", title);
-  const completeResearch = () => f.complete(researchRun,
-    "三家竞品上季度各有两次主要发布：A 在 7 月和 9 月，B 在 8 月和 9 月，C 在 7 月和 8 月。");
   const url = `${staticServer.url}/#/chat`;
-  return { url, base: staticServer.url, fixture: f, tasks: { pricing: pricing.taskId, research: research.taskId }, researchTitle,
-    pricingPage, publishResearchPage, completeResearch,
-    sessionKey: `agent:${f.profile.agentId}:${source.sessionKey}`, close: async () => {
+  return { url, base: staticServer.url, fixture: f, close: async () => {
     await staticServer.close(); await proxy.close(); await backend.stop();
     for (const socket of wss.clients) socket.terminate();
     await new Promise(resolve => wss.close(resolve)); await new Promise(resolve => upstream.close(resolve));
@@ -132,4 +136,4 @@ if (require.main === module) {
   }, error => { console.error(error); process.exit(1); });
 }
 
-module.exports = { startPreview };
+module.exports = { startPreview, startFixtureServer, publishPage };

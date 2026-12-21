@@ -96,6 +96,7 @@ const GROUP_TURN_ERROR_MAP: Record<string, string> = {
 
   // Timeouts
   PI_TURN_TIMEOUT: "timeout",
+  OPENCODE_POLL_TIMEOUT: "connectionLost",
   OPENCODE_TURN_TIMEOUT: "timeout",
   ANTIGRAVITY_TURN_TIMEOUT: "timeout",
   ANTIGRAVITY_ACP_REQUEST_TIMEOUT: "timeout",

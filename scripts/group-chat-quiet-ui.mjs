@@ -7,13 +7,18 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { viteArtworkFixturePlugin } from "./fixtures/vite-artwork-esbuild.cjs";
 
 const root = path.resolve(import.meta.dirname, ".."), require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const output = path.resolve(process.env.GROUP_QUIET_OUTPUT || path.join(root, ".artifacts/group-chat-quiet-20261101"));
 const baseline = process.argv.includes("--baseline"), variant = baseline ? "before" : "after";
 const bundle = path.join(output, variant);
+const scenes = process.argv.includes("--reply-scroll") ? ["scroll", "reply-scroll"]
+  : ["waiting", "streaming", "files", "scroll", ...(baseline ? [] : ["reply-scroll"])];
 fs.mkdirSync(bundle, { recursive: true });
 await require("esbuild").build({ entryPoints: [path.join(root, "scripts/fixtures/group-chat-quiet.tsx")],
+  alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
+  plugins: [viteArtworkFixturePlugin(root)],
   bundle: true, format: "esm", jsx: "automatic", nodePaths: [path.join(root, "app/manage-ui/node_modules")],
   loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
   define: { "process.env.NODE_ENV": '"production"', GROUP_QUIET_BASELINE: String(baseline) },
@@ -36,7 +41,7 @@ if (process.argv.includes("--serve")) {
 } else if (!process.argv.includes("--build-only")) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-group-quiet-"));
   try {
-    fs.writeFileSync(path.join(temp, "main.cjs"), `const{app,BrowserWindow}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});let ok=false;try{const results=[];for(const width of[1200,390])for(const theme of['light','dark'])for(const scene of['waiting','streaming','files','scroll']){w.setSize(width,900);await w.loadFile(${JSON.stringify(path.join(bundle, "index.html"))},{query:{scene,theme}});const result=await w.webContents.executeJavaScript('window.runFixture()');results.push({...result,width,theme});fs.writeFileSync(${JSON.stringify(output)}+'/'+${JSON.stringify(variant)}+'-'+scene+'-'+width+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());if(scene==='streaming'&&!${baseline}){result.settlement=await w.webContents.executeJavaScript('window.settleFixture()');fs.writeFileSync(${JSON.stringify(output)}+'/after-settled-'+width+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG())}}console.log(JSON.stringify(results));fs.writeFileSync(${JSON.stringify(path.join(output, variant + "-results.json"))},JSON.stringify(results,null,2));ok=true}catch(error){console.error(error.stack||error);fs.writeFileSync(${JSON.stringify(path.join(output, "failed.png"))},(await w.webContents.capturePage()).toPNG())}finally{w.destroy();app.exit(ok?0:1)}});`);
+    fs.writeFileSync(path.join(temp, "main.cjs"), `const{app,BrowserWindow}=require('electron'),fs=require('node:fs');app.setPath('userData',${JSON.stringify(path.join(temp, "profile"))});app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,webPreferences:{backgroundThrottling:false}});let ok=false;try{const results=[];for(const width of[1200,390])for(const theme of['light','dark'])for(const scene of ${JSON.stringify(scenes)}){w.setSize(width,900);await w.loadFile(${JSON.stringify(path.join(bundle, "index.html"))},{query:{scene,theme}});const result=await w.webContents.executeJavaScript('window.runFixture()');results.push({...result,width,theme});fs.writeFileSync(${JSON.stringify(output)}+'/'+${JSON.stringify(variant)}+'-'+scene+'-'+width+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG());if(scene==='streaming'&&!${baseline}){result.settlement=await w.webContents.executeJavaScript('window.settleFixture()');fs.writeFileSync(${JSON.stringify(output)}+'/after-settled-'+width+'-'+theme+'.png',(await w.webContents.capturePage()).toPNG())}}console.log(JSON.stringify(results));fs.writeFileSync(${JSON.stringify(path.join(output, variant + "-results.json"))},JSON.stringify(results,null,2));ok=true}catch(error){console.error(error.stack||error);fs.writeFileSync(${JSON.stringify(path.join(output, "failed.png"))},(await w.webContents.capturePage()).toPNG())}finally{w.destroy();app.exit(ok?0:1)}});`);
     const child = spawn(require("electron"), [path.join(temp, "main.cjs")], { env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", data => process.stdout.write(data));
     child.stderr.on("data", data => process.stderr.write(data));
