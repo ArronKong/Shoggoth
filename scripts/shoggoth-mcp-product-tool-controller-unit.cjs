@@ -11,6 +11,7 @@ const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 const { canonicalJson } = require("../app/agent-service/tool-registry");
 const {
+  CARD_RUN_TOOL_DEFINITIONS,
   MCP_PRODUCT_TOOL_DEFINITIONS,
   MCP_PRODUCT_TOOL_NAMES,
   McpProductToolController,
@@ -227,6 +228,10 @@ function authorityFor(value) {
   });
 }
 
+function cardScope(runId = RUN_ID) {
+  return { runId, assertCurrent() {} };
+}
+
 function ledgerOperationId(name, args, callId = CALL_ID, profileId = PROFILE_ID) {
   const fingerprint = fingerprintMcpToolCall(name, args);
   return `mcp-v1-${crypto.createHash("sha256")
@@ -266,8 +271,6 @@ function makeFixture(overrides = {}) {
   const domainController = {
     async handle(method, params) {
       calls.push(["domain", method, structuredClone(params)]);
-      if (method === "kanban.board.list") return { items: [board()], nextCursor: null };
-      if (method === "kanban.card.list") return { items: [cardDto()], nextCursor: null };
       if (method === "kanban.card.get") return { card: cardDto(cards.get(params.cardId)) };
       if (method === "kanban.card.body.read") return contentChunk(cards.get(params.cardId).body);
       if (method === "cron.job.list") return { items: [jobDto()], nextCursor: null };
@@ -545,7 +548,8 @@ test("外部联邦身份不能读取或修改原生 Profile 的记忆与设定�
     assert.equal(f.mcpCalls.size, 0, "refused external access must not create native durable writes");
     assert.equal(f.calls.length, beforeCalls);
     const projection = await f.controller.handle("app_capabilities", {}, trusted);
-    assert.equal(projection.capabilities.length, 104);
+    assert.equal(projection.capabilities.length, 90);
+    assert.doesNotMatch(JSON.stringify(projection), /kanban/i);
     assert.equal(projection.capabilities.some(item => item.tool === "artifact_publish"), false);
     for (const tool of ["mcp_server_add", "mcp_server_import"]) assert.ok(projection.capabilities.some(item => item.tool === tool));
     for (const name of ["group_task", "group_collaborate"]) {
@@ -628,16 +632,21 @@ test("外部管理的未知结果冻结在原调用回执，后续同 callId 不
   assert.equal(writes, 1); assert.equal(f.controller.poisonError, null);
 });
 
-test("固定 188 个模型可见产品工具及 strict object schemas，不暴露 authority 字段", () => {
-  assert.equal(MCP_PRODUCT_TOOL_NAMES.length, 188);
-  assert.equal(new Set(MCP_PRODUCT_TOOL_NAMES).size, 188);
+test("普通 Agent 固定 175 个模型可见产品工具及 strict object schemas，不暴露 authority 字段或看板工具", () => {
+  assert.equal(MCP_PRODUCT_TOOL_NAMES.length, 175);
+  assert.equal(new Set(MCP_PRODUCT_TOOL_NAMES).size, 175);
+  assert.doesNotMatch(JSON.stringify(MCP_PRODUCT_TOOL_DEFINITIONS), /kanban|看板/i);
+  const cardDefinitions = CARD_RUN_TOOL_DEFINITIONS.filter(tool => tool.name.startsWith("kanban_"));
+  assert.deepEqual(cardDefinitions.map(tool => tool.name).sort(), [
+    "kanban_add_comment", "kanban_get", "kanban_request_complete", "kanban_update_progress",
+  ]);
   for (const name of ["group_task", "group_collaborate"]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(name), false);
   for (const required of [
     "workspace_execute",
     "watch_prepare", "watch_replay", "watch_composio_triggers", "watch_connector_events",
     "apple_calendar_list", "apple_calendar_events", "apple_calendar_get", "apple_calendar_create", "apple_calendar_update", "apple_calendar_delete",
     "apple_reminders_lists", "apple_reminders_search", "apple_reminders_get", "apple_reminders_create", "apple_reminders_update", "apple_reminders_delete",
-    "app_capabilities", "app_help_search", "app_help_get", "app_state_get", "app_manage", "runtime_context_get", "usage_get", "kanban_board_create", "kanban_run_dispatch",
+    "app_capabilities", "app_help_search", "app_help_get", "app_state_get", "app_manage", "runtime_context_get", "usage_get",
     "cron_models", "cron_create", "cron_delete", "backend_status", "external_cron_list", "web_search", "web_fetch", "web_settings_get", "web_settings_set", "web_defaults_set",
     "heartbeat_settings_get", "heartbeat_settings_set", "heartbeat_rules_read", "heartbeat_rules_update", "memory_file_read", "memory_file_update",
     "watch_create", "watch_list", "watch_get", "watch_test", "watch_set_enabled", "watch_update",
@@ -657,7 +666,7 @@ test("固定 188 个模型可见产品工具及 strict object schemas，不暴�
     "memory_search", "memory_get", "memory_explain", "conversation_search", "conversation_get",
     "memory_save", "memory_forget",
     "agent_definition_read", "agent_definition_update",
-    "page_sdk_reference", "page_write", "page_read", "page_asset_upload",
+    "page_sdk_reference", "page_write", "page_read", "page_send", "page_asset_upload",
     "native_agent_create", "native_agent_get", "native_agent_update", "native_agent_archive", "native_agent_file_read", "native_agent_file_update",
   ]) assert.equal(MCP_PRODUCT_TOOL_NAMES.includes(required), true, required);
   for (const hidden of ["memory_confirm", "external_agent_list", "external_agent_get", "external_agent_run"]) {
@@ -665,7 +674,7 @@ test("固定 188 个模型可见产品工具及 strict object schemas，不暴�
   }
   assert.equal(MCP_PRODUCT_TOOL_NAMES.filter((name) => name.startsWith("browser_")).length, 6);
   assert.deepEqual(MCP_PRODUCT_TOOL_DEFINITIONS.map((tool) => tool.name), MCP_PRODUCT_TOOL_NAMES);
-  for (const tool of MCP_PRODUCT_TOOL_DEFINITIONS) {
+  for (const tool of [...MCP_PRODUCT_TOOL_DEFINITIONS, ...cardDefinitions]) {
     assert.equal(tool.description, productToolDescription(tool.name));
     assert.equal(tool.inputSchema.type, "object");
     assert.equal(tool.inputSchema.additionalProperties, false);
@@ -693,7 +702,8 @@ test("固定 188 个模型可见产品工具及 strict object schemas，不暴�
   }), false);
   assert.deepEqual(PRODUCT_CAPABILITIES.filter(({ modelVisible }) => modelVisible !== false)
     .map(({ tool }) => tool), MCP_PRODUCT_TOOL_NAMES);
-  for (const phrase of ["native Agent", "Kanban", "Cron", "Token usage", "OpenClaw/Hermes",
+  assert.doesNotMatch(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS, /kanban|看板/i);
+  for (const phrase of ["native Agent", "Cron", "Token usage", "OpenClaw/Hermes",
     "mcp__shoggoth", "host product name",
     "backend_status", "uiTarget.href", "App-internal", "absolute http(s)", "UI-only", "skill_catalog", "skill_read",
     "current WorkRun workspace", "~/Downloads", "absolute workspace path", "artifact_publish",
@@ -725,35 +735,61 @@ test("外层 Permission Engine 不接受只有 Codex approval、缺少本次确�
   assert.equal(fixture.calls.some(([kind]) => kind === "domain"), false);
 });
 
-test("Kanban 建卡返回实际 backend 的 App 内 UI 目标且 durable replay 不重新执行", async () => {
-  const domainCalls = [];
-  const domainController = {
-    async handle(method, params) {
-      domainCalls.push([method, structuredClone(params)]);
-      assert.equal(method, "kanban.card.create");
-      return { card: cardDto(card({
-        title: params.title,
-        body: params.body,
-        status: params.status,
-        position: params.position,
-        createdAt: params.createdAt,
-        updatedAt: params.createdAt,
-      })) };
-    },
-  };
-  const fixture = makeFixture({ domainController });
-  fixture.profiles.set(PROFILE_ID, profile({ backendId: "pi", runtime: "pi" }));
-  const args = { boardId: BOARD_ID, title: "Created", body: "body", position: 2_000 };
-  const trusted = authorityFor("c");
-  const first = await fixture.controller.handle("kanban_card_create", args, trusted);
-  assert.deepEqual(first.uiTarget, {
-    href: `#/tasks?backend=pi&board=${BOARD_ID}&task=${CARD_ID}`,
-  });
-  assert.deepEqual(await fixture.controller.handle("kanban_card_create", args, trusted), first);
-  assert.equal(domainCalls.length, 1);
+test("所有会话均不能列看板、建卡、管理或派发任务，确认和看板执行身份也不能覆盖", async () => {
+  const f = makeFixture();
+  f.runs.set("run-chat", run({ id: "run-chat", source: "chat", sourceId: "session" }));
+  const cases = [
+    ["kanban_list", { kind: "boards", boardId: null, status: null, cursor: null, limit: 10 }],
+    ["kanban_list", { kind: "cards", boardId: BOARD_ID, status: "running", cursor: null, limit: 10 }],
+    ["kanban_board_get", { boardId: BOARD_ID }],
+    ["kanban_board_create", { slug: "qa-board", name: "QA", description: null }],
+    ["kanban_board_update", { boardId: BOARD_ID, patch: { description: "updated" } }],
+    ["kanban_card_create", { boardId: BOARD_ID, title: "Card", body: null, position: 0 }],
+    ["kanban_card_update", { cardId: CARD_ID, patch: { title: "Updated" } }],
+    ["kanban_card_move", { cardId: CARD_ID, status: "queued" }],
+    ["kanban_run_list", { cardId: CARD_ID, status: null, cursor: null, limit: 10 }],
+    ["kanban_run_dispatch", { cardId: CARD_ID, workspace: null }],
+    ["kanban_run_retry", { cardId: CARD_ID, runId: RUN_ID, workspace: null }],
+  ];
+  for (const [name, args] of cases) {
+    for (const scope of [undefined, cardScope("run-chat"), cardScope()]) {
+      await expectCode(() => f.controller.handle(name, args, authorityFor("c"), scope), "MCP_TOOL_FORBIDDEN");
+    }
+  }
+  assert.equal(f.calls.some(([kind]) => kind !== "run.get"), false, "拒绝发生在读取回执或看板数据之前");
+  assert.equal(f.mcpCalls.size, 0);
 });
 
-test("真实隔离 Store 重启后精确回放 Kanban 建卡 UI 目标", async () => {
+test("全局读写工具拒绝看板参数，不接触原生数据或转发到 Hermes/OpenClaw", async () => {
+  const requests = [];
+  const f = makeFixture({
+    appStateService: { async get(args) { requests.push(args); } },
+    federationClient: { async request(method) { requests.push(method); } },
+  });
+  const state = { section: "kanban", cursor: null, limit: 10 };
+  assert.equal(validateMcpProductToolArguments("app_state_get", state), false);
+  await expectCode(() => f.controller.handle("app_state_get", state, authorityFor("a")), "MCP_TOOL_INVALID_ARGUMENTS");
+  const cases = [
+    ["shoggoth", "kanban_board_create", { slug: "qa-board", name: "QA", description: null }],
+    ["shoggoth", "kanban_card_create", { boardId: BOARD_ID, title: "Card", body: null, position: 0 }],
+    ["shoggoth", "kanban_card_archive", { cardId: CARD_ID, archived: true }],
+    ["shoggoth", "kanban_run_dispatch", { cardId: CARD_ID, workspace: null }],
+    ["shoggoth", "kanban_add_comment", { cardId: CARD_ID, body: "comment" }],
+    ["hermes", "kanban_card_delete", { cardId: CARD_ID, boardId: BOARD_ID }],
+    ["openclaw", "kanban_card_move", { cardId: CARD_ID, boardId: BOARD_ID, status: "queued" }],
+  ];
+  for (const [backendId, operation, input] of cases) {
+    const creation = operation.endsWith("_create");
+    const args = { operation, backendId, targetProfileId: creation ? PROFILE_ID : null,
+      expectedRevision: creation ? null : "a".repeat(64), arguments: input };
+    assert.equal(validateMcpProductToolArguments("app_manage", args), false, operation);
+    await expectCode(() => f.controller.handle("app_manage", args, authorityFor("b")), "MCP_TOOL_INVALID_ARGUMENTS");
+  }
+  assert.deepEqual(requests, []);
+  assert.deepEqual(f.calls, []);
+});
+
+test("真实隔离 Store 重启后拒绝旧建卡回执，保留已绑定任务的评论回放", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-mcp-kanban-ui-target-"));
   const paths = resolveServicePaths({
     trustedRoot: root,
@@ -775,6 +811,8 @@ test("真实隔离 Store 重启后精确回放 Kanban 建卡 UI 目标", async (
   };
   let productStore = null;
   let kanbanStore = null;
+  let activeRun;
+  const getRun = id => id === activeRun?.id ? activeRun : null;
 
   function openStores() {
     productStore = new JsonlProductStore({ paths, now: () => 5_000 });
@@ -783,28 +821,23 @@ test("真实隔离 Store 重启后精确回放 Kanban 建卡 UI 目标", async (
       paths,
       now: () => 5_000,
       profileExists: (profileId) => productStore.getAgentProfile(profileId) !== null,
-      getRun: () => null,
+      getRun,
       isSensitiveValue: () => false,
     });
     kanbanStore.open();
   }
 
-  function makeController(onDomainCall) {
+  let domainCalls = 0;
+  function makeController() {
     return new McpProductToolController({
       productStore,
-      domainController: {
-        async handle(method, params) {
-          onDomainCall(method, params);
-          assert.equal(method, "kanban.card.create");
-          return { card: cardDto(kanbanStore.createCard(params)) };
-        },
-      },
+      domainController: { async handle() { domainCalls++; throw new Error("unexpected domain call"); } },
       kanbanStore,
       kanbanRunService: {
         requestCompletionFromAgent() { throw new Error("unexpected completion request"); },
       },
       cronStore: { getJob() { return null; } },
-      workDispatcher: { getRun() { return null; } },
+      workDispatcher: { getRun },
       notificationSender: async () => {},
       isSensitiveValue: () => false,
       artifactRoot,
@@ -823,14 +856,22 @@ test("真实隔离 Store 重启后精确回放 Kanban 建卡 UI 目标", async (
       createdAt: 5_000,
     });
     args.boardId = board.id;
-    let firstDomainCalls = 0;
-    const first = await makeController(() => { firstDomainCalls += 1; })
-      .handle("kanban_card_create", args, trusted);
-    assert.equal(firstDomainCalls, 1);
-    assert.equal(first.card.status, "backlog");
-    assert.deepEqual(first.uiTarget, {
-      href: `#/tasks?backend=shoggoth&board=${board.id}&task=${first.card.id}`,
+    // Simulate the previous version's completed call without re-enabling creation in the Agent.
+    const legacy = productStore.beginMcpToolCall({ ...trusted, name: "kanban_card_create",
+      fingerprint: fingerprintMcpToolCall("kanban_card_create", args), binding: null, createdAt: 5_000 });
+    const existing = kanbanStore.createCard({ ...args, operationId: legacy.operationId,
+      profileId: trusted.profileId, status: "backlog", createdAt: legacy.createdAt });
+    const receipt = productStore.completeMcpToolCall({
+      id: legacy.id, outcome: { ok: true, result: { card: cardDto(existing),
+        uiTarget: { href: `#/tasks?backend=shoggoth&board=${board.id}&task=${existing.id}` } } },
     });
+    activeRun = run({ profileId: trusted.profileId, sourceId: existing.id });
+    kanbanStore.linkCardRun({ operationId: "isolated-card-run-link", cardId: existing.id,
+      runId: activeRun.id, retryOf: null, createdAt: 5_000 });
+    const comment = { cardId: existing.id, body: "report" };
+    const owner = { ...trusted, callId: CALL_ID };
+    const first = await makeController().handle("kanban_add_comment", comment, owner, cardScope());
+    assert.equal(first.comment.cardId, existing.id);
 
     kanbanStore.close();
     productStore.close();
@@ -838,12 +879,16 @@ test("真实隔离 Store 重启后精确回放 Kanban 建卡 UI 目标", async (
     productStore = null;
 
     openStores();
-    let replayDomainCalls = 0;
-    const replay = await makeController(() => { replayDomainCalls += 1; })
-      .handle("kanban_card_create", args, trusted);
+    const restarted = makeController();
+    assert.deepEqual(productStore.getMcpToolCall(legacy.id), receipt);
+    await expectCode(() => restarted.handle("kanban_card_create", args, trusted), "MCP_TOOL_FORBIDDEN");
+    await expectCode(() => restarted.handle("kanban_add_comment", comment, owner), "MCP_TOOL_FORBIDDEN");
+    const replay = await restarted.handle("kanban_add_comment", comment, owner, cardScope());
     assert.deepEqual(replay, first);
-    assert.equal(replayDomainCalls, 0);
-    assert.equal(kanbanStore.getCard(first.card.id).title, "Isolated Store Card");
+    assert.equal(domainCalls, 0);
+    assert.equal(kanbanStore.listComments(existing.id).length, 1);
+    assert.deepEqual(kanbanStore.listCards(), [existing]);
+    assert.deepEqual(productStore.getMcpToolCall(legacy.id), receipt);
   } finally {
     try { kanbanStore?.close(); } catch {}
     try { productStore?.close(); } catch {}
@@ -854,6 +899,8 @@ test("真实隔离 Store 重启后精确回放 Kanban 建卡 UI 目标", async (
 test("App 能力、Service 状态与 Token 用量均来自权威依赖", async () => {
   const usageCalls = [];
   const statusCalls = [];
+  const status = { ready: true, state: "ready", native: { kanban: true, cron: true },
+    domainAvailability: { cron: { available: true }, kanban: { available: true } } };
   const fixture = makeFixture({
     usageStore: {
       summarize(range, scope) {
@@ -866,11 +913,12 @@ test("App 能力、Service 状态与 Token 用量均来自权威依赖", async (
     },
     getServiceStatus: async () => {
       statusCalls.push(true);
-      return { ready: true, state: "ready", native: { kanban: true, cron: true } };
+      return status;
     },
   });
   const capabilities = await fixture.controller.handle("app_capabilities", {}, authorityFor("a"));
-  assert.equal(capabilities.capabilities.length, 175);
+  assert.equal(capabilities.capabilities.length, 162);
+  assert.doesNotMatch(JSON.stringify(capabilities), /kanban/i);
   for (const { tool } of PRODUCT_CAPABILITIES.filter(item => item.uiVisible === false)) {
     assert.equal(capabilities.capabilities.some(item => item.tool === tool), false, tool);
   }
@@ -883,8 +931,11 @@ test("App 能力、Service 状态与 Token 用量均来自权威依赖", async (
   assert.equal(capabilities.lifecycle.nativeWhenAppQuit, true);
   assert.equal(capabilities.lifecycle.federationRequiresAppProcess, true);
   assert.deepEqual(await fixture.controller.handle("app_status", {}, authorityFor("b")), {
-    service: { ready: true, state: "ready", native: { kanban: true, cron: true } },
+    service: { ready: true, state: "ready", native: { cron: true },
+      domainAvailability: { cron: { available: true } } },
   });
+  assert.equal(status.domainAvailability.kanban.available, true, "MCP 过滤不能改写真实服务状态");
+  assert.equal(status.native.kanban, true);
   assert.deepEqual(await fixture.controller.handle("usage_get", { range: "30d" }, authorityFor("c")), {
     range: "30d",
     usage: { totalTokens: 123, totalCost: 0.25, daily: [{ date: "2026-08-25", tokens: 123 }] },
@@ -917,6 +968,11 @@ test("产品帮助只读返回功能、权限和连接状态，同 callId 回读
   });
   const index = await f.controller.handle("app_help_search", { query: "灵感是什么" }, authorityFor("1"));
   assert.equal(index.items[0].featureId, "inspiration");
+  for (const locale of ["zh-CN", "en"]) {
+    const features = await f.controller.handle("app_help_search", { query: "", locale }, authority({ callId: crypto.randomUUID() }));
+    assert.doesNotMatch(JSON.stringify(features), /kanban|看板|#\/tasks/i);
+  }
+  await expectCode(() => f.controller.handle("app_help_get", { featureId: "kanban" }, authorityFor("4")), "MCP_TOOL_NOT_FOUND");
   const args = { featureId: "cron", backendId: "hermes" };
   const auth = authorityFor("2");
   const before = await f.controller.handle("app_help_get", args, auth);
@@ -932,6 +988,34 @@ test("产品帮助只读返回功能、权限和连接状态，同 callId 回读
   assert.equal(capabilities.currentAgent.runtime, "pi");
   assert.equal(f.mcpCalls.size, 0);
   assert.equal(f.calls.some(([kind]) => ["domain", "mcp.begin", "note.add", "comment.add"].includes(kind)), false);
+});
+
+test("卡片技能只对可信的当前任务可见，不能跨运行复用技能缓存", async () => {
+  const skill = { id: "card-work", name: "card-work", version: "1.0.0", source: "user",
+    description: "Report work.", contentHash: "a".repeat(64), requiredTools: ["kanban_get"],
+    requiredRuntimeCapabilities: [] };
+  const f = makeFixture({ skillStore: {
+    catalog(profileId, options) {
+      assert.equal(profileId, PROFILE_ID);
+      const allowed = options.allowedTools.includes("kanban_get");
+      return { registryRevision: "b".repeat(64), profileRevision: 1, items: allowed ? [skill] : [],
+        ineligible: allowed ? [] : [{ ...skill, eligible: false, reason: "tool_missing", dependency: "kanban_get" }] };
+    },
+    read({ allowedTools }) {
+      assert(allowedTools.includes("kanban_get"));
+      return { ...skill, content: "Current card only." };
+    },
+  } });
+  f.runs.set("chat", run({ id: "chat", source: "chat" }));
+  const read = { name: skill.name, contentHash: skill.contentHash, cursor: 0, maxBytes: 1024 };
+  const call = (id, scope, name = "skill_catalog", args = { cursor: 0 }) =>
+    f.controller.handle(name, args, authorityFor(id), scope);
+  assert.equal((await call("a", cardScope())).items[0].name, skill.name);
+  assert.equal((await call("b", cardScope(), "skill_read", read)).content, "Current card only.");
+  assert.deepEqual((await call("c", cardScope("chat"))).items, []);
+  await expectCode(() => call("d", cardScope("chat"), "skill_read", read), "MCP_TOOL_NOT_FOUND");
+  await expectCode(() => call("a", cardScope("chat")), "MCP_TOOL_STATE_CONFLICT");
+  await expectCode(() => call("b", cardScope("chat"), "skill_read", read), "MCP_TOOL_STATE_CONFLICT");
 });
 
 test("skill_catalog 只列当前 Profile 合格项，skill_read 按冻结 hash 分块且首块记录使用", async () => {
@@ -1635,39 +1719,16 @@ test("Cron defaults apply only to omitted fields and errors include valid exampl
   }
 });
 
-test("新增 Kanban/Cron 路由使用 Service 生成的 operation/time 并 exact replay", async () => {
+test("Cron 路由使用 Service 生成的 operation/time 并 exact replay", async () => {
   const domainCalls = [];
   const domainController = {
     async handle(method, params) {
       domainCalls.push([method, structuredClone(params)]);
-      if (method === "kanban.card.create") {
-        return {
-          method,
-          id: params.boardId,
-          card: cardDto(card({
-            boardId: params.boardId,
-            profileId: params.profileId,
-            title: params.title,
-            body: params.body,
-            status: params.status,
-            position: params.position,
-            createdAt: params.createdAt,
-            updatedAt: params.createdAt,
-          })),
-        };
-      }
-      return { method, id: params.boardId || params.cardId || params.jobId || "created" };
+      return { method, id: params.jobId || "created" };
     },
   };
   const fixture = makeFixture({ domainController });
   const cases = [
-    ["kanban_board_create", { slug: "qa-board", name: "QA", description: null }, "kanban.board.create", "a"],
-    ["kanban_board_update", { boardId: BOARD_ID, patch: { description: "updated" } }, "kanban.board.update", "b"],
-    ["kanban_card_create", { boardId: BOARD_ID, title: "Card", body: null, position: 0 }, "kanban.card.create", "c"],
-    ["kanban_card_update", { cardId: CARD_ID, patch: { title: "Updated" } }, "kanban.card.update", "d"],
-    ["kanban_card_move", { cardId: CARD_ID, status: "queued" }, "kanban.card.status.set", "e"],
-    ["kanban_run_dispatch", { cardId: CARD_ID, workspace: null }, "kanban.run.dispatch", "f"],
-    ["kanban_run_retry", { cardId: CARD_ID, runId: RUN_ID, workspace: null }, "kanban.run.retry", "1"],
     ["cron_create", {
       name: "QA cron", prompt: "check", workspace: null,
       schedule: { kind: "every", everyMs: 60_000, anchorMs: 1_000 }, enabled: false,
@@ -1695,15 +1756,10 @@ test("新增 Kanban/Cron 路由使用 Service 生成的 operation/time 并 exact
     }
   }
 
-  const readCases = [
-    ["kanban_board_get", { boardId: BOARD_ID }, "kanban.board.get", "7"],
-    ["kanban_run_list", { cardId: CARD_ID, status: null, cursor: null, limit: 10 }, "kanban.run.list", "8"],
-    ["cron_run_list", { jobId: JOB_ID, status: null, cursor: null, limit: 10 }, "cron.run.list", "9"],
-  ];
-  for (const [name, args, expectedMethod, unit] of readCases) {
-    const result = await fixture.controller.handle(name, args, authorityFor(unit));
-    assert.equal(result.method, expectedMethod);
-  }
+  const runs = await fixture.controller.handle("cron_run_list", {
+    jobId: JOB_ID, status: null, cursor: null, limit: 10,
+  }, authorityFor("9"));
+  assert.equal(runs.method, "cron.run.list");
 
   fixture.runs.set(RUN_ID, run({ source: "cron", sourceId: JOB_ID, retryOf: "older-run" }));
   const retryArgs = { jobId: JOB_ID, runId: RUN_ID };
@@ -1985,44 +2041,122 @@ test("runtime_context_get 只返回当前授权 WorkRun 冻结的有效模型", 
   ), "MCP_TOOL_NOT_FOUND");
 });
 
-test("Kanban list/get 复用 DomainController、绑定 Board/Card Profile 且正文只分块返回", async () => {
+test("卡片执行工具要求当前原生运行、相同 Profile 与卡片，拒绝伪造、失效或缺失的绑定", async () => {
+  const f = makeFixture();
+  f.cards.set(OTHER_CARD_ID, card({ id: OTHER_CARD_ID }));
+  f.runs.set("chat-run", run({ id: "chat-run", source: "chat" }));
+  f.runs.set("finished", run({ id: "finished", status: "succeeded" }));
+  f.runs.set("wrong-owner", run({ id: "wrong-owner", profileId: OTHER_PROFILE_ID }));
+  const calls = [
+    ["kanban_get", { cardId: CARD_ID, cursor: null, maxBytes: 1024 }],
+    ["kanban_add_comment", { cardId: CARD_ID, body: "comment" }],
+    ["kanban_update_progress", { cardId: CARD_ID, runId: RUN_ID, message: "progress", percent: 50 }],
+    ["kanban_request_complete", { cardId: CARD_ID }],
+  ];
+  for (const [name, args] of calls) {
+    for (const scope of [undefined, { runId: RUN_ID }, { assertCurrent() {} }, cardScope("missing"),
+      cardScope("chat-run"), { ...cardScope("chat-run"), mcpRun: run({ id: "chat-run" }) },
+      cardScope("finished"), cardScope("wrong-owner")]) {
+      await expectCode(() => f.controller.handle(name, args, authority(), scope), "MCP_TOOL_FORBIDDEN");
+    }
+    for (const federationClient of ["hermes", "openclaw"]) {
+      await expectCode(() => f.controller.handle(name, args, authority({ federationClient }), cardScope()), "MCP_TOOL_FORBIDDEN");
+    }
+    await expectCode(() => f.controller.handle(name, { ...args, cardId: OTHER_CARD_ID }, authority(), cardScope()),
+      "MCP_TOOL_FORBIDDEN");
+    f.links[0].cardId = OTHER_CARD_ID;
+    await expectCode(() => f.controller.handle(name, args, authority(), cardScope()), "MCP_TOOL_STATE_CONFLICT");
+    f.links[0].cardId = CARD_ID;
+  }
+  await expectCode(() => f.controller.handle("kanban_update_progress", {
+    cardId: CARD_ID, runId: OTHER_RUN_ID, message: "wrong run", percent: 50,
+  }, authority(), cardScope()), "MCP_TOOL_FORBIDDEN");
+  assert.deepEqual(f.calls.filter(([kind]) => !["run.get", "link.get"].includes(kind)), []);
+  assert.equal(f.mcpCalls.size, 0);
+});
+
+test("Hook 前拒绝普通会话，Hook 改写同一 Agent 的目标卡后再次校验", async () => {
+  const f = makeFixture();
+  f.cards.set(OTHER_CARD_ID, card({ id: OTHER_CARD_ID }));
+  f.runs.set("chat-run", run({ id: "chat-run", source: "chat", sourceId: "session" }));
+  let hookCalls = 0;
+  f.controller.hookToolExecution = {
+    async execute(input, dispatch) {
+      hookCalls++;
+      const changed = { ...input.args, cardId: OTHER_CARD_ID };
+      assert.equal(input.validateArguments(changed), true);
+      return dispatch(changed, { changed: true, token: "fixture" });
+    },
+    assertCurrent() {},
+  };
+  const args = { cardId: CARD_ID, body: "comment" };
+  await expectCode(() => f.controller.handle("kanban_add_comment", args, authority(), cardScope("chat-run")),
+    "MCP_TOOL_FORBIDDEN");
+  assert.equal(hookCalls, 0);
+  await expectCode(() => f.controller.handle("kanban_add_comment", args, authority(), cardScope()),
+    "MCP_TOOL_FORBIDDEN");
+  assert.equal(hookCalls, 1);
+  assert.equal(f.calls.some(([kind]) => kind.startsWith("mcp.") || kind === "comment.add"), false);
+});
+
+test("看板任务读取当前卡片正文只作分块返回，跨 Profile 不进入 Domain", async () => {
   const { controller, calls, cards } = makeFixture();
-  const boards = await controller.handle("kanban_list", {
-    kind: "boards", boardId: null, status: null, cursor: null, limit: 10,
-  }, authority());
-  assert.equal(boards.kind, "boards");
-  assert.equal(boards.items[0].id, BOARD_ID);
-  const listed = await controller.handle("kanban_list", {
-    kind: "cards", boardId: BOARD_ID, status: "running", cursor: null, limit: 10,
-  }, authorityFor("a"));
-  assert.equal(listed.kind, "cards");
-  assert.equal(Object.hasOwn(listed.items[0], "body"), false);
   const fetched = await controller.handle("kanban_get", {
     cardId: CARD_ID, cursor: null, maxBytes: 1024,
-  }, authorityFor("b"));
+  }, authorityFor("b"), cardScope());
   assert.equal(fetched.body.chunk, "card body 😀");
   assert.equal(Object.hasOwn(fetched.card, "body"), false);
-  assert(calls.some((entry) => entry[0] === "domain" && entry[1] === "kanban.card.list"
-    && entry[2].boardId === BOARD_ID));
+  assert.deepEqual(calls.filter(([kind]) => kind === "domain"), [
+    ["domain", "kanban.card.get", { cardId: CARD_ID }],
+    ["domain", "kanban.card.body.read", { cardId: CARD_ID, cursor: null, maxBytes: 1024 }],
+  ]);
   cards.set(CARD_ID, card({ profileId: OTHER_PROFILE_ID }));
   const before = calls.length;
   await expectCode(() => controller.handle("kanban_get", {
     cardId: CARD_ID, cursor: null, maxBytes: 1024,
-  }, authorityFor("c")), "MCP_TOOL_NOT_FOUND");
-  assert.deepEqual(calls.slice(before).map((entry) => entry[0]), [
+  }, authorityFor("c"), cardScope()), "MCP_TOOL_NOT_FOUND");
+  assert.deepEqual(calls.slice(before).map(([kind]) => kind).filter(kind => !["run.get", "link.get"].includes(kind)), [
     "profile.get", "mcp.lookup", "card.get",
   ], "cross-profile 在 authority/call lookup 后只做一次 Card lookup，绝不进入 Domain");
+});
+
+test("同一张卡的后续运行不能取得上次读取缓存或写入回执，撤销关联后原运行也不能重放", async () => {
+  const f = makeFixture();
+  const calls = [
+    ["kanban_get", { cardId: CARD_ID, cursor: null, maxBytes: 1024 }, authorityFor("a")],
+    ["kanban_add_comment", { cardId: CARD_ID, body: "report" }, authorityFor("b")],
+  ];
+  for (const [name, args, owner] of calls) {
+    const first = await f.controller.handle(name, args, owner, cardScope());
+    assert.deepEqual(await f.controller.handle(name, args, owner, cardScope()), first);
+  }
+  f.runs.set(RUN_ID, run({ status: "failed" }));
+  f.runs.set(OTHER_RUN_ID, run({ id: OTHER_RUN_ID, retryOf: RUN_ID }));
+  f.links.push({ id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", cardId: CARD_ID,
+    runId: OTHER_RUN_ID, retryOf: RUN_ID, createdAt: 11 });
+  for (const [name, args, owner] of calls) {
+    await expectCode(() => f.controller.handle(name, args, owner, cardScope()), "MCP_TOOL_FORBIDDEN");
+    await expectCode(() => f.controller.handle(name, args, owner, cardScope(OTHER_RUN_ID)), "MCP_TOOL_STATE_CONFLICT");
+  }
+  f.runs.set(RUN_ID, run());
+  f.links.length = 0;
+  for (const [name, args, owner] of calls) {
+    await expectCode(() => f.controller.handle(name, args, owner, cardScope()), "MCP_TOOL_STATE_CONFLICT");
+  }
+  assert.equal(f.calls.filter(([kind]) => kind === "domain").length, 2, "卡片元数据和正文各读一次");
+  assert.equal(f.calls.filter(([kind]) => kind === "comment.add").length, 1);
+  assert.equal(f.mcpCalls.size, 1);
 });
 
 test("comment/progress 使用 Service 绑定的 operation/time，progress 只追加 RunNote", async () => {
   const { controller, calls, addedNotes, cards, profiles } = makeFixture();
   const commentArgs = { cardId: CARD_ID, body: "agent comment" };
-  const commentResult = await controller.handle("kanban_add_comment", commentArgs, authority());
+  const commentResult = await controller.handle("kanban_add_comment", commentArgs, authority(), cardScope());
   assert.equal(commentResult.comment.authorType, "agent");
   assert.equal(Object.hasOwn(commentResult.comment, "body"), false);
   const commentCall = calls.find((entry) => entry[0] === "comment.add")[1];
   assert.deepEqual(commentCall, {
-    operationId: ledgerOperationId("kanban_add_comment", commentArgs),
+    operationId: ledgerOperationId("kanban_add_comment", [RUN_ID, null, commentArgs]),
     cardId: CARD_ID,
     authorType: "agent",
     authorId: PROFILE_ID,
@@ -2032,7 +2166,7 @@ test("comment/progress 使用 Service 绑定的 operation/time，progress 只追
 
   const progress = await controller.handle("kanban_update_progress", {
     cardId: CARD_ID, runId: RUN_ID, message: "halfway", percent: 50,
-  }, authority({ callId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }));
+  }, authority({ callId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), cardScope());
   assert.equal(progress.note.kind, "progress");
   assert.equal(progress.note.percent, 50);
   assert.equal(addedNotes.length, 1);
@@ -2042,7 +2176,7 @@ test("comment/progress 使用 Service 绑定的 operation/time，progress 只追
   const commentWrites = calls.filter((entry) => entry[0] === "comment.add").length;
   cards.delete(CARD_ID);
   profiles.delete(PROFILE_ID);
-  assert.deepEqual(await controller.handle("kanban_add_comment", commentArgs, authority()), commentResult,
+  assert.deepEqual(await controller.handle("kanban_add_comment", commentArgs, authority(), cardScope()), commentResult,
     "completed replay 不受 Profile/Card 后续删除影响");
   assert.equal(calls.filter((entry) => entry[0] === "comment.add").length, commentWrites);
 });
@@ -2055,17 +2189,17 @@ test("durable write 在 preflight 后的 known failure 冻结公开错误，pend
     throw Object.assign(new Error("raw state changed"), { code: "KANBAN_STATUS_TRANSITION_INVALID" });
   };
   const args = { cardId: CARD_ID, body: "known failure" };
-  await expectCode(() => failed.controller.handle("kanban_add_comment", args, authority()),
+  await expectCode(() => failed.controller.handle("kanban_add_comment", args, authority(), cardScope()),
     "MCP_TOOL_STATE_CONFLICT");
   failed.cards.delete(CARD_ID);
-  await expectCode(() => failed.controller.handle("kanban_add_comment", args, authority()),
+  await expectCode(() => failed.controller.handle("kanban_add_comment", args, authority(), cardScope()),
     "MCP_TOOL_STATE_CONFLICT");
   assert.equal(commentAttempts, 1);
   assert.equal([...failed.mcpCalls.values()][0].result.publicCode, "MCP_TOOL_STATE_CONFLICT");
 
   const pending = makeFixture();
   const pendingArgs = { cardId: CARD_ID, body: "resume pending" };
-  const fingerprint = fingerprintMcpToolCall("kanban_add_comment", pendingArgs);
+  const fingerprint = fingerprintMcpToolCall("kanban_add_comment", [RUN_ID, null, pendingArgs]);
   const record = pending.dependencies.productStore.beginMcpToolCall({
     profileId: PROFILE_ID,
     callId: CALL_ID,
@@ -2075,19 +2209,33 @@ test("durable write 在 preflight 后的 known failure 冻结公开错误，pend
     createdAt: 321,
   });
   pending.profiles.delete(PROFILE_ID);
-  const resumed = await pending.controller.handle("kanban_add_comment", pendingArgs, authority());
+  const resumed = await pending.controller.handle("kanban_add_comment", pendingArgs, authority(), cardScope());
   assert.equal(resumed.comment.id, COMMENT_ID);
   const write = pending.calls.find((entry) => entry[0] === "comment.add")[1];
   assert.equal(write.createdAt, 321);
   assert.equal(write.operationId, record.operationId);
 });
 
+test("同毫秒重试的完成申请按重试关系确定最新运行，独立的第二条链仍被拒绝", async () => {
+  const f = makeFixture();
+  f.runs.get(RUN_ID).status = "failed";
+  f.runs.set("retry-now", run({ id: "retry-now", retryOf: RUN_ID }));
+  f.links.unshift({ id: "11111111-1111-4111-8111-111111111111",
+    cardId: CARD_ID, runId: "retry-now", retryOf: RUN_ID, createdAt: f.links[0].createdAt });
+  await f.controller.handle("kanban_request_complete", { cardId: CARD_ID }, authority(), cardScope("retry-now"));
+  assert.equal(f.calls.find(entry => entry[0] === "completion.request")[1].runId, "retry-now");
+  f.runs.set("other", run({ id: "other", status: "failed" }));
+  f.links.push({ id: "99999999-9999-4999-8999-999999999999", cardId: CARD_ID, runId: "other", retryOf: null, createdAt: 20 });
+  await expectCode(() => f.controller.handle("kanban_request_complete", { cardId: CARD_ID },
+    authorityFor("b"), cardScope("retry-now")), "MCP_TOOL_STATE_CONFLICT");
+});
+
 test("request_complete 不接受 runId，只选择最新且唯一 active authoritative link", async () => {
   const fixture = makeFixture();
-  const result = await fixture.controller.handle("kanban_request_complete", { cardId: CARD_ID }, authority());
+  const result = await fixture.controller.handle("kanban_request_complete", { cardId: CARD_ID }, authority(), cardScope());
   assert.equal(result.card.id, CARD_ID);
   assert.deepEqual(fixture.calls.find((entry) => entry[0] === "completion.request")[1], {
-    operationId: ledgerOperationId("kanban_request_complete", { cardId: CARD_ID }),
+    operationId: ledgerOperationId("kanban_request_complete", [RUN_ID, null, { cardId: CARD_ID }]),
     cardId: CARD_ID, runId: RUN_ID, createdAt: 5_000,
   });
 
@@ -2102,7 +2250,7 @@ test("request_complete 不接受 runId，只选择最新且唯一 active authori
   await expectCode(
     () => fixture.controller.handle("kanban_request_complete", { cardId: CARD_ID }, authority({
       callId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-    })),
+    }), cardScope()),
     "MCP_TOOL_STATE_CONFLICT",
   );
   assert.equal(fixture.calls.filter((entry) => entry[0] === "completion.request").length, 1);
@@ -2468,7 +2616,7 @@ test("hostile Error code accessor 不执行并固定 fail-closed；最终结果�
   Object.defineProperty(hostileArray, "0", {
     enumerable: true,
     configurable: true,
-    get() { getterCalls += 1; return { id: BOARD_ID }; },
+    get() { getterCalls += 1; return { id: JOB_ID }; },
   });
   hostileArray.length = 1;
   const hostileArrayResult = makeFixture({
@@ -2476,8 +2624,8 @@ test("hostile Error code accessor 不执行并固定 fail-closed；最终结果�
       async handle() { return { items: hostileArray, nextCursor: null }; },
     },
   });
-  await expectCode(() => hostileArrayResult.controller.handle("kanban_list", {
-    kind: "boards", boardId: null, status: null, cursor: null, limit: 10,
+  await expectCode(() => hostileArrayResult.controller.handle("cron_list", {
+    enabled: null, cursor: null, limit: 10,
   }, authorityFor("d")), "MCP_TOOL_RESPONSE_INVALID");
   assert.equal(getterCalls, 0);
 
@@ -2490,8 +2638,8 @@ test("hostile Error code accessor 不执行并固定 fail-closed；最终结果�
       async handle() { return { items: [protoPayload], nextCursor: null }; },
     },
   });
-  const cloned = await hostileResult.controller.handle("kanban_list", {
-    kind: "boards", boardId: null, status: null, cursor: null, limit: 10,
+  const cloned = await hostileResult.controller.handle("cron_list", {
+    enabled: null, cursor: null, limit: 10,
   }, authority());
   assert.equal(Object.getPrototypeOf(cloned.items[0]), Object.prototype);
   assert.equal(Object.hasOwn(cloned.items[0], "__proto__"), true);
@@ -2499,16 +2647,15 @@ test("hostile Error code accessor 不执行并固定 fail-closed；最终结果�
 
   const normal = makeFixture();
   let callIndex = 0;
-  for (const [name, args] of [
+  for (const [name, args, scope] of [
     ["profile_get", {}],
-    ["kanban_list", { kind: "boards", boardId: null, status: null, cursor: null, limit: 100 }],
-    ["kanban_get", { cardId: CARD_ID, cursor: null, maxBytes: 32 * 1024 }],
+    ["kanban_get", { cardId: CARD_ID, cursor: null, maxBytes: 32 * 1024 }, cardScope()],
     ["cron_list", { enabled: null, cursor: null, limit: 100 }],
     ["cron_get", { jobId: JOB_ID, cursor: null, maxBytes: 32 * 1024 }],
     ["run_get", { runId: RUN_ID }],
   ]) {
     callIndex += 1;
-    const result = await normal.controller.handle(name, args, authorityFor(callIndex));
+    const result = await normal.controller.handle(name, args, authorityFor(callIndex), scope);
     assert(Buffer.byteLength(JSON.stringify({ id: "\0".repeat(256), ok: true, result })) <= 64 * 1024,
       `${name} response must fit worst-case frame`);
   }

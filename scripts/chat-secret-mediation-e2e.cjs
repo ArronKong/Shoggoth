@@ -20,7 +20,7 @@ async function main() {
   const provider = await startFixture(); let f, helper, auth;
   try {
     f = await startInspirationFixture({ groupControlledRuntime: true, isolatedHome: true, modelCaptureUrl: modelUrl,
-      serviceOptions: { prewarmMcpAuth: false, autoSparkNotes: false, setCronTimer: () => 1, clearCronTimer() {}, setProactiveTimer: () => 1, clearProactiveTimer() {} } });
+      serviceOptions: { chatPrivacyEnabled: true, prewarmMcpAuth: false, autoSparkNotes: false, setCronTimer: () => 1, clearCronTimer() {}, setProactiveTimer: () => 1, clearProactiveTimer() {} } });
     const rest = async (url, body) => {
       const response = await fetch(f.url + "/__api/" + url, body === undefined ? {} : { method: "POST", headers: { Origin: f.url, "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const value = await response.json(); assert.equal(response.status, 200, JSON.stringify(value)); return value;

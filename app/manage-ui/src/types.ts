@@ -129,13 +129,27 @@ export type FollowUpState = "setup" | "waiting" | "checking" | "processing" | "a
 export type TrackingScheduleTime = { at: number; timeZone?: string } | { localTime: string; timeZone: string };
 export type TrackingScheduleChange = { before: TrackingScheduleTime; after: TrackingScheduleTime };
 
+export interface WatchExecution {
+  state: "queued" | "running" | "waiting_approval" | "waiting_input" | "delivered" | "partial" | "silent" | "uncertain" | "failed" | "canceled";
+  triggeredAt?: number;
+  model?: string;
+  usage?: { inputTokens: number | null; outputTokens: number | null };
+  delivered?: string[];
+  pending?: string[];
+  reason?: string;
+  noticeId?: string;
+}
+
 export interface TrackingSummary {
+  action?: string;
+  assignment?: { text: string; messageId?: string; updates?: string[] };
+  lastRun?: WatchExecution;
   filePreview?: string;
   modelSelection?: NativeCronModelSelection | null;
   modelBindingIds?: string[];
   group: "attention" | "active" | "paused" | "history";
   actions: string[];
-  trigger?: { op: string; intervalMs: number | null; confirmation: number; target?: number; currency?: string };
+  trigger?: { op: string; intervalMs: number | null; confirmation: number; target?: number; currency?: string; provider?: "agently-mail" };
   condition?: {
     op: string;
     value?: string | number;
@@ -270,6 +284,7 @@ export interface ProductOfferDetail extends ProductFollowUp {
       minAmount: number | null;
       maxAmount: number | null;
       lastAmount: number | null;
+      points?: { observedAt: number; amount: number }[];
     };
   };
 }
@@ -1097,6 +1112,8 @@ export interface CustomEndpointsSnapshot {
 export interface CustomEndpointInput {
   advanced?: Record<string, unknown>;
   id?: string;
+  /** A newly suggested Shoggoth provider ID must never update an existing route. */
+  creationId?: string;
   name: string;
   baseUrl: string;
   model: string;
@@ -1121,6 +1138,7 @@ export interface CustomEndpointValidation {
   reachable: boolean;
   message: string;
   models: string[];
+  suggestedModels?: string[];
   /** Optional stable discovery error code; remote error bodies are not required. */
   code?: string;
 }
@@ -2459,6 +2477,25 @@ export interface AgentDefinitionState {
   historyHasMore?: boolean;
   files: Array<{ kind: string; name: string; readOnly: boolean }>;
 }
+export interface UserCognitionEntry {
+  id: string; entryId: string; revision: number; content: string;
+  facets: string[]; scenes: string[]; conflicts: string[]; sources: number;
+  sourceKinds: Array<"manual" | "conversation">; timezone: string | null;
+  state: "current" | "scheduled" | "expired" | "disputed";
+  occurredAt: number | null; lastConfirmedAt: number | null;
+  from: string | null; until: string | null; exception: boolean; unresolved: boolean;
+}
+export type UserCognitionPage = { supported: false } | {
+  supported: true; access: "management" | "chat"; revision: number; items: UserCognitionEntry[]; nextCursor: number; hasMore: boolean;
+  summary: Record<"active" | "classified" | "insufficient" | "pending" | "paused" | "conflicts" | "excluded" | "merged", number>;
+};
+export type UserCognitionEdit = { operationId: string; expectedRevision: number } & (
+  | { action: "add"; content: string }
+  | { action: "update"; id: string; content: string }
+  | { action: "trim"; id: string; start: number; end: number }
+  | { action: "delete"; id: string }
+);
+
 export interface AgentMemoryItem {
   id: string;
   profileId: string;
@@ -3114,6 +3151,7 @@ export interface BackendDescriptor {
     oauth: boolean;
     oauthAccountQuota?: boolean;
     dashboardRuns: boolean;
+    dashboardDesign?: boolean;
     conditionWatchActivity?: boolean;
     followUps?: boolean;
     nativeExtensions?: boolean;
@@ -3490,7 +3528,7 @@ export interface ShoggothStopImpact {
   totalCount: number | null;
   runs: Array<{
     runId: string;
-    source: "chat" | "kanban" | "cron" | "inspiration" | "compaction" | "proactive";
+    source: "chat" | "kanban" | "cron" | "inspiration" | "compaction" | "proactive" | "watch";
     status: "starting" | "running" | "waiting_approval" | "waiting_input";
     agentName: string | null;
     title: string | null;
@@ -3950,11 +3988,19 @@ export interface DashboardSectionScope {
 
 export type DashboardSections = {
   activity: DashboardSectionScope & Pick<DashboardSummary, "runs" | "activityPage" | "runStats" | "taskStats">;
-  usage: DashboardSectionScope & Pick<DashboardSummary, "usage"> & { trends?: Array<Pick<UsageSeries, "daily">> };
+  usage: DashboardSectionScope & Pick<DashboardSummary, "usage"> & { trends?: Array<Pick<UsageSeries, "daily"> & { incompleteCost?: boolean }> };
   artifacts: DashboardSectionScope & Pick<DashboardSummary, "artifacts" | "groupArtifacts">;
 };
 
 export type DashboardSnapshot = Omit<DashboardSummary, "status"> & DashboardSectionScope;
+
+export interface DashboardDesignRequest {
+  agentId: string;
+  request: string;
+  current: object | null;
+  history: Array<{ request: string; reply: string }>;
+  language: string;
+}
 
 export type InspirationStatus = 'saved' | 'queued' | 'starting' | 'running' | 'waiting_input' | 'waiting_approval' | 'completed' | 'failed' | 'canceled' | 'interrupted' | 'skipped' | 'unknown';
 export type InspirationFilter = 'all' | 'saved' | 'active' | 'result' | 'favorite' | 'archived';
@@ -4155,6 +4201,8 @@ export interface GroupChatMemberModels {
 }
 
 export interface GroupChatMember {
+  /** Only for private background chats anchored to this member's published group messages. */
+  backgroundChatKey?: string;
   modelSelection?: GroupChatModelSelection | null;
   peerId?: string;
   card?: GroupChatMemberCard | null;
@@ -4191,8 +4239,21 @@ export type WatchCardKind = typeof watchCardKinds[number];
 export interface WatchMessageDetails {
   watchId?: string;
   cardKind?: WatchCardKind;
+  action?: "agent_run";
+  original?: boolean;
+  quotedBody?: { intro: string; text: string };
+  supplementOf?: string;
+  files?: WatchFile[];
   title: string;
   sources: Array<{ label: string; href?: string; detail?: string }>;
+}
+
+export interface WatchFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  url: string;
 }
 
 export interface RuntimeFailureDetail {

@@ -15,7 +15,7 @@ const { createChatStreamHooks } = require("./chat-stream-hooks");
 // routed to the owning backend so it doesn't error against the real gateway.
 
 const http = require("node:http");
-const { encodeNativeChatFrames } = require("./native-chat-ui-frames");
+const { encodeNativeChatFrames, isNativeTransfer } = require("./native-chat-ui-frames");
 const { randomUUID } = require("node:crypto");
 const { WebSocketServer, WebSocket } = require("ws");
 const {
@@ -167,19 +167,25 @@ function createClientFrameSender() {
         return;
       }
     }
-    if (backlog.frames + frames.length > MAX_SOCKET_FRAMES || (backlog.frames && backlog.bytes + bytes > MAX_SOCKET_BYTES)) {
+    // One bounded, locally encoded terminal/history transfer may exceed the
+    // regular queue. Keep the original preview, control and slow-client limits
+    // independent so a final reply does not suppress an approval behind it.
+    const large = !previewSessionKey && isNativeTransfer(frames)
+      && (frames.length > MAX_SOCKET_FRAMES || bytes > MAX_SOCKET_BYTES);
+    if (large ? backlog.largeTransfer : backlog.frames + frames.length > MAX_SOCKET_FRAMES
+      || (backlog.frames && backlog.bytes + bytes > MAX_SOCKET_BYTES)) {
       backlog.detached = true;
       socket.close(1013, "Slow subscriber; reconnect for history");
       return;
     }
-    backlog.frames += frames.length;
-    backlog.bytes += bytes;
+    if (large) backlog.largeTransfer = true;
+    else { backlog.frames += frames.length; backlog.bytes += bytes; }
     if (preview) { preview.frames += frames.length; preview.bytes += bytes; }
     // ws flushes in order. Release the budget when the last fragment is written.
     const flushed = (error) => {
       if (error) { backlog.detached = true; socket.terminate(); return; }
-      backlog.frames -= frames.length;
-      backlog.bytes -= bytes;
+      if (large) backlog.largeTransfer = false;
+      else { backlog.frames -= frames.length; backlog.bytes -= bytes; }
       if (preview) {
         preview.frames -= frames.length;
         preview.bytes -= bytes;
@@ -707,7 +713,7 @@ function startProxyGateway({
       for (const record of expired) {
         broadcastAuthenticated(JSON.stringify({
           type: "event",
-          event: "chat",
+          event: record.watchId ? "watch.interaction" : "chat",
           payload: {
             runId: record.runId,
             sessionKey: record.sessionKey,
@@ -735,7 +741,7 @@ function startProxyGateway({
       for (const record of forgotten) {
         broadcastAuthenticated(JSON.stringify({
           type: "event",
-          event: "chat",
+          event: record.watchId ? "watch.interaction" : "chat",
           payload: {
             runId: record.runId,
             sessionKey: record.sessionKey,
@@ -748,6 +754,11 @@ function startProxyGateway({
     }
     if (activity.kind === "federation.chat.interaction") {
       const interaction = activity.interaction;
+      if (activity.watchId !== undefined && (typeof activity.watchId !== "string"
+        || !/^watch-[a-f0-9]{64}$/u.test(activity.watchId))) return;
+      // A watch can wait for consent while a separate user turn is streaming.
+      // Keep the existing prompt contract but never mark that turn as waiting.
+      const promptEvent = activity.watchId ? "watch.interaction" : "chat";
       if (typeof activity.runId !== "string" || activity.runId.length === 0
         || !activity.runId.isWellFormed() || activity.runId.includes("\0")
         || Buffer.byteLength(activity.runId, "utf8") > 128
@@ -792,7 +803,7 @@ function startProxyGateway({
         });
         const promptRaw = JSON.stringify({
           type: "event",
-          event: "chat",
+          event: promptEvent,
           payload: {
             runId: activity.runId,
             sessionKey: activity.sessionKey,
@@ -803,6 +814,7 @@ function startProxyGateway({
         rememberFederationPrompt({
           backendId: event.backendId,
           sessionKey: activity.sessionKey,
+          watchId: activity.watchId,
           runId: activity.runId,
           requestId: interaction.requestId,
           rosterRaw,
@@ -819,7 +831,7 @@ function startProxyGateway({
         );
         broadcastAuthenticated(JSON.stringify({
           type: "event",
-          event: "chat",
+          event: promptEvent,
           payload: {
             runId: activity.runId,
             sessionKey: activity.sessionKey,
@@ -1779,8 +1791,8 @@ function startProxyGateway({
             message:"旧连接器账号选择已退役，原执行结果仍须核对；不能自动重新发送",receiptUncertain:true}}));
           return;
         }
-        if (frame.method === "chat.send" && registry?.chatSecretRequest) {
-          if (!authed) { denyUnauthed(frame.id); return; }
+        if (frame.method === "chat.send" && !authed) { denyUnauthed(frame.id); return; }
+        if (frame.method === "chat.send" && require("./chat-privacy.json").enabled && registry?.chatSecretRequest) {
           try {
             const prepared = await registry.chatSecretRequest("prepare", { sessionKey: frame.params?.sessionKey,
               operationId: frame.params?.idempotencyKey ?? frame.params?.runId,
@@ -1796,6 +1808,10 @@ function startProxyGateway({
         }
         if (registry?.hasExternalInspirationSessionBridge?.() === true
           && await interceptExternalInspirationChat(frame)) return;
+        if (authed && frame.method === "chat.send" && registry?.stageUserCognitionTurn) {
+          try { await registry.stageUserCognitionTurn(frame.params); }
+          catch { /* Optional memory is unavailable. Never replay the chat. */ }
+        }
         if (frame.method === "connect") {
           connectReqIds.add(frame.id);
         } else if (
@@ -2056,7 +2072,7 @@ function startProxyGateway({
               return;
             }
             const operationId = randomUUID();
-            if (registry?.chatSecretRequest) {
+            if (require("./chat-privacy.json").enabled && registry?.chatSecretRequest) {
               try { message = (await registry.chatSecretRequest("prepare", { sessionKey: key, operationId, text: message })).text; }
               catch (error) {
                 const code = Object.hasOwn(require("./chat-secret-contract").SECRET_MESSAGES, error?.code || "") ? error.code : "SECRET_PROCESSING_UNAVAILABLE";

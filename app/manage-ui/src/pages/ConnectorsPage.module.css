@@ -143,6 +143,7 @@
   border-radius: 80px;
 }
 .requestIdentity { display: grid; gap: 3px; min-width: 0; }
+.requestIdentity bdi { overflow-wrap: anywhere; font-size: 13px; }
 .requestIdentity h3 { margin: 0; line-height: 20px; font-weight: 550; overflow-wrap: anywhere; }
 .requestIdentity p { margin: 0; line-height: 18px; color: var(--ui-text-2); }
 .requestActions { display: flex; align-items: center; gap: 8px; }
@@ -244,7 +245,7 @@
 .capabilities { margin: 0 0 23px; min-width: 0; }
 .capabilityHeading, .connectionHeading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 14px; }
 .capabilityHeading h3, .connectionHeading h3, .connectorInfo h3 { margin: 0; font-size: 13px; line-height: 1.5; font-weight: 600; }
-.capabilityHeading .textButton { font-size: 12px; color: var(--ui-text-2); }
+.capabilityHeading .textButton { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ui-text-2); }
 .capabilityList { list-style: none; padding: 0; margin: 0; display: grid; gap: 15px; }
 .capabilityList li { display: flex; align-items: flex-start; gap: 11px; min-width: 0; }
 .capabilityList li > div { min-width: 0; overflow-wrap: anywhere; }

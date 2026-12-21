@@ -1460,6 +1460,7 @@ async function verifyApp(appPath, expected, runLaunchAgent) {
   const electronExecutable = path.join(appPath, "Contents", "MacOS", "Shoggoth");
   require("./adhoc-sign.cjs").verifyPackagedSqlite(appPath);
   await verifyPackagedRunAsNode(appPath, electronExecutable);
+  require("./page-compiler-packaged-smoke.cjs").verifyPackagedPageCompiler(appPath, electronExecutable);
   console.log(`[shoggoth-packaged-runtime-smoke] ${expected.arch}: agent-service-persistence`);
   await verifyPackagedService(appPath);
   const archivePath = path.join(appPath, "Contents", "Resources", "app.asar");
