@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { ensurePrivateDirectoryTree } = require("./security");
+const { assertPrivateDirectory, ensurePrivateDirectoryTree } = require("./security");
 const { validOfficialVerificationUrl } = require("../core/official-skill-connector-dto");
 
 const PROVIDER = "agently-mail";
@@ -12,6 +12,35 @@ const MAX_PREVIEWS = 32;
 const AUTH_REQUIRED = "OFFICIAL_SKILL_AGENT_MAIL_AUTH_REQUIRED";
 const CONFIRMATION_REQUIRED = "OFFICIAL_SKILL_AGENT_MAIL_CONFIRMATION_REQUIRED";
 const fail = (code = "OFFICIAL_SKILL_AGENT_MAIL_FAILED") => { throw Object.assign(new Error(code), { code }); };
+
+// +read can return decimal strings and +download can return JSON numbers.
+function agentlyByteCount(value) {
+  const n = typeof value === "string" && /^\d{1,16}$/u.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+function verifyDownloadedFile(file, directory) {
+  assertPrivateDirectory(directory);
+  if (path.dirname(file) !== directory || fs.realpathSync(file) !== file) fail();
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1 || process.getuid && stat.uid !== process.getuid()) fail();
+  // The official CLI creates 0644 files even in our fresh 0700 directory.
+  // Pin only that output inode, make it private before use and reject any
+  // other unexpected mode, link or replacement.
+  if ((stat.mode & 0o7777) === 0o644) {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (opened.dev !== stat.dev || opened.ino !== stat.ino || opened.mode !== stat.mode
+        || opened.uid !== stat.uid || opened.nlink !== 1) fail();
+      fs.fchmodSync(fd, 0o600);
+    } finally { fs.closeSync(fd); }
+  }
+  const after = fs.lstatSync(file);
+  if (after.dev !== stat.dev || after.ino !== stat.ino || after.uid !== stat.uid
+    || after.nlink !== 1 || (after.mode & 0o7077) !== 0) fail();
+  return after;
+}
 
 const object = (properties = {}, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength, pattern: "^[^\\u0000-\\u001f\\u007f]+$" });
@@ -203,21 +232,27 @@ function createAgentlyMailAdapter({ root, home, run, now, account, guardedWrite,
     }));
   }
 
-  async function download(args, signal) {
+  // A background watch can consume a verified, explicitly delegated
+  // attachment without ever exposing the private download path to a model.
+  async function download(args, signal, consume) {
     const directory = path.join(home, "downloads", crypto.randomUUID());
     ensurePrivateDirectoryTree(directory, home);
+    let retain = false;
     try {
-      const result = data(await cli(["attachment", "+download", "--msg=" + args.messageId, "--att=" + args.attachmentId,
-        "--output=" + path.relative(home, directory)], { signal }));
+      const receipt = await cli(["attachment", "+download", "--msg=" + args.messageId, "--att=" + args.attachmentId,
+        "--output=" + path.relative(home, directory)], { signal });
+      const raw = parseJson(receipt.stdout);
+      // CLI versions expose either the ordinary envelope or a bare saved_to receipt.
+      const result = receipt.code === 0 && raw?.ok === undefined && raw?.saved_to ? raw : data(receipt);
       if (typeof result.saved_to !== "string") fail();
       const file = path.resolve(home, result.saved_to);
-      if (path.dirname(file) !== directory || fs.realpathSync(file) !== file) fail();
-      const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || process.getuid && stat.uid !== process.getuid()) fail();
+      const stat = verifyDownloadedFile(file, directory);
+      if (result.size != null && agentlyByteCount(result.size) !== stat.size) fail();
+      if (consume) return await consume(file);
+      retain = true;
       return { untrusted: true, data: { filename: path.basename(file), saved_to: file, size: stat.size } };
-    } catch (error) {
-      fs.rmSync(directory, { recursive: true, force: true });
-      throw error;
+    } finally {
+      if (!retain) fs.rmSync(directory, { recursive: true, force: true });
     }
   }
 
@@ -229,7 +264,7 @@ function createAgentlyMailAdapter({ root, home, run, now, account, guardedWrite,
     const argv = name === "mailbox_info" ? ["+me"] : ["message", command, ...flags(args, filters)];
     return { untrusted: true, data: data(await cli(argv, { signal: options.signal })) };
   }
-  return { account: accountAction, call };
+  return { account: accountAction, call, download };
 }
 
-module.exports = { TOOL_DEFS, createAgentlyMailAdapter };
+module.exports = { TOOL_DEFS, createAgentlyMailAdapter, agentlyByteCount };

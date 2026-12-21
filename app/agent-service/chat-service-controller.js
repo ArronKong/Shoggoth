@@ -4,10 +4,11 @@
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { validResponseMetadata } = require("../chat-response-metadata");
-const { publicCronEventFilter } = require("./cron-output-policy");
+const { runUsageBreakdown } = require("./run-usage-breakdown");
+const { cronFinalAnswer, publicCronEventFilter } = require("./cron-output-policy");
 const { readEvents } = require("./transcript-read");
 const { isComposioWatchContinuation } = require("./condition-watch-protocol");
-const { runtimeFailureDetail } = require("./runtime-failure-detail");
+const { runtimeFailureDetail, isInterruptedReply } = require("./runtime-failure-detail");
 const { agentWorkspaceRoot, ensureAgentWorkspace, managedChatWorkspace } = require("./chat-workspace");
 const { settingsForModelSwitch } = require("./chat-model-settings");
 const { matchesRuntimeModel } = require("./runtime-model-selection");
@@ -194,6 +195,8 @@ function transcriptMessage(event, role, content) {
         ? { pluginSelection: structuredClone(event.content.pluginSelection) } : {}),
       ...(role === "user" && event.content?.pluginSelectionSnapshot?.length
         ? { pluginSelectionSnapshot: structuredClone(event.content.pluginSelectionSnapshot) } : {}),
+      ...(showNotice && notice.action === "agent_run" && event.content.watchFiles?.length
+        ? { watchFiles: structuredClone(event.content.watchFiles) } : {}),
       ...(showNotice ? { proactiveNotice: structuredClone(notice), notificationCategory: "proactive" } : {}),
       ...(role === "assistant" && isBackgroundTaskReportEvent(event)
         ? { backgroundTaskReport: structuredClone(event.content.backgroundTaskReport), notificationCategory: "background_task" } : {}),
@@ -486,7 +489,9 @@ function isArkDeepSeekFlashTurn(records, ref) {
 function transcriptHistoryPosition(params, cursorCodec) {
   const query = {
     method: "chat.history",
-    params: { sessionKey: params.sessionKey, limit: params.limit, ...(params.auditRunId ? { auditRunId: params.auditRunId } : {}) },
+    params: { sessionKey: params.sessionKey, limit: params.limit,
+      ...(params.auditRunId ? { auditRunId: params.auditRunId } : {}),
+      ...(params.cronReportRunId ? { cronReportRunId: params.cronReportRunId } : {}) },
   };
   let beforeSeq = Number.MAX_SAFE_INTEGER, beforeIndex = 0;
   if (params.cursor !== null) {
@@ -495,7 +500,7 @@ function transcriptHistoryPosition(params, cursorCodec) {
       if (!/^[1-9][0-9]*(?::[0-9]+)?$/u.test(position)) throw new Error("invalid cursor");
       const [seq, index = "0"] = position.split(":"); beforeSeq = Number(seq); beforeIndex = Number(index);
       if (!Number.isSafeInteger(beforeSeq) || beforeSeq < 1 || !Number.isSafeInteger(beforeIndex)
-        || beforeIndex < 0 || beforeIndex > 1024) throw new Error("invalid cursor");
+        || beforeIndex < 0 || beforeIndex > 2048) throw new Error("invalid cursor");
     } catch {
       throw controllerError("CHAT_HISTORY_CURSOR_INVALID", "Transcript history cursor 无效");
     }
@@ -513,6 +518,11 @@ function paginateTranscriptEvents(options) {
   }
   const resumed = new Set(retrySources.values());
   const superseded = supersededDisplaySnapshotIds(options.events);
+  // Use the same final answer as the feed, including the display object of
+  // large replies. Later progress or async messages are not the report.
+  const report = params.cronReportRunId ? cronFinalAnswer(
+    options.events.filter(event => !superseded.has(event.id)), options.resolveDisplay,
+  ) : null;
   // One footer per native response, even when it has several text/tool/UI
   // segments or the final message lives on a different history page.
   const finalTextByRun = new Map();
@@ -547,6 +557,7 @@ function paginateTranscriptEvents(options) {
   // bodies and fragments only as far back as this page and its lookahead.
   scan: for (let offset = options.events.length - 1; offset >= 0; offset--) {
     const event = options.events[offset];
+    if (params.cronReportRunId && event.id !== report?.id) continue;
     if (event.seq > beforeSeq || (event.seq === beforeSeq && beforeIndex === 0)
       || superseded.has(event.id) || isApproval(event)
       || (resumed.has(event.runId) && event.kind === "error" && event.content?.errorCode === "PRODUCT_COMPACTION_TIMEOUT")
@@ -554,7 +565,7 @@ function paginateTranscriptEvents(options) {
     const runSource = event.runId ? options.getRunSource?.(event.runId) : undefined;
     if (runSource === "proactive") continue;
 
-    let display = options.resolveDisplay?.(event) || event;
+    let display = report || options.resolveDisplay?.(event) || event;
     const request = event.kind === "user" && event.content?.transcriptType === "interaction.response"
       ? inputRequests.get(requestKey(event)) : undefined;
     // Rewrite the technical envelope of a legacy reply only when its exact
@@ -579,7 +590,7 @@ function paginateTranscriptEvents(options) {
     }
     if (item.type === "error") {
       const message = item.payload.message;
-      if (message.errorCode === "RUNTIME_TURN_INTERRUPTED" && event.content.status === "interrupted") {
+      if (isInterruptedReply(event.content.status, message.errorCode)) {
         // Project the saved action separately from the interrupted reply.
         // Keep the original terminal in the WorkRun, transcript and audit.
         const savedWatch = options.hasConfirmedFollowUp?.(event.runId);
@@ -606,7 +617,10 @@ function paginateTranscriptEvents(options) {
     }
     const legacyTool = ["tool_call", "tool_result"].includes(display.kind)
       && isLegacyBorrowedToolContent(display.content) ? display : null;
-    const parts = fragmentHistoryItem(item);
+    const parts = fragmentHistoryItem(item, display.content);
+    // Keep adjacent large messages on separate logical pages. Otherwise the
+    // final fragment of one can force loading the entire preceding message.
+    if (selected.length && parts.length > 1) { hasMore = true; break scan; }
     const end = event.seq === beforeSeq ? Math.min(parts.length, beforeIndex) : parts.length;
     for (let index = end - 1; index >= 0; index--) {
       if (selected.length === params.limit) { hasMore = true; break scan; }
@@ -1076,12 +1090,13 @@ function createChatServiceController(options = {}) {
 
   async function readHistory(params, responseId, generation) {
     if (params.startup) startupHistoryTarget(params);
-    if (params.auditRunId) {
-      const run = coordinator.getRun(params.auditRunId);
+    const scopedRunId = params.auditRunId ?? params.cronReportRunId;
+    if (scopedRunId) {
+      const run = coordinator.getRun(scopedRunId);
       const session = chatSessionStore.getSession(params.sessionKey);
       if (!transcriptStore || !session || run?.source !== "cron" || runSessionKey(run) !== session.sessionKey
         || run.profileId !== session.profileId || run.workspace !== session.workspace) {
-        throw controllerError("WORK_RUN_CONTROL_MISMATCH", "Cron 审计记录与会话归属不匹配");
+        throw controllerError("WORK_RUN_CONTROL_MISMATCH", "Cron 运行记录与会话归属不匹配");
       }
     }
     if (!transcriptStore) return readCodexHistory(params, responseId, generation);
@@ -1112,7 +1127,7 @@ function createChatServiceController(options = {}) {
     }
     const position = transcriptHistoryPosition(params, cursorCodec);
     const workRunsVersion = coordinator.getWorkRunsVersion?.() ?? null;
-    const canCachePage = !params.auditRunId
+    const canCachePage = !scopedRunId
       && workRunsVersion !== null
       && typeof transcriptStore.getIndexSnapshot === "function"
       && typeof transcriptStore.isContextContentCurrent === "function";
@@ -1168,15 +1183,15 @@ function createChatServiceController(options = {}) {
         if (params.auditRunId || !options.hasConfirmedSchedule) return false;
         hasUncacheableProjection = true;
         const run = readRun(runId);
-        return run?.status === "interrupted" && run.errorCode === "RUNTIME_TURN_INTERRUPTED"
+        return isInterruptedReply(run?.status, run?.errorCode)
           && options.hasConfirmedSchedule(run, session);
       },
       hasConfirmedFollowUp: runId => {
         if (params.auditRunId || !options.hasConfirmedFollowUp) return false;
         hasUncacheableProjection = true;
         const run = readRun(runId);
-        return run?.status === "interrupted" && run.profileId === session.profileId && run.sourceId === session.sessionKey
-          && run.errorCode === "RUNTIME_TURN_INTERRUPTED" && options.hasConfirmedFollowUp(run);
+        return isInterruptedReply(run?.status, run?.errorCode) && run.profileId === session.profileId
+          && run.sourceId === session.sessionKey && options.hasConfirmedFollowUp(run);
       },
       getSummaryRecoveryRunId,
       getRunUsage: !params.auditRunId && !isInternalSession(session.sessionKey) && options.getRunUsage
@@ -1211,9 +1226,11 @@ function createChatServiceController(options = {}) {
       }
       return result;
     };
-    if (params.auditRunId) {
-      const own = transcriptStore.runEventsView?.(session.profileId, session.id, params.auditRunId)
-        ?? events.filter(event => event.runId === params.auditRunId);
+    if (scopedRunId) {
+      // A report shares the Run index with audit, but still goes through
+      // the public history filter and the ordinary message fragmenter.
+      const own = transcriptStore.runEventsView?.(session.profileId, session.id, scopedRunId)
+        ?? events.filter(event => event.runId === scopedRunId);
       return page(own);
     }
     const count = 2 * (params.limit + 1);
@@ -1823,6 +1840,10 @@ function createChatServiceController(options = {}) {
       const run = coordinator.getRun(params.runId);
       if (!run) throw controllerError("WORK_RUN_NOT_FOUND", "WorkRun 不存在");
       result = { run };
+      if (params.includeUsage) {
+        const usage = runUsageBreakdown(options.getRunUsage, run.profileId, run.id);
+        if (usage) result.usageBreakdown = usage;
+      }
     } else if (method === "run.subscribe") {
       const subscription = coordinator.subscribeRun(
         params.runId,

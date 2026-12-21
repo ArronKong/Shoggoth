@@ -2,13 +2,14 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { atomicWritePrivateFile, readPrivateFile, statIfExists } = require("./private-file");
+const { readPrivateFile, statIfExists } = require("./private-file");
 const { validRuntimeProfileId } = require("./runtime-adapter");
 const { ensurePrivateDirectoryTree, serviceError } = require("./security");
 const { DEEPSEEK_HARNESS_RUNTIME } = require("./deepseek-harness-runtime-paths");
 
 const SCHEMA_VERSION = 1;
-const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
+const { LARGE_RESULT_BYTES: MAX_LEDGER_BYTES } = require("./runtime-capacity");
+const { validLedgerText, writeLedger, retryBodyCleanup } = require("./runtime-ledger-content");
 const TURN_STATUSES = new Set(["inProgress", "completed", "failed", "interrupted", "canceled"]);
 const ACCEPTANCE_STATES = new Set(["unknown", "accepted", "failed"]);
 const USAGE_KEYS = Object.freeze([
@@ -43,7 +44,7 @@ function validateTurn(value) {
     && (value.errorCode === null || safeString(value.errorCode, 128))
     && Array.isArray(value.assistantMessages) && value.assistantMessages.length <= 1024
     && value.assistantMessages.every((message) => plain(message)
-      && safeString(message.id, 512) && safeString(message.text, 8 * 1024 * 1024, { empty: true }))
+      && safeString(message.id, 512) && validLedgerText(message.text))
     && Array.isArray(value.usageResponseIds) && value.usageResponseIds.length <= 1024
     && value.usageResponseIds.every((id) => safeString(id, 512))
     && (value.responseId === null || safeString(value.responseId, 512))
@@ -172,6 +173,7 @@ class DeepSeekHarnessRuntimeLedger {
       );
     }
     this.data = validateLedger(parsed, this.runtimeProfileId, this.workspaceShardId);
+    retryBodyCleanup(this);
     return this;
   }
 
@@ -190,22 +192,11 @@ class DeepSeekHarnessRuntimeLedger {
     const result = mutator(next);
     validateLedger(next, this.runtimeProfileId, this.workspaceShardId);
     this._write(next);
-    this.data = next;
     return result;
   }
 
   _write(value) {
-    const serialized = `${JSON.stringify(value)}\n`;
-    if (Buffer.byteLength(serialized, "utf8") > MAX_LEDGER_BYTES) {
-      throw ledgerError(
-        "DEEPSEEK_HARNESS_LEDGER_TOO_LARGE",
-        "DeepSeek ledger exceeds its limit",
-      );
-    }
-    atomicWritePrivateFile(this.ledgerPath, serialized, {
-      fs: this.fs,
-      trustedRoot: this.trustedRoot,
-    });
+    writeLedger(this, value, () => ledgerError("DEEPSEEK_HARNESS_LEDGER_TOO_LARGE", "DeepSeek ledger exceeds its limit"));
   }
 }
 

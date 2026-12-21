@@ -22,7 +22,7 @@ const business = new Set(["text", "delta", "data", "reasoning", "explanation", "
 const enums = {
   status: ["queued", "starting", "running", "waiting_input", "waiting_approval", "completed", "failed", "canceled", "interrupted", "error", "declined"],
   phase: ["analysis", "commentary", "final", "final_answer"], delivery: ["append", "replace"],
-  source: ["chat", "cron", "kanban", "inspiration", "compaction", "proactive", "automation"],
+  source: ["chat", "cron", "kanban", "inspiration", "compaction", "proactive", "watch", "automation"],
 };
 function ownPlain(value) { return value && Object.getPrototypeOf(value) === Object.prototype; }
 function supported(payload, context) { return context.kind === "event" && fields[context.type] && ownPlain(payload); }

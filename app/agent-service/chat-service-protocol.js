@@ -8,6 +8,7 @@ const { PUBLIC_MESSAGES: INSPIRATION_PUBLIC_MESSAGES } = require("./inspiration-
 const { validAttachments, attachmentFields } = require("./inspiration-media");
 const { validModelSettings, validModelSettingsPatch } = require("./chat-model-settings");
 const { validateRuntimeContextUsage, validateRuntimeContextCapabilities } = require("./runtime-context-usage");
+const { validRunUsageBreakdown } = require("./run-usage-breakdown");
 
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_ITEM_BYTES = 48 * 1024;
@@ -23,7 +24,7 @@ const HISTORY_TYPES = new Set(["text", "thinking", "plan", "tool", "status", "pr
 const HISTORY_ROLES = new Set(["user", "assistant", "toolResult", "system"]);
 const COMMAND_CATEGORIES = new Set(["session", "model", "tools", "agents"]);
 const SESSION_STATUSES = new Set(["draft", "binding", "ready", "archived", "delete_pending"]);
-const WORK_RUN_SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "automation"]);
+const WORK_RUN_SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "watch", "automation"]);
 const WORK_RUN_STATUSES = new Set([
   "queued", "starting", "running", "waiting_approval", "waiting_input",
   "completed", "failed", "canceled", "interrupted", "skipped",
@@ -388,6 +389,9 @@ function validateChatServiceParams(method, params) {
   } else if (method === "chat.history" && Object.hasOwn(params || {}, "startup")) {
     validatePageParams(params, ["sessionKey", "cursor", "limit", "startup"],
       value => validUuid(value.sessionKey) && validStartupHistoryOwner(value.startup, true));
+  } else if (method === "chat.history" && Object.hasOwn(params || {}, "cronReportRunId")) {
+    validatePageParams(params, ["sessionKey", "cursor", "limit", "cronReportRunId"],
+      value => validUuid(value.sessionKey) && validOpaqueId(value.cronReportRunId));
   } else if (method === "chat.history") {
     validatePageParams(params, ["sessionKey", "cursor", "limit", ...(Object.hasOwn(params || {}, "auditRunId") ? ["auditRunId"] : [])],
       (value) => validUuid(value.sessionKey) && (value.auditRunId === undefined || validOpaqueId(value.auditRunId)));
@@ -444,7 +448,9 @@ function validateChatServiceParams(method, params) {
         && (!scoped || (value.profileId === null && value.sessionKey === null && validRunListScope(value.scope))),
     );
   } else if (method === "run.get") {
-    if (!exactObject(params, ["runId"]) || !validOpaqueId(params.runId)) failParams();
+    const withUsage = Object.hasOwn(params || {}, "includeUsage");
+    if (!exactObject(params, withUsage ? ["runId", "includeUsage"] : ["runId"])
+      || withUsage && params.includeUsage !== true || !validOpaqueId(params.runId)) failParams();
   } else if (method === "run.subscribe") {
     if (!exactObject(params, ["runId", "streamId", "afterSeq", "limit"])
       || !validOpaqueId(params.runId) || (params.streamId !== null && !validUuid(params.streamId))
@@ -1016,8 +1022,11 @@ function validateChatServiceResult(method, result) {
   }
   if (method === "run.list") return markValidatedChatResult(method, validatePageResult(result, "runs", validateRun));
   if (method === "run.get") {
-    if (!exactObject(result, ["run"])) failResponse();
-    return { run: validateRun(result.run) };
+    const withUsage = Object.hasOwn(result || {}, "usageBreakdown");
+    if (!exactObject(result, withUsage ? ["run", "usageBreakdown"] : ["run"])) failResponse();
+    const usageBreakdown = withUsage && cloneCanonical(result.usageBreakdown);
+    if (withUsage && !validRunUsageBreakdown(usageBreakdown)) failResponse();
+    return { run: validateRun(result.run), ...(withUsage && { usageBreakdown }) };
   }
   if (method === "run.subscribe") return validateRunSubscribeResult(result);
   if (method === "run.approval.respond" || method === "run.input.respond") {
