@@ -27,6 +27,7 @@ let serving = false, server, mediaServer, videoRanges = 0;
 try {
   await build({
     entryPoints: [path.join(root, "scripts/fixtures/chat-local-file-links.tsx")], bundle: true, format: "esm",
+    alias: { react: path.join(root, "app/manage-ui/node_modules/react"), "react-dom": path.join(root, "app/manage-ui/node_modules/react-dom") },
     define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".png": "dataurl", ".webp": "dataurl" },
     external: ["/fonts/*"], plugins: [viteArtworkFixturePlugin(root)],
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",
@@ -48,7 +49,7 @@ try {
         return;
       }
       const preview = url.searchParams.get("preview") === "1";
-      if (["b", "c", "3", "e"].includes(image[1])) {
+      if (["b", "c", "3", "7", "8", "e"].includes(image[1])) {
         res.writeHead(200, { "Content-Type": preview ? "image/png" : "application/octet-stream",
           "Content-Disposition": preview ? "inline" : 'attachment; filename="original.png"' });
         res.end(image[1] === "e" ? "invalid png" : imageBytes);

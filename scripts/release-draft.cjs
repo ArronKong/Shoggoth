@@ -93,6 +93,41 @@ async function assemble(input, output, version, sha, runId) {
   return [...names, "SHA256SUMS.txt"];
 }
 
+async function downloadSignedBuilds(client, directory, version, runId) {
+  assert.match(runId, /^[1-9]\d*$/u, "Invalid build run ID");
+  const inventory = await (await client.request(`/actions/runs/${runId}/artifacts?per_page=100`)).json();
+  assert.equal(inventory.total_count, inventory.artifacts.length, "Incomplete build artifact inventory");
+  fs.mkdirSync(directory, { recursive: true });
+  for (const arch of ["arm64", "x64"]) {
+    const label = `signed-${arch}`;
+    const matches = inventory.artifacts.filter(item => item.name === label);
+    assert.equal(matches.length, 1, `Expected exactly one ${label} artifact`);
+    const artifact = matches[0];
+    assert.equal(artifact.expired, false, `${label} artifact expired`);
+    assert.match(artifact.digest ?? "", /^sha256:[a-f0-9]{64}$/u, `${label} has no archive digest`);
+    const destination = path.join(directory, label);
+    assert.ok(!fs.existsSync(destination), `${label} destination already exists`);
+    const temporary = fs.mkdtempSync(path.join(directory, `.${label}-`));
+    try {
+      const archive = path.join(temporary, "build.zip");
+      const files = path.join(temporary, "files");
+      await client.downloadBuildArtifact(artifact, archive);
+      const expected = [...packageNames(version, arch), "latest-mac.yml", "build-receipt.json"].sort();
+      const entries = execFileSync("unzip", ["-Z", "-1", archive], { encoding: "utf8" }).trimEnd().split("\n");
+      assert.deepEqual(entries.sort(), expected, `${label} archive inventory mismatch`);
+      execFileSync("unzip", ["-qq", archive, ...expected, "-d", files]);
+      for (const name of expected) {
+        const stat = fs.lstatSync(path.join(files, name));
+        assert.ok(stat.isFile() && stat.size > 0, `Missing or empty ${label} file: ${name}`);
+      }
+      fs.renameSync(files, destination);
+      console.log(`Verified ${label} archive and extracted its build receipt`);
+    } finally {
+      fs.rmSync(temporary, { recursive: true, force: true });
+    }
+  }
+}
+
 function githubClient(repository, token, runtime = {}) {
   const api = releaseApi(repository, token, runtime);
   const singleRead = releaseApi(repository, token, { ...runtime, singleAttempt: true });
@@ -112,16 +147,19 @@ function githubClient(repository, token, runtime = {}) {
     const commit = await (await request(`/commits/${encodeURIComponent(tag)}`)).json();
     assert.equal(commit.sha, sha, "Version tag moved away from the frozen source");
   }
-  async function downloadDigest(asset, destination) {
+  async function downloadVerified(route, asset, destination, buildArtifact = false) {
     assert.ok(Number.isSafeInteger(asset.id) && asset.id > 0 && Number.isSafeInteger(asset.size) && asset.size > 0);
     if (destination) assert.ok(!fs.existsSync(destination), "Download destination must be empty");
     for (let attempt = 1; attempt <= 3; attempt++) {
       let temporary;
       let backoffMs;
+      const abort = new AbortController();
+      const deadline = setTimeout(() => abort.abort(), (buildArtifact ? 5 : 15) * 60_000);
       try {
         if (destination) temporary = fs.mkdtempSync(`${destination}.part-`);
-        const response = await singleRead.request(`/releases/assets/${asset.id}`, {
-          headers: { Accept: "application/octet-stream" }, signal: AbortSignal.timeout(15 * 60_000),
+        const response = await singleRead.request(route, {
+          headers: buildArtifact ? undefined : { Accept: "application/octet-stream" },
+          signal: abort.signal,
         });
         if (!response.body || response.headers.get("content-type")?.includes("json")) {
           await response.body?.cancel();
@@ -140,21 +178,31 @@ function githubClient(repository, token, runtime = {}) {
         const partial = temporary && path.join(temporary, "download");
         const sink = partial ? fs.createWriteStream(partial, { flags: "wx", mode: 0o600 })
           : new Writable({ write(_chunk, _encoding, done) { done(); } });
-        await pipeline(response.body, measure, sink);
+        await pipeline(response.body, measure, sink, { signal: abort.signal });
+        if (buildArtifact && size < asset.size) {
+          throw Object.assign(new Error(`Incomplete build artifact: ${asset.name}`), { retryable: true });
+        }
         assert.equal(size, asset.size, `Remote download size mismatch: ${asset.name}`);
         const digest = hash.digest("hex");
         if (asset.digest) assert.equal(asset.digest, `sha256:${digest}`, `Remote download hash mismatch: ${asset.name}`);
         if (partial) fs.linkSync(partial, destination);
         return digest;
       } catch (error) {
-        if (attempt === 3 || !(error.retryable || isTransientReadError(error))) throw error;
+        const code = error.cause?.code ?? error.code;
+        const truncated = buildArtifact && code === "UND_ERR_RES_CONTENT_LENGTH_MISMATCH";
+        if (attempt === 3 || !(truncated || error.retryable || isTransientReadError(error))) throw error;
         backoffMs = Math.max(attempt * 1500, error.retryAfterMs ?? 0);
+        if (buildArtifact) console.warn(`Retrying ${asset.name} archive download (${attempt + 1}/3)`);
       } finally {
+        clearTimeout(deadline);
         if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
       }
       await pause(backoffMs);
     }
   }
+  const downloadDigest = (asset, destination) => downloadVerified(`/releases/assets/${asset.id}`, asset, destination);
+  const downloadBuildArtifact = (artifact, destination) => downloadVerified(`/actions/artifacts/${artifact.id}/zip`,
+    { ...artifact, size: artifact.size_in_bytes }, destination, true);
   async function upload(release, name, file) {
     const url = new URL(release.upload_url.split("{")[0]);
     assert.equal(url.origin, "https://uploads.github.com");
@@ -167,7 +215,7 @@ function githubClient(repository, token, runtime = {}) {
       signal: AbortSignal.timeout(15 * 60_000),
     });
   }
-  return { request, releases, assertTag, downloadDigest, upload };
+  return { request, releases, assertTag, downloadDigest, downloadBuildArtifact, upload };
 }
 
 async function uploadDraft(client, directory, version, tag, sha, pause = sleep) {
@@ -259,6 +307,9 @@ async function main() {
   }
   if (command === "assemble") return assemble("artifacts", "dist", version, sha, process.env.GITHUB_RUN_ID);
   const client = githubClient(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN);
+  if (command === "download-builds") {
+    return downloadSignedBuilds(client, "artifacts", version, process.env.GITHUB_RUN_ID);
+  }
   if (command === "validate") {
     assert.equal(process.env.GITHUB_REF, `refs/tags/${tag}`, "Dispatch from the protected version tag");
     assert.equal(sha, process.env.GITHUB_SHA, "Dispatch the workflow at the exact tagged source commit");
@@ -298,4 +349,4 @@ async function main() {
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = { packageNames, fileDigest, assertDraft, assertAssetInventory, recordBuild, assemble, githubClient,
-  uploadDraft, verifyDraft, confirmDraft };
+  downloadSignedBuilds, uploadDraft, verifyDraft, confirmDraft };

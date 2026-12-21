@@ -8,8 +8,8 @@ const fail = () => { throw serviceError("SECRET_MODEL_IDENTITY_UNAVAILABLE", "ци
 // The user explicitly authorized this local-only OpenClaw/Hermes boundary.
 // The lease cannot resolve credentials or select/forward to a model endpoint.
 class ExternalModelProjection {
-  constructor({ paths, gateway, getOwner, assertHostCurrent, authorize = authorizeAdapter }) {
-    Object.assign(this, { paths, gateway, getOwner, assertHostCurrent, authorize });
+  constructor({ paths, gateway, getOwner, assertHostCurrent, projectUserContext, authorize = authorizeAdapter }) {
+    Object.assign(this, { paths, gateway, getOwner, assertHostCurrent, projectUserContext, authorize });
     this.leases = new Map(); this.closed = false;
   }
   validate(params) {
@@ -34,13 +34,18 @@ class ExternalModelProjection {
     const lease = { route: null, timer: null }; this.leases.set(key, lease);
     const assertCurrent = () => { this.validate({ identity, credentialToken: token }); if (this.leases.get(key) !== lease) fail(); };
     try {
-      lease.route = await this.gateway.bindLocal({ scope: expected, assertCurrent, validateRequest: async () => {
-        assertCurrent();
-        const current = await this.getOwner({ backendId: identity.backendId, agentId: identity.agentId, sessionKey: identity.sessionId });
-        if (current?.profileId !== expected.profileId || current?.sessionKey !== expected.sessionId
-          || current?.backendId !== identity.backendId || current?.agentId !== identity.agentId) fail();
-        assertCurrent();
-      } });
+      lease.route = await this.gateway.bindLocal({ scope: expected, assertCurrent,
+        projectUserContext: payload => {
+          assertCurrent();
+          return this.projectUserContext?.({ identity, owner, payload }) ?? payload;
+        },
+        validateRequest: async () => {
+          assertCurrent();
+          const current = await this.getOwner({ backendId: identity.backendId, agentId: identity.agentId, sessionKey: identity.sessionId });
+          if (current?.profileId !== expected.profileId || current?.sessionKey !== expected.sessionId
+            || current?.backendId !== identity.backendId || current?.agentId !== identity.agentId) fail();
+          assertCurrent();
+        } });
       assertCurrent();
       lease.timer = setTimeout(() => {
         if (this.leases.get(key) !== lease) return;

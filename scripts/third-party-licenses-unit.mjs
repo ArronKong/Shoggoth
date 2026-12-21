@@ -24,18 +24,22 @@ try {
     'node_modules/shared': { version: '1.0.0', license: 'MIT' },
     'node_modules/frontend-only': { version: '2.0.0', license: 'ISC' },
     'node_modules/@types/fixture': { version: '1.0.0', license: 'MIT', optional: true },
+    'node_modules/@types/react': { version: '1.0.0', license: 'MIT', dev: true },
+    'node_modules/csstype': { version: '1.0.0', license: 'MIT', dev: true },
+    'node_modules/typescript': { version: '1.0.0', license: 'Apache-2.0', dev: true },
   } });
   for (const [prefix, name, version] of [
     ['', 'shared', '1.0.0'], ['app/manage-ui/', 'shared', '1.0.0'],
     ['app/manage-ui/', 'frontend-only', '2.0.0'],
+    ...['@types/react', 'csstype', 'typescript'].map(name => ['app/manage-ui/', name, '1.0.0']),
     ['', 'electron', '1.0.0'], ['', 'optional-runtime', '1.0.0'],
   ]) {
     write(`${prefix}node_modules/${name}/package.json`, { name, version });
     write(`${prefix}node_modules/${name}/LICENSE`, `Fixture full license for ${name}\nCopyright fixture author\n`);
   }
   const inventory = collectThirdPartyLicenses(root);
-  assert.equal(inventory.distributedCount, 4);
-  assert.equal(inventory.npm.length, 8, 'development and other-platform dependencies remain in the source inventory');
+  assert.equal(inventory.distributedCount, 7);
+  assert.equal(inventory.npm.length, 11, 'development and other-platform dependencies remain in the source inventory');
   assert.deepEqual(inventory.npm.find(item => item.name === 'shared').scopes, ['desktop', 'frontend']);
   assert.equal(inventory.npm.find(item => item.name === 'build-only').distributed, false);
   assert.equal(inventory.npm.find(item => item.name === 'dev-optional-tool').distributed, false);
@@ -49,7 +53,8 @@ try {
   assert.equal(inventory.npm.find(item => item.name === 'shared').distributed, true,
     'a production dependency in either scope must retain its license');
   const index = JSON.parse(fs.readFileSync(path.join(root, 'resources/legal/third-party-index.json'), 'utf8'));
-  assert.deepEqual(index.npm.map(item => item.name), ['electron', 'frontend-only', 'optional-runtime', 'shared']);
+  assert.deepEqual(index.npm.map(item => item.name),
+    ['@types/react', 'csstype', 'electron', 'frontend-only', 'optional-runtime', 'shared', 'typescript']);
   collectThirdPartyLicenses(root, { check: true });
   const notice = path.join(root, 'resources/legal/THIRD-PARTY-NOTICES.md');
   fs.writeFileSync(notice, 'tampered');

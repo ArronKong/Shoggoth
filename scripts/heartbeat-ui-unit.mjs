@@ -10,6 +10,7 @@ const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sg-heartbea
 const output = path.join(root, ".artifacts/web-heartbeat"); fs.mkdirSync(output, { recursive: true });
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/heartbeat-ui.tsx")], bundle: true, format: "esm", jsx: "automatic",
+    alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
     define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent" });
   fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><style>html,body,#root{margin:0;height:100%;width:100%}#root{display:flex;flex-direction:column}</style><div id="root"></div><script>window.addEventListener("error",e=>window.fixtureError=e.error?.stack||e.message);window.addEventListener("unhandledrejection",e=>window.fixtureError=String(e.reason));</script><script type="module" src="fixture.js"></script>');

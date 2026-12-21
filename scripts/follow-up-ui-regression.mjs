@@ -561,7 +561,11 @@ async function* exercise(immersive, sourceCardsOnly) {
   plan.pop();
   const ordinary = { ...summaryOf(offer), id: "watch-" + "4".repeat(64), kind: "watch", sourceKind: "public_html",
     name: "新品上架提醒", intervalMs: 600000, stopAfterDelivery: false, state: "waiting", reason: null, canResume: false };
-  const gmail = { ...ordinary, id: "watch-" + "5".repeat(64), sourceKind: "gmail", name: "重要邮件提醒", nextCheckAt: null, intervalMs: null };
+  const gmail = { ...ordinary, id: "watch-" + "5".repeat(64), sourceKind: "gmail", name: "Gmail 重要邮件提醒",
+    deadlineAt: null, nextCheckAt: null, intervalMs: null, tracking: { group: "active", access: "bound",
+      actions: ["watch_pause", "watch_edit", "watch_cancel", "set_model"], modelSelection: null, modelBindingIds: [bindingId],
+      instruction: "帮我盯一下Gmail里的重要邮件", condition: { op: "new_event" },
+      usage: { checks: 0, modelCalls: 0, tokens: null }, timeline: [{ at: now - 3600000, kind: "created" }] } };
   ordinary.tracking = { group: "active", actions: ["watch_pause", "watch_edit", "watch_cancel"],
     instruction: "关注新品页面，有新款上架时提醒我。",
     access: "bound", condition: { op: "contains", value: "新品上架", confirmation: 2 }, dailyDigest: { at: "17:30", timeZone: "Asia/Shanghai" },
@@ -570,7 +574,7 @@ async function* exercise(immersive, sourceCardsOnly) {
       { at: now - 900000, kind: "check_canceled" },
       { at: now - 1050000, kind: "check_interrupted" },
       { at: now - 1200000, kind: "created" }],
-    usage: { checks: 6, modelCalls: 0, tokens: null,
+    usage: { checks: 6, modelCalls: 1, tokens: 91735,
       timing: { onlineMs: 375, recoveryMs: null, userWaitMs: 8_100_000 } } };
   const archived = { ...make(sessions[2], "四季度合作方案", "completed", 25), updatedAt: now - 86400_000, tracking: { group: "history", actions: [],
     timeline: [{ at: now - 86400_000, kind: "notified" }] } };
@@ -615,9 +619,29 @@ async function* exercise(immersive, sourceCardsOnly) {
   await open(pausedOffer);
   check(modal().textContent.includes(t("tracking.usage")) && !modal().textContent.includes(t("tracking.timing.onlineMs")),
     "Legacy usage has no check timing");
+  check(!/tokens?/iu.test(modal().textContent), "No placeholder token row in older task details");
   press(modal(), t("pause"));
   await wait(() => !modal() && pausedOffer.state === "paused" && rowGroup(pausedOffer) === "paused", "Product pause moves the task into the paused group");
-  await open(gmail); press(modal(), t("watch.edit"));
+  await open(gmail);
+  await wait(() => modelButton()?.textContent.includes("GPT-4.1"), "Push watch uses the inherited model");
+  check(modal().querySelector('header [data-task-state="waiting"]')?.textContent === t("watch.active")
+    && [gmail.name, t("watch.event")].every(text => modal().querySelector("header").textContent.includes(text))
+    && [gmail.tracking.instruction, t("watch.repeat"), t("tracking.conditionOp.new_event"), t("tracking.access.bound")]
+      .every(text => modal().innerText.includes(text))
+    && [...modal().querySelectorAll("dl dd")].map(el => el.textContent).join() === "0,0"
+    && !modal().querySelector("details").open, "Heading, event rules, authorization and zero usage are visible together");
+  yield "gmail-detail";
+  modelButton().click();
+  await wait(miniOption, "Open the model picker on a compact watch");
+  yield "gmail-model-picker";
+  const menuBounds = miniOption().closest('[role="listbox"]').getBoundingClientRect();
+  const detailBounds = modal().getBoundingClientRect();
+  check((menuBounds.top < detailBounds.top || menuBounds.bottom > detailBounds.bottom)
+    && menuBounds.top >= 0 && menuBounds.bottom <= innerHeight,
+    "The model picker can extend past the task dialog while staying in the window");
+  escape(miniOption());
+  await wait(() => !miniOption() && modelButton() && document.activeElement === modelButton(), "Escape returns focus to the model picker");
+  press(modal(), t("watch.edit"));
   await wait(() => modal()?.querySelector("input"), "Edit event watch");
   check(!modal().querySelector('input[type="number"]'), "No polling interval on a push source");
   press(modal(), i18n.t("common.cancel")); await wait(() => modal()?.textContent.includes(gmail.name), "Cancel edit");
@@ -625,6 +649,7 @@ async function* exercise(immersive, sourceCardsOnly) {
   await open(ordinary);
   check([ordinary.tracking.instruction, t("tracking.usage"), t("tracking.access.bound"), t("tracking.conditionOp.contains"), t("tracking.field.dailyDigest"), "17:30"]
     .every(label => modal().textContent.includes(label)), "Detail exposes original request, source access, trigger and usage");
+  check(!/tokens?|91,?735/iu.test(modal().textContent), "Check activity never displays cumulative token consumption");
   const timingTerm = key => [...modal().querySelectorAll("dt")]
     .find(term => term.textContent === t("tracking.timing." + key));
   const usageValue = key => timingTerm(key)?.nextElementSibling?.textContent;
@@ -644,7 +669,10 @@ async function* exercise(immersive, sourceCardsOnly) {
   timingTerm("onlineMs").closest("section").scrollIntoView({ block: "nearest", behavior: "instant" });
   yield "tracking-detail";
   await change(ordinary, t("pause"));
-  await open(ordinary); press(modal(), t("resume"));
+  await open(ordinary);
+  check(modal().querySelector('header [data-task-state="paused"]')?.textContent === t("state.paused"), "Paused watch is marked in the task heading");
+  yield "tracking-paused-detail";
+  press(modal(), t("resume"));
   await wait(() => !modal() && row(ordinary)?.textContent.includes(t("watch.active")), "Watch resumed");
   Object.assign(ordinary, { state: "needs_attention", reason: "WATCH_REVIEW_UNCERTAIN", revision: ordinary.revision + 1 });
   ordinary.tracking.group = "attention";
@@ -1056,21 +1084,36 @@ async function* exercise(immersive, sourceCardsOnly) {
   const web = { ...summaryOf(offer), kind: "watch", sourceKind: "public_html", id: "watch-" + "1".repeat(64),
     tracking: { group: "active", actions: ["continue_analysis"] } };
   offer.tracking = { group: "active", actions: ["adjust_target", "watch_edit"] };
-  pr.tracking = { group: "active", actions: ["view_report"] };
-  log.tracking = { group: "paused", actions: ["continue_processing"] };
+  pr.tracking = { group: "active", actions: [] };
+  const originalLogState = { state: log.state, reason: log.reason, tracking: log.tracking };
+  Object.assign(log, { state: "waiting", reason: null, tracking: { group: "active", actions: ["continue_processing", "view_file"] } });
+  const observationStart = window.requests.length;
+  const history = offer.offer.history;
+  const amounts = [62900, 60500, 60500, 59700, 58500, 60500, 61000, 60900, 59900,
+    58800, 56900, 58300, 59300, 59500, 58700, 59300, 61000, 58990];
+  history.points = amounts.map((amount, i) => ({ amount,
+    observedAt: Math.round(history.firstAt + (history.lastAt - history.firstAt) * i / (amounts.length - 1)) }));
   observations.push(offer, pr, log, web);
+  const mailSource = { label: "Gmail · 查看原信", href: "https://mail.google.com/mail/u/0/#all/987" };
   window.watchSamples = [
+    ["mail_attention", "确认供应商账号", "邮箱连接已经过期，重新授权之后我就能继续跟进了。", { label: "" }],
+    ["mail_reminder", "跟进场地报价", "场地还没回复。再等下去，可能会耽误下周的拍摄。", mailSource],
+    ["mail_reply", "周五下午的场地、器材与进场时间", "场地确认了，周五下午两点可以进场。", mailSource],
+    ["mail_uncertain", "跟进样品确认", "还没有收到发送回执。", mailSource],
+    ["mail_sent", "样品交付时间", "已经把确认信发出去了。", mailSource],
+    ["product", "无线降噪耳机", "你关注的雾白色耳机已经补货，目前可以下单。", { label: "无线降噪耳机", detail: "当前 ¥899", href: "https://example.test/buds" }],
+    ["file", "设计交付目录", "交付目录里新增了三张引导页插图。", { label: "design/exports/" }],
     ["connector", "日程更新", "设计评审调整到明天下午三点。", { label: "Composio · Calendar" }],
     ["web", "文档更新", "开发文档有新版本。", { label: "example.test", href: "https://example.test/docs" }],
     ["gmail", "项目邮箱", "收到了新的报价单。", { label: "Gmail", href: "https://mail.google.com/mail/u/0/#all/987" }],
     [log.kind, log.name, "这次的构建失败与依赖版本有关。", { label: log.investigation.resource }, log.id],
     [pr.kind, pr.name, "两项检查都通过了。对照登录规范后，发现登录失败时缺少重试入口。", { label: "GitHub · example/desktop #42 · 79f181b5c4", href: "https://github.com/example/desktop/pull/42" }, pr.id],
-    [offer.kind, offer.name, "刚核对了店铺报价，当前为 589.90 元，暂时还没降到 549 元。", { label: offer.offer.seller, href: "https://example.test/coffee" }, offer.id],
+    [offer.kind, offer.name, "刚核对了店铺报价，当前为 589.90 元，暂时还没降到 549 元。", { label: "便携咖啡机", detail: "当前 ¥589.90 · 目标 ≤ ¥549", href: "https://example.test/coffee" }, offer.id],
   ].map(([cardKind, title, content, source, watchId], index) => ({
-    id: "sample-" + index, role: "assistant", content, timestamp: now - (8 - index) * 60_000,
+    id: "sample-" + index, role: "assistant", content, timestamp: now - (15 - index) * 60_000,
     shoggoth: { proactiveNotice: { kind: "condition_watch", cardKind, title, sources: cardKind === "github_pr"
       ? [source, { label: "docs/login.md", detail: "7afd60d80731" }] : [source],
-      watchId: watchId || "watch-" + String(index).repeat(64), id: "notice-" + String(index).repeat(64) } },
+      watchId: watchId || "watch-" + (100 + index).toString(16).padStart(64, "0"), id: "notice-" + (100 + index).toString(16).padStart(64, "0") } },
   }));
   window.approvalNotice = { id: "assistant-approval", role: "assistant", timestamp: now - 60_000,
     content: "「确认样品交付时间」截至约定时间，尚未收到对方在原线程中的回复。我拟好了一封跟进邮件，你可以先修改，也可以直接确认发送。",
@@ -1101,6 +1144,12 @@ async function* exercise(immersive, sourceCardsOnly) {
   check(send().contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
     "A short draft's send button is visible on arrival without scrolling: " + JSON.stringify(rect));
   yield "original";
+  card().querySelector('button[aria-haspopup="menu"]').click();
+  const menuItem = label => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === label);
+  await wait(() => menuItem(t("discard")) && menuItem(t("copy")), "Only separate draft actions in overflow");
+  yield "draft-menu";
+  menuItem(t("copy")).click();
+  await wait(() => !menuItem(t("copy")) && copied === approval.draft.body && !ipc.length, "Menu copies only a freshly verified draft");
   const activationCopy = i18n.t("chatErrors:runtime.FOLLOW_UP_CREATED_REPLY_INTERRUPTED");
   const activationNotice = [...document.querySelectorAll(immersive ? "[data-immersive-message] span" : '[data-notice="followUpCreated"]')]
     .find(el => el.textContent === activationCopy && el.getClientRects().length);
@@ -1115,94 +1164,79 @@ async function* exercise(immersive, sourceCardsOnly) {
     return activationNotice.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
   }, "The activation notice is visible in the current layout");
   yield "activation-interrupted";
-  const sample = kind => document.querySelector('[data-watch-card="' + kind + '"]');
-  check(sample("connector")?.querySelector("button") && sample("web")?.querySelector("a") && sample("gmail")?.querySelector("a")
-    && !sample(log.kind)?.querySelector("a"), "Typed source actions and local-only file");
+  const sample = kind => viewport.querySelector('[data-watch-card="' + kind + '"]');
+  const allKinds = window.watchSamples.map(m => m.shoggoth.proactiveNotice.cardKind).concat("mail_draft");
+  check(new Set(allKinds).size === 14, "Every source card kind has its own example");
+  for (const kind of allKinds) {
+    const root = sample(kind);
+    check(document.querySelectorAll('[data-watch-card="' + kind + '"]').length === 1, "One active card: " + kind);
+    const bubble = root?.closest("[data-watch-bubble]");
+    check(bubble && bubble.textContent.length > root.textContent.length, "Source and message share one bubble: " + kind);
+    const css = getComputedStyle(bubble);
+    check(css.paddingLeft === css.paddingBottom && css.paddingRight === css.paddingBottom
+      && css.paddingBottom === (immersive ? "20px" : "24px"), "Even bubble insets: " + kind + " " + css.padding);
+    check(getComputedStyle(root).overflow === "visible" && root.scrollWidth <= root.clientWidth + 1,
+      "No clipping wrapper or overflow: " + kind);
+    check(!root.querySelector("details") && !/复制链接|继续分析|继续处理|调整目标/.test(root.textContent), "Only distinct actions: " + kind);
+  }
+  check(!sample("connector").querySelector("a") && sample("web").querySelector("a")?.href === "https://example.test/docs"
+    && sample("gmail").querySelector("a") && !sample(log.kind).querySelector("a")
+    && sample("product").querySelector("a")?.target === "_blank" && !sample("product").querySelector("button"),
+    "Native links only for verified HTTPS sources");
   press(sample(log.kind), t("card.copyPath"));
   await wait(() => copied === log.investigation.resource, "Copy only the relative path");
-  press(sample("web"), t("card.copyLink"));
-  await wait(() => copied === "https://example.test/docs", "Copy approved HTTPS source");
+  press(sample("file"), t("card.copyPath"));
+  await wait(() => copied === "design/exports/", "Copy the directory path");
   const composer = () => document.querySelector(immersive
     ? "[data-chat-composer-dock] [data-chat-composer] textarea"
     : "[data-chat-composer] textarea");
   await wait(composer, "Visible chat composer");
-  const draft = "已有输入";
-  const setDraft = value => {
-    const el = composer();
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  };
-  setDraft(draft);
-  await settle();
   const switchAction = (root, label) => press(root, t("card." + label));
-  const verifyContinuation = async (kind, label, id) => {
-    const root = sample(kind);
-    await center(root);
-    const start = window.requests.length;
-    const writes = window.writes.length;
-    switchAction(root, label);
-    await wait(() => composer().value === draft + "\n\n" + t("card." + label + "Prompt"), "Prefill the scoped " + kind + " draft");
-    await wait(() => document.activeElement === composer(), "Focus the current chat composer");
-    check(window.requests.slice(start).some(path => {
-      const request = new URL(path, location.origin);
-      return request.pathname === "/__api/follow-ups/detail" && request.searchParams.get("id") === id
-        && request.searchParams.get("sessionKey") === sessions[2].key;
-    })
-      && window.writes.slice(writes).every(value => value.endsWith(" /__api/chat-read-state")), "Fresh detail and no write for " + kind);
-  };
-  await verifyContinuation("web", "continueAnalysis", web.id);
-  yield "web-continuation";
-  setDraft(draft);
-  await verifyContinuation(log.kind, "continueProcessing", log.id);
-  yield "file-continuation";
-  setDraft(draft);
-  await verifyContinuation(offer.kind, "adjustTarget", offer.id);
-  yield "product-continuation";
-  const deny = async () => {
-    setDraft(draft);
-    const reads = window.requests.length;
-    const writes = window.writes.length;
-    switchAction(sample("web"), "continueAnalysis");
-    await wait(() => window.requests.length > reads, "Fresh verification for an unavailable action");
-    await settle();
-    check(composer().value === draft && window.writes.slice(writes).every(value => value.endsWith(" /__api/chat-read-state")),
-      "Unavailable or mismatched source preserves the draft");
-  };
-  web.tracking.actions = [];
-  await deny();
-  web.tracking.actions = ["continue_analysis"];
-  web.sourceKind = "log_file";
-  await deny();
-  web.sourceKind = "public_html";
-  web.sessionKey = sessions[0].key;
-  await deny();
-  web.sessionKey = sessions[2].key;
-  setDraft("");
   const originalKey = pr.sessionKey;
-  check(sample(pr.kind).textContent.includes("docs/login.md") && sample(pr.kind).querySelectorAll("a").length === 1,
+  const review = sample(pr.kind);
+  await center(review);
+  check(review.textContent.includes("docs/login.md") && review.querySelectorAll("a").length === 1,
     "Combined review includes a local document version and only the verified PR link");
-  pr.tracking.actions = [];
-  switchAction(sample(pr.kind), "viewReport");
-  await wait(() => sample(pr.kind).querySelector('[role="alert"]'), "The report requires a current view action");
-  sample(pr.kind).querySelector("button[aria-expanded]").click();
+  await wait(() => review.querySelector('[role="alert"]'), "The report requires a current view action");
   pr.tracking.actions = ["view_report"];
   pr.sessionKey = sessions[0].key;
-  sample(pr.kind).querySelector("button[aria-expanded]").click();
-  await wait(() => sample(pr.kind).querySelector('[role="alert"]'), "Decline a snapshot from another conversation");
-  check(!sample(pr.kind).textContent.includes(pr.investigation.version.slice(0, 12)), "No version disclosure across conversations");
-  sample(pr.kind).querySelector("button[aria-expanded]").click();
+  const retryStart = window.requests.length;
+  press(review, i18n.t("common.retry"));
+  await wait(() => window.requests.length > retryStart && review.querySelector('[role="alert"]'), "Decline another conversation's snapshot");
+  check(!review.textContent.includes(pr.investigation.version.slice(0, 12)), "No version disclosure across conversations");
   pr.sessionKey = originalKey;
+  press(review, i18n.t("common.retry"));
+  await wait(() => review.querySelector("code"), "Reload the review in its own conversation");
+  check(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 80,
+    "Loading a report while reading history does not jump to the latest message");
   const clearToasts = () => wait(() => !document.querySelector('[role="dialog"][aria-modal="false"][data-type]'), "Dismiss feedback");
   await clearToasts();
   for (const [entry, value] of [[offer, "589.90"], [pr, pr.investigation.version.slice(0, 12)], [log, log.investigation.version.slice(0, 12)]]) {
     const root = sample(entry.kind);
     await center(root);
-    root.querySelector("button[aria-expanded]").click();
-    await wait(() => root.textContent.includes(value), "Scoped observation: " + entry.kind);
-    await center(root);
+    await wait(() => root.textContent.includes(value) && root.querySelector("[data-watch-prices], code"), "Auto-open scoped observation: " + entry.kind);
+    await center(root.closest("[data-watch-bubble]"));
     yield entry.kind;
-    root.querySelector("button[aria-expanded]").click();
   }
+  const price = sample(offer.kind);
+  const slider = price.querySelector('input[type="range"]');
+  check(slider?.max === "17" && price.querySelectorAll("svg path[stroke-dasharray]").length === 2, "Real quotes and target line");
+  slider.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: slider.getBoundingClientRect().left }));
+  await wait(() => price.querySelector("output")?.textContent.includes("629"), "Hover resolves the first actual observation");
+  await center(price);
+  yield "price-hover";
+  document.documentElement.dataset.theme = "dark";
+  await settle();
+  yield "price-dark";
+  document.documentElement.dataset.theme = "light";
+  for (const kind of ["mail_reply", "product", "file", "web"]) {
+    await center(sample(kind).closest("[data-watch-bubble]"));
+    yield "source-" + kind;
+  }
+  await center(sample(log.kind));
+  const versionButton = sample(log.kind).querySelector("button[aria-label]");
+  versionButton.click();
+  await wait(() => copied === log.investigation.version, "Copy complete checked version");
   const fileResultCard = sample(log.kind);
   const previewFile = () => fileResultCard.querySelector("[data-watch-file-preview]");
   const openFilePreview = async () => {
@@ -1215,11 +1249,6 @@ async function* exercise(immersive, sourceCardsOnly) {
     .map(path => new URL(path, location.origin).searchParams)
     .filter(query => query.get("id") === log.id && query.has("readVersion"));
   check(!previewReads().length && !previewFile(), "Expanding analysis does not read file text");
-  await wait(() => fileResultCard.textContent.includes(t("card.analysis")), "Analysis history has collapsed");
-  const originalLogState = { state: log.state, reason: log.reason, tracking: log.tracking };
-  Object.assign(log, { state: "waiting", reason: null, tracking: { group: "active", actions: ["continue_processing", "view_file"] } });
-  const observationStart = window.requests.length;
-  switchAction(fileResultCard, "analysis");
   await wait(() => fileResultCard.textContent.includes(t("card.viewFile")), "Approved version can be previewed");
   check(window.requests.slice(observationStart).some(path => {
     const query = new URL(path, location.origin).searchParams;
@@ -1255,7 +1284,7 @@ async function* exercise(immersive, sourceCardsOnly) {
   releasePreview();
   await settle();
   check(!previewFile(), "Canceled preview discards an in-flight reply");
-  switchAction(fileResultCard, "collapse");
+  delete history.points;
   Object.assign(log, originalLogState);
   if (sourceCardsOnly) return { passed: true, immersive, sourceCards: true };
   delete offer.tracking;
@@ -1421,12 +1450,19 @@ async function* exercise(immersive, sourceCardsOnly) {
     "Return to verified product session");
   const taskCard = task => document.querySelector('[data-tracking-card="' + task.id + '"]');
   const taskButton = (task, action) => taskCard(task)?.querySelector('[data-tracking-action="' + action + '"]');
+  const menuAction = (task, action) => document.querySelector('[data-tracking-menu="' + task.id + '"] [data-tracking-action="' + action + '"]');
+  const taskMenu = async (task, action) => {
+    taskButton(task, "more").click();
+    await wait(() => menuAction(task, action), "Task menu offers " + action);
+    return menuAction(task, action);
+  };
   await wait(() => taskCard(createdTask) && taskCard(updatedTask), "Created and updated tasks are anchored to their assistant messages");
   check(!taskCard(otherSessionTask) && !taskCard(extraTask) && document.querySelectorAll("[data-tracking-card]").length === 2,
     "Only cards matching the active conversation and a visible run");
-  check(taskCard(createdTask).textContent.includes(createdTask.name) && taskCard(createdTask).textContent.includes(t("tracking.createdBadge"))
-    && taskCard(updatedTask).textContent.includes(updatedTask.name) && taskCard(updatedTask).textContent.includes(t("tracking.updatedBadge")),
-    "Cards distinguish the created task from the updated task");
+  check(taskCard(createdTask).closest("[data-watch-bubble]")?.textContent.includes("I’ll monitor")
+    && taskButton(createdTask,"detail").textContent.includes(createdTask.name) && taskButton(createdTask,"detail").title.includes(t("tracking.createdBadge"))
+    && taskButton(updatedTask,"detail").textContent.includes(updatedTask.name) && taskButton(updatedTask,"detail").title.includes(t("tracking.updatedBadge"))
+    && taskButton(updatedTask,"detail").textContent.includes(t("state.paused")), "Inline cards distinguish active, updated and paused tasks");
   check(taskCard(updatedTask).textContent.includes(t("tracking.kept"))
     && taskCard(updatedTask).textContent.includes(i18n.t("chat.followUp.tracking.changedFields", {
       fields: ["intervalMs", "deadlineAt", "timeZone"].map(field => t("tracking.field." + field)).join(immersive ? "、" : ", "),
@@ -1462,13 +1498,18 @@ async function* exercise(immersive, sourceCardsOnly) {
   yield "tracking-card-detail";
   escape(modal());
   await wait(() => !modal(), "Close task card details");
-  taskButton(createdTask, "watch_pause").click();
-  await wait(() => createdTask.state === "paused" && taskButton(createdTask, "watch_resume"), "A card command updates the task in place");
+  (await taskMenu(createdTask, "watch_pause")).click();
+  await wait(() => createdTask.state === "paused" && taskButton(createdTask, "detail").textContent.includes(t("state.paused")),
+    "A card command updates the task in place");
+  await revealTask(createdTask);
+  yield "tracking-paused";
+  escape(await taskMenu(createdTask, "watch_resume"));
+  await wait(() => !menuAction(createdTask, "watch_resume"), "Dismiss resume menu");
   await showCron(); await show();
   await wait(() => row(createdTask)?.closest('[data-follow-up-group="paused"]'), "The panel reflects the card action");
   await open(createdTask);
   press(modal(), t("resume"));
-  await wait(() => !modal() && createdTask.state === "waiting" && taskButton(createdTask, "watch_pause")
+  await wait(() => !modal() && createdTask.state === "waiting" && taskButton(createdTask, "detail").textContent.includes(t("watch.active"))
     && row(createdTask)?.closest('[data-follow-up-group="active"]'), "A panel action refreshes the group and message card");
   escape(document);
   await wait(() => !tabs(), "Close the panel before checking card access");
@@ -1495,7 +1536,7 @@ async function* exercise(immersive, sourceCardsOnly) {
     : "The additional page is temporarily unavailable. The original page is still being monitored.";
   const comparisonLabel = immersive ? "命中后对照网页" : "Post-match comparison page";
   await wait(() => pageInfo(taskCard(createdTask))?.textContent.includes(additionalPage.url), "Existing card receives the additional monitored page");
-  check(taskCard(createdTask).textContent.includes(t("tracking.updatedBadge"))
+  check(taskButton(createdTask, "detail").title.includes(t("tracking.updatedBadge"))
     && pageInfo(taskCard(createdTask)).textContent.includes(pageLabel)
     && pageInfo(taskCard(createdTask)).textContent.includes(pageIssue)
     && !pageInfo(taskCard(createdTask)).querySelector("a, button")
@@ -1537,7 +1578,9 @@ async function* exercise(immersive, sourceCardsOnly) {
 }
 
 export async function runFollowUps(win, reviewDir, url) {
-  const scenario = process.env.FOLLOW_UP_PERMISSIONS_PREVIEW === "1"
+  const watch = process.env.FOLLOW_UP_WATCH_PREVIEW === "1" ? await import("./watch-execution-ui.mjs") : null;
+  if (watch) await watch.prepare(win);
+  const scenario = watch ? watch.exercise : process.env.FOLLOW_UP_PERMISSIONS_PREVIEW === "1"
     ? (await import("./follow-up-permissions-ui.mjs")).exercisePermissions : exercise;
   for (const immersive of [false, true]) {
     win.setSize(1180, 820);
@@ -1578,6 +1621,16 @@ export async function runFollowUps(win, reviewDir, url) {
         });
         await Promise.allSettled(animations.map(animation => animation.finished));
         await paint();
+        const detail = document.querySelector('[data-task-state]')?.closest('[role="dialog"]');
+        if (detail) {
+          const actions = [...detail.querySelectorAll(':scope > footer > button')];
+          const filled = actions.filter(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)');
+          if (detail.querySelector('.btn-primary') || actions.some(b => getComputedStyle(b).backgroundImage !== 'none'))
+            throw new Error('Unexpected primary color in follow-up details');
+          if (filled.length > 1 || filled.some(b => b !== actions.at(-1) ||
+              actions.some(other => other.getBoundingClientRect().right > b.getBoundingClientRect().right + 1)))
+            throw new Error('The filled follow-up action must be last and rightmost');
+        }
       })()`);
       const image = await win.webContents.capturePage();
       const filename = (immersive ? "immersive-" : "chat-") + step.value + ".png";
