@@ -49,7 +49,7 @@ execSlashCommand
 import {
 progressCardPlan,ChatMsg,agentOf,
 inheritedModelChoice,
-DUP_SEND_WINDOW_MS,pendingNativeChatStopStore,
+DUP_SEND_WINDOW_MS,pendingNativeChatStopStore,STOP_NOTICE_DELAY_MS,
 readPendingTrackedSends,
 rememberPendingTrackedSend,
 hasPendingTrackedSend,
@@ -106,7 +106,9 @@ export interface UseChatSendAndSlashParams {
   setSending: any;
   advanceRealActivity: any;
   stoppedScrollKeyRef: any;
-  setLatestSend: any;
+  beginReplyTurn: (key: string) => void;
+  forgetReplyTurn: (key: string) => void;
+  stopNoticeDeadlines: any;
   restoredRecoveryRef: any;
   optimisticHistoryRef: any;
   chatBackendDescriptors: any;
@@ -253,7 +255,9 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
     setSending,
     advanceRealActivity,
     stoppedScrollKeyRef,
-    setLatestSend,
+    beginReplyTurn,
+    forgetReplyTurn,
+    stopNoticeDeadlines,
     restoredRecoveryRef,
     optimisticHistoryRef,
     chatBackendDescriptors,
@@ -524,7 +528,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
     // finishes. updatedAt alone cannot override an already learned realTimes entry.
     advanceRealActivity(key, nowTs);
     stoppedScrollKeyRef.current = null;
-    setLatestSend((previous: any) => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+    beginReplyTurn(key);
     restoredRecoveryRef.current = null;
     const nextMessages: ChatMsg[] = [
       ...previousMessages.map((message) => message.keepLiveLayout || message.settledPending
@@ -672,7 +676,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       const nextMessages = appendSteeringMessage(messagesRef.current, text, nativeRunId);
       messagesRef.current = nextMessages;
       setMessages(nextMessages);
-      setLatestSend((previous: any) => ({ key, sequence: (previous?.sequence ?? 0) + 1 }));
+      beginReplyTurn(key);
     } catch (error) {
       text = restoreExcerptDraft(key, text);
       if (activeKeyRef.current === key) {
@@ -1034,6 +1038,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
         }
         return true;
       case "clear":
+        forgetReplyTurn(key);
         optimisticHistoryRef.current.forget(key);
         openclawPreamblesRef.current.forget(key);
         localSlashHistoryRef.current.forget(key);
@@ -1217,6 +1222,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
         setToast(resetToast);
         try {
           await send("sessions.reset", { key, reason: "reset" });
+          forgetReplyTurn(key);
           optimisticHistoryRef.current.forget(key);
           openclawPreamblesRef.current.forget(key);
           localSlashHistoryRef.current.forget(key);
@@ -1486,10 +1492,8 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       showPayloadLimit("chat.sendPayloadTooLarge", payloadBudget.payloadBytes, payloadBudget.maxPayload);
       return;
     }
-    if (nativeStopsRef.current.has(key)) {
-      setToast({ text: t("chat.stopVerificationNoticeTitle"), kind: "error" });
-      return;
-    }
+    // Retain the draft while the Stop button (and, if overdue, its notice) shows progress.
+    if (nativeStopsRef.current.has(key)) return;
     if (hasPendingTrackedSend(key) && (verificationKeys.has(key)
       || runStatusBySessionRef.current.get(key) === "needs_verification")) {
       setToast({ text: t(chatVerificationNoticeKey(readPendingTrackedSends().find(entry => entry.key === key))), kind: "error" });
@@ -1711,10 +1715,12 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       if (!target) {
         if (!inFlightRef.current.has(key)) return "idle";
         void loadHistory(key, { refresh: true });
-        setError(t("chat.stopTargetUnavailable"));
+        setError({ sessionKey: key, stopFailed: true, message: t("chat.stopTargetUnavailable") });
         return "unavailable";
       }
       if (wsRef.current?.readyState !== WebSocket.OPEN) return "disconnected";
+      setError((previous: any) => typeof previous !== "string" && previous?.stopFailed && previous.sessionKey === key ? null : previous);
+      stopNoticeDeadlines.current.set(target, performance.now() + STOP_NOTICE_DELAY_MS);
       const next = new Map(nativeStopsRef.current).set(key, target);
       nativeStopsRef.current = next;
       setPendingNativeStops(next);
@@ -1722,8 +1728,7 @@ export function useChatSendAndSlash(params: UseChatSendAndSlashParams) {
       stoppedScrollKeyRef.current = key;
       const thread = threadRef.current;
       thread?.scrollTo({ top: thread.scrollTop, behavior: "instant" });
-      await requestNativeStop(target, false);
-      return "requested";
+      return (await requestNativeStop(target, false)) || "requested";
     }
     const previousScrollKey = stoppedScrollKeyRef.current;
     stoppedScrollKeyRef.current = key;

@@ -8,7 +8,7 @@ import type { BackgroundTaskStatus } from "../../types";
 import BackgroundTaskCard from "../chat-background-task/BackgroundTaskCard";
 import { readableAnnotationText } from "../../lib/chatExcerpts";
 import { readableAnnotationReply } from "../../lib/chatAnnotations";
-import { toSanitizedMarkdownHtml } from "../../lib/markdown";
+import { toSanitizedMarkdownHtml, hasSessionImageLinkCandidate } from "../../lib/markdown";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { readXHighCache,writeXHighCache,probeXHigh } from "../../lib/thinkingCapability";
 import { extractAgentMedia } from "../../lib/agentMedia";
@@ -45,7 +45,7 @@ visibleTimelineSteps,
 agentOf,msgText,isInjectedPrompt,isNoiseForPreview,stripPreviewMd,Group,isErrorTurn,groupSnippet,
 readableGroupPart,messageExcerptSource,chatErrorPresentation,messageImage,
 messageFile,hasMediaLinkCandidate,
-isPendingTailPart,keyThreadGroups,savedTaskLabel
+isPendingTailPart,keyThreadGroups,savedTaskLabel,isTurnReply
 } from "./chatMessageModel";
 import {
 renderActivityBubble,QuotedMessageRefs,renderPageArtifactCards,liveActivityBubble,renderChatHtmlCards
@@ -67,7 +67,10 @@ export interface UseChatDerivedStateParams {
   runWaitBySession: any;
   openTimelineModal: any;
   timelineModal: any;
-  latestSend: any;
+  sendSeq: number;
+  inReport: boolean;
+  reportExpanded: boolean;
+  excerptScope: string | null;
   historyVisible: any;
   activeGroupId: any;
   immersive: any;
@@ -186,7 +189,10 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
     runWaitBySession,
     openTimelineModal,
     timelineModal,
-    latestSend,
+    sendSeq,
+    inReport,
+    reportExpanded,
+    excerptScope,
     historyVisible,
     activeGroupId,
     immersive,
@@ -327,7 +333,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
         if (ownsLiveActivity) pendingActivityOwners.add(owner);
         for (const part of message.parts) {
           if (part.type !== "timeline" || !part.steps?.length) continue;
-          const visibleSteps = visibleTimelineSteps(part.steps, true);
+          const visibleSteps = visibleTimelineSteps(part.steps);
           if (!visibleSteps.length) continue;
           // The reducer already has process data carried by local interim bubbles.
           if (ownsLiveActivity && !nativeRun && (!message.keepLiveLayout || message.id || message.canonicalSourceEventId)) {
@@ -337,7 +343,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
           const steps = subagentActivity.project(activeKey || "", visibleSteps, runId);
           // A native turn's process can precede a steering user bubble.
           if (!activityByOwner.has(owner) || part.liveTimeline) activityByOwner.set(owner, { steps, live: part.liveTimeline,
-            runId, timing: part.turnTiming, recoveredSteps: part.recoveredSteps && visibleTimelineSteps(part.recoveredSteps, true) });
+            runId, timing: part.turnTiming, recoveredSteps: part.recoveredSteps && visibleTimelineSteps(part.recoveredSteps) });
         }
       }
     }
@@ -383,16 +389,11 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
   const modalTimeline = timelineModal?.sessionKey === activeKey ? timelineModal : null;
   const modalRecoveredSteps = modalTimeline?.timeline?.activityId !== undefined && modalTimeline.timeline.activityId === liveTurn?.id
     ? liveTurn?.activity?.recoveredSteps ?? modalTimeline.recoveredSteps : modalTimeline?.recoveredSteps;
-  const modalNativeRunId = modalTimeline?.timeline?.nativeRunId;
-  const modalNativeActivity = modalNativeRunId ? [...activityByOwner.values()].find(activity => activity.runId === modalNativeRunId) : undefined;
-  const modalProgressIds = new Set((modalNativeActivity?.steps ?? modalTimeline?.steps ?? [])
-    .filter((step: any) => step.activity).map((step: any) => step.id));
-  const showModalStep = (step: TurnStep) => !step.activity || modalProgressIds.has(step.id);
   const modalSteps = modalTimeline ? subagentActivity.project(modalTimeline.sessionKey,
     modalTimeline.timeline ? withStartupWait(mergeObservedTurnSteps(
-      (modalRecoveredSteps ?? []).filter(showModalStep), visibleTimelineSteps(modalTimeline.timeline.steps, true).filter(showModalStep)),
+      modalRecoveredSteps ?? [], visibleTimelineSteps(modalTimeline.timeline.steps)),
       modalTimeline.timeline === liveTimelinesRef.current.get(modalTimeline.sessionKey)
-        ? runWaitBySession[modalTimeline.sessionKey] : undefined) : visibleTimelineSteps(modalTimeline.steps, true), modalTimeline.runId) : [];
+        ? runWaitBySession[modalTimeline.sessionKey] : undefined) : visibleTimelineSteps(modalTimeline.steps), modalTimeline.runId) : [];
   const modalStatus = modalTimeline?.timeline?.status ?? "done";
   const modalTiming = modalTimeline?.timeline?.timing ?? modalTimeline?.timing;
   // A part key hashes its complete structured payload, including hidden tool
@@ -403,18 +404,18 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
   const keyedThreadGroups = useMemo(() => keyThreadGroups(keyedShownGroups, activeLegacyHtmlPolicy), [keyedShownGroups, activeLegacyHtmlPolicy]);
   const latestReplyMessages = useMemo(() => {
     const replies = new Set<ChatMsg>();
-    if (latestSend?.key !== activeKey) return replies;
+    if (!sendSeq) return replies;
     for (let index = keyedShownGroups.length - 1; index >= 0; index--) {
       const { item: group } = keyedShownGroups[index];
       if (group.role === "user" && group.msgs.some(message => !isInjectedPrompt(message))) return replies;
       if (group.role === "assistant") {
         for (const message of group.msgs) {
-          if (!message.local && !message.automation && !message.proactiveNoticeId && !message.backgroundReport) replies.add(message);
+          if (isTurnReply(message)) replies.add(message);
         }
       }
     }
     return new Set<ChatMsg>();
-  }, [activeKey, keyedShownGroups, latestSend]);
+  }, [keyedShownGroups, sendSeq]);
   const showMessageNavigator = !!(activeKey && historyVisible && !activeGroupId && !immersive && !activeAgentHeaderPanel
     && (!showSessionBoard || sessionBoardViewMode === "chat"));
   const messageNavigation = useMemo(() => {
@@ -560,7 +561,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
       if (frame !== null) cancelAnimationFrame(frame);
       latestMessagePartsRef.current = [];
     };
-  }, [activeKey, keyedThreadGroups, immersive, sessionBoardViewMode, followNewContent, replyScroll, updateJumpVisibility]);
+  }, [activeKey, keyedThreadGroups, immersive, inReport, reportExpanded, sessionBoardViewMode, followNewContent, replyScroll, updateJumpVisibility]);
 
   // Older hits can fall outside the current history page. Exact search IDs
   // allow the legacy history lookup to recover the message.
@@ -703,7 +704,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
         continue;
       }
       // 逐条分类：错误 / 本地 slash 结果 / 注入伪 user 各自成段，普通对话连续消息并成一段
-      type Seg = { cls: "chat" | "injected" | "error" | "local"; msgs: ChatMsg[] };
+      type Seg = { cls: "chat" | "injected" | "error" | "local"; msgs: ChatMsg[]; hasImages: boolean };
       const segs: Seg[] = [];
       const annotationsByPart = new Map(keyedMessages.flatMap(message => message.parts.flatMap(part =>
         part.annotations ? [[part.item, part.annotations] as const] : [])));
@@ -723,11 +724,17 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
                 ? "injected"
                 : "chat";
         const lastSeg = segs[segs.length - 1];
+        // Merging two image replies would put both sets in a single viewer.
+        const hasImages = !!m.images?.length || m.parts.some(part => part.type === "text" && part.text
+          && (/!\[|^[ \t]*MEDIA:|\/managed-files\//im.test(part.text) || hasSessionImageLinkCandidate(part.text)));
         if (lastSeg && lastSeg.cls === "chat" && cls === "chat" && m.actionId !== unreadAnchor?.messageId
+          && !(hasImages && lastSeg.hasImages)
           && !htmlByMessage.has(m) && !htmlByMessage.has(lastSeg.msgs[lastSeg.msgs.length - 1])
           && !hasAnnotations(m) && !hasAnnotations(lastSeg.msgs[lastSeg.msgs.length - 1])
-          && !m.parts.some(part => part.type === "timeline")) lastSeg.msgs.push(m);
-        else segs.push({ cls, msgs: [m] });
+          && !m.parts.some(part => part.type === "timeline")) {
+          lastSeg.msgs.push(m);
+          lastSeg.hasImages ||= hasImages;
+        } else segs.push({ cls, msgs: [m], hasImages });
       }
       // 时间常显，模型随消息操作显隐；挂在组的最后一个保留段上。
       const last = g.msgs[g.msgs.length - 1];
@@ -740,7 +747,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
 
       const entries: ImmersiveMessage[] = [];
       const pageCards = g.msgs.flatMap(message => message.parts.some(part => part.type === "page_artifact")
-        ? renderPageArtifactCards(keyedChatChildren(message, "part", message.parts), pagePreviewScope)
+        ? renderPageArtifactCards(keyedChatChildren(message, "part", message.parts), pagePreviewScope, message, excerptScope)
         : []);
       const lastChatSegment = segs.filter(seg => seg.cls === "chat" || seg.cls === "local").at(-1);
       segs.forEach((seg, si) => {
@@ -795,8 +802,8 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
         }
         // chat / local：assistant 的 MEDIA:<path/url> 指令行 → 图片（与普通模式同一解析）
         const htmlCards = htmlByMessage.get(m0);
-        const visibleText = htmlCards ? m0.parts.filter(p => p.type === "text")
-          .map(p => htmlProse.get(p) ?? readableGroupPart(g, p)).join("\n").trim() : segText;
+        const visibleText = m0.watchDetails?.quotedBody?.intro ?? (htmlCards ? m0.parts.filter(p => p.type === "text")
+          .map(p => htmlProse.get(p) ?? readableGroupPart(g, p)).join("\n").trim() : segText);
         const media = g.role === "assistant" && seg.cls === "chat" ? extractAgentMedia(visibleText, imageContext) : { text: segText, srcs: [] as string[] };
         const segImages = seg.msgs.flatMap(m => m.images ?? []);
         const segFiles = seg.msgs.flatMap(m => m.files ?? []);
@@ -845,8 +852,8 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
           activityBubble,
           html: !richContent && media.text.trim() ? toSanitizedMarkdownHtml(media.text, true, imageContext,
             g.role === "assistant" && seg.cls === "chat" ? activeLegacyHtmlPolicy : "source") : "",
-          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && hasMediaLinkCandidate(segText)
-            ? [segText] : undefined,
+          publishedFileParts: g.role === "assistant" && seg.cls === "chat" && !liveMessage && hasMediaLinkCandidate(visibleText)
+            ? [visibleText] : undefined,
           images: [...segImages, ...media.srcs],
           files: segFiles.length ? segFiles : undefined,
           connectorSelectionLabel: seg.msgs.some(m => m.connectorSelection?.length)
@@ -862,7 +869,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
                 if (p.type !== "text" || !p.text) return [];
                 const quoted = quotedParts.get(p);
                 const sentNotes = annotationsByPart.get(p)?.notes;
-                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(htmlProse.get(p) ?? p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
+                const body = quoted ? quoted.body : g.role === "assistant" ? extractAgentMedia(m.watchDetails?.quotedBody?.intro ?? htmlProse.get(p) ?? p.text, imageContext).text : annotationsByPart.get(p)?.body ?? p.text;
                 if (!body.trim() && !quoted && !sentNotes?.length) return [];
                 return [<Fragment key={key}>
                   {quoted && <QuotedMessageRefs message={m} quotes={quoted.quotes} jumpToQuoted={jumpToQuoted} />}
@@ -900,6 +907,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
         e.kind !== "chat" && e.kind !== "local"
           ? true
           : !!e.activityBubble || !!e.liveActivity || !!e.loadingReply || !!e.html || e.content?.some(Boolean) || !!e.pageCards?.length
+            || !!e.watchDetails?.quotedBody || !!e.watchDetails?.files?.length
             || e.images.length > 0 || (e.files?.length ?? 0) > 0 || (e.prompts?.length ?? 0) > 0,
       );
       const backgroundCards = g.msgs.flatMap(renderBackgroundTasks);
@@ -909,7 +917,7 @@ export function useChatDerivedState(params: UseChatDerivedStateParams) {
       out.push(...kept);
     }
     return out;
-  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails]);
+  }, [immersive, keyedThreadGroups, latestReplyMessages, messages, unreadAnchor, pinnedIds, t, imageContext, activeLegacyHtmlPolicy, activeBackend, activeKey, activeBackendDescriptor?.surfaces.agentHarness, usesRuntimeModelPicker, nativeModelSelectionDisabled, activityByOwner, activityFooterGroups, pendingActivityOwners, liveTurn, subagentRevision, subagentActivity, runWaitBySession, renderGroupContinuation, renderBackgroundTasks, openTaskDetails, excerptScope]);
   // 沉浸模式的 agent 状态相位（背景媒体层 + 轻量状态行共用）。判据全部是「事件到没到」，
   // 零后端特判（铁律 1）：OpenClaw 不发 thinking/prompt 事件 → 对应相位自然不出现，由
   // 素材回退链兜退化。这是未滞回的原始相位——防抖/最短展示在 ImmersiveBackdrop 内做

@@ -1,6 +1,12 @@
 // Extracted renderChatPageView view from ChatPageApp.
 import { Fragment,Suspense,lazy,type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { Menu } from "@base-ui/react/menu";
+import ScrollBlur from "../../components/ScrollBlur";
+import { ChatReportOpenContext, ReportChatSurface } from "../../components/ChatReport";
+import ChatPromptCard from "../ChatPromptCard";
+import { acknowledgeDashboardPrompt } from "../../lib/dashboardPromptResponses";
+import BackgroundTaskCard from "../chat-background-task/BackgroundTaskCard";
 import { formatChatTime as absTime } from "../../lib/chatTime";
 import ChatContextUsage from "../../components/ChatContextUsage";
 import ChatToast from "../../components/ChatToast";
@@ -371,10 +377,28 @@ export interface RenderChatPageViewParams {
   enabledChatBackends: any;
   followUpsConnected: any;
   messages: any;
-  setInput: any;
-  focusComposer: any;
   agentConnectionState: any;
   viewedSessionKey: any;
+  pinnedReport: any;
+  pinned: any;
+  pinnedKey: any;
+  needsReportRefresh: any;
+  creatingReportChat: any;
+  startReportChat: any;
+  report: any;
+  taskReport: any;
+  inReport: any;
+  viewingPinnedChat: any;
+  normalComposer: any;
+  watchPrompts: any;
+  setWatchPrompts: any;
+  onAsk: any;
+  excerptScope: any;
+  backgroundApprovals: any;
+  disabledBackends: any;
+  degradedBackendsRef: any;
+  send: any;
+  appToast: any;
 }
 
 export function renderChatPageView(params: RenderChatPageViewParams) {
@@ -672,10 +696,28 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
     enabledChatBackends,
     followUpsConnected,
     messages,
-    setInput,
-    focusComposer,
     agentConnectionState,
     viewedSessionKey,
+    pinnedReport,
+    pinned,
+    pinnedKey,
+    needsReportRefresh,
+    creatingReportChat,
+    startReportChat,
+    report,
+    taskReport,
+    inReport,
+    viewingPinnedChat,
+    normalComposer,
+    watchPrompts,
+    setWatchPrompts,
+    onAsk,
+    excerptScope,
+    backgroundApprovals,
+    disabledBackends,
+    degradedBackendsRef,
+    send,
+    appToast,
   } = params;
 
   // slash 命令菜单（command 列表 + arg 子菜单）。同一份节点渲染进普通 composer 和沉浸
@@ -783,8 +825,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
   const selectionTools = activeKey && !activeGroupId && !backgroundModalOpen ? <ChatSelectionTools key={activeKey} scope={activeKey} items={excerpts}
     backgroundTasks={backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined}
     onOpenBackgroundChat={taskId => openTaskDetails(taskId, true)}
-    onAsk={activeCaps?.backgroundChat && active && active.kind === "direct" && !active.inspirationId
-      ? (selection, text) => setNewSideChat({ key: activeKey, selection, text }) : undefined} /> : null;
+    onAsk={onAsk} /> : null;
   const menuForkEntryId = messageMenu
     ? forkEntryIdAt(messageMenu.group.msgs, messageMenu.msgIndex, activeAdvancedMethods)
     : null;
@@ -904,7 +945,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
       liveTurn={liveTurn} liveBubble={liveBubble} runWait={activeRunInFlight && activeKey ? runWaitBySession[activeKey] : undefined}
       agentName={active ? sessionName(active) : undefined} groupRefs={groupRefs} openMenu={openMenu}
       setLightbox={setLightbox} revealAttachmentFile={revealAttachmentFile}
-      activeBackend={activeBackend} activeKey={activeKey}
+      activeBackend={activeBackend} activeKey={activeKey} excerptScope={excerptScope}
       activeLegacyHtmlPolicy={activeLegacyHtmlPolicy}
       sendCanvasWidgetPrompt={sendCanvasWidgetPrompt} canPinActiveCanvas={canPinActiveCanvas}
       pinnedSessionBoardWidgets={pinnedSessionBoardWidgets} sessionBoardMutating={sessionBoardMutating} pinCanvasWidget={pinCanvasWidget}
@@ -917,62 +958,117 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
   );
   const approvalTarget = activePluginConversation && <McpApprovalTarget conversation={activePluginConversation}
     agentName={active ? sessionName(active) : undefined}
-    enabled={(!!fixedKey || routerLocation.pathname === "/chat") && !activeGroupId && !immersive && historyVisible
+    enabled={(!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat") && !activeGroupId && normalComposer && historyVisible
       && (!showSessionBoard || sessionBoardViewMode === "chat")} />;
+  const sessionPrompts = connected && !activeGroupId && activeKey ? watchPrompts.filter((entry: any) => entry.sessionKey === activeKey) : [];
+  const watchRequests = sessionPrompts.length > 0 && <div data-watch-interaction="" className="chat-watch-request">
+    {sessionPrompts.map((entry: any) => (
+      <ChatPromptCard key={entry.id} entry={entry} agentName={active ? sessionName(active) : undefined} compactApproval compactInput
+        onRespond={async (_, data) => {
+          if (activeKeyRef.current !== entry.sessionKey || document.hidden) throw new Error(t("chat.requestFailed"));
+          try {
+            const result = await send("chat.respond", { sessionKey: entry.sessionKey, requestId: entry.requestId, ...data });
+            if (result?.payload?.run?.id !== entry.runId || result.payload.requestId !== entry.requestId
+              || result.payload.state !== "responded") throw new Error(t("chat.requestFailed"));
+            acknowledgeDashboardPrompt({ backendId: activeBackend, runId: entry.runId, requestId: entry.requestId });
+            setWatchPrompts((entries: any[]) => entries.filter((item: any) => item.id !== entry.id));
+          } catch (error) {
+            appToast.error(t("chat.promptRespondFailed", { msg: t("chat.requestFailed") }));
+            throw error;
+          }
+        }} />
+    ))}
+  </div>;
   const conversationDock = <>
-    {!immersive && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
+    {normalComposer && watchRequests}
+    {normalComposer && activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) && (
       <Suspense fallback={null}>
-        <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={!immersive && !activeGroupId && (!!fixedKey || routerLocation.pathname === "/chat")} />
+        <ChatConnectionRequests key={`mcp-requests:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={normalComposer && !activeGroupId && (!!fixedKey || viewingPinnedChat || routerLocation.pathname === "/chat")} />
       </Suspense>
     )}
-    {!immersive && planDock}
+    {normalComposer && planDock}
   </>;
   const quoteBar = quote && <ChatComposerQuote text={quote.text} onRemove={() => setQuote(null)}>
     <QuoteImages media={quote.media} />
   </ChatComposerQuote>;
   const log = companion && conversation && companionLog(keyedThreadGroups, conversation.turns, renderThread, companion.state.locale === "zh-CN");
   const submitPanel = async () => {
-    if (!companion || !input.trim() || panel?.question || activeRunInFlight) return;
+    if (!companion || !input.trim() || panel?.question || activeRunInFlight || activePendingStop) return;
     // Explicit attachment/page quotes use the regular attachment transport.
     if (quote?.media?.length || attachments.length || draftExcerpts.length) return submit();
     const text = quote && quote.key === fixedKey ? prependChatQuote(input, quote.text) : input;
     if (await companion.send(text)) setQuote(null);
   };
 
-  return (
-    <ChatInspirationOpenContext.Provider value={openCitedIdea}>
-    <ChatCronProvider backendScope={chatBackendScopeKey} enabled={connected && (!!fixedKey || (sidebarReadsStarted
-      && (routerLocation.pathname === "/chat" || routerLocation.pathname === "/")))
-      && enabledChatBackends.some((id: string) => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)}>
-    <FollowUpChatProvider sessionKey={activeKey} backendId={activeBackend} agentId={activeAgentId}
-      connected={followUpsConnected} messages={messages} immersive={immersive}
-      onContinue={({ sessionKey, backendId, agentId }, text) => {
-        if (document.hidden || activeKeyRef.current !== sessionKey || activeGroupIdRef.current
-          || backendOfSession(sessionKey) !== backendId || agentOf(sessionKey) !== agentId) return;
-        setInput((current: string) => current ? current + "\n\n" + text : text);
-        focusComposer();
-      }}>
-    <ChatMediaContext.Provider value={imageContext}>
-    {citedIdea && <Suspense fallback={null}>
-      <ChatInspirationDetail key={citedIdea.id} id={citedIdea.id} citedRevision={citedIdea.revision} open={citedIdeaOpen}
-        onClose={() => setCitedIdeaOpen(false)} onOpenChangeComplete={open => { if (!open) setCitedIdea(null); }} />
-    </Suspense>}
-    {newSideChat && newSideChat.key === activeKey && !activeGroupId && <Suspense fallback={null}><BackgroundTaskModal key={`new:${activeKey}`}
+  const messageActions = <>
+    {menu && "selectedText" in menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
+      onCopy={() => copyText(menu.selectedText)} />}
+    {messageMenu && <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y} onClose={closeMenu}
+      onCopy={messageMenu.copyText || messageMenu.media.length ? () => copyText(messageMenu.copyText, messageMenu.media) : undefined}
+      onCopyContinuation={messageMenu.continuation && messageMenu.continuation.sessionKey === activeKey && !activeGroupId ? () => {
+        const source = messageMenu.continuation;
+        if (source && source.sessionKey === activeKeyRef.current && !activeGroupIdRef.current) copyText(JSON.stringify(source.reference));
+      } : undefined}
+      onQuote={messageMenu.pageTarget ? () => quotePage(messageMenu.pageTarget!)
+        : messageMenu.media.length || groupSnippet(messageMenu.group) ? () => quoteGroup(messageMenu.group, messageMenu.msgIndex, messageMenu.partIndex, messageMenu.attachmentTarget) : undefined}
+      onOpenTaskDetails={menuBackgroundTask && menuBackgroundTask.key === activeKey
+        ? () => openTaskDetails(menuBackgroundTask.taskId) : undefined}
+      onPin={messageMenu.group.msgs.some((message: any) => message.actionId) ? () => pinGroup(messageMenu.group) : undefined}
+      pinned={messageMenu.group.msgs.some((message: any) => message.actionId && pinnedIds.has(message.actionId))}
+      onDelete={messageMenu.group.msgs.some((message: any) => message.actionId) ? () => deleteGroup(messageMenu.group) : undefined}
+      extra={SHOW_SESSION_FORK && menuForkEntryId && activeKey ? <button type="button" role="menuitem"
+        className="chat-ctxmenu__item" disabled={runningKeys.has(activeKey)}
+        onClick={() => { closeMenu(); void forkFromEntry(activeKey, menuForkEntryId); }}>
+        <IconFork /><span>{t("chat.advanced.forkHere")}</span>
+      </button> : undefined} />}
+  </>;
+  const chatAgent = activeKey ? {
+    id: agentOf(activeKey), name: active ? sessionName(active) : chatAgentDisplayName(agentOf(activeKey)), avatarVersion,
+  } : null;
+  const showTaskReply = taskReport.current ? () => taskReport.setExpanded(true)
+    : inReport ? () => report.setExpanded(true) : undefined;
+  const backgroundPanel = backgroundModalOpen && !activeGroupId ? (
+    <ChatReportOpenContext.Provider value={taskReport.openReport}>
+    {newSideChat && newSideChat.key === activeKey ? <Suspense fallback={null}><BackgroundTaskModal inline={inReport} onSend={showTaskReply} key={`new:${activeKey}`}
       sessionKey={newSideChat.key} taskId="" opening={newSideChat} initialFocus revision={0} Conversation={BackgroundTaskConversation}
+      agentName={chatAgent?.name}
       onStarted={task => {
         setNewSideChat(null); setBackgroundPoll((value: any) => value + 1);
         openTaskDetails(task.taskId, true);
-      }} onClose={() => setNewSideChat(null)} /></Suspense>}
-    {openBackgroundTask && openBackgroundTask.key === activeKey && !activeGroupId ? (
+      }} onClose={() => setNewSideChat(null)} /></Suspense> : openBackgroundTask && openBackgroundTask.key === activeKey ? (
       <Suspense fallback={null}>
         <BackgroundTaskModal key={openBackgroundTask.taskId} sessionKey={openBackgroundTask.key} taskId={openBackgroundTask.taskId} sideChat={openBackgroundTask.sideChat}
-          agentName={chatAgentDisplayName(agentOf(openBackgroundTask.key))} revision={backgroundRevision} Conversation={BackgroundTaskConversation}
+          agentName={chatAgent?.name} revision={backgroundRevision} Conversation={BackgroundTaskConversation}
+          inline={inReport || !!taskReport.current} onSend={showTaskReply}
+          renderInline={taskReport.current ? content => (
+            <ReportChatSurface report={taskReport} agent={chatAgent}
+              contextLabel={t(openBackgroundTask.sideChat ? "excerpt.background" : "backgroundTask.detailTitle")}>
+              {content}
+            </ReportChatSurface>
+          ) : undefined}
           onChanged={() => {
             setBackgroundPoll((value: any) => value + 1);
             setBackgroundApprovalRevision((value: any) => value + 1);
           }} onClose={() => setOpenBackgroundTask(null)} />
       </Suspense>
     ) : null}
+    </ChatReportOpenContext.Provider>
+  ) : null;
+
+  return (
+    <ChatReportOpenContext.Provider value={report.openReport}>
+    <ChatInspirationOpenContext.Provider value={openCitedIdea}>
+    <ChatCronProvider backendScope={chatBackendScopeKey} enabled={connected && (!!fixedKey || viewingPinnedChat || (sidebarReadsStarted
+      && (routerLocation.pathname === "/chat" || routerLocation.pathname === "/")))
+      && enabledChatBackends.some((id: string) => chatBackendDescriptors.get(id)?.surfaces.dashboardRuns)}>
+    <FollowUpChatProvider sessionKey={activeKey} backendId={activeBackend} agentId={activeAgentId}
+      connected={followUpsConnected} messages={messages} immersive={immersive}>
+    <ChatMediaContext.Provider value={imageContext}>
+    {citedIdea && <Suspense fallback={null}>
+      <ChatInspirationDetail key={citedIdea.id} id={citedIdea.id} citedRevision={citedIdea.revision} open={citedIdeaOpen}
+        onClose={() => setCitedIdeaOpen(false)} onOpenChangeComplete={open => { if (!open) setCitedIdea(null); }} />
+    </Suspense>}
+    {!inReport && backgroundPanel}
     {advancedProbe && advancedProbe.key === activeKey && advancedModalOpen ? (
       <Suspense fallback={null}>
         <SessionAdvancedModal
@@ -1133,7 +1229,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
         </div>
       </div>
       {companion.renderComposer({ submit: () => void submitPanel(), running: activeRunInFlight, stop: () => void abortActive(),
-        waiting: !!activeKey && !!promptAttentionByKey[activeKey] })}
+        stopping: !!activePendingStop, waiting: !!activeKey && !!promptAttentionByKey[activeKey] })}
     </> : <div className="chat-shell">
       <aside className="chat-aside">
         <div className="chat-aside__head">
@@ -1151,7 +1247,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                 <IconSearch />
               </button>
               <Menu.Root modal={false}>
-                <Menu.Trigger className="chat-aside__action" title={t("common.create")} aria-label={t("common.create")}>
+                <Menu.Trigger className="chat-aside__action" data-icon-button="" title={t("common.create")} aria-label={t("common.create")}>
                   <IconPlus />
                 </Menu.Trigger>
                 <Menu.Portal>
@@ -1179,11 +1275,18 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           {chatList.map((item: any) => {
             if (item.kind === "group") {
               const gc = item.group;
+              let backgroundApproval: { sessionKey: string; taskId: string } | undefined;
+              if (backgroundApprovals.size) for (const member of gc.members) {
+                if (member.state !== "active") continue;
+                const sessionKey = `agent:${member.agentId}:group:${gc.ownerScope}:${gc.group.id}:${member.id}`;
+                const taskId = backgroundApprovals.get(sessionKey);
+                if (taskId) { backgroundApproval = { sessionKey, taskId }; break; }
+              }
               return (
                 <button
                   key={item.key}
                   className={activeGroupId === gc.group.id ? "chat-agent is-active" : "chat-agent"}
-                  onClick={() => setOpenGroup({ groupId: gc.group.id, activeKey })}
+                  onClick={() => setOpenGroup({ groupId: gc.group.id, activeKey, backgroundApproval })}
                   title={gc.group.name}
                 >
                   <GroupChatAvatar view={gc} className="chat-agent__avatar" />
@@ -1193,7 +1296,9 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                       <span className="chat-agent__time">{relTime(item.time, t("chat.justNow"))}</span>
                     </span>
                     <span className="chat-agent__sub">
-                      {groupChatActivity(gc) === "running" ? (
+                      {backgroundApproval ? (
+                        <span className="chat-agent__subtext is-attention">{t("backgroundTask.sidebarApproval")}</span>
+                      ) : groupChatActivity(gc) === "running" ? (
                         <ChatTypingText className="chat-agent__subtext" text={t("chat.liveStatus.running")} />
                       ) : (
                         <span className="chat-agent__subtext">{groupChatPreview(gc, t)}</span>
@@ -1272,6 +1377,8 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
         <section className="chat-conv">
           <Suspense fallback={<div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div>}>
             <GroupChatPanel key={`${groupCacheScope}:${activeGroupId}`} groupId={activeGroupId} cache={groupPanelCache} cacheScope={groupCacheScope}
+              backgroundChat={{ Conversation: BackgroundTaskConversation, Card: BackgroundTaskCard, Modal: BackgroundTaskModal,
+                approval: currentGroup?.backgroundApproval }}
               backends={chatBackendCatalog}
               onArchived={() => { setOpenGroup(null); void refreshGroupChats(); }}
               searchTarget={currentGroup?.searchTarget}
@@ -1285,7 +1392,15 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           {recoveryCard && <div className="chat-status-notices">{recoveryCard}</div>}
         </section>
       )}
-      <section className={`chat-conv is-board-${showSessionBoard ? sessionBoardViewMode : "chat"}`} data-native-ui-surface
+      {pinnedReport && !needsReportRefresh && !pinnedKey && listLive && connected
+        && !disabledBackends.has(pinnedReport.backendId) && !degradedBackendsRef.current.has(pinnedReport.backendId)
+        && createPortal(<button className="chat-report chat-report--start" type="button" disabled={creatingReportChat}
+          onClick={startReportChat}>{t(creatingReportChat ? "chat.creatingSession" : "chat.pageArtifact.newChat")}</button>, pinnedReport.slot)}
+      <ReportChatSurface report={report} pinned={pinned} agent={chatAgent} onAsk={onAsk}
+        backgroundTasks={backgroundTasks?.key === activeKey ? backgroundTasks.tasks : undefined}
+        onOpenBackgroundChat={taskId => openTaskDetails(taskId, true)}
+        background={backgroundPanel} onBack={() => { setNewSideChat(null); setOpenBackgroundTask(null); }}>
+      <section className={`chat-conv is-board-${!inReport && showSessionBoard ? sessionBoardViewMode : "chat"}`} data-native-ui-surface
         style={activeGroupId ? { display: "none" } : undefined}>
         {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
         {!active ? (
@@ -1334,7 +1449,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                 ) : (
                   <div className="chat-header__meta" title={sessionSub(active)}>{friendlySessionLabel(active, t)}</div>
                 )}
-                {!immersive && viewedSessionKey && (activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
+                {normalComposer && viewedSessionKey && (activeHeaderStatus === "online" || activeHeaderStatus === "running") && (
                   <ChatCronStatus key={active.key} placement="header" backendId={activeBackend}
                     agentId={agentOf(active.key)} agentName={sessionName(active)} />
                 )}
@@ -1426,14 +1541,16 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
               </div>
             </div>
 
-            {messageNavigation.length >= 7 && <ChatMessageNavigator
+            <ScrollBlur className="chat-thread-blur" />
+
+            {!inReport && messageNavigation.length >= 7 && <ChatMessageNavigator
               key={JSON.stringify([activeKey, historyPager.current?.sourceId])} threadRef={threadRef}
               entries={messageNavigation} onSelect={locateChatMessage}
               loadEarlier={earlierHistory.key === activeKey && earlierHistory.cursor && searchHistoryWindowKeyRef.current !== activeKey
                 ? loadEarlierHistory : undefined}
               loadingEarlier={earlierHistory.loading} earlierFailed={earlierHistory.error} />}
 
-            {showSessionBoard && sessionBoardViewMode !== "chat" ? (
+            {!inReport && showSessionBoard && sessionBoardViewMode !== "chat" ? (
               <div className="chat-board-pane">
                 <Suspense fallback={null}>
                   <SessionBoardView
@@ -1470,9 +1587,9 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
               onDrop={supportsActiveAttachments ? onDropFiles : undefined}
               onDragOver={supportsActiveAttachments ? (e) => e.preventDefault() : undefined}
             >
-              {!immersive && slashMenuNode}
-              {!immersive && queuedMessages}
-              {!immersive && selectionTools}
+              {normalComposer && slashMenuNode}
+              {normalComposer && queuedMessages}
+              {normalComposer && selectionTools}
               {activeCaps?.runtimeFeatures?.resume === "unsupported" && <RuntimeResumeNotice />}
               {quoteBar}
               {attachments.length > 0 && (
@@ -1499,7 +1616,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                       )}
                       <button type="button" className="chat-att-x" onClick={() => removeAttachment(a.id)}
                         title={t("common.remove")} aria-label={`${t("common.remove")} ${a.name}`}>
-                        {a.kind && a.kind !== "image" && a.kind !== "video" ? <span aria-hidden="true">✕</span> : <IconRemoveAttachment />}
+                        <IconRemoveAttachment />
                       </button>
                     </div>
                   ))}
@@ -1508,7 +1625,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
               <ChatComposerTextarea
                 ref={composerRef}
                 value={input}
-                placeholder={activeWriterHint || turnPlaceholder || t("chat.composerPlaceholder", { name: sessionName(active) })}
+                placeholder={activeWriterHint || turnPlaceholder || t(inReport && !report.expanded ? "chat.pageArtifact.message" : "chat.composerPlaceholder", { name: sessionName(active) })}
                 aria-describedby={activeWriterHint ? "chat-codex-writer-status" : undefined}
                 onPaste={supportsActiveAttachments ? onPasteImages : undefined}
                 onChange={(e) => composerChange(e.target.value)}
@@ -1532,6 +1649,8 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
 
                     <span className={listLive ? undefined : "is-stale"}>
                       <ChatModelMenu
+                        portalInDialog={inReport}
+                        portalTo={pinned && !report.current ? "[data-pinned-reader]" : undefined}
                         buttonRef={modelButtonRef}
                         models={usesRuntimeModelPicker ? selectableModels.map((model: any) => ({ ...model, disabled: !!runtimeModels.data && !runtimeModels.data.selection.canSwitch
                           && (model as import("../../types").SessionRuntimeModel).bindingId !== runtimeModels.data?.selection.bindingId })) : selectableModels}
@@ -1545,7 +1664,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                         loadError={usesRuntimeModelPicker ? runtimeModels.error : modelsError}
                         onRefresh={refreshModelMenu}
                         disabled={nativeModelSelectionDisabled}
-                        recoveryRequiredTokens={immersive ? undefined : recoveryRequiredTokens}
+                        recoveryRequiredTokens={normalComposer ? recoveryRequiredTokens : undefined}
                         onDismissRecovery={dismissModelRecovery}
                       />
                     </span>
@@ -1558,28 +1677,29 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
                       onSelect={(option) => { void changePermissionMode(option); }}
                       disabled={!connected}
                     />
-                    {!immersive && contextIndicator}
+                    {normalComposer && contextIndicator}
                   </div>
                 </div>
                 <div className="chat-composer__right">
                   {supportsActiveAttachments && (
                     <button
-                      className="chat-iconbtn"
+                      className="chat-iconbtn" data-icon-button=""
                       onClick={() => fileInputRef.current?.click()}
                       title={t(activeCaps?.attachments.file || activeCaps?.attachments.pdf ? "chat.attachFile" : "chat.attachImage")}
                     >
                       <IconClip />
                     </button>
                   )}
-                  {activeRunInFlight ? (
+                  {activeRunInFlight || activePendingStop ? (
                     <button
                       type="button"
                       className="chat-iconbtn chat-send chat-stop"
                       onClick={abortActive}
                       disabled={activeRecoveryRequired || serviceRecoveryBusy || !!activePendingStop || (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)}
-                      title={t("chat.stopGenerating")}
+                      aria-busy={!!activePendingStop}
+                      title={t(activePendingStop ? "chat.stopping" : "chat.stopGenerating")}
                     >
-                      <IconStop />
+                      <IconStop pending={!!activePendingStop} />
                     </button>
                   ) : (
                     <button
@@ -1599,8 +1719,10 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
             </div>
           </>
         )}
-        {!immersive && statusNotices && <div className="chat-status-notices">{statusNotices}</div>}
+        {normalComposer && statusNotices && <div className="chat-status-notices">{statusNotices}</div>}
       </section>
+      {inReport && messageActions}
+      </ReportChatSurface>
     </div>}
     </GroupMemberConnectionContext.Provider>
     {/* 右键菜单：提升到 Fragment 顶层（.chat-shell 外）供普通/沉浸两模式共用——
@@ -1643,26 +1765,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
         />
       </Suspense>
     )}
-    {menu && "selectedText" in menu && <ChatMessageContextMenu x={menu.x} y={menu.y} onClose={closeMenu}
-      onCopy={() => copyText(menu.selectedText)} />}
-    {messageMenu && <ChatMessageContextMenu x={messageMenu.x} y={messageMenu.y} onClose={closeMenu}
-      onCopy={messageMenu.copyText || messageMenu.media.length ? () => copyText(messageMenu.copyText, messageMenu.media) : undefined}
-      onCopyContinuation={messageMenu.continuation && messageMenu.continuation.sessionKey === activeKey && !activeGroupId ? () => {
-        const source = messageMenu.continuation;
-        if (source && source.sessionKey === activeKeyRef.current && !activeGroupIdRef.current) copyText(JSON.stringify(source.reference));
-      } : undefined}
-      onQuote={messageMenu.pageTarget ? () => quotePage(messageMenu.pageTarget!)
-        : messageMenu.media.length || groupSnippet(messageMenu.group) ? () => quoteGroup(messageMenu.group, messageMenu.msgIndex, messageMenu.partIndex, messageMenu.attachmentTarget) : undefined}
-      onOpenTaskDetails={menuBackgroundTask && menuBackgroundTask.key === activeKey
-        ? () => openTaskDetails(menuBackgroundTask.taskId) : undefined}
-      onPin={messageMenu.group.msgs.some((message: any) => message.actionId) ? () => pinGroup(messageMenu.group) : undefined}
-      pinned={messageMenu.group.msgs.some((message: any) => message.actionId && pinnedIds.has(message.actionId))}
-      onDelete={messageMenu.group.msgs.some((message: any) => message.actionId) ? () => deleteGroup(messageMenu.group) : undefined}
-      extra={SHOW_SESSION_FORK && menuForkEntryId && activeKey ? <button type="button" role="menuitem"
-        className="chat-ctxmenu__item" disabled={runningKeys.has(activeKey)}
-        onClick={() => { closeMenu(); void forkFromEntry(activeKey, menuForkEntryId); }}>
-        <IconFork /><span>{t("chat.advanced.forkHere")}</span>
-      </button> : undefined} />}
+    {!inReport && messageActions}
 
     {immersive && (
       <Suspense fallback={null}>
@@ -1674,7 +1777,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           onHistoryInput={onThreadHistoryInput}
           onLeaveHistoryTop={() => setHistoryBoundaryKey(null)}
           historyControl={historyControl}
-          approvalTarget={activePluginConversation && <McpApprovalTarget immersive conversation={activePluginConversation}
+          approvalTarget={!inReport && activePluginConversation && <McpApprovalTarget immersive conversation={activePluginConversation}
             agentName={active ? sessionName(active) : undefined}
             enabled={routerLocation.pathname === "/chat" && !activeGroupId && historyVisible} />}
           unreadAnchor={unreadAnchor ?? undefined}
@@ -1689,20 +1792,24 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           }}
           sending={activeRunInFlight}
           abortActive={abortActive}
+          stopping={!!activePendingStop}
           hasActiveSession={!!active}
           canSend={activeSendReady}
           writerHint={activeWriterHint}
           turnPlaceholder={turnPlaceholder}
           queuedMessages={queuedMessages}
-          selectionTools={selectionTools}
+          selectionTools={inReport ? null : selectionTools}
           hasExcerpts={draftExcerpts.length > 0}
           recoveryNotice={recoveryNotice}
           statusNotices={statusNotices}
           abortDisabled={activeRecoveryRequired || serviceRecoveryBusy || !!activePendingStop || (activeBackendDescriptor?.surfaces.durableChatStop === true && !connected)}
-          slashMenu={slashMenuNode}
-          planDock={planDock}
+          slashMenu={inReport ? null : slashMenuNode}
+          planDock={inReport ? null : planDock}
           slashOpen={slashOpen}
-          connectionRequests={activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) ? <Suspense fallback={null}><ChatConnectionRequests key={`immersive:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={immersive && !activeGroupId && routerLocation.pathname === "/chat"} /></Suspense> : null}
+          connectionRequests={<>
+            {immersive && watchRequests}
+            {activeKey && (sidebarReadsStarted || historyVisible || historyLoaded) ? <Suspense fallback={null}><ChatConnectionRequests key={`immersive:${activeKey}`} backendId={activeBackend} agentId={agentOf(activeKey)} sessionKey={activeKey} visible={immersive && !activeGroupId && routerLocation.pathname === "/chat"} /></Suspense> : null}
+          </>}
           attachments={attachments}
           removeAttachment={removeAttachment}
           quoteText={quote && quote.key === activeKey ? quote.text : null}
@@ -1725,7 +1832,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           sessionLabel={active?.label ?? ""}
           onRenameSubmit={(label) => void renameSessionTo(label)}
           onDelete={deleteActiveSession}
-          openLightbox={(src: string, kind?: "image" | "video") => setLightbox({ src, kind: kind ?? "image" })}
+          openLightbox={setLightbox}
           revealAttachmentFile={revealAttachmentFile}
           lightboxOpen={!!lightbox}
           onRespondPrompt={respondPrompt}
@@ -1751,7 +1858,7 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
           permissionSelectionDisabled={!connected}
           listLive={listLive}
           thinkingControl={effortControl ? { key: effortControlKey, props: effortControl } : undefined}
-          contextIndicator={contextIndicator}
+          contextIndicator={inReport ? null : contextIndicator}
           listening={listening}
           toggleTalk={toggleTalk}
           sttSupported={sttSupported}
@@ -1764,5 +1871,6 @@ export function renderChatPageView(params: RenderChatPageViewParams) {
     </FollowUpChatProvider>
     </ChatCronProvider>
     </ChatInspirationOpenContext.Provider>
+    </ChatReportOpenContext.Provider>
   );
 }

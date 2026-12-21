@@ -227,6 +227,7 @@ async function main() {
     if (WHICH === "oauth-account-quota") return;
   }
   if (WHICH === "all" || WHICH === "isolated") {
+    await require("./dashboard-design-rest.cjs").run();
     await require("./follow-up-rest-smoke.cjs").run();
     await require("./shoggoth-agent-files-rest-smoke.cjs").run();
     await require("./apple-device-service-e2e.cjs").run();

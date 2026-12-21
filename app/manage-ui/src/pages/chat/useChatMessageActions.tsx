@@ -53,7 +53,7 @@ export interface UseChatMessageActionsParams {
   restoredRecoveryRef: any;
   setInput: any;
   setComposerAttachments: any;
-  immersive: any;
+  immersiveRef: any;
   immersiveModelButtonRef: any;
   modelButtonRef: any;
   setModelRecovery: any;
@@ -112,7 +112,7 @@ export function useChatMessageActions(params: UseChatMessageActionsParams) {
     restoredRecoveryRef,
     setInput,
     setComposerAttachments,
-    immersive,
+    immersiveRef,
     immersiveModelButtonRef,
     modelButtonRef,
     setModelRecovery,
@@ -252,7 +252,7 @@ export function useChatMessageActions(params: UseChatMessageActionsParams) {
         setTimeout(() => setToast(null), 3200);
       }
       if (action === "model") {
-        const button = (immersive ? immersiveModelButtonRef : modelButtonRef).current;
+        const button = (immersiveRef.current ? immersiveModelButtonRef : modelButtonRef).current;
         if (button && !button.disabled) {
           setModelRecovery(message.requiredInputTokens === undefined ? null : { key: activeKey, tokens: message.requiredInputTokens });
           if (button.getAttribute("aria-expanded") !== "true") button.click();
@@ -313,7 +313,7 @@ export function useChatMessageActions(params: UseChatMessageActionsParams) {
     setQuote({ key, text: text || attachmentQuoteText(media), media });
     requestAnimationFrame(() => visibleComposerEl()?.focus());
   };
-  const quotePage = ({ key, part }: { key: string; part: NativePageArtifactPart }) => {
+  const quotePage = ({ key, part }: { key: string; part: Pick<NativePageArtifactPart, "pageId" | "revision" | "title"> }) => {
     setMenu(null);
     if (activeKeyRef.current !== key || !supportsPageQuote(chatBackendDescriptors, backendOfSession(key), capabilitiesForSession(key))) return;
     const attachment: ChatAttachment = {

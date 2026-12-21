@@ -1741,7 +1741,6 @@ test("默认 MCP Product Controller 装配 Service 状态、Token 用量与 Fede
     assert.equal(appStatus.service.serviceVersion, "mcp-tool-default-dependencies");
     assert.equal(Number.isSafeInteger(appStatus.service.startedAt), true);
     assert.deepEqual(appStatus.service.domainAvailability, {
-      kanban: { available: true, reason: null },
       cron: { available: true, reason: null },
     });
 
@@ -1787,6 +1786,7 @@ test("原生 helper 绑定真实 WorkRun 后读取帮助，未绑定外部 helpe
       runtimeAccountId: profile.runtimeAccountId, sessionToken: session.token, requestService, bindRuntimeCalls: true });
     handlers.push(native);
     const { authenticateFederationMcpSession, EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS } = require("../app/shoggoth-mcp-helper");
+    assert.doesNotMatch(JSON.stringify(EXTERNAL_FEDERATION_MCP_TOOL_DEFINITIONS), /kanban/iu);
     const { federationMcpAuthPath } = require("../app/agent-service/federation-mcp-auth");
     ensureFederationMcpCredential(paths);
     const externalSession = await authenticateFederationMcpSession({ paths, client: "hermes",
@@ -1917,6 +1917,11 @@ test("常驻工具模式只列核心工具，入口工具按被调用工具自�
     assert.equal(found.result.structuredContent.tools[0].inputSchema.additionalProperties, false);
     const index = await call(4, "product_tool_search", { query: "" });
     assert.equal(index.result.structuredContent.index.cron.includes("cron_create"), true);
+    assert.equal(Object.hasOwn(index.result.structuredContent.index, "kanban"), false);
+    assert.deepEqual((await call(12, "product_tool_search", { query: "kanban" })).result.structuredContent.tools, []);
+    const card = { cardId: "11111111-1111-4111-8111-111111111111" };
+    assert.equal((await call(13, "kanban_request_complete", card)).error.code, -32602);
+    assert.equal((await call(14, "product_tool_call", { name: "kanban_request_complete", arguments: card })).result.isError, true);
     const cronArgs = {};
     const direct = await call(5, "cron_list", cronArgs);
     const routed = await call(6, "product_tool_call", { name: "cron_list", arguments: cronArgs });
@@ -1957,7 +1962,8 @@ test("minimal Cron calls cross the authenticated MCP helper and Service with bou
     assert.equal(help.result.isError, false, JSON.stringify(help));
     const createHelp = help.result.structuredContent.actions.find(item => item.tool === "cron_create");
     assert.deepEqual(Object.keys(createHelp.inputExamples[0]), ["name", "prompt", "schedule"]);
-    assert.match(createHelp.inputDescription, /Only name, prompt and schedule are required/);
+    assert.match(createHelp.inputDescription, /Required fields are name, prompt and schedule\./u);
+    assert.match(createHelp.inputDescription, /In a native group also quote .* in sourceQuote\./u);
     const prompt = "中文报告😀\n".repeat(1000);
     const created = await call(2, "cron_create", {
       name: "Default policies", prompt, schedule: { kind: "at", at: Date.now() + 24 * 60 * 60 * 1000 },
@@ -2502,7 +2508,42 @@ test("MCP stdio 提供初始化、ping、固定产品工具与受控 request_use
   assert.equal(unknown.error.code, -32602);
 });
 
-test("MCP helper 将 12 个远程工具 exact 路由到 Service，非法 authority args 零调用", async () => {
+test("同一 Profile 的普通、看板与旧会话 helper 独立展示和调用工具", async () => {
+  const calls = [];
+  const setup = async (cardRun, toolExposure) => {
+    const handler = createMcpStdioHandler({
+      runtimeProfileId: "runtime-a", runtimeAccountId: runtimeAccountId("runtime-a"),
+      sessionToken: nonce(0x72), paths: fixturePaths("shoggoth-mcp-card-"), cardRun, toolExposure,
+      requestService: async (_paths, request) => { calls.push(request.params.name); return { ok: true }; },
+    });
+    await handler({ jsonrpc: "2.0", id: 1, method: "initialize",
+      params: { protocolVersion: MCP_STDIO_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "test", version: "1" } } });
+    return handler;
+  };
+  for (const mode of ["all", "resident"]) {
+    const chat = await setup(false, mode), card = await setup(true, mode);
+    try {
+      const names = ["kanban_get", "kanban_update_progress", "kanban_add_comment", "kanban_request_complete"];
+      assert.doesNotMatch(JSON.stringify(await listAllTools(chat, 2)), /kanban/iu);
+      assert.deepEqual((await listAllTools(card, 2)).map(tool => tool.name).filter(name => name.startsWith("kanban_")), names);
+      const call = (handler, name, args) => handler({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } });
+      const target = { cardId: "11111111-1111-4111-8111-111111111111" };
+      for (const [name, args] of [
+        ["kanban_get", { ...target, cursor: null, maxBytes: 1024 }],
+        ["kanban_update_progress", { ...target, runId: "run-1", message: "half", percent: 50 }],
+        ["kanban_add_comment", { ...target, body: "comment" }],
+        ["kanban_request_complete", target],
+      ]) {
+        assert.equal((await call(card, name, args)).result.isError, false);
+        assert.equal((await call(chat, name, args)).error.code, -32602);
+      }
+      assert.equal((await call(card, "kanban_list", {})).error.code, -32602);
+      assert.deepEqual(calls.splice(0), names);
+    } finally { chat.close(); card.close(); }
+  }
+});
+
+test("MCP helper 精确路由普通工具，已移除的工具与非法 authority 参数零调用", async () => {
   const calls = [];
   let uuidIndex = 0;
   const handler = createMcpStdioHandler({
@@ -2525,11 +2566,6 @@ test("MCP helper 将 12 个远程工具 exact 路由到 Service，非法 authori
   const entityId = "11111111-1111-4111-8111-111111111111";
   const cases = [
     ["profile_get", {}],
-    ["kanban_list", { kind: "boards", boardId: null, status: null, cursor: null, limit: 10 }],
-    ["kanban_get", { cardId: entityId, cursor: null, maxBytes: 1024 }],
-    ["kanban_update_progress", { cardId: entityId, runId: "run-1", message: "half", percent: 50 }],
-    ["kanban_add_comment", { cardId: entityId, body: "comment" }],
-    ["kanban_request_complete", { cardId: entityId }],
     ["cron_list", { enabled: null, cursor: null, limit: 10 }],
     ["cron_get", { jobId: entityId, cursor: null, maxBytes: 1024 }],
     ["run_get", { runId: "run-1" }],
@@ -2559,6 +2595,18 @@ test("MCP helper 将 12 个远程工具 exact 路由到 Service，非法 authori
     assert.equal(Object.hasOwn(request.params.arguments, "createdAt"), false);
     assert.equal(Object.hasOwn(request.params.arguments, "operationId"), false);
   }
+  const blocked = [
+    ["kanban_list", { kind: "boards", boardId: null, status: null, cursor: null, limit: 10 }],
+    ["kanban_get", { cardId: entityId, cursor: null, maxBytes: 1024 }],
+    ["kanban_update_progress", { cardId: entityId, runId: "run-1", message: "half", percent: 50 }],
+    ["kanban_add_comment", { cardId: entityId, body: "comment" }],
+    ["kanban_request_complete", { cardId: entityId }],
+  ];
+  for (const [index, [name, args]] of blocked.entries()) {
+    const response = await handler({ jsonrpc: "2.0", id: 80 + index, method: "tools/call", params: { name, arguments: args } });
+    assert.equal(response.error.code, -32602, name);
+  }
+  assert.equal(calls.length, cases.length);
   const before = calls.length;
   const invalid = await handler({
     jsonrpc: "2.0", id: 99, method: "tools/call",

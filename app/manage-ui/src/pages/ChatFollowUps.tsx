@@ -1,3 +1,5 @@
+import { IconChevronLeft, IconChevronRight } from "../components/ActionIcons";
+import { Menu } from "@base-ui/react/menu";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -8,15 +10,15 @@ import { useConfirm, useToast } from "../components/ui";
 import { usePageCache } from "../lib/usePageCache";
 import { formatTurnElapsed } from "../lib/turnTimeline";
 import { formatTrackingSchedule } from "../lib/trackingSchedule";
-import type { FollowUpChange, FollowUpDetail as Detail, FollowUpItem, InvestigationFollowUp, MailFollowUp, NativeCronModelSelection, OrdinaryWatch, ProductFollowUp, SequenceFollowUp, WatchMessageDetails } from "../types";
+import type { FollowUpChange, FollowUpDetail as Detail, FollowUpItem, InvestigationFollowUp, MailFollowUp, NativeCronModelSelection, OrdinaryWatch, ProductFollowUp, SequenceFollowUp, WatchExecution, WatchMessageDetails } from "../types";
 import { watchSourceHref } from "../lib/watchMessage";
-import { CardShell, CardIcon, CardLoading } from "./WatchMessageCard";
+import { CardShell, CardIcon, CardLoading, SourceIcon } from "./WatchMessageCard";
 import cardStyles from "./WatchMessageCard.module.css";
 import ChatInvestigationDetail, { investigationReason, investigationState } from "./ChatInvestigationDetail";
 import ChatOfferDetail, { formatMoney, offerIssue } from "./ChatOfferDetail";
 import FollowUpGmailPermissions from "./FollowUpGmailPermissions";
 import { CronTaskModelField } from "./cron/CronModelPicker";
-import { useFollowUpChat } from "./ChatFollowUpContext";
+import { taskIcon, useFollowUpChat } from "./ChatFollowUpContext";
 import styles from "./ChatFollowUps.module.css";
 
 type Scope = { backendId: string; agentId: string };
@@ -152,6 +154,8 @@ function useLabels() {
       if (item.reason === "WATCH_REVIEW_UNAVAILABLE") return t("chat.followUp.model");
       if (item.reason === "WATCH_DELIVERY_UNAVAILABLE") return t("chat.followUp.deliveryUnavailable");
       if (item.reason === "WATCH_SOURCE_DENIED") return t("chat.followUp.sourcePermission");
+      if (item.reason === "WATCH_MAIL_EVIDENCE" || item.reason === "WATCH_CONNECTOR_SETUP" || item.reason === "WATCH_COMPOSIO_SETUP")
+        return t("chat.followUp.execution.reason." + item.reason);
       if (item.reason === "coverage_gap" || item.reason === "WATCH_EVIDENCE_INCOMPLETE") return t("chat.followUp.sourceGap");
     }
     if (item.kind === "watch") {
@@ -211,7 +215,6 @@ export default function ChatFollowUps({ backendId, agentId, active, connected, o
   active: boolean; connected: boolean; onClose: () => void;
 }) {
   const { t, time, status, next } = useLabels();
-  const navigate = useNavigate();
   const chat = useFollowUpChat();
   const [selected, setSelected] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -269,7 +272,7 @@ export default function ChatFollowUps({ backendId, agentId, active, connected, o
     {data?.status === "unsupported" && <p className={styles.hint}>{t("chat.followUp.unsupported")}</p>}
     {view === "history" && <div className={styles.historyHeader}>
       <button ref={viewTrigger} type="button" className={styles.viewButton} data-follow-up-view="all" onClick={() => openView("all")}>
-        <span aria-hidden="true">‹</span> {t("chat.followUp.tracking.current")}
+        <IconChevronLeft size={14} /> {t("chat.followUp.tracking.current")}
       </button>
       <h3>{t("chat.followUp.tracking.history")}</h3>
     </div>}
@@ -303,12 +306,12 @@ export default function ChatFollowUps({ backendId, agentId, active, connected, o
           <span className={styles.hint}>{value === "history" ? t("chat.followUp.tracking.updatedAt", { time: time(item.updatedAt) })
             : item.lastVerifiedAt == null ? t("chat.followUp.notVerified") : t("chat.followUp.verifiedAt", { time: time(item.lastVerifiedAt) })}</span>
         </span>
-        <svg width="16" height="16" className={styles.arrow} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
+        <IconChevronRight className={styles.arrow} />
       </button>)}
     </section>)}
     {view === "all" && data?.status === "ready" && <div className={styles.historyLink}>
       <button ref={viewTrigger} type="button" className={styles.viewButton} data-follow-up-view="history" disabled={stale}
-        onClick={() => openView("history")}>{t("chat.followUp.tracking.openHistory")} <span aria-hidden="true">›</span></button>
+        onClick={() => openView("history")}>{t("chat.followUp.tracking.openHistory")} <IconChevronRight size={14} /></button>
     </div>}
     {selectedItem && data && <FollowUpDetail key={JSON.stringify([backendId, agentId, selectedItem.id])} backendId={backendId} agentId={agentId}
       summary={selectedItem} nativePending={nativePending} onClose={closeDetail}
@@ -324,10 +327,7 @@ export default function ChatFollowUps({ backendId, agentId, active, connected, o
         if ((groupOf(row) === "history") === (view === "history")) list.push(row);
         replace({ ...snapshot, items: list });
         void refresh();
-      }} onOpenSession={session => {
-        onClose();
-        navigate(`/chat?${new URLSearchParams({ backend: backendId, session })}`);
-      }} />}
+      }} onOpenSession={onClose} />}
   </>;
 }
 
@@ -350,15 +350,50 @@ function parsePrice(value: string, places: number) {
   return Number.isSafeInteger(amount) ? amount : null;
 }
 
+function detailTone(item: Detail) {
+  if (item.state === "failed") return "error";
+  if (done(item)) return "history";
+  if (item.kind === "product_offer") {
+    const issue = offerIssue(item);
+    if (issue) return issue === "disabled" ? "paused" : "attention";
+  }
+  if (item.state === "setup" || item.reason === "SEND_UNCERTAIN") return "attention";
+  return groupOf(summarize(item));
+}
+
+function ExecutionDetails({ run }: { run: WatchExecution }) {
+  const { t, time } = useLabels();
+  const prefix = "chat.followUp.execution.";
+  const reason = run.reason && t(prefix + "reason." + run.reason, { defaultValue: "" });
+  const attention = ["partial", "uncertain", "waiting_approval", "waiting_input"].includes(run.state);
+  const recorded = !["queued", "running", "waiting_approval", "waiting_input"].includes(run.state);
+  const tone = run.state === "failed" ? "error" : attention ? "attention" : run.state === "canceled" ? "history" : "active";
+  return <section className={styles.execution} data-watch-execution={run.state} data-tone={tone}>
+    <div className={styles.runHeader} role="status">
+      <strong>{t(prefix + "latest")}</strong>
+      <span className={styles.badge} data-tone={tone}>
+        {t(prefix + "state." + run.state, { defaultValue: t("chat.followUp.tracking.notRecorded") })}
+      </span>
+      {run.triggeredAt != null && <span className={styles.hint}>{t(prefix + "triggered", { time: time(run.triggeredAt) })}</span>}
+    </div>
+    {reason && <span>{reason}</span>}
+    {(["delivered", "pending"] as const).map(key => run[key]?.length ? <DetailRow key={key} label={t(prefix + key)}>
+      {run[key].map((part, index) => <bdi className={styles.result} key={index}>{part}</bdi>)}
+    </DetailRow> : null)}
+    {(run.model || recorded) && <DetailRow label={t(prefix + "model")}><bdi>{run.model || t("chat.followUp.tracking.notRecorded")}</bdi></DetailRow>}
+  </section>;
+}
+
 export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSession, nativePending, onClose, onChanged, onDenied, onReplied, onOpenSession }: Scope & {
   cardSession?: string;
   nativePending: { current: boolean };
   summary: Summary | Pick<MailFollowUp, "id" | "revision" | "kind" | "noticeId">;
   fromNotice?: WatchMessageDetails;
   onClose: () => void; onChanged: (item: FollowUpItem) => void;
-  onDenied: () => void; onReplied: () => void; onOpenSession?: (key: string) => void;
+  onDenied: () => void; onReplied: () => void; onOpenSession?: () => void;
 }) {
   const chat = useFollowUpChat();
+  const navigate = useNavigate();
   const currentSession = chat?.agentId === agentId && chat.backendId === backendId ? chat.sessionKey : null;
   const { t, i18n, time, status, next } = useLabels();
   const confirm = useConfirm();
@@ -491,8 +526,32 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
     };
   }, [backendId, agentId, id, revision, reload, inline, currentSession, readSession, noticeId, summary.kind, sampleKey]);
 
+  // The run can enter or leave an approval without a change to task revision.
+  // Refresh only live execution details while open. No connector is queried.
+  useEffect(() => {
+    const run = current?.tracking?.lastRun;
+    if (!current || !run || !["queued", "running", "waiting_approval", "waiting_input"].includes(run.state)
+      || busy || changes || modelChange || failed || document.hidden) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      if (signal.aborted || document.hidden || pending.current) return;
+      try {
+        const { item: result } = await getFollowUp(backendId, agentId, id, signal, readSession);
+        if (signal.aborted || document.hidden || pending.current) return;
+        if (!inScope(result, agentId) || result.id !== id || result.kind !== current.kind
+          || result.sessionKey !== current.sessionKey || result.revision < current.revision) return onDenied();
+        setItem(result);
+        if (result.revision !== current.revision || result.state !== current.state) onChanged(result);
+      } catch (error) {
+        if (!signal.aborted && !invalidated(error)) setFailed(true);
+      }
+    }, 5000);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [current, busy, changes, modelChange, failed, backendId, agentId, id, readSession]);
+
   const leave = async () => !dirty || await confirm({
-    title: t("chat.followUp.discardEdits"), confirmLabel: t("chat.followUp.leave"), focusCancel: true, danger: true,
+    title: t("chat.followUp.discardEdits"), confirmLabel: t("chat.followUp.leave"), focusCancel: true, confirmVariant: "dark",
   });
   const verifiedAction = async (action: "copy" | "return") => {
     const signal = access.current;
@@ -506,7 +565,14 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
       const { item: latest } = await getFollowUp(backendId, agentId, id, signal, readSession);
       if (!alive.current || signal.aborted || document.hidden) return;
       if (!inScope(latest, agentId) || latest.id !== id || latest.kind !== current.kind || latest.sessionKey !== current.sessionKey) return onDenied();
-      if (action === "return") return onOpenSession?.(latest.sessionKey);
+      if (action === "return") {
+        const session = latest.sessionKey;
+        const messageId = latest.tracking?.assignment?.messageId;
+        (onOpenSession ?? onClose)();
+        navigate(`/chat?${new URLSearchParams({ backend: backendId, session })}`,
+          messageId ? { state: { watchAssignment: { session, agentId, messageId } } } : undefined);
+        return;
+      }
       if (latest.kind !== undefined || !draft || dirty || latest.revision !== revision || latest.state !== "awaiting_user" || latest.draft?.digest !== draft.digest) {
         setReload(value => value + 1);
         toast.error(t("chat.followUp.conflict"));
@@ -535,9 +601,9 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
     pending.current = true;
     try {
       if (change.action === "watch_cancel" && !await confirm({ title: t("chat.followUp.watch.confirm"),
-        message: t("chat.followUp.cancelHint"), confirmLabel: t("chat.followUp.watch.end"), focusCancel: true, danger: true })) return;
+        message: t("chat.followUp.cancelHint"), confirmLabel: t("chat.followUp.watch.end"), focusCancel: true, confirmVariant: "dark" })) return;
       if (change.action === "cancel" && !await confirm({ title: t(draft ? "chat.followUp.confirmDiscard" : "chat.followUp.confirmCancel"),
-        message: t("chat.followUp.cancelHint"), confirmLabel: t(draft ? "chat.followUp.discard" : "chat.followUp.cancel"), focusCancel: true, danger: true })) return;
+        message: t("chat.followUp.cancelHint"), confirmLabel: t(draft ? "chat.followUp.discard" : "chat.followUp.cancel"), focusCancel: true, confirmVariant: "dark" })) return;
       if (!alive.current || document.hidden) return;
       setBusy(true);
       const key = JSON.stringify([target.revision, change]);
@@ -641,9 +707,30 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
     const canSend = approval && review && typeof bridge?.confirm === "function" && !staleReview && !approvalIssue;
     const kind = uncertain ? "mail_uncertain" : draft ? "mail_draft" : "mail_attention";
     const link = watchSourceHref(fromNotice.sources[0]?.href);
-    return <CardShell immersive={immersive} kind={kind} title={t(`chat.followUp.card.${kind}`)} badge={draft &&
-      <span className={cardStyles.badge}>{t(editing ? "chat.followUp.card.editing" :
-        approval ? "chat.followUp.card.pending" : "chat.followUp.card.local")}</span>}>
+    const discard = canChange && (draft || item?.state === "needs_attention");
+    const copyDraft = draft && canSend && chat?.panelId !== id;
+    const more = !editing && (copyDraft || discard) && <Menu.Root modal={false}>
+        <Menu.Trigger className={cardStyles.more} disabled={cardBusy} aria-label={t("chat.followUp.card.more")}>
+          <CardIcon name="more" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner className="chat-aside__menu-positioner" align="end" sideOffset={5}>
+            <Menu.Popup className="chat-ctxmenu ui-floating-surface">
+              {copyDraft && <Menu.Item className="chat-ctxmenu__item" onClick={() => void verifiedAction("copy")}>
+                <CardIcon name="copy" />{t("chat.followUp.copy")}
+              </Menu.Item>}
+              {discard && <Menu.Item className="chat-ctxmenu__item is-danger" onClick={() => void submit({ action: "cancel" })}>
+                <CardIcon name="trash" />{t(draft ? "chat.followUp.discard" : "chat.followUp.cancel")}
+              </Menu.Item>}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>;
+    return <CardShell inline immersive={immersive} kind={kind} title={t(`chat.followUp.card.${kind}`)} badge={<>
+      {draft && <span className={cardStyles.badge}>{t(editing ? "chat.followUp.card.editing" :
+        approval ? "chat.followUp.card.pending" : "chat.followUp.card.local")}</span>}
+      {draft && more}
+    </>}>
       {failed || !item ? <p role="alert">{t("chat.followUp.unavailable")}{" "}
         <button type="button" onClick={refreshPreview}>{t("common.retry")}</button></p>
         : draft ? <>
@@ -671,11 +758,9 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
             </> : <>
               {link && <a className={cardStyles.original} href={link} target="_blank" rel="noopener noreferrer">
                 {t("chat.followUp.card.openOriginal")}<CardIcon name="link" /></a>}
-              {canChange && <button type="button" className={cardStyles.quiet} disabled={cardBusy}
-                onClick={() => void submit({ action: "cancel" })}>{t("chat.followUp.discard")}</button>}
               <span className={cardStyles.spacer} />
               {canChange && !readOnly && <button type="button" disabled={cardBusy} data-draft-edit=""
-                onClick={() => setEditing(true)}>{t("chat.followUp.card.edit")}</button>}
+                onClick={() => setEditing(true)}><CardIcon name="edit" />{t("chat.followUp.card.edit")}</button>}
               {canSend && chat?.panelId !== id ?
                 <button type="button" className={cardStyles.primary} disabled={busy} data-follow-up-confirm=""
                   data-follow-up-scope={JSON.stringify([backendId, currentSession, id, revision, "confirm"])}
@@ -686,20 +771,21 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
             </>}
           </footer>
         </> : <>
-          <div className={cardStyles.subject}>{item.name}</div>
-          <p role="status">{approvalIssue || next(item)}</p>
-          <footer className={cardStyles.actions}>
-            {link && <a href={link} target="_blank" rel="noopener noreferrer">{t("chat.followUp.card.openOriginal")}<CardIcon name="link" /></a>}
+          <footer className={cardStyles.issue}>
+            {link ? <a href={link} target="_blank" rel="noopener noreferrer" className={cardStyles.origin}
+              title={t("chat.followUp.card.openOriginal") + " · " + item.name}>
+              <CardIcon name="mail" /><span className={cardStyles.name}>{item.name}</span><CardIcon name="open" />
+            </a> : <span className={cardStyles.origin} title={item.name}><CardIcon name="mail" />
+              <span className={cardStyles.name}>{item.name}</span></span>}
             {uncertain && !elsewhere && item.canReconcile && typeof bridge?.reconcile === "function" && chat?.panelId !== id &&
               <button type="button" disabled={busy} className={cardStyles.primary} data-follow-up-reconcile=""
                 data-follow-up-scope={JSON.stringify([backendId, currentSession, id, revision, "reconcile"])}
                 onClick={event => { if (event.isTrusted) void desktopAction("reconcile"); }}>{t("chat.followUp.reconcile")}</button>}
-            {!uncertain && canChange && item.state === "needs_attention" && <>
-              {!readOnly && <button type="button" disabled={cardBusy} className={cardStyles.primary}
-                onClick={() => void submit({ action: "retry" })}>{t("chat.followUp.retry")}</button>}
-              <button type="button" disabled={cardBusy} onClick={() => void submit({ action: "cancel" })}>{t("chat.followUp.cancel")}</button>
-            </>}
+            {!uncertain && canChange && item.state === "needs_attention" && !readOnly &&
+              <button type="button" disabled={cardBusy} onClick={() => void submit({ action: "retry" })}>{t("chat.followUp.retry")}</button>}
+            {more}
           </footer>
+          <p role="status">{approvalIssue || next(item)}</p>
         </>}
     </CardShell>;
   }
@@ -725,11 +811,14 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
   const formatDeadline = (at: number) => time(at, true);
   const tracking = current?.tracking;
   const trackingKey = "chat.followUp.tracking.";
+  const executionKey = "chat.followUp.execution.";
+  const assignment = tracking?.assignment;
+  const lastRun = tracking?.lastRun;
   const savedModel = tracking?.modelSelection ?? null;
   const modelField = !date && !changes && !elsewhere && allows("set_model") && tracking?.modelBindingIds && (
     <div className={styles.modelField} data-follow-up-model="">
       <CronTaskModelField backendId={backendId} agentId={agentId} kind="native" allowedBindingIds={tracking.modelBindingIds}
-        value={modelChange ? modelChange.choice : savedModel} disabled={busy || !!dirty}
+        popupBoundary="viewport" value={modelChange ? modelChange.choice : savedModel} disabled={busy || !!dirty}
         onChange={choice => {
           if (choice && !("bindingId" in choice)) return;
           const unchanged = choice?.bindingId === savedModel?.bindingId && choice?.model === savedModel?.model
@@ -769,54 +858,86 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
     return t(activityKey + "once");
   };
   const watchToggle = allows("watch_resume", sourceTask?.state === "paused") ? "watch_resume" : "watch_pause";
-  const retryEventId = allows("watch_retry") ? sourceTask?.retryEventId : undefined;
+  const retryEventId = allows("watch_retry") && lastRun?.state !== "uncertain" ? sourceTask?.retryEventId : undefined;
   const taskAction = allows("resume", current?.state === "paused") ? "resume"
     : allows("pause", current?.state === "waiting") ? "pause" : "retry";
   const taskActionLabel = taskAction === "retry" ? "common.retry" : `chat.followUp.${taskAction}`;
+  const headerItem = failed ? null : current;
+  const showActivityResult = githubActivity && (githubActivity.state === "needs_attention" || githubActivity.reason === "activity_found");
+  const activityNote = activityHint();
+  const nextStep = () => {
+    if (!headerItem || changes) return null;
+    if (elsewhere) return t("chat.followUp.originalOnly");
+    if (deferred) return t("chat.followUp.deferred");
+    if (dailyReport) {
+      if (dailyReport.reason === "coverage_gap") return t(dailyKey + "insufficient");
+      if (dailyReport.state !== "waiting") return null;
+      if (dailyReport.reason === "file_present") return t(dailyKey + "found");
+      if (!dailyReport.reason || dailyReport.reason === "waiting_for_deadline") return t(dailyKey + "waiting");
+    }
+    if (githubActivity && !showActivityResult) return activityNote;
+    if (watch?.state === "paused" && (!watch.reason || watch.reason === "paused")) {
+      return watch.canResume ? t(`chat.followUp.watch.source.${watch.sourceKind}`) : t("chat.followUp.watch.needs_attention");
+    }
+    return next(headerItem);
+  };
+  const lastCheck = current && current.kind !== undefined
+    ? current.lastVerifiedAt == null ? t("chat.followUp.notVerified") : time(current.lastVerifiedAt, true) : null;
+  const subtitle = nextStep();
   return <Modal open onClose={() => {
     if (!dirty) return onClose();
     void leave().then(ok => { if (ok && alive.current) onClose(); });
-  }} width={620} dismissible={!busy} title={t("chat.followUp.detail")}
-    className={draft && progress ? styles.draftWithProgress : undefined} bodyClassName={styles.detailFields}
-    footer={modelChange ? <>
+  }} width={lastRun && retryEventId ? 700 : 620} dismissible={!busy}
+    title={headerItem ? <span className={styles.identity}>
+      <span className={styles.sourceIcon}><SourceIcon kind={taskIcon(headerItem)} /></span>
+      <span className={styles.srOnly}>{t("chat.followUp.detail")} </span>
+      <bdi>{headerItem.name}</bdi>
+      <span className={styles.badge} data-tone={detailTone(headerItem)} data-task-state={headerItem.state}>
+        {uncertain ? t("chat.followUp.resultPending") : sequence?.state === "waiting" ? t(trackingKey + "active") : status(headerItem)}
+      </span>
+    </span> : t("chat.followUp.detail")}
+    subtitle={subtitle && <span className={styles.nextStep}>{subtitle}</span>}
+    className={styles.detailPanel} bodyClassName={styles.detailFields}
+    footer={!headerItem ? null : modelChange ? <>
       <button type="button" className="btn-secondary btn-md" disabled={busy} onClick={() => setModelEdit(null)}>{t("common.cancel")}</button>
-      <button type="button" className="btn-primary btn-md" disabled={busy}
+      <button type="button" className="btn-dark btn-md" disabled={busy}
         onClick={() => void submit({ action: "set_model", modelSelection: modelChange.choice })}>{t("common.save")}</button>
     </> : sourceTask ? changes ? <>
       <button type="button" className="btn-secondary btn-md" disabled={busy} onClick={() => setWatchEdit(null)}>{t("common.cancel")}</button>
-      <button type="button" className="btn-primary btn-md" disabled={busy || !changes.name.trim()
+      <button type="button" className="btn-dark btn-md" disabled={busy || !changes.name.trim()
         || new TextEncoder().encode(changes.name.trim()).length > 160 || badPrice
         || intervalMs !== null && !(intervalMs >= 60000 && intervalMs <= 604800000)}
         onClick={() => void submit({ action: "watch_edit", name: changes.name.trim(), intervalMs,
           ...(targetAmount !== null && targetAmount !== price?.amount && { targetAmount }) })}>{t("common.save")}</button>
     </> : <>
-      {allows("watch_cancel", !!watch && !done(watch)) && <button type="button" className="btn-subtle btn-md foot-left" disabled={busy}
-        onClick={() => void submit({ action: "watch_cancel" })}>{t("chat.followUp.watch.end")}</button>}
-      {retryEventId && <button type="button" className="btn-primary btn-md" disabled={busy}
-        onClick={() => void submit({ action: "watch_retry", eventId: retryEventId })}>{t("common.retry")}</button>}
-      {canRecheck && <button type="button" className="btn-primary btn-md" disabled={busy}
-        onClick={() => void submit({ action: "watch_recheck" })}>{t(activityKey + "recheck")}</button>}
+      {allows("watch_cancel", !!watch && !done(watch)) && <button type="button" className="btn-secondary btn-md foot-left" disabled={busy}
+        onClick={() => void submit({ action: "watch_cancel" })}><CardIcon name="stop" />{t("chat.followUp.watch.end")}</button>}
       {allows("watch_edit", !!watch && !done(watch)) && <button type="button" className="btn-secondary btn-md" disabled={busy}
         onClick={() => setWatchEdit({ revision, name: sourceTask.name, minutes: String((cadence ?? 0) / 60000),
           price: initialPrice })}>
-        {t("chat.followUp.watch.edit")}</button>}
+        <CardIcon name="edit" />{t("chat.followUp.watch.edit")}</button>}
       {allows(watchToggle, !!watch && (watch.state === "paused" && watch.canResume || watch.state === "waiting"))
         && <button type="button" className="btn-secondary btn-md" disabled={busy} onClick={() => void submit({ action: watchToggle })}>
+          <CardIcon name={watchToggle === "watch_resume" ? "resume" : "pause"} />
           {t(watchToggle === "watch_resume"
             ? dailyCoverageGap ? dailyKey + "resume" : "chat.followUp.resume" : "chat.followUp.pause")}</button>}
-      {onOpenSession && <button type="button" className="btn-dark btn-md" disabled={busy}
-        onClick={() => void verifiedAction("return")}>{t("chat.followUp.return")}</button>}
+      {(onOpenSession || assignment?.messageId) && <button type="button" className="btn-secondary btn-md" disabled={busy}
+        onClick={() => void verifiedAction("return")}>{t(assignment?.messageId ? executionKey + "original" : "chat.followUp.return")}</button>}
+      {canRecheck && <button type="button" className={retryEventId ? "btn-secondary btn-md" : "btn-dark btn-md"} disabled={busy}
+        onClick={() => void submit({ action: "watch_recheck" })}>{t(activityKey + "recheck")}</button>}
+      {retryEventId && <button type="button" className="btn-dark btn-md" disabled={busy}
+        onClick={() => void submit({ action: "watch_retry", eventId: retryEventId })}>{t(lastRun?.state === "partial" ? executionKey + "retry" : "common.retry")}</button>}
     </> : sequence ? <>
-      {allows("cancel", !done(sequence)) && <button type="button" className="btn-subtle btn-md foot-left" disabled={busy}
+      {allows("cancel", !done(sequence)) && <button type="button" className="btn-secondary btn-md foot-left" disabled={busy}
         onClick={() => void submit({ action: "cancel" })}>{t("chat.followUp.cancel")}</button>}
       {allows(taskAction, !done(sequence) && sequence.reason !== "FOLLOW_UP_DISABLED")
         && <button type="button" className="btn-secondary btn-md" disabled={busy}
           onClick={() => void submit({ action: taskAction })}>{t(taskActionLabel)}</button>}
-      {onOpenSession && <button type="button" className="btn-dark btn-md" disabled={busy}
+      {onOpenSession && <button type="button" className="btn-secondary btn-md" disabled={busy}
         onClick={() => void verifiedAction("return")}>{t("chat.followUp.return")}</button>}
     </> : item && (date !== null ? <>
       <button type="button" className="btn-secondary btn-md" disabled={busy} onClick={() => setDate(null)}>{t("common.cancel")}</button>
-      <button type="button" className="btn-primary btn-md" disabled={busy || !validTime()}
+      <button type="button" className="btn-dark btn-md" disabled={busy || !validTime()}
         onClick={() => {
           if (validTime()) void submit(checkDate
             ? { action: "defer", checkAt: selectedTime, timeZone: localZone }
@@ -824,30 +945,29 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
           else setDate({ ...date });
         }}>{t(checkDate ? "chat.followUp.saveCheck" : "common.save")}</button>
     </> : <>
-      {canChange && allows("cancel", true) && <button type="button" className="btn-subtle btn-md foot-left" disabled={busy}
+      {canChange && allows("cancel", true) && <button type="button" className="btn-secondary btn-md foot-left" disabled={busy}
         onClick={() => void submit({ action: "cancel" })}>{t(draft ? "chat.followUp.discard" : "chat.followUp.cancel")}</button>}
-      {draft && (dirty
-        ? <button type="button" className="btn-primary btn-md" disabled={busy || invalid || !allows("edit", true)}
-          onClick={() => void submit({ action: "edit", body })}>{t("chat.followUp.saveDraft")}</button>
-        : <button type="button" className="btn-secondary btn-md" disabled={busy}
-          onClick={() => void verifiedAction("copy")}>{t("chat.followUp.copy")}</button>)}
+      {draft && !dirty && <button type="button" className="btn-secondary btn-md" disabled={busy}
+        onClick={() => void verifiedAction("copy")}>{t("chat.followUp.copy")}</button>}
       {canChange && canSchedule && allows("reschedule", true) && <button type="button" className="btn-secondary btn-md" disabled={busy}
         onClick={() => setDate({ action: "reschedule", value: localInput(item.deadlineAt) })}>{t("chat.followUp.reschedule")}</button>}
       {canChange && (["retry", "pause", "resume"] as const).filter(action => allows(action, canSchedule && taskAction === action))
         .map(action => <button key={action} type="button" className="btn-secondary btn-md" disabled={busy || !!dirty}
           onClick={() => void submit({ action })}>{t(action === "retry" ? "common.retry" : `chat.followUp.${action}`)}</button>)}
+      {onOpenSession && (!approval && !uncertain || elsewhere) && <button type="button" className="btn-secondary btn-md" disabled={busy}
+        onClick={() => void verifiedAction("return")}>{t("chat.followUp.return")}</button>}
+      {dirty && <button type="button" className="btn-dark btn-md" disabled={busy || invalid || !allows("edit", true)}
+        onClick={() => void submit({ action: "edit", body })}>{t("chat.followUp.saveDraft")}</button>}
       {allows("confirm", true) && approval && review && typeof bridge?.confirm === "function" && !dirty && !staleReview && !approvalIssue &&
-        <button type="button" className="btn-primary btn-md" disabled={busy} data-follow-up-confirm=""
+        <button type="button" className="btn-dark btn-md" disabled={busy} data-follow-up-confirm=""
           data-follow-up-scope={JSON.stringify([backendId, currentSession, id, revision, "confirm"])}
           onClick={event => { if (event.isTrusted) void desktopAction("confirm"); }}>{t("chat.followUp.confirmSend")}</button>}
       {allows("reconcile", true) && uncertain && !elsewhere && item.canReconcile && typeof bridge?.reconcile === "function" &&
         <button type="button" className="btn-dark btn-md" disabled={busy} data-follow-up-reconcile=""
           data-follow-up-scope={JSON.stringify([backendId, currentSession, id, revision, "reconcile"])}
           onClick={event => { if (event.isTrusted) void desktopAction("reconcile"); }}>{t("chat.followUp.reconcile")}</button>}
-      {onOpenSession && (!approval && !uncertain || elsewhere) && <button type="button" className="btn-dark btn-md" disabled={busy}
-        onClick={() => void verifiedAction("return")}>{t("chat.followUp.return")}</button>}
     </>)}>
-    {failed ? <div role="alert">{t("chat.followUp.unavailable")} <button type="button" className="btn-subtle btn-sm"
+    {failed ? <div role="alert" className={styles.feedback}>{t("chat.followUp.unavailable")} <button type="button" className="btn-secondary btn-sm"
       onClick={() => setReload(value => value + 1)}>{t("common.retry")}</button></div>
       : changes ? <>
         <Field label={t("chat.followUp.watch.name")}><TextInput value={changes.name} disabled={busy}
@@ -860,24 +980,19 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
           <TextInput type="number" min={1} max={10080} step="any" value={changes.minutes} disabled={busy}
             onChange={event => setWatchEdit({ ...changes, minutes: event.target.value })} /></Field>}
         <div className={styles.hint}>{t(price ? trackingKey + "priceChangeHint" : "chat.followUp.watch.changeHint")}</div>
-      </> : watch ? <>
-        <DetailRow label={t("chat.followUp.target")}>{watch.name}</DetailRow>
-        <DetailRow label={t("chat.followUp.status")}>{status(watch)}</DetailRow>
-        {(!dailyReport && (!githubActivity || watch.state === "needs_attention" || watch.reason === "activity_found")) &&
-          <DetailRow label={t("chat.followUp.nextStep")}>{next(watch)}</DetailRow>}
+      </> : !current && <div role="status" className={styles.feedback}>{t("common.loading")}</div>}
+    {current && !failed && !changes && <>
+      {!date && lastRun && <ExecutionDetails run={lastRun} />}
+      {!date && (assignment?.text || tracking?.instruction) && <DetailRow label={t(trackingKey + "instruction")}>
+        <bdi className={styles.instruction}>{assignment?.text || tracking?.instruction}</bdi></DetailRow>}
+      {!date && !!assignment?.updates?.length && <DetailRow label={t(executionKey + "updates")}>
+        {assignment.updates.map((text, index) => <bdi className={styles.result} key={index}>{text}</bdi>)}
+      </DetailRow>}
+      {watch ? <>
         {!dailyReport && watch.deadlineAt != null && activityScope?.fromAt == null && <DetailRow label={t(githubActivity ? activityKey + "deadline" : "chat.followUp.deadline")}>
           {time(watch.deadlineAt, true, condition?.timeZone)}</DetailRow>}
-        {dailyReport ? <DetailRow label={t("chat.followUp.nextStep")}>
-          {watch.reason === "coverage_gap" ? t(dailyKey + "insufficient") : watch.state !== "waiting" ? status(watch)
-            : watch.reason === "file_present" ? t(dailyKey + "found")
-            : !watch.reason || watch.reason === "waiting_for_deadline" ? t(dailyKey + "waiting") : next(watch)}
-        </DetailRow> : githubActivity ? watch.state !== "completed" && <div className={styles.hint}>{activityHint()}</div>
-          : <div className={styles.hint}>{t(watch.state === "paused" && !watch.canResume ? "chat.followUp.watch.needs_attention"
-            : watch.stopAfterDelivery ? "chat.followUp.watch.once" : "chat.followUp.watch.repeat")}</div>}
+        {showActivityResult && activityNote && <div className={styles.hint}>{activityNote}</div>}
       </> : sequence ? <>
-        <DetailRow label={t("chat.followUp.target")}>{sequence.name}</DetailRow>
-        <DetailRow label={t("chat.followUp.status")}>{status(sequence)}</DetailRow>
-        <DetailRow label={t("chat.followUp.nextStep")}>{next(sequence)}</DetailRow>
         <DetailRow label={t("chat.followUp.deadline")}>{time(sequence.deadlineAt, true)}</DetailRow>
         {modelField}
         <ModalSection title={t("chat.followUp.sequence.progress", { done: sequence.stepsDone, total: sequence.stepsTotal })}>
@@ -900,25 +1015,21 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
           <div className={styles.hint}>{t("chat.followUp.sequence.replan")}</div>
         </ModalSection>
       </>
-      : current?.kind === "product_offer" ? <ChatOfferDetail item={current} status={status(current)} next={next(current)} formatDeadline={formatDeadline} />
-      : current?.kind === "github_pr" || current?.kind === "workspace_file" ? <ChatInvestigationDetail item={current} status={status(current)} next={next(current)} formatDeadline={formatDeadline} />
-      : !item ? <div role="status">{t("common.loading")}</div> : <>
-        <DetailRow label={t("chat.followUp.target")}>{item.name}</DetailRow>
-        <DetailRow label={t("chat.followUp.status")}>{t(uncertain ? "chat.followUp.resultPending" : `chat.followUp.state.${item.state}`)}</DetailRow>
+      : current.kind === "product_offer" ? <ChatOfferDetail item={current} formatDeadline={formatDeadline} />
+      : current.kind === "github_pr" || current.kind === "workspace_file" ? <ChatInvestigationDetail item={current} formatDeadline={formatDeadline} />
+      : item && <>
         <DetailRow label={t("chat.followUp.deadline")}>{time(item.deadlineAt, true)}</DetailRow>
         {!approval && <><DetailRow label={t("chat.followUp.lastCheck")}>{item.lastVerifiedAt == null
           ? t("chat.followUp.notVerified") : time(item.lastVerifiedAt, true)}</DetailRow>
         <DetailRow label={t("chat.followUp.onReply")}>{t(`chat.followUp.reply.${item.onReply}`)}</DetailRow>
         <DetailRow label={t("chat.followUp.ifNoReply")}>{t(`chat.followUp.noReply.${item.ifNoReply}`)}</DetailRow></>}
-        <DetailRow label={t("chat.followUp.nextStep")}>{elsewhere ? t("chat.followUp.originalOnly")
-          : deferred ? t("chat.followUp.deferred") : next(item)}</DetailRow>
         {modelField}
         {waiting && !readOnly && (item.nextCheckAt != null || canAdjustCheck) && !date &&
           <DetailRow label={t("chat.followUp.nextCheck")}>
             <span className={styles.checkTime}>
               {item.nextCheckAt == null ? t("chat.followUp.noCheckTime") : time(item.nextCheckAt, true)}
               {canAdjustCheck && !modelChange && <>
-                <button type="button" className="btn-subtle btn-sm" disabled={busy} onClick={() => {
+                <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={() => {
                   const suggested = deferred && item.nextCheckAt != null ? item.nextCheckAt : Date.now() + 3600000;
                   setDate({ action: "defer", value: localInput(Math.min(suggested, item.deadlineAt - 1)) });
                 }}>{t(deferred ? "chat.followUp.moveCheck" : "chat.followUp.defer")}</button>
@@ -929,7 +1040,7 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
           </DetailRow>}
         {!elsewhere && (staleReview || approvalIssue) && <div role="alert" className={styles.reviewHint}>
           {approvalIssue ?? t("chat.followUp.expired")}
-          <button type="button" className="btn-subtle btn-sm" disabled={busy} onClick={refreshPreview}>{t("chat.followUp.refreshPreview")}</button>
+          <button type="button" className="btn-secondary btn-sm" disabled={busy} onClick={refreshPreview}>{t("chat.followUp.refreshPreview")}</button>
         </div>}
         {draft && <ModalSection title={t("chat.followUp.draft", { version: draft.version })}>
           <DetailRow label={t("chat.followUp.from")}>{draft.from}</DetailRow>
@@ -948,7 +1059,7 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
         </ModalSection>}
         {waiting ? progressSection : progressSection && <details className={styles.progressFold}
           onToggle={event => { if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" }); }}>
-          <summary>{t("chat.followUp.progress")}</summary>
+          <summary><CardIcon name="history" />{t("chat.followUp.progress")}<CardIcon name="chevron" /></summary>
           {progressSection}
         </details>}
         {date && <Field label={t(checkDate ? "chat.followUp.newCheck" : "chat.followUp.newDeadline", { zone: localZone })}
@@ -958,12 +1069,8 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
             onChange={event => setDate({ ...date, value: event.target.value })} />
         </Field>}
       </>}
+    </>}
     {current && !failed && !changes && !date && <>
-      {sourceTask && modelField}
-      {tracking?.instruction && <DetailRow label={t(trackingKey + "instruction")}>
-        <bdi className={styles.instruction}>{tracking.instruction}</bdi></DetailRow>}
-      {tracking?.access && <DetailRow label={t(trackingKey + "accessLabel")}>
-        {t(trackingKey + "access." + tracking.access)}</DetailRow>}
       {watch?.sourceKind === "public_html" && tracking?.additionalPage && <DetailRow label={t(trackingKey + "field.additionalPage")}>
         <span data-tracking-additional-page="">
           <bdi dir="ltr" className={styles.instruction}>{tracking.additionalPage.url}</bdi>
@@ -974,8 +1081,9 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
       </DetailRow>}
       {(watch?.sourceKind === "heartbeat_file" || watch?.sourceKind === "directory") && tracking?.diagnosticLog && <>
         <DetailRow label={t(trackingKey + "field.diagnosticLog")}>
-          <bdi className={styles.instruction}>{tracking.diagnosticLog.path}</bdi></DetailRow>
-        <div className={styles.hint}>{t(trackingKey + "diagnosticLogHint")}</div>
+          <bdi className={styles.instruction}>{tracking.diagnosticLog.path}</bdi>
+          <span className={styles.sourceHint}>{t(trackingKey + "diagnosticLogHint")}</span>
+        </DetailRow>
       </>}
       {activityScope && <>
         <DetailRow label={t(activityKey + (activityScope.op === "no_commits" ? "branch" : "repository"))}>
@@ -1014,28 +1122,41 @@ export function FollowUpDetail({ backendId, agentId, summary, fromNotice, cardSe
         <bdi>{tracking.dailyDigest.at} · {tracking.dailyDigest.timeZone}</bdi></DetailRow>}
       {cadence != null && <DetailRow label={t("chat.followUp.watch.frequency")}>
         {t("chat.followUp.watch.every", { minutes: Number((cadence / 60000).toFixed(2)) })}</DetailRow>}
-      {current.kind !== undefined && <>
-        <DetailRow label={t("chat.followUp.lastCheck")}>{current.lastVerifiedAt == null
-          ? t("chat.followUp.notVerified") : time(current.lastVerifiedAt, true)}</DetailRow>
-        {current.nextCheckAt != null && (githubActivity || groupOf(summarize(current)) === "active") &&
-          <DetailRow label={t(githubActivity ? activityKey + "nextCheck" : dailyReport ? dailyKey + "nextCheck" : "chat.followUp.nextCheck")}>
-            {time(current.nextCheckAt, true, dailyReport ? condition?.timeZone : undefined)}</DetailRow>}
-      </>}
-      {usage && <ModalSection title={t(trackingKey + "usage")}>
-        <dl className={timing ? styles.samples : `${styles.samples} ${styles.progress}`}>
+      {watch && !dailyReport && !githubActivity && <DetailRow label={t(tracking?.action === "agent_run"
+        ? trackingKey + "field.action" : "chat.followUp.watch.notification")}>
+        {t((tracking?.action === "agent_run" ? executionKey : "chat.followUp.watch.") + (watch.stopAfterDelivery ? "once" : "repeat"))}
+      </DetailRow>}
+      {current.kind !== undefined && current.nextCheckAt != null && (githubActivity || groupOf(summarize(current)) === "active") &&
+        <DetailRow label={t(githubActivity ? activityKey + "nextCheck" : dailyReport ? dailyKey + "nextCheck" : "chat.followUp.nextCheck")}>
+          {time(current.nextCheckAt, true, dailyReport ? condition?.timeZone : undefined)}</DetailRow>}
+      {tracking?.access && <DetailRow label={t(trackingKey + "accessLabel")}>
+        <span className={styles.access} data-access={tracking.access}>
+          {tracking.access === "bound" && <CardIcon name="sent" />}{t(trackingKey + "access." + tracking.access)}
+        </span>
+      </DetailRow>}
+      {sourceTask && modelField}
+      {lastCheck && !usage && <DetailRow label={t("chat.followUp.lastCheck")}>{lastCheck}</DetailRow>}
+      {usage && <section className={styles.usage}>
+        <div className={styles.usageHeader}>
+          <h4>{t(trackingKey + "usage")}</h4>
+          {lastCheck && <span>{t("chat.followUp.lastCheck")} · {lastCheck}</span>}
+        </div>
+        <dl className={`${styles.samples} ${timing ? styles.progress : styles.counts}`}>
           <div><dt>{t(trackingKey + "checks")}</dt><dd>{usage.checks}</dd></div>
           <div><dt>{t(trackingKey + "modelCalls")}</dt><dd>{usage.modelCalls}</dd></div>
-          <div><dt>{t(trackingKey + "tokens")}</dt><dd>{usage.tokens ?? t(trackingKey + "notRecorded")}</dd></div>
           {timing && (["onlineMs", "recoveryMs", "userWaitMs"] as const).map(key =>
             <div key={key}><dt>{t(trackingKey + "timing." + key)}</dt><dd>{formatUsageTime(timing[key])}</dd></div>)}
         </dl>
-      </ModalSection>}
-      {!!tracking?.timeline?.length && <details className={styles.progressFold} open={tracking.group === "history" || undefined}>
-        <summary>{t(trackingKey + "timeline")}</summary>
+      </section>}
+      {!!tracking?.timeline?.length && <details className={styles.progressFold} open={tracking.group === "history" || undefined}
+        onToggle={event => {
+          if (event.currentTarget.open && tracking.group !== "history") event.currentTarget.scrollIntoView({ block: "nearest" });
+        }}>
+        <summary><CardIcon name="history" />{t(trackingKey + "timeline")}<CardIcon name="chevron" /></summary>
         <ol className={styles.timeline}>
           {tracking.timeline.map(({ at, kind, summary, scheduleChange }, index) => {
             const fields = summary?.split(",").map(key => t(trackingKey + "field." + key, { defaultValue: "" })).filter(Boolean) ?? [];
-            return <li key={`${at}:${kind}:${index}`}>
+            return <li key={`${at}:${kind}:${index}`} data-event={kind}>
               <div><strong>{t(trackingKey + "event." + kind, { defaultValue: t(trackingKey + "event.other") })}</strong>
                 <time dateTime={new Date(at).toISOString()}>{time(at, true)}</time></div>
               {!!fields.length && <bdi>{fields.join(" · ")}</bdi>}

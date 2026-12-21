@@ -39,7 +39,6 @@ export interface UseChatSidebarDataParams {
   activeKey: any;
   historyLoaded: any;
   recordHistoryPreview: any;
-  allGroupChats: any;
   connected: any;
   historyVisible: any;
   historyError: any;
@@ -59,8 +58,10 @@ export interface UseChatSidebarDataParams {
   realTimeBounds: any;
   chosenSessions: any;
   previewTimes: any;
-  promptAttentionByKey: any;
+  attentionByKey: any;
   backgroundApprovals: any;
+  groupInternalKeys: Set<string>;
+  pinnedReport: any;
   isSessionRunning: any;
   showSessionUnread: any;
   disabledBackends: any;
@@ -115,7 +116,6 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     activeKey,
     historyLoaded,
     recordHistoryPreview,
-    allGroupChats,
     connected,
     historyVisible,
     historyError,
@@ -135,8 +135,10 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     realTimeBounds,
     chosenSessions,
     previewTimes,
-    promptAttentionByKey,
+    attentionByKey,
     backgroundApprovals,
+    groupInternalKeys,
+    pinnedReport,
     isSessionRunning,
     showSessionUnread,
     disabledBackends,
@@ -295,9 +297,6 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     recordHistoryPreview(activeKey, messages);
   }, [activeKey, historyLoaded, messages, recordHistoryPreview]);
 
-  // 群成员在群里用的内部会话不进入普通会话列表（原生的由服务端过滤，外部后端的在这里排除）。
-  const groupInternalKeys = useMemo(() => new Set(allGroupChats.flatMap((gc: any) => Array.isArray(gc.internalSessionKeys)
-    ? gc.internalSessionKeys : [])), [allGroupChats]);
   // Let the first open conversation paint before background previews compete
   // for the same socket. A slow or unavailable selection must not stall the sidebar.
   const [sidebarReadsStarted, setSidebarReadsStarted] = useState(false);
@@ -418,12 +417,12 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
       const latestKey = latestKeyOf(g);
       // Approvals outrank input and previews. Foreground prompts keep their
       // existing route, and background approvals open their own task details.
-      const approvalKey = g.statusSessions.find((s) => promptAttentionByKey[s.key] === "approval")?.key;
-      const backgroundApprovalKey = approvalKey ? undefined : g.statusSessions.find((s) => backgroundApprovals.has(s.key))?.key;
-      const inputKey = g.statusSessions.find((s) => promptAttentionByKey[s.key] === "input")?.key;
+      const approvalKey = g.statusSessions.find((s) => attentionByKey[s.key] === "approval")?.key;
+      const backgroundApprovalKey = approvalKey ? undefined : g.sessions.find((s) => backgroundApprovals.has(s.key))?.key;
+      const inputKey = g.statusSessions.find((s) => attentionByKey[s.key] === "input")?.key;
       const attentionKey = approvalKey || backgroundApprovalKey || inputKey || "";
       const backgroundTaskId = backgroundApprovalKey ? backgroundApprovals.get(backgroundApprovalKey) : undefined;
-      const attention = backgroundTaskId ? "approval" : promptAttentionByKey[attentionKey];
+      const attention = backgroundTaskId ? "approval" : attentionByKey[attentionKey];
       const runningKey = g.statusSessions.filter((s) => isSessionRunning(s.key))
         .sort((a, b) => activityOf(b) - activityOf(a) || a.key.localeCompare(b.key))[0]?.key;
       const unreadKey = g.sessions.filter(showSessionUnread)
@@ -442,7 +441,7 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     // 网关一重启整组 agent 当场蒸发，是「聊着聊着 AI 全没了」的最后一刀。
     // 正在启动（startingBackends）本来就不该隐藏，现在天然涵盖。
     return disabledBackends.size ? ranked.filter((g) => !disabledBackends.has(backendOfSession(g.sessions[0].key))) : ranked;
-  }, [sessions, agentRoster, groupInternalKeys, disabledBackends, realTimes, realTimeBounds, activeKey, activeGroupId, previewTimes, activeRealPreview, chosenSessions, unreadState, promptAttentionByKey, backgroundApprovals, showSessionUnread, isSessionRunning, backendOfSession]);
+  }, [sessions, agentRoster, groupInternalKeys, disabledBackends, realTimes, realTimeBounds, activeKey, activeGroupId, previewTimes, activeRealPreview, chosenSessions, unreadState, attentionByKey, backgroundApprovals, showSessionUnread, isSessionRunning, backendOfSession]);
   // 单聊与群聊共用按最新消息倒序的列表。群资料修改不推进排序；无消息的群以创建时间兜底。
   const chatList = useMemo(() => [
     ...groupChats.map((group: any) => ({ kind: "group" as const, group, key: "group:" + group.group.id,
@@ -550,7 +549,7 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
   // activeKey becomes non-null after the first pick, so it never re-selects
   // (selection stays sticky when the list reorders/refreshes).
   useEffect(() => {
-    if (activeKeyRef.current) return;
+    if (activeKeyRef.current || pinnedReport) return;
     if (fixedKey) {
       void chatHistoryController.bootstrap(fixedKey);
       return;
@@ -566,7 +565,7 @@ export function useChatSidebarData(params: UseChatSidebarDataParams) {
     const first = restorableSessions[0];
     const main = restorableSessions.find(session => session.mainSession && agentOf(session.key) === agentOf(first.key));
     void chatHistoryController.bootstrap(restorable ? (last as string) : (main ?? first).key);
-  }, [agents, activeKey, chatHistoryController, fixedKey]);
+  }, [agents, activeKey, chatHistoryController, fixedKey, pinnedReport]);
 
   // One-shot hand-off from a CLICKED chat desktop notification: the app-level
   // <Notifier/> stashed the session key in sessionStorage and navigated to

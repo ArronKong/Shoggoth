@@ -229,6 +229,17 @@ try {
     assert.deepEqual(selectCronRunHandoffSource(run, { runId: "requested-run", summary: "raw progress" }), {
       sessionKey: null, report: null,
     });
+    assert.deepEqual(selectCronRunHandoffSource(run, { runId: "requested-run", fullText: "unpublished draft" }), {
+      sessionKey: null, report: null,
+    });
+  });
+  check("Dashboard 不用旧摘要替代本次已确认静默或待决的报告", () => {
+    const run = { ...openRun, backendId: "shoggoth", runId: "requested-run", summary: "old summary" };
+    for (const outputDisposition of ["pending", "silent"]) {
+      assert.deepEqual(selectCronRunHandoffSource(run, { runId: run.runId, outputDisposition }), {
+        sessionKey: null, report: null,
+      });
+    }
   });
 } finally {
   compiled.cleanup();
@@ -284,7 +295,7 @@ check("Chat 深链同步 location guard 且复用 consume helper", () => {
 
 check("Chat 自动落位以 activeKeyRef 同步值为准", () => {
   const autoLandEffect = chat.match(
-    /useEffect\(\(\) => \{\s*if \(activeKeyRef\.current \|\| agents\.length === 0\) return;([\s\S]*?)\n  \}, \[agents, activeKey, chatHistoryController\]\);/,
+    /useEffect\(\(\) => \{\s*if \(activeKeyRef\.current\) return;\s*if \(fixedKey\) \{\s*void chatHistoryController\.bootstrap\(fixedKey\);\s*return;\s*\}\s*if \(agents\.length === 0\) return;([\s\S]*?)\n  \}, \[agents, activeKey, chatHistoryController, fixedKey\]\);/,
   )?.[1] || "";
   assert.ok(autoLandEffect, "自动落位 effect 必须检查 activeKeyRef.current");
   assert.match(autoLandEffect, /chatHistoryController\.bootstrap\(/);

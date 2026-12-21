@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useComposerMenuPortal } from "../lib/useComposerPopupPosition";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { ChatPermissionModeOption } from "../types";
@@ -24,7 +25,7 @@ export default function ChatPermissionMenu({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
-  const [popupStyle, setPopupStyle] = useState<CSSProperties>({});
+  const { popupStyle, host } = useComposerMenuPortal(open, triggerRef, 360);
   const displayedMode = displayedPermissionMode(activeMode);
   const active = options.find((option) => option.id === activeMode)
     || options.find((option) => option.id === displayedMode) || options[0];
@@ -39,17 +40,18 @@ export default function ChatPermissionMenu({
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (host) event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, !!host);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, !!host);
     };
-  }, [open]);
+  }, [open, host]);
 
   useEffect(() => {
     if (disabled) setOpen(false);
@@ -61,29 +63,6 @@ export default function ChatPermissionMenu({
       popupRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const position = () => {
-      const rect = triggerRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      const width = Math.min(360, window.innerWidth - 36);
-      setPopupStyle({
-        position: "fixed",
-        left: Math.max(18, Math.min(rect.left, window.innerWidth - width - 18)),
-        bottom: Math.max(18, window.innerHeight - rect.top + 8),
-        maxHeight: Math.max(0, rect.top - 26),
-        width,
-      });
-    };
-    position();
-    window.addEventListener("resize", position);
-    document.addEventListener("scroll", position, true);
-    return () => {
-      window.removeEventListener("resize", position);
-      document.removeEventListener("scroll", position, true);
-    };
   }, [open]);
 
   if (!active || options.length === 0) return null;
@@ -134,7 +113,7 @@ export default function ChatPermissionMenu({
             {t("chat.permissionAppliesNextTurn")}
           </div>
         </div>,
-        document.body,
+        host ?? document.body,
       )}
     </span>
   );

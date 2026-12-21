@@ -33,7 +33,7 @@ interruptedApprovalEntry,type ChatPromptEntry,
 type ChatPromptResponse
 } from "../ChatPromptCard";
 import {
-stepsFromParts,mergeNativeTurnSteps as mergeObservedTurnSteps,activityOnlyProgress,turnElapsedMs,
+stepsFromParts,mergeNativeTurnSteps as mergeObservedTurnSteps,turnElapsedMs,
 type TurnTiming,type TimelinePartLike,type TurnStep,type TurnTimelineState
 } from "../../lib/turnTimeline";
 import { sessionKindOf } from "../../lib/sessionKind";
@@ -44,6 +44,7 @@ backendOfSessionRows,
 mergeLiveText
 } from "../../lib/chatBackend";
 import { watchMessage } from "../../lib/watchMessage";
+import { trackingAnchor } from "../ChatFollowUpContext";
 import type { WatchMessageDetails } from "../../types";
 import type {
 ChatCanvasWidgetPreview,
@@ -434,6 +435,7 @@ export type ContinuationReference = { kind: "user_message" | "assistant_message"
 export interface ChatMsg {
   role: "user" | "assistant" | "toolResult" | "system";
   parts: Part[];
+  agentGreeting?: boolean;
   nativeDisplayId?: string;
   nativeRunId?: string;
   turnStartId?: string; // display action identity of this reply's saved process
@@ -528,10 +530,10 @@ export function activityOwnerOf(message: ChatMsg) {
   return runId ? `run:${runId}` : message;
 }
 
-// Absorbed timelines contain only the progress omitted from the thread.
-export function visibleTimelineSteps(steps: TurnStep[], projected = false) {
+// Chat renders every public progress message in its own text bubble.
+export function visibleTimelineSteps(steps: TurnStep[]) {
   return withoutPlanSteps(steps).filter(step =>
-    step.kind !== "user" && step.kind !== "final" && (step.kind !== "text" || projected && step.activity)
+    step.kind !== "user" && step.kind !== "final" && step.kind !== "text"
     && (step.kind !== "thinking" || !!step.text?.trim()));
 }
 
@@ -562,6 +564,7 @@ export function inheritedModelChoice(
 export const DUP_SEND_WINDOW_MS = 15_000;
 export const pendingChatSendStore = createPendingChatSendStore(() => localStorage);
 export const pendingNativeChatStopStore = createPendingNativeChatStopStore(() => localStorage);
+export const STOP_NOTICE_DELAY_MS = 5_000;
 export const readPendingTrackedSends = pendingChatSendStore.read;
 export const rememberPendingTrackedSend = pendingChatSendStore.remember;
 export const hasPendingTrackedSend = pendingChatSendStore.has;
@@ -1044,6 +1047,16 @@ export function isUnreadReply(key: string, m: ChatMsg): boolean {
     && !m.pending && !isNoiseForPreview(m)
     && !!(!isHeartbeatAckText(lastText(m.parts)) || m.parts.some(p => p.type === "canvas" || p.type === "page_artifact" || p.type === "html_attachment") || m.images?.length || m.files?.length);
 }
+export function latestUserIndex(messages: ChatMsg[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user" && !isInjectedPrompt(messages[i])) return i;
+  }
+  return -1;
+}
+export function isTurnReply(message: ChatMsg): boolean {
+  return message.role === "assistant" && !message.local && !message.automation
+    && !message.proactiveNoticeId && !message.backgroundReport;
+}
 export function latestUnreadReplyTime(key: string, messages: ChatMsg[]): number {
   return messages.reduce((latest, m) => isUnreadReply(key, m) ? Math.max(latest, m.ts ?? 0) : latest, 0);
 }
@@ -1051,6 +1064,7 @@ export function latestHistoryPreview(messages: ChatMsg[]): { text: string; ts: n
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if ((m.role !== "user" && m.role !== "assistant") || isNoiseForPreview(m)) continue;
+    if (m.agentGreeting) return { text: msgText(m), ts: m.ts ?? 0 };
     const raw = lastText(m.parts);
     const replyPart = m.role === "assistant" && /(?:注释|Annotation)\s*\d/iu.test(raw) ? lastTextPart(m.parts) : undefined;
     const text = stripPreviewMd(m.role === "user" ? readableAnnotationText(raw)
@@ -1305,6 +1319,15 @@ export function normalize(raw: any): ChatMsg {
   // assistant: split the content array into typed parts
   const content = raw?.content;
   const blocks = Array.isArray(content) ? content : content?.type === "attachment" ? [content] : null;
+  // Keep the canonical message ID for read state, pins and history. Only the
+  // native welcome event uses blank lines as bubble boundaries.
+  if (base.canonicalSourceEventId === "agent-greeting" && base.id === base.canonicalSourceEventId
+    && blocks?.length === 1 && blocks[0]?.type === "text" && typeof blocks[0].text === "string"
+    && blocks[0].text.includes("\n\n")) {
+    base.agentGreeting = true;
+    base.parts = blocks[0].text.split("\n\n").map((text: string) => ({ type: "text", text }));
+    return base;
+  }
   if (blocks) {
     for (const c of blocks) {
       const cc = c as { type?: string; id?: unknown; toolCallId?: unknown; text?: string; thinking?: string; toolName?: string; name?: string; arguments?: unknown; args?: unknown; input?: unknown; is_error?: boolean; durationS?: unknown; planEntries?: unknown; pluginAppCallId?: unknown };
@@ -1359,7 +1382,7 @@ export function normalize(raw: any): ChatMsg {
   if (role === "assistant" && watch?.kind === "condition_watch" && base.proactiveNoticeId) {
     const part = base.parts.find(p => p.type === "text" && typeof p.text === "string");
     if (part?.text) {
-      const presented = watchMessage(part.text, watch);
+      const presented = watchMessage(part.text, watch, raw.shoggoth.watchFiles);
       part.text = presented.text;
       base.watchDetails = presented.details;
     }
@@ -1566,8 +1589,7 @@ export function applyToolStream(prev: ChatMsg[], tools: ToolEntry[], thinking = 
   return [...out, { role: "assistant", parts: composePendingParts(tools, "", thinking, plan, prompts), pending: true }];
 }
 export function settlePendingAssistant(prev: ChatMsg[], liveSteps?: TurnStep[], nativeRunId?: string): ChatMsg[] {
-  const terminalSteps = liveSteps ? withoutPlanSteps(liveSteps)
-    .filter((step) => step.kind !== "user" && step.kind !== "final" && (step.kind !== "text" || step.activity))
+  const terminalSteps = liveSteps ? visibleTimelineSteps(liveSteps)
     .map((step) => ["running", "pending"].includes(step.status) ? { ...step, status: "aborted" as const } : step) : undefined;
   let boundary = -1;
   prev.forEach((message, index) => { if (message.role === "user") boundary = index; });
@@ -1846,14 +1868,16 @@ export function collapseErrorRuns(msgs: ChatMsg[]): ChatMsg[] {
 export function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   // A Page can be revised while the same Run is still streaming. History and
   // live output can both contain its publication events, even across a user
-  // input boundary. Select one revision per Run and Page for display.
+  // input boundary. Only fold drafts. Explicit sends may compare versions.
+  const keyFor = (runId: string, page: NativePageArtifactPart) =>
+    `${runId}\0${page.pageId}${page.segmentId?.startsWith("page-send:") ? `:${page.revision}` : ""}`;
   const latest = new Map<string, { revision: number; messageIndex: number; partIndex: number }>();
   let hasRevisions = false;
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== "assistant" || !message.nativeRunId) continue;
     for (const [partIndex, { pageArtifact }] of message.parts.entries()) {
       if (!pageArtifact) continue;
-      const key = `${message.nativeRunId}\0${pageArtifact.pageId}`;
+      const key = keyFor(message.nativeRunId, pageArtifact);
       const previous = latest.get(key);
       if (previous) hasRevisions = true;
       if (!previous || pageArtifact.revision >= previous.revision) {
@@ -1865,7 +1889,7 @@ export function latestPageRevisions(messages: ChatMsg[]): ChatMsg[] {
   return messages.map((message, messageIndex) => {
     if (message.role !== "assistant" || !message.nativeRunId) return message;
     const parts = message.parts.filter(({ pageArtifact }, partIndex) => {
-      const publication = pageArtifact && latest.get(`${message.nativeRunId}\0${pageArtifact.pageId}`);
+      const publication = pageArtifact && latest.get(keyFor(message.nativeRunId!, pageArtifact));
       return !publication || (publication.messageIndex === messageIndex && publication.partIndex === partIndex);
     });
     return parts.length === message.parts.length ? message : { ...message, parts };
@@ -2011,8 +2035,7 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
   const nativePending = (m: ChatMsg) => !!observedRun && m.nativeRunId === observedRun && m.pending === true;
   const isBoundary = (x: ChatMsg) => x.role === "user" || !!x.divider || (!!x.notice && !inlineCompaction(x)) || !!x.proactiveNoticeId || !!x.backgroundReport
     || x.local === true || (x.pending === true && !nativePending(x));
-  const isProcessPart = (p: Part) => p.type === "thinking" || p.type === "toolCall" || p.type === "toolResult" || p.type === "plan"
-    || (p.type === "text" && p.activity === true);
+  const isProcessPart = (p: Part) => p.type === "thinking" || p.type === "toolCall" || p.type === "toolResult" || p.type === "plan";
   const out: ChatMsg[] = [];
   const trackCalls = (open: Set<string>, message: ChatMsg) => {
     for (const part of message.parts) if (part.toolCallId) {
@@ -2060,22 +2083,7 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
     const live = !!snapshot && snapshot.status !== "done" && snapshot.status !== "error" && seg.some(nativePending);
     // 带上「这个 part 属于哪条消息」的时间戳,供下面推算耗时(R350)。
     const partSeq: (TimelinePartLike & { ts?: number })[] = [];
-    const interactionProgress = new Set<string>();
-    let latestProgressId: string | undefined;
-    let followsInput = false;
     for (const sm of seg) {
-      if (sm.role === "user") {
-        if (sm.promptResponse && latestProgressId) interactionProgress.add(latestProgressId);
-        latestProgressId = undefined;
-        followsInput = true;
-      }
-      if (sm.role === "assistant" && sm.promptRequestId && latestProgressId) interactionProgress.add(latestProgressId);
-      for (const part of sm.parts) {
-        if (part.type !== "text" || !part.activity || !part.segmentId) continue;
-        latestProgressId = `progress:${part.segmentId}`;
-        if (followsInput) interactionProgress.add(latestProgressId);
-        followsInput = false;
-      }
       if (inlineCompaction(sm)) {
         partSeq.push({ type: "contextCompacted", segmentId: sm.id, ts: sm.ts });
       } else if (!snapshot || (!sm.pending && (!sm.keepLiveLayout || sm.id || sm.canonicalSourceEventId))) {
@@ -2084,8 +2092,7 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
     }
     // A stopped turn can have both older history and a retained live snapshot.
     const settledSnapshot = seg.flatMap((message) => message.parts).find((part) => part.type === "timeline" && part.steps?.length);
-    const observed = (snapshot?.steps ?? settledSnapshot?.steps ?? []).filter(step => !["user", "final", "plan"].includes(step.kind)
-      && (step.kind !== "text" || step.activity))
+    const observed = visibleTimelineSteps(snapshot?.steps ?? settledSnapshot?.steps ?? [])
       .map(step => !live && ["running", "pending"].includes(step.status) ? { ...step, status: "aborted" as const } : step);
     if ((!partSeq.length && !observed.length) || !seg.some(sm => sm.role === "assistant" && !sm.notice)) {
       out.push(...seg);
@@ -2111,14 +2118,6 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
     const recoveredSteps = snapshot || settledSnapshot ? stepsFromParts(partSeq, { live }) : undefined;
     const steps = recoveredSteps ? mergeObservedTurnSteps(recoveredSteps, observed)
       : stepsFromParts(partSeq);
-    const foldedProgress = activityOnlyProgress(steps, interactionProgress);
-    const processSteps = (items: TurnStep[]) => items.filter(step => step.kind !== "text" || foldedProgress.has(step.id));
-    const isFoldedProgress = (part: Part) => part.type === "text" && part.activity && part.segmentId
-      && foldedProgress.has(`progress:${part.segmentId}`);
-    const foldedSourceIds = foldedProgress.size ? seg.flatMap(message => message.parts.flatMap(part => {
-      const id = part.sourceEventId ?? message.id;
-      return id && isFoldedProgress(part) ? [id] : [];
-    })) : [];
     // Legacy transports may only have message times. Use the input and reply
     // at the boundaries of this same turn, never the first and last tool.
     const reply = seg.at(-1);
@@ -2135,13 +2134,11 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
     let attached = false;
     for (const sm of seg) {
       if (sm.role === "toolResult" || inlineCompaction(sm)) continue; // 内容已进 steps
-      const rest = sm.parts.filter(p => p.type === "text" ? !isFoldedProgress(p)
-        : !isProcessPart(p) && (!(snapshot || settledSnapshot) || p.type !== "timeline"));
+      const rest = sm.parts.filter(p => !isProcessPart(p) && (!(snapshot || settledSnapshot) || p.type !== "timeline"));
       if (!attached && sm.role === "assistant") {
         out.push({ ...sm, turnStartId,
-          ...(foldedSourceIds.length ? { sourceEventIds: [...new Set([...(sm.sourceEventIds ?? []), ...foldedSourceIds])] } : {}),
-          parts: [{ type: "timeline", steps: processSteps(steps), liveTimeline: live, turnTiming: timing,
-          recoveredSteps: live && recoveredSteps ? processSteps(recoveredSteps) : undefined,
+          parts: [{ type: "timeline", steps, liveTimeline: live, turnTiming: timing,
+          recoveredSteps: live ? recoveredSteps : undefined,
           ...(sm.nativeRunId ? { segmentId: `native-activity:${sm.nativeRunId}` } : {}) }, ...rest] });
         attached = true;
       } else if (rest.length || sm.images?.length || sm.files?.length) {
@@ -2154,7 +2151,7 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
   // 内存里 → 工具数吻合时,把线程里最后一条 timeline 换成富数据版(user/final/text
   // 步滤掉,与吸收版口径一致)。数目不吻合(转录截断/口径漂移)就保持降级,不硬贴。
   if (lastLiveSteps?.length) {
-    const rich = withoutPlanSteps(lastLiveSteps).filter((s) => s.kind !== "user" && s.kind !== "final" && s.kind !== "text");
+    const rich = visibleTimelineSteps(lastLiveSteps);
     const richTools = rich.filter((s) => s.kind === "tool").length;
     if (richTools > 0) {
       for (let j = out.length - 1; j >= 0; j--) {
@@ -2162,7 +2159,6 @@ export function absorbTurnTimelines(msgs: ChatMsg[], lastLiveSteps?: TurnStep[],
         if (ti < 0) continue;
         if (out[j].nativeRunId) break; // Native activity is reconciled only with its exact Run.
         const absorbed = out[j].parts[ti].steps ?? [];
-        if (absorbed.some(step => step.activity)) break;
         if (absorbed.filter((s) => s.kind === "tool").length === richTools) {
           const parts = out[j].parts.slice();
           parts[ti] = { ...parts[ti], steps: rich };
@@ -2211,9 +2207,11 @@ export function quoteTextOfParts(parts: Part[], group: Group): string {
 }
 export function messageExcerptSource(scope: string | null | undefined, message: ChatMsg, part: Part, index: number): ExcerptSource | undefined {
   if (!scope || message.local || !["user", "assistant"].includes(message.role)) return;
-  const canonical = part.sourceEventId ?? message.canonicalSourceEventId;
+  // Reports posted back to this thread contain Pages published in a different session.
+  const partEvent = message.backgroundReport ? undefined : part.sourceEventId;
+  const canonical = partEvent ?? message.canonicalSourceEventId;
   const eventId = canonical ?? message.id ?? message.actionId;
-  if (eventId) return { scope, eventId, part: part.sourceEventId ? 0 : index, background: !!canonical && !message.pending };
+  if (eventId) return { scope, eventId, part: partEvent ? 0 : index, background: !!canonical && !message.pending };
 }
 
 
@@ -2401,21 +2399,29 @@ export function hasMediaLinkCandidate(text: string | undefined): text is string 
 export function keyThreadGroups(groups: ReturnType<typeof keyedChatGroups<Group>>, htmlPolicy: HtmlArtifactPolicy = "source") {
   return groups.map(group => {
     const messages = keyedChatMessages(group.item.msgs).map(message => {
-      const preview = htmlPolicy !== "source" && message.item.role === "assistant"
+      const preview = htmlPolicy !== "source" && message.item.role === "assistant" && !message.item.agentGreeting && !message.item.watchDetails?.quotedBody
         && !message.item.local && !isErrorTurn(message.item);
       const parts = keyedChatChildren(message.item, "part", message.item.parts).map(part => ({ ...part,
         htmlAttachment: preview ? part.item.htmlAttachment : undefined,
         htmlLayout: preview && part.item.type === "text" && part.item.text ? separateChatHtmlCards(part.item.text) : null,
         annotations: group.item.annotations.sent.get(part.item),
         replyNotes: group.item.annotations.replies.get(part.item) }));
+      // Put a task on the last reply paragraph, even when files or tool results follow.
+      const anchor = trackingAnchor(message.item);
+      const trackingPart = anchor ? parts.filter(p => p.item.type === "text" && (p.htmlLayout?.prose ?? p.item.text)?.trim()
+        && !p.annotations && !p.item.segmentId?.endsWith(":terminal-error")).at(-1)?.item : undefined;
       return {
         ...message,
+        anchor, trackingPart,
         images: message.item.images?.length ? keyedChatChildren(message.item, "image", message.item.images) : [],
         files: message.item.files?.length ? keyedChatChildren(message.item, "file", message.item.files) : [],
         parts,
-        publishedFileParts: message.item.role === "assistant" && !message.item.pending && !message.item.local
+        publishedFileParts: message.item.role === "assistant" && !message.item.agentGreeting && !message.item.pending && !message.item.local
           && !message.item.isError && message.item.stopReason !== "error"
-          ? message.item.parts.flatMap(part => part.type === "text" && hasMediaLinkCandidate(part.text) ? [part.text] : []) : [],
+          ? message.item.parts.flatMap(part => {
+            const text = message.item.watchDetails?.quotedBody?.intro ?? part.text;
+            return part.type === "text" && hasMediaLinkCandidate(text) ? [text] : [];
+          }) : [],
       };
     });
     return { ...group, messages };

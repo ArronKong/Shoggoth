@@ -84,6 +84,7 @@ export interface UseChatGatewayEventsParams {
   gatewayContractRef: any;
   execApprovals: any;
   setGatewayContract: any;
+  setWatchPrompts: any;
   sessionsRefreshTimerRef: any;
   questionEventEpochRef: any;
   pendingPromptsRef: any;
@@ -178,6 +179,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
     gatewayContractRef,
     execApprovals,
     setGatewayContract,
+    setWatchPrompts,
     sessionsRefreshTimerRef,
     questionEventEpochRef,
     pendingPromptsRef,
@@ -310,6 +312,7 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
         subagentActivity.connect(null);
         execApprovals.connect(null);
         setGatewayContract(null);
+        setWatchPrompts([]);
         setConnected(false);
         if (!closed) retryTimer = setTimeout(connect, 3000);
       };
@@ -530,6 +533,19 @@ export function useChatGatewayEvents(params: UseChatGatewayEventsParams): void {
         // 同时复查连通状态：分批启动的后端刚从 starting 翻成 connected，靠这次探测
         // 让灰点立刻转绿，不必等 15s 轮询。
         void refreshStatusRef.current?.();
+        return;
+      }
+      if (f.type === "event" && f.event === "watch.interaction") {
+        const { sessionKey, runId, state, prompt, requestId } = f.payload ?? {};
+        if (typeof sessionKey !== "string" || typeof runId !== "string") return;
+        if (state === "prompt" && prompt?.version === 1 && prompt.runId === runId
+          && typeof prompt.requestId === "string" && Array.isArray(prompt.fields)) {
+          const id = JSON.stringify([sessionKey, runId, prompt.requestId]);
+          setWatchPrompts((entries: any[]) => [...entries.filter(entry => entry.id !== id), { ...prompt, sessionKey, id }]);
+        } else if (state === "promptExpire" && typeof requestId === "string") {
+          const id = JSON.stringify([sessionKey, runId, requestId]);
+          setWatchPrompts((entries: any[]) => entries.filter(entry => entry.id !== id));
+        }
         return;
       }
       if (f.type === "event" && f.event === "chat.operation.accepted") {

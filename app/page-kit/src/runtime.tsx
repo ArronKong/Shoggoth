@@ -6,6 +6,7 @@ import { installDocumentScrollbars } from "../../manage-ui/src/lib/documentScrol
 import { BRAND_PADDING, EXPORT_LABEL, EXPORT_STAMP_META, STAMP_FONT, exportBrandSrc, loadStampFont } from "./exportBrand";
 import { PageLiveSources } from "./components/LiveSources";
 import { PageChecklists } from "./components/Checklist";
+import { connectPageSelection } from "./pageSelection";
 import { exportPageJpg } from "./exportJpg";
 import * as PageSdk from "./index";
 import { PageHostContext } from "./theme";
@@ -101,6 +102,7 @@ function SandboxShell({
 
   useEffect(() => {
     if (standalone) return;
+    let closeSelection: (() => void) | undefined;
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
       if (!data || typeof data !== "object") return;
@@ -110,6 +112,10 @@ function SandboxShell({
         setWidthOverride(data.width ?? null);
       } else if (data.type === "shoggoth-page:assets" && data.assets && typeof data.assets === "object") {
         setAssets(data.assets as Record<string, string>);
+      } else if (data.type === "shoggoth-page:selection" && event.source === window.parent
+        && !target.hasAttribute("data-spk-thumbnail") && event.ports.length === 1) {
+        closeSelection?.();
+        closeSelection = connectPageSelection(target, event.ports[0]);
       } else if (data.type === "shoggoth-page:export-jpg" && event.source === window.parent
         && !target.hasAttribute("data-spk-thumbnail") && event.ports.length === 1) {
         const port = event.ports[0];
@@ -124,7 +130,10 @@ function SandboxShell({
     };
     window.addEventListener("message", onMessage);
     window.parent?.postMessage({ type: "shoggoth-page:ready" }, "*");
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      closeSelection?.();
+      window.removeEventListener("message", onMessage);
+    };
   }, [standalone, target]);
 
   const onExternalLink = standalone

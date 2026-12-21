@@ -38,6 +38,7 @@ export interface UseChatSendRecoveryParams {
   activeKeyRef: any;
   tRef: any;
   setToast: any;
+  setError: any;
   liveTimelinesRef: any;
   timelineFeed: any;
   updateSessionMessages: any;
@@ -80,6 +81,7 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
     activeKeyRef,
     tRef,
     setToast,
+    setError,
     liveTimelinesRef,
     timelineFeed,
     updateSessionMessages,
@@ -285,7 +287,7 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
   }, [send, markInFlight, loadHistory, backendOfSession, timelineFeed, updateSessionMessages, replacePendingPrompts, clearNativeStop]);
   verifyTrackedSendRef.current = verifyPendingTrackedSends;
 
-  const requestNativeStop = useCallback(async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<void> {
+  const requestNativeStop = useCallback(async function checkStop(target: PendingNativeChatStop, observeOnly: boolean): Promise<"failed" | void> {
     const { key, backendId, ...identity } = target;
     if (nativeStopsRef.current.get(key) !== target || stopRequestsRef.current.has(key)
       || backendOfSession(key) !== backendId || !sessionSupportsDurableStop(key)) return;
@@ -316,7 +318,17 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
         if (activeKeyRef.current === key) setSending(false);
       }
       if (activeKeyRef.current === key) void loadHistory(key, { refresh: true });
-    } catch {
+    } catch (error) {
+      // Only a definite rejection of the initial action permits another Stop.
+      const failure = error as { requestNotSent?: boolean; receiptUncertain?: boolean; code?: string };
+      if (!observeOnly && !failure?.receiptUncertain
+        && (failure?.requestNotSent || failure?.code === "WORK_RUN_CONTROL_MISMATCH")
+        && clearNativeStop(target)) {
+        setError({ sessionKey: key, stopFailed: true, message: tRef.current("chat.stopFailed", {
+          msg: tRef.current(failure.requestNotSent ? "chat.notConnected" : "chat.stopTargetUnavailable"),
+        }) });
+        return "failed";
+      }
       // A failed transport response does not prove the original turn stopped.
       // Keep its identity for a live terminal event, reconnect or manual check.
     } finally {
@@ -324,7 +336,7 @@ export function useChatSendRecovery(params: UseChatSendRecoveryParams) {
       if (!observeOnly && nativeStopsRef.current.get(key) === target) void checkStop(target, true);
     }
   }, [send, backendOfSession, sessionSupportsDurableStop, clearNativeStop, verifyPendingTrackedSends, markInFlight, timelineFeed,
-    updateSessionMessages, replacePendingPrompts, loadHistory]);
+    updateSessionMessages, replacePendingPrompts, loadHistory, setError]);
 
   return {
     verifyPendingTrackedSends,

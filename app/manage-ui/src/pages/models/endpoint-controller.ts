@@ -4,6 +4,7 @@ import {
   saveCustomEndpoint,
   validateCustomEndpoint,
 } from "../../api/client";
+import { endpointDefaults } from "../../lib/shoggothProvider";
 import type {
   CustomEndpoint,
   CustomEndpointInput,
@@ -80,6 +81,7 @@ export interface EndpointController {
   readonly backend: string;
   /** Public snapshot identity; include the profile when the endpoint list is scoped. */
   readonly cacheKey?: string;
+  suggestCreationDefaults?(baseUrl: string, endpoints: CustomEndpoint[]): { id: string; name: string };
   adoptSnapshot?(snapshot: CustomEndpointsSnapshot): void;
   list(signal?: AbortSignal): Promise<CustomEndpointsSnapshot>;
   validate(
@@ -229,6 +231,7 @@ export function createShoggothEndpointController(profile?: string): EndpointCont
   return {
     backend,
     cacheKey: `models:endpoints:${backend}:${profile ?? ""}`,
+    suggestCreationDefaults: endpointDefaults,
     list: (signal) => withAbortSignal(signal, () => listCustomEndpoints(backend, profile)),
     validate: (input, signal) => validateCustomEndpoint(backend, profile, input, signal),
     async save(input, session) {

@@ -811,6 +811,7 @@ class OpenClawBackend extends AgentBackend {
         create: true, update: true, remove: true, archive: false, restore: false, readStates: false,
       },
       surfaces: {
+        userCognition: true, userCognitionProjection: true,
         chat: true,
         agentModelCatalog: true,
         optimisticHistory: true,
@@ -826,6 +827,7 @@ class OpenClawBackend extends AgentBackend {
         oauth: true,
         oauthAccountQuota: true,
         dashboardRuns: false,
+        dashboardDesign: false,
         agentHarness: false,
         cron: { kind: "openclaw" },
         kanban: { kind: "workboard" },

@@ -11,6 +11,9 @@ import ChatToast,{ type ChatToastNotice } from "../../components/ChatToast";
 import { ChatPopupContainerContext } from "../../components/ChatPopupContainerContext";
 import ChatResponseMetadata from "../ChatResponseMetadata";
 import { displayExcerptText } from "../../lib/chatAnnotations";
+import { excerptAttributes } from "../../lib/chatExcerpts";
+import { IconChevronDown, IconChevronRight, IconClose, IconRefresh } from "../../components/ActionIcons";
+import { IconSend, IconPlus } from "../chatIcons";
 import type { BackgroundTaskConversationProps } from "../chat-background-task/BackgroundTaskModal";
 import { connectBackgroundChat,type BackgroundChatConnection,type BackgroundChatEvent } from "../chat-background-task/backgroundTaskChat";
 import { formatReasoningMarkdown, type HtmlArtifactPolicy } from "../../lib/markdown";
@@ -49,8 +52,7 @@ mergeLiveText
 } from "../../lib/chatBackend";
 import { usePageCache } from "../../lib/usePageCache";
 import ChatFileButton from "../../components/ChatFileButton";
-import WatchMessageAttribution from "../WatchMessageAttribution";
-import { FollowUpNotice, TrackingCards, trackingAnchor } from "../ChatFollowUpContext";
+import { FollowUpNotice, TrackingCards } from "../ChatFollowUpContext";
 import { ChatMessageContextMenu,ChatTaskDetailsButton,IconCopy,IconPin,IconQuote,IconTrash,MESSAGE_DELETION_ENABLED,MESSAGE_PINNING_ENABLED } from "../ChatMessageActions";
 import type {
 ChatCanvasWidgetPart,AgentArtifactsResult,
@@ -261,7 +263,7 @@ export function Card({
         <span className="chat-card__ico">{icon}</span>
         <span className="chat-card__name">{name}</span>
         {status && <span className="chat-card__status">{status}</span>}
-        {expandable && <span className="chat-card__chevron">›</span>}
+        {expandable && <IconChevronRight className="chat-card__chevron" size={14} />}
       </button>
       {open && expandable && (
         <div className="chat-card__bodywrap">
@@ -346,7 +348,7 @@ export function InjectedRow({ text }: { text: string }) {
       >
         <span className="chat-sysline__ico">⚙</span>
         <span className="chat-sysline__text">{head.length > 96 ? `${head.slice(0, 96)}…` : head}</span>
-        <span className="chat-sysline__chev">{open ? "▾" : "▸"}</span>
+        {open ? <IconChevronDown className="chat-sysline__chev" size={12} /> : <IconChevronRight className="chat-sysline__chev" size={12} />}
       </button>
       {open && (
         <ChatMarkdown
@@ -358,16 +360,8 @@ export function InjectedRow({ text }: { text: string }) {
   );
 }
 
-export function IconRetry() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />
-    </svg>
-  );
-}
-
 // header tools + composer icons (Figma 6377:264 — drawn to match, wired only where the feature exists)。
-// 与沉浸模式共用的那批（Send/Clip/Search/Clock/Archive/Mic/Command/Stop/Pencil）在 ./chatIcons.tsx。
+// 与沉浸模式共用的那批（Send/Clip/Search/Clock/Mic/Command/Stop/Pencil）在 ./chatIcons.tsx。
 export function IconBulb() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -408,8 +402,15 @@ export function IconFork() {
 
 // Per-command icons for the slash palette. The keys mirror OpenClaw's icon names
 // (slash-commands.ts COMMAND_ICON_OVERRIDES); unknown keys fall back to a terminal
-// glyph. One <svg> wrapper, body switched by key, to avoid 16 separate components.
+// glyph. Reuse the shared actions and keep command-specific artwork here.
 export function SlashIcon({ name }: { name: string }) {
+  switch (name) {
+    case "refresh": return <IconRefresh />;
+    case "plus": return <IconPlus />;
+    case "trash": return <IconTrash />;
+    case "x": return <IconClose />;
+    case "send": return <IconSend />;
+  }
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       {slashIconBody(name)}
@@ -420,14 +421,8 @@ export function slashIconBody(name: string) {
   switch (name) {
     case "stop":
       return <rect x="6" y="6" width="12" height="12" rx="2" />;
-    case "refresh":
-      return <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />;
-    case "plus":
-      return <path d="M12 5v14M5 12h14" />;
     case "loader":
       return <path d="M12 3v3M12 18v3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M3 12h3M18 12h3M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" />;
-    case "trash":
-      return <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13a1 1 0 001 1h8a1 1 0 001-1l1-13" />;
     case "brain":
       return <path d="M12 5a3 3 0 00-5 2 3 3 0 00-1.5 5.5A3 3 0 008 18a3 3 0 004 1.5M12 5a3 3 0 015 2 3 3 0 011.5 5.5A3 3 0 0116 18a3 3 0 01-4 1.5M12 5v14" />;
     case "zap":
@@ -444,10 +439,6 @@ export function slashIconBody(name: string) {
       return <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />;
     case "monitor":
       return <path d="M4 5h16v11H4zM9 20h6M12 16v4" />;
-    case "x":
-      return <path d="M6 6l12 12M18 6L6 18" />;
-    case "send":
-      return <path d="M4 12l16-8-6 16-3-7-7-1z" />;
     case "terminal":
     default:
       return <path d="M5 7l4 4-4 4M12 15h7" />;
@@ -466,10 +457,12 @@ export function renderChatHtmlCards(parts: ReturnType<typeof keyThreadGroups>[nu
   });
 }
 
-export function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, nestedBackdrop?: boolean) {
-  return parts.flatMap(({ item, key }) => item.type === "page_artifact" && item.pageArtifact
+export function renderPageArtifactCards(parts: readonly { item: Part; key: string }[], previewScope: string, message: ChatMsg,
+  excerptScope?: string | null, nestedBackdrop?: boolean) {
+  return parts.flatMap(({ item, key }, index) => item.type === "page_artifact" && item.pageArtifact
     ? [<Suspense key={key} fallback={null}>
-      <ChatPageArtifact part={item.pageArtifact} previewScope={previewScope} nestedBackdrop={nestedBackdrop} />
+      <ChatPageArtifact part={item.pageArtifact} previewScope={previewScope} nestedBackdrop={nestedBackdrop}
+        excerptSource={messageExcerptSource(excerptScope, message, item, index)} />
     </Suspense>]
     : []);
 }
@@ -528,7 +521,6 @@ export const ChatThreadView = memo(function ChatThreadView({
 }: ChatThreadViewProps) {
   const livePending = liveTurn?.pending;
   const pagePreviewScope = JSON.stringify([activeBackend, activeKey]);
-  const openPublishedMedia = useCallback((src: string, kind: ChatLightboxMedia["kind"]) => setLightbox?.({ src, kind }), [setLightbox]);
   return keyedThreadGroups.map(({ item: g, key: groupRenderKey, messages: keyedMessages }) => {
     if (g.msgs.length === 1 && g.msgs[0].divider) {
       const d = g.msgs[0].divider;
@@ -616,8 +608,9 @@ export const ChatThreadView = memo(function ChatThreadView({
           <div className="chat-group__stack">
             {/* display:contents 包装不产生盒子（stack 的 flex/gap 不受影响），
                 只为右键菜单提供 data-mi 落点定位（R154 按气泡引用） */}
-            {keyedMessages.map(({ item: m, key: messageRenderKey, images: keyedImages, files: keyedFiles, parts: keyedParts, publishedFileParts }, mi) => (
+            {keyedMessages.map(({ item: m, key: messageRenderKey, images: keyedImages, files: keyedFiles, parts: keyedParts, publishedFileParts, anchor, trackingPart }, mi) => (
               <div key={messageRenderKey} data-mi={mi} data-message-key={messageRenderKey} data-chat-message-id={m.actionId}
+                data-agent-greeting={m.agentGreeting ? (keyedThreadGroups.length === 1 && g.msgs.length === 1 ? "opening" : "history") : undefined}
                 data-chat-reply-message={latestReplyMessages?.has(m) || undefined} style={{ display: "contents" }}>
                 {m.images?.length ? (
                   <div className="chat-att-row">
@@ -625,10 +618,11 @@ export const ChatThreadView = memo(function ChatThreadView({
                       <img
                         key={imageRenderKey}
                         className="chat-att-thumb"
+                        data-chat-image
                         src={src}
                         alt=""
                         onContextMenu={e => openMenu?.(e, g, undefined, messageImage(m, src, imageIndex))}
-                        onClick={() => setLightbox?.({ src, kind: "image" })}
+                        onClick={event => setLightbox?.({ src, kind: "image", trigger: event.currentTarget })}
                       />
                     ))}
                   </div>
@@ -683,6 +677,9 @@ export const ChatThreadView = memo(function ChatThreadView({
                   </div>
                 )}
                 {keyedParts.map(({ item: p, key: k, annotations, replyNotes, htmlLayout }, pi) => {
+                // Agent names are literal text, even if they look like Markdown.
+                if (m.agentGreeting) return <div key={k} className="chat-bubble" data-qp={pi} data-selectable-text
+                  {...excerptAttributes(messageExcerptSource(excerptScope, m, p, pi))}>{p.text}</div>;
                 const visibleText = htmlLayout?.prose ?? p.text;
                 if (htmlLayout && !visibleText && !m.watchDetails) return null;
                 if (p.type === "timeline") {
@@ -836,14 +833,12 @@ export const ChatThreadView = memo(function ChatThreadView({
                   );
                 }
                 if (m.watchDetails && p === m.parts.find(part => part.type === "text")) {
-                  return <Fragment key={k}>
-                    <div className="chat-bubble" data-qp={pi}>
-                      {visibleText && <ChatMarkdown className="chat-md" text={visibleText} replyNotes={replyNotes}
-                        excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
-                      {!m.watchDetails.cardKind && <WatchMessageAttribution details={m.watchDetails} />}
-                    </div>
+                  const intro = m.watchDetails.quotedBody?.intro ?? visibleText;
+                  return <div key={k} className="chat-bubble" data-watch-bubble="" data-qp={pi}>
+                    {intro && <ChatMarkdown className="chat-md" text={intro} replyNotes={replyNotes}
+                      excerptSource={messageExcerptSource(excerptScope, m, p, pi)} />}
                     <FollowUpNotice details={m.watchDetails} noticeId={m.proactiveNoticeId} />
-                  </Fragment>;
+                  </div>;
                 }
                 if (!p.text?.trim()) return null;
                 // System-injected automation prompt (cron/heartbeat envelope) →
@@ -880,6 +875,19 @@ export const ChatThreadView = memo(function ChatThreadView({
                   m.role === "assistant"
                     ? extractAgentMedia(visibleText ?? "", imageContext)
                     : { text: p.text, srcs: [] as string[] };
+                const bubbleClass = `chat-bubble${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`;
+                const renderReply = (cards: ReactNode) => {
+                  const text = media.text.trim() ? (
+                    <ChatMarkdown
+                      className={cards ? "chat-md" : `${bubbleClass} chat-md`}
+                      data-qp={pi}
+                      excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={media.text} replyNotes={replyNotes}
+                      inspirationSources={p.inspirationCitations}
+                      htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
+                    />
+                  ) : null;
+                  return cards ? <div className={bubbleClass} data-watch-bubble="" data-qp={pi}>{text}{cards}</div> : text;
+                };
                 return (
                   <Fragment key={k}>
                     {media.srcs.length ? (
@@ -888,37 +896,32 @@ export const ChatThreadView = memo(function ChatThreadView({
                           <img
                         key={mediaRenderKey}
                         className="chat-att-thumb"
+                        data-chat-image
                         src={src}
                         alt=""
-                        onClick={() => setLightbox?.({ src, kind: "image" })}
+                        onClick={event => setLightbox?.({ src, kind: "image", trigger: event.currentTarget })}
                       />
                         ))}
                       </div>
                     ) : null}
-                    {media.text.trim() ? (
-                      <ChatMarkdown
-                        className={`chat-bubble chat-md${messageRenderKey === latestUserMessageKey ? " is-latest-send" : ""}${latestAssistantMessageKeys?.has(messageRenderKey) ? " is-latest-reply" : ""}${m.keepLiveLayout ? " is-streamed-reply" : ""}`}
-                        data-qp={pi} /* R154：右键引用按这条气泡取文 */
-                        excerptSource={messageExcerptSource(excerptScope, m, p, pi)} text={media.text} replyNotes={replyNotes}
-                        inspirationSources={p.inspirationCitations}
-                        htmlArtifactPolicy={m.role === "assistant" ? activeLegacyHtmlPolicy : "source"}
-                      />
-                    ) : null}
+                    {anchor && p === trackingPart ? <TrackingCards anchor={anchor}>{renderReply}</TrackingCards> : renderReply(null)}
                   </Fragment>
                 );
                 })}
                 {renderChatHtmlCards(keyedParts, activeLegacyHtmlPolicy, activeBackend, nestedPageReader)}
-                {setLightbox && publishedFileParts.length > 0 && (
-                  <ChatPublishedMedia markdownParts={publishedFileParts} onOpen={openPublishedMedia} />
+                {setLightbox && (publishedFileParts.length > 0 || !!m.watchDetails?.files?.length) && (
+                  <ChatPublishedMedia markdownParts={publishedFileParts} attachments={m.watchDetails?.files} onOpen={setLightbox} />
                 )}
-                {m.nativeRunId && <TrackingCards anchor={trackingAnchor(m)} />}
+                {anchor && !trackingPart && <TrackingCards anchor={anchor}>
+                  {cards => cards && <div className="chat-bubble" data-watch-bubble="">{cards}</div>}
+                </TrackingCards>}
                 {renderGroupContinuation?.(m)}
               </div>
             ))}
             {g === liveTurn?.group && liveBubble && <ChatLiveActivityBubble className="chat-bubble" {...liveBubble} />}
             {/* The publication event can precede the final answer in the transcript. */}
-            {keyedMessages.map(({ key, parts }, mi) => {
-              const cards = renderPageArtifactCards(parts, pagePreviewScope, nestedPageReader);
+            {keyedMessages.map(({ item, key, parts }, mi) => {
+              const cards = renderPageArtifactCards(parts, pagePreviewScope, item, excerptScope, nestedPageReader);
               return cards.length ? <div key={key} data-mi={mi} style={{ display: "contents" }}>{cards}</div> : null;
             })}
           </div>
@@ -939,7 +942,7 @@ export const ChatThreadView = memo(function ChatThreadView({
                 disabled={sending}
                 onClick={() => retryErrorGroup(g)}
               >
-                <IconRetry />
+                <IconRefresh />
               </button>
             )}
             {!recovery && !last.pending && isErrorTurn(last) && offersCompactContext(last) && compactContext && (
@@ -1084,8 +1087,13 @@ export function updateChatThreadRun(previous: ChatThreadRun, { event, payload }:
     live.text = "";
     live.nativeReply = undefined;
     live.finalReply = undefined;
-    if (!state.recent.some(item => item.nativeRunId === id && msgText(item) === text)) {
-      live.recent = [...state.recent.slice(-49), { ...canonical, nativeRunId: canonical.nativeRunId ?? id, interimReply: true }];
+    // This buffer belongs to one run. Replayed segments share an ID, but
+    // distinct progress messages can have identical wording.
+    const replay = state.recent.some(item => item.nativeRunId === id && (progress?.segmentId
+      ? item.parts.some(part => part.activity && part.segmentId === progress.segmentId)
+      : msgText(item) === text));
+    if (!replay) {
+      live.recent = [...state.recent, { ...canonical, nativeRunId: canonical.nativeRunId ?? id, interimReply: true }];
     }
     step = { kind: "interim", text, activity: progress?.activity, activityId: progress?.segmentId };
   } else if (kind === "final" || kind === "aborted" || kind === "error") {
@@ -1124,7 +1132,7 @@ export function projectThreadRun(normalized: ChatMsg[], run: ChatThreadRun, timi
   for (const group of groups) for (const message of group.msgs) {
     const owner = activityOwnerOf(message);
     const part = message.parts.find(part => part.type === "timeline" && part.steps?.length);
-    if (part?.steps) owners.set(owner, { steps: visibleTimelineSteps(part.steps, true), runId: message.nativeRunId, timing: part.turnTiming,
+    if (part?.steps) owners.set(owner, { steps: visibleTimelineSteps(part.steps), runId: message.nativeRunId, timing: part.turnTiming,
       live: part.liveTimeline });
     if (!message.pending && group.role !== "user" && message.parts.some(part => part.type === "text" && !part.activity && part.text?.trim()))
       footerGroups.set(owner, group);
@@ -1134,7 +1142,7 @@ export function projectThreadRun(normalized: ChatMsg[], run: ChatThreadRun, timi
     ? chatRunWaitActivity(run.wait) : undefined;
   const activity = livePending && !livePending.finalReplyStreaming ? {
     steps: withStartupWait(owners.get(activityOwnerOf(livePending))?.steps
-      ?? visibleTimelineSteps(run.timeline.steps, true), maintenanceWait), runId, live: true, timing,
+      ?? visibleTimelineSteps(run.timeline.steps), maintenanceWait), runId, live: true, timing,
   } : undefined;
   const keyed = keyedChatGroups(groups).map(group => turnKey && group.item === pendingGroup
     ? { ...group, key: `group:live-activity:${turnKey}` } : group);
@@ -1174,7 +1182,7 @@ export function useChatMarkdownImages(setLightbox: (value: ChatLightboxMedia) =>
       const image = (event.target as HTMLElement)?.closest?.("img.markdown-inline-image") as HTMLImageElement | null;
       if (image) {
         event.preventDefault();
-        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image" });
+        if (image.complete && image.naturalWidth > 0) setLightbox({ src: image.src, kind: "image", trigger: image });
         return;
       }
     };
@@ -1266,6 +1274,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
     const textKey = (item: ChatMsg, text: string) => `${item.nativeRunId ?? ""}:\0${text.trim()}`;
     const savedText = new Set<string>();
     const savedSourceIds = new Set<string>();
+    const savedProgressIds = new Set<string>();
     const terminalKey = (item: ChatMsg) => item.nativeRunId && item.errorCode
       ? `${item.nativeRunId}\0${item.errorCode}` : undefined;
     const seenErrors = new Set<string>();
@@ -1278,6 +1287,7 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
       for (const part of item.parts) {
         if (part.type === "text") savedText.add(textKey(item, part.text ?? ""));
         if (part.sourceEventId) savedSourceIds.add(part.sourceEventId);
+        if (history && item.nativeRunId === run.id && part.activity && part.segmentId) savedProgressIds.add(part.segmentId);
       }
     }
     const nativeReplyParts = (item: ChatMsg) => item.parts.filter(part => {
@@ -1297,6 +1307,8 @@ export function BackgroundTaskConversation({ sessionKey, taskId, detail, briefId
         return [item];
       }
       if (item.parts.some(part => part.pageArtifact)) return [{ ...item, parts: nativeReplyParts(item) }];
+      const progressId = item.interimReply && item.parts.find(part => part.activity)?.segmentId;
+      if (progressId && savedProgressIds.size) return savedProgressIds.has(progressId) ? [] : [item];
       return savedText.has(textKey(item, msgText(item))) ? [] : [item];
     });
     // Keep the opening instruction in the turn reducer so activity follows its run.

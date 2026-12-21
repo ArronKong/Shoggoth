@@ -1,3 +1,5 @@
+import { IconChevronDown, IconChevronRight, IconClose, IconPlus, IconTrash } from "../components/ActionIcons";
+import TaskCommentCount from "./TaskCommentCount";
 import { measureTelemetry } from "../lib/productTelemetry";
 import AgentAvatarView from "../components/AgentAvatar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1224,7 +1226,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
   );
 
   return (
-    <div className="page management-page tasks-page" hidden={!!detailOnly}>
+    <div className="page management-page tasks-page" data-page-scroll={detailOnly ? undefined : ""} hidden={!!detailOnly}>
       {/* 页头（Figma 6379-530）：大标题 + 未完成/已完成/总任务统计行；
           工作板 = 官方标题「工作板 / 智能体工作队列和会话交接。」 */}
       <PageHead
@@ -1288,7 +1290,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             {t("tasks.orchModeLabel")}: {orch.autoDecompose ? t("tasks.orchAuto") : t("tasks.orchManual")}
           </button>
           <button className="ui-toggle" aria-pressed={orchExpanded} onClick={() => setOrchExpanded((v) => !v)}>
-            › {orchExpanded ? t("tasks.hide") : t("tasks.orchSettings")}
+            {orchExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />} {orchExpanded ? t("tasks.hide") : t("tasks.orchSettings")}
           </button>
           {orchExpanded && (
             <div className="hk-orch-panel">
@@ -1477,7 +1479,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
             <button className="ui-toggle" aria-pressed={bannerExpanded} onClick={() => setBannerExpanded((v) => !v)}>
               {bannerExpanded ? t("tasks.hide") : t("tasks.show")}
             </button>
-            <button className="ui-toggle ui-toggle--icon" onClick={() => setBannerDismissed(true)} aria-label={t("common.close")}>×</button>
+            <button className="ui-toggle ui-toggle--icon" onClick={() => setBannerDismissed(true)} aria-label={t("common.close")}><IconClose /></button>
           </div>
           {bannerExpanded && (
             <div className="hk-attn-list">
@@ -1534,10 +1536,10 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                 {caps.columnMeta && (
                   <button
                     type="button"
-                    className="hk-col-add"
+                    className="hk-col-add" data-icon-button=""
                     title={t("tasks.createInColumn")}
                     onClick={() => openCreate(col.id)}
-                  >+</button>
+                  ><IconPlus /></button>
                 )}
               </div>
               {caps.columnMeta && HERMES_COLUMN_META[col.id]?.subtitle && (
@@ -1576,7 +1578,7 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
               onDragLeave={() => setTrashOver(false)}
               onDrop={onTrashDrop}
             >
-              <span className="hk-trash-icon">🗑️</span>
+              <IconTrash size={18} />
               <span className="hk-trash-label">{t("tasks.trashDropHint")}</span>
             </div>
           )}
@@ -1773,14 +1775,14 @@ export default function TasksPage({ detailOnly }: { detailOnly?: TasksPageDetail
                       <div key={`p${p}`} className="hk-dep-row">
                         <span className="muted">{t("tasks.depParent")}</span>
                         <button className="hk-dep-link" onClick={() => openView(p)}>{p}</button>
-                        <button className="hk-dep-x" onClick={() => doRemoveLink(p, true)}>×</button>
+                        <button className="hk-dep-x" aria-label={t("common.remove") + " " + p} onClick={() => doRemoveLink(p, true)}><IconClose size={14} /></button>
                       </div>
                     ))}
                     {detail.linkIds.children.map((c) => (
                       <div key={`c${c}`} className="hk-dep-row">
                         <span className="muted">{t("tasks.depChild")}</span>
                         <button className="hk-dep-link" onClick={() => openView(c)}>{c}</button>
-                        <button className="hk-dep-x" onClick={() => doRemoveLink(c, false)}>×</button>
+                        <button className="hk-dep-x" aria-label={t("common.remove") + " " + c} onClick={() => doRemoveLink(c, false)}><IconClose size={14} /></button>
                       </div>
                     ))}
                   </div>
@@ -2355,7 +2357,7 @@ function HermesCardBody({ tk }: { tk: UnifiedTask }) {
           <CardAvatar id={tk.assignee} />
           {tk.assignee ? `@${tk.assignee}` : t("tasks.unassigned")}
         </span>
-        {tk.commentCount ? <span className="hk-chip" title={t("tasks.commentsCount", { count: tk.commentCount })}>💬{tk.commentCount}</span> : null}
+        {tk.commentCount ? <TaskCommentCount className="hk-chip" count={tk.commentCount} /> : null}
         {links ? (
           <span className="hk-chip" title={t("tasks.parentChildCount", { parents: tk.linkCount!.parents, children: tk.linkCount!.children })}>↔{links}</span>
         ) : null}
@@ -2396,12 +2398,15 @@ function CardAvatar({ id }: { id?: string }) {
 function TaskBadges({ b }: { b?: import("../types").TaskCardBadges }) {
   if (!b) return null;
   const items: string[] = [];
-  if (b.comments) items.push(`💬${b.comments}`);
   if (b.proof) items.push(`✓${b.proof}`);
   if (b.artifacts) items.push(`📎${b.artifacts}`);
   if (b.diagnostics) items.push(`⚠${b.diagnostics}`);
   if (b.failures) items.push(`✗${b.failures}`);
   if (b.claimed) items.push("🔒");
   if (b.stale) items.push("⏳");
-  return items.length ? <span className="wb-badges">{items.join(" ")}</span> : null;
+  if (!b.comments && !items.length) return null;
+  return <span className="wb-badges">
+    {!!b.comments && <TaskCommentCount count={b.comments} />}
+    {items.join(" ")}
+  </span>;
 }

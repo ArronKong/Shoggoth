@@ -31,7 +31,7 @@ import { createModelCatalogRefresh } from "../chat-model-refresh";
 import {
 SessionRow,agentOf,readPendingTrackedSends,chatHistoryWindow,
 chatHistoryPageStart,
-rawHistoryId,shouldRefreshChatAvatars,isUnreadReply
+rawHistoryId,shouldRefreshChatAvatars,isUnreadReply,latestUserIndex,isTurnReply
 } from "./chatMessageModel";
 import type { ChatMsg } from "./chatMessageModel";
 
@@ -73,7 +73,6 @@ export interface UseChatHistoryOpsParams {
   initialScrollFrameRef: any;
   lastScrolledSendSeqRef: any;
   sendSeq: any;
-  latestSend: any;
   followNewContent: any;
   runWaitBySession: any;
   historyLoadedRef: any;
@@ -128,6 +127,8 @@ export interface UseChatHistoryOpsParams {
   appToast: any;
   t: any;
   setImmersive: any;
+  setSessionBoardViewMode: any;
+  setPinnedOnly: any;
   refreshGroupChats: any;
   setAvatarVersion: any;
   wsRef: any;
@@ -181,7 +182,6 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     initialScrollFrameRef,
     lastScrolledSendSeqRef,
     sendSeq,
-    latestSend,
     followNewContent,
     runWaitBySession,
     historyLoadedRef,
@@ -236,6 +236,8 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     appToast,
     t,
     setImmersive,
+    setSessionBoardViewMode,
+    setPinnedOnly,
     refreshGroupChats,
     setAvatarVersion,
     wsRef,
@@ -272,8 +274,10 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
       const provisional = historyPager.isProvisional(raw);
       if (activeKeyRef.current !== key || earlierHistoryRef.current !== loading || !historyPager.commit(raw)) return;
       if (provisional) historyControllerRef.current?.markNeedsRevalidate(key);
-      if (!unreadLandingRef.current?.pending) preserveAnchor?.();
-      cancelInitialScroll(); atBottomRef.current = false; replyScroll.reset();
+      if (!unreadLandingRef.current?.pending) {
+        preserveAnchor?.();
+        cancelInitialScroll(); atBottomRef.current = false; replyScroll.pause();
+      }
       if (!sameSource) clearArchiveForSource(key);
       if (index < 0) commitCanonicalHistory(key, prepared);
       else {
@@ -327,7 +331,11 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
         if (!earlierHistory.loading && !earlierHistory.error) void loadEarlierHistory();
         return;
       }
-      const id = first ? first.item.id || `local:${first.key}` : null;
+      // If the local reply finished while away, its opening is already the
+      // reading target. Preserve the unread landing for earlier conversations.
+      const userIndex = sendSeq && first ? latestUserIndex(messages) : -1;
+      const unreadInReply = first && isTurnReply(first.item) && userIndex >= 0 && messages.indexOf(first.item) > userIndex;
+      const id = first && !unreadInReply ? first.item.id || `local:${first.key}` : null;
       landing.pending = false;
       setUnreadAnchor({ key: activeKey, messageId: id, pending: false });
       if (id) {
@@ -378,15 +386,15 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     }
     const initialLoad = settledKeyRef.current !== activeKey;
     if (initialLoad && messages.length > 0) settledKeyRef.current = activeKey;
-    const sent = lastScrolledSendSeqRef.current !== sendSeq;
+    const sent = sendSeq > 0 && lastScrolledSendSeqRef.current !== sendSeq;
     lastScrolledSendSeqRef.current = sendSeq;
-    if (sent && latestSend?.key === activeKey) replyScroll.start();
+    if (sent) replyScroll.start();
     if (initialLoad || sent) {
       scrollThreadToBottom();
     } else {
       followNewContent();
     }
-  }, [messages, latestSend, sendSeq, activeKey, historyLoaded, historyVisible, unreadReady, unreadLoading, unreadState.installationId, earlierHistory, hiddenIds, loadEarlierHistory, cancelInitialScroll, scrollThreadToBottom, followNewContent, replyScroll, runWaitBySession, searchJumpInActiveSession]);
+  }, [messages, sendSeq, activeKey, historyLoaded, historyVisible, unreadReady, unreadLoading, unreadState.installationId, earlierHistory, hiddenIds, loadEarlierHistory, cancelInitialScroll, scrollThreadToBottom, followNewContent, replyScroll, runWaitBySession, searchJumpInActiveSession]);
 
   const maybeLoadArchive = () => {
     const key = activeKeyRef.current;
@@ -752,7 +760,8 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     const rawDeepLinkBackend = params.get("backend")?.trim() || "";
     const deepLinkBackend = rawDeepLinkBackend;
     if (!key) return;
-    if (supportsAuthoritativeOperationRecovery(chatBackendDescriptorsRef.current, deepLinkBackend || backendOfSession(key)) && !connected) return;
+    const nativeSessionLink = supportsAuthoritativeOperationRecovery(chatBackendDescriptorsRef.current, deepLinkBackend || backendOfSession(key));
+    if (nativeSessionLink && !connected) return;
     // StrictMode 会重放同一 location 的 effect；ref 在首次执行中同步落闸，避免第二次
     // openSession 清掉刚设置的 quote。新导航即便 URL 相同也有新的 location.key。
     const locationIdentity = `${routerLocation.key}:${routerLocation.search}`;
@@ -777,6 +786,18 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
       refreshSessions: refreshList,
       isCurrent: () => handledSessionLocationRef.current === locationIdentity && activeKeyRef.current === key,
       onOpened: () => {
+        const assignment = routerLocation.state?.watchAssignment;
+        if (assignment?.session === key && assignment.agentId === agentOf(key) && deepLinkBackend && nativeSessionLink
+          && typeof assignment.messageId === "string" && assignment.messageId.length > 0) {
+          setImmersive(false);
+          setSessionBoardViewMode("chat");
+          setPinnedOnly(false);
+          const target = seed ?? sessionsRef.current.find((row: any) => row.key === key);
+          pendingSearchJumpKeyRef.current = key;
+          searchJumpRequestTokenRef.current = null;
+          setPendingSearchJump({ key, messageId: assignment.messageId, agentId: assignment.agentId, sessionId: target?.sessionId,
+            backendId: deepLinkBackend, agentName: target?.agentName ?? "", ts: null, snippet: "", query: "", token: ++searchJumpTokenRef.current });
+        }
         if (!handoff && !draftText) return;
         if (draftText) setInput((current: string) => current ? current + "\n" + draftText : draftText);
         if (handoff) setQuote({ key, text: handoff.report });
@@ -788,7 +809,7 @@ export function useChatHistoryOps(params: UseChatHistoryOpsParams) {
     });
     const known = sessionsRef.current.find((row: any) => row.key === key);
     if (!isVisibleSession(known || { key })) return;
-    if (!known && supportsAuthoritativeOperationRecovery(chatBackendDescriptorsRef.current, deepLinkBackend || backendOfSession(key))) {
+    if (!known && nativeSessionLink) {
       // Check source before creating a placeholder: automatic selection and
       // preview probes must never treat an undiscovered Desktop link as App.
       const openIntent = sessionOpenIntentRef.current;

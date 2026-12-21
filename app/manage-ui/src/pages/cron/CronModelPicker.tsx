@@ -1,3 +1,4 @@
+import { IconClose } from "../../components/ActionIcons";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { getCronModels } from "../../api/client";
@@ -34,7 +35,7 @@ function findInheritedModel(models: ModelMenuChoice[], selection: CronModelChoic
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function CronTaskModelField({ backendId, agentId, kind, value, defaultModelHint, onChange, disabled, allowedBindingIds, catalog, label }: {
+export function CronTaskModelField({ backendId, agentId, kind, value, defaultModelHint, onChange, disabled, allowedBindingIds, catalog, label, popupBoundary }: {
   backendId: string;
   agentId: string;
   kind?: BackendCronKind;
@@ -45,6 +46,7 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
   /** Session-scoped callers provide their own catalog instead of reading task defaults. */
   catalog?: { data: CronModels; error: boolean; refresh: () => void };
   label?: string;
+  popupBoundary?: React.ComponentProps<typeof ChatModelMenu>["popupBoundary"];
   onChange: (value: CronModelChoice | null) => void;
   disabled?: boolean;
 }) {
@@ -100,6 +102,7 @@ export function CronTaskModelField({ backendId, agentId, kind, value, defaultMod
             else onChange({ model, provider: source });
           }}
           portalInDialog
+          popupBoundary={popupBoundary}
         />
       </div>
     </div>
@@ -196,7 +199,7 @@ export function OpenClawFallbackPicker({ models, loading, value, onChange }: {
       {refs.map((reference) => (
         <span className="cron-model-chip" key={reference}>
           <span>{reference}</span>
-          <button type="button" onClick={() => remove(reference)} aria-label={t("cronForm.modelRemove", { model: reference })}>×</button>
+          <button type="button" onClick={() => remove(reference)} aria-label={t("cronForm.modelRemove", { model: reference })}><IconClose size={14} /></button>
         </span>
       ))}
       <div className="cron-model-picker">
