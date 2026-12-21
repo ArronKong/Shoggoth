@@ -579,9 +579,17 @@ export default function App() {
   const pinnedReport = reportHost && pageLocation?.pathname === pinnedPagePath(reportHost.pageId) ? reportHost : null;
   const needsChat = onChat || !!pinnedReport;
   const [chatMounted, setChatMounted] = useState(needsChat);
+  const [chatResetCount, setChatResetCount] = useState(0);
+  const wasOnChatRef = useRef(onChat);
   useEffect(() => {
     if (needsChat) setChatMounted(true);
   }, [needsChat]);
+  useEffect(() => {
+    if (!wasOnChatRef.current && onChat) {
+      setChatResetCount((count) => count + 1);
+    }
+    wasOnChatRef.current = onChat;
+  }, [onChat]);
   // Electron 菜单「设置连接…」经 preload 的 onNavigate 桥送进来一个应用内路径
   //（原生 gateway-config 弹窗已退役，连接设置只有设置页一处）。
   const requestNavigation = useNavigationRequest();
@@ -619,7 +627,11 @@ export default function App() {
         {/* 常驻保活：display:contents 让 .chat-shell 仍是 .content 的直接子（不破坏其 grid/flex 布局），隐藏时彻底不占位。 */}
         {(chatMounted || needsChat) && (
           <div style={{ display: onChat ? "contents" : "none" }}>
-            <UiResourceBoundary resetKey="/chat">
+            <UiResourceBoundary
+              scope="chat"
+              resetKey={`chat-${chatResetCount}`}
+              onReset={() => setChatResetCount((count) => count + 1)}
+            >
               <Suspense fallback={onChat ? <div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div> : null}>
                 <ChatPage serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} pinnedReport={pinnedReport} />
               </Suspense>
