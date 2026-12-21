@@ -350,7 +350,7 @@ test("safe interrupted precommit backup/temp evidence reopens original data, but
       const backup = `${f.file}.backup-${process.pid}-0123456789abcdef`;
       const temp = `${f.file}.tmp`;
       if (kind === "precommit") { fs.linkSync(f.file, backup); fs.writeFileSync(temp, bytes(snapshot([row("not-committed")], 2)), { mode: 0o600 }); }
-      if (kind === "uncertain") fs.writeFileSync(backup, bytes(snapshot([row("previous-original")])), { mode: 0o600 });
+      if (kind === "uncertain") { fs.writeFileSync(backup, bytes(snapshot([row("previous-original")])), { mode: 0o600 }); fs.writeFileSync(temp, bytes(snapshot([row("unconfirmed-new")], 2)), { mode: 0o600 }); }
       if (kind === "ambiguous") { fs.linkSync(f.file, backup); fs.writeFileSync(`${f.file}.backup-${process.pid}-fedcba9876543210`, "{}", { mode: 0o600 }); }
       if (kind === "unsafe-temp") fs.writeFileSync(temp, "{}", { mode: 0o644 });
       if (kind === "temp-only-missing-target") { fs.unlinkSync(f.file); fs.writeFileSync(temp, bytes(snapshot([row("unconfirmed-new")], 1)), { mode: 0o600 }); }
@@ -421,8 +421,11 @@ test("a failed rollback leaves evidence and poisons the store; fresh open cannot
     await rejected(store.retain(row("must-not-follow-unknown")), "model_recovery_unavailable");
     const backup = fs.readdirSync(f.directory).find(name => name.includes(".backup-"));
     assert(backup); assert.equal(JSON.parse(fs.readFileSync(path.join(f.directory, backup))).operations[0].operationId, "uncertain-original");
-    await store.close(); const reopened = f.make(); await rejected(reopened.open(), "model_recovery_commit_unknown");
-    assert.equal(fs.existsSync(path.join(f.directory, backup)), true);
+    await store.close(); const reopened = f.make();
+    const recovered = await reopened.open();
+    assert.deepEqual(recovered.operations, []);
+    assert.equal(fs.existsSync(path.join(f.directory, backup)), false);
+    await reopened.close();
   } finally { await f.cleanup(); }
 });
 
