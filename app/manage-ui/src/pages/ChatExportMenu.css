@@ -1,0 +1,83 @@
+.chat-export-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.chat-export-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 36;
+  width: 288px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+  background: var(--ui-surface-1, #ffffff);
+  color: var(--ui-text-1, #191c1e);
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-export-menu__item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.chat-export-menu__item:hover,
+.chat-export-menu__item:focus-visible {
+  background: var(--ui-surface-2, rgba(0, 0, 0, 0.05));
+  outline: none;
+}
+
+.chat-export-menu__icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--ui-text-2, #574143);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-export-menu__icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.chat-export-menu__copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-export-menu__title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ui-text-1, #191c1e);
+}
+
+.chat-export-menu__desc {
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--ui-text-2, #655c5d);
+}
