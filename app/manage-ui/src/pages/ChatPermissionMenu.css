@@ -12,7 +12,9 @@
 .permission-menu__item { display: flex; align-items: center; width: 100%; padding: 9px var(--permission-menu-content-inset); border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .permission-menu__item:hover,
 .permission-menu__item:focus-visible { background: var(--bg-hover, var(--ui-surface-2)); }
+.permission-menu__item:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 .permission-menu__item.is-active { background: #000; color: #fff; }
+.permission-menu__item.is-active:focus-visible { background: #000; color: #fff; outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 .permission-menu__item[data-risk="danger"][aria-checked="false"] .permission-menu__name { color: var(--danger, #d14343); }
 .permission-menu__copy { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; }
 .permission-menu__name { font-size: 13px; line-height: 1.25; }
