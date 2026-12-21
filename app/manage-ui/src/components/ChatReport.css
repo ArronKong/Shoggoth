@@ -1,0 +1,237 @@
+/* Only the bounds of the current chat change in the reader. Keep both the
+   transcript and the composer mounted as the user folds the window. */
+.chat-report {
+  --report-margin: clamp(8px, 1.6vw, 18px);
+  --report-space: calc(100% - 2 * var(--report-margin));
+  --report-icon-size: 48px;
+  --report-action-space: calc(var(--chat-send-size) + 6px);
+  position: absolute;
+  z-index: 6;
+  right: var(--report-margin);
+  bottom: var(--report-margin);
+  display: flex;
+  flex-direction: column;
+  width: min(508px, var(--report-space));
+  max-height: var(--report-space);
+  color: var(--chat-text);
+  background: var(--skin-app-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--report-radius, 24px);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 8%), 0 14px 38px rgb(0 0 0 / 13%);
+}
+.chat-report[data-report-chat] {
+  border: 0;
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+.chat-report[data-expanded="true"] {
+  width: min(640px, var(--report-space));
+  height: min(700px, var(--report-space));
+}
+.chat-report--start {
+  width: fit-content;
+  max-width: var(--report-space);
+  padding: 12px 18px;
+  cursor: pointer;
+  color: var(--ui-text-1);
+  font: inherit;
+}
+.chat-report--start:hover { background: var(--bg-hover); }
+.chat-report__header {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding: 12px 12px 11px 17px;
+  border-bottom: 1px solid var(--border);
+}
+.chat-report__header [data-report-back] { margin-inline-start: -7px; }
+.chat-report__header button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted-strong);
+  cursor: pointer;
+}
+.chat-report__header button:hover { background: var(--bg-hover); color: var(--chat-text); }
+.chat-report__header button:focus-visible { outline: 2px solid currentColor; }
+.chat-report__main:not([hidden]), .chat-report .chat-conv {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.chat-report .chat-topdock, .chat-report .chat-conv::before { display: none; }
+/* The reader's header and composer are in flow. Share a grid cell between
+   the scrolling transcript and its stationary blur, even as the draft grows. */
+.chat-report[data-expanded="true"] :is(.chat-conv, [data-report-background]) {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  align-content: end;
+}
+.chat-report :is(.chat-thread, .chat-thread-blur) { grid-area: 1 / 1; }
+.chat-report :is(.chat-botdock, [data-report-background] > .chat-composer) { grid-area: 2 / 1; }
+.chat-report .chat-thread {
+  --chat-fade-top: 0px;
+  --chat-fade-bottom: 0px;
+  --chat-fade: min(36px, 20%);
+  position: relative;
+  inset: auto;
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--chat-mask-size);
+}
+.chat-report .chat-thread__inner { padding: 24px 10px 32px 16px; }
+/* Keep the same 18px filter overhang as main chat, clipped to the viewport. */
+.chat-report .scroll-blur.chat-thread-blur {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  overflow: clip;
+  --blur-extent: min(calc(var(--blur-size) + 18px), 25% + 18px);
+}
+.chat-report .chat-thread-blur > :first-child { top: -18px; }
+.chat-report .chat-thread-blur > :last-child { bottom: -18px; }
+.chat-report .chat-group { margin-block: 10px; }
+.chat-report .chat-group__stack { max-width: 100%; }
+.chat-report .is-user .chat-group__stack { max-width: 90%; }
+.chat-report .chat-botdock {
+  position: relative;
+  inset: auto;
+  flex: none;
+}
+.chat-report .chat-botdock .chat-jump { position: absolute; bottom: 100%; align-self: center; }
+/* Use the conversation's composer card, with gutters sized for the reader. */
+.chat-report .chat-composer {
+  flex: none;
+  margin: 10px 17px 17px;
+}
+.chat-report .chat-composer__right { align-self: flex-end; }
+@container (min-width: 560px) {
+  .chat-report .chat-composer__left { flex-wrap: nowrap; }
+  .chat-report .chat-think-fast-menu { flex-shrink: 0; }
+}
+@media (max-height: 720px) {
+  .chat-report .chat-composer__input { max-height: 25dvh; }
+}
+.chat-report[data-expanded="false"]:not([data-resizing]) {
+  background: transparent;
+  outline: 0;
+}
+.chat-report[data-expanded="false"] .chat-report__header {
+  position: absolute;
+  z-index: 10;
+  bottom: calc(1px + var(--chat-composer-pad-bottom));
+  right: calc(1px + var(--chat-composer-pad-right) + var(--report-action-space));
+  padding: 0;
+  border: 0;
+}
+.chat-report[data-expanded="false"] [data-report-toggle] {
+  width: var(--chat-send-size);
+  height: var(--chat-send-size);
+}
+.chat-report[data-expanded="false"] :is([data-report-back],
+  .chat-thread, .chat-thread-blur, .chat-jump, .chat-composer__left, .chat-status-notices,
+  .chat-composer__right .chat-iconbtn:not(.chat-send)) { display: none; }
+.chat-report[data-expanded="false"] [data-report-background] { flex: 1 1 auto; }
+.chat-report[data-expanded="false"] [data-chat-composer] {
+  min-height: 0;
+  margin: 0;
+  border-radius: var(--report-radius, 24px);
+}
+/* The quote strip scrolls across the full width, above both action buttons. */
+.chat-report[data-expanded="false"] .chat-excerpt-strip { margin-bottom: 18px; }
+.chat-report[data-expanded="false"] .chat-composer__input {
+  width: calc(100% - 2 * var(--report-action-space) + var(--report-control-x, 0px));
+  min-height: 32px;
+  max-height: min(110px, 18dvh);
+  translate: 0 var(--report-field-shift, 0px);
+}
+/* The 56px pill leaves 8px around the 40px send button, measured from
+   the outer edge including the border. Extra rows keep the chat insets. */
+.chat-report[data-expanded="false"][data-minimized="false"]:not(:has(.chat-excerpt-strip, .chat-quote-bar, .chat-att-row--pending, .chat-queue)) {
+  --report-radius: 28px;
+  --report-control-inset: 8px;
+  --report-field-shift: 1px;
+  --report-control-x: calc(1px + var(--chat-composer-pad-right) - var(--report-control-inset));
+  --report-control-y: calc(1px + var(--chat-composer-pad-bottom) - var(--report-control-inset));
+}
+.chat-report[data-expanded="false"][data-minimized="false"] :is(.chat-composer__bar, .chat-report__header) {
+  translate: var(--report-control-x, 0px) var(--report-control-y, 0px);
+}
+/* Keep the same send button anchored to the card as its toolbar appears. */
+.chat-report:is([data-expanded="false"], [data-resizing]) .chat-composer__bar {
+  position: absolute;
+  bottom: var(--chat-composer-pad-bottom);
+  right: var(--chat-composer-pad-right);
+  margin: 0;
+  padding: 0;
+}
+.chat-report[data-resizing] { overflow: clip; }
+.chat-report[data-resizing] :is(.chat-conv, [data-report-background]) { justify-content: flex-end; }
+.chat-report[data-resizing] .chat-composer { min-height: 0; overflow: clip; }
+.chat-report[data-resizing] .chat-composer__input { min-height: 0; max-height: none; }
+.chat-report[data-resizing][data-expanded="true"] .chat-composer__bar { left: 10px; }
+.chat-report[data-resizing][data-expanded="false"] .chat-report__header {
+  animation: report-chat-reveal 120ms 130ms ease-out backwards;
+}
+/* Keep the viewport's scroll-driven mask animation running during expansion. */
+.chat-report[data-resizing][data-expanded="true"] :is(.chat-report__header, .chat-thread > :first-child,
+  .chat-composer__left, .chat-composer__right .chat-iconbtn:not(.chat-send)) {
+  animation: report-chat-reveal 170ms 32ms ease-out backwards;
+}
+@keyframes report-chat-reveal { from { opacity: 0; } }
+.chat-report__bubble {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 11;
+  pointer-events: none;
+}
+.chat-report[data-minimized="true"] {
+  width: var(--report-icon-size);
+  height: var(--report-icon-size);
+}
+.chat-report:is([data-minimized="true"], [data-revealing]):not([data-resizing]) {
+  background: var(--chat-composer-bg);
+  outline: 1px solid var(--skin-card-border);
+}
+.chat-report[data-minimized="true"] > :is(.chat-report__main, [data-report-background]) { display: none; }
+.chat-report[data-minimized="true"] .chat-report__header { right: 0; bottom: 0; }
+.chat-report[data-minimized="true"] [data-report-toggle] {
+  width: var(--report-icon-size);
+  height: var(--report-icon-size);
+  color: var(--chat-text);
+}
+.chat-report:is([data-minimized="true"], [data-revealing]) .chat-report__bubble { display: block; }
+.chat-report[data-revealing] { overflow: clip; }
+.chat-report[data-revealing] :is(.chat-conv, [data-report-background]) {
+  container-type: inline-size;
+  justify-content: flex-end;
+}
+.chat-report[data-revealing] .chat-composer {
+  --unrevealed: calc(var(--report-bar-width) - 100cqi);
+  align-self: flex-start;
+  width: var(--report-bar-width);
+}
+.chat-report[data-revealing] .chat-composer__input { clip-path: inset(0 var(--unrevealed) 0 0); }
+.chat-report[data-revealing] .chat-composer__bar { right: calc(var(--chat-composer-pad-right) + var(--unrevealed)); }
+.chat-report[data-revealing] .chat-report__bubble {
+  animation: report-chat-reveal 75ms ease-in reverse forwards;
+}
+.chat-report[data-revealing] :is(.chat-report__header, .chat-composer) {
+  animation: report-chat-reveal 145ms 75ms ease-out backwards;
+}
+.chat-report[data-revealing] .chat-send { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-report[data-minimized="true"] { transition: width var(--ui-motion-popover) var(--ui-motion-modal-ease); }
+}

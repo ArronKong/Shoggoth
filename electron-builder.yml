@@ -123,7 +123,8 @@ asarUnpack:
 
 # 每个 App 只携带与 Electron 相同架构的官方完整 Codex package。
 extraResources:
-  # Page worker inputs are offline, locked, and limited to the compiler and declarations.
+  # The Page worker needs these locked inputs offline. Keep the rest of the
+  # frontend dependency tree out of the app.
   - from: app/manage-ui/node_modules/typescript
     to: page-compiler/typescript
     filter:
@@ -137,7 +138,8 @@ extraResources:
     filter:
       - package.json
       - LICENSE
-      - "*.d.ts"
+      - index.d.ts
+      - global.d.ts
   - from: app/manage-ui/node_modules/csstype
     to: page-compiler/csstype
     filter:

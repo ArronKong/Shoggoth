@@ -370,7 +370,7 @@ assert.equal(cycle().props['data-growing'], false);
 assert.equal(visibilityListeners.size, 0, 'Disabling removes the listener and stops the cycle');
 act(() => renderer.unmount());
 
-const Search = load('components/SearchCapsule.tsx', {}).default;
+const Search = load('components/SearchCapsule.tsx', { './ActionIcons': load('components/ActionIcons.tsx', {}) }).default;
 let query = '';
 function SearchFixture() {
   const [value, setValue] = React.useState('');

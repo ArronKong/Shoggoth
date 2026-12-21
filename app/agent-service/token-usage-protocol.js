@@ -69,7 +69,8 @@ function validateUsageSeries(series) {
     throw new TypeError("invalid usage series");
   }
   for (const row of series.daily) {
-    if (!validParts(row, ["date"]) || !validDate(row.date)) {
+    const hasCoverage = validParts(row, ["date", "missingCostEntries"]) && validCount(row.missingCostEntries);
+    if ((!validParts(row, ["date"]) && !hasCoverage) || !validDate(row.date)) {
       throw new TypeError("invalid usage daily row");
     }
   }

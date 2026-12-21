@@ -56,7 +56,12 @@ test("heartbeat defaults enable local-time checks and accept the full ten-millio
   assert.equal(inspiration.enabled, false);
   assert.equal(inspiration.activeHours, null);
   assert.deepEqual(inspiration.budget, { maxRunsPerDay: 1, maxTokensPerDay: 20_000 });
-  assert.throws(() => validateConfig({ ...inspiration, budget: { ...inspiration.budget, maxTokensPerDay: 10_000_000 } }), { code: "PROACTIVE_INVALID" });
+  // Both monitor kinds share the protocol ceiling, with distinct defaults.
+  const review = { ...inspiration, budget: { ...inspiration.budget, maxTokensPerDay: 10_000_000 } };
+  assert.deepEqual(validateConfig(review), review);
+  for (const maxTokensPerDay of [10_000_001, 1023]) {
+    assert.throws(() => validateConfig({ ...review, budget: { ...review.budget, maxTokensPerDay } }), { code: "PROACTIVE_INVALID" });
+  }
 });
 test("system timezone follows the computer across zones and changes, including active-hour boundaries", () => {
   const protocol = require.resolve("../app/agent-service/proactive-service-protocol");

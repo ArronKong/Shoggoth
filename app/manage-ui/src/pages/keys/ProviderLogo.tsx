@@ -2,16 +2,15 @@
 // Per-directory provenance: resources/legal/source-components.json.
 // 提供方 logo（模型 Provider 分组行的行首图标）。
 //
-// 为什么内联 SVG 而不是 <img>：35 个里有 16 个是 `fill="currentColor"` 的单色标，
-// 走 <img> 拿不到继承色，暗色主题下会糊成黑块。内联后它们跟着文字色走，另外
-// 19 个固定品牌色的照常显示。素材统一是 lobe-icons 形制（viewBox + width/height
+// 内联 SVG 使 currentColor 单色标跟随文字颜色切换明暗主题，固定品牌色保持不变。
+// 素材统一是 lobe-icons 形制（viewBox + width/height
 // = 1em），所以尺寸由容器的 font-size 决定，不用逐个改属性。
 //
 // dangerouslySetInnerHTML 的安全边界：这些 SVG 是**构建期打进包**的本地静态资源，
 // 不是运行时数据，且入库前已扫过——无 <script>、无 on* 事件、无 http(s) 外链。
 import styles from "./KeysPanel.module.css";
 
-// eager + ?raw：35 个标一共约 155KB 源码，进主 chunk 换取零请求与继承色。
+// 模型页加载时一并读取本地 SVG，构建时共享字节完全一致的图稿。
 const RAW = import.meta.glob("../../assets/provider-logos/*.svg", {
   eager: true,
   query: "?raw",

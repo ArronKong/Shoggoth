@@ -9,6 +9,7 @@ const compileComponent = name => ts.transpileModule(fs.readFileSync(new URL(`../
 }).outputText;
 const compiledDetails = compileComponent("ConnectorDetails");
 const compiledAddButton = compileComponent("ConnectorAddButton");
+const compiledActionIcons = compileComponent("ActionIcons");
 
 export const bundledBridgeVersions = { __esModule: true, default: require("../agent-service/data/mcp-bundled-bridge-versions.json") };
 export const connectorTelemetryStub = {
@@ -24,6 +25,7 @@ function loadComponent(compiled, t) {
   const module = { exports: {} };
   vm.runInNewContext(compiled, { module, exports: module.exports, require: name => {
     if (name === "react-i18next") return { useTranslation: () => ({ t }) };
+    if (name === "./ActionIcons") return loadComponent(compiledActionIcons, t);
     if (name.endsWith(".module.css")) return { __esModule: true, default: {} };
     return require(name);
   } });

@@ -13,7 +13,13 @@ function validateCustomEndpointResult(method, value) {
         && !["invalid_url", "authentication_failed", "catalog_after_save", "catalog_unavailable", "catalog_too_large", "invalid_catalog", "timeout"].includes(value.code))) {
       throw new TypeError("Invalid model discovery response");
     }
+    const suggested = value.suggestedModels;
+    if (suggested !== undefined && (!value.ok || !strings(suggested)
+      || new Set(suggested).size !== suggested.length || !suggested.every(id => value.models.includes(id)))) {
+      throw new TypeError("Invalid model suggestions");
+    }
     return { ok: value.ok, reachable: value.reachable, models: [...value.models], message: value.message,
+      ...(suggested ? { suggestedModels: [...suggested] } : {}),
       ...(value.code ? { code: value.code } : {}) };
   }
   if (!value || value.supported !== true || !strings(value.profiles)

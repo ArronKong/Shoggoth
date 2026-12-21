@@ -1815,6 +1815,14 @@ class GroupChatStore {
     this.#ready(); const binding = this.#binding(groupId, memberId); return binding ? this.#publicBinding(binding) : null;
   }
 
+  // Resolve from the current roster, not the name, mention target or current speaker.
+  sideChatMember({ ownerScope, groupId, memberId, agentId }) {
+    if (ownerScope !== this.getOwnerScope() || this.#group(groupId)?.status !== "active") return null;
+    const member = this.#member(memberId);
+    return member?.groupId === groupId && member.state === "active" && member.agentId === agentId
+      && member.profileId ? member : null;
+  }
+
   bindSession({ groupId, memberId, sessionKey, external = undefined, fence = undefined, opportunityId = null }) {
     return this.#write(() => {
       if (fence !== undefined && fence !== this.getDriverFence()) return null;

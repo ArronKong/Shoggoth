@@ -1,3 +1,4 @@
+import { IconClose, IconSearch } from "../components/ActionIcons";
 import AgentAvatarView from "../components/AgentAvatar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -158,14 +159,14 @@ export default function CliPage() {
         subtitle={subtitle}
         actions={
           <div className="cli-search">
-            <span className="cli-search-icon" aria-hidden>⌕</span>
+            <IconSearch className="cli-search-icon" />
             <input placeholder={t("cli.searchPlaceholder")} value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         }
       />
 
       <div className="cli-body">
-        <div className="cli-main-content">
+        <div className="cli-main-content" data-page-scroll="">
           {error && <div className="error">{t("cli.errorPrefix", { error })}</div>}
           {!loading && !error && tools.length === 0 && <p className="muted">{t("cli.emptyPath")}</p>}
           {!loading && !error && tools.length > 0 && sorted.length === 0 && <p className="muted">{t("cli.noMatch")}</p>}
@@ -202,7 +203,7 @@ export default function CliPage() {
         {selectedTool && (
           <aside className="cli-drawer">
             <div className="cli-drawer-head">
-              <button className="cli-drawer-x" onClick={() => setSelectedTool(null)} aria-label={t("common.close")}>✕</button>
+              <button className="cli-drawer-x" onClick={() => setSelectedTool(null)} aria-label={t("common.close")}><IconClose size={20} /></button>
               <h3 className="cli-drawer-name">{selectedTool.name}</h3>
               <div className="cli-drawer-version">
                 {selInfo?.loading ? t("cli.versionResolving") : selInfo?.data?.version || t("cli.versionUnknown")}

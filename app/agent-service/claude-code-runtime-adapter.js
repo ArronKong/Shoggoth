@@ -11,7 +11,7 @@ const { serviceError } = require("./security");
 const CLAUDE_CODE_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
-  "session.read": true,
+  "session.read": true, "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,

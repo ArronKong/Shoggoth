@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { CheckMark } from "./ControlIcons";
 import type { ChecklistProps } from "../types";
 import { renderRichInline } from "./Shell";
 
@@ -68,9 +69,7 @@ export function Checklist({ items }: ChecklistProps): React.JSX.Element {
               defaultChecked={reader ? undefined : !!item.done}
               onChange={event => reader?.change(id, event.currentTarget.checked)} />
             <span className="spk-check-box" aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M2.5 6.2L5 8.7L9.5 3.6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <CheckMark />
             </span>
             <span className="spk-check-text">{renderRichInline(item.text)}</span>
           </span>
