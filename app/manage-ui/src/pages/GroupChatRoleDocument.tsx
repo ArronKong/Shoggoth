@@ -97,7 +97,7 @@ export default function GroupChatRoleDocument({ groupId, memberId, variant = "de
     {result && <AgentSoulDocument text={result.text} />}
     {loading && <FusionLoader size="sm" />}
     {error && <p className={styles.error} role="alert">{error}</p>}
-    {result?.page.nextCursor && !error && <button type="button" className={`btn ${documentStyles.more}`} disabled={loading}
+    {result?.page.nextCursor && !error && <button type="button" className={`btn-secondary btn-sm ${documentStyles.more}`} disabled={loading}
       onClick={() => void read(result.page.nextCursor!)}>{t("groupChat.fullResult.more")}</button>}
   </div>;
 
@@ -112,7 +112,7 @@ export default function GroupChatRoleDocument({ groupId, memberId, variant = "de
     {result?.page.totalBytes !== undefined && <p className={styles.muted}>
       {t("groupChat.fullResult.progress", { loaded: new TextEncoder().encode(result.text).length, total: result.page.totalBytes })}
     </p>}
-    {result?.page.nextCursor && !error && <button type="button" className="btn" disabled={loading}
+    {result?.page.nextCursor && !error && <button type="button" className="btn-secondary btn-sm" disabled={loading}
       onClick={() => void read(result.page.nextCursor!)}>{t("groupChat.fullResult.more")}</button>}
     {result?.verified && <p className={styles.muted}>{t("groupChat.fullResult.verified")}</p>}
   </>;

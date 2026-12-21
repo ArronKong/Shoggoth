@@ -60,13 +60,13 @@ export default function GroupChatFullMessage({ groupId, message, onClose = () =>
   return <Modal open width={800} onClose={onClose} title={t("groupChat.fullResult.title")}
     subtitle={t("groupChat.fullResult.progress", { loaded: new TextEncoder().encode(result?.text ?? "").length,
       total: expectedBytes ?? result?.page.totalBytes ?? 0 })}
-    footer={<button type="button" className="btn" onClick={onClose}>{t("common.close")}</button>}>
+    footer={<button type="button" className="btn-secondary btn-sm" onClick={onClose}>{t("common.close")}</button>}>
     {error && <p className={styles.error}>{error}</p>}
     {result && <div className={styles.artifactBox}><GroupChatMarkdown text={watch?.text ?? groupReplyBody(message, result.text)}
       className="chat-md" members={members} broadcast={message.mentions.broadcast} replyNotes={replyNotes} />
       {watch && <WatchMessageAttribution details={watch.details} />}</div>}
     {loading ? <FusionLoader size="sm" /> : result?.page.nextOffset != null && !error && (
-      <button type="button" className="btn" onClick={() => setOffset(result.page.nextOffset!)}>{t("groupChat.fullResult.more")}</button>
+      <button type="button" className="btn-secondary btn-sm" onClick={() => setOffset(result.page.nextOffset!)}>{t("groupChat.fullResult.more")}</button>
     )}
     {result?.page.nextOffset === null && !error && <p className={styles.muted}>{t("groupChat.fullResult.verified")}</p>}
   </Modal>;

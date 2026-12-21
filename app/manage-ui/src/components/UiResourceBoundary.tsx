@@ -7,7 +7,7 @@ function ResourceFailure() {
   return (
     <div className="page" role="status">
       <p>{t("common.uiResourceUnavailable")}</p>
-      <button className="btn" onClick={() => window.location.reload()}>{t("common.reloadPage")}</button>
+      <button className="btn-primary btn-sm" onClick={() => window.location.reload()}>{t("common.reloadPage")}</button>
     </div>
   );
 }
