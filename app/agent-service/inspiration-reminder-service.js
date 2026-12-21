@@ -1,6 +1,6 @@
 "use strict";
 
-const { DAY_MS, digest, at, boundedCandidates, boundedJsonText } = require("./proactive-service-protocol");
+const { DAY_MS, digest, at, id, monitorId, boundedCandidates, boundedJsonText } = require("./proactive-service-protocol");
 const BUCKETS = Object.freeze({ seed: "saved", attention: "active", sprouted: "result" });
 const UNKNOWN_ERRORS = /(?:UNKNOWN|NEEDS_VERIFICATION|RECOVERY_UNAVAILABLE|ACCEPTANCE_UNCERTAIN)/u;
 
@@ -62,10 +62,24 @@ class InspirationReminderService {
       total = page.total;
       for (const idea of page.rows) {
         const execution = this.ideas.latestExecution(idea.id);
-        const status = execution ? this.inspiration.executionStatus(execution).status : "saved";
+        const current = execution ? this.inspiration.executionStatus(execution) : null;
+        const status = execution ? current?.status ?? "unknown" : "saved";
         counts[status] = (counts[status] ?? 0) + 1;
         const title = boundedJsonText(idea.title || idea.body.trim().split(/\r?\n/u)[0] || "", 180);
-        notes.push({ id: idea.id, status, executionId: execution?.id ?? null, title });
+        const note = { id: idea.id, status, executionId: execution?.id ?? null, title };
+        // Reuse the existing live read. No title/summary matching, reread of
+        // another Agent's chat, discovery of files, or additional polling.
+        if (["interrupted", "failed"].includes(status) && !UNKNOWN_ERRORS.test(current.errorCode ?? "")
+          && execution.backendId === "shoggoth" && !execution.external && execution.ideaId === idea.id
+          && [idea.id, execution.id, execution.runId, execution.profileId].every(id)
+          && Number.isSafeInteger(idea.revision) && idea.revision > 0) {
+          // A favorite/visibility toggle also increments idea.revision. Use
+          // the actual content revision so such a toggle cannot repeat a failure.
+          note.failure = { owner: monitorId("heartbeat", execution.profileId),
+            version: digest([idea.id, execution.id, execution.runId, execution.profileId, status, current.errorCode ?? null,
+              idea.restoredAt ?? null, idea.title, idea.body, idea.attachments ?? []]) };
+        }
+        notes.push(note);
       }
       if (!page.hasMore) break;
       const last = page.rows.at(-1);

@@ -6,15 +6,17 @@ const path = require("node:path");
 const {
   atomicWritePrivateFile,
   readPrivateFile,
+  recoverInterruptedPrivateFile,
 } = require("./private-file");
 const {
   ensurePrivateDirectoryTree,
   lstatIfExists,
   serviceError,
 } = require("./security");
-const { DEFAULT_DOCUMENTS, DEFAULT_TEMPLATE_VERSION, V3_DEFAULT_AGENTS,
+const { DEFAULT_DOCUMENTS, DEFAULT_TEMPLATE_VERSION,
   createDefaultDocuments } = require("./agent-definition-defaults");
-const { createLegacyV4Identity, LEGACY_INITIAL_IDENTITY_HEADING } = require("./agent-definition-legacy-defaults");
+const { createLegacyV4Identity, createLegacyV6Identity, LEGACY_INITIAL_IDENTITY_HEADING,
+  LEGACY_TEMPLATE_HASHES, matchesCreationSoul } = require("./agent-definition-legacy-defaults");
 const { BUILTIN_CLI_AGENT_PROFILES } = require("./builtin-cli-profiles");
 const { advanceProvenance } = require("./agent-definition-provenance");
 
@@ -235,6 +237,21 @@ class AgentDefinitionStore {
       const stat = lstatIfExists(definitionRoot);
       if (!stat?.isDirectory()) continue;
       for (const name of this.fs.readdirSync(definitionRoot)) {
+        if (name.startsWith("templates.json.backup-")) {
+          const marker = path.join(definitionRoot, "templates.json");
+          const options = { fs: this.fs, trustedRoot: this.paths.trustedRoot };
+          if (lstatIfExists(marker)?.nlink === 2) recoverInterruptedPrivateFile(marker, options);
+          else {
+            const { version, locale } = this._readJson(marker, 256);
+            if ([7, 8].includes(version) && ["en", "zh-CN"].includes(locale)) {
+              const predecessors = version === 7 ? [0] : [0, 7];
+              recoverInterruptedPrivateFile(marker, { ...options, maxBytes: 256, replacement: {
+                beforeHashes: new Set(predecessors.map(v => sha256(JSON.stringify({ version: v, locale })))),
+                after: JSON.stringify({ version, locale }),
+              } });
+            }
+          }
+        }
         if (!name.startsWith(".staging-")) continue;
         removeReservedTree(path.join(definitionRoot, name), this.fs);
       }
@@ -248,85 +265,149 @@ class AgentDefinitionStore {
     this.opened = false;
   }
 
+  // Pin the language before writing any of the Profile's files. The marker
+  // survives interrupted installs and is separate from editable revisions.
+  installProfile(input, { selectLocale, installHeartbeat }) {
+    this._assertOpen();
+    const profileId = assertProfileId(input.profileId);
+    const directory = this._ensureProfileDirectories(profileId);
+    const target = path.join(directory, "definition", "templates.json");
+    let installation;
+    if (lstatIfExists(target)) {
+      installation = this._readJson(target, 256);
+      if (!exactKeys(installation, ["version", "locale"])
+        || !Number.isSafeInteger(installation.version) || installation.version < 0
+        || !["en", "zh-CN"].includes(installation.locale)) {
+        throw definitionError("DEFINITION_MANIFEST_INVALID", "Invalid Agent template installation");
+      }
+    } else {
+      installation = { version: 0, locale: selectLocale() === "zh-CN" ? "zh-CN" : "en" };
+      this._write(target, JSON.stringify(installation));
+    }
+    const { version, locale } = installation;
+    // v8 replaces only HEARTBEAT.md. Do not rerun v7's definition upgrades.
+    const upgradeDefaults = version < 7;
+    if (upgradeDefaults || input.initialIdentity !== undefined || input.initialSoul !== undefined
+      || !lstatIfExists(this._rootManifestPath(profileId))) {
+      this.ensureProfile({ ...input, locale, upgradeDefaults });
+    }
+    if (version < DEFAULT_TEMPLATE_VERSION) {
+      // Limit the unconditional reset to this migration, even on a later template bump.
+      if (version < 8) installHeartbeat(profileId, locale);
+      this._write(target, JSON.stringify({ version: DEFAULT_TEMPLATE_VERSION, locale }));
+    }
+    return locale;
+  }
+
   ensureProfile(input) {
     this._assertOpen();
     const profileId = assertProfileId(input?.profileId);
     const { initialIdentity, initialSoul } = input;
-    const defaults = createDefaultDocuments(input.profileName);
+    const pendingCreate = initialIdentity !== undefined || initialSoul !== undefined;
+    const existing = lstatIfExists(this._rootManifestPath(profileId));
+    if (existing && !pendingCreate && input.upgradeDefaults === false) return this.get(profileId);
+    const defaults = createDefaultDocuments(input.profileName, input.locale);
     const { IDENTITY: defaultIdentity, SOUL: defaultSoul } = defaults;
+    let identitySuffix;
     if (initialIdentity !== undefined) {
       if (typeof initialIdentity !== "string" || !initialIdentity.trim()
         || !initialIdentity.isWellFormed() || initialIdentity.includes("\0")
         || Buffer.byteLength(initialIdentity, "utf8") > 8192) {
         throw definitionError("DEFINITION_DOCUMENT_INVALID", "Initial Agent identity is invalid");
       }
-      defaults.IDENTITY += `\n## User-provided identity and responsibilities\n\n${initialIdentity}\n`;
+      identitySuffix = `\n## User-provided identity and responsibilities\n\n${initialIdentity}\n`;
+      defaults.IDENTITY += identitySuffix;
     }
     if (initialSoul !== undefined) {
       assertContent(initialSoul, "SOUL", this.maxDocumentBytes);
       if (!initialSoul.trim()) throw definitionError("DEFINITION_DOCUMENT_INVALID", "Initial Agent SOUL is empty");
       defaults.SOUL = initialSoul;
     }
-    const existing = lstatIfExists(this._rootManifestPath(profileId));
     if (existing) {
       const current = this.get(profileId);
-      if (initialIdentity !== undefined || initialSoul !== undefined) {
-        // Startup can bootstrap defaults before a pending create resumes.
-        // Apply the requested documents together, after checking each default.
-        const documents = {};
-        if (initialIdentity !== undefined && current.documents.IDENTITY !== defaults.IDENTITY) {
-          const legacyIdentity = createLegacyV4Identity(input.profileName);
-          const legacyInitial = legacyIdentity + LEGACY_INITIAL_IDENTITY_HEADING + initialIdentity + "\n";
-          const currentIdentity = current.documents.IDENTITY;
-          if (currentIdentity !== legacyInitial) {
-            if (![defaultIdentity, legacyIdentity].includes(currentIdentity)
-              || !this._wasUntouched(profileId, "IDENTITY", sha256(currentIdentity))) {
+      const { manifest, documents: saved } = current;
+
+      // A byte match is necessary but not sufficient. Edits followed by a
+      // reversion, imports and restores are intentional choices, too.
+      let templates, history;
+      const repaired = new Set();
+      const untouched = kind => {
+        templates ??= this._loadState(profileId).provenance.templates;
+        const original = templates[kind];
+        if (original.unchanged) return original.hash === manifest.documents[kind].contentHash;
+        // Older builds marked their own v3 AGENTS update and DeepSeek rename
+        // as edits. Require the exact automatic transition in consecutive
+        // retained revisions. An import/restore marks every field as edited.
+        if (!["AGENTS", "IDENTITY"].includes(kind) || !Object.values(templates).some(t => t.unchanged)) return false;
+        history ??= this.history(profileId);
+        for (let i = 0; i + 1 < history.length; i++) {
+          const [next, prior] = [history[i], history[i + 1]];
+          if (next.revision !== prior.revision + 1 || ["import", "restore"].includes(next.actor)) return false;
+          if (next.documents[kind].contentHash === prior.documents[kind].contentHash) continue;
+          if (next.actor !== "bootstrap" || prior.documents[kind].contentHash !== original.hash) return false;
+          if (kind === "AGENTS" ? !/^default-template:v[4-6]$/u.test(next.reason)
+            : next.reason !== "builtin-deepseek-name" || profileId !== DEEPSEEK_BUILTIN_PROFILE.id) return false;
+          repaired.add(kind);
+          return true;
+        }
+        return false;
+      };
+      const legacy = kind => LEGACY_TEMPLATE_HASHES[kind].includes(manifest.documents[kind].contentHash);
+      const documents = {};
+      if (pendingCreate) {
+        // An older build may already have committed the exact requested
+        // identity, or just the empty bootstrap, before the operation resumed.
+        if (initialIdentity !== undefined && saved.IDENTITY !== defaults.IDENTITY) {
+          const v4 = createLegacyV4Identity(input.profileName), v6 = createLegacyV6Identity(input.profileName);
+          const completed = saved.IDENTITY === v4 + LEGACY_INITIAL_IDENTITY_HEADING + initialIdentity + "\n"
+            || saved.IDENTITY === v6 + identitySuffix;
+          if (!completed) {
+            if (![defaultIdentity, v4, v6].includes(saved.IDENTITY) || !untouched("IDENTITY")) {
               throw definitionError("DEFINITION_REVISION_CONFLICT", "Initial Agent identity conflicts with saved changes");
             }
             documents.IDENTITY = defaults.IDENTITY;
           }
         }
-        if (initialSoul !== undefined && current.documents.SOUL !== initialSoul) {
-          if (current.documents.SOUL !== defaultSoul || !this._wasUntouched(profileId, "SOUL", sha256(defaultSoul))) {
+        if (initialSoul !== undefined && saved.SOUL !== initialSoul) {
+          if ((saved.SOUL !== defaultSoul && !legacy("SOUL")) || !untouched("SOUL")) {
             throw definitionError("DEFINITION_REVISION_CONFLICT", "Initial Agent SOUL conflicts with saved changes");
           }
           documents.SOUL = initialSoul;
         }
-        if (Object.keys(documents).length === 0) return current;
-        return this._commit({ profileId, expectedRevision: current.manifest.revision,
+        if (!Object.keys(documents).length) return current;
+        return this._commit({ profileId, expectedRevision: manifest.revision,
           documents, actor: "bootstrap", reason: initialSoul === undefined ? "agent-create-identity" : "agent-create-definition" });
       }
+
+      let identity = saved.IDENTITY;
       if (profileId === DEEPSEEK_BUILTIN_PROFILE.id && input.profileName === DEEPSEEK_BUILTIN_PROFILE.name) {
-        const previousNameLine = `- Name: ${PREVIOUS_DEEPSEEK_NAME}`;
-        const nameLines = current.documents.IDENTITY.split("\n").filter((line) => line.startsWith("- Name: "));
-        const identityHash = sha256(current.documents.IDENTITY);
-        if (nameLines.length === 1 && nameLines[0] === previousNameLine
-          && this._wasUntouched(profileId, "IDENTITY", identityHash)) {
-          return this._commit({ profileId, expectedRevision: current.manifest.revision,
-            documents: { IDENTITY: current.documents.IDENTITY.replace(/^- Name: DeepSeek Harness$/mu,
-              `- Name: ${DEEPSEEK_BUILTIN_PROFILE.name}`) },
-            actor: "bootstrap", reason: "builtin-deepseek-name" });
+        const nameLines = identity.split("\n").filter(line => line.startsWith("- Name: "));
+        if (nameLines.length === 1 && nameLines[0] === `- Name: ${PREVIOUS_DEEPSEEK_NAME}` && untouched("IDENTITY")) {
+          identity = identity.replace(/^- Name: DeepSeek Harness$/mu, `- Name: ${input.profileName}`);
+          documents.IDENTITY = identity;
         }
       }
-      if (current.documents.AGENTS === V3_DEFAULT_AGENTS) {
-        const defaultHash = sha256(V3_DEFAULT_AGENTS);
-        // A matching current body alone is insufficient: the user may have
-        // edited and later restored the old default intentionally.
-        const untouched = this._wasUntouched(profileId, "AGENTS", defaultHash);
-        if (untouched) {
-          return this._commit({ profileId, expectedRevision: current.manifest.revision,
-            documents: { AGENTS: defaults.AGENTS }, actor: "bootstrap",
-            reason: `default-template:v${DEFAULT_TEMPLATE_VERSION}` });
-        }
+      if (identity !== defaultIdentity && (identity === createLegacyV4Identity(input.profileName)
+        || identity === createLegacyV6Identity(input.profileName)) && untouched("IDENTITY")) {
+        documents.IDENTITY = defaultIdentity;
       }
-      return current;
+      if (legacy("SOUL") && untouched("SOUL") && !input.hasInitialSoul?.(profileId)) {
+        const first = manifest.revision === 1 ? manifest
+          : (history ??= this.history(profileId)).find(item => item.revision === 1);
+        if (matchesCreationSoul(templates, first?.reason)) documents.SOUL = defaults.SOUL;
+      }
+      if (legacy("AGENTS") && untouched("AGENTS")) documents.AGENTS = defaults.AGENTS;
+      if (!Object.keys(documents).length) return current;
+      const renameOnly = documents.IDENTITY === identity && Object.keys(documents).length === 1;
+      return this._commit({ profileId, expectedRevision: manifest.revision, documents, repaired,
+        actor: "bootstrap", reason: renameOnly ? "builtin-deepseek-name" : `default-template:v${DEFAULT_TEMPLATE_VERSION}` });
     }
     return this._commit({
       profileId,
       expectedRevision: 0,
       documents: defaults,
       actor: "bootstrap",
-      reason: `default-profile:v${DEFAULT_TEMPLATE_VERSION}`,
+      reason: initialSoul === undefined ? `default-profile:v${DEFAULT_TEMPLATE_VERSION}` : "agent-create-definition",
       createdAt: this.now(),
     });
   }
@@ -417,11 +498,6 @@ class AgentDefinitionStore {
   ruleProvenance(profileId) {
     this.get(profileId);
     return clone(this._loadState(profileId).provenance.lineBirth);
-  }
-
-  _wasUntouched(profileId, kind, hash) {
-    const original = this._loadState(profileId).provenance.templates[kind];
-    return original?.unchanged === true && original.hash === hash;
   }
 
   _sameDocuments(left, right) {
@@ -637,6 +713,22 @@ class AgentDefinitionStore {
     if (journal.before?.schemaVersion === 1) validateManifest(journal.before, profileId);
     else if (journal.before) this._validateState(journal.before, profileId);
     for (const kind of DOCUMENT_KINDS) if (journal.files[kind] !== null) assertContent(journal.files[kind], kind, this.maxDocumentBytes);
+    // A crash can leave the old inode linked twice, or a newly installed
+    // file next to its old backup. Recover these before the normal private
+    // reader (which correctly rejects multiple links) inspects the journal.
+    const recover = (file, before, after, allowRollback = false) => {
+      if (before === null || before === after) return;
+      const options = { fs: this.fs, trustedRoot: this.paths.trustedRoot };
+      let result = recoverInterruptedPrivateFile(file, { ...options, replacement: { before, after } });
+      if (result === "uncertain" && allowRollback) {
+        result = recoverInterruptedPrivateFile(file, { ...options, replacement: { before: after, after: before } });
+      }
+      if (result === "uncertain") {
+        throw definitionError("DEFINITION_RECOVERY_CONFLICT", "设定恢复证据不匹配，文件均保留");
+      }
+    };
+    const { manifest, documents } = journal.after.current;
+    if (journal.before) recover(this._rootManifestPath(profileId), `${stableJson(journal.before)}\n`, `${stableJson(journal.after)}\n`);
     const root = lstatIfExists(this._rootManifestPath(profileId))
       ? this._readJson(this._rootManifestPath(profileId), MAX_STATE_BYTES) : null;
     const committed = root?.checksum === journal.after.checksum;
@@ -644,6 +736,9 @@ class AgentDefinitionStore {
       throw definitionError("DEFINITION_RECOVERY_CONFLICT", "设定恢复时当前版本已变化，文件均保留");
     }
     if (!committed) {
+      for (const kind of DOCUMENT_KINDS) {
+        recover(path.join(this._profileDir(profileId), manifest.documents[kind].path), journal.files[kind], documents[kind], true);
+      }
       const files = this._captureFiles(journal.after.current.manifest, true);
       for (const kind of DOCUMENT_KINDS) {
         if (files[kind].content !== journal.files[kind] && files[kind].content !== journal.after.current.documents[kind]) {
@@ -654,7 +749,9 @@ class AgentDefinitionStore {
         if (files[kind].content === journal.files[kind]) continue;
         const file = path.join(this._profileDir(profileId), journal.after.current.manifest.documents[kind].path);
         if (journal.files[kind] === null) { this.fs.unlinkSync(file); fsyncDirectory(path.dirname(file), this.fs); }
-        else this._write(file, journal.files[kind]);
+        else atomicWritePrivateFile(file, journal.files[kind], {
+          fs: this.fs, trustedRoot: this.paths.trustedRoot, expectedIdentity: files[kind].identity,
+        });
       }
     }
     this.fs.unlinkSync(target);
@@ -751,7 +848,7 @@ class AgentDefinitionStore {
     return clone(proposal);
   }
 
-  _save(profileId, state, documents, actor, reason, files, createdAt) {
+  _save(profileId, state, documents, actor, reason, files, createdAt, repaired = []) {
     const previous = state?.current || null;
     const revision = (previous?.manifest.revision || 0) + 1;
     const manifest = {
@@ -766,8 +863,9 @@ class AgentDefinitionStore {
     manifest.updatedAt = Math.max(manifest.updatedAt, manifest.createdAt);
     manifest.checksum = manifestChecksum(manifest);
     const current = { manifest, documents };
-    const next = this._seal({ schemaVersion: 2, current,
-      provenance: advanceProvenance(state?.provenance, previous, current), legacyRevision: state?.legacyRevision || 0 });
+    const provenance = advanceProvenance(state?.provenance, previous, current);
+    for (const kind of repaired) provenance.templates[kind] = { hash: manifest.documents[kind].contentHash, unchanged: true };
+    const next = this._seal({ schemaVersion: 2, current, provenance, legacyRevision: state?.legacyRevision || 0 });
     files ||= this._captureFiles(manifest, !previous);
     if (previous) this._backup(previous);
     this._publish(profileId, state, next, files);
@@ -806,7 +904,7 @@ class AgentDefinitionStore {
     if (current && !this._sameDocuments(Object.fromEntries(DOCUMENT_KINDS.map(kind => [kind, files[kind].content])), current.documents)) {
       throw definitionError("DEFINITION_REVISION_CONFLICT", "设定保存前已被外部编辑");
     }
-    return this._save(profileId, state, documents, input.actor, input.reason, files, input.createdAt);
+    return this._save(profileId, state, documents, input.actor, input.reason, files, input.createdAt, input.repaired);
   }
 
   export(profileId) {

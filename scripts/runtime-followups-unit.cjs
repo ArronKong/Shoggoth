@@ -58,6 +58,35 @@ test("signed package lifecycle refuses tampering and retains disabled history", 
     catalog.setEnabled(binding.runtime, true); catalog.uninstall(binding.runtime); assert.deepEqual(catalog.read(), []);
   } finally { f.cleanup(); }
 });
+test("Runtime SDK and remote transport agree on large reads, events and ordinary response limits", async () => {
+  const f = fixture(), token = crypto.randomBytes(32).toString("hex");
+  const text = "t".repeat(17 * 1024 * 1024);
+  const worker = createRuntimeWorker({ token, factory: async ({ emit }) => ({
+    capabilities: { "session.read": true, "models.list": true, events: true },
+    modelsList: () => ({ data: [text] }),
+    sessionRead({ sessionId }) {
+      if (sessionId === "wrong") return { session: { id: "other", text } };
+      emit({ known: true, type: "tool_result", sessionId, turnId: "t", contextTool: {
+        output: [{ type: "image", mimeType: "image/png", data: "a".repeat(33 * 1024 * 1024) }] } });
+      return { session: { id: sessionId, turns: [{ items: [{ type: "agentMessage", text }] }] } };
+    },
+    stop() {},
+  }) });
+  const address = await worker.listen();
+  const manifest = { runtime: binding.runtime, transport: "remote", endpoint: `tcp://127.0.0.1:${address.port}`, credentialRef: "runtime-worker-fixture" };
+  const adapter = new RuntimeExtensionAdapter({ manifest, paths: f.paths, verify() {}, getToken: () => token });
+  try {
+    const handle = await adapter.acquire(binding, { permissionPolicy: policy });
+    let mediaBytes;
+    handle.subscribe(event => { mediaBytes = event.contextTool.output[0].data.length; });
+    await assert.rejects(handle.modelsList({}), { code: "ACP_REMOTE_ERROR" });
+    const page = await handle.sessionRead({ sessionId: "same" });
+    assert.equal(page.session.turns[0].items[0].text, text);
+    assert.equal(mediaBytes, 33 * 1024 * 1024);
+    await assert.rejects(handle.sessionRead({ sessionId: "wrong" }), { code: "ACP_FRAME_TOO_LARGE" });
+    await assert.rejects(handle.terminated, { code: "RUNTIME_OUTPUT_LIMIT_EXCEEDED" });
+  } finally { await adapter.stopAll(); await worker.close(); f.cleanup(); }
+});
 test("Remote Worker authenticates before constructing a scoped runtime and does not replay on disconnect", async () => {
   const f = fixture(), token = "fixture-token-" + crypto.randomBytes(32).toString("hex"); let constructions = 0;
   const worker = createRuntimeWorker({ token, authorize: ({ binding: candidate }) => candidate.runtimeAccountId === binding.runtimeAccountId,

@@ -6,6 +6,8 @@ export const gwErrors = {
   runtimeFailureNoDetails: "Antigravity failed to complete this task. The provider did not supply displayable error details. The task was not replayed automatically; check the native session before deciding whether to retry.",
   runtimeFailureSummary: "The task failed and was not replayed automatically. See the provider details below.",
   providerReason: "Provider error: {{detail}}",
+  localReason: "Local error: {{detail}}",
+  localRetry: "{{reason}} Retries: {{count}}",
   insufficientBalance: "Insufficient Balance",
   startupDetail: "Startup details: {{detail}}",
   taskFailedCode: "The task could not be completed. Please try again later.",

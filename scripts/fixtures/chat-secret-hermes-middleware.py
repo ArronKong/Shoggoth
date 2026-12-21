@@ -32,10 +32,11 @@ plugins = ModuleType("hermes_cli.plugins")
 plugins._delivery_manager = lambda: manager
 sys.modules["hermes_cli.plugins"] = plugins
 context = {"session_id": "session-a", "task_id": "task-a", "turn_id": "turn-a", "api_request_id": "api-a"}
-request = {"model": "local-fixture", "messages": [{"role": "user", "content": "password: 123456\nPublic receipt"}], "temperature": 0}
+question = sys.argv[2] if len(sys.argv) > 2 else "password: 123456\nPublic receipt"
+request = {"model": "local-fixture", "messages": [{"role": "user", "content": question}], "temperature": 0}
 result = middleware.run_llm_execution_middleware(request, lambda safe: post("/model", safe), **context)
 assert result == {"ok": True}
-assert "123456" in request["messages"][0]["content"], "projection must not rewrite native execution history"
+assert request["messages"][0]["content"] == question, "projection must not rewrite native execution history"
 post("/revoke", {})
 try:
     middleware.run_llm_execution_middleware(request, lambda safe: post("/model", safe), **context)
