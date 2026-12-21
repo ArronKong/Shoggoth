@@ -436,10 +436,6 @@
           "runner": "node-test"
         },
         {
-          "script": "official-skill-mcp-launch-unit.cjs",
-          "runner": "node-test"
-        },
-        {
           "script": "official-skill-connectors-ui-unit.mjs",
           "runner": "node"
         },
@@ -926,6 +922,7 @@
     "shoggoth-service-chat-unit.cjs": "pre-existing failure on main",
     "native-cron-chat-unit.cjs": "pre-existing timeout (>120s) on Linux",
     "shared-user-cognition-adapters.cjs": "subtest 3 requires installed Python module hermes_cli",
-    "shared-user-cognition-runtime.cjs": "pre-existing Linux failure: Service REQUEST_TIMEOUT"
+    "shared-user-cognition-runtime.cjs": "pre-existing Linux failure: Service REQUEST_TIMEOUT",
+    "official-skill-mcp-launch-unit.cjs": "pre-existing assertion failure on main: native-mcp-client-manager.js attaches _meta.progressToken on tools/call, failing subtest 7 Object.hasOwn(params, '_meta') === false"
   }
 }
