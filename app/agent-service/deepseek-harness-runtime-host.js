@@ -1,5 +1,7 @@
 "use strict";
+const { modelOnlyOutputError } = require("./runtime-model-only");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
 
@@ -48,6 +50,7 @@ const PARENT_ENV_ALLOWLIST = Object.freeze([
 ]);
 const TERMINAL_STATUSES = new Set(["completed", "failed", "interrupted", "canceled"]);
 const MAX_CONTROL_OUTPUT_BYTES = 1024 * 1024;
+const { MESSAGE_BYTES } = require("./runtime-capacity");
 const MAX_CREDENTIAL_FILE_BYTES = 1024 * 1024;
 const MAX_MODELS = 512;
 
@@ -596,7 +599,7 @@ class DeepSeekHarnessRuntimeHost {
         "DeepSeek session was not found",
       ));
     }
-    return Promise.resolve({ session: this._projectSession(session, input.includeTurns === true) });
+    return Promise.resolve({ session: projectLedgerSession(this.ledger, session, input, this._projectSession.bind(this)) });
   }
 
   sessionList(input = {}) {
@@ -921,7 +924,7 @@ class DeepSeekHarnessRuntimeHost {
         try {
           if (!safeString(delta, 32 * 1024, { empty: true })
             || Buffer.byteLength(streamedText) + Buffer.byteLength(delta) > 32 * 1024) {
-            throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Invalid streamed model output");
+            throw modelOnlyOutputError(delta, Buffer.byteLength(streamedText));
           }
           streamedText += delta; input.onText(streamedText);
         } catch (error) { streamError = error; cancel(); }
@@ -944,8 +947,13 @@ class DeepSeekHarnessRuntimeHost {
       }, { timeoutMs: 60 * 60_000 + 5_000 });
         if (streamError) throw streamError;
         return result;
-      } catch (error) { throw streamError || error; }
-      finally { signal.removeEventListener("abort", cancel); this.modelTextObservers.delete(input.operationId); this.modelSecretScopes.delete(secretSessionId); }
+      } catch (error) {
+        if (streamError) throw streamError;
+        if (error.code === "MODEL_ONLY_OUTPUT_TOO_LARGE") {
+          throw Object.assign(hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large"), { outputTooLarge: true });
+        }
+        throw error;
+      } finally { signal.removeEventListener("abort", cancel); this.modelTextObservers.delete(input.operationId); this.modelSecretScopes.delete(secretSessionId); }
     });
   }
 
@@ -1130,11 +1138,23 @@ class DeepSeekHarnessRuntimeHost {
       event = { ...terminal, ...(detail ? { failure: detail } : {}) };
     }
     if (["tool_start", "tool_result"].includes(event.type) && event.tool) {
-      if (!event.contextIncomplete) event = { ...event,
-        ...require("./context-tool-content").contextToolContent(event.tool, this.registeredSecrets) };
+      const { contextOutput, ...visible } = event;
+      const original = event.type === "tool_result" && contextOutput !== undefined
+        ? { ...event.tool, output: contextOutput } : event.tool;
+      event = event.contextIncomplete ? visible : { ...visible,
+        ...require("./context-tool-content").contextToolContent(original, this.registeredSecrets) };
+      // Keep the original once in contextTool. Doubling a full tool result
+      // into the UI event would exceed its ordinary envelope budget.
+      if (event.type === "tool_result" && event.contextTool && event.tool.output != null
+        && Buffer.byteLength(JSON.stringify(event.tool.output)) > 64 * 1024) {
+        const output = require("./codex-event-snapshot").safeSnapshot(event.tool.output, {
+          registeredSecrets: this.registeredSecrets, maxSnapshotBytes: 64 * 1024,
+        });
+        event = { ...event, tool: { ...event.tool, output } };
+      }
     }
     if (event.type === "text" && safeString(event.itemId, 512)
-      && safeString(event.text, 8 * 1024 * 1024, { empty: true })) {
+      && safeString(event.text, MESSAGE_BYTES, { empty: true })) {
       const timestamp = this.now();
       this.ledger.update((data) => {
         const session = sessionById(data, active.sessionId);

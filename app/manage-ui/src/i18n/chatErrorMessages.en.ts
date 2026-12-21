@@ -1,7 +1,5 @@
 import type zh from "../../../agent-service/chat-error-messages.json";
-import en from "./locales/en";
-
-const { gwErrors } = en.chat;
+import { gwErrors } from "./gatewayErrors.en";
 
 // The backend's original public copy is also the exact-match catalog for
 // history and live errors that carry text without a structured code.
@@ -87,9 +85,13 @@ export default {
     DEEPSEEK_HARNESS_REQUEST_TIMEOUT: "The DeepSeek connection timed out. The task was not retried automatically. Check the native session before retrying.",
     DEEPSEEK_HARNESS_STARTUP_TIMEOUT: "DeepSeek took too long to initialize. Check the CLI installation and sign-in status, then try again.",
     DEEPSEEK_HARNESS_PROCESS_CLOSED: "DeepSeek exited before the task finished. The task was not retried automatically. Check the native session for results.",
+    OPENCODE_POLL_TIMEOUT: "OpenCode status checks repeatedly timed out. This turn has stopped. Check the session for completed actions before retrying.",
     OPENCODE_TURN_TIMEOUT: "The OpenCode task timed out and the CLI was asked to stop it. The task was not retried automatically. Check the session before retrying.",
     CODEX_TERMINAL_RECONCILIATION_FAILED: "The CLI’s final result could not be read and Shoggoth stopped waiting. The task was not retried automatically. Check the native session history to avoid running it twice.",
     RUNTIME_TURN_INTERRUPTED: "The agent’s task was interrupted and its full result is unconfirmed. Check the session history before retrying.",
+    FOLLOW_UP_CREATED_REPLY_INTERRUPTED: "Follow-up created. No need to confirm again. The reply was interrupted. Check progress under “Following up”.",
+    SCHEDULE_SAVED_REPLY_INTERRUPTED: "A scheduled task was saved. The reply was interrupted. Check the other steps before retrying.",
+    TASKS_SAVED_REPLY_INTERRUPTED: "A schedule and a follow-up were saved. The reply was interrupted. Check any remaining steps before retrying.",
     EXECUTION_BINDING_UNAVAILABLE: "The task’s recovery record could not be saved safely. The task was not sent. Check local storage and try again.",
     EXECUTION_CONTRACT_LOST: "The original task record is incomplete, so the task cannot be recovered safely. Check the native session before retrying.",
     RUNTIME_RECOVERY_UNAVAILABLE: "Automatic recovery stopped after the service restarted because the original result or execution binding could not be verified. Check the native session before retrying.",
@@ -170,6 +172,10 @@ export default {
     PRODUCT_COMPACTION_TIMEOUT: "The summary model timed out. Your transcript is saved.",
     PRODUCT_COMPACTION_OUTPUT_INVALID: "The model returned an invalid summary. Your transcript is saved.",
     PRODUCT_COMPACTION_OUTCOME_UNKNOWN: "The runtime could not confirm the outcome of the previous summary request. Your transcript is saved.",
+    PRODUCT_COMPACTION_MODEL_FAILED: "The summary model failed to generate a conversation summary. Your transcript is saved.",
+    PRODUCT_COMPACTION_UNSUPPORTED: "The current runtime does not support tool-free conversation summaries. Your transcript is saved.",
+    PRODUCT_COMPACTION_SOURCE_STALE: "The conversation or memory changed while generating the summary. Your transcript is saved; try again.",
+    PRODUCT_COMPACTION_BUDGET_TOO_SMALL: "The summary model's context window is too small to fit the conversation history for compaction. Your transcript is saved; switch to a model with a larger context window and try again.",
   },
   chatUi: {
     CODEX_DESKTOP_BUSY: "The Codex client is still running. You can use this card after it finishes.",
@@ -215,6 +221,23 @@ export default {
     LEARNING_VERSION_UNAVAILABLE: "This skill version was withdrawn or is unavailable.",
     LEARNING_BUSY: "This agent is busy.",
   },
+  projection: {
+    disconnected: "The connection to the local privacy service was interrupted.",
+    unreachable: "Could not connect to the local privacy service.",
+    timeout: "The local privacy check timed out.",
+    busy: "The local privacy service is busy.",
+    changed: "Credentials changed during the check, so the result could not be verified.",
+    canceled: "The local privacy check was canceled.",
+    route: "The privacy channel for this session is no longer available.",
+    identity: "The session for this request could not be verified.",
+    invalid: "The outgoing model request could not be validated.",
+    tooLarge: "The data exceeded the size limit for the local privacy check.",
+    response: "The local privacy check returned an incomplete or invalid result.",
+    history: "Could not verify the protection records for earlier messages.",
+    storage: "Could not read or write the local privacy data.",
+    full: "There is not enough local storage to save the privacy data.",
+    internal: "The local privacy check encountered an internal error.",
+  },
   chatSecrets: {
     SECRET_INPUT_INVALID: "Could not send this message. Check its contents and try again.",
     SECRET_INPUT_REVIEW_REQUIRED: "The message may contain a password or key. Select the entire secret before sending.",
@@ -226,7 +249,7 @@ export default {
     SECRET_STORE_UNCERTAIN: "Could not confirm whether the password or key was saved. The message was not sent. Check again later.",
     SECRET_TOOL_OUTCOME_UNKNOWN: "The operation may have run. Check its result. It will not run again automatically.",
     SECRET_TOOL_NOT_SUPPORTED: "This tool cannot enter the password or key for you. Complete this step manually.",
-    SECRET_MODEL_PROJECTION_UNAVAILABLE: "The conversation is paused because private information in this message could not be hidden. Completed actions will not be repeated.",
+    SECRET_MODEL_PROJECTION_UNAVAILABLE: "The local check for private information did not finish. This request was paused. Completed actions will not be repeated automatically.",
     SECRET_MODEL_RUNTIME_UNSUPPORTED: "This agent version cannot protect private information in the message. Update or switch agents and try again. Your content is saved.",
     SECRET_MODEL_IDENTITY_UNAVAILABLE: "Sending is paused because the conversation for this content could not be verified. Try again later. Completed actions will not be repeated.",
     SECRET_MODEL_SCOPE_INVALID: "Sending is paused because this conversation cannot continue safely. Your content is saved.",

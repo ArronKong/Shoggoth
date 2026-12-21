@@ -219,11 +219,15 @@ async function run() {
       await until(() => js(`!!document.querySelector(${JSON.stringify(card)})`), "fresh Agent card");
       await js(`document.querySelector(${JSON.stringify(card)}).click();void 0`);
       await until(() => js(`(()=>{const model=document.querySelector(${JSON.stringify(trigger)});
-        return model?.getAttribute("aria-expanded")==="false"&&model.textContent.includes("fake-model");})()`), "inherited model appears before opening picker");
+        return model?.getAttribute("aria-expanded")==="false"&&model.textContent.trim()==="Fixture model"
+          &&model.title.endsWith(" / fake-model");})()`), "inherited model appears before opening picker");
       assert.deepEqual(modelRequests().map(({ method, scope }) => [method, scope]), [["GET", "default"]]);
       await js(`document.querySelector(${JSON.stringify(trigger)}).click();void 0`);
       const selectedOption = '[role="option"][title="fake-model"][aria-selected="true"]';
-      await until(() => js(`!!document.querySelector(${JSON.stringify(selectedOption)})`), "full picker includes the inherited model");
+      // The inherited option appears immediately while the full catalog loads.
+      await until(() => modelRequests().some(request => request.method === "GET" && request.scope === null && request.statusCode === 200)
+        && js(`!!document.querySelector(${JSON.stringify(selectedOption)}) && !document.querySelector('.model-menu__provisional')`),
+      "full picker includes the inherited model");
       assert.deepEqual(modelRequests().map(({ method, scope }) => [method, scope]), [["GET", "default"], ["GET", null]]);
       assert.equal(service.productStore.resolveAgentRuntimeProfile(profile.id).defaultModel, null);
       assert.equal(service.productStore.listWorkRuns().length, 0);
@@ -241,19 +245,19 @@ async function run() {
       assert.match(before.content, /seeds created today/);
       const saved = (await rpc("proactive.review-document.set", { profileId: profile.id, content: before.content,
         expectedRevision: before.revision })).document;
-      await until(async () => js(`!!document.querySelector('[data-agent-id="${profile.agentId}"]')`), "review owner's actual Agent card");
-      await js(`document.querySelector('[data-agent-id="${profile.agentId}"]').click();void 0`);
+      // The model check above already opened this Agent's detail panel.
       await until(async () => js("[...document.querySelectorAll('[role=tab]')].some(b=>b.textContent==='设定')"), "actual Setup tab");
       await js("[...document.querySelectorAll('[role=tab]')].find(b=>b.textContent==='设定').click();void 0");
-      await until(async () => js("!!document.querySelector('button[title=\"HEARTBEAT.md\"]')"), "actual settings files rendered");
+      await until(async () => js("!!document.querySelector('button[title=\"USER.md\"]') && document.querySelector('main').innerText.includes('SOUL.md')"), "actual settings files rendered");
+      assert.equal(await js("!!document.querySelector('button[title=\"HEARTBEAT.md\"], [data-heartbeat-settings]')"), false);
+      assert.equal(await js("document.querySelector('main').innerText.includes('HEARTBEAT.md')"), false);
       assert.equal(await js("!!document.querySelector('button[title=\"DAILY_REVIEW.md\"]')"), false, "daily rules are hidden in settings");
       assert.equal(await js("document.body.textContent.includes('You are my daily inspiration review assistant.')"), false);
-      await js("document.querySelector('button[title=\"HEARTBEAT.md\"]').click();void 0");
-      await until(async () => js("!!document.querySelector('[data-heartbeat-settings]')"), "Heartbeat remains visible");
       mainWindow.setContentSize(760, 850);
       await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
       await pause(200);
       assert.equal(await js("document.documentElement.scrollWidth<=window.innerWidth+1"), true);
+      assert.equal(await js("!!document.querySelector('button[title=\"HEARTBEAT.md\"], [data-heartbeat-settings]')"), false);
       assert.equal(await js("!!document.querySelector('button[title=\"DAILY_REVIEW.md\"]')"), false);
       const file = path.join(root, "daily-review-hidden-settings.png");
       fs.writeFileSync(file, (await mainWindow.webContents.capturePage()).toPNG(), { mode: 0o600 }); report.screenshots.push(file);
@@ -262,7 +266,7 @@ async function run() {
       assert.deepEqual((await rpc("proactive.document.get", { profileId: profile.id })).document, heartbeat);
       assert.deepEqual((await rpc("proactive.monitor.get", { kind: "inspiration", profileId: null })).monitor, monitor);
       assert.equal(service.productStore.listWorkRuns().length, 0, "viewing settings starts no model run");
-      report.dailyReview = { hidden: true, backendRulesPreserved: true, heartbeatVisible: true, narrow: true };
+      report.dailyReview = { hidden: true, backendRulesPreserved: true, heartbeatVisible: false, narrow: true };
     }
     if (connectorAcceptance && link.href === "#/connectors") {
       await until(async () => await js("document.querySelector('main.content')?.innerText.toLowerCase().includes('quickchart')"), "real Connector catalog and public account rendered");

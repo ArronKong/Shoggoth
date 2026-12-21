@@ -27,7 +27,21 @@ function deepFreeze(value) {
   return Object.freeze(value);
 }
 
-function modelVisible(tool) { return tool.modelVisible !== false; }
+// These tools are only for a running card. A projection controls discovery,
+// never authorization: the controller checks the live run and its card link.
+const CARD_RUN_TOOLS = Object.freeze([
+  "kanban_get", "kanban_update_progress", "kanban_add_comment", "kanban_request_complete",
+]);
+function modelVisible(tool, source) {
+  return tool.modelVisible !== false || (source === "kanban" && CARD_RUN_TOOLS.includes(tool.tool));
+}
+
+function modelInputSchema(schema, source) {
+  const workSource = schema?.properties?.source;
+  if (source === "kanban" || !workSource?.enum?.includes("kanban")) return schema;
+  return { ...schema, properties: { ...schema.properties,
+    source: { ...workSource, enum: workSource.enum.filter(value => value !== "kanban") } } };
+}
 
 function buildState({ capabilities, definitions, domainNotes = [], lifecycle = {} }) {
   if (!Array.isArray(capabilities) || !Array.isArray(definitions)
@@ -64,14 +78,20 @@ class ToolRegistry {
     return tool ? clone(tool) : null;
   }
   list() { return this.state.tools.map(clone); }
+  // Capability checks need no MCP definitions. Read the current frozen
+  // snapshot on every call and expose only the fields used in policy hashes.
+  permissionMetadata() {
+    return this.state.tools.map(({ tool, domain, description, risk, enabled, modelVisible }) =>
+      ({ tool, domain, description, risk, enabled, modelVisible }));
+  }
   replace(input) {
     const next = buildState(input);
     this.state = next;
     return this.revision;
   }
-  mcpDefinitions() {
-    return this.state.tools.filter((tool) => tool.enabled && modelVisible(tool)).map((tool) => ({
-      ...clone(tool.definition),
+  mcpDefinitions(source) {
+    return this.state.tools.filter((tool) => tool.enabled && modelVisible(tool, source)).map((tool) => ({
+      ...clone({ ...tool.definition, inputSchema: modelInputSchema(tool.definition.inputSchema, source) }),
       _meta: {
         ...(tool.definition._meta || {}),
         "shoggoth/toolRegistryRevision": this.revision,
@@ -90,10 +110,10 @@ class ToolRegistry {
   }
   // Every Runtime already receives the full tool list (or a tool search over
   // it), so the policy names only the domains to search, not every tool.
-  developerSummary() {
+  developerSummary(source) {
     const domains = new Set();
     for (const tool of this.state.tools) {
-      if (tool.enabled && modelVisible(tool)) domains.add(tool.domain);
+      if (tool.enabled && modelVisible(tool, source)) domains.add(tool.domain);
     }
     return [
       `Shoggoth Tool Registry revision: ${this.revision}`,
@@ -115,4 +135,4 @@ class ToolRegistry {
     throw new RangeError("Tool Registry capability index exceeds its document limit");
   }}
 
-module.exports = { ToolRegistry, canonicalJson, descriptionExcerpt, MAX_TOOLS_MARKDOWN_BYTES };
+module.exports = { ToolRegistry, canonicalJson, descriptionExcerpt, MAX_TOOLS_MARKDOWN_BYTES, CARD_RUN_TOOLS, modelVisible, modelInputSchema };

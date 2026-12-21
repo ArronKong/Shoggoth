@@ -68,9 +68,29 @@ test("HTTP client refuses route escape and sends credentials only to fixed loopb
   assert.equal(calls, 1);
 });
 
-test("OpenCode provider metadata has its own bounded HTTP budget; chat still stops at 8 MiB", async () => {
+test("only a stalled polling GET reports OPENCODE_POLL_TIMEOUT, not a canceled read or a write", async () => {
+  const client = new OpenCodeHttpClient({ url: "http://127.0.0.1:41234", password: "x".repeat(32),
+    timeoutMs: 20, fetch: async (_url, { signal }) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(new Response("{}")), 1000);
+      signal.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason); });
+    }) });
+  await assert.rejects(client.request("GET", "/session/status", undefined, { poll: true }),
+    { code: "OPENCODE_POLL_TIMEOUT" });
+  await assert.rejects(client.request("POST", "/session/ses_local/prompt_async", {}),
+    { code: "RUNTIME_CONNECTION_LOST" });
+  const controller = new AbortController();
+  const canceled = client.request("GET", "/permission", undefined, { poll: true, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(canceled, { code: "RUNTIME_CONNECTION_LOST" });
+  const outage = new OpenCodeHttpClient({ url: "http://127.0.0.1:41234", password: "x".repeat(32),
+    fetch: async () => new Response("temporarily unavailable", { status: 503 }) });
+  await assert.rejects(outage.request("GET", "/session/status", undefined, { poll: true }),
+    { code: "RUNTIME_CONNECTION_LOST" });
+});
+
+test("OpenCode budgets ordinary HTTP at 16 MiB and successful catalog/history reads at 32 MiB", async () => {
   const mib = 1024 * 1024;
-  let bytes = 9 * mib, status = 200;
+  let bytes = 16 * mib - 2, status = 200;
   const padding = Buffer.alloc(mib, 0x20);
   const client = new OpenCodeHttpClient({ url: "http://127.0.0.1:41234", password: "x".repeat(32),
     fetch: async () => {
@@ -81,13 +101,60 @@ test("OpenCode provider metadata has its own bounded HTTP budget; chat still sto
         controller.enqueue(padding.subarray(0, size)); remaining -= size;
       } }), { status });
     } });
-  for (const route of ["/config/providers", "/provider"]) assert.deepEqual((await client.request("GET", route)).data, {});
-  await assert.rejects(client.request("GET", "/session/ses_fixture/message"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+  assert.deepEqual((await client.request("GET", "/session/status")).data, {});
+  bytes++;
+  await assert.rejects(client.request("GET", "/session/status"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+  await assert.rejects(client.request("POST", "/session/ses_fixture/message"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+  for (const route of ["/config/providers", "/provider", "/session/ses_fixture/message?limit=100"])
+    assert.deepEqual((await client.request("GET", route)).data, {});
   status = 500;
   await assert.rejects(client.request("GET", "/provider"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
   status = 200;
   bytes = 33 * mib;
   await assert.rejects(client.request("GET", "/config/providers"), { code: "RUNTIME_MODEL_CATALOG_TOO_LARGE" });
+  await assert.rejects(client.request("GET", "/session/ses_fixture/message?limit=100"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+  await assert.rejects(client.request("GET", "/session/ses_fixture/message?limit=1"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+});
+
+test("OpenCode permits a single media result above 32 MiB only for a native file part", async () => {
+  const mib = 1024 * 1024;
+  const padding = Buffer.alloc(mib, 0x41);
+  let kind = "file", remaining = 33;
+  const client = new OpenCodeHttpClient({ url: "http://127.0.0.1:41234", password: "x".repeat(32),
+    fetch: async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.from(`[{"parts":[{"type":"${kind}","mime":"image/png","url":"data:image/png;base64,`)); },
+      pull(controller) {
+        if (remaining-- > 0) controller.enqueue(padding);
+        else { controller.enqueue(Buffer.from('"}]}]')); controller.close(); }
+      },
+    })) });
+  const read = () => client.request("GET", "/session/ses_fixture/message?limit=1");
+  assert.equal((await read()).data[0].parts[0].url.length, 33 * mib + "data:image/png;base64,".length);
+  kind = "text"; remaining = 33;
+  await assert.rejects(read(), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+  kind = "file"; remaining = 64;
+  await assert.rejects(read(), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+});
+
+test("OpenCode keeps following status after a fragmented oversized SSE notification", async () => {
+  const multilingual = Buffer.from("汉".repeat(1024 * 1024));
+  const events = [];
+  let complete;
+  const finished = new Promise(resolve => { complete = resolve; });
+  const client = new OpenCodeHttpClient({ url: "http://127.0.0.1:41234", password: "x".repeat(32),
+    fetch: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from('data: {"type":"ignored","value":"'));
+        for (let i = 0; i < 6; i++) controller.enqueue(multilingual);
+        controller.enqueue(Buffer.from('"}\r\n\r'));
+        const tail = Buffer.from('\ndata: {"type":\r\ndata: "就绪"}\r\n\r\n');
+        for (const byte of tail) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } }) });
+  assert.equal(await client.observeEvents(event => { events.push(event.type); complete(); }, new AbortController().signal), true);
+  await finished;
+  assert.deepEqual(events, ["就绪"]);
 });
 
 test("corrupt or foreign operation ledger fails closed instead of resetting", () => {
@@ -548,6 +615,62 @@ test("fresh published notices travel with the OpenCode user turn rather than the
   } finally { host.state = "stopped"; fixture.cleanup(); }
 });
 
+test("OpenCode retries only local projection and stops immediately on cancellation or invalid content", async t => {
+  const original = globalThis.fetch;
+  const env = "SHOGGOTH_OPENCODE_SECRET_PROJECTION", previous = process.env[env];
+  t.after(() => {
+    globalThis.fetch = original;
+    if (previous === undefined) delete process.env[env]; else process.env[env] = previous;
+  });
+  const endpoint = process.env[env] = "http://127.0.0.1:1234/" + "a".repeat(64);
+  const attempts = [], sends = [];
+  let project;
+  const upstreamError = Object.assign(Error("synthetic provider connection failure"), { code: "ECONNRESET" });
+  globalThis.fetch = async (url, init) => {
+    if (url === endpoint + "/ready") return Response.json({ ready: true });
+    if (url === endpoint + "/project") { attempts.push(init); return project(); }
+    sends.push(url); throw upstreamError;
+  };
+  const hooks = await (await import("../resources/opencode/shoggoth-secret-projection.mjs")).default();
+  const request = { headers: {}, method: "POST", body: JSON.stringify({ input: "private fixture" }) };
+  await hooks["chat.headers"]({ sessionID: "ses_fixture1234", model: { api: { npm: "@ai-sdk/openai" } } }, request);
+  const send = overrides => fetch("https://fixture.invalid", { ...request, ...overrides });
+  const blocked = async (overrides, reason, retries = 0) => {
+    const response = await send(overrides);
+    assert.equal(response.status, 400);
+    const { error } = await response.json();
+    assert.deepEqual(error.projection, { reason, retries });
+    assert.doesNotMatch(JSON.stringify(error), /private fixture/);
+    assert.equal(sends.length, 0);
+  };
+  await blocked({ body: "private fixture" }, "SECRET_MODEL_INPUT_INVALID");
+  assert.equal(attempts.length, 0);
+  project = () => new Response("private fixture");
+  await blocked({}, "SECRET_MODEL_RESPONSE_INVALID");
+  assert.equal(attempts.length, 1);
+  for (const reason of ["SECRET_MODEL_IDENTITY_UNAVAILABLE", "SECRET_STORE_UNCERTAIN", "SECRET_MODEL_CANCELED", "ENOSPC"]) {
+    attempts.length = 0;
+    project = () => new Response("private fixture", { status: 503, headers: { "x-shoggoth-projection-error": reason } });
+    await blocked({}, reason);
+    assert.equal(attempts.length, 1);
+  }
+  const stop = new AbortController();
+  attempts.length = 0;
+  project = () => { setTimeout(() => stop.abort(), 10); throw Object.assign(Error("private fixture"), { code: "EPIPE" }); };
+  await blocked({ signal: stop.signal }, "SECRET_MODEL_CANCELED");
+  assert.equal(attempts.length, 1);
+  attempts.length = 0;
+  project = () => {
+    if (attempts.length === 1) throw new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } });
+    return Response.json({ input: "safe" });
+  };
+  await assert.rejects(send(), error => error === upstreamError);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].body, attempts[0].body);
+  assert.equal(attempts[1].headers["x-shoggoth-projection-retry"], "1:ETIMEDOUT");
+  assert.deepEqual(sends, ["https://fixture.invalid"], "a provider failure never enters local retry");
+});
+
 test("native provider failures keep upstream availability distinct from limits and client errors", async (t) => {
   const privateTrace = "private-provider-error-canary";
   const unavailable = "Error from provider (Console): Upstream request failed: Endpoint is unavailable.";
@@ -558,6 +681,10 @@ test("native provider failures keep upstream availability distinct from limits a
     ...fields,
   } });
   const cases = [
+    ["projection with SDK-wrapped message", apiError(400, { message: "Bad Request", responseBody: JSON.stringify({
+      error: { type: "invalid_request_error", code: "SECRET_MODEL_PROJECTION_UNAVAILABLE", message: "SECRET_MODEL_PROJECTION_UNAVAILABLE",
+        projection: { reason: "ECONNRESET", retries: 2, privateTrace } },
+    }) }), "SECRET_MODEL_PROJECTION_UNAVAILABLE"],
     ...[500, 502, 503, 504, 599].map(status => [`HTTP ${status}`, apiError(status), "RUNTIME_UPSTREAM_UNAVAILABLE"]),
     ["top-level HTTP 503", { statusCode: 503, message: unavailable }, "RUNTIME_UPSTREAM_UNAVAILABLE"],
     ["quota takes precedence", apiError(503, { responseBody: "insufficient_quota" }), "RUNTIME_QUOTA_EXHAUSTED"],
@@ -604,6 +731,10 @@ test("native provider failures keep upstream availability distinct from limits a
       const restoredHost = fixture.host(restored, async () => { throw new Error("settled history must not call provider"); });
       const history = await restoredHost.sessionRead({ sessionId, includeTurns: true });
       assert.equal(history.session.turns[0].errorCode, expected);
+      if (expected === "SECRET_MODEL_PROJECTION_UNAVAILABLE") {
+        assert.deepEqual(terminal.failure, { message: "与本地隐私保护服务的连接中断（已重试 2 次）", upstreamCode: "ECONNRESET" });
+        assert.deepEqual(history.session.turns[0].error, terminal.failure);
+      }
       assert.equal(JSON.stringify({ events, history, ledger: restored.snapshot() }).includes(privateTrace), false);
       assert.equal(prompts, 1, "a provider failure never replays the user message");
     } finally {
@@ -732,6 +863,51 @@ test("direct and group OpenCode turns use saved files and reserve native file pa
   });
 });
 
+test("OpenCode scans old failures one page at a time without accumulating session bytes", async t => {
+  const f = openCodeFixture("shoggoth-opencode-long-history-");
+  const sessionId = "ses_longhistory12345";
+  const ledger = new OpenCodeRuntimeLedger(f.ledgerOptions).open();
+  ledger.update(data => data.sessions.push({ id: sessionId, source: "direct-chat", cwd: f.workspace,
+    title: null, archived: false, created: true, createdAt: 1, updatedAt: 2, turns: [{
+      id: "opencode-turn-old", operationId: "original", fingerprint: "a".repeat(64),
+      messageId: "msg_oldfailure12345", acceptance: "accepted", status: "failed",
+      errorCode: "OPENCODE_TURN_FAILED", assistantMessages: [], createdAt: 1, updatedAt: 2,
+    }] }));
+  const text = "t".repeat(3 * 1024 * 1024);
+  let submitted, pages = 0;
+  const writes = [];
+  const host = f.host(ledger, async (method, route, body) => {
+    if (method !== "GET") writes.push(route);
+    if (method === "POST" && route === `/session/${sessionId}/prompt_async`) {
+      submitted = body.messageID; return { status: 204, data: null };
+    }
+    if (method !== "GET") throw new Error("must not fork or update the original");
+    if (route === "/session/status") return { data: {} };
+    if (["/permission", "/question"].includes(route)) return { data: [] };
+    if (route === `/session/${sessionId}`) return { data: { id: sessionId, directory: f.workspace,
+      permission: [{ permission: "*", pattern: "*", action: "ask" }] } };
+    assert.ok(route.startsWith(`/session/${sessionId}/message?`));
+    if (submitted) return { data: [
+      { info: { id: submitted, sessionID: sessionId, role: "user" }, parts: [] },
+      { info: { id: "msg_continued12345", sessionID: sessionId, role: "assistant", parentID: submitted,
+        time: { completed: 4 } }, parts: [{ type: "text", text: "continued" }] },
+    ] };
+    const before = new URL(route, "http://127.0.0.1").searchParams.get("before");
+    assert.equal(before, pages ? "page-" + pages : null);
+    pages++;
+    return { data: [{ info: { id: "msg_page" + pages, role: "user", sessionID: sessionId },
+      parts: [{ type: "text", text }] }], historyBytes: Buffer.byteLength(text),
+    cursor: pages < 24 ? "page-" + pages : null };
+  });
+  t.after(() => { host.state = "stopped"; f.cleanup(); });
+  const { settled } = completion(host);
+  await host.turnStart({ sessionId, operationId: "continue", prompt: "继续", cwd: f.workspace, permissionPolicy: POLICY });
+  assert.equal((await settled).status, "completed");
+  assert.equal(pages, 24);
+  assert.deepEqual(writes, [`/session/${sessionId}/prompt_async`]);
+  assert.equal(ledger.snapshot().sessions[0].turns[0].errorCode, "OPENCODE_TURN_FAILED");
+});
+
 test("a failed file history continues in a normalized copy without rewriting or replaying the original", async t => {
  for (const scenario of ["success", "busy", "foreign-copy", "incomplete-copy", "patch-interrupted"]) await t.test(scenario, async () => {
   const f = openCodeFixture("shoggoth-opencode-attachment-recovery-");
@@ -771,7 +947,12 @@ test("a failed file history continues in a normalized copy without rewriting or 
     if (method === "GET" && route === `/session/${sessionId}`) return { data: { id: sessionId, directory: f.workspace,
       permission: [{ permission: "*", pattern: "*", action: "ask" }] } };
     if (method === "GET" && route === `/session/${forkId}`) return { data: { id: forkId, directory: f.workspace, permission } };
-    if (method === "GET" && route.startsWith(`/session/${sessionId}/message?`)) return { data: structuredClone(original) };
+    if (method === "GET" && route.startsWith(`/session/${sessionId}/message?`)) {
+      // The file is on the oldest page. The copy below packs both rows into
+      // one page and must still compare equal unless it lost content.
+      const older = route.includes("before=older");
+      return { data: [structuredClone(original[older ? 0 : 1])], cursor: older ? null : "older" };
+    }
     if (method === "GET" && route.startsWith(`/session/${forkId}/message?`)) return { data: structuredClone(fork) };
     if (method === "PATCH" && route.includes(`/session/${forkId}/message/`)) {
       const part = fork.flatMap(message => message.parts).find(item => item.id === body.id);
@@ -794,6 +975,8 @@ test("a failed file history continues in a normalized copy without rewriting or 
   };
   const host = f.host(ledger, native);
   const input = { sessionId, operationId: "new-explicit-operation", prompt: "继续", cwd: f.workspace, permissionPolicy: POLICY };
+  const modelSecretScope = { profileId: "files", sessionId: "product-files" };
+  host.modelSecretScopes.set(sessionId, modelSecretScope);
   try {
     if (scenario !== "success") {
       await assert.rejects(host.turnStart(input), { code: scenario === "busy" ? "RUNTIME_SESSION_BUSY" : "RUNTIME_ATTACHMENT_RECOVERY_REQUIRED" });
@@ -807,13 +990,17 @@ test("a failed file history continues in a normalized copy without rewriting or 
     await host.turnStart(input);
     assert.equal((await settled).status, "completed");
     assert.equal(prompts, 1); assert.equal(forks, 1);
+    assert.equal(host.modelSecretScopes.has(sessionId), false);
+    assert.deepEqual(host.modelSecretScopes.get(forkId), modelSecretScope);
     assert.equal(JSON.stringify(original), snapshot);
     assert.deepEqual(permission, [{ permission: "*", pattern: "*", action: "ask" }]);
     const stored = new OpenCodeRuntimeLedger(f.ledgerOptions).open();
     assert.equal(stored.snapshot().sessions[0].attachmentSessionId, forkId);
     assert.equal(stored.snapshot().sessions[0].turns[0].errorCode, "OPENCODE_TURN_FAILED");
     const resumed = f.host(stored, native);
-    const read = await resumed.sessionResume({ sessionId, cwd: f.workspace, permissionPolicy: POLICY });
+    resumed.modelSecretRoute = { ready: () => true };
+    const read = await resumed.sessionResume({ sessionId, cwd: f.workspace, permissionPolicy: POLICY, modelSecretScope });
+    assert.deepEqual([...resumed.modelSecretScopes], [[forkId, modelSecretScope]]);
     assert.equal(read.session.id, sessionId);
     assert.equal((await resumed.sessionRead({ sessionId, includeTurns: true })).session.turns.length, 2);
     assert.equal(prompts, 1, "resume must not replay either operation");
@@ -821,7 +1008,7 @@ test("a failed file history continues in a normalized copy without rewriting or 
  });
 });
 
-test("reconciling a pending native 503 turn retains the public upstream failure", async () => {
+for (const local of [false, true]) test("reconciling a pending turn retains " + (local ? "the local cause" : "the upstream 503"), async () => {
   const fixture = openCodeFixture("shoggoth-opencode-upstream-recovery-");
   const sessionId = "ses_upstreamrecovery12345", messageId = "msg_upstreamrecovery12345";
   const ledger = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
@@ -830,24 +1017,98 @@ test("reconciling a pending native 503 turn retains the public upstream failure"
     turns: [{ id: "opencode-turn-upstream", operationId: "original-operation", messageId,
       fingerprint: "a".repeat(64), acceptance: "accepted", status: "inProgress", errorCode: null,
       assistantMessages: [], createdAt: 1, updatedAt: 1 }] }));
+  const code = "SECRET_MODEL_PROJECTION_UNAVAILABLE";
+  const native = local ? { statusCode: 400, message: code, isRetryable: false, responseBody: JSON.stringify({
+    error: { type: "invalid_request_error", message: code, code, projection: { reason: "ECONNRESET", retries: 1 },
+      trace: "NOT_FOR_THE_LEDGER" },
+  }) } : { statusCode: 503, message: "Endpoint is unavailable", isRetryable: true };
   const host = fixture.host(ledger, async (method, route) => {
     assert.equal(method, "GET", "reconciliation must not replay a prompt");
     assert.ok(route.startsWith(`/session/${sessionId}/message?`));
     return { data: [
       { info: { id: messageId, sessionID: sessionId, role: "user" }, parts: [] },
       { info: { id: "msg_recoveredanswer12345", sessionID: sessionId, role: "assistant", parentID: messageId,
-        time: { completed: Date.now() }, error: { name: "APIError", data: { statusCode: 503,
-          message: "Endpoint is unavailable", isRetryable: true } } }, parts: [] },
+        time: { completed: Date.now() }, error: { name: "APIError", data: native } }, parts: [] },
     ] };
   });
   try {
     const read = await host.sessionRead({ sessionId, includeTurns: true });
     assert.equal(read.session.turns[0].status, "failed");
-    assert.equal(read.session.turns[0].errorCode, "RUNTIME_UPSTREAM_UNAVAILABLE");
+    assert.equal(read.session.turns[0].errorCode, local ? code : "RUNTIME_UPSTREAM_UNAVAILABLE");
+    if (local) {
+      const restored = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
+      assert.doesNotMatch(JSON.stringify(restored.snapshot()), /NOT_FOR_THE_LEDGER/);
+      const after = await fixture.host(restored, () => assert.fail("no replay")).sessionRead({ sessionId, includeTurns: true });
+      assert.deepEqual(after.session.turns[0].error, { message: "与本地隐私保护服务的连接中断（已重试 1 次）", upstreamCode: "ECONNRESET" });
+      assert.deepEqual(after.session.turns[0].error, read.session.turns[0].error);
+    }
   } finally {
     host.state = "stopped";
     fixture.cleanup();
   }
+});
+
+test("OpenCode narrows only read pages and continues an oversized session without replaying an old operation", async t => {
+  const { validateRuntimeEvent } = require("../app/agent-service/runtime-handle-v1");
+  const mib = 1024 * 1024;
+  const fixture = openCodeFixture("shoggoth-opencode-capacity-");
+  const sessionId = "ses_pagecapacity";
+  const ledger = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
+  ledger.update(data => data.sessions.push({ id: sessionId, source: "test", cwd: fixture.workspace,
+    title: null, archived: false, created: true, createdAt: 1, updatedAt: 1,
+    turns: [{ id: "opencode-turn-original", operationId: "original", messageId: "msg_12345678",
+      fingerprint: "a".repeat(64), acceptance: "accepted", status: "inProgress", errorCode: null,
+      assistantMessages: [], createdAt: 1, updatedAt: 1 }] }));
+  const prompts = [], reads = [];
+  const host = fixture.host(ledger, async (method, route, body) => {
+    if (method === "POST") {
+      if (!route.endsWith("/prompt_async")) throw new Error("No stop or replay expected");
+      prompts.push(body.messageID);
+      return { status: 204, data: null };
+    }
+    if (route === "/session/status") return { data: {} };
+    if (!route.startsWith(`/session/${sessionId}/message?`)) return { data: [] };
+    const params = new URL(route, "http://127.0.0.1").searchParams;
+    const limit = Number(params.get("limit"));
+    const before = params.get("before");
+    reads.push({ limit, before });
+    if (!prompts.length || !before && limit > 1) {
+      throw Object.assign(new Error("old history exceeds budget"), { code: "OPENCODE_HTTP_RESPONSE_TOO_LARGE" });
+    }
+    if (before) return { data: [{ info: { id: prompts.at(-1), sessionID: sessionId, role: "user" }, parts: [] }] };
+    return { cursor: "opaque+cursor=" + prompts.length, data: [{ info: { id: "msg_reply000" + prompts.length, sessionID: sessionId, role: "assistant",
+      parentID: prompts.at(-1), time: { completed: Date.now() }, finish: "stop" },
+    parts: prompts.length === 1 ? [{ id: "prt_large", type: "text", text: "x".repeat(16 * mib + 1) }] : [
+      { id: "prt_tool", type: "tool", tool: "read", callID: "call-1",
+        state: { input: { name: "foo" }, status: "completed", output: "z".repeat(17 * mib),
+          attachments: [{ type: "file", mime: "image/png", url: "data:image/png;base64,AQID" }] } },
+      { id: "prt_ok", type: "text", text: "y".repeat(10 * mib) },
+    ] }] };
+  });
+  t.after(() => { host.state = "stopped"; fixture.cleanup(); });
+  const old = await host.sessionRead({ sessionId, includeTurns: true });
+  assert.equal(old.session.turns[0].errorCode, "RUNTIME_TURN_OUTCOME_UNKNOWN");
+  assert.deepEqual(reads, [{ limit: 100, before: null }, { limit: 1, before: null }]);
+  const send = async operationId => {
+    const { settled, events } = completion(host);
+    await host.turnStart({ sessionId, operationId, prompt: "continue", cwd: fixture.workspace, permissionPolicy: POLICY });
+    return { terminal: await settled, events };
+  };
+  const first = await send("capacity");
+  assert.equal(first.terminal.errorCode, "OPENCODE_HTTP_RESPONSE_TOO_LARGE");
+  const next = await send("continue");
+  assert.equal(next.terminal.status, "completed");
+  assert.equal(prompts.length, 2);
+  assert.ok(reads.some(item => item.before === "opaque+cursor=2"));
+  assert.equal(next.events.find(event => event.type === "text_delta").delta.length, 10 * mib);
+  assert.equal(next.events.find(event => event.type === "text").text.length, 10 * mib);
+  const tool = validateRuntimeEvent(next.events.find(event => event.type === "tool_result"));
+  assert.ok(tool.tool.output.length < 64 * 1024);
+  assert.equal(tool.contextTool.output.output.length, 17 * mib);
+  assert.equal(tool.contextTool.output.attachments[0].url, "data:image/png;base64,AQID");
+  const read = await host.sessionRead({ sessionId, includeTurns: true });
+  assert.equal(read.session.turns.at(-1).items.at(-1).text.length, 10 * mib);
+  assert.deepEqual(read.session.turns.map(turn => turn.status), ["failed", "failed", "completed"]);
 });
 
 test("a turn from a stopped server generation fences only its own operation", async () => {
@@ -916,6 +1177,7 @@ test("an unconfirmed native stop fences other operations until its server stops,
     await first.turnStart(original);
     const failed = await settled;
     assert.deepEqual([failed.status, failed.errorCode], ["failed", "RUNTIME_TURN_OUTCOME_UNKNOWN"]);
+    assert.equal(failed.failure.upstreamCode, "RUNTIME_CONNECTION_LOST");
     assert.equal(aborts, 1);
     await assert.rejects(first.turnStart({ ...original, operationId: "other" }),
       { code: "RUNTIME_TURN_OUTCOME_UNKNOWN" });
@@ -1201,6 +1463,176 @@ function stoppingClient(sessionId, statusFor, finalError) {
   return state;
 }
 
+function pollFixture(t, intercept) {
+  const fixture = openCodeFixture("shoggoth-opencode-poll-");
+  const sessionId = "ses_poll12345";
+  const ledger = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
+  ledger.update(data => data.sessions.push({ id: sessionId, source: "test", cwd: fixture.workspace,
+    title: null, archived: false, created: true, createdAt: 1, updatedAt: 1, turns: [] }));
+  const client = stoppingClient(sessionId, () => ({ type: "busy" }),
+    { name: "MessageAbortedError", data: { message: "Aborted" } });
+  const routes = [];
+  const host = fixture.host(ledger, async (method, route, body, options) => {
+    routes.push(`${method} ${route}`);
+    const request = () => client.request(method, route, body);
+    return intercept({ method, route, body, options, request, client, sessionId });
+  });
+  t.after(() => { host.state = "stopped"; fixture.cleanup(); });
+  const { settled, events } = completion(host);
+  const start = () => host.turnStart({ sessionId, operationId: "poll", prompt: "work",
+    cwd: fixture.workspace, permissionPolicy: POLICY });
+  return { start, settled, events, host, sessionId, routes, turn: () => ledger.snapshot().sessions[0].turns[0] };
+}
+
+test("a transient polling failure rereads the same turn without replaying a prompt or approval", async t => {
+  let polls = 0, approvals = 0;
+  const fixture = pollFixture(t, async ({ route, sessionId, request, options }) => {
+    if (route === "/permission") return { data: [{ id: "per_read", sessionID: sessionId,
+      permission: "bash", patterns: ["pwd"] }] };
+    if (route === "/permission/per_read/reply") return { data: true };
+    if (route === "/session/status") {
+      polls++;
+      if (polls === 2) throw Object.assign(Error("private"), { code: "OPENCODE_POLL_TIMEOUT" });
+      if (polls === 3) {
+        assert.ok(options.timeoutMs > 0 && options.timeoutMs <= 5000);
+        return { data: {} };
+      }
+    }
+    const response = await request();
+    if (route.includes("/message?") && polls === 2) {
+      Object.assign(response.data[1].info, { finish: "stop", time: { completed: Date.now() } });
+    }
+    return response;
+  });
+  fixture.host.registerServerRequestHandler("item/commandExecution/requestApproval", async () => {
+    approvals++;
+    return { decision: "accept" };
+  });
+  await fixture.start();
+  assert.equal((await fixture.settled).status, "completed");
+  assert.equal(approvals, 1);
+  assert.equal(polls, 3);
+  assert.deepEqual(fixture.routes.filter(route => route.startsWith("POST")),
+    [`POST /session/${fixture.sessionId}/prompt_async`, "POST /permission/per_read/reply"]);
+  assert.equal(fixture.events.filter(e => e.type === "text_delta").length, 1);
+  assert.equal(fixture.events.filter(e => e.type === "complete").length, 1);
+  assert.deepEqual(fixture.turn().assistantMessages, [{ id: "prt_partial", text: "partial" }]);
+});
+
+test("a lost permission reply is never replayed, including during explicit cancellation", async t => {
+  for (const mode of ["failed", "cancel", "unconfirmed"]) await t.test(mode, async t => {
+    let signalReply, failReply;
+    const replied = new Promise(resolve => { signalReply = resolve; });
+    const fixture = pollFixture(t, async ({ route, sessionId, request }) => {
+      if (route === "/permission") return { data: [{ id: "per_once", sessionID: sessionId,
+        permission: "bash", patterns: ["pwd"] }] };
+      if (route === "/permission/per_once/reply") {
+        signalReply();
+        if (mode !== "failed") await new Promise(resolve => { failReply = resolve; });
+        throw Object.assign(Error("private"), { code: "RUNTIME_CONNECTION_LOST" });
+      }
+      if (route.endsWith("/abort") && mode !== "failed") {
+        failReply();
+        await new Promise(resolve => setImmediate(resolve));
+        if (mode === "unconfirmed") return { data: false };
+      }
+      return request();
+    });
+    fixture.host.registerServerRequestHandler("item/commandExecution/requestApproval",
+      async () => ({ decision: "accept" }));
+    const { turn } = await fixture.start();
+    await replied;
+    if (mode !== "failed") {
+      const interrupt = fixture.host.turnInterrupt({ sessionId: fixture.sessionId, turnId: turn.id });
+      if (mode === "unconfirmed") await assert.rejects(interrupt, { code: "RUNTIME_TURN_CANCEL_UNKNOWN" });
+      else await interrupt;
+    }
+    const terminal = await fixture.settled;
+    assert.equal(terminal.errorCode ?? null, mode === "cancel" ? null
+      : mode === "failed" ? "RUNTIME_CONNECTION_LOST" : "RUNTIME_TURN_OUTCOME_UNKNOWN");
+    assert.equal(fixture.routes.filter(r => r.endsWith("/reply")).length, 1);
+    assert.equal(fixture.routes.filter(r => r.endsWith("/abort")).length, 1);
+    assert.equal(fixture.events.filter(e => e.type === "complete").length, 1);
+  });
+});
+
+test("polling retries are bounded, preserve the original cause and require matching native proof", async t => {
+  for (const mode of ["timeout", "disconnect", "native", "provider", "foreign", "tool"]) await t.test(mode, async t => {
+    let polls = 0;
+    const code = mode === "timeout" ? "OPENCODE_POLL_TIMEOUT" : "RUNTIME_CONNECTION_LOST";
+    const fixture = pollFixture(t, async ({ route, request, client }) => {
+      if (route === "/session/status" && !client.aborted) {
+        polls++;
+        throw Object.assign(Error("private diagnostic"), { code });
+      }
+      const response = await request();
+      if (route.includes("/message?")) {
+        const info = response.data[1].info;
+        response.data[1].parts.push({ type: "tool", id: "prt_lookup", callID: "call_lookup", tool: "watch_list",
+          state: { status: "completed", input: {}, output: "[]" } });
+        if (mode === "native" || !client.aborted && ["foreign", "tool"].includes(mode)) {
+          Object.assign(info, { time: { completed: Date.now() }, finish: mode === "tool" ? "tool-calls" : "stop" });
+          if (mode === "foreign") info.parentID = "msg_other12345";
+        }
+        if (mode === "provider" && client.aborted) info.error = { name: "APIError", data: { statusCode: 429 } };
+      }
+      return response;
+    });
+    await fixture.start();
+    const terminal = await fixture.settled;
+    const expected = mode === "native" ? ["completed", null]
+      : mode === "provider" ? ["failed", "RUNTIME_RATE_LIMITED"] : ["interrupted", code];
+    assert.equal(polls, 3);
+    assert.equal(fixture.routes.filter(r => r.endsWith("/prompt_async")).length, 1);
+    assert.equal(fixture.routes.filter(r => r.endsWith("/abort")).length, mode === "native" ? 0 : 1);
+    assert.deepEqual([terminal.status, terminal.errorCode ?? null], expected);
+    assert.deepEqual([fixture.turn().status, fixture.turn().errorCode], expected);
+    assert.equal(fixture.events.filter(e => e.type === "tool_result").length, mode === "foreign" ? 0 : 1);
+    assert.equal(JSON.stringify(fixture.events).includes("private diagnostic"), false);
+    assert.equal((await fixture.start()).turn.status, expected[0]);
+    assert.equal(fixture.routes.filter(r => r.endsWith("/prompt_async")).length, 1);
+  });
+});
+
+test("user interruption during a failed history read stops polling immediately and cannot cause a second abort", async t => {
+  let release;
+  const read = new Promise(resolve => { release = resolve; });
+  const fixture = pollFixture(t, async ({ route, request }) => {
+    if (route.includes("/message?")) {
+      release();
+      throw Object.assign(Error("offline"), { code: "RUNTIME_CONNECTION_LOST" });
+    }
+    return request();
+  });
+  const { turn } = await fixture.start();
+  await read;
+  await fixture.host.turnInterrupt({ sessionId: fixture.sessionId, turnId: turn.id });
+  assert.equal((await fixture.settled).method, "opencode/interrupt");
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(fixture.routes.filter(r => r.endsWith("/abort")).length, 1);
+  assert.equal(fixture.routes.filter(r => r.includes("/message?")).length, 1);
+  assert.equal(fixture.turn().errorCode, null);
+});
+
+test("recovery reads share the remaining turn deadline across endpoints", async t => {
+  let now = 1000, polls = 0;
+  const fixture = pollFixture(t, async ({ route, client, request }) => {
+    if (route === "/session/status" && !client.aborted) {
+      polls++;
+      throw Object.assign(Error("lost"), { code: "RUNTIME_CONNECTION_LOST" });
+    }
+    if (route === "/permission" && polls) now += 30_000;
+    return request();
+  });
+  fixture.host.now = () => now;
+  fixture.host.promptTimeoutMs = 30_000;
+  await fixture.start();
+  assert.equal((await fixture.settled).errorCode, "OPENCODE_TURN_TIMEOUT");
+  assert.equal(polls, 1);
+  assert.equal(fixture.routes.filter(r => r.endsWith("/question")).length, 1);
+  assert.equal(fixture.routes.filter(r => r.endsWith("/abort")).length, 1);
+});
+
 test("a free-tier limit retry is stopped natively and settled as a quota failure", async () => {
   const fixture = openCodeFixture("shoggoth-opencode-quota-");
   const sessionId = "ses_quotatest12345";
@@ -1248,6 +1680,43 @@ test("a rate-limit retry scheduled beyond two minutes is stopped instead of held
     const result = await settled;
     assert.deepEqual([result.status, result.errorCode], ["failed", "RUNTIME_RATE_LIMITED"]);
     assert.equal(client.aborted, true);
+  } finally {
+    host.state = "stopped";
+    fixture.cleanup();
+  }
+});
+
+test("OpenCode abort after watch creation preserves the interruption without retrying or inventing a timeout", async () => {
+  const fixture = openCodeFixture("shoggoth-opencode-followup-");
+  const sessionId = "ses_followup12345";
+  const ledger = new OpenCodeRuntimeLedger(fixture.ledgerOptions).open();
+  ledger.update(data => data.sessions.push({ id: sessionId, source: "test", cwd: fixture.workspace,
+    title: null, archived: false, created: true, createdAt: 1, updatedAt: 1, turns: [] }));
+  const client = stoppingClient(sessionId, () => ({ type: "idle" }),
+    { name: "MessageAbortedError", data: { message: "Aborted" } });
+  const host = fixture.host(ledger, async (method, route, body) => {
+    if (method === "GET" && route.startsWith(`/session/${sessionId}/message?`)) {
+      client.aborted = true;
+      const response = await client.request(method, route, body);
+      response.data[1].parts = [
+        { type: "tool", id: "prt_watch12345", callID: "call_watch12345", tool: "shoggoth_product_tool_call",
+          state: { status: "completed", input: { name: "watch_create" }, output: "follow-up created" } },
+        { type: "tool", id: "prt_memory12345", callID: "call_memory12345", tool: "shoggoth_memory_search",
+          state: { status: "error", input: { query: "follow-up" }, error: "aborted" } },
+      ];
+      return response;
+    }
+    return client.request(method, route, body);
+  });
+  try {
+    const { settled } = completion(host);
+    await host.turnStart({ sessionId, operationId: "confirm-once", prompt: "确认",
+      cwd: fixture.workspace, permissionPolicy: POLICY });
+    assert.equal((await settled).status, "interrupted");
+    const [turn] = ledger.snapshot().sessions[0].turns;
+    assert.deepEqual([turn.status, turn.errorCode, turn.assistantMessages], ["interrupted", null, []]);
+    assert.equal(client.routes.filter(route => route.endsWith("/prompt_async")).length, 1);
+    assert.equal(client.routes.some(route => route.endsWith("/abort")), false);
   } finally {
     host.state = "stopped";
     fixture.cleanup();

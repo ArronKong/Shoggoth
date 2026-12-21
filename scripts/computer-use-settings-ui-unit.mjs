@@ -15,8 +15,10 @@ function load(file, stubs = {}, globals = {}) {
   }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})(require,module,module.exports);`, {
-    module, require: name => stubs[name] || (name === "../productToolLabels"
-      ? load("app/manage-ui/src/i18n/productToolLabels.ts") : require(name)), ...globals,
+    module, require: name => stubs[name] || (
+      ["../productToolLabels", "../gatewayErrors.en", "../dashboardDesignResources"].includes(name)
+        ? load(path.join(path.dirname(file), name + ".ts")) : require(name)
+    ), ...globals,
   });
   return module.exports;
 }
