@@ -3,7 +3,7 @@ import telemetryCatalog from "../../../core/data/product-telemetry-catalog.json"
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { listMcpConnectors, searchMcpRegistry, type McpRegistryItem, type McpServer } from "../api/mcpConnectors";
+import { listFeaturedMcpRegistry, listMcpConnectors, type McpRegistryItem, type McpServer } from "../api/mcpConnectors";
 import { usePendingConnectors } from "../lib/usePendingConnectors";
 import { useMcpConnectorRefresh } from "../lib/useMcpConnectorRefresh";
 import McpApprovalInbox from "../components/McpApprovalInbox";
@@ -73,10 +73,7 @@ export default function ConnectorsPage() {
   });
   const featuredNames = featuredServers;
   const recommended = usePageCache(`mcp-recommended:${featuredNames.join(",")}`, async () => {
-    const results = await Promise.allSettled(featuredNames.map(async name => (await searchMcpRegistry(name)).items.find(item => item.registryName === name)));
-    const items = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
-    if (!items.length && results.some(result => result.status === "rejected")) throw new Error("MCP_REGISTRY_UNAVAILABLE");
-    return items;
+    return (await listFeaturedMcpRegistry()).items;
   }, { enabled: featuredNames.length > 0, staleTime: 300000 });
   const [dialog, setDialog] = useState<{ server?: McpServer; item?: McpRegistryItem; latest?: McpRegistryItem; recommendation?: McpRecommendation; pendingKey?: string; autoAdd?: boolean } | null>(null);
   const [checkedUpdates, setCheckedUpdates] = useState<McpRegistryItem[]>([]);
