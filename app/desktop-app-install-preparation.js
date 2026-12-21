@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { validStopImpact } = require("./agent-service/stop-impact");
 
 // ShipIt waits for the app bundle's running background service to exit. Keep
@@ -73,10 +74,34 @@ async function prepareDesktopAppInstall({ launchAgent, serviceRequest, backgroun
 function createDesktopAppInstallPreparation(options) {
   let releaseBackgroundActions = null;
   let backgroundStopped = false;
+  const suspendedHosts = [];
   const release = () => {
     const callback = releaseBackgroundActions;
     releaseBackgroundActions = null;
     callback?.();
+  };
+  const restoreAfterInstallFailure = async () => {
+    const shouldStartLaunchAgent = backgroundStopped;
+    const hostsToRestore = suspendedHosts.splice(0, suspendedHosts.length);
+    backgroundStopped = false;
+    let firstError = null;
+    try {
+      if (shouldStartLaunchAgent) {
+        try { await options.launchAgent.start(); }
+        catch (error) { firstError = firstError || error; }
+      }
+      for (const host of hostsToRestore) {
+        if (!host?.isManaged?.() || typeof host.prepare !== "function") continue;
+        try {
+          await Promise.resolve(host.prepare({ operationId: `desktop-app-update-restore-${crypto.randomUUID()}` }));
+        } catch (error) {
+          if (error?.code !== "MANAGED_HOST_BACKEND_DISABLED") firstError = firstError || error;
+        }
+      }
+      if (firstError) throw firstError;
+    } finally {
+      release();
+    }
   };
   return {
     async prepareInstall({ automatic = false } = {}) {
@@ -91,21 +116,40 @@ function createDesktopAppInstallPreparation(options) {
         await options.launchAgent.whenIdle();
         const reason = await prepareDesktopAppInstall({ ...options, backgroundStartup: null, forceStop: !automatic,
           onBackgroundStopped: () => { backgroundStopped = true; } });
-        if (reason) release();
-        return reason;
+        if (reason) {
+          release();
+          return reason;
+        }
+        const managedHosts = (typeof options.getManagedHosts === "function" ? options.getManagedHosts() : [])
+          .filter((host) => host && typeof host.isManaged === "function" && host.isManaged() && typeof host.suspend === "function");
+        for (const host of managedHosts) {
+          let prevStatus = null;
+          if (typeof host.getStatus === "function") {
+            try { prevStatus = host.getStatus(); } catch {}
+          }
+          const wasAlreadyStopped = prevStatus?.state === "stopped" || prevStatus?.state === "idle";
+          let result;
+          try {
+            result = await host.suspend({
+              operationId: `desktop-app-update-suspend-${crypto.randomUUID()}`,
+              timeoutMs: 60000,
+            });
+          } catch {
+            result = null;
+          }
+          if (result?.state !== "stopped") {
+            try { await restoreAfterInstallFailure(); } catch {}
+            return "background-stop-failed";
+          }
+          if (!wasAlreadyStopped) suspendedHosts.push(host);
+        }
+        return null;
       } catch {
-        release();
+        try { await restoreAfterInstallFailure(); } catch {}
         return "background-stop-failed";
       }
     },
-    async restoreAfterInstallFailure() {
-      try {
-        if (backgroundStopped) await options.launchAgent.start();
-      } finally {
-        backgroundStopped = false;
-        release();
-      }
-    },
+    restoreAfterInstallFailure,
   };
 }
 

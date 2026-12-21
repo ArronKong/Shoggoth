@@ -231,6 +231,74 @@ async function main() {
     assert.equal(released, 1);
   }
 
+  {
+    // Active managed hosts are suspended during prepareInstall and prepared on restore
+    const events = [];
+    const makeHost = (name, { managed = true, initialState = "running", suspendResult = { state: "stopped" }, suspendThrows = false } = {}) => ({
+      isManaged: () => managed,
+      getStatus: () => ({ state: initialState }),
+      suspend: async (input) => {
+        events.push(`${name}:suspend`);
+        assert.equal(input.timeoutMs, 60000);
+        assert.match(input.operationId, /^desktop-app-update-suspend-/u);
+        if (suspendThrows) throw new Error("suspend failed");
+        return suspendResult;
+      },
+      prepare: (input) => {
+        events.push(`${name}:prepare`);
+        assert.match(input.operationId, /^desktop-app-update-restore-/u);
+        return { state: "preparing" };
+      },
+    });
+
+    const openclaw = makeHost("openclaw");
+    const hermes = makeHost("hermes");
+    const disabledManaged = makeHost("disabled", { initialState: "stopped" });
+    const existingMode = makeHost("existing", { managed: false });
+    const item = createDesktopAppInstallPreparation({
+      launchAgent: {
+        whenIdle: async () => {},
+        status: async () => ({ supported: true, loaded: true }),
+        stop: async () => { events.push("launchd:stop"); },
+        start: async () => { events.push("launchd:start"); },
+      },
+      serviceRequest,
+      suspendBackgroundActions: () => () => { events.push("release"); },
+      getManagedHosts: () => [openclaw, hermes, disabledManaged, existingMode, null],
+    });
+    assert.equal(await item.prepareInstall(), null);
+    assert.deepEqual(events, ["launchd:stop", "openclaw:suspend", "hermes:suspend", "disabled:suspend"]);
+    await item.restoreAfterInstallFailure();
+    assert.deepEqual(events, [
+      "launchd:stop", "openclaw:suspend", "hermes:suspend", "disabled:suspend",
+      "launchd:start", "openclaw:prepare", "hermes:prepare", "release",
+    ], "restore restarts launchd and only hosts that were running before prepareInstall");
+    // Repeated restore must not double-restore
+    await item.restoreAfterInstallFailure();
+    assert.equal(events.filter((e) => e === "openclaw:prepare").length, 1);
+    assert.equal(events.filter((e) => e === "launchd:start").length, 1);
+
+    // If second managed host fails to reach stopped, restore launchd and first host and return background-stop-failed
+    events.length = 0;
+    const failingHermes = makeHost("hermes", { suspendResult: { state: "needs_verification" } });
+    const failItem = createDesktopAppInstallPreparation({
+      launchAgent: {
+        whenIdle: async () => {},
+        status: async () => ({ supported: true, loaded: true }),
+        stop: async () => { events.push("launchd:stop"); },
+        start: async () => { events.push("launchd:start"); },
+      },
+      serviceRequest,
+      suspendBackgroundActions: () => () => { events.push("release"); },
+      getManagedHosts: () => [openclaw, failingHermes],
+    });
+    assert.equal(await failItem.prepareInstall(), "background-stop-failed");
+    assert.deepEqual(events, [
+      "launchd:stop", "openclaw:suspend", "hermes:suspend",
+      "launchd:start", "openclaw:prepare", "release",
+    ]);
+  }
+
   console.log("Desktop App install preparation unit: PASS");
 }
 
