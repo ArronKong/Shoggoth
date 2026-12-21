@@ -6,11 +6,6 @@ import AppIconPicker from "./AppIconPicker";
 import SettingsDesktopPrinter from "./SettingsDesktopPrinter";
 import { SettingsIcon } from "./SettingsIcons";
 
-// Keep the theme preference and picker implementation available for a later
-// re-enable, but do not expose theme switching in Settings for now.
-const SHOW_THEME_PICKER = false;
-
-
 export default function SettingsPreferences({ cfg, onChange, disabled, themeLoaded }: {
   cfg: AppConfig;
   onChange: (patch: Partial<AppConfig>) => void;
@@ -28,13 +23,11 @@ export default function SettingsPreferences({ cfg, onChange, disabled, themeLoad
           <div className="settings-list-row settings-list-row--icon" id="settings-appearance">
             <SettingsIcon name="language" />
             <div className="settings-prefs-row">
-              {SHOW_THEME_PICKER && (
-                <ThemePicker
-                  value={cfg.theme}
-                  disabled={disabled || !themeLoaded}
-                  onChange={(theme) => onChange({ theme })}
-                />
-              )}
+              <ThemePicker
+                value={cfg.theme}
+                disabled={disabled || !themeLoaded}
+                onChange={(theme) => onChange({ theme })}
+              />
               <Field label={t("settings.langLabel")} hint={t("settings.langHint")}>
                 <Select popupClassName="ui-floating-surface" disabled={disabled} value={cfg.locale} onChange={(v) => onChange({ locale: v })}>
                   <Option value="">{t("settings.langAuto")}</Option>
