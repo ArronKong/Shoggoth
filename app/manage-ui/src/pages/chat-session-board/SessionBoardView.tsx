@@ -136,6 +136,34 @@ export default function SessionBoardView({
                     widget={widget}
                     hostGeneration={hostGeneration}
                   />
+                ) : widget.content.kind === "mcp-app" || widget.content.kind === "plugin" || widget.content.kind === "registered" ? (
+                  <div className={styles.metadataCard} data-widget-metadata-kind={widget.content.kind}>
+                    <div className={styles.metadataHeader}>
+                      <span className={styles.metadataKind}>{t(`chat.board.contentKind.${widget.content.kind}`)}</span>
+                      <span className={styles.metadataRev}>{t("chat.board.revision", { revision: widget.revision })}</span>
+                    </div>
+                    <dl className={styles.metadataList}>
+                      <div>
+                        <dt>{t("chat.board.metadataId")}</dt>
+                        <dd><code>{widget.name}</code></dd>
+                      </div>
+                      <div>
+                        <dt>{t("chat.board.metadataLayout")}</dt>
+                        <dd>
+                          {widget.sizeW} × {widget.sizeH}
+                          {widget.presentation ? ` · ${widget.presentation}` : ""}
+                          {widget.heightMode ? ` · ${widget.heightMode}` : ""}
+                        </dd>
+                      </div>
+                      {widget.instanceId ? (
+                        <div>
+                          <dt>{t("chat.board.metadataInstance")}</dt>
+                          <dd><code title={widget.instanceId}>{widget.instanceId.slice(0, 12)}</code></dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    <small className={styles.metadataNote}>{t("chat.board.metadataOnlyNote")}</small>
+                  </div>
                 ) : <div className={styles.placeholder}>
                   <span aria-hidden="true">◇</span>
                   <strong>{t("chat.board.safeHostPending")}</strong>

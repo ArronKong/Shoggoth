@@ -36,6 +36,13 @@ function bridge(): DesktopBoardWidgetBridge | null {
   return (window as unknown as { openclawDesktop?: DesktopBoardWidgetBridge }).openclawDesktop ?? null;
 }
 
+export function isDesktopBoardWidgetHostAvailable(): boolean {
+  const desktop = bridge();
+  return typeof desktop?.mintSessionBoardHtmlWidget === "function"
+    && typeof desktop?.readySessionBoardHtmlWidget === "function"
+    && typeof desktop?.revokeSessionBoardHtmlWidget === "function";
+}
+
 function safeLease(value: unknown, expected: { name: string; revision: number; instanceId: string }): SessionBoardWidgetLease | null {
   if (!value || typeof value !== "object") return null;
   const lease = value as Partial<SessionBoardWidgetLease>;

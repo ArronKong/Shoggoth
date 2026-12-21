@@ -221,6 +221,100 @@
   cursor: pointer;
 }
 
+.desktopNotice {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  min-height: 120px;
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-muted);
+  color: var(--muted-fg);
+  text-align: center;
+}
+
+.desktopNotice strong {
+  color: var(--chat-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.desktopNotice small {
+  max-width: 300px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.metadataCard {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--skin-bg-assistant);
+}
+
+.metadataHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.metadataKind {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--chat-text);
+  background: var(--card);
+  font-weight: 500;
+}
+
+.metadataRev {
+  color: var(--muted-fg);
+}
+
+.metadataList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.metadataList > div {
+  min-width: 0;
+}
+
+.metadataList dt {
+  color: var(--muted-fg);
+  font-size: 10px;
+  margin-bottom: 2px;
+}
+
+.metadataList dd {
+  margin: 0;
+  color: var(--chat-text);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metadataList code {
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.metadataNote {
+  color: var(--muted-fg);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 .access,
 .grantUnavailable {
   display: flex;

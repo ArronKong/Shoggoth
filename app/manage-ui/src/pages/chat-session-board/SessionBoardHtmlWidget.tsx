@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionBoardWidget } from "../../types";
 import {
+  isDesktopBoardWidgetHostAvailable,
   mountSessionBoardWidgetLease,
   mintSessionBoardWidget,
   revokeSessionBoardWidget,
@@ -9,7 +10,7 @@ import {
 } from "./sessionBoardWidgetHost";
 import styles from "./SessionBoardView.module.css";
 
-type HostState = "loading" | "mounting" | "ready" | "failed";
+type HostState = "loading" | "mounting" | "ready" | "failed" | "desktop-required";
 
 function themePayload(): { mode: "light" | "dark"; tokens: Record<string, string> } {
   const root = document.querySelector<HTMLElement>(".chat-shell") ?? document.documentElement;
@@ -58,6 +59,11 @@ export default function SessionBoardHtmlWidget({
 
   useEffect(() => {
     const epoch = ++epochRef.current;
+    if (!isDesktopBoardWidgetHostAvailable()) {
+      setLease(null);
+      setState("desktop-required");
+      return;
+    }
     const controller = new AbortController();
     let issued: SessionBoardWidgetLease | null = null;
     setState("loading");
@@ -119,6 +125,14 @@ export default function SessionBoardHtmlWidget({
     });
   }, [lease]);
 
+  if (state === "desktop-required") {
+    return (
+      <div className={styles.desktopNotice} role="status">
+        <strong>{t("chat.board.desktopRequiredTitle")}</strong>
+        <small>{t("chat.board.desktopRequiredNote")}</small>
+      </div>
+    );
+  }
   if (state === "failed") {
     return (
       <div className={styles.widgetHostState} role="status">

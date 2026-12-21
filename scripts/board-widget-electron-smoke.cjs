@@ -177,7 +177,8 @@ fetch(${JSON.stringify(issued.url)},{method:"HEAD",mode:"cors",cache:"no-store",
     }
     assert.equal(state?.head, 200, "a real Chromium CORS HEAD probe must pass the host's Fetch-Metadata gate");
     assert.equal(state?.ready, true, "outer shell must complete its nonce-bound MessagePort handshake");
-    assert.equal(state?.height, null, "untrusted inner scripts must not execute");
+    assert.notEqual(state?.height, 333, "untrusted inner scripts must not execute");
+    assert.ok(Number.isSafeInteger(state?.height) && state.height >= 1, "outer shell must measure inner document height");
     await window.webContents.executeJavaScript("document.getElementById('normal').click()");
     await delay(50);
     assert.deepEqual(popupRequests, [normalExternalUrl],
