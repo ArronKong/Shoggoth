@@ -184,7 +184,10 @@ async function openHandoffFixture({ root: existingRoot, transport: existingTrans
     },
     async close({ remove = true } = {}) {
       await service.stop({ notify: false });
-      if (remove) fs.rmSync(root, { recursive: true, force: true });
+      if (remove) {
+        // A final filesystem callback can overlap teardown on a busy runner.
+        await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 40 });
+      }
     },
   };
   return f;

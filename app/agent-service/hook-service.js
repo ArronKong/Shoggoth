@@ -2,7 +2,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { HOOK_LIMITS, HOOK_EVENTS, BUILTINS, safeJson, validateDefinition, validateOutput, id, fail, digest, dataAccess, relativePath } = require("./hook-contract");
+const { HOOK_LIMITS, HOOK_EVENTS, HOOK_SOURCES, BUILTINS, safeJson, validateDefinition, validateOutput, id, fail, digest, dataAccess, relativePath } = require("./hook-contract");
 const { runtimeHookCapabilities, assertHookSupported } = require("./runtime-hook-bridge");
 const { HOOK_TOOL_NAMES, HOOK_DEFINITION_SCHEMA, HOOK_BUILTIN_CONFIG_SCHEMAS, validateHookArguments } = require("./hook-service-protocol");
 const { executeBuiltinHook } = require("./hook-runner");
@@ -36,6 +36,7 @@ class HookService {
       || !id(scope.runId) || typeof scope.assertCurrent !== "function") fail("HOOK_FORBIDDEN");
     scope.assertCurrent();
     const profile = this.productStore.getAgentProfile(authority.profileId), run = this.getRun(scope.runId);
+    // A watch executes frozen safeguards, but cannot administer the rules.
     if (!profile?.enabled || !run || run.profileId !== profile.id || !["starting", "running", "waiting_approval", "waiting_input"].includes(run.status)
       || !["chat", "cron", "kanban", "inspiration", "proactive"].includes(run.source)) fail("HOOK_FORBIDDEN");
     return { profile, run, assertCurrent: scope.assertCurrent, signal: scope.signal,
@@ -245,7 +246,7 @@ class HookService {
   }
   observeSkippedRun(run) {
     try {
-      if (!this.store.db || run.status !== "skipped" || !["chat", "cron", "kanban", "inspiration", "proactive"].includes(run.source)
+      if (!this.store.db || run.status !== "skipped" || !HOOK_SOURCES.includes(run.source)
         || !Number.isSafeInteger(run.finishedAt) || run.finishedAt < this.now() - HOOK_LIMITS.retentionMs) return;
       const profile = this.productStore.getAgentProfile(run.profileId);
       if (!profile?.enabled) return;

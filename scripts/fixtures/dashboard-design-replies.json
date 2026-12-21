@@ -1,0 +1,106 @@
+[
+  {
+    "request": "请重新设计我的首页，标题叫「今日工作台」。第一行放今日 Tokens、今日成本和任务板，第二行左边是今日动态，右边是可勾选的今日待办，列出检查新增反馈、准备设计评审、整理周报。不要其他内容。",
+    "reply": "「今日工作台」采用两行布局，仅保留指定的五个组件。",
+    "page": {
+      "registryVersion": "1.0.0",
+      "title": "今日工作台",
+      "sections": [
+        {
+          "id": "metrics",
+          "components": [
+            {
+              "use": "Metric",
+              "props": {
+                "source": "tokens"
+              }
+            },
+            {
+              "use": "Metric",
+              "props": {
+                "source": "cost"
+              }
+            },
+            {
+              "use": "TaskBoard",
+              "props": {}
+            }
+          ]
+        },
+        {
+          "id": "today",
+          "layout": "wide-left",
+          "components": [
+            {
+              "use": "ActivityFeed",
+              "props": {
+                "filter": "all"
+              }
+            },
+            {
+              "use": "Checklist",
+              "props": {
+                "title": "今日待办",
+                "items": [
+                  "检查新增反馈",
+                  "准备设计评审",
+                  "整理周报"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "request": "把第一行的三个卡片换成近 7 天用量趋势图，默认看 Tokens，把刚才的待办移到图右侧，文字保持原样。第二行保留动态，右边加最近产出。每一行都左宽右窄，标题不变。",
+    "reply": "两行均采用左宽右窄布局，第一行展示近 7 天 Tokens 趋势和原有待办，第二行展示今日动态和最近产出。",
+    "page": {
+      "registryVersion": "1.0.0",
+      "title": "今日工作台",
+      "sections": [
+        {
+          "id": "metrics",
+          "layout": "wide-left",
+          "components": [
+            {
+              "use": "UsageTrend",
+              "props": {
+                "title": "近 7 天用量趋势",
+                "metric": "tokens"
+              }
+            },
+            {
+              "use": "Checklist",
+              "props": {
+                "title": "今日待办",
+                "items": [
+                  "检查新增反馈",
+                  "准备设计评审",
+                  "整理周报"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "id": "today",
+          "layout": "wide-left",
+          "components": [
+            {
+              "use": "ActivityFeed",
+              "props": {
+                "filter": "all"
+              }
+            },
+            {
+              "use": "Artifacts",
+              "props": {}
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

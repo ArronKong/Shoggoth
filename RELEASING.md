@@ -67,9 +67,11 @@ node scripts/picomatch-security.cjs apply app/manage-ui
 
 两份实时审计会保留 npm 的原始高危记录和退出码。至 2026-12-02 00:00 UTC，仅在补丁哈希、完整公告标识、开发依赖版本和传递关系均与复核结果一致时，才将这一项记作已修补。新增公告、额外安装位置或补丁缺失会使门禁失败。双架构 App 在签名前分别核对 ASAR 索引与实际分发的 Playwright 文件。源码 SBOM 记录原包完整性及修改后文件的 SHA-256。上游发布修复版后应复核升级，同时单独核对 Playwright 的内嵌副本。
 
-### glob，2026-12-07，范围复核于 2026-12-21 UTC 到期
+### glob，2026-12-21，范围复核于 2027-01-04 UTC 到期
 
-已复核 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) 在旧构建依赖中的适用范围。公告根因位于现代 `glob`（v9–v14）重写后的 `src/ignore.ts`（`Ignore.slashRoot` 未启用 `magicalBraces` 导致含花括号根路径的绝对 `ignore` 失效）；仓库中现代 `glob` 已通过 `"glob@>=9": "14.0.6"` 升级至修复版 `14.0.6`。剩余的 `node_modules/glob@7.2.3` 仅由 `electron-builder` 的旧版 `@electron/asar@3` 与 `rimraf@3` 作为 `dev: true` 构建依赖使用（不进入安装包），其 CommonJS 源码不含 `src/ignore.ts`、`slashRoot` 或 `PathScurry`。`dependency-audit-policy.cjs` 逐字节核对 `common.js` 与 `glob.js` 的精确 SHA-256、锁文件 `dev: true` 标记及到期时间；任何源码变动、新增公告、生产用途或到期均会阻止发布。
+已对照 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) 及 npm 官方压缩包重新复核旧构建依赖。现代 `glob` 固定为修复版 `14.0.6`。`glob@7.2.3` 来自 `@electron/asar@3.4.1` 和 `rimraf@2.6.3`，只用于构建。该版本的同步和异步入口共用 `common.js`，忽略规则编译与根路径解析分别执行，缺少公告所述的现代路径处理逻辑。
+
+`dependency-audit-policy.cjs` 核对 `glob@7.2.3` 的官方来源、SHA-512 锁定值、安装清单和三份 JavaScript 文件的 SHA-256。它还核对这条公告在 npm 报告中的十条记录，以及各依赖的位置、版本和开发用途。核对结果仍保留完整原始审计记录及 npm 退出码。检查不匹配、新增未解释的中危及以上记录或复核到期均会阻止发布。Electron Builder 26.18.1 仍使用这两条旧依赖链。
 
 ### minimatch，2026-11-02，范围复核已于 2026-11-16 UTC 到期
 
@@ -101,6 +103,12 @@ Undici 分别固定为根依赖 7.30.1、node-gyp 的 6.29.1、记忆核心内�
 6. 交付说明分别报告源码、UI/Service、真实 Host/Provider、App/ZIP 和安装版状态。真实账号和业务结果不能由夹具代替；推送、安装、公开发布分别遵守用户授权。
 
 7. 每次新包必须附更新清单：以上一份已交付包的实际构建来源为基线，对比本次固定提交，归纳全部用户可见新增、改进和修复，不能只列最后一次合入。记录对应版本与来源，把未实施计划和验收限制单列；清单与 App、ZIP 和验收记录一同交付，并写入 PROGRESS。
+
+### 本机交付的保留策略
+
+- 用 `.artifacts/<本次产物>/package/package-receipt.json` 记录已通过的内部 App 和 ZIP 验收。把 `npm run local:finish -- .artifacts/<本次产物>` 接在验收之后，自动保留本次包，清理带有匹配回执的较旧本机 App、ZIP 和对应 blockmap。
+- 本轮还要安装时，在新版启动、后台和聊天历史核验通过并写入 `evidence/install-receipt.json` 后，运行同一入口并加 `--installed`。它重新核对安装版和本轮回退快照，再轮换更早的回退 App 和数据副本。只打包时继续保留现有回退点。
+- 收尾范围为仓库 `.artifacts` 中身份可确认的内部产物。同版本候选、正式发行资产、未有完整回执的材料、在用数据和验收记录保留。文件被占用、摘要不符或无法核对时跳过。可加 `--dry-run` 预览。实际清理写入本次的 `evidence/local-retention.jsonl`。
 
 ### 保持 macOS 升级签名一致
 
