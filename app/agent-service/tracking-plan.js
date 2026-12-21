@@ -44,8 +44,8 @@ function planAmendment(watch, amend, quote, now, text = quote) {
   const prior = watch.definition;
   const proposed = { ...prior, ...amend };
   for (const key of ["reviewInstruction", "compareOffers", "comparePage", "additionalPage", "dailyDigest", "diagnosticLog"]) if (proposed[key] === null) delete proposed[key];
-  if (!amend.action && (proposed.reviewInstruction || proposed.compareOffers || proposed.comparePage || proposed.diagnosticLog)) proposed.action = "agent_review";
-  else if (!amend.action && prior.diagnosticLog && amend.diagnosticLog === null) proposed.action = "rule_notify";
+  if (!amend.action && prior.action !== "agent_run" && (proposed.reviewInstruction || proposed.compareOffers || proposed.comparePage || proposed.diagnosticLog)) proposed.action = "agent_review";
+  else if (!amend.action && prior.action !== "agent_run" && prior.diagnosticLog && amend.diagnosticLog === null) proposed.action = "rule_notify";
   const definition = normalizeDefinition(proposed);
   if (definition.deadlineAt !== null && definition.deadlineAt <= now || digest(prior.source) !== digest(definition.source)) fail();
   let cutoffChange;

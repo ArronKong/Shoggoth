@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { companionPanel as host, type CompanionPanel } from '../lib/desktop-companion';
+import { companionPanel as host, isOpenAILive, type CompanionPanel } from '../lib/desktop-companion';
 import processorUrl from './companion-voice-processor.js?url&no-inline';
 
 type InputPhase = 'starting' | 'listening' | 'speaking' | 'transcribing';
@@ -8,13 +8,13 @@ export function useCompanionVoice(state: CompanionPanel | undefined, setError: (
   const listenId = state?.listenId;
   const playbackId = state?.playbackId;
   const realtime = !!state?.realtime;
-  const duplex = state?.realtime === 'gpt-live-1.1';
+  const duplex = isOpenAILive(state?.realtime) || state?.realtime === 'gemini-live-duplex-1';
   const inputRate = state?.inputRate ?? 24000;
   const [input, setInput] = useState<InputPhase>();
   const [playing, setPlaying] = useState<string>();
   const [firstAudioMs, setFirstAudioMs] = useState<number>();
   const lastSpeech = useRef<number | undefined>(undefined);
-  const syncInput = useRef<(turnId?: string) => void>(undefined);
+  const syncInput = useRef<(turnId?: string, resetInput?: boolean) => void>(undefined);
   const cutPlayback = useRef<() => void>(undefined);
   const attachReference = useRef<(stream: MediaStream) => () => void>(undefined);
   const outputActive = useRef(false);
@@ -22,10 +22,10 @@ export function useCompanionVoice(state: CompanionPanel | undefined, setError: (
   // A settings audition must never become a question. Regular replies
   // instead leave the echo-cancelled track armed for a spoken interruption.
   useLayoutEffect(() => {
-    blocked.current = !!state?.previewing || !!state?.paused || !!state?.compact;
+    blocked.current = !!state?.previewing || !!state?.paused || !!state?.compact || !!state?.reconnecting;
     outputActive.current = !!playbackId;
-    syncInput.current?.(state?.speechTurnId);
-  }, [state?.previewing, state?.paused, state?.compact, playbackId, state?.speechTurnId]);
+    syncInput.current?.(state?.speechTurnId, state?.resetInput);
+  }, [state?.previewing, state?.paused, state?.compact, state?.reconnecting, playbackId, state?.speechTurnId, state?.resetInput]);
 
   useEffect(() => {
     if (!listenId || !host) { setInput(undefined); return; }
@@ -80,14 +80,22 @@ export function useCompanionVoice(state: CompanionPanel | undefined, setError: (
         return () => source.disconnect();
       };
       let turnId = listenId;
+      let confirmed = false;
       let utterance: Promise<{ result?: string; error?: string }> | undefined;
       let speaking = false;
-      const sync = (nextId?: string) => {
+      const sync = (nextId?: string, resetInput?: boolean) => {
         if (closed) return;
         node.port.postMessage(outputActive.current ? 'playback' : 'drained');
         if (nextId && nextId !== turnId) {
           turnId = nextId;
-          if (!speaking && !blocked.current) {
+          if (resetInput) {
+            // A dropped utterance must not keep the duplex clock alive or
+            // submit the tail of an interrupted sentence as a new request.
+            utterance = undefined;
+            node.port.postMessage(speaking ? 'discard' : 'reset');
+            speaking = false;
+            setInput('listening');
+          } else if (!speaking && !blocked.current) {
             if (duplex) {
               utterance = undefined;
               node.port.postMessage('idle');
@@ -100,7 +108,16 @@ export function useCompanionVoice(state: CompanionPanel | undefined, setError: (
         if (!enabled) { utterance = undefined; speaking = false; }
         track.enabled = enabled;
         node.port.postMessage(enabled ? 'resume' : 'pause');
-        if (enabled) setInput('listening');
+        if (enabled) {
+          if (track.readyState !== 'live' || mic.state !== 'running') return stop('VOICE_MIC');
+          if (realtime && !confirmed) {
+            confirmed = true;
+            void bridge.request('voiceReady', { id: listenId }).then(reply => {
+              if (reply.result !== listenId) stop(reply.error || 'VOICE_MIC');
+            }, () => stop('VOICE_INPUT'));
+          }
+          setInput('listening');
+        }
       };
       node.onprocessorerror = () => stop('VOICE_INPUT');
       node.port.onmessage = async ({ data }) => {
@@ -127,6 +144,7 @@ export function useCompanionVoice(state: CompanionPanel | undefined, setError: (
         // identity. Late replies from a canceled utterance can't mute its successor.
         const { result: id, error } = await pending;
         if (closed || utterance !== pending || blocked.current) return;
+        if (error === 'VOICE_STOPPED') return;
         if (!id) return stop(error);
         try {
           const part = await bridge.request(final ? 'voiceTurn' : 'voiceChunk', { id, pcm: data.pcm });

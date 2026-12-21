@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import actionIcons from "./helpers/load-action-icons.cjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const uiRoot = path.join(root, "app/manage-ui");
@@ -73,7 +74,9 @@ function compile(relPath, stubs = {}) {
 }
 
 const sessionKind = compile("lib/sessionKind.ts");
-const chatIcons = compile("pages/chatIcons.tsx");
+const chatIcons = compile("pages/chatIcons.tsx", {
+  "../components/ActionIcons": actionIcons,
+});
 const FilterTabsStub = {
   __esModule: true,
   default: ({ items, value, onChange }) =>

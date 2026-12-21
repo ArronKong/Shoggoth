@@ -11,6 +11,32 @@ const digest = value => createHash("sha256").update(JSON.stringify(value)).diges
 const token = value => typeof value === "string" && value.length > 0 && value.length <= 1024
   && !/[\u0000-\u001f\u007f]/u.test(value) && value.trim() === value;
 
+// A single local board and its native Main conversations address the same
+// signed-in desktop user. A custom rule, target or additional selected item
+// is a separate mandate even when its text is identical.
+// Keep the original rule identity for v7 notices still in flight.
+const defaultHeartbeatRules = new Set(Object.values(require("./data/heartbeat-v7.json"))
+  .map(lines => lines.join("\n")));
+function optionalHeartbeatEnabled() {
+  return process.env.SHOGGOTH_OPTIONAL_NOTICE_COORDINATION !== "0";
+}
+function optionalHeartbeatFact(occurrence, { beforeReview = false } = {}) {
+  const config = occurrence?.config, check = occurrence?.heartbeat;
+  if (!optionalHeartbeatEnabled() || config?.kind !== "heartbeat" || config.target?.mode !== "dedicated"
+    || config.scopes?.inspiration !== false || config.scopes.runIds?.length !== 0 || config.checklist?.length !== 0
+    || !defaultHeartbeatRules.has(check?.content) || check.web?.length !== 0
+    || occurrence.candidates?.length !== 1 || occurrence.response?.reason === "additional_progress") return null;
+  const [candidate] = occurrence.candidates;
+  const evidence = candidate?.evidence?.[0], status = evidence?.inspiration, failure = status?.failure;
+  if (candidate?.id !== "heartbeat-document" || candidate.reason !== "heartbeat_document" || candidate.evidence?.length !== 1
+    || evidence?.documentRevision !== check.revision || status?.state !== "complete" || status.checked !== status.total || !failure
+    || !/^[a-f0-9]{64}$/u.test(failure.version) || !/^heartbeat-[a-f0-9]{64}$/u.test(failure.owner)) return null;
+  if (!beforeReview && (!occurrence.runId || occurrence.response?.outcome !== "notice"
+    || status.statusOnlyRunId !== occurrence.runId || occurrence.response.runId !== occurrence.runId)) return null;
+  return { key: digest(["optional-heartbeat-v1", process.getuid?.() ?? null, "local-native-main", failure.version]),
+    owner: failure.owner };
+}
+
 // Service-owned, verified metadata only. In particular a PR URL or title in a
 // model response does not establish a repository, head revision, or authority.
 function pullRequestFact({ accountId, repository, number, sha, change }) {
@@ -163,4 +189,5 @@ function claimDesktopCron({ store, receipt, enabledSources, now = Date.now() }) 
   return { accepted: true };
 }
 
-module.exports = { createNotificationCoordinator, nativeNoticeKey, claimDesktopCron, pullRequestFact, failedRunFact, mailArrivalFact, RETENTION };
+module.exports = { createNotificationCoordinator, nativeNoticeKey, claimDesktopCron, pullRequestFact, failedRunFact, mailArrivalFact,
+  optionalHeartbeatEnabled, optionalHeartbeatFact, RETENTION };

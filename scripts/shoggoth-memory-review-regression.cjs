@@ -66,12 +66,42 @@ test("observed saves are Agent-scoped notes without a quote; explicit saves stil
 });
 
 test("native instructions carry recall and write guidance; external Agents keep their own", () => {
-  assert.match(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS, /Memory recall: before answering anything about prior work/u);
-  assert.match(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS, /run memory_search, and conversation_search for earlier conversations[^\n]*distinct lead[^\n]*what remains unknown/u);
+  const recall = SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS.split("\n").find(line => line.startsWith("Memory recall:"));
+  assert.match(recall, /prior work.*check the supplied records for scope, dates and corrections.*reply directly without tools/u);
+  assert.match(recall, /missing or conflicting details.*memory_search for saved facts.*conversation_search for earlier conversations as needed/u);
+  assert.match(recall, /Verify original sources or live state.*distinct lead.*what remains unknown/u);
+  assert.match(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS, /check your own memory first with memory_search and memoryScope=own, then memory_save/u);
+  assert.match(productToolDescription("memory_search"), /Reuse all applicable facts.*Ignore matches whose text does not support the answer/u);
   assert.match(SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS, /classification=observed/u);
   assert.doesNotMatch(SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS, /Memory recall:|classification=observed/u);
   assert.match(productToolDescription("memory_save"), /classification=observed with scope=agent/u);
   assert.doesNotMatch(productToolDescription("memory_save"), /consolidates durable facts the user states/u);
+});
+
+for (const runtime of ["codex", "opencode"]) test(`${runtime}: supplied project records are usable on new and continuing turns`, t => {
+  const { contextFixture } = require("./fixtures/shoggoth-context-fixture.cjs");
+  const f = contextFixture({ runtime });
+  t.after(() => f.cleanup());
+  const fact = "样张使用米白棉纸，采用线装。";
+  const query = "按这个项目的记录，样张用什么纸，怎么装订？";
+  f.memoryEngine.bootstrap = ({ workspace }) => {
+    assert.equal(workspace, f.run.workspace);
+    return { user: [], memory: [{ path: "MEMORY.md", text: fact, items: [{ id: "note", content: fact }] }], revision: 1 };
+  };
+  f.memoryEngine.cognition = { refineQuestion: input => input.query, shadows: () => false };
+  f.append({ id: "current", kind: "user", content: { text: query } });
+  for (const freshSession of [true, false]) {
+    const snapshot = f.compiler.compile({ profile: f.profile, run: f.run, transcriptSessionId: f.transcriptSessionId,
+      query, currentPrompt: query, freshSession, contextLifecycleV1: true,
+      requestBudget: { tokens: 128000, triggerTokens: 102400, source: "fixture" } });
+    const delivered = snapshot.stableDeveloperInstructions + "\n" + snapshot.turnDeveloperInstructions;
+    assert.ok((freshSession ? snapshot.dynamicContext : snapshot.dynamicContextWithoutTranscript).includes(fact));
+    assert.equal(snapshot.blocks.find(item => item.id === "memory").trust, "retrieved-data");
+    assert.ok(!delivered.includes(fact));
+    assert.match(delivered, /reuse one record or result for every item it answers/iu);
+    assert.match(delivered, /MEMORY FILES.*filtered for this workspace.*Do not run commands or inspect workspace files/u);
+    assert.doesNotMatch(delivered, /before answering anything about prior work|run memory_search, and conversation_search/u);
+  }
 });
 
 test("an observed note reaches MEMORY.md; user scope, borrowed turns and injected text are refused", async (t) => {

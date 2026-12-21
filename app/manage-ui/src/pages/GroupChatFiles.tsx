@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { getGroupChat, listGroupChatMessages, revealAttachment } from '../api/client';
 import type { GroupChatMessage, GroupChatView, InspirationAttachment } from '../types';
 import { inspirationMediaUrl } from './inspiration-media';
-import close from '../assets/figma/group-chat/group-files-close.svg';
+import close from '../assets/figma/group-chat/group-details-close.svg';
 import { ChatFileCard, ChatFileGrid } from '../components/ChatFileGrid';
 import styles from './GroupChatFiles.module.css';
 
