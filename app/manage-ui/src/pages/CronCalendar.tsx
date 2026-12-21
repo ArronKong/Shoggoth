@@ -386,7 +386,14 @@ export default function CronCalendar({
               </div>
             ))}
           </div>
-          <div className="cal-tg-body" data-page-scroll="" ref={scrollRef}>
+          <div
+            className="cal-tg-body"
+            data-page-scroll=""
+            ref={scrollRef}
+            tabIndex={0}
+            role="region"
+            aria-label={t("cron.calTimeGrid")}
+          >
             {HOURS.map((h) => {
               const rowHasEv = dayBuckets.some((b) => (b.get(h)?.length ?? 0) > 0);
               return (

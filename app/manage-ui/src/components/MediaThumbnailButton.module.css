@@ -1,0 +1,25 @@
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 0;
+  cursor: zoom-in;
+  border-radius: 16px;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.videoButton {
+  cursor: pointer;
+}
+
+.videoButton video {
+  pointer-events: none;
+}
