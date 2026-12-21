@@ -125,12 +125,19 @@ declare module "grok/canvas" {
 
 const PAGE_COMPONENT_AUTHORING_RULE = "Use the Page SDK component whenever it covers the intended content or interaction. Use Section/Text for headings and prose, Segmented or Select for view switching, and the SDK charts, tables, lists, links, and media for their corresponding content. Keep native JSX to inline text semantics and simple flex layout. Use SDK themes and props for appearance. The compiler checks component usage before saving or publishing.";
 
-/** Built-in English decision instruction following CLAUDE.md prompt language policy. */
+// The model needs the format choice before it decides whether to read the SDK.
+const PAGE_DELIVERY_GUIDANCE = [
+  "Honor the requested format. Otherwise consider how the user will use the result.",
+  "To show or resend an existing Page unchanged, use page_send with its pageId (find it with page_read if needed).",
+  "Prefer Shoggoth Page (page_write) when users will revisit a plan, follow it in stages, compare options, adjust inputs, track progress, revise or share the result. A multi-day itinerary or interactive chart can merit a Page even if the user never mentions Page.",
+  "Keep one-off answers, email drafts and daily briefs in chat regardless of length.",
+  "Read page_sdk_reference before creating or revising a Page and use its components.",
+].join(" ");
+
 const PAGE_AUTHORING_DECISION_PROMPT = [
-  "Use Shoggoth Page (page_write) when the deliverable is meant to be kept, revisited, compared, revised, or shared as a structured page — judge by artifact shape and lifecycle, not reply length.",
-  "Decision order: (1) Follow any format explicitly requested by the user. (2) Otherwise distinguish 'a reusable artifact' from 'a one-off answer'. (3) Create a Page when layout clarifies multi-series charts, wide tables, side-by-side comparisons, view filters, or methodology/source cross-checks.",
-  "Keep one-off explanations, email drafts, daily briefs, or long plain prose directly in chat.",
-  "Before creating or revising a Page, call page_sdk_reference for the components you need. For a chart with view switching, read the charts and controls topics or call once with topic='all'.",
+  PAGE_DELIVERY_GUIDANCE,
+  "Page layouts can clarify multi-series charts, wide tables, side-by-side comparisons, view filters and methodology/source cross-checks.",
+  "For a chart with view switching, read the charts and controls topics or call once with topic='all'.",
   "For a dashboard or report that needs current values, discover available sources with the data topic and bind a suitable one. For dated analysis use the appropriate snapshot.",
   "Every Page is a single self-contained TSX module importing only from 'shoggoth/page' (including useState/useMemo/usePageTheme), wrapped in one <Page width='column'|'wide'|'full' lang='...'>. View controls only switch local views; never use <form> or onSubmit.",
   PAGE_COMPONENT_AUTHORING_RULE,
@@ -194,6 +201,7 @@ ${PAGE_COMPONENT_AUTHORING_RULE} Use Image for registered illustrations and comp
 
 module.exports = {
   loadPageSdkDeclaration,
+  PAGE_DELIVERY_GUIDANCE,
   PAGE_AUTHORING_DECISION_PROMPT,
   PAGE_COMPONENT_AUTHORING_RULE,
   PAGE_SDK_REFERENCE_MD,

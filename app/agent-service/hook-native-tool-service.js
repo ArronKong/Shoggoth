@@ -1,5 +1,5 @@
 "use strict";
-const { safeJson, digest, fail, text, keys } = require("./hook-contract");
+const { HOOK_SOURCES, safeJson, digest, fail, text, keys } = require("./hook-contract");
 const { validateHookToolArguments } = require("./hook-tool-schema");
 const { PI_BUILTIN_TOOLS, PI_MUTATING_TOOLS, piNativeHookCapabilities } = require("./pi-hook-contract");
 
@@ -28,7 +28,7 @@ class HookNativeToolService {
     const request = safeJson(input, 65536);
     if (!["before", "approve", "after"].includes(request.phase) || !text(request.toolCallId, 256)) fail("HOOK_AUTHORITY_INVALID");
     const run = this.getRun(scope.runId), profile = run && this.getProfile(run.profileId);
-    if (!run || !profile?.enabled || !["chat", "cron", "kanban", "inspiration", "proactive"].includes(run.source)) fail("HOOK_FORBIDDEN");
+    if (!run || !profile?.enabled || !HOOK_SOURCES.includes(run.source)) fail("HOOK_FORBIDDEN");
     const snapshot = this.service.store.snapshotForRun(run.id);
     if (!snapshot) fail("HOOK_SNAPSHOT_REQUIRED");
     this.check(scope, snapshot);
@@ -41,7 +41,7 @@ class HookNativeToolService {
       const policy = this.getPolicy(run.id);
       if (!policy) fail("HOOK_AUTHORITY_INVALID");
       const mutating = PI_MUTATING_TOOLS.has(request.toolName);
-      if (mutating && policy.sandbox === "read-only") fail("HOOK_WRITE_FORBIDDEN");
+      if (mutating && (run.source === "watch" || policy.sandbox === "read-only")) fail("HOOK_WRITE_FORBIDDEN");
       const assertCurrent = () => { scope.assertCurrent(); this.check(scope, snapshot); };
       const prepared = await this.toolExecution.before({ run, profile,
         tool: { scope: "runtime_builtin", name: request.toolName }, args: request.arguments,

@@ -7,7 +7,7 @@ const { PooledRuntimeAdapter, PooledRuntimeHandle } = require("./pooled-runtime-
 const PI_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
-  "session.read": true,
+  "session.read": true, "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,

@@ -1,0 +1,249 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 140px;
+  height: 100%;
+  padding: 20px 24px;
+  color: var(--ui-text-1);
+  background: var(--ui-surface-1);
+  border-radius: var(--ui-radius-card);
+  font-size: var(--ui-fs-label);
+  font-weight: 300;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card h2 {
+  margin: 0;
+  font: inherit;
+}
+
+.body {
+  container-type: inline-size;
+  min-height: 0;
+  max-height: 384px;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+.note {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.75;
+  font-weight: 400;
+}
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ui-fs-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.count progress {
+  width: 56px;
+  height: 4px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  appearance: none;
+}
+
+.count progress::-webkit-progress-bar { background: var(--ui-surface-2); }
+.count progress::-webkit-progress-value { background: var(--ui-primary-active); }
+
+.item {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  padding: 7px 0;
+  cursor: pointer;
+}
+
+.item input {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0;
+  appearance: none;
+  border: 1px solid var(--ui-text-2);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.item input:checked {
+  background: var(--ui-text-1);
+  border-color: transparent;
+}
+
+.item input:checked::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  margin-top: -2px;
+  border: solid var(--ui-surface-1);
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg);
+}
+
+.item input:checked + span {
+  text-decoration: line-through;
+  color: var(--ui-text-2);
+}
+
+.item:has(input:focus-visible) { background: var(--ui-surface-2); }
+
+.links {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding: 0 14px 0 2px;
+  border: 0;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--ui-text-1) 4%, transparent);
+  color: var(--ui-text-1);
+}
+
+.link :global(.nav-icon) { flex: none; }
+.card .link:focus-visible,
+.card .link:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-text-1) 10%, transparent);
+  color: var(--ui-text-1);
+}
+
+.card .search {
+  width: 120px;
+  max-width: 100%;
+  height: 32px;
+  padding: 4px 12px;
+  background: var(--ui-surface-2);
+  font-size: var(--ui-fs-body);
+}
+
+.table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+  font-size: var(--ui-fs-body);
+  line-height: 18px;
+}
+
+.table :is(th, td) {
+  min-width: 84px;
+  padding: 10px 8px;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  background: var(--ui-surface-1);
+}
+
+.empty {
+  text-align: center;
+  padding: 20px 0;
+  color: var(--ui-text-2);
+  font-size: var(--ui-fs-body);
+}
+
+.card .tabs {
+  --ft-color: var(--ui-text-1);
+  --ft-font-size: var(--ui-fs-body);
+  --ft-line-height: 20px;
+  gap: 0;
+}
+
+.tabs [role="tab"] { padding: 2px 8px; }
+
+.trend {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 168px;
+  height: 100%;
+}
+
+.readout {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.readout span {
+  font-size: var(--ui-fs-display);
+  line-height: 36px;
+}
+
+.readout time, .day time {
+  font-size: var(--ui-fs-body);
+  color: var(--ui-text-2);
+}
+
+.days {
+  display: flex;
+  flex: 1;
+  min-height: 112px;
+}
+
+.day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.day:focus-visible { background: var(--ui-surface-2); }
+.day[data-active="true"] time { color: var(--ui-text-1); }
+.column {
+  flex: 1;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  color: var(--ui-text-2);
+}
+
+.bar {
+  width: min(50%, 30px);
+  border-radius: 20px 20px 3px 3px;
+  background: var(--ui-primary);
+}
+
+.day[data-active="true"] .bar { background: var(--ui-text-1); }
+
+@container (width < 284px) {
+  .day time span { display: none; }
+  .readout { flex-direction: column; }
+  .readout span { font-size: 24px; line-height: 30px; }
+  .table :is(th, td) { min-width: 60px; padding: 8px 4px; }
+}

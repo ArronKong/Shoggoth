@@ -27,8 +27,8 @@ export function investigationReason(reason: string | null) {
   }
 }
 
-export default function ChatInvestigationDetail({ item, status, next, formatDeadline }: {
-  item: InvestigationFollowUpDetail; status: string; next: string; formatDeadline: (at: number) => string;
+export default function ChatInvestigationDetail({ item, formatDeadline }: {
+  item: InvestigationFollowUpDetail; formatDeadline: (at: number) => string;
 }) {
   const { t, i18n } = useTranslation();
   const translate = (key: string) => t("chat.followUp.investigation." + key);
@@ -36,9 +36,7 @@ export default function ChatInvestigationDetail({ item, status, next, formatDead
   const { resource, mode, requiredChecks, version, wakes, calls, reviews, maxWakes, maxCalls, maxReviews } = investigation;
   const count = new Intl.NumberFormat(i18n.language);
   return <>
-    <DetailRow label={t("chat.followUp.target")}>{item.name}</DetailRow>
     <DetailRow label={translate(item.kind)}><bdi>{resource}</bdi></DetailRow>
-    <DetailRow label={t("chat.followUp.status")}>{status} · {next}</DetailRow>
     <DetailRow label={translate("modeLabel")}>{translate(`mode.${mode}`)}</DetailRow>
     <DetailRow label={translate("version")}>{version
       ? <code title={version}>{version.slice(0, 12)}</code> : translate("noVersion")}</DetailRow>

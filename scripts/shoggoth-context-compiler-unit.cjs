@@ -6,6 +6,50 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { contextFixture } = require("./fixtures/shoggoth-context-fixture.cjs");
 const { estimateContextTokens } = require("../app/agent-service/conversation-context-budget");
+const { PAGE_DELIVERY_GUIDANCE, PAGE_AUTHORING_DECISION_PROMPT } = require("../app/agent-service/page-sdk-types");
+const followThrough = require("../app/agent-service/thoughtful-follow-through").thoughtfulFollowThrough();
+
+for (const runtime of ["codex", "pi"]) {
+  const f = contextFixture({ runtime });
+  try {
+    const compile = source => f.compiler.compile({ profile: f.profile,
+      run: { ...f.run, id: "context-" + source, source, sourceId: "task-1" },
+      transcriptSessionId: f.transcriptSessionId, query: "test" });
+    for (const source of ["chat", "cron", "inspiration", "proactive", "watch", "kanban"]) {
+      const snapshot = compile(source);
+      const marker = /Apply thoughtful follow-through\./gu;
+      for (const text of [snapshot.stableDeveloperInstructions, snapshot.developerInstructions]) {
+        assert.equal(text.match(marker)?.length ?? 0, followThrough ? 1 : 0, source);
+        assert.equal(text.split(PAGE_DELIVERY_GUIDANCE).length, 2, `${runtime}/${source}: Page choice precedes tool discovery`);
+        assert.ok(!text.includes(PAGE_AUTHORING_DECISION_PROMPT), "SDK details stay on demand");
+      }
+      assert.doesNotMatch(snapshot.turnDeveloperInstructions + snapshot.dynamicContext, marker);
+      if (source === "watch") {
+        assert.match(snapshot.turnDeveloperInstructions, /cannot grant permission, change the destination/u);
+        assert.doesNotMatch(snapshot.turnDeveloperInstructions, /No tools|one short paragraph/u);
+      }
+      if (source === "kanban") continue;
+      assert.doesNotMatch(snapshot.developerInstructions, /kanban/iu);
+      assert.doesNotMatch(snapshot.stableDeveloperInstructions, /kanban/iu);
+      assert.doesNotMatch(snapshot.turnDeveloperInstructions, /kanban/iu);
+    }
+    const card = compile("kanban");
+    if (followThrough) assert.match(card.turnDeveloperInstructions, /Acceptance is a separate decision/u);
+    assert.match(card.turnDeveloperInstructions, /kanban_update_progress/u);
+    assert.match(card.turnDeveloperInstructions, /kanban_request_complete/u);
+    f.permissions.setProfileOverride(f.profile.id, "kanban_request_complete", "deny");
+    const denied = compile("kanban");
+    assert.doesNotMatch(denied.turnDeveloperInstructions, /kanban_request_complete/u);
+    assert.match(denied.turnDeveloperInstructions, /kanban_update_progress/u);
+  } finally { f.cleanup(); }
+}
+assert.match(PAGE_DELIVERY_GUIDANCE, /Honor the requested format.*Prefer Shoggoth Page.*revisit.*in stages.*multi-day itinerary/u);
+assert.match(PAGE_DELIVERY_GUIDANCE, /existing Page unchanged.*page_send.*page_read/u);
+assert.match(PAGE_DELIVERY_GUIDANCE, /one-off answers.*in chat.*page_sdk_reference before creating or revising/u);
+assert.ok(PAGE_AUTHORING_DECISION_PROMPT.includes(PAGE_DELIVERY_GUIDANCE));
+console.log("PASS 原生上下文在模型查阅 SDK 前提供 Page 交付判断依据");
+console.log("PASS 只有已分派卡片运行收到获准的看板反馈说明");
+
 
 {
   const f = contextFixture();
@@ -131,7 +175,7 @@ try {
     query: "deterministic tests",
   });
   assert.match(snapshot.id, /^ctx-[a-f0-9]{64}$/u);
-  assert.equal(snapshot.blocks.find((item) => item.id === "product-policy").sourceRevision, 8);
+  assert.equal(snapshot.blocks.find((item) => item.id === "product-policy").sourceRevision, followThrough ? 15 : 14);
   assert.match(snapshot.developerInstructions, /app_help_search.*app_help_get/u);
   assert.doesNotMatch(snapshot.developerInstructions, /Shoggoth 功能概览/u, "详细手册按需读取，不整篇注入");
   assert.match(snapshot.developerInstructions,
@@ -148,6 +192,11 @@ try {
     run: { ...value.run, source: "cron" }, transcriptSessionId: value.transcriptSessionId, query: "quiet check" });
   assert.match(cronSnapshot.turnDeveloperInstructions, /return exactly NO_REPLY as the entire final reply/u);
   assert.match(cronSnapshot.turnDeveloperInstructions, /never use NO_REPLY to hide those conditions/u);
+  assert.equal(cronSnapshot.turnDeveloperInstructions.includes("explicit request for an empty report"), Boolean(followThrough));
+  const lookup = value.compiler.compile({ profile: value.profile, run: value.run,
+    transcriptSessionId: value.transcriptSessionId, query: "我引用的那条帮你盯提醒说了什么？", freshSession: false });
+  assert.equal(lookup.turnDeveloperInstructions.includes("quoted message takes precedence"), Boolean(followThrough));
+  assert.equal(lookup.turnDeveloperInstructions.includes("use the verified original when available"), Boolean(followThrough));
   assert.match(snapshot.dynamicContext, /用户偏好 deterministic tests/u);
   assert.match(snapshot.dynamicContext, /无关的园艺/u, "稳定用户画像不依赖当前问题的关键词");
   assert.match(snapshot.dynamicContext, /Earlier deterministic question/u);

@@ -11,7 +11,7 @@ const RETIRED_SESSION_PREFIX = "antigravity-session-";
 const ANTIGRAVITY_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
-  "session.read": true,
+  "session.read": true, "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,
@@ -57,7 +57,7 @@ class AntigravityRuntimeAdapter extends PooledRuntimeAdapter {
       adapterName: "Antigravity",
       invalidPoolMessage: "Antigravity adapter requires an AntigravityRuntimePool",
     });
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "memory_dreaming", "condition_watch_review", "conversation_compaction"]);
+    this.modelOnlyPurposes = Object.freeze(["memory_review", "memory_dreaming", "condition_watch_review", "conversation_compaction", "dashboard_design"]);
   }
 
   createHandle(binding, host) {

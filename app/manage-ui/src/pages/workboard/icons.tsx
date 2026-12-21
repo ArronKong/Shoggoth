@@ -1,6 +1,8 @@
 // Lucide / Feather icon paths: ISC and MIT. Copyright notices and full terms:
 // resources/legal/licenses/source/LUCIDE-FEATHER.txt
 // 工作板内联图标（对应官方 lucide 图标集的子集），随文字色。
+import { IconClose, IconPencil, IconPlus, IconTrash } from "../../components/ActionIcons";
+import { ChatBubbleGlyph } from "../../components/ChatBubbleGlyph";
 import type { ReactNode } from "react";
 
 function I({ children, className }: { children: ReactNode; className?: string }) {
@@ -24,9 +26,7 @@ export const IcClock = () => (
   <I><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></I>
 );
 export const IcPlay = () => <I><path d="m6 4 14 8-14 8z" /></I>;
-export const IcPen = () => (
-  <I><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></I>
-);
+export const IcPen = () => <IconPencil className="wb-icon" />;
 export const IcEdit = () => (
   <I><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z" /></I>
 );
@@ -36,18 +36,14 @@ export const IcArchive = () => (
 export const IcArchiveRestore = () => (
   <I><rect x="2" y="4" width="20" height="5" rx="1" /><path d="M4 9v11h16V9" /><path d="m9 15 3-3 3 3" /><path d="M12 12v6" /></I>
 );
-export const IcTrash = () => (
-  <I><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></I>
-);
-export const IcMessage = () => (
-  <I><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></I>
-);
+export const IcTrash = () => <IconTrash className="wb-icon" />;
+export const IcMessage = () => <I><ChatBubbleGlyph /></I>;
 export const IcStop = () => <I><rect x="5" y="5" width="14" height="14" rx="2" /></I>;
 export const IcPanelRight = () => (
   <I><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M15 3v18" /><path d="m8 9 3 3-3 3" /></I>
 );
 export const IcZap = () => <I><path d="M13 2 3 14h7l-1 8 10-12h-7z" /></I>;
-export const IcPlus = () => <I><path d="M12 5v14" /><path d="M5 12h14" /></I>;
+export const IcPlus = () => <IconPlus className="wb-icon" />;
 export const IcEye = () => (
   <I><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></I>
 );
@@ -60,7 +56,7 @@ export const IcCornerDownRight = () => (
 export const IcAlert = () => (
   <I><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3" /><path d="M12 9v4" /><path d="M12 17h.01" /></I>
 );
-export const IcX = () => <I><path d="M18 6 6 18" /><path d="m6 6 12 12" /></I>;
+export const IcX = () => <IconClose className="wb-icon" />;
 // 官方 layoutCompact/layoutComfortable 双档密度图标。
 export const IcLayoutCompact = () => (
   <I><rect x="3" y="4" width="18" height="4" rx="1" /><rect x="3" y="10" width="18" height="4" rx="1" /><rect x="3" y="16" width="18" height="4" rx="1" /></I>

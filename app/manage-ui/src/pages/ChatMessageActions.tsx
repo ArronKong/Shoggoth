@@ -2,9 +2,10 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
+import { IconClose, IconCopy, IconPin, IconTrash } from "../components/ActionIcons";
 import { IconQuote } from "./chatIcons";
 
-export { IconQuote };
+export { IconCopy, IconPin, IconQuote, IconTrash };
 
 // Temporarily hide message pinning in every chat view; keep saved pins for later.
 export const MESSAGE_PINNING_ENABLED = false;
@@ -13,21 +14,6 @@ export const MESSAGE_DELETION_ENABLED = false;
 // Hide continuation reference copying in every message and attachment menu.
 export const MESSAGE_CONTINUATION_COPY_ENABLED = false;
 
-export function IconCopy() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 012-2h8" />
-  </svg>;
-}
-export function IconPin() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 16v5" />
-  </svg>;
-}
-export function IconTrash() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13a1 1 0 001 1h8a1 1 0 001-1l1-13" />
-  </svg>;
-}
 function IconFilter() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
     <path d="M4 5h16l-6 8v6l-4-2v-4z" />
@@ -138,7 +124,7 @@ export function ChatPinnedMessages({ items, index, onIndex, onJump, onUnpin, pin
         <button type="button" title={t("chat.nextPin")} disabled={selected === items.length - 1} onClick={() => onIndex(selected + 1)}>▼</button>
       </span>
     </>}
-    <button type="button" className="chat-pinbar__x" title={t("chat.unpin")} onClick={() => onUnpin(item.id)}>×</button>
+    <button type="button" className="chat-pinbar__x" title={t("chat.unpin")} onClick={() => onUnpin(item.id)}><IconClose /></button>
     <button type="button" className={pinnedOnly ? "chat-pinbar__toggle is-active" : "chat-pinbar__toggle"}
       title={t(pinnedOnly ? "chat.showAll" : "chat.showPinnedOnly")} aria-pressed={pinnedOnly} onClick={onToggle}><IconFilter /></button>
   </div>;
