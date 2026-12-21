@@ -1664,6 +1664,44 @@ test("the facade creates, updates, archives and restores a long-lived Agent", as
   assert.equal(value.backend.ownsAgentId(created.agentId), true);
 });
 
+test("archive retry after a roster refresh requires the original pending operation", async () => {
+  const target = profile({ id: "profile-codex", agentId: "shoggoth-codex", name: "Codex",
+    runtimeProfileId: "shoggoth-codex-cli-v1", isDefault: false });
+  const retry = { operationId: "archive-retry", expectedUpdatedAt: target.updatedAt, createdAt: 1234 };
+  let pending = null;
+  const attempts = [];
+  const { backend } = fakeBackend(request => {
+    if (request.method === "profile.list") return page("profiles", [profile(), target].filter(p => p.enabled));
+    if (request.method === "chat.session.list") return page("sessions", []);
+    if (request.method === "agent.lifecycle.list") return { agents: [
+      { profile: profile(), state: "active", pendingOperationId: null },
+      { profile: target, state: target.enabled ? "active" : pending ? "archive-repair" : "archived",
+        pendingOperationId: pending },
+    ] };
+    assert.equal(request.method, "agent.archive");
+    attempts.push(request.params);
+    if (attempts.length === 1) {
+      target.enabled = false;
+      target.updatedAt++;
+      pending = request.params.operationId;
+      throw Object.assign(new Error("failed to stop"), { code: "AGENT_RUNTIME_CLEANUP_FAILED" });
+    }
+    pending = null;
+    return { profile: target };
+  });
+  try {
+    assert.equal(await backend.start(), true);
+    await assert.rejects(backend.deleteAgent(target.agentId, retry), { code: "AGENT_RUNTIME_CLEANUP_FAILED" });
+    await backend._refreshManagedProfiles();
+    assert.equal(backend.ownsAgentId(target.agentId), false);
+    await assert.rejects(backend.deleteAgent(target.agentId, { ...retry, operationId: "other" }), { code: "AGENT_NOT_FOUND" });
+    await assert.rejects(backend.deleteAgent("missing", retry), { code: "AGENT_NOT_FOUND" });
+    await backend.deleteAgent(target.agentId, retry);
+    await assert.rejects(backend.deleteAgent(target.agentId), { code: "AGENT_NOT_FOUND" });
+    assert.deepEqual(attempts, [1, 2].map(() => ({ profileId: target.id, ...retry })));
+  } finally { await backend.stop(); }
+});
+
 test("a new Agent shows in Chat with its greeting, on the runtime chosen when creating it", async () => {
   const created = profile({ id: "44444444-4444-8444-8444-444444444444",
     agentId: "shoggoth-agent-44444444-4444-8444-8444-444444444444", name: "CodeX", isDefault: false,
@@ -2747,6 +2785,60 @@ test("native federation terminal becomes a target-session activity in the live r
   } finally {
     await registry.stop();
   }
+});
+
+test("detached watch approvals survive a cursor gap without replacing the foreground chat", async () => {
+  const watchId = "watch-" + "c".repeat(64);
+  const watch = run("waiting_approval", { id: "watch-run-" + "d".repeat(64), source: "watch", sourceId: watchId });
+  const requestId = watch.waitingRequestId;
+  const approval = { requestId, method: "item/commandExecution/requestApproval", kind: "command",
+    command: "pwd", reason: "确认访问", sessionApprovalAvailable: false, expiresAt: null };
+  const event = { runId: watch.id, profileId: watch.profileId, sessionKey: SESSION_B, watchId,
+    interaction: { phase: "requested", eventType: "approval", requestId, payload: approval } };
+  const activities = [];
+  let access = "bound";
+  const { backend, calls } = await readyBackend(request => {
+    if (request.method === "events.subscribe") return serviceEventPage([{ seq: 1, type: "federation.chat.interaction", payload: event }]);
+    if (request.method === "run.get") return { run: watch };
+    if (request.method === "run.list") return page("runs", request.params.status === watch.status ? [watch] : []);
+    if (request.method === "run.subscribe") return federationInteractionReset(request, watch, approval);
+    if (request.method === "followUp.detail") return { item: {
+      kind: "watch", sourceKind: "connector_event", id: watchId, name: "New mail", agentId: profile().agentId,
+      sessionKey: SESSION_B, revision: 1, createdAt: 1, updatedAt: 2, state: "processing", reason: null,
+      lastVerifiedAt: null, deadlineAt: null, nextCheckAt: null, intervalMs: null, stopAfterDelivery: false, canResume: false,
+      tracking: { group: "active", action: "agent_run", access, actions: [], timeline: [],
+        usage: { checks: 1, modelCalls: 1, tokens: null } },
+    } };
+    if (request.method === "run.approval.respond") return { requestId, state: "responded",
+      run: { ...watch, status: "running", waitingRequestId: null } };
+    throw new Error("unexpected " + request.method);
+  }, { sessions: [session(), session(SESSION_B)] });
+  try {
+    const foreground = { runId: "chat-active", status: "running" };
+    backend._activeBySession.set(SESSION_B, foreground);
+    backend._sessionActivityNotifier = activity => activities.push(activity);
+    const key = "agent:shoggoth-default:" + SESSION_B;
+    const { events } = await backend._call("events.subscribe", { streamId: STREAM_A, afterSeq: 0 });
+    await backend._applyFederationInteractionActivity({ ...event, watchId: "watch-" + "e".repeat(64) }, backend._generation);
+    assert.equal(activities.length, 0);
+    await backend._applyFederationInteractionActivity(events[0].payload, backend._generation);
+    assert.equal(activities.at(-1).watchId, watchId);
+    assert.equal(activities.at(-1).sessionKey, key);
+    assert.equal(backend._activeBySession.get(SESSION_B), foreground);
+    await backend._reconcileFederationInteractions(backend._generation);
+    assert.equal(activities.at(-2).kind, "federation.chat.interaction.reset");
+    assert.equal(activities.at(-1).watchId, watchId);
+    assert.equal(activities.at(-1).sessionKey, key);
+    await assert.rejects(backend.respondChatPrompt("agent:shoggoth-default:" + SESSION_A, { requestId, choice: "deny" }),
+      { code: "RUN_REQUEST_NOT_FOUND" });
+    assert.equal((await backend.respondChatPrompt(key, { requestId, choice: "deny" })).state, "responded");
+    assert.equal(backend._activeBySession.get(SESSION_B), foreground);
+    assert.equal(calls.filter(entry => entry.request.method === "run.approval.respond").length, 1);
+    access = "required";
+    await backend._reconcileFederationInteractions(backend._generation);
+    assert.equal(activities.at(-1).kind, "federation.chat.interaction.reset");
+    assert.equal(backend._promptByRequest.has(requestId), false);
+  } finally { await backend.stop(); }
 });
 
 test("native federation interaction becomes an actionable prompt on the target session", async () => {
@@ -4529,7 +4621,7 @@ test("history enforces its total budget while pages are accumulated", async () =
     () => backend.getHistory(`agent:shoggoth-default:${SESSION_A}`),
     (error) => error.code === "CHAT_HISTORY_TOO_LARGE",
   );
-  assert.equal(historyCalls < 240, true, "must fail near 8MiB rather than retaining every page");
+  assert.ok(historyCalls > 800 && historyCalls < 830, "must fail near 32MiB rather than retaining every page");
 });
 
 test("send streams cumulative hooks, preserves cursor over a transient failure, and terminates exactly once", async () => {
@@ -6425,6 +6517,14 @@ test("only the same interrupted chat turn uses a verified follow-up notice live 
   await backend._settleTerminal({ ...context, run: other }, { settled: false }, other);
   assert.equal(errors[1].code, original);
   assert.match(errors[1].text, /尚无法确认完整执行结果/u);
+  for (const errorCode of ["OPENCODE_POLL_TIMEOUT", "RUNTIME_CONNECTION_LOST"]) {
+    await backend._consumeEvent(context, { settled: false }, event(1, "terminal", { status: "interrupted", errorCode }));
+    assert.equal(errors.at(-1).code, display);
+    const otherTurn = run("interrupted", { id: "run-2", errorCode });
+    await backend._settleTerminal({ ...context, run: otherTurn }, { settled: false }, otherTurn);
+    assert.equal(errors.at(-1).code, errorCode);
+    assert.equal(errors.at(-1).text, require("../app/agent-service/chat-error-messages.json").runtime[errorCode]);
+  }
 });
 
 test("real failure detail is identical in live errors, history and terminal snapshot recovery", async () => {

@@ -1,3 +1,4 @@
+import { IconCheck } from "../components/ActionIcons";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -474,7 +475,7 @@ export default function ChatModelMenu({
                       <span className="model-menu__name">{m.name || m.id}</span>
                       {mayFit && <span className="model-menu__tag" title={t("chat.recoveryModelFitHint")}>{t("chat.recoveryModelMayFit")}</span>}
                       {price && <span className="model-menu__price">{price}</span>}
-                      {multi && isActive && <span className="model-menu__check">✓</span>}
+                      {multi && isActive && <IconCheck className="model-menu__check" size={14} />}
                     </button>
                   );
                 })}

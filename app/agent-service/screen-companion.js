@@ -109,7 +109,10 @@ function createScreenCompanion({ products, getCoordinator, getMediaStore, media,
     if (direct.methods.has(method) && actions) return actions.handle(method, params, { signal, assertCurrent });
     if (method === "companion.session" || method === "companion.voiceSession") {
       if (!fields(params, ["profileId"]) || !text(params.profileId, 256)) fail();
-      return conversation(params.profileId, method === "companion.voiceSession");
+      const voice = method === "companion.voiceSession";
+      const current = conversation(params.profileId, voice);
+      if (voice && current && !signal?.aborted) actions?.warm?.(params.profileId);
+      return current;
     }
     if (method === "companion.recordVoice") {
       if (!fields(params, ["profileId", "agentId", "sessionKey", "turnId", "question", "answer"])) fail();
@@ -186,6 +189,7 @@ function createScreenCompanion({ products, getCoordinator, getMediaStore, media,
       check();
       if (!["image/png", "image/jpeg"].includes(safe?.mimeType) || !safe.data?.length) fail("COMPANION_MEDIA");
       checkTarget();
+      actions?.warm?.(profileId);
       entry.frame = getMediaStore().stageScreen({ sessionKey, operationId: id, pointer, saveScreenshots,
         check(prompt) {
           if (prompt !== question || pending.get(id) !== entry) fail("COMPANION_STALE");
@@ -198,6 +202,9 @@ function createScreenCompanion({ products, getCoordinator, getMediaStore, media,
       return { attachment: entry.frame.attachment };
     } catch (error) { forget(id); throw error; }
   }
-  return { handle, close() { for (const id of pending.keys()) forget(id); } };
+  return { handle, close() {
+    for (const id of pending.keys()) forget(id);
+    actions?.close?.();
+  } };
 }
 module.exports = { createScreenCompanion, METHODS, ERRORS, PART, MAX_FRAME, validateResult, publicCode, digest };

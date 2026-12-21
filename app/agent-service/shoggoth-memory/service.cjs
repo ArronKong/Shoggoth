@@ -10,12 +10,16 @@ const { validateMemoryItem } = require("../memory-store");
 const { matchesWorkspace, workspaceMemoryRefs } = require("../memory-workspace");
 const { hasSecret, hasPii, memoryTrust, contentHash } = require("../memory-content");
 const { isAgentHomeWorkspace } = require("../chat-workspace");
+const { findProfileSession } = require("../chat-session-lookup");
 const { serviceError } = require("../security");
 const { FileMemoryStore } = require("./file-store.cjs");
 const { MemoryDatabase } = require("./database.cjs");
 const { ShoggothMemoryMigration, sha256 } = require("./migration.cjs");
 const { LegacyMemoryReader } = require("./legacy-reader.cjs");
 const { ShoggothMemoryHost, core } = require("./host.cjs");
+const { sessionTags, neutral } = require("./recall-tags.cjs");
+const { natureLabel } = require("./profile-guidance.cjs");
+const { rangeLabel } = require("./profile-evidence.cjs");
 const { MemorySearchIndex } = require("./search-index.cjs");
 const { calendarQuery, timeSignal } = require("./recall-calendar.cjs");
 const { wantsRelations } = require("./fact-index.cjs");
@@ -49,7 +53,7 @@ const fail = (code, message) => { throw serviceError(code, message); };
 
 class ShoggothMemoryService {
   constructor({ paths, profiles, definitionStore, transcriptStore, chatSessionStore, candidateStore, productStore,
-    now = Date.now, randomUUID = crypto.randomUUID, getConfig = () => ({}), logger = console, remoteProviderResources, projectEmbeddingInput, projectProviderMetadata, sharingConfig, resolveRun, initialization = "fresh" }) {
+    now = Date.now, randomUUID = crypto.randomUUID, getConfig = () => ({}), logger = console, remoteProviderResources, projectEmbeddingInput, projectProviderMetadata, sharingConfig, resolveRun, sharedUserProfile = false, initialization = "fresh", getDocumentLocale = () => "en" }) {
     this.paths = paths; this.profiles = profiles; this.definitionStore = definitionStore;
     this.transcriptStore = transcriptStore; this.chatSessionStore = chatSessionStore;
     this.now = now; this.randomUUID = randomUUID; this.getConfig = getConfig; this.logger = logger;
@@ -62,6 +66,8 @@ class ShoggothMemoryService {
     this.remoteProviderResourcesInput = remoteProviderResources;
     this.remoteEmbeddingResources = this.createRemoteProviderResources();
     this.database = new MemoryDatabase({ paths, now });
+    this.sharedUserProfile = sharedUserProfile;
+    this.getDocumentLocale = getDocumentLocale;
     this.recallPolicy = new RecallPolicyStore({ paths, memoryStore: {}, transcriptStore, chatSessionStore,
       now, randomUUID, strictSourceResolution: true, requireOwnMemoryProvenance: true });
     if (!["fresh", "migration"].includes(initialization)) fail("MEMORY_INITIALIZATION_INVALID", "记忆初始化方式无效");
@@ -69,7 +75,7 @@ class ShoggothMemoryService {
       now, getRecall: () => this.conversationRecall }) : null;
     this.migration = this.legacy ? new ShoggothMemoryMigration({ paths, now,
       readLegacy: id => this.legacy.read(id), assertLegacyCurrent: (...args) => this.legacy.assertCurrent(...args) }) : null;
-    this.initialization = this.legacy ? null : new (require("./fresh-initialization.cjs").FreshMemoryInitialization)({ paths, database: this.database, now, randomUUID });
+    this.initialization = this.legacy ? null : new (require("./fresh-initialization.cjs").FreshMemoryInitialization)({ paths, database: this.database, now, randomUUID, getDocumentLocale });
     this.store = new FileMemoryStore({ paths, database: this.database, migration: this.migration, initialization: this.initialization,
       getHost: id => this.host(id), now, onChanged: id => this.scheduleIndexWarm(id) });
     this.recallPolicy.memoryStore = this.legacy?.store || this.store;
@@ -182,6 +188,7 @@ class ShoggothMemoryService {
     if (this.remoteEmbeddingResources.closed) this.remoteEmbeddingResources = this.createRemoteProviderResources();
     if (this.localEmbeddingHost.closed) this.localEmbeddingHost = new MemoryLocalEmbeddingHost({
       getConfig: id => this.config(id), assertCurrent: id => this.assertProfile(id) });
+    this.store.cognition = this.cognition = null;
     this.store.open(); this.legacy?.open(); this.opened = true;
     this.recallPolicy.memoryStore = this.legacy?.store || this.store; this.recallPolicy.open([]);
     try {
@@ -204,6 +211,17 @@ class ShoggothMemoryService {
       this.recallPolicy.memoryStore = this.store;
       const unblocked = profileIds.filter(id => !this.blockedProfiles.has(id));
       await mapTwo(unblocked, id => this.withAsyncMemoryReadView(id, undefined, () => this.recallPolicy.assertReady(id)));
+      // Storage selection is sticky. Disabling experiments never returns a
+      // converted user to the archived per-Agent files.
+      const converted = this.database.db.prepare("SELECT 1 FROM sqlite_master WHERE name='profile_owner'").get();
+      const protectedUser = fs.existsSync(require("./profile-ledger.cjs").watermarkPath(this));
+      if (this.sharedUserProfile === true || converted || protectedUser) {
+        const { UserCognition } = require("./user-cognition.cjs");
+        const cognition = new UserCognition(this);
+        cognition.open(unblocked);
+        this.store.cognition = this.cognition = cognition;
+      }
+      await mapTwo(unblocked, id => this.store.upgradeDocumentTemplates(id, this.getDocumentLocale));
       this.maintenance.open();
       // Existing installations can have unchanged keyword-only rows. Do not
       // start a new remote provider or open a disabled profile for recovery.
@@ -225,6 +243,7 @@ class ShoggothMemoryService {
     return this.store.withAsyncReadView(profileId, signal, view => view.getRevisions().revision);
   }
   async close() {
+    this.cognition?.externalTurns.pending.clear();
     await this.insights?.close();
     for (const timer of this.indexWarmTimers.values()) clearTimeout(timer);
     this.indexWarmTimers.clear();
@@ -363,6 +382,28 @@ class ShoggothMemoryService {
       assertLocalEmbeddingConfig: this.localEmbeddingHost.assertLocalEmbeddingConfig,
       runLocalEmbedding: this.localEmbeddingHost.runLocalEmbedding,
       remoteEmbeddingResources: this.remoteEmbeddingResources,
+      recallSource: {
+        entries: relative => this.activeFileEntries(profileId, relative),
+        confirmed: item => {
+          try {
+            if (!this.recallPolicy.isMemoryVisible(profileId, item)) return null;
+            const source = this.provenance?.explain({ profileId, id: item.id, viewer: "user" })?.evidence;
+            if (source?.status !== "verified_quote" || source.quote !== item.content) return null;
+            const { workspace } = sessions.current(profileId, source.sessionId);
+            const event = this.transcriptStore.getEvent(profileId, source.sessionId, source.eventId);
+            if (!event || isBorrowedMemoryDerived(event) || !this.recallPolicy.isMemorySourceEventVisible(profileId, event)) return null;
+            const projectKey = !workspace || isAgentHomeWorkspace(this.paths, profileId, workspace) ? null :
+              workspaceMemoryRefs(workspace, "project").at(-1);
+            return { exact: true, projectKey };
+          } catch { return null; }
+        },
+        session: relative => {
+          try {
+            const { workspace } = sessions.current(profileId, host.searchIndex.sessionIdForPath(relative));
+            return !workspace || isAgentHomeWorkspace(this.paths, profileId, workspace) ? neutral : sessionTags(workspace);
+          } catch { return neutral; }
+        },
+      },
       allow: result => this.allowResult(profileId, result, this.searchScope.getStore()),
       withCandidateReadView: read => this.withMemoryReadView(profileId, read),
       withAsyncCandidateReadView: (signal, read) => this.withAsyncMemoryReadView(profileId, signal, read), logger: this.logger });
@@ -402,6 +443,10 @@ class ShoggothMemoryService {
   readCanonical(profileId, kind) {
     this.assertProfile(profileId);
     if (!["MEMORY", "USER"].includes(kind)) fail("MEMORY_PATH_NOT_ALLOWED", "不是核心记忆文件");
+    if (this.cognition && kind === "USER") {
+      if (!this.cognition.enabled(profileId)) fail("MEMORY_RESTRICTED", "用户记忆不可用");
+      return this.cognition.document();
+    }
     const content = this.store.readFile(profileId, `${kind}.md`);
     return { kind, content, revision: sha256(content), readOnly: false, localDirectory: this.store.workspace(profileId) };
   }
@@ -409,6 +454,11 @@ class ShoggothMemoryService {
     this.assertProfile(profileId); this.recallPolicy.assertReady(profileId);
     if (!["MEMORY", "USER"].includes(kind)) fail("MEMORY_PATH_NOT_ALLOWED", "不是核心记忆文件");
     if (hasSecret(content)) fail("MEMORY_SECRET_REJECTED", "记忆文件不能包含凭据");
+    if (this.cognition && kind === "USER") {
+      assertCurrent?.();
+      if (!this.cognition.enabled(profileId)) fail("MEMORY_RESTRICTED", "用户记忆不可用");
+      return this.cognition.edit(profileId, content, expectedRevision);
+    }
     const written = await this.store.writeDocument(profileId, `${kind}.md`, content, expectedRevision, assertCurrent);
     // Borrowed reads of the old text in other Agents' running turns are stale now.
     this.sharing.withdraw(profileId, written.previous);
@@ -434,6 +484,10 @@ class ShoggothMemoryService {
       || ["project", "workspace"].includes(item.scope) && !this.matchesMemoryWorkspace(item, input.workspace)
       || !this.recallPolicy.isMemoryVisible(item.profileId, item)) return false;
     if (input.scopes && !input.scopes.includes(item.scope)) return false;
+    if (item.sharedUser) {
+      const record = this.cognition?.byId.get(item.id);
+      return !!record && this.cognition.enabled(item.profileId) && this.cognition.inScope(record, input.workspace);
+    }
     const authorityText = item.authorityText || item.content;
     const annotation = core.extractCuratedEntryRecallMetadata({ sourceLines: authorityText.split("\n"), curatedRoot: true, projectScopeEligible: true });
     if (annotation.projectKey && !annotation.projectKey.split("; ").every(key => workspaceMemoryRefs(input.workspace, "project").includes(key))) return false;
@@ -458,16 +512,16 @@ class ShoggothMemoryService {
   }
   sourceEvidenceVisible(profileId, evidence, workspace) {
     const host = this.host(profileId);
-    for (const source of evidence) {
-      try {
-        const session = host.sessions.current(profileId, source.sessionId);
+    const digests = this.memoryReadView?.profileId === profileId
+      ? (this.memoryReadView.digests ??= new WeakMap()) : undefined;
+    try {
+      for (const [sessionId, sources] of Map.groupBy(evidence, source => source.sessionId)) {
+        const session = host.sessions.current(profileId, sessionId);
         if (!this.sameEvidenceWorkspace(profileId, session.workspace, workspace)) return false;
-        const page = this.conversationRecall.scanEligibleSession({ profileId, sessionId: source.sessionId, afterSeq: source.seq - 1, limit: 1, completedOnly: true });
-        const event = page.events.find(item => item.seq === source.seq);
-        if (!event || isBorrowedMemoryDerived(event) || sha256(`${event.kind === "user" ? "User" : "Assistant"}: ${event.text.replace(/\s+/gu, " ").trim()}`) !== source.hash) return false;
-      } catch { return false; }
-    }
-    return true;
+        if (!this.conversationRecall.verifyCompletedMemorySources(profileId, sessionId, sources, digests)) return false;
+      }
+      return true;
+    } catch { return false; }
   }
   sourceSessionsVisible(profileId, text, workspace, { visited = new Set(), memoryItem = null } = {}) {
     // Raw projections and recursive sources cannot inherit a saved item's authorization.
@@ -554,12 +608,13 @@ class ShoggothMemoryService {
     }
     if (keys.length) for (const row of host.database.origins(profileId, { entryKeys: keys })) ids.add(row.sessionId);
     for (const id of ids) {
-      const session = this.chatSessionStore.listSessions().find(entry => entry.profileId === profileId && entry.id === id);
+      const session = findProfileSession(this.chatSessionStore, profileId, id);
       if (!session || session.workspace !== workspace || host?.database.tombstones(profileId, [id]).length) return false;
     }
     return true;
   }
   allowResult(profileId, result, input) {
+    if (this.cognition && (result.path === "USER.md" || this.cognition.shadows(result.snippet))) return false;
     if (!input || input.profileId !== profileId || hasSecret(result.snippet || "")) return false;
     this.assertProfile(profileId); this.recallPolicy.assertReady(profileId);
     if (result.source === "sessions") {
@@ -707,13 +762,14 @@ class ShoggothMemoryService {
     const signal = input.signal ? AbortSignal.any([input.signal, host.searchIndex.lifetime.signal])
       : host.searchIndex.lifetime.signal;
     const sourceAuthority = this.sourceAuthorityStamp(input.profileId);
+    const readAuthority = () => this.withAsyncMemoryReadView(input.profileId, signal, view => {
+      view.assertFilesCurrent();
+      return this.authorityStamp(input.profileId, view.getRevisions().invalidationRevision);
+    });
     let stamp;
     for (let attempt = 0; ; attempt++) {
       try {
-        stamp = await this.withAsyncMemoryReadView(input.profileId, signal, view => {
-          view.assertFilesCurrent();
-          return this.authorityStamp(input.profileId, view.getRevisions().invalidationRevision);
-        });
+        stamp = await readAuthority();
         break;
       } catch (error) {
         // A shared scan may have started before a file or owner change. No
@@ -725,12 +781,19 @@ class ShoggothMemoryService {
     if (sourceAuthority !== this.sourceAuthorityStamp(input.profileId)) {
       fail("MEMORY_REVISION_CONFLICT", "检索期间记忆或权限已变化");
     }
+    // Only the caller-bound tool read may refresh a session snapshot.
+    // Keep the original authority across the refresh and final publication.
+    const assertRefreshAllowed = input.assertSearchCaller && (async () => {
+      if (stamp !== await readAuthority()) fail("MEMORY_REVISION_CONFLICT", "检索期间记忆或权限已变化");
+      signal.throwIfAborted();
+      input.assertSearchCaller();
+    });
     let results, identities;
     try {
       ({ results, identities } = await this.searchScope.run(input, () => host.searchIndex.search(input.query, {
         maxResults: input.maxResults ?? input.limit, minScore: input.minScore, sources: input.sources, lexicalOnly: input.lexicalOnly === true, recallPlan: input.recallPlan,
         activeProjectKeys: workspaceMemoryRefs(input.workspace, "project"), signal: input.signal, captureIdentities: true,
-        triggerRead: input.triggerRead,
+        triggerRead: input.triggerRead, assertRefreshAllowed,
         record: input.record !== false && !this.sharing.borrowedRefsForRun(input.run?.id).length })));
     } catch (error) {
       input.signal?.throwIfAborted();
@@ -746,6 +809,15 @@ class ShoggothMemoryService {
       // The scan runs asynchronously after native ranking. Validate the final
       // source files/settings again at the owning Service before disclosure.
       results = this.searchScope.run(input, () => host.searchIndex.currentCandidates(results, identities));
+      if (this.cognition && (!input.sources || input.sources.includes("memory")) && !input.triggerRead) {
+        const userHits = this.cognition.choose(input).map(r => ({
+          path: "USER.md", source: "memory", score: 1, startLine: r.startLine, endLine: r.endLine,
+          snippet: r.content, memoryNature: natureLabel(r) || undefined, memoryPeriod: rangeLabel(r) || undefined,
+          citation: `USER.md#L${r.startLine}-L${r.endLine}`,
+        }));
+        for (const hit of userHits) identities.set(hit, this.cognition.digest);
+        results = [...userHits, ...results.filter(r => r.path !== "USER.md")].slice(0, input.maxResults ?? input.limit ?? 10);
+      }
       const byPath = new Map(), items = [], seen = new Set();
       let bytes = 0;
       for (const result of results) {
@@ -764,6 +836,10 @@ class ShoggothMemoryService {
           const key = `${result.source}\0${result.path}`;
           if (proofs.has(key)) continue;
           const hash = identities.get(result);
+          if (this.cognition && result.path === "USER.md") {
+            proofs.set(key, { hash, length: this.cognition.text.length, userRevision: this.cognition.revision });
+            continue;
+          }
           const source = result.source === "memory" && !host.searchIndex.sourceFiles.isExtra(result.path)
             ? host.searchIndex.readIndexedSource(result.path, result.source) : null;
           const length = source?.kind === "memory" && source.hash === hash && view.matchesFile(result.path, source.text)
@@ -798,12 +874,19 @@ class ShoggothMemoryService {
         const proof = sourceIdentities?.get(`${row.source}\0${row.path}`);
         return proof?.hash === undefined ? [] : [[row, proof.hash]];
       }));
-      const current = new Set(this.searchScope.run(input, () => host.searchIndex.currentCandidates(own, identities)));
+      const indexed = this.cognition ? own.filter(row => row.path !== "USER.md") : own;
+      const current = new Set(this.searchScope.run(input, () => host.searchIndex.currentCandidates(indexed, identities)));
       const view = this.memoryViewFor(input.profileId);
       const checkedAppends = new Map();
       for (const row of own) {
         if (current.has(row)) continue;
         const proof = sourceIdentities?.get(`${row.source}\0${row.path}`);
+        if (this.cognition && row.path === "USER.md") {
+          this.cognition.assertCurrent(proof?.userRevision);
+          if (proof?.hash !== this.cognition.digest || !this.cognition.choose({ ...input, query: args?.query ?? input.query })
+            .some(r => r.startLine === row.startLine && r.content === row.snippet)) changed();
+          continue;
+        }
         if (!view || !Number.isSafeInteger(proof?.length) || !this.allowResult(input.profileId, row, input)) changed();
         if (!checkedAppends.has(row.path)) {
           const source = host.searchIndex.readIndexedSource(row.path, row.source);
@@ -818,7 +901,9 @@ class ShoggothMemoryService {
   }
   readOwnFile(input, record = true) {
     const relative = input.path;
-    const host = this.host(input.profileId), source = host.searchIndex.readSource(relative), content = source.text;
+    const shared = this.cognition && relative === "USER.md";
+    const host = this.host(input.profileId), source = shared ? { kind: "memory", text: this.cognition.document().content }
+      : host.searchIndex.readSource(relative), content = source.text;
     const view = this.memoryViewFor(input.profileId);
     if (source.kind === "memory" && view && !view.matchesFile(relative, content)) {
       fail("MEMORY_REVISION_CONFLICT", "读取期间记忆文件已变化");
@@ -834,7 +919,11 @@ class ShoggothMemoryService {
         .filter(chunk => chunk.startLine <= endLine && chunk.endLine >= from).map(chunk => chunk.projectKey).filter(Boolean);
       if (keys.length) result.projectKey = [...new Set(keys)].join("; ");
     }
-    if (text && !this.allowResult(input.profileId, result, input)) fail("MEMORY_NOT_FOUND", "记忆文件的内容不再可见");
+    if (shared) {
+      if (this.cognition.records.some(r => r.status === "active" && r.startLine <= endLine && r.endLine >= from
+        && (!this.cognition.readable(input, r.id) || from > r.startLine + 1 || endLine < r.endLine - 1))) fail("MEMORY_NOT_FOUND", "请通过搜索读取可用的完整条目");
+    }
+    if (text && !shared && !this.allowResult(input.profileId, result, input)) fail("MEMORY_NOT_FOUND", "记忆文件的内容不再可见");
     if (Buffer.byteLength(text) > 24 * 1024) fail("MEMORY_RANGE_TOO_LARGE", "请缩小记忆读取行数");
     const items = this.activeFileEntries(input.profileId, relative)
       .filter(item => item.startLine <= endLine && item.endLine >= from && this.visible(item, input));
@@ -855,18 +944,28 @@ class ShoggothMemoryService {
       const view = this.memoryViewFor(input.profileId);
       const source = [];
       for (const relative of files) {
+        if (this.cognition && relative === "USER.md") {
+          const selected = this.cognition.bootstrap(input);
+          if (selected.items.length) source.push(selected);
+          continue;
+        }
         const contents = this.store.readFile(input.profileId, relative);
         if (!view.matchesFile(relative, contents)) {
           fail("MEMORY_REVISION_CONFLICT", "读取期间核心记忆文件已变化");
         }
         const entries = this.activeFileEntries(input.profileId, relative), allowed = entries.filter(item => this.visible(item, input));
-        const allowedIds = new Set(allowed.map(item => item.id));
+        if (!this.cognition && this.sharedUserProfile === "shadow" && relative === "USER.md") {
+          const { compareSelection } = require("./profile-evidence.cjs");
+          this.profileComparison = compareSelection(allowed, input.query, days[0]);
+        }
+        const allowedIds = new Set(allowed.filter(item => !this.cognition?.shadows(item.content)).map(item => item.id));
         const text = contents.split("\n").filter((_line, index) => entries.filter(item => item.startLine <= index + 1 && item.endLine >= index + 1)
           .every(item => allowedIds.has(item.id))).join("\n");
         if (hasSecret(text)) fail("MEMORY_SECRET_REJECTED", "核心记忆文件含有凭据，无法进入模型上下文");
-        if (text.trim()) source.push({ path: relative, text, items: allowed });
+        if (text.trim()) source.push({ path: relative, text, items: allowed.filter(item => allowedIds.has(item.id)) });
       }
       return { user: source.filter(file => file.path === "USER.md"), memory: source.filter(file => file.path !== "USER.md"),
+        ...(this.cognition ? { hasProfile: this.cognition.enabled(input.profileId) && this.cognition.records.some(r => this.cognition.inScope(r, input.workspace) && this.cognition.visible(r)) } : {}),
         revision: view.getRevisions().revision };
     });
   }
@@ -899,7 +998,8 @@ class ShoggothMemoryService {
   // memories, ordinary transcript appends, session timestamps) keep them
   // valid. Caches keyed by semanticStamp still refresh on every change.
   authorityStamp(profileId, invalidationRevision = this.store.getRevisions(profileId).invalidationRevision) {
-    return JSON.stringify([invalidationRevision, this.sourceAuthorityStamp(profileId)]);
+    return JSON.stringify([invalidationRevision, this.sourceAuthorityStamp(profileId),
+      ...(this.cognition ? [this.cognition.revision, this.cognition.nextBoundary(this.now())] : [])]);
   }
   // The source part alone. Dreaming checks this one, because its own report
   // and promotion writes must not revoke the run that produces them.
@@ -1006,7 +1106,7 @@ class ShoggothMemoryService {
       return { revision, duplicate, prior };
     });
     input.signal?.throwIfAborted(); input.assertCurrent?.();
-    if (duplicate && !item.supersedes) return duplicate;
+    if (duplicate && !item.supersedes && !(this.cognition && item.scope === "user")) return duplicate;
     if (item.supersedes) {
       const homeCorrection = prior && ["workspace", "project"].includes(prior.scope) && item.scope === "agent"
         && isAgentHomeWorkspace(this.paths, input.profileId, input.workspace) && this.matchesMemoryWorkspace(prior, input.workspace);
@@ -1015,6 +1115,11 @@ class ShoggothMemoryService {
       }
       // An unconfirmed replacement must never withdraw the confirmed fact.
       if (item.status !== "active") fail("MEMORY_CONFLICT_INVALID", "更正内容尚未得到当前原话支持，原记忆保持有效");
+    }
+    if (this.cognition && item.scope === "user") {
+      check();
+      if (input.dailyNotePath !== undefined) fail("MEMORY_INVALID", "用户记忆不写入每日工作笔记");
+      return this.cognition.save(item, input, revision);
     }
     const daily = relative => typeof relative === "string" && /^memory\/\d{4}-\d{2}-\d{2}\.md$/u.test(relative);
     if (input.dailyNotePath !== undefined && (item.scope !== "agent" || !daily(input.dailyNotePath)
@@ -1080,7 +1185,9 @@ class ShoggothMemoryService {
       relatedItems: lineage.filter(record => record.id !== item.id),
       reason: input.reason || "user_deleted", revocationSourceRefs: input.revocationSourceRefs || [],
       ...(input.operationId ? { operationId: input.operationId } : {}) });
-    const deleted = await this.store.upsertMany(lineage.map(record => ({ ...record, status: "deleted", updatedAt: Math.max(record.updatedAt, this.now()) })),
+    const deleted = this.cognition && item.sharedUser
+      ? this.cognition.remove(input.profileId, new Set(lineage.map(r => r.id)), revision, input, recordReason)
+      : await this.store.upsertMany(lineage.map(record => ({ ...record, status: "deleted", updatedAt: Math.max(record.updatedAt, this.now()) })),
       { assertCurrent: input.assertCurrent, expectedRevision: revision, beforeIntent: recordReason, signal: input.signal });
     this.sharing.withdraw(input.profileId, lineage);
     await this.sharing.reconcileConfig();
@@ -1090,15 +1197,17 @@ class ShoggothMemoryService {
   forgetEverywhere(input) { return this.delete(input); }
   async forgetSources({ profileId, sourceRefs, reason, operationId }) {
     const refs = new Set(sourceRefs);
+    const shared = this.cognition?.detach(profileId, refs) ?? 0;
     const matches = await this.withMemoryWritePreparation(profileId, undefined,
       () => this.store.list(profileId).filter(item => item.sourceRefs.some(ref => refs.has(ref))));
     for (const item of matches) await this.delete({ profileId, id: item.id, reason, operationId: `${operationId}-${sha256(item.id).slice(0, 12)}` });
-    return matches.length;
+    return matches.length + shared;
   }
   async forgetSession(profileId, sessionId) {
     const host = this.host(profileId); host.searchIndex.open();
     const report = await host.run(() => core.forgetMemoryEntries({ cfg: this.config(profileId), agentId: profileId, sessionIds: [sessionId] }));
     const refs = new Set(this.transcriptStore.listEvents(profileId, sessionId).flatMap(event => [event.id, event.runId]));
+    this.cognition?.detach(profileId, refs);
     const related = await this.withMemoryWritePreparation(profileId, undefined,
       () => this.store.list(profileId, { status: "active" }).filter(item => item.sourceRefs.some(ref => refs.has(ref))
         || item.sourceEvidence?.some(source => source.sessionId === sessionId)));
@@ -1145,11 +1254,18 @@ class ShoggothMemoryService {
     catch { /* An optional Dreaming signal cannot block a verified read. */ }
   }
   async finishActiveMemoryRun(run, status = run?.status) {
-    try { this.insights?.completed(run, status); } catch { this.logger.warn?.("memory: insight queue unavailable"); }
+    let captured;
+    try {
+      captured = this.insights?.completed(run, status)?.catch(() => { this.logger.warn?.("memory: dated confirmation unavailable"); });
+    } catch { this.logger.warn?.("memory: insight queue unavailable"); }
     this.insights?.delivered.delete(run.id);
+    this.cognition?.omittedRuns?.delete(run.id);
+    this.cognition?.inspectionRuns?.delete(run.id);
+    this.cognition?.runSelections?.delete(run.id);
     // The commit must see the run's borrowing before the broker forgets it.
     // A failed commit only loses that turn's signals and never blocks cleanup.
-    const commit = this.recallSignals.commit(run, status).catch(() => { this.logger.warn?.("memory: recall signal commit failed"); });
+    const signals = this.recallSignals.commit(run, status).catch(() => { this.logger.warn?.("memory: recall signal commit failed"); });
+    const commit = captured ? Promise.all([signals, captured]) : signals;
     this.signalCommits.add(commit); void commit.finally(() => this.signalCommits.delete(commit));
     try { await commit; } finally {
       this.ownMemory.end(run);

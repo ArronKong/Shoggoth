@@ -37,9 +37,9 @@ test("group rules and system metadata are English while user text stays unchange
   assert.match(prompt, /Reply in the user.s language/u);
 });
 
-test("the default heartbeat explanation is English and still causes no model check", () => {
+test("the English heartbeat checks Spark Notes without any web sources", () => {
   noFixedChinese(DEFAULT_HEARTBEAT, "heartbeat default");
-  assert.equal(parseHeartbeat(DEFAULT_HEARTBEAT).empty, true);
+  assert.deepEqual(parseHeartbeat(DEFAULT_HEARTBEAT), { body: DEFAULT_HEARTBEAT, empty: true, inspiration: false, web: [] });
 });
 
 test("shared native and external product instructions use English", () => {

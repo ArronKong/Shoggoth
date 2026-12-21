@@ -77,6 +77,22 @@ const tabs = renderer => renderer.root.findAllByType('filters').find(node => nod
 const settle = async fn => act(async () => { fn?.(); await new Promise(setImmediate); });
 
 let renderer;
+// A generated page can open directly on a filter before its server response.
+const beforePreset = requests.length;
+let failPreset;
+fetchPage = () => new Promise((_, reject) => { failPreset = reject; });
+await settle(() => { renderer = create(React.createElement(Feed, { ...props, initialKind: 'inspiration',
+  firstPage: { ...empty, items: [cron], hasMore: true, nextCursor: 'unfiltered' },
+})); });
+assert.equal(requests.length - beforePreset, 1, 'Do not paginate the unfiltered cursor under a preset filter');
+assert.equal(requests.at(-1).kind, 'inspiration');
+assert.equal(rows(renderer).length, 0);
+await settle(() => failPreset(new Error('unavailable')));
+assert.equal(rows(renderer).length, 0);
+assert.match(textOf(renderer.toJSON()), /dashboard.activityFetchFailed/);
+assert.doesNotMatch(textOf(renderer.toJSON()), /dashboard.feedEmpty/);
+await settle(() => renderer.unmount());
+fetchPage = async () => empty;
 const report = { ...cron, summary: '📄 [日报文件](/__api/agents/demo/managed-files/report/content)\n\n# 全球 AI 新闻深度日报\n\n**今日重点**' };
 await settle(() => { renderer = create(React.createElement(Feed, { ...props, firstPage: { ...empty, items: [report] } })); });
 assert.equal(textOf(renderer.root.findByProps({ className: 'dash-run-summary' })), '📄 日报文件 全球 AI 新闻深度日报 今日重点');

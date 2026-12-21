@@ -12,6 +12,7 @@ const output = path.resolve(process.env.DASHBOARD_RUN_UI_OUTPUT || path.join(roo
 const temp = fs.mkdtempSync('/private/tmp/dashboard-run-preview-');
 await require('esbuild').build({ entryPoints: [path.join(root, 'scripts/fixtures/dashboard-run-detail.tsx')],
   bundle: true, format: 'esm', jsx: 'automatic', nodePaths: [path.join(root, 'app/manage-ui/node_modules')],
+  alias: { react: path.dirname(require.resolve('react/package.json')), 'react-dom': path.dirname(require.resolve('react-dom/package.json')) },
   define: { 'process.env.NODE_ENV': '"production"' }, external: ['/fonts/*'],
   loader: { '.woff2': 'dataurl', '.svg': 'dataurl', '.webp': 'dataurl', '.png': 'dataurl' },
   outfile: path.join(temp, 'fixture.js'), logLevel: 'silent' });
@@ -38,7 +39,10 @@ app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1200,
 try{const results=[];for(const [language,theme,width] of [['zh-CN','light',1200],['zh-CN','dark',1200],['en','light',390]]){
 w.setContentSize(width,1050);await w.loadURL(${JSON.stringify(url)}+'/?test=1&language='+language+'&theme='+theme);
 results.push({...await w.webContents.executeJavaScript('window.runFixture()'),width});
-fs.writeFileSync(${JSON.stringify(output)}+'/'+language+'-'+theme+'-'+width+'.png',(await w.webContents.capturePage()).toPNG());}
+fs.writeFileSync(${JSON.stringify(output)}+'/'+language+'-'+theme+'-'+width+'.png',(await w.webContents.capturePage()).toPNG());
+await w.loadURL(${JSON.stringify(url)}+'/?test=1&usage&language='+language+'&theme='+theme);
+await w.webContents.executeJavaScript('window.openDetailFixture()');
+fs.writeFileSync(${JSON.stringify(output)}+'/detail-'+language+'-'+theme+'-'+width+'.png',(await w.webContents.capturePage()).toPNG());}
 fs.writeFileSync(${JSON.stringify(output)}+'/results.json',JSON.stringify(results,null,2));console.log('PASS Dashboard run modal: '+results.length+' language/theme/width scenarios');passed=true;
 }catch(e){console.error(e.stack||e);console.error(await w.webContents.executeJavaScript('document.body.innerText.slice(-3500)'));fs.writeFileSync(${JSON.stringify(output)}+'/failure.png',(await w.webContents.capturePage()).toPNG());}
 finally{w.destroy();app.exit(passed?0:1);}});`);

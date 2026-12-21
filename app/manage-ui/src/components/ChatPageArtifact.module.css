@@ -115,6 +115,18 @@
   text-align: center;
 }
 
+.readerBody {
+  position: relative;
+}
+
+/* Anchor the floating chat below the pin and export controls, as in the dialog. */
+.pinnedReader > .readerBody {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 .readerFrame {
   display: block;
   width: 100%;
@@ -218,6 +230,7 @@
 }
 
 .pinnedReader {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;

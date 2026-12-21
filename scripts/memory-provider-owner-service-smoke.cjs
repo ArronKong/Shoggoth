@@ -220,12 +220,18 @@ async function nativeFixture(t) {
   const row = await f.apply(creation({ providerId: "catalog-compatible", api: "openai-completions", baseUrl: remote.baseUrl }));
   await f.configure({ memory: { search: { provider: "catalog-compatible", fallback: "none", model: "synthetic-catalog-embedding", outputDimensionality: 2,
     providerRefs: { "catalog-compatible": row.ownerRef }, rememberAcrossConversations: false, cache: { enabled: false } } } });
-  const engine = f.service.memoryEngine, index = engine.host(alpha).searchIndex;
+  const engine = f.service.memoryEngine;
+  const document = "The fictional observatory calibrated its amber telescope.";
+  await engine.propose({ profileId: alpha, scope: "agent", classification: "explicit",
+    sourceRefs: ["user:catalog-embedding-fixture"], content: document });
+  const index = engine.host(alpha).searchIndex;
   await index.sync({ force: true });
   assert.equal(index.searchOwner.provider.id, "openai-compatible");
   const chunks = index.db.prepare("SELECT model,embedding FROM memory_index_chunks WHERE embedding IS NOT NULL").all();
   assert.ok(chunks.length > 0); assert.ok(chunks.every(chunk => chunk.model === "synthetic-catalog-embedding"));
-  assert.ok(remote.requests.length > 0); assert.ok(remote.requests.every(request => request.authorization === `Bearer ${KEY}`));
+  assert.ok(remote.requests.some(request => request.body.input.some(text => text.includes(document))),
+    "the native provider must embed the saved fixture document");
+  assert.ok(remote.requests.every(request => request.authorization === `Bearer ${KEY}`));
   return { f, remote, row, engine, index, provider: index.searchOwner.provider };
 }
 async function observePublication(f, operationId) {
