@@ -64,9 +64,9 @@ function snapshot(){const base=supervisor.getStatus();let status={...base,operat
   const usable=status.ownership==='managed'&&status.state==='running'&&status.selectionSupported===true;
   return {status,endpoint:usable?supervisor.getEndpoint():null,execution:usable?supervisor.getExecution():null,observedAt:Date.now()};
 }
-function proofMatches(value){const status=supervisor.getStatus();return p.plain(value)&&value.version===1&&value.protocol==='openclaw-managed-v1'
+function proofMatches(value){const status=supervisor.getStatus();const expectedTree=pins.hosts.openclaw.outputTreeSha256||manager.getCandidate('openclaw')?.runtimeTreeSha256;return p.plain(value)&&value.version===1&&value.protocol==='openclaw-managed-v1'
   &&value.backendId==='openclaw'&&value.pid===status.identity?.pid&&value.nonce===status.identity?.nonce&&value.dataRoot===status.dataRoot
-  &&value.runtimeRoot===status.runtimeRoot&&value.runtimeTreeSha256===pins.hosts.openclaw.outputTreeSha256
+  &&value.runtimeRoot===status.runtimeRoot&&typeof expectedTree==='string'&&/^[a-f0-9]{64}$/.test(expectedTree)&&value.runtimeTreeSha256===expectedTree
   &&value.generation===status.generation&&typeof value.paused==='boolean'&&p.plain(value.snapshot)&&p.plain(value.snapshot.counts);}
 function sameOwnedIdentity(a,b){return a&&b&&a.pid===b.pid&&a.startIdentity===b.startIdentity&&a.nonce===b.nonce;}
 async function coreRequest(method,args,timeoutMs,signal){

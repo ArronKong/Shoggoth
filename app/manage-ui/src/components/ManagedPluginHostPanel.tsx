@@ -6,6 +6,24 @@ import { clearManagedHostPending, readManagedHostPending, saveManagedHostPending
 import styles from "./ManagedPluginHostPanel.module.css";
 
 const activeStates = new Set(["preparing", "activating", "stopping"]);
+type ManagedHostDiagnosticKind = "architecture_unsupported" | "interpreter_incompatible" | "host_version_mismatch"
+  | "dependency_not_self_contained" | "integrity_mismatch" | "local_runtime_unavailable";
+
+function classifyManagedHostDiagnostic(errorCode: string | null | undefined): ManagedHostDiagnosticKind | null {
+  if (!errorCode) return null;
+  if (errorCode === "RUNTIME_ARCHITECTURE_UNSUPPORTED") return "architecture_unsupported";
+  if (/^RUNTIME_(?:INTERPRETER_|NODE_ENGINE_)/u.test(errorCode)) return "interpreter_incompatible";
+  if (/^(?:RUNTIME_(?:SOURCE_IDENTITY|PATCH_VERSION|PATCH_SOURCE|PATCH_ANCHOR|HOST_VERSION|SOURCE_ALREADY_PATCHED)|HERMES_ORIGINAL_(?:VERSION|SOURCE)_UNPINNED)/u.test(errorCode)) {
+    return "host_version_mismatch";
+  }
+  if (/^(?:RUNTIME_(?:DEPENDENCY_|LINK_|WORLD_WRITABLE|SPECIAL_FILE|HERMES_)|HERMES_(?:RUNTIME_NOT_SELF_CONTAINED|BASE_OUTSIDE_SOURCE|DEPENDENCY_LINK_ESCAPE|NATIVE_|EDITABLE_|INPUT_(?:WORLD_WRITABLE|SPECIAL_FILE)))/u.test(errorCode)) {
+    return "dependency_not_self_contained";
+  }
+  if (/^(?:RUNTIME_(?:PAYLOAD_|LICENSE_)|HERMES_SELECTION_PAYLOAD_CHANGED)/u.test(errorCode)) return "integrity_mismatch";
+  if (/^MANAGED_(?:HOST|HERMES)_LOCAL_RUNTIME_UNAVAILABLE$/u.test(errorCode)) return "local_runtime_unavailable";
+  return null;
+}
+
 interface Scope { backendId: ManagedPluginHostBackend; live: boolean; checking: boolean; actionBusy: boolean;
   pending: string | null; recoveryUnavailable: boolean; controllers: Set<AbortController>; }
 
@@ -88,6 +106,7 @@ export function ManagedPluginHostPanel({ backendId = "openclaw", onModeObserved 
   if (!value && !error && !uncertain) return null;
   const needsVerification = uncertain || value?.state === "needs_verification" || (value?.state === "running" && !value.selectionSupported);
   const state = value?.state || "needs_verification", titleId = `managed-${backendId}-title`;
+  const diagnostic = classifyManagedHostDiagnostic(value?.errorCode);
   return <section className={`settings-section ${styles.panel}`} aria-labelledby={titleId} data-managed-plugin-host={backendId}>
     <h3 className="settings-h" id={titleId}>{t(`managedPluginHost.${backendId}.title`)}</h3>
     <p className="settings-sech">{t("managedPluginHost.description")}</p>
@@ -96,7 +115,13 @@ export function ManagedPluginHostPanel({ backendId = "openclaw", onModeObserved 
     </div>
     {value?.state === "running" && value.selectionSupported && !needsVerification && <p className="muted">{t(`managedPluginHost.${backendId}.configureModels`)}</p>}
     {needsVerification && <p className="muted">{t("managedPluginHost.verification")}</p>}
-    {value?.errorCode && /(?:INPUT|VERSION|ARCH|INTERPRETER|LOCAL_RUNTIME|SOURCE)/u.test(value.errorCode)
+    {diagnostic && value?.errorCode ? <div className={styles.diagnostic} data-diagnostic-kind={diagnostic} role="alert">
+      <p className={styles.diagnosticTitle}>
+        <span>{t(`managedPluginHost.diagnostics.${diagnostic}.summary`)}</span>
+        <code className={styles.code}>{value.errorCode}</code>
+      </p>
+      <p className={`muted ${styles.diagnosticGuide}`}>{t(`managedPluginHost.diagnostics.${diagnostic}.${backendId}`)}</p>
+    </div> : value?.errorCode && /(?:INPUT|VERSION|ARCH|INTERPRETER|LOCAL_RUNTIME|SOURCE)/u.test(value.errorCode)
       && <p className="muted">{t(`managedPluginHost.${backendId}.unsupported`)}</p>}
     {error && <p className="error" role="alert">{t("managedPluginHost.error")}</p>}
     <div className={styles.actions}>
