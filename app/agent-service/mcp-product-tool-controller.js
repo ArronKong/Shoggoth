@@ -3,12 +3,13 @@
 const { PROACTIVE_RESPONSE_TOOL, validProactiveResponse } = require("./proactive-response-tools");
 const { HEARTBEAT_SETTINGS_TOOL_NAMES, HEARTBEAT_SETTINGS_TOOL_DEFINITIONS, validateHeartbeatSettingsArguments } = require("./heartbeat-settings-tools");
 const conditionWatch = require("./condition-watch-protocol");
+const taskOutcomes = require("./task-outcomes");
 const { PUBLIC_MESSAGES: PROACTIVE_PUBLIC_MESSAGES } = require("./proactive-messages");
 const { WEB_TOOL_NAMES, WEB_TOOL_DEFINITIONS, WEB_PUBLIC_MESSAGES, validateWebArguments } = require("./web-tools");
 const { MCP_CONNECTOR_TOOL_NAMES, MCP_CONNECTOR_TOOL_DEFINITIONS, validateMcpConnectorToolArguments, RETIRED_CONNECTOR_TOOLS } = require("./mcp-connector-tools");
 const { RETIRED_PLUGIN_TOOLS } = require("../core/legacy-plugin-dependency");
 const { CONNECTOR_PUBLIC_MESSAGES } = require("../core/connector-errors");
-const { SECRET_MESSAGES: SECRET_PUBLIC_MESSAGES } = require("../core/chat-secret-contract");
+const { SECRET_MESSAGES: SECRET_PUBLIC_MESSAGES, secretReferences } = require("../core/chat-secret-contract");
 const { OFFICIAL_SKILL_PUBLIC_MESSAGES } = require("../core/official-skill-connector-dto");
 const { LARK_CLI_PUBLIC_MESSAGES } = require("../core/lark-cli-contract");
 const { TOOL_DEFINITIONS: APPLE_DEVICE_TOOL_DEFINITIONS, isAppleDeviceTool,
@@ -35,7 +36,7 @@ const { resourceRevision } = require("./app-state-projection");
 const { PermissionEngine } = require("./permission-engine");
 const { WORKSPACE_EXECUTION_TOOL, workspaceAutoExecution,
   validWorkspaceExecutionArguments } = require("./workspace-execution-tools");
-const { ToolRegistry } = require("./tool-registry");
+const { ToolRegistry, CARD_RUN_TOOLS } = require("./tool-registry");
 const { withActivityTitle, splitActivityArguments } = require("./tool-activity");
 const { INSPIRATION_MCP_TOOL_DEFINITIONS, INSPIRATION_MCP_WRITE_TOOLS,
   inspirationMcpMethod, inspirationMcpParams, inspirationMcpResult,
@@ -90,9 +91,13 @@ const CRON_ARGUMENT_DEFAULTS = Object.freeze({
   cron_create: Object.freeze({ workspace: null, enabled: true, misfirePolicy: "latest",
     maxCatchUp: 1, overlapPolicy: "skip", threadPolicy: "continue", threadId: null }),
 });
-const MCP_SERVER_REFERENCE_PATTERN = "^[a-z0-9][a-z0-9-]{0,63}$";
+// Only discovery and invocation accept virtual IDs. Registration, removal and
+// credential management remain restricted to the shared connector namespace.
+const MCP_SERVER_REFERENCE_PATTERN = "^(?:[a-z0-9][a-z0-9-]{0,63}|ext\\.[a-z][a-z0-9-]{0,47})$";
 const MCP_SERVER_REFERENCE = new RegExp(MCP_SERVER_REFERENCE_PATTERN, "u");
 
+// The host still supports existing cards. Agent-facing management is Cron only.
+const MCP_MANAGE_OPERATIONS = APP_MANAGE_OPERATIONS.filter(name => name.startsWith("cron_"));
 const INTERNAL_MCP_PRODUCT_TOOL_NAMES = Object.freeze(PRODUCT_CAPABILITIES.map(({ tool }) => tool));
 const MCP_PRODUCT_TOOL_NAMES = Object.freeze(PRODUCT_CAPABILITIES
   .filter(({ modelVisible }) => modelVisible !== false)
@@ -100,7 +105,7 @@ const MCP_PRODUCT_TOOL_NAMES = Object.freeze(PRODUCT_CAPABILITIES
 
 const MCP_PRODUCT_TOOL_NAME_SET = new Set(INTERNAL_MCP_PRODUCT_TOOL_NAMES);
 function isNativeOnlyMcpTool(name) {
-  return name === "workspace_execute" || name === "skill_learn" || name === "artifact_publish" || name === "cron_models"
+  return name.startsWith("kanban_") || name === "workspace_execute" || name === "skill_learn" || name === "artifact_publish" || name === "cron_models"
     || HEARTBEAT_SETTINGS_TOOL_NAMES.has(name) || WEB_PREFERENCE_TOOL_NAMES.has(name) || name === "app_manage"
     || Object.hasOwn(conditionWatch.toolMethods, name)
     || name.startsWith("computer_") || name.startsWith("browser_") || name.startsWith("native_agent_")
@@ -129,6 +134,7 @@ const DURABLE_WRITE_TOOL_NAMES = new Set([
   "federation_agent_run", "federation_agent_message", "federation_task_cancel",
   "background_task_start", "background_task_send", "background_task_cancel",
 ]);
+const SKILL_READ_TOOLS = new Set(["skill_catalog", "skill_read", "skill_file_read"]);
 const LIVE_HELP_TOOL_NAMES = new Set(["app_help_get", "heartbeat_settings_get", "web_settings_get", "app_capabilities", ...GROUP_CHAT_AGENT_READ_TOOLS]);
 // These reads depend on mutable memory, transcript, and recall-policy state.
 // An exact callId replay must recheck current visibility after a forget.
@@ -231,6 +237,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   MCP_TOOL_UNAVAILABLE: "MCP 产品工具暂时不可用",
   CRON_MODEL_UNAVAILABLE: "所选模型在此助理的运行环境中不可用，请用 cron_models 重新查询",
   CRON_MODEL_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后更改模型",
+  CRON_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后修改执行配置",
   MCP_TOOL_FORBIDDEN: "当前 Profile 或 Run 无权调用该工具",
   MCP_TOOL_CONFIRMATION_REQUIRED: "该工具需要本次用户确认",
   APP_HOST_UNAVAILABLE: "Shoggoth App 进程未运行，连接状态查询和跨 Agent 派发暂不可用",
@@ -295,7 +302,7 @@ const cronModelSelectionSchema = {
 };
 
 const interactiveWorkSourceSchema = () => ({
-  source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive"] },
+  source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive", "watch"] },
   sourceId: { type: "string", maxLength: 512 },
 });
 
@@ -626,7 +633,7 @@ const BASE_MCP_PRODUCT_TOOL_DEFINITIONS = [
     inputSchema: {
       type: "object",
       properties: {
-        source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive"] },
+        source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive", "watch"] },
         sourceId: { type: "string", maxLength: 512 },
       },
       required: ["source", "sourceId"],
@@ -813,7 +820,7 @@ const BASE_MCP_PRODUCT_TOOL_DEFINITIONS = [
         runId: { type: "string", maxLength: 256 },
         relativePath: { type: "string", maxLength: 4096 },
         content: { type: "string", minLength: 1, maxLength: MAX_CRON_REPORT_BYTES,
-          description: "Native Cron only. The complete UTF-8 report, up to 24 KiB." },
+          description: "Native Cron and Watching Agent runs. The complete UTF-8 report, up to 24 KiB." },
         name: { type: "string", maxLength: 1024 },
         kind: { type: "string", maxLength: 64 },
         mimeType: nullableString(256),
@@ -899,7 +906,7 @@ const ADDITIONAL_MCP_PRODUCT_TOOL_DEFINITIONS = [
   }, required: ["featureId"], additionalProperties: false } },
   { name: "app_status", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "app_manage", inputSchema: { type: "object", properties: {
-    operation: { type: "string", enum: [...APP_MANAGE_OPERATIONS] },
+    operation: { type: "string", enum: [...MCP_MANAGE_OPERATIONS] },
     backendId: { type: "string", maxLength: 128 }, targetProfileId: nullableString(128), expectedRevision: nullableString(64),
     arguments: { type: "object", additionalProperties: true },
   }, required: ["operation", "backendId", "targetProfileId", "expectedRevision", "arguments"], additionalProperties: false } },
@@ -1329,6 +1336,7 @@ const DEFAULT_TOOL_REGISTRY = new ToolRegistry({
   lifecycle: productProjection.lifecycle,
 });
 const MCP_PRODUCT_TOOL_DEFINITIONS = deepFreeze(DEFAULT_TOOL_REGISTRY.mcpDefinitions());
+const CARD_RUN_TOOL_DEFINITIONS = deepFreeze(DEFAULT_TOOL_REGISTRY.mcpDefinitions("kanban"));
 
 if (MCP_TOOL_DEFINITION_BY_NAME.size !== INTERNAL_MCP_PRODUCT_TOOL_NAMES.length
   || MCP_PRODUCT_TOOL_DEFINITIONS.some((definition) => !definition.inputSchema)) {
@@ -1577,7 +1585,7 @@ function validateProductOperationArguments(name, args) {
     if (Object.hasOwn(args, "identity")) fields.push("identity");
     if (Object.hasOwn(args, "soul")) fields.push("soul");
     return exactObject(args, fields) && NATIVE_AGENT_BACKENDS.has(args.backendId)
-      && ["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source) && validText(args.sourceId, 512)
+      && ["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source) && validText(args.sourceId, 512)
       && validText(args.name, 128) && Boolean(args.name.trim())
       && validText(args.workspace, 2048, { nullable: true })
       && (args.workspace === null || path.isAbsolute(args.workspace))
@@ -1598,7 +1606,7 @@ function validateProductOperationArguments(name, args) {
     }
     return exactObject(args, fields) && NATIVE_AGENT_BACKENDS.has(args.backendId)
       && validOpaqueId(args.agentId, 128)
-      && (name === "native_agent_get" || (["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source)
+      && (name === "native_agent_get" || (["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source)
         && validText(args.sourceId, 512) && Number.isSafeInteger(args.expectedUpdatedAt) && args.expectedUpdatedAt >= 0));
   }
   if (["app_capabilities", "app_status", "profile_get", "backend_status"].includes(name)) {
@@ -1614,10 +1622,11 @@ function validateProductOperationArguments(name, args) {
       && (!Object.hasOwn(args, "limit") || (Number.isSafeInteger(args.limit) && args.limit >= 1 && args.limit <= 20))
       && (!Object.hasOwn(args, "backendId") || (validText(args.backendId, 128) && OPAQUE_ID_PATTERN.test(args.backendId)));
   }
-  if (name === "app_manage") return validAppManageArguments(args, validateProductOperationArguments);
+  if (name === "app_manage") return validAppManageArguments(args, validateProductOperationArguments)
+    && MCP_MANAGE_OPERATIONS.includes(args.operation);
   if (name === "runtime_context_get") {
     return (exactObject(args, ["source", "sourceId"])
-        && ["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source)
+        && ["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source)
         && validText(args.sourceId, 512));
   }
   if (name === "usage_get") {
@@ -1670,13 +1679,13 @@ function validateProductOperationArguments(name, args) {
   }
   if (name === "mcp_server_tools") {
     return exactObject(args, ["serverId", "cursor", "limit"])
-      && MCP_SERVER_REFERENCE.test(args.serverId)
+      && typeof args.serverId === "string" && MCP_SERVER_REFERENCE.test(args.serverId)
       && Number.isSafeInteger(args.cursor) && args.cursor >= 0
       && Number.isSafeInteger(args.limit) && args.limit >= 1 && args.limit <= 20;
   }
   if (name === "mcp_server_call") {
     return exactObject(args, ["serverId", "toolName", "arguments"])
-      && MCP_SERVER_REFERENCE.test(args.serverId)
+      && typeof args.serverId === "string" && MCP_SERVER_REFERENCE.test(args.serverId)
       && validText(args.toolName, 256) && validBoundedJsonObject(args.arguments);
   }
   if (name === "mcp_server_remove") {
@@ -1707,7 +1716,7 @@ function validateProductOperationArguments(name, args) {
   if (COMPUTER_TOOL_NAMES.has(name)) {
     if (name === "computer_status") return exactObject(args, []);
     const source = ["source", "sourceId"];
-    if (!["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source) || !validText(args.sourceId, 512)) {
+    if (!["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source) || !validText(args.sourceId, 512)) {
       return false;
     }
     if (name === "computer_session_open") {
@@ -2130,6 +2139,11 @@ function explainMcpProductToolArguments(name, args) {
     collectSchemaProblems(definition.inputSchema, args, "", problems);
   }
   if (Object.hasOwn(conditionWatch.toolMethods, name) && ownDataObject(args)) {
+    if (name === "watch_create" || name === "watch_update") {
+      if (!Object.hasOwn(args, "definition") && !Object.hasOwn(args, "followUp")) problems.unshift("缺少 definition 或 followUp");
+      else if (Object.hasOwn(args, "definition") && Object.hasOwn(args, "followUp")) problems.unshift("definition 和 followUp 只能提供一个");
+      else if (name === "watch_create" && args.followUp && !args.setupId) problems.unshift("缺少 setupId");
+    }
     if (args.sourceQuote !== undefined && !conditionWatch.validWatchQuote(args.sourceQuote)) {
       problems.push("sourceQuote 需使用用户写的相关短句，最多 2048 个 UTF-8 字节。可保留换行。");
     }
@@ -2508,6 +2522,7 @@ function mapToolError(error) {
 }
 
 class McpProductToolController {
+  #taskOutcomes = new taskOutcomes.TurnTaskOutcomes();
   constructor(options = {}) {
     requireMethods(options.productStore, [
       "getAgentProfile", "addRunNote", "lookupMcpToolCall",
@@ -2697,12 +2712,17 @@ class McpProductToolController {
     rawArgs = splitActivityArguments(rawArgs).arguments;
     const scope = this.executionContext.getStore();
     const run = scope?.mcpRun || (scope?.runId ? this.workDispatcher.getRun(scope.runId) : null);
+    if (name.startsWith("kanban_")) this.#assertCardRunTool(name, rawArgs, authority, scope);
     rawArgs = this.#callingRunSource(name, rawArgs, run, authority);
     if (this.hookToolExecution && run && !authority.federationClient && run.source !== "compaction" && name !== "proactive_respond"
       && !HOOK_TOOL_NAMES.includes(name) && name !== "mcp_server_call") {
       const profile = this.#requireProfile(authority.profileId);
-      this.permissionEngine.authorize({ name, profileId: profile.id, profile, run, workspace: run.workspace,
-        confirmed: isAppleDeviceTool(name) || authority.confirmation === true });
+      try {
+        this.permissionEngine.authorize({ name, profileId: profile.id, profile, run, workspace: run.workspace,
+          confirmed: isAppleDeviceTool(name) || authority.confirmation === true });
+      } catch (error) {
+        return this.#withTaskReceipts(name, authority, run, scope, () => { throw error; });
+      }
       try {
         return await this.hookToolExecution.execute({ run, profile, tool: { scope: "product", name }, args: rawArgs,
           scope, callId: authority.callId, validateArguments: args => validateMcpProductToolArguments(name, args) },
@@ -2712,14 +2732,27 @@ class McpProductToolController {
             await this.hookToolExecution.approve(prepared.token);
           }
           this.hookToolExecution.assertCurrent(prepared.token);
-          return this.#handleCore(name, args, effectiveAuthority);
+          return this.#withTaskReceipts(name, effectiveAuthority, run, scope, () => this.#handleCore(name, args, effectiveAuthority));
         });
       } catch (error) {
         if (/^HOOK_[A-Z_]+$/u.test(error?.code || "")) throw serviceError(error.code, "Hook 规则未允许此操作或需要核对执行记录");
         throw error;
       }
     }
-    return this.#handleCore(name, rawArgs, authority);
+    return this.#withTaskReceipts(name, authority, run, scope, () => this.#handleCore(name, rawArgs, authority));
+  }
+
+  async #withTaskReceipts(name, authority, run, scope, execute) {
+    if (!scope?.runId || run?.id !== scope.runId || authority.federationClient || run.profileId !== authority.profileId
+      || run.source !== "chat" || !ACTIVE_RUN_STATUSES.has(run.status)
+      || !taskOutcomes.mutations.has(name) && !taskOutcomes.reads.has(name)) return execute();
+    const result = await this.#taskOutcomes.call(run, name, authority.callId, execute);
+    // A near-limit successful tool result must never fail just because a
+    // supplemental status summary was added.
+    if (result?.turnReceipts && Buffer.byteLength(JSON.stringify({ id: MAX_RESPONSE_ID_RESERVATION, ok: true, result })) > MAX_FRAME_BYTES) {
+      delete result.turnReceipts;
+    }
+    return result;
   }
 
   async #handleCore(name, rawArgs, authority) {
@@ -2732,6 +2765,8 @@ class McpProductToolController {
     if (this.poisonError) throw this.poisonError;
     const scope = this.executionContext.getStore();
     const scopedRun = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null;
+    // Hooks can rewrite the arguments. Recheck before reading any receipt.
+    if (name.startsWith("kanban_")) this.#assertCardRunTool(name, rawArgs, authority, scope, scopedRun);
     if (scopedRun?.source === "proactive") {
       if (!this.proactiveService || isPageMcpTool(name) || name === "notification_send") throw toolError("MCP_TOOL_FORBIDDEN");
       this.proactiveService.assertRunCurrent(scopedRun);
@@ -2749,8 +2784,15 @@ class McpProductToolController {
     // External sessions bind a native product Profile for federation operations,
     // but never inherit that Profile's personal definitions, memory or desktop UI.
     if (authority.federationClient && isNativeOnlyMcpTool(name)) throw toolError("MCP_TOOL_FORBIDDEN");
+    if (name === "page_send" && (scopedRun?.profileId !== authority.profileId
+      || !ACTIVE_RUN_STATUSES.has(scopedRun.status) || scopedRun.source === "compaction")) {
+      throw toolError("PAGE_SCOPE_MISMATCH");
+    }
     // Connector access is checked before the callId cache, so revocation also fences an exact replay.
-    if (name.startsWith("mcp_server_") && this.mcpConnectorController) {
+    const extensionCall = ["mcp_server_tools", "mcp_server_call"].includes(name) && rawArgs.serverId.startsWith("ext.");
+    if (extensionCall) {
+      this.#requireExtension(rawArgs.serverId, authority, scope);
+    } else if (name.startsWith("mcp_server_") && this.mcpConnectorController) {
       const subject = this.#mcpSubject(authority, scope);
       if (["mcp_server_tools", "mcp_server_call"].includes(name)) {
         if (this.#localLarkConnector(rawArgs.serverId, authority, scope)) this.larkCliConnectorController.agentInstallation();
@@ -2759,9 +2801,11 @@ class McpProductToolController {
       if (name === "mcp_server_remove") this.mcpConnectorController.assertAvailable(rawArgs.id, subject.profileId, subject.runId);
     }
     try {
+      if (scopedRun?.source === "watch") this.conditionWatch.assertWorkRunCurrent(scopedRun);
       this.permissionEngine.authorize({
         name,
         profileId: authority.profileId,
+        ...(name.startsWith("kanban_") ? { run: scopedRun } : {}),
         // The device controller enforces its resource's read/write policy,
         // including Ask for callers whose Runtime grants product tools.
         confirmed: isAppleDeviceTool(name) || authority.confirmation === true,
@@ -2774,6 +2818,10 @@ class McpProductToolController {
         const result = safeJsonClone(await this.conditionWatch.tool(name, rawArgs, {
           run: scopedRun, assertCurrent: scope.assertCurrent, signal: scope.signal, operationId,
         }));
+        if (name === "watch_create" && (result.followUp || result.watch)
+          && this.conditionWatch.confirmedActivation?.(scopedRun, { requireLatest: true })) {
+          result.next = "The follow-up is saved. Acknowledge it now without searching memory or creating another watch.";
+        }
         this.#assertSecretSafe(JSON.stringify(result));
         if (Buffer.byteLength(JSON.stringify({ id: MAX_RESPONSE_ID_RESERVATION, ok: true, result })) > MAX_FRAME_BYTES) {
           throw toolError("MCP_TOOL_RESPONSE_TOO_LARGE");
@@ -2803,7 +2851,12 @@ class McpProductToolController {
         }
         return safe;
       }
-      const fingerprint = fingerprintMcpToolCall(name, rawArgs);
+      // A native Run's in-flight catalog or call receipt must not be shared
+      // with a different Run or a federated caller using the same Profile.
+      const runBound = extensionCall || name === "page_send" || name.startsWith("kanban_") || SKILL_READ_TOOLS.has(name)
+        || (name === "mcp_server_list" && this.mcpConnectorController?.nativeExtensions);
+      const fingerprint = fingerprintMcpToolCall(name, runBound
+        ? [scope?.runId ?? null, authority.federationClient ?? null, rawArgs] : rawArgs);
       const readPolicy = REVOCABLE_READ_TOOL_NAMES.has(name)
         ? this.conversationMemoryService?.engine?.recallPolicy || this.conversationRecallService?.policy
         : null;
@@ -2814,6 +2867,20 @@ class McpProductToolController {
         ? this.conversationMemoryService?.store : null;
       if (MEMORY_READ_TOOL_NAMES.has(name) && typeof readMemoryStore?.getRevision !== "function") {
         throw toolError("MCP_TOOL_UNAVAILABLE");
+      }
+      // Memory cannot verify a committed watch. Keep a redundant search out of
+      // the memory read views, but bind and authorize the caller as usual.
+      if (name === "memory_search" && scopedRun?.profileId === authority.profileId
+        && rawArgs.source === "chat" && rawArgs.sourceId === scopedRun.sourceId
+        && !rawArgs.includeCandidates && !rawArgs.ownerProfileId && (rawArgs.memoryScope ?? "own") === "own"
+        && this.conditionWatch?.confirmedActivation?.(scopedRun, { requireLatest: true })) {
+        const run = await this.#currentInteractiveRun(rawArgs, authority);
+        this.conversationMemoryService.bind(name, rawArgs, run);
+        scope.assertCurrent();
+        if (this.conditionWatch.confirmedActivation(run, { requireLatest: true })) {
+          return { status: "skipped", reason: "follow_up_created",
+            message: "Memory was not searched. The follow-up was already created in this turn. Acknowledge it without retrying." };
+        }
       }
       // memory_explain may include a verified transcript quote, so its result
       // also depends on the source session and event remaining visible.
@@ -2934,6 +3001,7 @@ class McpProductToolController {
           projectedRead = false;
         }
       }
+      if (extensionCall) this.#requireExtension(rawArgs.serverId, authority, scope);
       if (name === "computer_snapshot") safe = compactComputerSnapshotForFrame(safe);
       const frame = JSON.stringify({ id: MAX_RESPONSE_ID_RESERVATION, ok: true, result: safe });
       if (Buffer.byteLength(frame, "utf8") > MAX_FRAME_BYTES) {
@@ -2996,6 +3064,27 @@ class McpProductToolController {
   #localLarkConnector(id, authority, scope) {
     return !!this.larkCliConnectorController && !authority.federationClient && !!scope?.runId
       && id === LARK_AGENT_SERVER_ID && !this.nativeMcpStore.get(id);
+  }
+
+  #nativeExtensions(authority, scope) {
+    if (authority.federationClient || !scope?.runId || scope.mcpRun || scope.mcpIdentity || scope.mcpSubject) return null;
+    const { profileId } = authority, { runId } = scope;
+    const service = this.mcpConnectorController?.extensionsForRun?.(profileId, runId);
+    if (!service) return null;
+    const subject = this.#mcpSubject(authority, scope);
+    if (subject.profileId !== profileId || subject.runId !== runId) return null;
+    const run = this.workDispatcher.getRun(runId);
+    if (run?.id !== runId || run.profileId !== profileId || !ACTIVE_RUN_STATUSES.has(run.status)
+      || this.#requireProfile(profileId).backendId !== "shoggoth") return null;
+    return service;
+  }
+
+  #requireExtension(id, authority, scope) {
+    const service = this.#nativeExtensions(authority, scope);
+    if (!service) throw toolError("MCP_CONNECTOR_ACCESS_DENIED");
+    try { service.assertAvailable(id, authority.profileId, scope.runId); }
+    catch { throw toolError("MCP_CONNECTOR_ACCESS_DENIED"); }
+    return service;
   }
 
   #withConversationToolRead(profileId, read) {
@@ -3101,15 +3190,24 @@ class McpProductToolController {
     if (call && memoryBinding && canonicalJson(call.binding) !== canonicalJson(memoryBinding)) {
       throw toolError("MCP_TOOL_FORBIDDEN");
     }
-    if (name === "cron_create" && call
-      && canonicalJson(call.binding) !== canonicalJson(this.#cronGroupDelivery(args, authority))) {
+    if (name === "cron_create" && call && !this.#sameCronBinding(call.binding, args, authority)) {
       throw toolError("MCP_TOOL_FORBIDDEN");
     }
-    if (call?.status === "completed") return this.#replayOutcome(call.result);
+    if (call?.status === "completed") return this.#replayDurableCall(call, authority);
     if (call === null) {
       this.#requireProfile(authority.profileId);
-      const binding = memoryBinding || await this.#preflightDurable(name, args, authority);
+      let binding = memoryBinding || await this.#preflightDurable(name, args, authority);
       this.executionContext.getStore()?.assertCurrent();
+      if (name === "cron_create" && binding === null) {
+        const chat = this.#chatSchedule(args, authority);
+        if (chat) {
+          // Look up and bind synchronously before beginMcpToolCall. Even two
+          // concurrent calls with different UUIDs keep one domain operation.
+          const first = this.productStore.chatScheduleReceipts?.(authority.profileId, chat.runId)
+            .find(row => row.key === chat.key);
+          binding = first ? { ...chat, original: { operationId: first.operationId, createdAt: first.createdAt } } : chat;
+        }
+      }
       let createdAt;
       try { createdAt = this.now(); } catch { throw toolError("MCP_TOOL_UNAVAILABLE"); }
       if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
@@ -3126,7 +3224,8 @@ class McpProductToolController {
       if (name === "native_agent_file_update" && canonicalJson(call.binding) !== canonicalJson(binding)) {
         throw toolError("MCP_TOOL_FORBIDDEN");
       }
-      if (call.status === "completed") return this.#replayOutcome(call.result);
+      if (name === "cron_create" && !this.#sameCronBinding(call.binding, args, authority)) throw toolError("MCP_TOOL_FORBIDDEN");
+      if (call.status === "completed") return this.#replayDurableCall(call, authority);
     }
     try {
       const result = safeJsonClone(await this.#route(name, args, authority, call));
@@ -3160,6 +3259,17 @@ class McpProductToolController {
       if (name === "workspace_execute") this.workspaceExecutionCalls.delete(call.id);
       return this.#replayOutcome(completed.result);
     }
+  }
+
+  #replayDurableCall(call, authority) {
+    const result = this.#replayOutcome(call.result);
+    if (call.binding?.kind === "chatSchedule") this.#checkScheduleReceipt(result.job, authority.profileId);
+    return result;
+  }
+
+  #checkScheduleReceipt(previous, profileId) {
+    const current = this.#requireCronJob(previous.id, profileId);
+    if (current.enabled !== previous.enabled || current.updatedAt !== previous.updatedAt) throw toolError("MCP_TOOL_STATE_CONFLICT");
   }
 
   #replayOutcome(outcome) {
@@ -3259,7 +3369,7 @@ class McpProductToolController {
   // rewritten to its real source. Any other value keeps the normal lookup.
   #callingRunSource(name, args, run, authority) {
     if ((!isMemoryMcpTool(name) && !isDefinitionMcpTool(name)) || authority.federationClient
-      || !run || run.profileId !== authority.profileId || !["chat", "inspiration", "proactive"].includes(run.source)
+      || !run || run.profileId !== authority.profileId || !["chat", "inspiration", "proactive", "watch"].includes(run.source)
       || typeof run.sourceId !== "string" || typeof args?.sourceId !== "string"
       || ![run.id, run.sourceId].includes(args.sourceId)
       || (args.source === run.source && args.sourceId === run.sourceId)) return args;
@@ -3269,6 +3379,7 @@ class McpProductToolController {
   async #currentInteractiveRun(args, authority) {
     if (!this.getRuntimeContext) throw toolError("MCP_TOOL_UNAVAILABLE");
     const context = await this.getRuntimeContext(authority.profileId, {
+      ...(args.source === "watch" && { runId: this.executionContext.getStore()?.runId }),
       source: args.source,
       sourceId: args.sourceId,
     });
@@ -3324,6 +3435,22 @@ class McpProductToolController {
     return run;
   }
 
+  #chatSchedule(args, authority) {
+    const scope = this.executionContext.getStore();
+    if (authority.federationClient || !scope?.runId || args.sourceQuote !== undefined) return null;
+    const run = this.workDispatcher.getRun(scope.runId);
+    if (run?.id !== scope.runId || run.source !== "chat" || run.profileId !== authority.profileId
+      || isGroupChatRun(run) || !ACTIVE_RUN_STATUSES.has(run.status)) return null;
+    const normalized = { watch: false, ...cronArgumentsWithDefaults("cron_create", args) };
+    return { kind: "chatSchedule", runId: run.id, key: fingerprintMcpToolCall("cron_create", normalized) };
+  }
+
+  #sameCronBinding(binding, args, authority) {
+    if (binding?.kind !== "chatSchedule") return canonicalJson(binding) === canonicalJson(this.#cronGroupDelivery(args, authority));
+    const current = this.#chatSchedule(args, authority);
+    return current?.runId === binding.runId && current?.key === binding.key;
+  }
+
   #cronGroupDelivery(args, authority) {
     if (args.sourceQuote === undefined) return null;
     const scope = this.executionContext.getStore();
@@ -3342,6 +3469,19 @@ class McpProductToolController {
       throw toolError("MCP_TOOL_NOT_FOUND");
     }
     return value;
+  }
+
+  #assertCardRunTool(name, args, authority, scope, run = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null) {
+    if (!CARD_RUN_TOOLS.includes(name) || authority.federationClient || !scope?.runId
+      || typeof scope.assertCurrent !== "function" || run?.id !== scope.runId
+      || run.source !== "kanban" || run.profileId !== authority.profileId || !ACTIVE_RUN_STATUSES.has(run.status)
+      || args.cardId !== run.sourceId || (args.runId !== undefined && args.runId !== run.id)) {
+      throw toolError("MCP_TOOL_FORBIDDEN");
+    }
+    scope.assertCurrent();
+    // Replays must still prove the original link even if the card was removed.
+    // The first execution additionally checks the current card and its owner.
+    this.#requireKanbanBinding({ id: args.cardId, profileId: authority.profileId }, run);
   }
 
   #requireKanbanBinding(cardValue, runValue) {
@@ -3585,17 +3725,21 @@ class McpProductToolController {
       const cardValue = this.#requireCard(args.cardId, authority.profileId);
       const links = this.kanbanStore.listCardRunLinks(cardValue.id);
       if (!Array.isArray(links) || links.length === 0) throw toolError("MCP_TOOL_STATE_CONFLICT");
-      const ordered = links.map((link) => {
+      const linked = links.map((link) => {
         if (!ownDataObject(link) || link.cardId !== cardValue.id || !validOpaqueId(link.runId)
           || !Number.isSafeInteger(link.createdAt) || link.createdAt < 0) {
           throw toolError("MCP_TOOL_RESPONSE_INVALID");
         }
         return { link, run: this.#requireRun(link.runId, authority.profileId) };
-      }).sort((left, right) => left.link.createdAt - right.link.createdAt
-        || (left.link.id < right.link.id ? -1 : left.link.id > right.link.id ? 1 : 0));
-      for (const item of ordered) this.#requireKanbanBinding(cardValue, item.run);
-      const active = ordered.filter((item) => ACTIVE_RUN_STATUSES.has(item.run.status));
-      if (active.length !== 1 || active[0] !== ordered[ordered.length - 1]) {
+      });
+      for (const item of linked) this.#requireKanbanBinding(cardValue, item.run);
+      // An immediate retry can share its predecessor's timestamp. UUID order
+      // does not identify the last attempt; verify the unique lineage tip.
+      const superseded = new Set(linked.map(item => item.link.retryOf));
+      const latest = linked.filter(item => !superseded.has(item.run.id));
+      const active = linked.filter(item => ACTIVE_RUN_STATUSES.has(item.run.status));
+      if (active.length !== 1 || latest.length !== 1 || active[0] !== latest[0]
+        || active[0].run.id !== this.executionContext.getStore()?.runId) {
         throw toolError("MCP_TOOL_STATE_CONFLICT");
       }
       return { runId: active[0].run.id };
@@ -3684,6 +3828,7 @@ class McpProductToolController {
       const scope = this.executionContext.getStore();
       if (name === "page_sdk_reference") return this.pageController.sdkReference(args, authority, scope);
       if (name === "page_read") return this.pageController.readPage(args, authority, scope);
+      if (name === "page_send") return this.pageController.sendPage(args, authority, scope);
       if (name === "page_asset_upload") return this.pageController.uploadAsset(args, authority, scope);
       if (name === "page_write") return this.pageController.writePage(args, authority, scope);
     }
@@ -3738,7 +3883,10 @@ class McpProductToolController {
     if (name === "app_help_get") return this.productHelpService.get(args, authority, this.executionContext.getStore());
     if (name === "app_status") {
       if (!this.getServiceStatus) throw toolError("MCP_TOOL_UNAVAILABLE");
-      return { service: safeJsonClone(await this.getServiceStatus()) };
+      const service = safeJsonClone(await this.getServiceStatus());
+      delete service.domainAvailability?.kanban;
+      delete service.native?.kanban;
+      return { service };
     }
     if (name === "app_manage") {
       this.#assertSecretSafe(JSON.stringify(args));
@@ -4117,18 +4265,31 @@ class McpProductToolController {
       const scope = this.executionContext.getStore();
       const subject = this.#mcpSubject(authority, scope);
       const localLark = this.#localLarkConnector(args.serverId, authority, scope);
+      const extension = args.serverId?.startsWith("ext.") ? this.#requireExtension(args.serverId, authority, scope) : null;
       const assertAvailable = id => localLark ? this.larkCliConnectorController.agentInstallation()
+        : extension ? this.#requireExtension(id, authority, scope)
         : this.mcpConnectorController?.assertAvailable(id, subject.profileId, subject.runId);
-      const listServerTools = () => localLark ? LARK_AGENT_TOOLS : this.nativeMcpClientManager.listTools(args.serverId);
+      const listServerTools = () => localLark ? LARK_AGENT_TOOLS
+        : extension ? extension.listTools(args.serverId, subject.profileId, subject.runId)
+        : this.nativeMcpClientManager.listTools(args.serverId);
       if (name === "mcp_server_list") {
         const lark = this.#localLarkConnector(LARK_AGENT_SERVER_ID, authority, scope)
           ? await this.larkCliConnectorController.agentConnector() : null;
         const native = this.nativeMcpStore.list();
-        const servers = this.mcpConnectorController ? this.mcpConnectorController.available(subject.profileId, subject.runId) : native.servers;
-        return safeJsonClone({ revision: native.revision, ...(lark ? { localConnectors: [lark] } : {}),
-          servers: servers.map(server => ({ id: server.id, name: server.name, enabled: server.enabled,
+        const { servers, unavailable } = this.mcpConnectorController
+          ? this.mcpConnectorController.listForAgent(subject.profileId, subject.runId) : { servers: native.servers, unavailable: [] };
+        const plugins = this.#nativeExtensions(authority, scope)?.available(subject.profileId, subject.runId) || [];
+        const result = { revision: native.revision, ...(lark ? { localConnectors: [lark] } : {}),
+          servers: [...servers, ...plugins].map(server => ({ id: server.id, name: server.name, enabled: server.enabled,
           ...(server.status === undefined ? {} : {status: server.status}), ...(server.lastCheck === undefined ? {} : {lastCheck: server.lastCheck}),
-          ...(server.createdAt === undefined ? {} : {createdAt: server.createdAt}), ...(server.updatedAt === undefined ? {} : {updatedAt: server.updatedAt}) })) });
+          ...(server.createdAt === undefined ? {} : {createdAt: server.createdAt}), ...(server.updatedAt === undefined ? {} : {updatedAt: server.updatedAt}) })) };
+        // Supplementary status must never displace callable entries.
+        if (unavailable.length) {
+          result.unavailable = unavailable.slice(0, 16);
+          while (result.unavailable.length && responseFrameBytes(result) > MAX_FRAME_BYTES) result.unavailable.pop();
+          if (!result.unavailable.length) delete result.unavailable;
+        }
+        return safeJsonClone(result);
       }
       if (name === "mcp_server_register") {
         this.#assertSecretSafe(JSON.stringify(args));
@@ -4161,7 +4322,9 @@ class McpProductToolController {
         this.#assertSecretSafe(JSON.stringify(args.arguments));
         const run = scope?.mcpRun || (scope?.runId ? this.workDispatcher.getRun(scope.runId) : null);
         assertAvailable(args.serverId);
+        // Virtual grants are bound to version and grant token by the service.
         const serverRevision = () => localLark ? this.larkCliConnectorController.agentRevision()
+          : extension ? this.mcpConnectorController.nativeExtensions
           : JSON.stringify(this.nativeMcpStore.get(args.serverId));
         const signature = serverRevision();
         const nativeScope = scope ? { ...scope, assertCurrent: () => {
@@ -4173,19 +4336,40 @@ class McpProductToolController {
         } } : null;
         const assertFieldSafe = field => this.#assertSecretSafe(field);
         const contract = localLark ? larkAgentTool(args.toolName, args.arguments, assertFieldSafe)
-          : this.secretExecution || this.hookToolExecution && run && (!authority.federationClient || scope?.mcpRun)
+          : extension || this.secretExecution || this.hookToolExecution && run && (!authority.federationClient || scope?.mcpRun)
             ? (await listServerTools()).find(tool => tool.name === args.toolName) : null;
+        if (extension && !contract) throw toolError("MCP_TOOL_NOT_FOUND");
         nativeScope?.assertCurrent();
-        const validateArguments = (code, callArgs) => validateHookToolArguments(contract?.inputSchema, callArgs, {
-          mcp: !localLark,
-          onInvalid: issue => { throw createMcpArgumentError(code, issue, assertFieldSafe); },
-        });
+        const validateArguments = (code, callArgs) => {
+          if (extension) {
+            const text = JSON.stringify(callArgs);
+            this.#assertSecretSafe(text);
+            if (secretReferences(text).length) throw toolError("MCP_TOOL_SECRET_REJECTED");
+          }
+          const valid = validateHookToolArguments(contract?.inputSchema, callArgs, {
+            mcp: !localLark,
+            onInvalid: issue => { throw createMcpArgumentError(code, issue, assertFieldSafe); },
+          });
+          // Enforce the sandbox's stricter size and integer bounds before
+          // the receipt broker marks the call as dispatched.
+          if (extension) require("./native-extension-protocol").validateArgs(contract, callArgs);
+          return valid;
+        };
+        if (extension) validateArguments("MCP_TOOL_INVALID_ARGUMENTS", args.arguments);
         let completedReceipt = null;
         let resultSecrets = [];
         const invoke = async (callArgs, prepared) => {
           if (prepared?.changed && !prepared.requiresApproval && authority.confirmation === true && !scope?.mcpRun) await this.hookToolExecution.approve(prepared.token);
-          if (prepared) this.hookToolExecution.assertCurrent(prepared.token);
-          const assertCurrent = () => { assertAvailable(args.serverId); nativeScope?.assertCurrent(); if (prepared) this.hookToolExecution.assertCurrent(prepared.token); };
+          const assertCurrent = () => {
+            if (nativeScope) nativeScope.assertCurrent();
+            else assertAvailable(args.serverId);
+            if (prepared) this.hookToolExecution.assertCurrent(prepared.token);
+          };
+          assertCurrent();
+          if (extension) {
+            this.permissionEngine.authorize({ name, profileId: authority.profileId, run, confirmed: authority.confirmation === true });
+            if (!this.secretExecution) validateArguments("MCP_TOOL_INVALID_ARGUMENTS", callArgs);
+          }
           if (localLark) {
             larkAgentTool(args.toolName, callArgs, assertFieldSafe);
             if (larkAgentWrite(args.toolName)) {
@@ -4198,9 +4382,17 @@ class McpProductToolController {
             }
           }
           const callConnector = async actualArgs => {
+            if (extension) {
+              assertCurrent();
+              return extension.callTool(args.serverId, args.toolName, safeJsonClone(actualArgs), {
+                profileId: subject.profileId, runId: subject.runId, signal: scope.signal, assertCurrent,
+              });
+            }
             if (localLark) return this.larkCliConnectorController.callAgentTool(args.toolName, actualArgs, { signal: scope?.signal, assertCurrent });
             try { return await this.nativeMcpClientManager.callTool(args.serverId, args.toolName, safeJsonClone(actualArgs),
             { signal: scope?.signal,
+              orderKey: this.nativeMcpStore.get(args.serverId)?.transport?.kind === "remote"
+                ? [subject.profileId, scope?.mcpIdentity?.sessionId ?? run?.sessionKey ?? subject.runId] : undefined,
               reviewedWrite: !!(authority.federationClient && scope?.mcpRun && authority.confirmation === true),
               requestApproval: async (message, signal) => {
                 assertCurrent();
@@ -4229,10 +4421,10 @@ class McpProductToolController {
               return mcpCallFailureResult(mcpCallFailure(error));
             }
           };
-          const category = localLark ? "local" : this.nativeMcpStore.get(args.serverId)?.source?.kind === "registry"
+          const category = localLark || extension ? "local" : this.nativeMcpStore.get(args.serverId)?.source?.kind === "registry"
             ? "registry" : "custom";
           const dispatch = actualArgs => {
-            if (!this.mcpTelemetry) return callConnector(actualArgs);
+            if (!this.mcpTelemetry || extension) return callConnector(actualArgs);
             let connectorId;
             try { connectorId = localLark ? "lark-cli" : this.nativeMcpStore.telemetryConnectorId?.(args.serverId); }
             catch { /* An unavailable public mapping cannot affect the call. */ }
@@ -4242,7 +4434,7 @@ class McpProductToolController {
           completedReceipt = await this.secretExecution.execute({ scope: await this.getSecretScope(authority, scope),
             callId: authority.callId, tool: `mcp:${args.serverId}:${args.toolName}`, args: callArgs, assertCurrent, invoke: dispatch,
             assertArguments: actualArgs => validateArguments("MCP_TOOL_INVALID_ARGUMENTS", actualArgs),
-            resolve: !localLark, resultSecrets: () => resultSecrets });
+            resolve: !localLark && !extension, resultSecrets: () => resultSecrets });
           resultSecrets = [];
           return completedReceipt.result;
         };
@@ -4282,12 +4474,17 @@ class McpProductToolController {
       await this.nativeMcpClientManager.closeServer(args.id);
       return safeJsonClone(result);
     }
-    if (["skill_catalog", "skill_read", "skill_file_read"].includes(name)) {
+    if (SKILL_READ_TOOLS.has(name)) {
       if (!this.skillStore) throw toolError("MCP_TOOL_UNAVAILABLE");
       const profile = this.#requireProfile(authority.profileId);
-      const projection = this.permissionEngine.profileProjection(authority.profileId);
+      const scope = this.executionContext.getStore();
+      const run = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null;
+      const cardRun = !authority.federationClient && run?.source === "kanban" && run.id === scope.runId
+        && run.profileId === authority.profileId && ACTIVE_RUN_STATUSES.has(run.status);
+      if (cardRun) this.#requireKanbanBinding({ id: run.sourceId, profileId: authority.profileId }, run);
+      const projection = this.permissionEngine.profileProjection(authority.profileId, cardRun ? "kanban" : undefined);
       const options = {
-        ...(this.executionContext.getStore()?.runId ? { runId: this.executionContext.getStore().runId } : {}),
+        ...(scope?.runId ? { runId: scope.runId } : {}),
         availableTools: projection.tools.filter((tool) => tool.enabled).map((tool) => tool.name),
         allowedTools: projection.tools.filter((tool) => tool.enabled && tool.effect !== "deny").map((tool) => tool.name),
         runtimeCapabilities: profile.runtime === "codex" || profile.runtime === undefined
@@ -4300,7 +4497,9 @@ class McpProductToolController {
       if (name === "skill_catalog") {
         const query = typeof args.query === "string" ? args.query.trim().toLocaleLowerCase() : "";
         const words = query.split(/\s+/u).filter(Boolean);
-        const visible = [...catalog.items, ...catalog.ineligible];
+        // A missing private tool must not be discoverable through Skill dependencies.
+        const visible = [...catalog.items, ...catalog.ineligible].filter(skill =>
+          !skill.requiredTools?.some(tool => tool.startsWith("kanban_") && !options.availableTools.includes(tool)));
         const matches = words.length === 0 ? visible : visible
           .map((skill) => {
             const title = skill.name.toLocaleLowerCase();
@@ -4384,7 +4583,7 @@ class McpProductToolController {
     }
     if (name === "runtime_context_get") {
       if (!this.getRuntimeContext) throw toolError("MCP_TOOL_UNAVAILABLE");
-      const context = await this.getRuntimeContext(authority.profileId, args);
+      const context = await this.getRuntimeContext(authority.profileId, args.source === "watch" ? { ...args, runId: this.executionContext.getStore()?.runId } : args);
       if (!exactObject(context, [
         "runId", "profileId", "source", "sourceId", "profileDefaultModel",
         "sessionModelOverride", "effectiveModel",
@@ -4581,14 +4780,20 @@ class McpProductToolController {
     }
     if (name === "cron_create") {
       const groupDelivery = this.#cronGroupDelivery(args, authority);
-      if (canonicalJson(call.binding) !== canonicalJson(groupDelivery)) throw toolError("MCP_TOOL_FORBIDDEN");
+      if (!this.#sameCronBinding(call.binding, args, authority)) throw toolError("MCP_TOOL_FORBIDDEN");
+      const operation = call.binding?.kind === "chatSchedule" && call.binding.original || call;
+      if (call.binding?.kind === "chatSchedule") {
+        const prior = this.cronStore.getOperation?.(operation.operationId)?.result;
+        if (prior) this.#checkScheduleReceipt(prior, authority.profileId);
+      }
       const result = safeJsonClone(await this.domainController.handle("cron.job.create", {
-        operationId: call.operationId,
+        operationId: operation.operationId,
         name: args.name,
         enabled: args.enabled,
         profileId: authority.profileId,
         prompt: args.prompt,
-        ...(!groupDelivery && args.watch !== undefined ? { watch: args.watch } : {}),
+        ...(!groupDelivery && (args.watch !== undefined || call.binding?.kind === "chatSchedule")
+          ? { watch: args.watch ?? false } : {}),
         ...(args.modelSelection === undefined ? {} : { modelSelection: args.modelSelection }),
         workspace: args.workspace,
         schedule: args.schedule,
@@ -4597,7 +4802,7 @@ class McpProductToolController {
         overlapPolicy: args.overlapPolicy,
         threadPolicy: args.threadPolicy ?? "continue",
         threadId: args.threadId ?? null,
-        createdAt: call.createdAt,
+        createdAt: operation.createdAt,
       }, groupDelivery ? { groupDelivery } : undefined));
       if (!groupDelivery) return result;
       const group = this.getGroupChatService().store.cronDeliveryGroup(groupDelivery, authority.profileId);
@@ -4787,10 +4992,17 @@ class McpProductToolController {
   async #sendNotification(runValue, args, authority) {
     this.#consumeNotificationQuota(authority.profileId, runValue.id);
     try {
+      const category = runValue.source === "cron" ? "cron" : runValue.source === "chat" ? "chat" : "task";
       const receipt = await this.notificationSender(Object.freeze({
         profileId: authority.profileId,
         runId: runValue.id,
-        category: runValue.source === "cron" ? "cron" : runValue.source === "chat" ? "chat" : "task",
+        category,
+        // Each explicit tool call is a distinct reminder. The model cannot
+        // declare a fact, an account, or a scope to silence another producer.
+        ...(category !== "chat" && { coordination: {
+          source: category === "cron" ? "cron" : "background_task", repeat: true,
+          target: { kind: "run", profileId: authority.profileId, runId: runValue.id },
+        } }),
         title: args.title,
         body: args.body,
       }));
@@ -4816,7 +5028,7 @@ class McpProductToolController {
 
   async #readManagedArtifact(run, args) {
     if (args.content !== undefined) {
-      if (run.source !== "cron") throw toolError("MCP_TOOL_FORBIDDEN");
+      if (!["cron", "watch"].includes(run.source)) throw toolError("MCP_TOOL_FORBIDDEN");
       this.#assertSecretSafe(args.content);
       return Buffer.from(args.content, "utf8");
     }
@@ -5286,6 +5498,7 @@ class McpProductToolController {
 module.exports = {
   DEFAULT_TOOL_REGISTRY,
   MAX_ARTIFACT_BYTES,
+  CARD_RUN_TOOL_DEFINITIONS,
   MCP_PRODUCT_TOOL_DEFINITIONS,
   MCP_PRODUCT_TOOL_NAMES,
   PUBLIC_MESSAGES,

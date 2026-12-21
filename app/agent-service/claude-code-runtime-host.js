@@ -1,5 +1,7 @@
 "use strict";
+const { modelOnlyOutputError } = require("./runtime-model-only");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 
 const { imageAttachments } = require("./chat-attachments");
@@ -9,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { safeSnapshot } = require("./codex-event-snapshot");
+const { MESSAGE_BYTES } = require("./runtime-capacity");
 const { trustedImportedSettingSources } = require("./claude-code-native-import");
 const {
   DEFAULT_MCP_TOOL_TIMEOUT_MS,
@@ -55,7 +58,7 @@ const SDK_ENV_ALLOWLIST = Object.freeze([
 const AUTH_ERROR_PATTERN = /(?:authentication|not logged in|please log in|login required|oauth|api key|unauthorized|401)/iu;
 const MAX_CONTROL_OUTPUT_BYTES = 1024 * 1024;
 const MAX_STDERR_BYTES = 256 * 1024;
-const MAX_OUTPUT_MESSAGE_BYTES = 8 * 1024 * 1024;
+const MAX_OUTPUT_MESSAGE_BYTES = MESSAGE_BYTES;
 const MAX_MODELS = 256;
 const AUTH_CACHE_MS = 30_000;
 const MODEL_CACHE_MS = 5 * 60 * 1_000;
@@ -722,7 +725,7 @@ class ClaudeCodeRuntimeHost {
         "Claude Code turn acceptance is unknown",
       ));
     }
-    return Promise.resolve({ session: this._projectSession(session, input.includeTurns === true) });
+    return Promise.resolve({ session: projectLedgerSession(this.ledger, session, input, this._projectSession.bind(this)) });
   }
 
   sessionList(input = {}) {
@@ -1920,6 +1923,7 @@ class ClaudeCodeRuntimeHost {
       sessionId: active.sessionId,
       turnId: active.turnId,
       status,
+      ...(failure.code === "CLAUDE_CODE_TURN_OUTPUT_TOO_LARGE" ? { errorCode: failure.code } : {}),
     });
     active.terminal.resolve({ status });
   }
@@ -2127,7 +2131,7 @@ class ClaudeCodeRuntimeHost {
                 const delta = part.delta.text;
                 if (!safeString(delta, 32 * 1024, { empty: true })
                   || Buffer.byteLength(text) + Buffer.byteLength(delta) > 32 * 1024) {
-                  throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+                  throw modelOnlyOutputError(delta, Buffer.byteLength(text));
                 }
                 if (delta.length) input.onProgress?.();
                 text += delta; input.onText?.(text);
@@ -2141,7 +2145,7 @@ class ClaudeCodeRuntimeHost {
                 input.onText?.(""); throw hostError("MODEL_ONLY_TOOLS_FORBIDDEN", "Tool-free contract violated");
               }
               text = event.message.content.filter(block => block.type === "text").map(block => block.text).join("");
-              if (!safeString(text, 32 * 1024, { empty: true })) throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+              if (!safeString(text, 32 * 1024, { empty: true })) throw modelOnlyOutputError(text);
               input.onText?.(text);
             }
             if (event.type !== "result") continue;

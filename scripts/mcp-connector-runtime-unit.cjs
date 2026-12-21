@@ -100,6 +100,90 @@ test("OAuth DCR, PKCE, resource, state forgery/replay, refresh serialization and
     assert.equal((await secrets.read("oauth")).oauthToken, undefined);
   } finally { await manager.close(); await oauth.close(); await fixture.close(); }
 });
+test("interrupted OAuth refresh keeps the last grant, reports network errors on 401 and never replays a write", async () => {
+  const fixture = await startFixture(), secrets = memorySecrets(), store = storeOf(remote("retry", fixture.origin + "/mcp", "oauth-dcr"));
+  let failure, requests = 0;
+  const changes = [];
+  const oauth = new McpOAuthClient({ store, secrets, callbackPort: await freePort(), onChange: item => changes.push(item),
+    fetch: async (input, init) => {
+      if (new URL(input).pathname === "/token" && new URLSearchParams(init.body).get("grant_type") === "refresh_token") {
+        requests++;
+        if (failure === "reset") throw Error(CANARY);
+        if (failure) return Response.json({ error: "temporarily_unavailable", error_description: CANARY }, { status: failure });
+      }
+      return fetch(input, init);
+    } });
+  const manager = new NativeMcpClientManager({ store, secrets, oauth });
+  try {
+    await login(oauth, "retry");
+    await manager.listTools("retry");
+    fixture.state.token = "server-requires-refresh";
+    const saved = (await secrets.read("retry")).oauthToken;
+    for (failure of ["reset", 400, 408, 429, 503]) {
+      const before = requests;
+      await assert.rejects(manager.listTools("retry"), e => e.code === "MCP_SERVER_CONNECTION_FAILED" && !e.message.includes(CANARY));
+      assert.equal(requests, before + 1);
+      assert.deepEqual((await secrets.read("retry")).oauthToken, saved);
+    }
+    // Each failed handshake retires its transport. Open a healthy one, then
+    // expire the server-side grant so the 401 happens on the business POST.
+    fixture.state.token = saved.access_token;
+    await manager.listTools("retry");
+    fixture.state.token = "server-requires-refresh";
+    const before = fixture.state.requests.filter(item => item.method === "tools/call").length;
+    await assert.rejects(manager.callTool("retry", "echo", { value: "no-replay" }), { code: "MCP_SERVER_RESULT_UNKNOWN" });
+    assert.equal(fixture.state.requests.filter(item => item.method === "tools/call").length, before + 1);
+    assert.equal(changes.some(item => item.status === "signedOut"), false);
+    failure = null;
+    assert.equal((await manager.listTools("retry"))[0].name, "echo");
+    assert.equal(fixture.state.refreshes, 1);
+    assert.equal((await secrets.read("retry")).oauthToken.access_token, fixture.state.token);
+  } finally { await manager.close(); await oauth.close(); await fixture.close(); }
+});
+test("malformed successful refresh replies and a late refresh cannot erase another sign-in", async () => {
+  const id = "refresh-race", secrets = memorySecrets(), issuer = "https://issuer.example.test";
+  const old = { access_token: "old", refresh_token: "refresh-old", token_type: "Bearer", expiresAt: 1 };
+  const record = remote(id, issuer + "/mcp", "oauth-dcr");
+  record.secretRef = await secrets.write(id, {
+    oauthToken: old, oauthClient: { client_id: "fixture", token_endpoint_auth_method: "none" },
+    oauthDiscovery: { serverUrl: record.transport.url, authorizationServerUrl: issuer,
+      authorizationServerMetadata: { issuer, token_endpoint: issuer + "/token" } },
+  });
+  const changes = [];
+  let reply;
+  const oauth = new McpOAuthClient({ store: storeOf(record), secrets, onChange: item => changes.push(item), fetch: async () => reply() });
+  try {
+    for (const fields of [{ access_token: "" }, { access_token: "bad token" }, { refresh_token: "" }, { token_type: "other" }]) {
+      reply = () => Response.json({ access_token: "rotated", token_type: "Bearer", ...fields });
+      await assert.rejects(oauth.authorization(id), { code: "MCP_SERVER_RESPONSE_INVALID" });
+      assert.deepEqual((await secrets.read(id)).oauthToken, old);
+    }
+    for (const rejected of [true, false]) {
+      await secrets.write(id, { oauthToken: old });
+      const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+      reply = () => { entered.resolve(); return finish.promise; };
+      const refresh = oauth.authorization(id);
+      await entered.promise;
+      // Hold the interactive sign-in in the storage queue while the old
+      // response arrives. The access token alone may be unchanged.
+      const started = Promise.withResolvers(), commit = Promise.withResolvers();
+      const put = secrets.secretStore.put;
+      secrets.secretStore.put = async (...args) => { started.resolve(); await commit.promise; return put(...args); };
+      const next = { ...old, refresh_token: "new-sign-in" };
+      const login = secrets.write(id, { oauthToken: next });
+      await started.promise;
+      finish.resolve(rejected ? Response.json({ error: "invalid_grant" }, { status: 400 })
+        : Response.json({ access_token: "stale", token_type: "Bearer" }));
+      await new Promise(setImmediate);
+      commit.resolve();
+      await login;
+      await assert.rejects(refresh, { code: "MCP_OAUTH_CANCELLED" });
+      assert.deepEqual((await secrets.read(id)).oauthToken, next);
+      secrets.secretStore.put = put;
+    }
+    assert.equal(changes.some(item => item.status === "signedOut"), false);
+  } finally { await oauth.close(); }
+});
 test("Gemini Notebook uses Google desktop OAuth, checks account access and refreshes before tool dispatch", async () => {
   const id = "gemini-notebook", endpoint = "https://notebook.googleapis.com/mcp";
   const scope = "https://www.googleapis.com/auth/notebook";
@@ -438,7 +522,21 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 });`);
   const record = { id: "stdio", enabled: true, secretRef: "mcp-connector:stdio", transport: { kind: "stdio-command", command: process.execPath, args: [file], cwd: root }, updatedAt: 1 };
   const secrets = memorySecrets(); await secrets.write("stdio", { env: { FIXTURE_SECRET: CANARY } });
-  const pids = []; const { spawn } = require("node:child_process"); const manager = new NativeMcpClientManager({ store: storeOf(record), secrets, readinessTimeoutMs: 80, spawn: (command, args, options) => { assert.ok(!JSON.stringify(args).includes(CANARY)); assert.equal(options.env.FIXTURE_SECRET, CANARY); const child = spawn(command, args, options); pids.push(child.pid); return child; } });
+  const pids = [];
+  const { spawn } = require("node:child_process");
+  const manager = new NativeMcpClientManager({
+    store: storeOf(record),
+    secrets,
+    // The responsive fixture must have time to start Node on a busy macOS runner.
+    readinessTimeoutMs: 2000,
+    spawn(command, args, options) {
+      assert.ok(!JSON.stringify(args).includes(CANARY));
+      assert.equal(options.env.FIXTURE_SECRET, CANARY);
+      const child = spawn(command, args, options);
+      pids.push(child.pid);
+      return child;
+    },
+  });
   try {
     assert.equal((await manager.listTools("stdio"))[0].name, "echo");
     await assert.rejects(manager.callTool("stdio", "echo", { reject: true }), error => {
@@ -450,6 +548,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     assert.equal(pids.length, 1);
     await manager.closeServer("stdio"); fs.writeFileSync(file, "setInterval(()=>{},1000)");
     await assert.rejects(manager.probe(record), e => e.code === "MCP_SERVER_TIMEOUT");
+    assert.equal(pids.length, 2, "the timeout must exercise an actual second child");
     for (const pid of pids) assert.throws(() => process.kill(pid, 0), e => e.code === "ESRCH");
   } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -573,5 +672,174 @@ test("Chrome managed profiles reject symlink traversal before preparing or spawn
     await assert.rejects(manager._clientFor(record.id), { code: "UNSAFE_SYMLINK" });
     assert.equal(prepared, 0); assert.deepEqual(fs.readdirSync(outside), []);
   } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(outside, { recursive: true, force: true }); }
+});
+test("NativeMcpClientManager splits host runtimeEnv from OCI --env forwarding while spawning host docker with full host + secret env", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sgh-mcp-oci-env-split-")));
+  const binDir = path.join(root, "bin"); fs.mkdirSync(binDir, { recursive: true });
+  const dockerPath = path.join(binDir, "docker"); fs.writeFileSync(dockerPath, "#!/bin/sh\n", { mode: 0o700 });
+  const { McpPackageLauncher } = require("../app/agent-service/mcp-package-launcher");
+  const secrets = memorySecrets();
+  await secrets.write("oci-srv", { env: { API_TOKEN: CANARY } });
+  const record = { id: "oci-srv", enabled: true, secretRef: "mcp-connector:oci-srv", transport: { kind: "stdio-package", registryType: "oci", identifier: "ghcr.io/example/mcp:1.2.3", version: "1.2.3", packageArgs: [] }, updatedAt: 1 };
+  const store = storeOf(record);
+  const hostEnv = { PATH: binDir, HOME: "/Users/host-mac", TMPDIR: "/var/folders/mac/tmp", SSL_CERT_DIR: "/etc/ssl/mac", SSL_CERT_FILE: "/etc/ssl/mac.pem", UNSAFE_HOST: "drop-me" };
+  let capturedSpawn = null;
+  const { EventEmitter } = require("node:events");
+  const manager = new NativeMcpClientManager({
+    store, secrets, env: hostEnv,
+    packageLauncher: new McpPackageLauncher({ env: { PATH: "/unused-default" } }),
+    spawn: (command, args, options) => {
+      capturedSpawn = { command, args, env: options.env };
+      const child = new EventEmitter();
+      child.stdin = new EventEmitter(); child.stdin.writable = true; child.stdin.write = () => {};
+      child.stdout = new EventEmitter(); child.stdout.setEncoding = () => {};
+      child.stderr = new EventEmitter();
+      child.exitCode = 0; child.kill = () => {};
+      setImmediate(() => { child.stderr.emit("end"); child.emit("exit", 0, null); });
+      return child;
+    },
+  });
+  try {
+    const client = await manager._create(record);
+    assert.equal(client.spec.command, fs.realpathSync(dockerPath));
+    assert.deepEqual(client.spec.args, ["run", "-i", "--rm", "--env", "API_TOKEN", "ghcr.io/example/mcp:1.2.3"]);
+    for (const hostKey of ["HOME", "PATH", "TMPDIR", "SSL_CERT_DIR", "SSL_CERT_FILE"]) {
+      assert.equal(client.spec.args.includes(hostKey), false);
+    }
+    assert.equal(JSON.stringify(client.spec.args).includes(CANARY), false);
+    await assert.rejects(client.start(), { code: "MCP_SERVER_EXITED" });
+    assert.equal(capturedSpawn.env.HOME, "/Users/host-mac");
+    assert.equal(capturedSpawn.env.PATH, binDir);
+    assert.equal(capturedSpawn.env.API_TOKEN, CANARY);
+    assert.equal(capturedSpawn.env.UNSAFE_HOST, undefined);
+  } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+test("StdioMcpClient tolerates bounded non-JSON-RPC stdout preamble before initialize and enforces strict JSON-RPC after or over cap", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sgh-mcp-preamble-")));
+  const { StdioMcpClient } = require("../app/agent-service/native-mcp-client-manager");
+  const makeServer = (file, body) => { fs.writeFileSync(file, body); return { command: process.execPath, args: [file], cwd: root }; };
+  try {
+    // 1. Within 64-line and 16 KiB budget before initialize -> succeeds and lists tools
+    const okFile = path.join(root, "ok-preamble.cjs");
+    const okSpec = makeServer(okFile, `
+const readline = require("node:readline");
+for (let i = 0; i < 64; i++) process.stdout.write("Unable to find image locally line " + i + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", line => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  const result = m.method === "initialize"
+    ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "ok", version: "1" } }
+    : { tools: [{ name: "ping", inputSchema: { type: "object" } }] };
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
+});`);
+    const okClient = new StdioMcpClient(okSpec, { readinessTimeoutMs: 5000, logger: { warn() {} } });
+    try {
+      const tools = await okClient.listTools();
+      assert.equal(tools[0].name, "ping");
+    } finally { await okClient.close(); }
+
+    // 2. Exceeding 64-line budget -> fails with MCP_SERVER_RESPONSE_INVALID
+    const tooManyLinesFile = path.join(root, "too-many-lines.cjs");
+    const tooManyLinesSpec = makeServer(tooManyLinesFile, `
+for (let i = 0; i < 65; i++) process.stdout.write("preamble line " + i + "\\n");
+setInterval(() => {}, 1000);`);
+    const tooManyLinesClient = new StdioMcpClient(tooManyLinesSpec, { readinessTimeoutMs: 5000, logger: { warn() {} } });
+    try {
+      await assert.rejects(tooManyLinesClient.start(), { code: "MCP_SERVER_RESPONSE_INVALID" });
+    } finally { await tooManyLinesClient.close(); }
+
+    // 3. Exceeding 16 KiB preamble byte budget -> fails with MCP_SERVER_RESPONSE_INVALID
+    const tooManyBytesFile = path.join(root, "too-many-bytes.cjs");
+    const tooManyBytesSpec = makeServer(tooManyBytesFile, `
+process.stdout.write("x".repeat(16 * 1024 + 1) + "\\n");
+setInterval(() => {}, 1000);`);
+    const tooManyBytesClient = new StdioMcpClient(tooManyBytesSpec, { readinessTimeoutMs: 5000, logger: { warn() {} } });
+    try {
+      await assert.rejects(tooManyBytesClient.start(), { code: "MCP_SERVER_RESPONSE_INVALID" });
+    } finally { await tooManyBytesClient.close(); }
+
+    // 4. Invalid stdout after initialize succeeds -> fails fast with MCP_SERVER_RESPONSE_INVALID
+    const postInitFile = path.join(root, "post-init-corrupt.cjs");
+    const postInitSpec = makeServer(postInitFile, `
+const readline = require("node:readline");
+readline.createInterface({ input: process.stdin }).on("line", line => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  if (m.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} } } }) + "\\n");
+  } else {
+    process.stdout.write("not json-rpc after handshake\\n");
+  }
+});`);
+    const postInitClient = new StdioMcpClient(postInitSpec, { readinessTimeoutMs: 5000, logger: { warn() {} } });
+    try {
+      await assert.rejects(postInitClient.listTools(), { code: "MCP_SERVER_RESPONSE_INVALID" });
+    } finally { await postInitClient.close(); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+test("StdioMcpClient buffers stderr to byte cap, scrubs secrets, and classifies Docker daemon vs early exit failures", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sgh-mcp-stderr-")));
+  const { StdioMcpClient } = require("../app/agent-service/native-mcp-client-manager");
+  const { connectorPublicError } = require("../app/core/connector-errors");
+  const makeServer = (file, body) => { fs.writeFileSync(file, body); return { command: process.execPath, args: [file], cwd: root }; };
+  try {
+    // 1. Docker daemon unavailable + secret in stderr -> classified as MCP_DOCKER_DAEMON_UNAVAILABLE and scrubbed
+    const dockerDownFile = path.join(root, "docker-down.cjs");
+    const dockerDownSpec = makeServer(dockerDownFile, `
+process.stderr.write("A".repeat(12 * 1024) + "\\n");
+process.stderr.write("Cannot connect to the Docker daemon at unix:///var/run/docker.sock with token " + process.env.API_KEY + ". Is the docker daemon running?\\n");
+process.exit(1);`);
+    const logs = [];
+    const dockerDownClient = new StdioMcpClient(dockerDownSpec, {
+      secretEnv: { API_KEY: CANARY },
+      secretValues: { env: { API_KEY: CANARY } },
+      readinessTimeoutMs: 5000,
+      logger: { warn: msg => logs.push(msg) },
+    });
+    try {
+      await assert.rejects(dockerDownClient.start(), error => {
+        assert.equal(error.code, "MCP_DOCKER_DAEMON_UNAVAILABLE");
+        assert.ok(error.diagnostics?.stderr);
+        assert.ok(Buffer.byteLength(dockerDownClient.stderrBuffer.toString(), "utf8") <= 8 * 1024);
+        assert.equal(error.diagnostics.stderr.includes("Cannot connect to the Docker daemon"), true);
+        assert.equal(error.diagnostics.stderr.includes(CANARY), false, "secret must be scrubbed from error diagnostics");
+        assert.equal(error.diagnostics.stderr.includes("[REDACTED]"), true);
+        const pub = connectorPublicError(error);
+        assert.equal(pub.code, "MCP_DOCKER_DAEMON_UNAVAILABLE");
+        assert.equal(pub.message.includes("docker.sock"), false, "raw child output must never leak into connectorPublicError");
+        assert.equal(pub.message.includes(CANARY), false);
+        return true;
+      });
+      assert.equal(logs.length, 1);
+      assert.equal(logs[0].includes("MCP_DOCKER_DAEMON_UNAVAILABLE"), true);
+      assert.equal(logs[0].includes(CANARY), false, "secret must be scrubbed from logs");
+      assert.equal(logs[0].includes("[REDACTED]"), true);
+    } finally { await dockerDownClient.close(); }
+
+    // 2. Early exit without Docker daemon error -> classified as MCP_SERVER_EXITED with scrubbed stderr
+    const earlyExitFile = path.join(root, "early-exit.cjs");
+    const earlyExitSpec = makeServer(earlyExitFile, `
+process.stderr.write("fatal startup crash for key=" + process.env.API_KEY + "\\n");
+process.exit(2);`);
+    const exitLogs = [];
+    const earlyExitClient = new StdioMcpClient(earlyExitSpec, {
+      secretEnv: { API_KEY: CANARY },
+      secretValues: { env: { API_KEY: CANARY } },
+      readinessTimeoutMs: 5000,
+      logger: { warn: msg => exitLogs.push(msg) },
+    });
+    try {
+      await assert.rejects(earlyExitClient.start(), error => {
+        assert.equal(error.code, "MCP_SERVER_EXITED");
+        assert.equal(error.diagnostics.stderr.includes("fatal startup crash"), true);
+        assert.equal(error.diagnostics.stderr.includes(CANARY), false);
+        assert.equal(error.diagnostics.stderr.includes("[REDACTED]"), true);
+        return true;
+      });
+      assert.equal(exitLogs.length, 1);
+      assert.equal(exitLogs[0].includes(CANARY), false);
+      assert.equal(exitLogs[0].includes("[REDACTED]"), true);
+    } finally { await earlyExitClient.close(); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 (async () => { let failed = 0; for (const [name, fn] of tests) { try { await fn(); console.log(`PASS ${name}`); } catch (error) { failed += 1; console.error(`FAIL ${name}`, error); } } if (failed) process.exitCode = 1; })();

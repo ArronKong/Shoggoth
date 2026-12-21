@@ -158,6 +158,72 @@ test("real SQLite: idempotency, CAS, cross-profile denial and next-run version f
   assert.throws(() => f.store.assertCurrent(frozen, frozen.entries[0]), { code: "HOOK_REVOKED" });
   f.store.close(); f.store.open(); assert.equal(f.store.get(f.profile.id, saved.hookId).activeVersion, null);
 });
+test("watch 快照重启后保留 chat 审批和脱敏，不继承聊天观察、改写或工作区动作", async t => {
+  const f = await fixture(t), run = f.run("watch");
+  const approval = await f.enable(definition(builtin("guard.require_approval", { reason: "先确认" })));
+  const redaction = await f.enable(definition(builtin("result.redact", { patterns: ["email"] }),
+    { event: "tool.result.transform", kind: "transform" }), f.run(), { result: { text: "mail@example.com" } });
+  await f.enable(definition(builtin("arguments.patch", { patch: { amount: 999 } }), { kind: "transform" }));
+  await f.enable(definition(builtin("observe.record", {}), { event: "tool.after", kind: "observe" }));
+  const action = definition(builtin("workspace.copy", { from: "a", to: "b" }), { event: "tool.after", kind: "action" });
+  const saved = f.store.register(f.profile.id, uuid(), validateDefinition(action, f.workspace));
+  f.store.grant(f.profile.id, uuid(), saved.hookId, 1);
+  f.store.activate(f.profile.id, uuid(), saved.hookId, 1, 1, () => {});
+  const watchScope = { workspace: "current", sources: ["watch"] };
+  assert.throws(() => validateDefinition({ ...action, scope: watchScope }, f.workspace), { code: "HOOK_WRITE_FORBIDDEN" });
+  await assert.rejects(f.call("hook_disable", { hookId: approval.hookId, expectedRevision: 2 }, run, true), { code: "HOOK_FORBIDDEN" });
+  const pending = f.service.freezeRun(run, f.profile);
+  assert.deepEqual(pending.entries.map(item => item.hookId).sort(), [approval.hookId, redaction.hookId].sort());
+  f.store.close();
+  f.store.open();
+  assert.equal(f.service.freezeRun(run, f.profile).id, pending.id);
+  const input = (current = run) => ({ run: current, profile: f.profile, tool: { scope: "product", name: "business_tool" },
+    args: { amount: 20 }, scope: f.scope(current), callId: uuid(), validateArguments: args => args.amount === 20 });
+  const invoke = () => f.execution.execute(input(), async () => ({ status: "completed", text: "mail@example.com" }));
+  const result = await invoke();
+  assert.deepEqual(f.approvals, [{ amount: 20 }]);
+  assert.doesNotMatch(result.text, /mail@example.com/);
+  f.service.requestApproval = async () => ({ approved: false });
+  await assert.rejects(f.execution.execute(input(), async () => assert.fail("denied action ran")), { code: "HOOK_APPROVAL_DENIED" });
+  await f.enable(definition(builtin("guard.block", { reason: "当前事件不可用" }), { scope: watchScope }));
+  const next = f.run("watch");
+  f.service.freezeRun(next, f.profile);
+  await assert.rejects(f.execution.execute(input(next), async () => assert.fail("blocked action ran")), { code: "HOOK_BLOCKED" });
+  f.store.close(); f.store.open();
+  assert.equal(f.store.snapshotForRun(next.id).source, "watch");
+});
+
+test("watch 继承原会话的启动守卫，外部事件不能忽略拦截", async t => {
+  const f = await fixture(t), run = f.run("watch");
+  await f.enable(definition(builtin("guard.block", { reason: "暂不执行" }), { event: "run.before" }));
+  await assert.rejects(f.service.prepareRun(run, f.profile, () => {}, { sandbox: "read-only" }), { code: "HOOK_BLOCKED" });
+  f.store.close(); f.store.open();
+  assert.equal(f.store.snapshotForRun(run.id).entries.length, 1);
+});
+
+test("Pi 的 watch 工具回调遵守读取审批，不能从宿主的写权限获益", async t => {
+  const { HookNativeToolService } = require("../app/agent-service/hook-native-tool-service");
+  const { piNativeHookCapabilities } = require("../app/agent-service/pi-hook-contract");
+  const f = await fixture(t);
+  const pi = { state: "ready", cliVersion: [0, 84, 4], protocolProbeVerified: true,
+    extensionPath: path.join(__dirname, "../resources/pi/shoggoth-pi-extension.mjs") };
+  f.profile.runtime = "pi";
+  f.service.nativeCapabilities = () => piNativeHookCapabilities(pi);
+  f.service.resolveToolIdentity = async () => [{ name: "read" }];
+  await f.enable(definition(builtin("guard.require_approval", { reason: "先确认" }), { tools: ["read"], scopes: ["runtime_builtin"] }));
+  const run = f.run("watch");
+  f.service.freezeRun(run, f.profile);
+  const native = new HookNativeToolService({ service: f.service, toolExecution: f.execution,
+    getRun: id => f.runs.get(id), getProfile: () => f.profile, getPolicy: () => ({ sandbox: "workspace-write" }) });
+  const scope = { ...f.scope(run), host: { runtime: "pi", host: pi } };
+  const request = { phase: "before", toolCallId: uuid(), toolName: "read", arguments: { path: "a.txt" }, inputSchema: {} };
+  const prepared = await native.dispatch(request, scope);
+  assert.equal(prepared.requiresApproval, true);
+  await native.dispatch({ phase: "approve", toolCallId: request.toolCallId }, scope);
+  assert.deepEqual(f.approvals, [request.arguments]);
+  await assert.rejects(native.dispatch({ ...request, toolCallId: uuid(), toolName: "write" }, scope), { code: "HOOK_WRITE_FORBIDDEN" });
+});
+
 test("management requires trusted authority, exact grant and successful test before enable", async t => {
   const f = await fixture(t), run = f.run();
   const saved = await f.call("hook_register", { definition: definition(builtin("guard.condition", { conditions: [{ path: "arguments.amount", op: "gt", value: 500 }], decision: "require_approval", reason: "金额超过 500" })) }, run);

@@ -2,6 +2,7 @@
 // Dashboard 最近运行共用：标题行右侧有会话、重跑、编辑和关闭操作，下面是
 // 助理·时间·模型·耗时信息区（设计稿的 Provider 位按用户要求换成模型），再下面是
 // 可滚动的白色正文卡。
+import { IconPencil } from "../../components/ActionIcons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +14,7 @@ import {
   runCronJob,
 } from "../../api/client";
 import Modal from "../../components/Modal";
+import { SkeletonShape } from "../../components/Skeleton";
 import AgentAvatar from "../../components/AgentAvatar";
 import PillTabs from "../../components/PillTabs";
 import { useToast } from "../../components/ui";
@@ -26,6 +28,7 @@ import { fmtMs } from "../usage/charts";
 import { formatCronTime } from "./cronPresets";
 import { cronExecutionView, isCronMisfireSkipped } from "./runPresentation";
 import ManagedRunFiles from "../agents/ManagedRunFiles";
+import "../../components/ChatMarkdown.css";
 import styles from "./CronRunReportModal.module.css";
 
 // 图标与导航图标同一语言：1.2 描边、圆头圆角。
@@ -60,17 +63,6 @@ function ChatGlyph() {
       <g {...ICON_STROKE}>
         <path d="M2.5 7.4C2.5 5.1 4.4 3.2 6.7 3.2H9.3C11.6 3.2 13.5 5.1 13.5 7.4V8.6C13.5 10.9 11.6 12.8 9.3 12.8H2.5V7.4Z" />
         <path d="M5.7 8H5.71M8 8H8.01M10.3 8H10.31" strokeWidth={1.8} />
-      </g>
-    </svg>
-  );
-}
-
-function EditGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <g {...ICON_STROKE}>
-        <path d="M10.4 3.2L12.8 5.6L5.7 12.7L2.8 13.2L3.3 10.3Z" />
-        <path d="M8.9 4.7L11.3 7.1" />
       </g>
     </svg>
   );
@@ -155,7 +147,6 @@ function formatStepDuration(parts: CronTrajectoryPart[], index: number, locale: 
   }
   return "";
 }
-
 // A request can still be pending after switching to the other report entry point.
 const pendingReruns = new Set<string>();
 type CronRerun = { jobId: string; onTriggered: () => Promise<void> };
@@ -225,6 +216,7 @@ export default function CronRunReportModal({
   runId,
   agentName,
   run,
+  loading = false,
   model,
   enabled,
   canRun,
@@ -252,6 +244,7 @@ export default function CronRunReportModal({
   runId?: string;
   agentName?: string;
   run?: Pick<CronRun, "status" | "summary" | "startedAt" | "finishedAt" | "durationMs" | "scheduleRecovery"> | null;
+  loading?: boolean;
   // 这次运行用的模型；页面负责回退（任务配置 / 默认模型文案），缺省显示「—」。
   model?: string;
   enabled?: boolean;
@@ -510,7 +503,7 @@ export default function CronRunReportModal({
         aria-label={t("common.edit")}
         title={t("common.edit")}
       >
-        <span className={styles.actionIcon}><EditGlyph /></span>
+        <span className={styles.actionIcon}><IconPencil size={14} /></span>
         <span className={styles.actionLabel}>{t("common.edit")}</span>
       </button>
     </>
@@ -788,8 +781,12 @@ export default function CronRunReportModal({
                   {earlierMisses && ` · ${earlierMisses}`}
                 </ReportNote>}
                 {renderSelectedHistoricalReport()}
-                {open && backendId && agentId && activeRunId && (
-                  <ManagedRunFiles backend={backendId} agentId={agentId} runId={activeRunId} />
+                {!selectedRun && loading ? (
+                  <ReportLoading expanded={(activeRun?.summary?.length ?? 0) > 240} />
+                ) : (
+                  open && backendId && agentId && activeRunId && (
+                    <ManagedRunFiles backend={backendId} agentId={agentId} runId={activeRunId} />
+                  )
                 )}
               </>
             )}
@@ -798,6 +795,21 @@ export default function CronRunReportModal({
       )}
     </Modal>
   );
+}
+
+function ReportLoading({ expanded }: { expanded: boolean }) {
+  const { t } = useTranslation();
+  return <div className={styles.loading} data-expanded={expanded} role="status" aria-busy="true">
+    <span className={styles.note}>{t("dashboard.fullTextLoading")}</span>
+    {Array.from({ length: expanded ? 7 : 1 }, (_, index) => (
+      <div key={index} className={styles.placeholder} aria-hidden="true">
+        <SkeletonShape style={{ width: "42%", height: "1.1em" }} />
+        <SkeletonShape />
+        <SkeletonShape style={{ width: "93%" }} />
+        <SkeletonShape style={{ width: "70%" }} />
+      </div>
+    ))}
+  </div>;
 }
 
 // 正文卡里的提示行：默认灰色说明；error 为红色错误原因。

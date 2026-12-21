@@ -96,6 +96,9 @@ class RunExecutionStore {
         || !["chat", "inspiration", "kanban", "cron"].includes(run.source)
         || c.agentWorkspace !== require("./chat-workspace").agentWorkspaceRoot(this.paths, run.profileId)))
       || !validPolicy(c.runtimeHostPermissionPolicy) || typeof c.developerInstructions !== "string"
+      || (run.source === "watch" && (command?.threadId !== null || c.contextFresh !== true || c.permissionPolicy.sandbox !== "read-only"
+        || c.transcriptSessionId !== require("./watch-work-run").watchTranscriptId(run)
+        || !require("./native-cron-model").validCronModelSelection(command?.modelSelection)))
       || (c.cronAuthorization != null && (run.source !== "cron"
         || !require("./cron-authorization-store").validCronAuthorizationScope(c.cronAuthorization)
         || c.cronAuthorization.jobId !== run.sourceId || c.cronAuthorization.profileId !== run.profileId))
@@ -193,8 +196,25 @@ class RunExecutionStore {
     return true;
   }
 
+  // Use only for the synchronous startup sweep under the Service writer lease.
+  // Any entry, including a backup or temporary file, requires normal recovery.
+  createStartupRemover() {
+    let empty;
+    return run => {
+      const target = this.#path(run);
+      if (empty === undefined) {
+        const parent = preparePrivateParent(target, this.paths.trustedRoot, this.fs);
+        empty = this.fs.readdirSync(parent).length === 0;
+      }
+      if (!empty) this.#removeTarget(target);
+    };
+  }
+
   remove(run) {
-    const target = this.#path(run);
+    this.#removeTarget(this.#path(run));
+  }
+
+  #removeTarget(target) {
     preparePrivateParent(target, this.paths.trustedRoot, this.fs);
     recoverInterruptedPrivateFile(target, { fs: this.fs, trustedRoot: this.paths.trustedRoot });
     if (!statIfExists(this.fs, target)) return;

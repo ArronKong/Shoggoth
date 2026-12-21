@@ -15,8 +15,15 @@ function load(file, stubs = {}, globals = {}) {
   }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(`(function(require,module,exports){${compiled}\n})(require,module,module.exports);`, {
-    module, require: name => stubs[name] || (name === "../productToolLabels"
-      ? load("app/manage-ui/src/i18n/productToolLabels.ts") : require(name)), ...globals,
+    module,
+    require(name) {
+      if (Object.hasOwn(stubs, name)) return stubs[name];
+      if (["../productToolLabels", "../gatewayErrors.en", "../dashboardDesignResources"].includes(name)) {
+        return load(`app/manage-ui/src/i18n/${name.slice(3)}.ts`);
+      }
+      return require(name);
+    },
+    ...globals,
   });
   return module.exports;
 }

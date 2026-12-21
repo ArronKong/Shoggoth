@@ -7,6 +7,7 @@
 // and permission checks. Runtimes not listed here discover MCP tools on demand
 // themselves (Codex, Grok) or are not measured yet, and keep the full list.
 
+const { CARD_RUN_TOOLS } = require("./tool-registry");
 const { PRODUCT_CAPABILITIES } = require("./product-capability-manifest");
 
 const RESIDENT_TOOL_RUNTIMES = Object.freeze(new Set(["pi", "deepseek-harness", "opencode"]));
@@ -29,17 +30,16 @@ const RESIDENT_PRODUCT_TOOLS = Object.freeze(new Set([
   "web_search", "web_fetch",
   "browser_status", "browser_session_open", "browser_tool_list", "browser_tool_call",
   "browser_session_wait_for_user", "browser_session_close",
-  "page_sdk_reference", "page_write", "page_read",
+  "page_sdk_reference", "page_write", "page_read", "page_send",
   "group_member_role_read", "group_messages_read",
   "proactive_respond",
-  "kanban_update_progress", "kanban_add_comment", "kanban_request_complete",
   "background_task_start",
 ]));
 
 const ENTRY_TOOL_DEFINITIONS = Object.freeze([
   Object.freeze({
     name: PRODUCT_TOOL_SEARCH,
-    description: "Find Shoggoth product tools that are not loaded directly. Search by keyword or domain, for example kanban, cron, inspiration, connector, mcp, hook, heartbeat, federation, group, computer or notification; an empty query lists every tool name by domain. Each match returns its exact name, full description (including its workflow and rules) and input schema. Call a match with product_tool_call.",
+    description: "Find Shoggoth tools by exact name (e.g. watch_prepare or cron_create), keyword, or domain such as watch, cron, inspiration, connector, mcp, hook, heartbeat, federation, group, computer or notification. An empty query lists nonresident tools by domain. Each match returns its exact name, full guidance and input schema for product_tool_call.",
     inputSchema: Object.freeze({ type: "object", additionalProperties: false, required: ["query"], properties: Object.freeze({
       query: Object.freeze({ type: "string", maxLength: 200 }),
       limit: Object.freeze({ type: "integer", minimum: 1, maximum: MAX_SEARCH_RESULTS }),
@@ -62,8 +62,12 @@ const ENTRY_TOOL_NAMES = Object.freeze(new Set(ENTRY_TOOL_DEFINITIONS.map(tool =
 
 function toolExposureFor(runtime) { return RESIDENT_TOOL_RUNTIMES.has(runtime) ? "resident" : "all"; }
 
+function residentTool(definition) {
+  return RESIDENT_PRODUCT_TOOLS.has(definition.name) || CARD_RUN_TOOLS.includes(definition.name);
+}
+
 function residentToolDefinitions(definitions) {
-  return [...definitions.filter(definition => RESIDENT_PRODUCT_TOOLS.has(definition.name)), ...ENTRY_TOOL_DEFINITIONS];
+  return [...definitions.filter(residentTool), ...ENTRY_TOOL_DEFINITIONS];
 }
 
 function validSearchArguments(value) {
@@ -87,8 +91,9 @@ const DOMAIN_BY_TOOL = new Map(PRODUCT_CAPABILITIES.map(capability => [capabilit
 // Lexical search over tools that are not resident. Names weigh most, then the
 // domain, then the description; ties keep the registry order.
 function searchProductTools(definitions, { query, limit = 5 }) {
-  const candidates = definitions.filter(definition => !RESIDENT_PRODUCT_TOOLS.has(definition.name));
+  const candidates = definitions.filter(definition => !residentTool(definition));
   const terms = [...new Set(query.toLowerCase().split(/[^a-z0-9]+/u).filter(term => term.length >= 2))];
+  const phrase = terms.length > 1 ? " " + terms.join(" ") + " " : null;
   if (terms.length === 0) {
     const index = {};
     for (const definition of candidates) {
@@ -101,6 +106,10 @@ function searchProductTools(definitions, { query, limit = 5 }) {
     const name = definition.name.toLowerCase(), domain = (DOMAIN_BY_TOOL.get(definition.name) || "").toLowerCase();
     const description = String(definition.description || "").toLowerCase();
     let score = 0;
+    // A complete phrase beats accidental substrings such as "up" in
+    // "group". Exact tool names still receive the highest weight.
+    if (phrase && name === terms.join("_")) score += 10;
+    else if (phrase && (" " + description.replace(/[^a-z0-9]+/gu, " ") + " ").includes(phrase)) score += 6;
     for (const term of terms) {
       if (name.split("_").includes(term)) score += 6; else if (name.includes(term)) score += 4;
       if (domain === term) score += 3;
@@ -112,7 +121,7 @@ function searchProductTools(definitions, { query, limit = 5 }) {
     description: definition.description, inputSchema: definition.inputSchema })), total: scored.length };
 }
 
-const RESIDENT_TOOL_INSTRUCTION = "Only core Shoggoth product tools are loaded directly. Find any other Shoggoth tool with product_tool_search (by keyword or domain) and call it with product_tool_call using its exact name.";
+const RESIDENT_TOOL_INSTRUCTION = "Only core Shoggoth tools are loaded directly. Use product_tool_search with the exact tool name when known, or a keyword or domain. Pass the returned name and matching arguments to product_tool_call.";
 
 module.exports = { RESIDENT_TOOL_RUNTIMES, RESIDENT_PRODUCT_TOOLS, PRODUCT_TOOL_SEARCH, PRODUCT_TOOL_CALL,
   ENTRY_TOOL_DEFINITIONS, ENTRY_TOOL_NAMES, RESIDENT_TOOL_INSTRUCTION, toolExposureFor, residentToolDefinitions,

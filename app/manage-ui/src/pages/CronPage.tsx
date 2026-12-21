@@ -741,7 +741,7 @@ export default function CronPage({ dialog }: { dialog?: CronJobDialogProps } = {
           runWillResumePaused={runWillResumePaused}
         />
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap" data-page-scroll="">
           {jobs.length === 0 ? (
             <p className="empty-hint">{t("cron.emptyHint")}</p>
           ) : (

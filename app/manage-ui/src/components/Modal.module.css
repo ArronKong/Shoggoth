@@ -101,13 +101,14 @@
    十几 px，退 10px 后字形的视觉边缘才和正文的 40 对齐。负 margin 把盒子从 40 的
    内距里再拉出这 10px，字形落点才与设计稿一致。 */
 .close {
+  display: inline-grid;
+  place-items: center;
   border: 0;
   width: 32px;
   height: 32px;
   margin: -2px -10px 0 0;
   border-radius: 999px;
   background: transparent;
-  font-size: 1rem;
   color: light-dark(#000000, #ffffff);
   padding: 0;
   flex-shrink: 0;
@@ -205,8 +206,6 @@
 .report .titles { margin-right: 8px; }
 .report .close {
   margin: 2px -8px 0 0;
-  display: inline-grid;
-  place-items: center;
 }
 .report .close:hover:not(:disabled),
 .report .actions > button:hover:not(:disabled) {
@@ -248,8 +247,6 @@
 }
 .reader .actions, .reader .close { margin: 0; }
 .reader .close {
-  display: inline-grid;
-  place-items: center;
   color: var(--ui-text-1);
 }
 .reader .body {
@@ -311,5 +308,51 @@
   .panel[data-ending-style] {
     opacity: 1;
     transform: translate(-50%, -50%);
+  }
+}
+
+
+.panel.settings {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 24px;
+  max-width: calc(100vw - 36px);
+  height: min(650px, calc(100dvh - 40px));
+  max-height: calc(100dvh - 40px);
+}
+
+.settings .head {
+  position: absolute;
+  z-index: 2;
+  inset: 20px 20px auto 26px;
+  align-items: center;
+  pointer-events: none;
+}
+
+.settings .title {
+  font-size: 21px;
+  font-weight: 550;
+}
+
+.settings .close {
+  margin: 0;
+  pointer-events: auto;
+}
+
+.settings .body {
+  margin: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 520px) {
+  .panel.settings {
+    max-width: calc(100vw - 20px);
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .settings .head {
+    inset-inline: 23px 15px;
   }
 }

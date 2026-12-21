@@ -93,6 +93,7 @@ const PUBLIC_MESSAGES = Object.freeze({
   CRON_JOB_NOT_FOUND: "Cron Job 不存在",
   CRON_MODEL_UNAVAILABLE: "所选模型在此助理的运行环境中不可用，请重新选择",
   CRON_MODEL_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后更改模型",
+  CRON_UPDATE_BUSY: "此任务还有等待中或正在执行的运行，请在运行结束后修改执行配置",
   CRON_CONNECTOR_MIGRATION_REQUIRED: "此任务依赖旧插件，请编辑任务并重新选择连接器账号",
   WORK_RUN_NOT_FOUND: "Run 不存在",
   STATE_CONFLICT: "当前状态不允许该操作",
@@ -572,12 +573,14 @@ function validateDomainServiceParams(method, params) {
     valid = validPage(params, ["jobId", "status", "cursor", "limit",
       ...(Object.hasOwn(params ?? {}, "failureSinceMs") ? ["failureSinceMs"] : []),
       ...(Object.hasOwn(params ?? {}, "groupReplySinceMs") ? ["groupReplySinceMs"] : []),
+      ...(Object.hasOwn(params ?? {}, "previewSinceMs") ? ["previewSinceMs"] : []),
       ...(Object.hasOwn(params ?? {}, "includeScheduleRecovery") ? ["includeScheduleRecovery"] : []),
     ],
       (value) => validUuid(value.jobId)
         && (value.status === null || WORK_RUN_STATUSES.includes(value.status))
         && (!Object.hasOwn(value, "failureSinceMs") || validTimestamp(value.failureSinceMs))
         && (!Object.hasOwn(value, "groupReplySinceMs") || validTimestamp(value.groupReplySinceMs))
+        && (!Object.hasOwn(value, "previewSinceMs") || validTimestamp(value.previewSinceMs))
         && (!Object.hasOwn(value, "includeScheduleRecovery") || value.includeScheduleRecovery === true));
   } else if (method === "cron.run.trigger") {
     valid = validOperationBase(params, ["operationId", "jobId", "createdAt"])
@@ -754,6 +757,16 @@ function validateKanbanRunItem(value, params) {
 }
 
 function validateCronRunItem(value, params) {
+  if (Object.hasOwn(value || {}, "replyPreview")) {
+    if (!ownDataObject(value)) failResponse();
+    const { replyPreview, ...item } = value;
+    const validated = validateCronRunItem(item, params);
+    if (params.previewSinceMs === undefined || validated.deliveryTarget || !validated.sessionKey
+      || validated.run.status !== "completed" || validated.run.finishedAt < params.previewSinceMs
+      || validated.run.resultSummary || validated.cronOutput?.disposition !== "deliver"
+      || !validString(replyPreview, 1024)) failResponse();
+    return { ...validated, replyPreview };
+  }
   if (Object.hasOwn(value || {}, "scheduleRecovery")) {
     if (!ownDataObject(value) || params.includeScheduleRecovery !== true) failResponse();
     const { scheduleRecovery, ...item } = value;

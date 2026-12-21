@@ -413,6 +413,21 @@
 .card p {
   margin: 0;
 }
+/* Reserve the scrollable card for a long report during the entry transition. */
+.loading {
+  overflow: hidden;
+}
+.loading[data-expanded="true"] {
+  height: 100vh;
+}
+.placeholder {
+  display: grid;
+  gap: 11px;
+  margin-top: 24px;
+}
+.placeholder > :first-child {
+  margin-bottom: 5px;
+}
 /* 正文沿用聊天 Markdown，只把字号行高对到设计稿的 14/22。 */
 .card :global(.cron-delivery-md) {
   font-size: 14px;

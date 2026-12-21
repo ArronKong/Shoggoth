@@ -39,7 +39,7 @@ const LEGAL_WORK_RUN_TRANSITIONS = Object.freeze({
   interrupted: new Set(),
   skipped: new Set(),
 });
-const WORK_RUN_SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "automation"]);
+const WORK_RUN_SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "watch", "automation"]);
 const TRANSITION_PATCH_FIELDS = new Set([
   "contextSnapshotId", "runtimeSessionRef", "runtimeTurnRef", "waitingRequestId", "resultSummary", "errorCode",
 ]);
@@ -107,6 +107,9 @@ function createWorkDispatcher(options = {}) {
   }
   const now = options.now || Date.now;
   const admissions = new Map();
+  // Short Service-owned writes have a separate durable claim. They must
+  // compete with normal Runs for the very same profile and workspace slots.
+  const deferredWrites = new Map();
   const changeListeners = new Set();
   const getNativeRuntimeConfig = options.getNativeRuntimeConfig || (() => null);
 
@@ -139,6 +142,7 @@ function createWorkDispatcher(options = {}) {
 
   function writableFor(run) {
     if (admissions.has(run.id)) return admissions.get(run.id).writable;
+    if (run.source === "watch") return false; // Detached watch threads recover only with a read-only native sandbox.
     const profile = store.getAgentProfile(run.profileId);
     return profile?.permissionPolicy?.sandbox !== "read-only";
   }
@@ -238,7 +242,7 @@ function createWorkDispatcher(options = {}) {
   function assertThreadAdmission(candidate) {
     const owned = candidate.runtimeSessionRef ?? candidate.runtimeAttemptRef;
     if (!ACTIVE_WORK_RUN_STATUSES.has(candidate.status) || owned === null) return;
-    const conflict = store.listWorkRuns().find((run) => run.id !== candidate.id
+    const conflict = store.listWorkRuns({ activeOnly: true }).find((run) => run.id !== candidate.id
       && ACTIVE_WORK_RUN_STATUSES.has(run.status)
       && sameRuntimeSessionRef(run.runtimeSessionRef ?? run.runtimeAttemptRef, owned));
     if (conflict) {
@@ -366,7 +370,7 @@ function createWorkDispatcher(options = {}) {
     return { disposition: "queued", reason, run };
   }
 
-  function admit(id, admissionOptions = {}) {
+  function admit(id, admissionOptions = {}, persistSnapshot) {
     const run = store.getWorkRun(id);
     if (!run) throw workRunError("WORK_RUN_NOT_FOUND", `WorkRun 不存在: ${id}`);
     if (run.status !== "queued") {
@@ -377,12 +381,33 @@ function createWorkDispatcher(options = {}) {
       throw workRunError("INVALID_ADMISSION_POLICY", "onBusy 必须是 queue 或 reject");
     }
     const writable = admissionOptions.writable !== false;
+    const capacity = checkCapacity(run, writable, onBusy);
+    if (capacity.disposition) return capacity;
+    const { workspace } = capacity;
+    const contextSnapshotId = admissionOptions.contextSnapshotId ?? null;
+    if (contextSnapshotId !== null
+      && (typeof contextSnapshotId !== "string" || !/^ctx-[a-f0-9]{64}$/u.test(contextSnapshotId))) {
+      throw workRunError("INVALID_CONTEXT_SNAPSHOT", "contextSnapshotId 无效");
+    }
+    // No yield between final capacity checks, durable snapshot and starting.
+    // A queued or canceled attempt must never publish its provisional input.
+    if (persistSnapshot && (!contextSnapshotId || persistSnapshot() !== contextSnapshotId)) {
+      throw workRunError("INVALID_CONTEXT_SNAPSHOT", "准入快照标识不匹配");
+    }
+    const started = transition(run.id, "starting", { contextSnapshotId }, ADMISSION_TRANSITION);
+    // workspace 与 writable 均以准入时视图固定；active 期间 symlink 改指不能改变锁语义。
+    admissions.set(run.id, { writable, workspace });
+    return { disposition: "started", reason: null, run: started };
+  }
+
+  function checkCapacity(run, writable, onBusy) {
     const profile = store.getAgentProfile(run.profileId);
     if (!profile || !profile.enabled) {
       throw workRunError("AGENT_PROFILE_DISABLED", `AgentProfile 不可用: ${run.profileId}`);
     }
-    const active = store.listWorkRuns().filter((candidate) => candidate.id !== run.id
+    const active = store.listWorkRuns({ activeOnly: true }).filter((candidate) => candidate.id !== run.id
       && ACTIVE_WORK_RUN_STATUSES.has(candidate.status));
+    active.push(...deferredWrites.values());
     const policy = EXECUTION_LIMITS.resolveAdmissionPolicy(getNativeRuntimeConfig());
     if (policy.enabled && active.length >= policy.maxActive) {
       return busyResult(run, "GLOBAL_CAPACITY", onBusy);
@@ -422,15 +447,29 @@ function createWorkDispatcher(options = {}) {
     if (!policy.enabled && backendActive.length >= EXECUTION_LIMITS.backend) {
       return busyResult(run, "BACKEND_ACTIVE_LIMIT", onBusy);
     }
-    const contextSnapshotId = admissionOptions.contextSnapshotId ?? null;
-    if (contextSnapshotId !== null
-      && (typeof contextSnapshotId !== "string" || !/^ctx-[a-f0-9]{64}$/u.test(contextSnapshotId))) {
-      throw workRunError("INVALID_CONTEXT_SNAPSHOT", "contextSnapshotId 无效");
-    }
-    const started = transition(run.id, "starting", { contextSnapshotId }, ADMISSION_TRANSITION);
-    // workspace 与 writable 均以准入时视图固定；active 期间 symlink 改指不能改变锁语义。
-    admissions.set(run.id, { writable, workspace });
-    return { disposition: "started", reason: null, run: started };
+    return { workspace };
+  }
+
+  function admitDeferredWrite(id, previousId) {
+    const previous = store.getWorkRun(previousId);
+    if (previous?.source !== "chat" || previous.status !== "completed" || !previous.workspace
+      || typeof id !== "string" || !/^deferred-write-[a-f0-9-]{36}$/u.test(id)
+      || store.getWorkRun(id) || deferredWrites.has(id)) throw workRunError("INVALID_WORK_RUN", "审批来源无效");
+    const attempt = { id, profileId: previous.profileId, workspace: previous.workspace, source: previous.source };
+    const { workspace } = checkCapacity(attempt, true, "reject");
+    if (workspace !== previous.workspace) throw workspaceResolutionError();
+    admissions.set(id, { writable: true, workspace });
+    deferredWrites.set(id, attempt);
+    return Object.freeze({
+      assertCurrent() {
+        if (deferredWrites.get(id) !== attempt) throw workRunError("INVALID_WORK_RUN", "审批准入已失效");
+      },
+      release() {
+        if (deferredWrites.get(id) !== attempt) return;
+        admissions.delete(id);
+        deferredWrites.delete(id);
+      },
+    });
   }
 
   function recoverActiveRunAfterServiceRestart(id) {
@@ -459,6 +498,8 @@ function createWorkDispatcher(options = {}) {
 
   return Object.freeze({
     admit,
+    admitDeferredWrite,
+    supportsStagedSnapshots: true,
     enqueue,
     enqueueSkipped,
     recordArchivedChatCancellation,
