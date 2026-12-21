@@ -89,6 +89,9 @@ const CODEX_OWNED_CREDENTIAL_KINDS = new Set(["chatgpt", "amazon-bedrock"]);
 const CUSTOM_ENDPOINT_PROVIDER_KINDS = new Set([
   "openrouter", "ollama", "lmstudio", "custom-responses",
 ]);
+const CUSTOM_ENDPOINT_API_PROTOCOLS = new Set([
+  "openai-responses", "openai-completions", "anthropic-messages",
+]);
 const FORBIDDEN_HEADER_NAMES = new Set([
   "authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key",
 ]);
@@ -369,10 +372,15 @@ function isWellFormedUnicode(value) {
 function validateModelProvider(record) {
   const hasModels = Object.prototype.hasOwnProperty.call(record || {}, "models");
   const hasRevision = Object.hasOwn(record || {}, "revision");
+  const hasApi = Object.hasOwn(record || {}, "api") && record.api !== undefined;
   const provider = pickExact(record, [...MODEL_PROVIDER_FIELDS, ...(hasModels ? ["models"] : []),
-    ...(hasRevision ? ["revision"] : [])], "ModelProvider");
+    ...(hasRevision ? ["revision"] : []), ...(hasApi ? ["api"] : [])], "ModelProvider");
   if (hasRevision && (!Number.isSafeInteger(provider.revision) || provider.revision < 1)) {
     throw storeError("STORE_INVALID_RECORD", "ModelProvider.revision 无效");
+  }
+  if (hasApi && (provider.kind !== "custom-responses"
+    || typeof provider.api !== "string" || !CUSTOM_ENDPOINT_API_PROTOCOLS.has(provider.api))) {
+    throw storeError("STORE_INVALID_RECORD", "Custom ModelProvider.api 无效");
   }
   for (const field of ["id", "kind", "name", "validationStatus"]) {
     requireString(provider[field], `ModelProvider.${field}`);

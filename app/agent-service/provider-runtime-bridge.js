@@ -1,7 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { OPENAI_API_KEY_ENV } = require("./codex-runtime-config");
+const { OPENAI_API_KEY_ENV, requiresProtocolAdapter } = require("./codex-runtime-config");
 const { assertRuntimeProfileId, runtimeError } = require("./codex-runtime-paths");
 const { validRuntimeAccountId } = require("./runtime-adapter");
 const {
@@ -97,11 +97,32 @@ class ProviderRuntimeBridge {
     this.productStore = options.productStore;
     this.secretStore = options.secretStore;
     this.configWriter = options.configWriter;
+    this.protocolAdapter = options.protocolAdapter || null;
     this.parentEnv = options.parentEnv || process.env;
   }
 
   open() { return this; }
-  async close() {}
+  async close() {
+    if (this.protocolAdapter && typeof this.protocolAdapter.close === "function") {
+      await this.protocolAdapter.close();
+    }
+  }
+
+  async #routeThroughProtocolAdapter(provider, plaintext) {
+    if (!requiresProtocolAdapter(provider) || !this.protocolAdapter) {
+      return null;
+    }
+    await this.protocolAdapter.open();
+    const routeId = crypto.createHash("sha256")
+      .update(provider.id).update("\0").update(provider.api).digest("hex").slice(0, 24);
+    return this.protocolAdapter.registerRoute({
+      routeId,
+      api: provider.api,
+      baseUrl: provider.baseUrl,
+      apiKey: plaintext || "",
+      headers: provider.headers,
+    });
+  }
 
   async prepareRuntime({
     runtimeProfileId,
@@ -196,22 +217,32 @@ class ProviderRuntimeBridge {
         }
         credentialEnv = providerCredentialEnvName(provider);
       }
+      const adapterRoute = await this.#routeThroughProtocolAdapter(provider, plaintext);
+      const effectiveBaseUrl = adapterRoute ? adapterRoute.baseUrl : provider.baseUrl;
+      const effectiveCredentialEnv = adapterRoute ? providerCredentialEnvName(provider) : credentialEnv;
       const runtimeConfig = {
         provider: {
           id: provider.id,
           kind: provider.kind,
           name: provider.name,
-          baseUrl: provider.baseUrl,
+          baseUrl: effectiveBaseUrl,
           model: harness ? provider.model : route.modelRef,
-          headers: provider.headers,
+          ...(provider.api !== undefined ? { api: provider.api } : {}),
+          headers: adapterRoute ? null : provider.headers,
           awsRegion: provider.awsRegion,
           awsProfile: provider.awsProfile,
-          credentialEnv,
+          credentialEnv: effectiveCredentialEnv,
         },
       };
       const configured = this.configWriter.overlay({ runtimeProfileId, runtimeAccountId, runtimeConfig, runtimeVersion });
-      let spawnEnv = plaintext === null ? {} : { [credentialEnv]: plaintext };
-      let registeredSecrets = plaintext === null ? [] : [plaintext];
+      let spawnEnv = adapterRoute
+        ? { [effectiveCredentialEnv]: adapterRoute.token }
+        : plaintext === null ? {} : { [credentialEnv]: plaintext };
+      let registeredSecrets = [];
+      if (plaintext !== null) registeredSecrets.push(plaintext);
+      if (adapterRoute && !registeredSecrets.includes(adapterRoute.token)) {
+        registeredSecrets.push(adapterRoute.token);
+      }
       if (provider.kind === "amazon-bedrock") {
         ({ spawnEnv, registeredSecrets } = bedrockSpawnEnvironment(this.parentEnv, provider));
       }
@@ -267,9 +298,14 @@ class ProviderRuntimeBridge {
         throw bridgeError("EXECUTION_CONTRACT_STALE", "Model providers changed");
       }
     };
-    const runtimeEntry = (provider, credentialEnv) => ({
-      id: provider.id, kind: provider.kind, name: provider.name, baseUrl: provider.baseUrl, model: provider.model ?? null,
-      headers: provider.headers, awsRegion: provider.awsRegion, awsProfile: provider.awsProfile, credentialEnv,
+    const runtimeEntry = (provider, credentialEnv, adapterRoute = null) => ({
+      id: provider.id, kind: provider.kind, name: provider.name,
+      baseUrl: adapterRoute ? adapterRoute.baseUrl : provider.baseUrl,
+      model: provider.model ?? null,
+      ...(provider.api !== undefined ? { api: provider.api } : {}),
+      headers: adapterRoute ? null : provider.headers,
+      awsRegion: provider.awsRegion, awsProfile: provider.awsProfile,
+      credentialEnv: adapterRoute ? providerCredentialEnvName(provider) : credentialEnv,
     });
     const routeRef = executionProviderRoute.provider.providerRef;
     const spawnEnv = {};
@@ -281,16 +317,26 @@ class ProviderRuntimeBridge {
           throw bridgeError("credentials_missing", "credentials_missing");
         }
         let credentialEnv = null;
+        let secretValue = null;
         if (provider.credentialRef !== null) {
           credentialEnv = providerCredentialEnvName(provider);
-          spawnEnv[credentialEnv] = await this.#providerSecret(provider, assertCurrent);
+          secretValue = await this.#providerSecret(provider, assertCurrent);
+          if (!registeredSecrets.includes(secretValue)) registeredSecrets.push(secretValue);
+        }
+        const adapterRoute = await this.#routeThroughProtocolAdapter(provider, secretValue);
+        if (adapterRoute) {
+          const adapterEnv = providerCredentialEnvName(provider);
+          spawnEnv[adapterEnv] = adapterRoute.token;
+          if (!registeredSecrets.includes(adapterRoute.token)) registeredSecrets.push(adapterRoute.token);
+        } else if (credentialEnv !== null && secretValue !== null) {
+          spawnEnv[credentialEnv] = secretValue;
         }
         if (provider.kind === "amazon-bedrock") {
           const aws = bedrockSpawnEnvironment(this.parentEnv, provider);
           Object.assign(spawnEnv, aws.spawnEnv);
           registeredSecrets.push(...aws.registeredSecrets);
         }
-        extraProviders.push(runtimeEntry(provider, credentialEnv));
+        extraProviders.push(runtimeEntry(provider, credentialEnv, adapterRoute));
       } catch (error) {
         // One source's broken credential must not take ChatGPT and the other
         // sources down; only a run that uses it fails, here or on its thread.

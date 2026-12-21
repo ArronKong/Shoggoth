@@ -6,6 +6,24 @@ const { declaredReasoningOptions, responseReasoningOptions } = require("./model-
 
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_MODELS = 500;
+const ANTHROPIC_API_VERSION = "2023-06-01";
+
+function discoveryHeaders(endpoint, key) {
+  const api = typeof endpoint?.api === "string" && endpoint.api ? endpoint.api : "openai-responses";
+  if (api === "anthropic-messages") {
+    return {
+      accept: "application/json",
+      "anthropic-version": ANTHROPIC_API_VERSION,
+      ...endpoint.headers,
+      ...(key ? { "x-api-key": key } : {}),
+    };
+  }
+  return {
+    accept: "application/json",
+    ...endpoint.headers,
+    ...(key ? { authorization: `Bearer ${key}` } : {}),
+  };
+}
 
 function customResponseApiRoot(value) {
   return customResponseRoot(normalizedApiRoot(value));
@@ -39,7 +57,7 @@ async function readCustomResponseModelCatalog(endpoint = {}, request = globalThi
   try {
     response = await request(`${baseUrl}/models`, {
       method: "GET",
-      headers: { accept: "application/json", ...endpoint.headers, ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      headers: discoveryHeaders(endpoint, key),
       redirect: "manual",
       signal: AbortSignal.timeout(endpoint.timeoutMs ?? 12_000),
     });
@@ -122,7 +140,7 @@ function createCustomResponseReasoningReader({ readCredential, now = Date.now, r
         const needsMetadata = (provider.models ?? [provider.model]).some(id =>
           responseReasoningOptions(baseUrl, id) === null);
         const catalog = await readCustomResponseModelCatalog({ baseUrl, apiKey: key,
-          headers: provider.headers, timeoutMs: needsMetadata ? 3_000 : 900 }, request);
+          api: provider.api, headers: provider.headers, timeoutMs: needsMetadata ? 3_000 : 900 }, request);
         return sameProvider() && catalog.ok ? catalog.reasoningOptions : null;
       } catch { return null; }
     }).then(result => {

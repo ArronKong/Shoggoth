@@ -29,7 +29,9 @@ import { useSessionRuntimeModels } from "../lib/useSessionRuntimeModels";
 import { useAgentModelCatalog } from "../lib/useAgentModelCatalog";
 import type { RuntimeContextUsage, RuntimeContextCapabilities, ProductContextState, ChatResponseMetadata as ResponseMetadata } from "../types";
 import ChatResponseMetadata from "./ChatResponseMetadata";
-import { compactConversation, resumeChatAfterSummaryTimeout, runShoggothBackgroundAction, getShoggothProductStatus } from "../api/client";
+import { compactConversation, resumeChatAfterSummaryTimeout, runShoggothBackgroundAction, getShoggothProductStatus, getShoggothProviders } from "../api/client";
+import ChatWelcomeView, { ChatSetupBanner } from "./chat/ChatWelcomeView";
+import ChatModelSetupSheet from "./chat/ChatModelSetupSheet";
 import { prepareChatInputForSend, prewarmChatSession } from "../api/client";
 import { listBackgroundTaskApprovals, listBackgroundTasks } from "../api/client";
 import type { BackgroundTask, BackgroundTaskReportMeta, BackgroundTaskStatus } from "../types";
@@ -4404,6 +4406,30 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
   const [localInput, setLocalInput] = useState("");
   const input = companion?.draft ?? localInput;
   const setInput = companion?.setDraft ?? setLocalInput;
+  const [modelSetupOpen, setModelSetupOpen] = useState(false);
+  const [shoggothProfileId, setShoggothProfileId] = useState<string | null>(null);
+  const [shoggothModelReady, setShoggothModelReady] = useState<boolean | null>(null);
+  const refreshShoggothModelState = useCallback(async () => {
+    try {
+      const snapshot = await getShoggothProviders();
+      setShoggothProfileId(snapshot.profile?.id ?? null);
+      setShoggothModelReady(snapshot.profile ? snapshot.profile.ready === true : null);
+    } catch {
+      /* ignore when Shoggoth provider API is unavailable */
+    }
+  }, []);
+  useEffect(() => {
+    void refreshShoggothModelState();
+  }, [refreshShoggothModelState]);
+  const needsModelSetup = shoggothModelReady === false;
+  const handleStarterPrompt = useCallback((prompt: string) => {
+    if (needsModelSetup) {
+      setModelSetupOpen(true);
+      return;
+    }
+    setInput(prompt);
+    window.requestAnimationFrame(() => composerRef.current?.focus());
+  }, [needsModelSetup, setInput]);
   const restoredRecoveryRef = useRef<{ key: string; source: string | ChatMsg } | null>(null);
   const [startingContextRecoveries, setStartingContextRecoveries] = useState<Set<string>>(() => new Set());
   const [modelRecovery, setModelRecovery] = useState<{ key: string; tokens: number } | null>(null);
@@ -12903,7 +12929,11 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
         style={activeGroupId ? { display: "none" } : undefined}>
         {toast && <ChatToast notice={toast} onDismiss={() => setToast(null)} />}
         {!active ? (
-          <div className="chat-empty">{t("chat.emptySelect")}</div>
+          <ChatWelcomeView
+            showSetupBanner={needsModelSetup}
+            onOpenSetup={() => setModelSetupOpen(true)}
+            onPickPrompt={handleStarterPrompt}
+          />
         ) : (
           <>
             {/* top dock: header + search + pinbar float above the full-height thread */}
@@ -13035,7 +13065,18 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
               onKeyDownCapture={() => { cancelInitialScroll(); stoppedScrollKeyRef.current = null; }}>
               <div className="chat-thread__inner">
                 {historyControl}
-                {renderThread(keyedThreadGroups)}
+                {historyLoaded && keyedThreadGroups.length === 0 && !liveTurn && !liveBubble && !(earlierHistory.key === activeKey && earlierHistory.cursor) ? (
+                  <ChatWelcomeView
+                    showSetupBanner={needsModelSetup}
+                    onOpenSetup={() => setModelSetupOpen(true)}
+                    onPickPrompt={handleStarterPrompt}
+                  />
+                ) : (
+                  <>
+                    {needsModelSetup ? <ChatSetupBanner onOpenSetup={() => setModelSetupOpen(true)} /> : null}
+                    {renderThread(keyedThreadGroups)}
+                  </>
+                )}
                 {approvalTarget}
               </div>
             </div>
@@ -13252,6 +13293,15 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
           void refreshSessions().catch(() => {});
         }} />
     </Suspense>}
+    <ChatModelSetupSheet
+      open={modelSetupOpen}
+      profileId={shoggothProfileId}
+      onClose={() => setModelSetupOpen(false)}
+      onConfigured={async () => {
+        await refreshShoggothModelState();
+        await refreshSessions().catch(() => {});
+      }}
+    />
     {createDialog?.kind === "group" && groupChatEnabled && (
       <Suspense fallback={null}>
         <GroupChatCreateModal
