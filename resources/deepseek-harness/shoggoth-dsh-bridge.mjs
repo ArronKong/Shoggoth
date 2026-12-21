@@ -23,8 +23,12 @@ export const inject = [
 
 const PROTOCOL = "shoggoth-dsh-runtime";
 const PROTOCOL_VERSION = 1;
-const MAX_LINE_BYTES = 8 * 1024 * 1024;
-const MAX_TEXT_BYTES = 8 * 1024 * 1024;
+// This bridge runs outside the Electron package. Mirror runtime-capacity.js
+// and pin the values in the native transport contract tests.
+const MAX_LINE_BYTES = 16 * 1024 * 1024;
+const MAX_TEXT_BYTES = MAX_LINE_BYTES;
+const MAX_RESULT_BYTES = 32 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 64 * 1024 * 1024;
 const DEEPSEEK_API_ORIGIN = "https://api.deepseek.com";
 const MAX_BALANCE_BYTES = 64 * 1024;
 // Private bridge-to-Host field only. The Host redacts before any publication.
@@ -190,6 +194,27 @@ function toolResultPreview(event) {
     }
   }
   return { text, truncated: false };
+}
+
+// The transport may carry the original separately from the live preview.
+// Reserve space for IDs and the bounded preview. Unrecognized blocks remain
+// in native history and are never advertised as a complete reconstruction.
+function toolResultOriginal(event, preview) {
+  const parts = event?.data?.message?.content?.[0]?.content;
+  if (!Array.isArray(parts)) return {};
+  let mediaBytes = 0;
+  for (const part of parts) {
+    if (part?.type === "text" && typeof part.text === "string") continue;
+    if (!["image", "audio", "video"].includes(part?.type) || typeof part.mimeType !== "string"
+      || !part.mimeType.startsWith(part.type + "/") || typeof part.data !== "string"
+      || part.data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(part.data)) return { contextIncomplete: true };
+    mediaBytes += part.data.length;
+  }
+  if (!preview.truncated && !mediaBytes) return {};
+  const original = mediaBytes ? parts : parts.map(part => part.text).join("");
+  const bytes = Buffer.byteLength(JSON.stringify(original)) + Buffer.byteLength(JSON.stringify(preview.text)) + 16 * 1024;
+  if (bytes > MAX_MEDIA_BYTES || bytes - mediaBytes > MAX_RESULT_BYTES) return { contextIncomplete: true };
+  return { contextOutput: original };
 }
 
 function commandFromToolCall(call) {
@@ -1233,7 +1258,7 @@ export class BridgeRuntime {
         type: "tool_result",
         itemId: callId,
         toolCallId: callId,
-        ...(preview.truncated ? { contextIncomplete: true } : {}),
+        ...toolResultOriginal(event, preview),
         tool: {
           kind: "function",
           name: call?.name || "tool",
@@ -1430,7 +1455,11 @@ export class BridgeRuntime {
 
   async write(value) {
     const frame = `${JSON.stringify(value)}\n`;
-    if (Buffer.byteLength(frame, "utf8") > MAX_LINE_BYTES) {
+    const limit = value.type === "event" && value.event?.type === "tool_result"
+      && value.event.method === "deepseek-harness/tool_result"
+      ? Array.isArray(value.event.contextOutput) ? MAX_MEDIA_BYTES : MAX_RESULT_BYTES
+      : MAX_LINE_BYTES;
+    if (Buffer.byteLength(frame, "utf8") > limit) {
       throw bridgeError("DEEPSEEK_HARNESS_FRAME_TOO_LARGE", "Bridge output exceeds its limit");
     }
     this.writeChain = this.writeChain.then(() => new Promise((resolve, reject) => {

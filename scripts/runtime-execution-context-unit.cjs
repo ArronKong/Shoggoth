@@ -160,13 +160,15 @@ test("Cron handoff bounds prior dialogue and retains full frozen definitions", (
 test("a new Agent's greeting reaches the first turn as prior dialogue", () => {
   const f = contextFixture();
   try {
+    const { agentGreeting } = require("../app/agent-service/agent-greeting");
     f.append({ id: "agent-greeting", kind: "assistant", runId: null,
-      content: { text: "你好，我是 Grok，由你本机的 Grok 驱动。想让我帮你做什么？" } });
+      content: { text: agentGreeting({ locale: "zh-CN", name: "Grok", usesDefaultName: true }) } });
     f.append({ id: "first", kind: "user", content: { text: "first-user-request", operationId: "first" } });
     const snapshot = f.compiler.compile({ profile: f.profile, run: f.run,
       transcriptSessionId: f.transcriptSessionId, contextLifecycleV1: true, currentOperationId: "first" });
     const prior = snapshot.blocks.find(block => block.kind === "transcript");
-    assert.match(prior.content, /你好，我是 Grok，由你本机的 Grok 驱动。/u);
+    assert.match(prior.content, /你好，我是 Grok，很高兴认识你/u);
+    assert.match(prior.content, /那我该怎么称呼你呢？/u);
     assert.doesNotMatch(prior.content, /first-user-request/);
   } finally { f.cleanup(); }
 });

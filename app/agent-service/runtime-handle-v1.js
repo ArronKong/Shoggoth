@@ -4,6 +4,7 @@ const { runtimeBinding } = require("./runtime-adapter");
 const { validateRuntimeContextUsage } = require("./runtime-context-usage");
 const { runtimeCapabilityEvidence, capabilitiesFromEvidence, assertRuntimeOperation, assertRuntimeAttachments } = require("./runtime-capability-evidence");
 const { serviceError } = require("./security");
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, ENVELOPE_BYTES, fitsToolResult } = require("./runtime-capacity");
 const METHODS = Object.freeze({
   sessionStart: "session.start", sessionResume: "session.resume", sessionRead: "session.read", sessionList: "session.list",
   sessionRename: "session.rename", sessionArchive: "session.archive", sessionUnarchive: "session.unarchive", sessionDelete: "session.delete",
@@ -21,7 +22,7 @@ const IDENTITY_FENCED_METHODS = new Set(["sessionStart", "sessionResume", "turnS
 const PREPARATION_READS = new Set(["modelsList", "accountRead", "accountQuotaRead"]);
 const ACCOUNT_STATE_WRITES = new Set(["accountLogin", "accountLogout", "commandExecute"]);
 const fail = (code = "RUNTIME_HANDLE_INVALID") => serviceError(code, "Runtime V1 contract rejected the operation");
-function data(value, maxBytes = 8 * 1024 * 1024) {
+function data(value, maxBytes = MESSAGE_BYTES) {
   let size = 0, nodes = 0;
   const visit = (item, depth) => {
     if (++nodes > 100_000 || depth > 32) throw fail("RUNTIME_PROTOCOL_INVALID");
@@ -48,7 +49,7 @@ function data(value, maxBytes = 8 * 1024 * 1024) {
 const id = value => typeof value === "string" && value.length > 0 && value.length <= 512 && value.isWellFormed() && !value.includes("\0");
 function validateResult(method, value, input = {}) {
   let result;
-  try { result = data(value ?? null); }
+  try { result = data(value ?? null, method === "sessionRead" ? LARGE_RESULT_BYTES : MESSAGE_BYTES); }
   catch (error) { if (method === "releaseModelOnlySession") throw fail("RUNTIME_STOP_UNCONFIRMED"); throw error; }
   if (["sessionStart", "sessionResume", "sessionRead"].includes(method)) {
     if (!result?.session || !id(result.session.id)
@@ -63,7 +64,20 @@ function validateResult(method, value, input = {}) {
   return result;
 }
 function validateEvent(value) {
-  const event = data(value);
+  // Inspect only data descriptors until the protocol object has been copied.
+  const type = Object.getOwnPropertyDescriptor(value ?? {}, "type")?.value;
+  const toolResult = type === "tool_result" && Object.getOwnPropertyDescriptor(value, "contextTool")?.value != null;
+  const text = ["text", "text_delta", "reasoning", "reasoning_delta"].includes(type);
+  const event = data(value, toolResult ? MEDIA_BYTES + ENVELOPE_BYTES
+    : text ? MESSAGE_BYTES + ENVELOPE_BYTES : MESSAGE_BYTES);
+  if (toolResult) {
+    const { contextTool, ...envelope } = event;
+    // The display snapshot and control fields cannot borrow the media budget.
+    data(envelope);
+    if (!fitsToolResult(Buffer.byteLength(JSON.stringify(contextTool)), contextTool.output)) throw fail("RUNTIME_PROTOCOL_INVALID");
+  }
+  if (text && [event.text, event.contextText, event.delta, event.reasoning].some(field =>
+    typeof field === "string" && Buffer.byteLength(field) > MESSAGE_BYTES)) throw fail("RUNTIME_PROTOCOL_INVALID");
   if (event?.known !== true || !EVENT_TYPES.has(event.type)) return null;
   if (!["warning", "error", "account_backoff", "account_unavailable", "rate_limits"].includes(event.type)
     && !id(event.sessionId ?? event.threadId)) throw fail("RUNTIME_PROTOCOL_INVALID");
@@ -262,7 +276,9 @@ function runtimeHandleV1(raw, expectedBinding, { onViolation = () => {}, onCapab
     if (IDENTITY_FENCED_METHODS.has(method)) raw.host?.assertRuntimeIdentityCurrent?.();
     // Model-only observers and dispatch fences stay local to this call; they
     // must never be serialized into a Runtime or provider RPC.
-    const { signal, onText, onProgress, assertCurrent, withTurnSendGuard, ...payload } = input || {};
+    const { signal, onText, onProgress, assertCurrent, withTurnSendGuard, prepareReview, ...payload } = input || {};
+    if (prepareReview !== undefined && (binding.runtime !== "opencode" || method !== "generateModelOnly"
+      || typeof prepareReview !== "function" || typeof assertCurrent !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
     if (onText !== undefined && (method !== "generateModelOnly" || typeof onText !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
     if (onProgress !== undefined && (method !== "generateModelOnly" || typeof onProgress !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
     if (assertCurrent !== undefined && (method !== "generateModelOnly" || typeof assertCurrent !== "function")) throw fail("RUNTIME_PROTOCOL_INVALID");
@@ -294,6 +310,13 @@ function runtimeHandleV1(raw, expectedBinding, { onViolation = () => {}, onCapab
       if (typeof text !== "string") throw fail("RUNTIME_PROTOCOL_INVALID");
       onText(data(text, 64 * 1024));
     });
+    let prepared = false;
+    const review = prepareReview && (window => {
+      fence();
+      if (prepared) throw fail("RUNTIME_PROTOCOL_INVALID");
+      prepared = true;
+      return prepareReview(Number.isSafeInteger(window) && window > 0 ? window : null);
+    });
     const guard = withTurnSendGuard && ((phase, submit, guardSignal) => withTurnSendGuard(phase, () => {
       assertAlive();
       if (!observing || signal?.aborted) throw fail("RUNTIME_HANDLE_TERMINATED");
@@ -303,6 +326,7 @@ function runtimeHandleV1(raw, expectedBinding, { onViolation = () => {}, onCapab
     try {
       if (ACCOUNT_STATE_WRITES.has(method)) invalidateReads();
       const invoke = () => raw[nativeMethod(method)]({ ...checked, ...(signal ? { signal } : {}),
+        ...(review ? { prepareReview: review } : {}),
         ...(onProgress ? { onProgress: () => { if (observing && alive && !signal?.aborted) onProgress(); } } : {}),
         ...(observer ? { onText: observer } : {}), ...(fence ? { assertCurrent: fence } : {}),
         ...(guard ? { withTurnSendGuard: guard } : {}) }, preparedObserver);

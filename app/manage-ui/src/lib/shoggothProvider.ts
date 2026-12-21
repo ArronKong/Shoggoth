@@ -1,4 +1,20 @@
-import type { ShoggothProviderConfiguration, ShoggothProviderSnapshot } from "../types";
+import type { CustomEndpoint, ShoggothProviderConfiguration, ShoggothProviderSnapshot } from "../types";
+
+export function endpointDefaults(raw: string, endpoints: CustomEndpoint[]) {
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { return { id: "", name: "" }; }
+  if (!["http:", "https:"].includes(url.protocol) || !url.host) return { id: "", name: "" };
+  const host = url.host;
+  const base = host.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase().slice(0, 120) || "custom-endpoint";
+  const ids = new Set(endpoints.map(endpoint => endpoint.id));
+  const names = new Set(endpoints.map(endpoint => endpoint.name));
+  let id = base, name = host;
+  for (let n = 2; ids.has(id) || names.has(name); n++) {
+    id = `${base}-${n}`;
+    name = `${host} ${n}`;
+  }
+  return { id, name };
+}
 
 export function providerOperationId(prefix: string): string {
   return `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;

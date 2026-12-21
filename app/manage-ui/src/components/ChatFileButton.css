@@ -47,9 +47,8 @@ button.chat-att-chip__open { cursor: pointer; }
 .chat-att-chip--file .chat-att-x {
   position: static; inset: auto; display: inline-flex; align-items: center; justify-content: center;
   flex: 0 0 24px; width: 24px; height: 24px; margin-right: 10px;
-  background: transparent; color: inherit; font-size: 14px; line-height: 1;
+  background: transparent; color: inherit;
 }
-.chat-att-chip--file .chat-att-x > span { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
 .chat-att-chip--file .chat-att-x:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 @media (prefers-reduced-motion: reduce) {
   .chat-file-button, .chat-att-chip.chat-att-chip--file { transition: none; }

@@ -1,5 +1,5 @@
 .chat-think-fast-menu { position: relative; display: inline-flex; min-width: 0; }
-.chat-pill--think-fast { display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer; white-space: nowrap; }
+.chat-pill--think-fast { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 0; cursor: pointer; white-space: nowrap; }
 .chat-pill--think-fast:disabled { cursor: default; opacity: 0.45; }
 
 /* Slider and controls from Figma 308:15287 / 309:16239. */
@@ -44,11 +44,11 @@
   min-width: 0;
 }
 
-.think-fast-menu__brain {
+.think-fast-menu__brain,
+.chat-pill--think-fast__icon .think-fast-menu__brain {
   flex: none;
   width: 15px;
   height: 15px;
-  color: var(--chat-text, currentColor);
 }
 
 /* 与 composer 脸面 .chat-pill 文案一致（ChatPage.css .chat-composer__bar .chat-pill） */
@@ -78,6 +78,7 @@
   cursor: pointer;
 }
 /* Figma 原版闪电 11×13 */
+.chat-pill--think-fast__icon.chat-pill--think-fast__bolt svg,
 .think-fast-menu__fast-btn svg { width: 11px; height: 13px; display: block; }
 .think-fast-menu__fast-btn:hover { opacity: .75; }
 .think-fast-menu__fast-btn.is-on { opacity: 1; }
@@ -163,22 +164,20 @@
   .think-fast-menu__slider .think-fast-menu__thumb-fill { transform: none; transition: none; }
 }
 
-/* Keep the original bolt shape in the face, with its own motion layer. */
-.chat-composer__bar .chat-pill--think.chat-pill--think-fast.is-fast,
-:root[data-theme="dark"] .chat-composer__bar .chat-pill--think.chat-pill--think-fast.is-fast {
-  background-image: none;
-}
-.chat-pill--think-fast { position: relative; }
-.chat-pill--think-fast__bolt {
-  position: absolute;
-  left: 9px;
-  top: 50%;
+/* 两种状态共用同一个图标位。普通工具栏已预留左内边距，沉浸模式由 flex 排布。 */
+.chat-pill--think-fast__icon {
+  flex: none;
   width: 15px;
   height: 15px;
   display: grid;
   place-items: center;
-  transform: translateY(-50%);
   pointer-events: none;
+}
+.chat-composer__bar .chat-pill--think-fast__icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .chat-pill--think-fast__bolt svg,
 .think-fast-menu__fast-btn svg {

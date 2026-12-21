@@ -1,5 +1,6 @@
 "use strict";
 const { serviceError } = require("./security");
+const { setTimeout: delay } = require("node:timers/promises");
 const { createHash } = require("node:crypto");
 const { localDate, needsCurrentSources, maySearch } = require("../core/companion-search");
 const { publicUrl } = require("./web-service");
@@ -26,13 +27,14 @@ function validResponse(method, value) {
 const normalize = text => text.normalize("NFKC").trim().toLowerCase();
 const homeLabels = ["主页", "首页", "主页面", "回到主页", "返回首页", "home", "go to home page"];
 const alternateLabels = target => /^(?:主页|首页|home)$/iu.test(target) ? homeLabels : undefined;
-function findApplication(system, name) {
-  const catalog = system.companionApplications();
+async function findApplication(system, name, signal) {
+  const catalog = await system.companionApplications();
+  signal.throwIfAborted();
   const key = normalize(name);
   const exact = catalog.filter(a => normalize(a.id) === key || normalize(a.name) === key);
   if (exact.length) return exact.length === 1 ? exact[0] : null;
   // Never launch a unique partial match. Accept an exact localized name only.
-  const id = system.companionAlias?.(key);
+  const id = await system.companionAlias?.(key);
   return catalog.find(a => a.id === id) ?? null;
 }
 function candidates(snapshot, label) {
@@ -110,9 +112,25 @@ function resolveStep(step, snapshot, bounds) {
 // The enabled desktop session authorizes one batch at a time. The model
 // cannot choose a window ID, permission, operation ID or driver session.
 function createDirect({ products, sessions, transcripts, target, config, memory, permissions, secrets, computer, system, webService, secretMediaBinary }) {
-  let resolved;
+  let resolved, resolving;
   const grants = new Map(), seen = new Map();
   const authorize = (profileId, name) => permissions.authorize({ name, profileId, profile: products.getAgentProfile(profileId) });
+  function access(profileId) {
+    const pref = config.readCompanionAccess(), direct = pref.direct;
+    if (!pref.enabled || !validOptions(direct) || !direct.enabled || direct.agent !== pref.agent
+      || JSON.parse(pref.agent)?.[1] !== profileId || pref.realtime !== direct.model) fail("COMPANION_STALE");
+    return pref;
+  }
+  function warm(profileId) {
+    // A read-only hint from an existing voice session or a validated frame.
+    // Neither a failed scan nor a denied optional permission may delay speech.
+    if (!system?.needsCompanionCatalog?.()) return;
+    try {
+      access(profileId);
+      authorize(profileId, "system_application_search");
+      void system.companionApplications().catch(() => {});
+    } catch { /* A direct request checks consent again. */ }
+  }
   function authorized(record) {
     const grant = grants.get(record.workRunId);
     if (!grant || record.profileId !== grant.profileId || record.allowedApplications.length !== 1
@@ -140,10 +158,8 @@ function createDirect({ products, sessions, transcripts, target, config, memory,
       if (!session || session.sessionKey !== sessionKey) fail("COMPANION_STALE");
       const binding = target(profileId, sessionKey);
       if (binding.agentId !== agentId || binding.fingerprint !== fingerprint) fail("COMPANION_STALE");
-      const pref = config.readCompanionAccess(), direct = pref.direct;
-      if (!pref.enabled || !validOptions(direct) || !direct.enabled || direct.agent !== pref.agent
-        || JSON.parse(pref.agent)?.[1] !== profileId || pref.realtime !== model || direct.model !== model
-        || (lookup && !online && !pref.share)) {
+      const pref = access(profileId);
+      if (pref.realtime !== model || (lookup && !online && !pref.share)) {
         fail("COMPANION_STALE");
       }
       return session;
@@ -212,14 +228,29 @@ function createDirect({ products, sessions, transcripts, target, config, memory,
     check();
     const now = Date.now();
     for (const [key, at] of seen) if (now - at > 600_000) seen.delete(key);
-    if (seen.has(operationId) || seen.size >= 1024 || grants.size) fail("COMPANION_BUSY");
+    if (seen.has(operationId) || seen.size >= 1024 || grants.size || (resolving && !resolving.aborted)) fail("COMPANION_BUSY");
     // Bind the local resolution to the exact request and window.
     const digest = batch => createHash("sha256")
       .update(JSON.stringify([profileId, agentId, sessionKey, fingerprint, model, question, batch])).digest("hex");
     if (resolve) {
       authorize(profileId, "system_application_search");
       if (!system?.companionApplications) fail("COMPANION_UNAVAILABLE");
-      const app = findApplication(system, plan.app);
+      // Never allow a late catalog result to replace a newer grant. The
+      // underlying read can be shared, but each request has its own lifetime.
+      resolving = deadline;
+      resolved = undefined;
+      const cancelled = Promise.withResolvers();
+      const abort = () => cancelled.reject(serviceError("COMPANION_CANCELED", "Companion action canceled"));
+      deadline.addEventListener("abort", abort, { once: true });
+      let app;
+      try {
+        app = await Promise.race([findApplication(system, plan.app, deadline), cancelled.promise]);
+        check();
+        authorize(profileId, "system_application_search");
+      } finally {
+        deadline.removeEventListener("abort", abort);
+        if (resolving === deadline) resolving = undefined;
+      }
       if (!app || !application(app)) return null;
       const captured = params.focus;
       if (captured !== undefined && (!only(captured, ["id", "pid", "windowId"]) || !string(captured.id, 256)
@@ -290,8 +321,11 @@ function createDirect({ products, sessions, transcripts, target, config, memory,
         }
         if (step.action === "launch") {
           if (!system) return result("unavailable");
-          pending = true;
-          await system.launch({ bundleId: plan.app });
+          await system.launch({ bundleId: plan.app }, () => {
+            checkGrant();
+            if (Date.now() > expires) fail("COMPANION_STALE");
+            pending = true;
+          }, deadline);
           pending = false; completed++; changed = true;
           continue;
         }
@@ -323,9 +357,18 @@ function createDirect({ products, sessions, transcripts, target, config, memory,
           window = { ...focus, bounds: verified.bounds };
           snap = verified.snapshot;
         } else {
-          const { windows } = await computer.windowList({ ...common, onScreenOnly: true });
-          const choices = windows.filter(w => w.onScreen && (!plan.window || appLabel || w.title === plan.window)
-            && (!focus || (w.windowId === focus.windowId && w.pid === focus.pid)));
+          // A launch can finish before its first window exists. Retry only
+          // the read. Never repeat a key, relax the owner or switch windows.
+          let choices;
+          const waits = completed === 1 && plan.steps[0].action === "launch" && !window ? [0, 80, 160, 320, 600] : [0];
+          for (const ms of waits) {
+            if (ms) await delay(ms, undefined, { signal: deadline });
+            checkGrant();
+            const { windows } = await computer.windowList({ ...common, onScreenOnly: true });
+            choices = windows.filter(w => w.onScreen && (!plan.window || appLabel || w.title === plan.window)
+              && (!focus || (w.windowId === focus.windowId && w.pid === focus.pid)));
+            if (choices.length) break;
+          }
           if (focus && !choices.length) return result("changed");
           if (choices.length !== 1) return result(choices.length ? "ambiguous" : "unavailable");
           const next = choices[0];
@@ -378,7 +421,7 @@ function createDirect({ products, sessions, transcripts, target, config, memory,
       if (common) await computer.closeSession(common).catch(() => {});
     }
   }
-  return { handle, authorized };
+  return { handle, authorized, warm, close() { system?.closeCompanionCatalog?.(); } };
 }
 
 module.exports = { createDirect, validResponse, methods };

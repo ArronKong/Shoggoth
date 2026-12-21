@@ -16,7 +16,9 @@ const {
   serviceError,
 } = require("./security");
 
-const MAX_CONTEXT_CONTENT_BYTES = 8 * 1024 * 1024;
+const { MEDIA_BYTES, ENVELOPE_BYTES } = require("./runtime-capacity");
+
+const MAX_CONTEXT_CONTENT_BYTES = MEDIA_BYTES + ENVELOPE_BYTES;
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");

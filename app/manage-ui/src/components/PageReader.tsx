@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { IconCheck, IconChevronDown } from "./ActionIcons";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useTranslation } from "react-i18next";
 import { EXPORT_STAMP_META, formatPageExportStamp } from "../../../page-kit/src/exportBrand";
@@ -6,6 +7,9 @@ import { connectPageSources, snapshotPageSources } from "../lib/pageLiveSources"
 import { checklistStoragePrefix, readChecklistProgress, recordChecklistChange } from "../lib/pageChecklistProgress";
 import { postTheme, renderPage, usePageFrame, usePageMetadata } from "../lib/pageArtifactPreview";
 import { PageReaderLayout, PagePinButton, PinnedReaderRefresh, type ReaderDialog } from "./PageReaderLayout";
+import type { ExcerptSource } from "../lib/chatExcerpts";
+import PageSelectionTools, { type PageSelectionActions } from "./PageSelectionTools";
+import { PinnedReportSlot, readPageChat, type RegisterPinnedReport } from "./PinnedReportSlot";
 import styles from "./ChatPageArtifact.module.css";
 
 type ExportFormat = "html" | "jpg";
@@ -57,9 +61,7 @@ function PageVersionMenu({ title, revision, latest, first, onSelect, onOpen }: {
   return <Menu.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (next) onOpen(); }}>
     <Menu.Trigger className={`${styles.versionHeading} ${styles.versionTrigger}`} aria-label={`${title} v${revision} · ${label}`}>
       {heading}
-      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
-        <path d="m3 4.5 3 3 3-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      <IconChevronDown size={12} />
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Positioner align="start" sideOffset={8} collisionPadding={12} className={styles.versionPositioner}>
@@ -73,7 +75,7 @@ function PageVersionMenu({ title, revision, latest, first, onSelect, onOpen }: {
                 <span>v{version}</span>
                 {unavailable ? <small>{t("chat.pageArtifact.versionNotSaved")}</small>
                   : version === latest && <small>{t("chat.pageArtifact.latestVersion")}</small>}
-                <Menu.RadioItemIndicator className={styles.versionCheck} aria-hidden="true">✓</Menu.RadioItemIndicator>
+                <Menu.RadioItemIndicator className={styles.versionCheck} aria-hidden="true"><IconCheck size={14} /></Menu.RadioItemIndicator>
               </Menu.RadioItem>;
             })}
           </Menu.RadioGroup>
@@ -83,9 +85,12 @@ function PageVersionMenu({ title, revision, latest, first, onSelect, onOpen }: {
   </Menu.Root>;
 }
 
-export default function PageReader({ pageId, title: fallbackTitle, entryRevision, dialog }: {
+export default function PageReader({ pageId, title: fallbackTitle, entryRevision, dialog, excerptSource, onAsk, onAdded, onReaderScroll,
+  backgroundTasks, onOpenBackgroundChat, registerChat, children }: {
   pageId: string; title: string; entryRevision?: number; dialog?: ReaderDialog;
-}) {
+  registerChat?: RegisterPinnedReport;
+  excerptSource?: ExcerptSource; children?: ReactNode;
+} & Partial<PageSelectionActions>) {
   const { t } = useTranslation();
   const active = dialog?.open ?? true;
   const metadata = usePageMetadata(pageId, "reader", active);
@@ -107,6 +112,26 @@ export default function PageReader({ pageId, title: fallbackTitle, entryRevision
   const readerRevision = rendered?.revision ?? target ?? metadata.data?.revision;
   const latest = Math.max(metadata.data?.revision ?? 0, readerRevision ?? 0);
 
+  // A version chosen in the reader may have a different publication event
+  // from the chat card that opened it. Never reuse another revision's offsets.
+  const otherRevision = !!(entryRevision && readerRevision && readerRevision !== entryRevision);
+  const [resolved, setResolved] = useState<{ url: string; source: ExcerptSource }>();
+  const scope = excerptSource?.scope;
+  useLayoutEffect(() => {
+    if (!otherRevision || !scope || !readerRevision || !readerUrl || readyReaderUrl !== readerUrl) return;
+    const controller = new AbortController();
+    void readPageChat(pageId, readerRevision, controller.signal).catch(() => undefined).then(chat => {
+      if (controller.signal.aborted) return;
+      const source = chat?.sessionKey === scope
+        ? { scope, eventId: chat.eventId, part: chat.part, background: true }
+        : { scope, eventId: `page:${pageId}:${readerRevision}`, part: 0, background: false };
+      setResolved({ url: readerUrl, source });
+    });
+    return () => controller.abort();
+  }, [otherRevision, scope, pageId, readerRevision, readerUrl, readyReaderUrl]);
+  const source = !otherRevision ? excerptSource
+    : resolved && resolved.url === readerUrl && resolved.source.scope === scope ? resolved.source : undefined;
+
   const live = useRef<ReturnType<typeof connectPageSources> | null>(null);
   const bindings = rendered?.dataSources;
   const current = metadata.data?.revision === readerRevision;
@@ -123,6 +148,7 @@ export default function PageReader({ pageId, title: fallbackTitle, entryRevision
 
   useLayoutEffect(() => {
     setExportError(null);
+    setReadyReaderUrl(undefined);
     return () => jpgExport.current?.abort();
   }, [readerUrl]);
 
@@ -240,6 +266,14 @@ export default function PageReader({ pageId, title: fallbackTitle, entryRevision
           {frame && "error" in frame ? frame.error || unavailable : t("common.loading")}
         </div>
       )}
+      {dialog && source && onAdded && readerUrl && readerUrl === readyReaderUrl &&
+        <PageSelectionTools key={JSON.stringify([readerUrl, source.scope, source.eventId, source.part])}
+          frame={readerRef} source={source} onAsk={onAsk} onAdded={onAdded} onReaderScroll={onReaderScroll}
+          backgroundTasks={backgroundTasks} onOpenBackgroundChat={onOpenBackgroundChat} />}
+      {!dialog && registerChat && readerRevision && readerUrl && readerUrl === readyReaderUrl &&
+        <PinnedReportSlot pageId={pageId} title={title} revision={readerRevision}
+          frame={readerRef} register={registerChat} />}
+      {children}
     </>
   );
 

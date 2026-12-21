@@ -2,7 +2,11 @@
 const crypto = require("node:crypto");
 const { unknownRuntimeContextUsage } = require("./runtime-context-usage");
 const { acpData, acpId: id, acpPlain: plain } = require("./runtime-acp-ledger");
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES } = require("./runtime-capacity");
+const { contextToolContent } = require("./context-tool-content");
+const { safeSnapshot } = require("./codex-event-snapshot");
 const { serviceError } = require("./security");
+const textBytes = new WeakMap();
 const fail = () => { throw serviceError("RUNTIME_PROTOCOL_INVALID", "ACP update is invalid"); };
 const string = (v, max = 512 * 1024) => typeof v === "string" && v.isWellFormed() && !v.includes("\0") && Buffer.byteLength(v) <= max;
 const integer = v => Number.isSafeInteger(v) && v >= 0;
@@ -113,6 +117,9 @@ function segment(turn, kind, nativeId) {
 }
 const boundary = turn => { delete turn.segments.openKind; delete turn.segments.openId; };
 function snapshot(value) { return JSON.parse(JSON.stringify(acpData(value, 64 * 1024))); }
+function toolSnapshot(value, limit) {
+  return safeSnapshot(acpData(value, limit), { maxSnapshotBytes: 64 * 1024 });
+}
 function sealContent(session, turn) {
   if (!turn || !["reasoning", "agentMessage"].includes(turn.segments.openKind)) return [];
   const item = turn.items.find(v => v.id === turn.segments.openId);
@@ -168,7 +175,11 @@ function projectUpdate(session, turn, update, now = Date.now()) {
   }
   if (!turn) return { diagnostic: true, events: [] };
   if (["agent_message_chunk", "agent_thought_chunk", "user_message_chunk"].includes(kind)) {
-    if (!plain(update.content) || update.content.type !== "text" || !string(update.content.text)) fail();
+    if (!plain(update.content) || update.content.type !== "text" || !string(update.content.text, MESSAGE_BYTES)
+      || (update.messageId != null && !id(update.messageId))) fail();
+    // loadSession may replay years of text without operation markers.
+    // A local ledger already owns this history. Never merge or echo it.
+    if (turn.skipReplayText) return { events: [] };
     const itemKind = kind === "agent_message_chunk" ? "agentMessage" : kind === "agent_thought_chunk" ? "reasoning" : "userMessage";
     const prior = turn.segments.openKind !== itemKind || update.messageId != null && turn.segments.openId !== update.messageId ? sealContent(session, turn) : [];
     const itemId = segment(turn, itemKind, update.messageId ?? undefined);
@@ -180,10 +191,15 @@ function projectUpdate(session, turn, update, now = Date.now()) {
           : { id: itemId, type: itemKind, text: "", phase: "final_answer" };
       turn.items.push(item);
     }
+    const added = Buffer.byteLength(update.content.text);
+    const next = (textBytes.get(item) || 0) + added, total = (textBytes.get(turn) || 0) + added;
+    if (next > MESSAGE_BYTES || total > LARGE_RESULT_BYTES) {
+      throw serviceError("RUNTIME_OUTPUT_LIMIT_EXCEEDED", "ACP message exceeds its limit");
+    }
+    textBytes.set(item, next); textBytes.set(turn, total);
     if (itemKind === "reasoning") item.content[0] += update.content.text;
     else if (itemKind === "userMessage") item.content[0].text += update.content.text;
     else item.text += update.content.text;
-    acpData(turn.items);
     return { boundary: prior.length > 0, events: [...prior, ...(itemKind === "userMessage" ? [] : [{ ...base,
       type: itemKind === "reasoning" ? "reasoning_delta" : "text_delta", itemId, delta: update.content.text }])] };
   }
@@ -201,12 +217,13 @@ function projectUpdate(session, turn, update, now = Date.now()) {
         arguments: null, status: "pending", success: null, contentItems: null }; turn.items.push(item);
     }
     if (update.title) item.tool = update.title;
-    if (update.rawInput !== undefined) item.arguments = snapshot(update.rawInput);
+    if (update.rawInput !== undefined) item.arguments = toolSnapshot(update.rawInput, MESSAGE_BYTES);
     const previouslyCompleted = item.status === "completed" || item.status === "failed";
     if (update.status && (!previouslyCompleted || ["completed", "failed"].includes(update.status))) item.status = update.status;
     const completed = item.status === "completed" || item.status === "failed";
+    const output = update.rawOutput ?? update.content;
     if (completed) { item.success = item.status === "completed";
-      if (update.rawOutput !== undefined || update.content !== undefined) item.contentItems = snapshot(update.rawOutput ?? update.content); }
+      if (output !== undefined) item.contentItems = toolSnapshot(output, MEDIA_BYTES); }
     const tool = { name: item.tool, kind: update.kind || "other", status: item.status,
       ...(item.arguments !== null ? { input: item.arguments } : {}),
       ...(completed ? { success: item.success, output: item.contentItems } : {}) };
@@ -214,7 +231,11 @@ function projectUpdate(session, turn, update, now = Date.now()) {
     const type = completed ? turn.segments[resultKey] ? "tool_update" : "tool_result"
       : kind === "tool_call" && !turn.segments[startKey] ? "tool_start" : "tool_update";
     turn.segments[startKey] = true; if (completed) turn.segments[resultKey] = true;
-    return { boundary: true, events: [...prior, { ...base, type, itemId, toolCallId: itemId, tool }] };
+    const original = turn.replayOnly || type === "tool_update" ? {} : contextToolContent({
+      ...(update.rawInput !== undefined ? { input: update.rawInput } : {}),
+      ...(completed && output !== undefined ? { output } : {}),
+    });
+    return { boundary: true, events: [...prior, { ...base, type, itemId, toolCallId: itemId, tool, ...original }] };
   }
   if (kind === "plan") {
     if (!Array.isArray(update.entries) || update.entries.length > 256 || !update.entries.every(v => plain(v)

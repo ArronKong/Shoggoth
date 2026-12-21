@@ -131,14 +131,28 @@ function recoverInterruptedPrivateFile(target, options = {}) {
   }
   const tempPath = `${target}.tmp`;
   const tempStat = statIfExists(fileSystem, tempPath);
+  // A caller replaying a durable journal may know the exact old and new
+  // bytes. With no such evidence a post-rename backup remains ambiguous.
+  const replacement = options.replacement;
+  function matches(file, stat, expected, hashes) {
+    if (stat.nlink !== 1 || stat.size > (hashes ? options.maxBytes ?? 0 : Buffer.byteLength(expected))) return false;
+    const bytes = readPrivateFile(file, { fs: fileSystem, maxBytes: stat.size });
+    return hashes ? hashes.has(crypto.createHash("sha256").update(bytes).digest("hex")) : bytes.equals(Buffer.from(expected));
+  }
   if (names.length === 0) {
     if (!tempStat) return "none";
     // 固定 temp 从未成为公开 target；只有私有单 link 普通文件才可判定为未提交事务。
     validatePrivateStat(tempStat, tempPath);
+    // Power loss can leave an empty file or an incomplete UTF-8 sequence
+    // before the first fsync. Compare the byte prefix that actually exists.
+    if (replacement && !matches(tempPath, tempStat, Buffer.from(replacement.after).subarray(0, tempStat.size))) {
+      return "uncertain";
+    }
     fileSystem.unlinkSync(tempPath);
     fsyncPrivateParent(parent, fileSystem);
     return "discarded";
   }
+  if (replacement && tempStat && !matches(tempPath, tempStat, replacement.after)) return "uncertain";
   const backupPath = path.join(parent, names[0]);
   const targetStat = statIfExists(fileSystem, target);
   const backupStat = statIfExists(fileSystem, backupPath);
@@ -150,7 +164,18 @@ function recoverInterruptedPrivateFile(target, options = {}) {
   }
   if (targetStat.dev !== backupStat.dev || targetStat.ino !== backupStat.ino
     || targetStat.nlink !== 2 || backupStat.nlink !== 2) {
-    return "uncertain";
+    if (!replacement || tempStat || targetStat.dev !== backupStat.dev
+      || !matches(backupPath, backupStat, replacement.before, replacement.beforeHashes)
+      || !matches(target, targetStat, replacement.after)) return "uncertain";
+    const unchanged = (file, stat) => {
+      const current = validatePrivateStat(fileSystem.lstatSync(file), file);
+      return ["dev", "ino", "size", "mtimeMs", "ctimeMs"].every(key => current[key] === stat[key]);
+    };
+    if (!unchanged(target, targetStat) || !unchanged(backupPath, backupStat)) return "uncertain";
+    fsyncPrivateParent(parent, fileSystem);
+    fileSystem.unlinkSync(backupPath);
+    fsyncPrivateParent(parent, fileSystem);
+    return "recovered";
   }
   if (tempStat) validatePrivateStat(tempStat, tempPath);
   fileSystem.unlinkSync(backupPath);
