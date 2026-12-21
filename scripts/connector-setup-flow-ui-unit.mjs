@@ -4,11 +4,12 @@ import vm from 'node:vm';
 import {createRequire} from 'node:module';
 import ts from '../app/manage-ui/node_modules/typescript/lib/typescript.js';
 const require=createRequire(new URL('../app/manage-ui/package.json',import.meta.url));
+const actionIcons=createRequire(import.meta.url)('./helpers/load-action-icons.cjs');
 const React=require('react'),Renderer=require('react-test-renderer');
 function load(relative,extra={},globals={}) {
  const module={exports:{}};
  const compiled=ts.transpileModule(fs.readFileSync(new URL(relative,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
- vm.runInNewContext(compiled,{module,exports:module.exports,AbortController,Event,...globals,require:name=>name in extra?extra[name]:name.endsWith('.module.css')?{__esModule:true,default:{}}:name==='react-i18next'?{useTranslation:()=>({t:key=>key})}:require(name)});
+ vm.runInNewContext(compiled,{module,exports:module.exports,AbortController,Event,...globals,require:name=>name in extra?extra[name]:name==='./ActionIcons'?actionIcons:name.endsWith('.module.css')?{__esModule:true,default:{}}:name==='react-i18next'?{useTranslation:()=>({t:key=>key})}:require(name)});
  return module.exports;
 }
 let calls=0,reject=false,signals=[];

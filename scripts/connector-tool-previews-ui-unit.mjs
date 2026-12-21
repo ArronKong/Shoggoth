@@ -5,13 +5,14 @@ import { createRequire } from "node:module";
 import { loadConnectorAddButton, loadConnectorDetails } from "./fixtures/connector-details-ui.mjs";
 
 const require = createRequire(new URL("../app/manage-ui/package.json", import.meta.url));
+const actionIcons = createRequire(import.meta.url)("./helpers/load-action-icons.cjs");
 const React = require("react"), Renderer = require("react-test-renderer"), ts = require("typescript"), i18next = require("i18next");
 function load(file, imports = {}) {
   const module = { exports: {} }, localRequire = createRequire(new URL(file, import.meta.url));
   const js = ts.transpileModule(fs.readFileSync(new URL(file, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
-  vm.runInNewContext(js, { module, exports: module.exports, AbortController, URL, setInterval, clearInterval, setTimeout, clearTimeout, require: name => name in imports ? imports[name] : name.endsWith(".module.css") ? { __esModule: true, default: {} } : name.startsWith(".") ? localRequire(name) : require(name) });
+  vm.runInNewContext(js, { module, exports: module.exports, AbortController, URL, setInterval, clearInterval, setTimeout, clearTimeout, require: name => name in imports ? imports[name] : name === "./ActionIcons" ? actionIcons : name.endsWith(".module.css") ? { __esModule: true, default: {} } : name.startsWith(".") ? localRequire(name) : require(name) });
   return module.exports;
 }
 const previewModule = load("../app/manage-ui/src/lib/connectorToolPreviews.ts");

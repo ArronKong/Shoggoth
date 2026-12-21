@@ -51,7 +51,9 @@ app.whenReady().then(async () => {
         }
         const dropped = req.method === "POST" && dropAfterAccept; if (dropped) dropAfterAccept = false;
         const upstream = new URL(req.url, sourceUnavailable ? unsupportedWeb.url : web.url);
-        const forward = http.request(upstream, { method: req.method, headers: req.headers }, response => {
+        const forwardHeaders = { ...req.headers, host: upstream.host };
+        if (forwardHeaders.origin) forwardHeaders.origin = upstream.origin;
+        const forward = http.request(upstream, { method: req.method, headers: forwardHeaders }, response => {
           if (dropped) { response.resume(); response.on("end", () => {
             // Truncate a response after its headers: Chromium may transparently
             // retry a reused socket that closes before any response headers.

@@ -19,6 +19,7 @@ function load(relative, stubs = {}, globals = {}) {
     if (name in stubs) return stubs[name];
     if (name === "../gatewayErrors.en") return load("app/manage-ui/src/i18n/gatewayErrors.en.ts");
     if (name === "../productToolLabels") return load("app/manage-ui/src/i18n/productToolLabels.ts");
+    if (name === "../dashboardDesignResources") return load("app/manage-ui/src/i18n/dashboardDesignResources.ts");
     return require(name);
   }, AbortController, ...globals });
   return module.exports;

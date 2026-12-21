@@ -64,7 +64,10 @@ app.whenReady().then(async () => {
         const dropped = req.method === "POST" && control?.dropAfterAccept; if (dropped) control.dropAfterAccept = false;
         const held = req.method === "GET" && control?.holdNextRead;
         if (held) { control.holdNextRead = null; control.readHeld = true; }
-        const forward = http.request(new URL(req.url, web.url), { method: req.method, headers: req.headers }, response => {
+        const upstream = new URL(req.url, web.url);
+        const forwardHeaders = { ...req.headers, host: upstream.host };
+        if (forwardHeaders.origin) forwardHeaders.origin = upstream.origin;
+        const forward = http.request(upstream, { method: req.method, headers: forwardHeaders }, response => {
           if (dropped) { response.resume(); response.on("end", () => { res.writeHead(202, { "content-type": "application/json", "content-length": "4096" }); res.write("{"); setTimeout(() => res.destroy(), 40); }); return; }
           if (held) { const chunks = []; response.on("data", value => chunks.push(value)); response.on("end", async () => {
             await held.promise; if (!res.destroyed) { res.writeHead(response.statusCode, response.headers); res.end(Buffer.concat(chunks)); }

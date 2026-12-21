@@ -3,6 +3,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 
 const require = createRequire(new URL("../../app/manage-ui/package.json", import.meta.url));
+const actionIcons = createRequire(import.meta.url)("../helpers/load-action-icons.cjs");
 const ts = require("typescript");
 const compileComponent = name => ts.transpileModule(fs.readFileSync(new URL(`../../app/manage-ui/src/components/${name}.tsx`, import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -24,6 +25,7 @@ function loadComponent(compiled, t) {
   const module = { exports: {} };
   vm.runInNewContext(compiled, { module, exports: module.exports, require: name => {
     if (name === "react-i18next") return { useTranslation: () => ({ t }) };
+    if (name === "./ActionIcons") return actionIcons;
     if (name.endsWith(".module.css")) return { __esModule: true, default: {} };
     return require(name);
   } });
