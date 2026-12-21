@@ -2,6 +2,8 @@
   "shoggoth-work-run-coordinator-unit.cjs",
   "screen-companion-smoke.cjs",
   "codex-rollout-terminal-unit.cjs",
+  "codex-image-capacity-unit.cjs",
+  "runtime-message-capacity-unit.cjs",
   "chat-reliability-admission-unit.cjs",
   "cron-report-index-unit.cjs",
   "codex-desktop-discovery-cache-unit.cjs",

@@ -1,3 +1,4 @@
+import { IconClose } from "./ActionIcons";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import styles from "./ChatStatusNotice.module.css";
@@ -25,9 +26,7 @@ export default function ChatStatusNotice({ title, children, action, onDismiss, t
         <strong>{title}</strong>
         {onDismiss && (
           <button type="button" className={styles.dismiss} aria-label={t("common.close")} title={t("common.close")} onClick={onDismiss}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
+            <IconClose size={14} />
           </button>
         )}
       </div>

@@ -1,4 +1,5 @@
 import React from "react";
+import chatPrivacy from "../../app/core/chat-privacy.json";
 import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import ChatPage from "../../app/manage-ui/src/pages/ChatPage";
@@ -27,6 +28,8 @@ const bindingId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 let contextWrites = 0;
 const nativeRejection = ["native-rejected", "native-rejected-immersive"].includes(scenario);
 const storageRejection = scenario.startsWith("storage-rejected-");
+// Keep coverage of the suspended path's REST rejection in its isolated page.
+if (scenario.startsWith("storage-rejected-rest")) chatPrivacy.enabled = true;
 const inspirationBuffered = ["inspiration-buffered", "inspiration-buffered-immersive"].includes(scenario);
 if (!["slash-order", "slash-order-error", "slash-order-uncertain", "slash-order-immersive", "slash-order-uncertain-immersive", "upstream-error", "upstream-error-immersive", "uncertain", "restored", "rejected", "ordinary", "newer", "started", "accepted-error", "accepted-uncertain", "stale-query", "reselect", "terminal-race", "terminal-timeout", "terminal-reload", "ordinary-upstream", "ordinary-receipt", "ordinary-buffered", "ordinary-buffered-immersive", "observer-idle", "observer-idle-pending", "native-approval", "native-approval-immersive", "observer-idle-terminal", "runtime-abort", "runtime-abort-immersive", "runtime-snapshot", "runtime-abort-pending", "silent-queue", "silent-queue-immersive"].includes(scenario)
   && !["observer-idle-immersive", "observer-idle-failed", "observer-idle-failed-immersive"].includes(scenario)
@@ -194,6 +197,11 @@ class FixtureSocket {
     }
     if (nativeStop && frame.method === "chat.abort") {
       stops.push(frame.params);
+      if (scenario === "native-stop-rejected" && stops.length === 1) {
+        setTimeout(() => this.emit({ type: "res", id: frame.id, ok: false,
+          error: { code: "WORK_RUN_CONTROL_MISMATCH", message: "Fixture rejected stop before dispatch" } }), 0);
+        return;
+      }
       if (scenario.startsWith("native-stop-lost") && !frame.params.observeOnly) {
         setTimeout(() => this.emit({ type: "res", id: frame.id, ok: false,
           error: { code: "SERVICE_UNAVAILABLE", message: "Fixture lost stop response", receiptUncertain: true } }), 0);
@@ -288,6 +296,8 @@ window.fetch = async (input, init) => {
     }
     payload = { text: JSON.parse(String(init?.body)).text, references: [], version: 1 };
   }
+  if (url.pathname === "/__api/group-chats") payload = { groups: [], enabled: true, internalSessions: [] };
+  if (["/__api/connectors/mcp/requests", "/__api/connectors/mcp/watch-connect"].includes(url.pathname)) payload = { items: [] };
   if (slashOrder && url.pathname === "/__api/chat/slash/exec") {
     return new Promise<Response>(reply => slashRequests.push({ body: JSON.parse(String(init?.body)), reply }));
   }
@@ -414,7 +424,7 @@ Object.assign(window, { runChatSendRecoveryFixture: async () => {
   if (nativeStop) {
     const stopBanner = () => document.querySelector('[data-testid="chat-stop-verification-notice"]');
     const stopButton = () => document.querySelector<HTMLButtonElement>(immersive
-      ? `button[title="${i18n.t("chat.stopGenerating")}"]` : ".chat-stop");
+      ? `[data-testid="immersive-chat"] button:is([title="${i18n.t("chat.stopGenerating")}"], [title="${i18n.t("chat.stopping")}"])` : ".chat-stop");
     if (reloaded) {
       await wait(() => stops.length > 0 && !stopBanner() && pending().length === 0, "read-only restored Stop check");
       check(stops.every(stop => stop.observeOnly === true && stop.idempotencyKey === originalOperation && stop.expectedBackendId === backend)
@@ -422,12 +432,51 @@ Object.assign(window, { runChatSendRecoveryFixture: async () => {
       return { scenario, backend, immersive, reloaded, originalStopChecked: true };
     }
     await wait(() => observed.length > 0 && stopButton() && !stopButton()!.disabled, "active original Stop button");
+    let firstNoticeMs: number | undefined;
+    const noticeObserver = new MutationObserver(() => {
+      if (stopBanner()) firstNoticeMs ??= performance.now() - started;
+    });
+    noticeObserver.observe(document.body, { childList: true, subtree: true });
+    const started = performance.now();
     stopButton()!.click();
-    await wait(() => stopBanner() && stops.some(stop => stop.observeOnly === true), "unconfirmed Stop retains its original pending action");
+    if (scenario === "native-stop-rejected") {
+      await wait(() => document.querySelector('[data-testid="chat-error-notice"]') && stopButton()?.disabled === false,
+        "definite stop rejection restores the control with a reason");
+      check(firstNoticeMs === undefined && pending()[0]?.idem === originalOperation && stops.length === 1
+        && JSON.parse(localStorage.getItem(stopKey) || "[]").length === 0
+        && document.body.innerText.includes(i18n.t("chat.stopTargetUnavailable")), "rejection lost the live turn or retried");
+      lookup = { ...lookup, run: { id: stopRunId, status: "canceled" } };
+      stopButton()!.click();
+      await wait(() => !stopButton() && !pending().length, "manual retry succeeds on immediate terminal response");
+      noticeObserver.disconnect();
+      check(firstNoticeMs === undefined && stops.filter(stop => !stop.observeOnly).length === 2
+        && !document.querySelector('[data-testid="chat-error-notice"]'), "successful retry left a stale error or replayed Stop");
+      return { scenario, backend, rejectedWithReason: true, retrySettled: true };
+    }
+    await wait(() => stops.some(stop => stop.observeOnly === true) && stopButton()?.querySelector(".ui-activity-indicator"),
+      "unconfirmed Stop shows progress on the original button");
     check(stops.filter(stop => !stop.observeOnly).length === 1
       && stops.every(stop => stop.sessionKey === key && stop.idempotencyKey === originalOperation && stop.expectedBackendId === backend)
       && pending()[0]?.idem === originalOperation && document.body.innerText.includes("原任务的消息")
-      && stopButton()?.disabled && sent.length === 0, "Stop lost its original state, history or controls");
+      && stopButton()?.disabled && stopButton()?.getAttribute("aria-busy") === "true"
+      && firstNoticeMs === undefined && sent.length === 0, "Stop lost its original state, history or controls");
+    if (scenario.startsWith("native-stop-fast")) {
+      await setInput("保留这条草稿");
+      enter();
+      lookup = { ...lookup, run: { id: stopRunId, status: "canceled" } };
+      await wait(() => !stopButton() && pending().length === 0, "automatic verification settles without a manual check");
+      const settledMs = performance.now() - started;
+      check(settledMs < 5000, "automatic verification missed the quiet period");
+      await new Promise(resolve => setTimeout(resolve, 5250 - settledMs));
+      noticeObserver.disconnect();
+      check(firstNoticeMs === undefined && !stopBanner() && !document.querySelector(".chat-toast--error")
+        && input().value === "保留这条草稿" && stops.filter(stop => !stop.observeOnly).length === 1
+        && !sent.length, "normal Stop flashed a notice, left a stale timer or replayed the action");
+      return { scenario, backend, immersive, settledMs, noNotice: true };
+    }
+    await wait(stopBanner, "overdue Stop retains its original pending action");
+    noticeObserver.disconnect();
+    check(firstNoticeMs !== undefined && firstNoticeMs >= 5000, "Stop notice appeared too early");
     if (scenario.startsWith("native-stop-lost")) {
       check(JSON.parse(localStorage.getItem(stopKey) || "[]")[0]?.idempotencyKey === originalOperation, "Stop was not retained on lost response");
     } else {
@@ -436,7 +485,7 @@ Object.assign(window, { runChatSendRecoveryFixture: async () => {
       await wait(() => !stopBanner() && pending().length === 0, "exact durable Stop completion settles the original");
       check(stops.filter(stop => !stop.observeOnly).length === 1 && sent.length === 0, "Stop confirmation replayed an action");
     }
-    return { scenario, backend, immersive, pendingUntilTerminal: true, exactOriginalStop: true };
+    return { scenario, backend, immersive, firstNoticeMs, pendingUntilTerminal: true, exactOriginalStop: true };
   }
   if (storageRejection) {
     await setInput(originalText); enter();

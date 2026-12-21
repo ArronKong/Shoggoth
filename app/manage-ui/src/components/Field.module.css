@@ -117,12 +117,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.icon {
-  flex-shrink: 0;
-  color: var(--muted);
-  font-size: 0.7rem;
-  line-height: 1;
-}
+.icon, .indicator { display: inline-flex; flex: none; }
+.icon { color: var(--muted); }
+.trigger[data-popup-open] .icon { color: inherit; }
 .positioner {
   z-index: 300;
 }
@@ -172,10 +169,6 @@
 }
 .item[data-selected][data-disabled] {
   color: #b3b3b3;
-}
-.indicator {
-  flex-shrink: 0;
-  font-size: 0.8rem;
 }
 
 @keyframes fieldPopoverIn {

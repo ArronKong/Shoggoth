@@ -16,6 +16,7 @@ const { StringDecoder } = require("node:string_decoder");
 const { serviceError } = require("./security");
 const { classifyProviderLimit, providerRetryAfterMs } = require("./runtime-provider-errors");
 const { processOrOriginal } = require("../core/chat-secret-fallback");
+const { projectionFailureCode } = require("./model-projection-failure");
 const TARGETS = Object.freeze({
   chatgpt: "https://chatgpt.com/backend-api/codex/",
   "openai-api-key": "https://api.openai.com/v1/",
@@ -95,7 +96,9 @@ class ModelSecretGateway {
   constructor({ projection, provenance = null, disclosures = null, request, env = process.env,
     onDiagnostic = () => {}, getSearchResultWindow = () => undefined }) {
     this.getSearchResultWindow = getSearchResultWindow;
-    this.projection = projection; this.provenance = provenance; this.request = request;
+    // Explicit null selects transport only. Missing or broken protection
+    // dependencies must never implicitly switch an enabled session to it.
+    this.projection = projection; this.provenance = projection === null ? null : provenance; this.request = request;
     this.env = env; this.transport = null;
     this.disclosures = disclosures; this.onDiagnostic = onDiagnostic;
     this.routes = new Map(); this.inflight = new Set(); this.closed = false;
@@ -117,6 +120,13 @@ class ModelSecretGateway {
           const route = this.routes.get(req.url?.split("/", 2)[1]);
           const localProjection = route?.target === null || /\/(?:project|ready)$/u.test(req.url || "");
           const decided = ["SECRET_DISCLOSURE_CANCELED", "SECRET_DISCLOSURE_EXPIRED"].includes(error?.code);
+          if (this.projection === null) {
+            // A rejected transport or external session lease isn't a failed
+            // masking attempt. Never return the request or the local URL.
+            writeError(res, localProjection ? 503 : 400, "model_route_unavailable", "The local model route is unavailable.");
+            return;
+          }
+          if (localProjection) res.setHeader("x-shoggoth-projection-error", projectionFailureCode(error));
           writeError(res, localProjection && !decided ? 503 : 400, decided ? error.code : PROJECTION_UNAVAILABLE,
             decided ? "This model request was canceled or its confirmation expired." : "Local credential processing did not complete.");
         });
@@ -133,8 +143,8 @@ class ModelSecretGateway {
     });
     await this.starting;
   }
-  async bindLocal({ scope, assertCurrent = () => {}, validateRequest = async () => {} }) {
-    return this.bind({ scope, providerKind: "local-projection", assertCurrent, validateRequest });
+  async bindLocal({ scope, projectUserContext, assertCurrent = () => {}, validateRequest = async () => {} }) {
+    return this.bind({ scope, providerKind: "local-projection", projectUserContext, assertCurrent, validateRequest });
   }
   async bindLocalSessions({ resolveScope, assertCurrent = () => {} }) {
     if (typeof resolveScope !== "function") fail("SECRET_MODEL_ROUTE_UNSUPPORTED");
@@ -153,7 +163,7 @@ class ModelSecretGateway {
       return { routes: [cli, api], localKey };
     } catch (error) { cli.close(); throw error; }
   }
-  async bind({ scope, providerKind, resolveScope = null, assertCurrent = () => {}, validateRequest = async () => {}, grokMedia = null }) {
+  async bind({ scope, providerKind, projectUserContext, resolveScope = null, assertCurrent = () => {}, validateRequest = async () => {}, grokMedia = null }) {
     if ((!TARGETS[providerKind] && providerKind !== "local-projection")
       || resolveScope && !["local-projection", "grok-cli", "grok-api-key"].includes(providerKind)
       || !resolveScope && (!scope?.profileId || !scope?.sessionId)) fail("SECRET_MODEL_ROUTE_UNSUPPORTED");
@@ -161,7 +171,7 @@ class ModelSecretGateway {
     if (this.routes.size >= 4096) fail("SECRET_MODEL_ROUTE_CAPACITY");
     const token = crypto.randomBytes(32).toString("hex"), route = {
       scope: scope ? Object.freeze({ profileId: scope.profileId, sessionId: scope.sessionId }) : null, resolveScope,
-      target: TARGETS[providerKind] || null, grok: providerKind.startsWith("grok-"), assertCurrent, validateRequest, active: true, requests: new Set(), ready: false,
+      target: TARGETS[providerKind] || null, grok: providerKind.startsWith("grok-"), assertCurrent, validateRequest, projectUserContext, active: true, requests: new Set(), ready: false,
       grokMedia, videoJobs: providerKind === "grok-api-key" ? new Map() : null,
     };
     this.routes.set(token, route);
@@ -261,6 +271,13 @@ class ModelSecretGateway {
         requestScope = route.resolveScope(nativeSessionId);
         if (!requestScope?.profileId || !requestScope?.sessionId) fail("SECRET_MODEL_IDENTITY_UNAVAILABLE");
         requestScope = { ...requestScope }; input = input.payload;
+        // A recovered transport failure is otherwise invisible to the service.
+        // Never log the raw header, native session ID or request content.
+        const retry = /^([12]):([a-zA-Z0-9_]{1,64})$/u.exec(req.headers["x-shoggoth-projection-retry"] || "");
+        if (retry) {
+          const reason = projectionFailureCode({ code: retry[2] });
+          try { this.onDiagnostic({ reason: `projection_retry_${reason}`, attempt: Number(retry[1]), elapsedMs: 0 }); } catch {}
+        }
       } else if (route.resolveScope) {
         requestScope = route.resolveScope();
         if (!requestScope?.profileId || !requestScope?.sessionId) fail("SECRET_MODEL_IDENTITY_UNAVAILABLE");
@@ -270,7 +287,8 @@ class ModelSecretGateway {
         writeError(res, 404, "GROK_VIDEO_JOB_UNKNOWN", "No video with this request ID was submitted by this session.");
         return;
       }
-      if (!videoPoll && (!input || typeof input !== "object" || input.previous_response_id || input.conversation)) fail("SECRET_MODEL_REMOTE_CONTEXT_UNVERIFIED");
+      if (!videoPoll && (!input || typeof input !== "object" || Array.isArray(input))) fail("SECRET_MODEL_INPUT_INVALID");
+      if (this.projection !== null && !videoPoll && (input.previous_response_id || input.conversation)) fail("SECRET_MODEL_REMOTE_CONTEXT_UNVERIFIED");
       if (image && (typeof input.prompt !== "string" || !input.prompt.trim())) fail("SECRET_MODEL_INPUT_INVALID");
       const assertScopeCurrent = () => {
         assertCurrent();
@@ -288,9 +306,10 @@ class ModelSecretGateway {
             ...(match[2] === "images/edits" || videoStart ? { imageReferenceField: route.grok ? "url" : "image_url" } : {}),
             grokVideo: videoStart,
             ...(this.provenance ? { isTrustedOpaque: await this.provenance.verifier(requestScope) } : {}) });
-        // Codex search receives recent conversation items only after successful projection.
+        // Keep both ownership fences in transport-only mode. It performs no
+        // credential lookups, media processing, provenance checks or retries.
         for (let attempt = 0; ; attempt++) {
-          projected = search ? await project() : await processOrOriginal(project, input,
+          projected = this.projection === null ? input : search ? await project() : await processOrOriginal(project, input,
             { signal: controller.signal, assertCurrent: assertScopeCurrent, onFallback: () => { disclosed = true; } });
           assertScopeCurrent();
           await route.validateRequest(); assertScopeCurrent();
@@ -299,6 +318,9 @@ class ModelSecretGateway {
             if (attempt || error.code !== "SECRET_MODEL_PROJECTION_STALE") throw error;
           } finally { verifyProjection = undefined; }
         }
+        // External memory injection and tool budgets are independent of
+        // masking. No asynchronous work after the final owner check.
+        if (route.target === null && route.projectUserContext && !disclosed) projected = route.projectUserContext(projected);
         const windowTokens = image || video ? undefined : this.getSearchResultWindow(requestScope);
         const modelInput = windowTokens === undefined ? projected
           : require("./search-result-budget").projectSearchResults(projected, windowTokens);
@@ -370,6 +392,10 @@ class ModelSecretGateway {
         if ((image || video) && statusCode >= 400 && statusCode < 500) {
           if (video) writeError(res, statusCode, "video_request_rejected", "The xAI video service rejected the request.");
           else writeError(res, statusCode, "image_request_rejected", "Image service rejected the request.", imageHeaders);
+          return;
+        }
+        if (this.projection === null && statusCode >= 400 && statusCode < 500) {
+          writeError(res, statusCode, "model_request_rejected", "The model provider rejected the request.");
           return;
         }
         if (statusCode >= 500) reason = "upstream_unavailable";
@@ -447,7 +473,7 @@ class ModelSecretGateway {
       } else if (res.headersSent) res.destroy();
       else if (upstreamFailed) writeError(res, retryable ? 502 : 400, "upstream_unavailable", "Model service temporarily unavailable.",
         retryable ? retryHeaders : {});
-      else if (route.grok) writeError(res, 400, PROJECTION_UNAVAILABLE, PROJECTION_UNAVAILABLE);
+      else if (route.grok && this.projection !== null) writeError(res, 400, PROJECTION_UNAVAILABLE, PROJECTION_UNAVAILABLE);
       else throw error;
     } finally {
       req.removeListener("aborted", aborted); res.removeListener("close", aborted);

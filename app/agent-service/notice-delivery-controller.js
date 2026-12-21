@@ -114,14 +114,28 @@ class NoticeDeliveryController {
         const session = this.#target(notice);
         this.transcripts.ensureSession({ profileId: notice.profileId, sessionId: session.id });
         const eventId = `proactive-${notice.id}`;
-        const existing = this.transcripts.listEvents(notice.profileId, session.id).find(event => event.id === eventId);
+        const existing = typeof this.transcripts.getEvent === "function"
+          ? this.transcripts.getEvent(notice.profileId, session.id, eventId)
+          : this.transcripts.listEvents(notice.profileId, session.id).find(event => event.id === eventId);
         if (existing) {
           if (existing.content?.proactiveNotice?.id !== notice.id) fail("PROACTIVE_RESPONSE_INVALID");
         } else {
           if (this.closed || !this.validateNotice(notice)) {
             return this.store.updateNotice(notice.id, { appState: "suppressed", systemState: "suppressed", systemReason: "source_or_monitor_changed" });
           }
-          notice = this.store.updateNotice(notice.id, { appState: "publishing", sessionKey: session.sessionKey });
+          // Do this immediately before the synchronous journal append. A
+          // competing Agent can only see a boolean, never another chat's text.
+          const claim = notice.kind === "heartbeat" && typeof this.transcripts.getEvent === "function"
+            && this.products.getAgentProfile(notice.profileId)?.backendId === "shoggoth"
+            ? this.store.claimHeartbeatPublication?.(notice.id, session, prior => {
+              const receipt = this.transcripts.getEvent(prior.profile_id, prior.session_id, `proactive-${prior.notice_id}`);
+              if (!receipt) return false;
+              if (!isPublishedNoticeEvent(receipt) || receipt.content.proactiveNotice?.kind !== "heartbeat"
+                || receipt.content.proactiveNotice.id !== prior.notice_id) fail("PROACTIVE_RESPONSE_INVALID");
+              return true;
+            }) : null;
+          if (claim && claim.appState !== "publishing") return claim;
+          notice = claim ?? this.store.updateNotice(notice.id, { appState: "publishing", sessionKey: session.sessionKey });
           const runId = this.store.getOccurrence(notice.occurrenceId)?.runId;
           this.transcripts.appendEvent({ profileId: notice.profileId, sessionId: session.id, id: eventId,
             runId: null, kind: "assistant", occurredAt: notice.createdAt, contextExcluded: false,

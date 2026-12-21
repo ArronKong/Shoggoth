@@ -1,4 +1,5 @@
 "use strict";
+const { scrolled } = require("./desktop-companion-vision");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { sameWindow, preferredPlan, followClick, navigation, wantsPoint, namedControl, failureReport } = require("./core/companion-intent");
@@ -28,14 +29,23 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
     const [x, y, w, h] = frame;
     if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) fail();
     clearMarker();
-    const view = marker = new BrowserWindow({ show: false, transparent: true, frame: false, width: 60, height: 60,
-      x: Math.round(x + w * coords.x / 1000 - 30), y: Math.round(y + h * coords.y / 1000 - 30),
+    const label = [coords.step && String(coords.step), coords.label].filter(Boolean).join(" · ");
+    const extra = label && w > 340 ? Math.min(150, 42 + Array.from(label).length * 14) : 0;
+    const left = coords.x > 500;
+    const view = marker = new BrowserWindow({ show: false, transparent: true, frame: false, width: 60 + extra, height: 60,
+      x: Math.round(x + w * coords.x / 1000 - 30 - (left ? extra : 0)), y: Math.round(y + h * coords.y / 1000 - 30),
       focusable: false, resizable: false, hasShadow: false, alwaysOnTop: true, skipTaskbar: true,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: "companion-pointer" } });
     view.setIgnoreMouseEvents(true);
     view.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     const html = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' +
-      '<style>body{margin:10px;border-radius:50%;height:34px;border:3px solid #00ac88;box-shadow:0 0 0 2px white,0 2px 8px #0005;background:#13c5ac1a}</style>';
+      '<style>body{margin:0;display:flex;align-items:center;height:60px;flex-direction:' + (left ? 'row-reverse' : 'row') + '}' +
+      'i{flex:none;margin:10px;border-radius:50%;width:34px;height:34px;border:3px solid #00ac88;box-shadow:0 0 0 2px white,0 2px 8px #0005;background:#13c5ac1a}' +
+      'b{background:#142730;color:white;padding:6px 9px;font:600 13px system-ui;border-radius:8px;position:relative;max-width:calc(100% - 88px)}' +
+      'span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      'b:before{content:"";width:9px;height:9px;position:absolute;top:calc(50% - 4.5px);background:inherit;transform:rotate(45deg);' +
+      (left ? 'right' : 'left') + ':-4px}</style><i></i>' +
+      (extra ? '<b><span>' + label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '</span></b>' : '');
     try {
       await view.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
       if (marker !== view || signal.aborted) fail();
@@ -47,9 +57,10 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
   function bind(chat, turn, direct) {
     if (!direct?.enabled) return;
     const binding = { ...chat.target, sessionKey: chat.sessionKey };
-    return async (name, args, question, signal) => {
+    return async (name, args, question, signal, step) => {
+      const readOnly = ["observe_screen", "recall_memory", "search_companion", "web_search"].includes(name);
       const check = () => {
-        if (signal.aborted || !current(chat, turn) || !turn.captured || turn.delegated
+        if (signal.aborted || !current(chat, turn) || (!turn.captured && !(turn.skippedFrame && readOnly)) || turn.delegated
           || chat.realtime !== direct.model || direct.agent !== agentKey(chat.target)
           || !options(chat.target, chat.realtime)?.enabled) fail();
       };
@@ -74,7 +85,7 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
           if (visiblePoint(fresh)) {
             frame = fresh;
             const [left, top, w, h] = frame.frame;
-            args = { x: Math.round(1000 * (frame.labelPoint[0] - left) / w), y: Math.round(1000 * (frame.labelPoint[1] - top) / h) };
+            args = { ...args, x: Math.round(1000 * (frame.labelPoint[0] - left) / w), y: Math.round(1000 * (frame.labelPoint[1] - top) / h) };
             trace({ turnId: turn.id, stage: "marker", status: "unique_label" });
           }
         }
@@ -84,7 +95,8 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
           return { status: "changed" };
         }
         check();
-        const result = await point(args, frame.frame, signal);
+        const label = target || (args.label && question.includes(args.label) ? args.label : "");
+        const result = await point({ ...args, label }, frame.frame, signal);
         trace({ turnId: turn.id, stage: "marker", status: result.status });
         // Remember a user-named control, never model-supplied coordinates.
         if (focus && target) chat.lastControl = { focus, target, expires: Date.now() + 60000 };
@@ -111,13 +123,16 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
       const log = (stage, status, completed, verification, id = operationId) =>
         trace({ turnId: turn.id, operationId: id, stage, status, completed, verification,
           steps: args.steps.map(s => s.action), elapsedMs: performance.now() - start });
+      const previous = step?.number > 1 && turn.receipt ? turn.receipt + "\n" : "";
       const stop = (status, cn, en) => {
         turn.incomplete = true;
-        turn.receipt = zh() ? cn : en;
+        turn.receipt = previous + (zh() ? cn : en);
         turn.showReceipt?.();
         log("target", status, 0);
         return { status, completed: 0 };
       };
+      if (step && !sameWindow(step.focus, focus)) return stop("changed", "窗口已切换，后续步骤已停止。", "Window changed. Remaining steps stopped.");
+      if (chat.job) return stop("busy", "助理正在后台执行任务，未同时操作电脑。", "A task is using the desktop. No additional input sent.");
       const writes = args.steps.some(s => s.action !== "inspect");
       if (writes) {
         if (wantsPoint(question) || failureReport(question)) fail();
@@ -135,6 +150,10 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
       }
       if (first.action === "navigate" && (!destination || !browser)) return stop("unavailable",
         "未识别到明确的网址或浏览器搜索词。", "No explicit browser destination.");
+      if (chat.windowSource && (!focus || first.action === "launch" || destination
+        || !["@current", focus.id].includes(args.app))) {
+        return stop("changed", "当前只共享一个窗口，未操作其他应用。", "Only the shared window can receive input.");
+      }
       const target = destination ? browser : args.app === "@current" ? focus?.id : args.app === "@browser" ? browser : args.app;
       if (turn.captured.ownWindow && writes && !destination && first.action !== "launch" &&
         (args.app === "@current" || !question.toLowerCase().includes(args.app.toLowerCase()))) {
@@ -163,7 +182,7 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
       }
       const plan = { ...args, app: app.id };
       turn.executing = app.name;
-      turn.receipt = app.name + (zh() ? " · 操作已中断，请核对结果。" : " · Interrupted, check the result.");
+      turn.receipt = previous + app.name + (zh() ? " · 操作已中断，请核对结果。" : " · Interrupted, check the result.");
       notify();
       try {
         const execute = async id => {
@@ -195,12 +214,14 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
         }
         let detail = "";
         if (outcome.status === "dispatched" && turn.refreshScreen) {
-          turn.receipt = app.name + (zh() ? " · 已发出操作，结果待核实" : " · Input dispatched, result unverified");
+          turn.receipt = previous + app.name + (zh() ? " · 已发出操作，结果待核实" : " · Input dispatched, result unverified");
           const before = turn.captured, last = plan.steps.at(-1);
           const closing = last.target === "@close";
           let after, result = "unverified";
           // Re-observe delayed transitions, never replay the input.
-          for (const wait of destination || closing || last.action === "launch" ? [180, 450, 850] : [180]) {
+          const waits = destination || closing || last.action === "launch" ? [180, 450, 850]
+            : last.action === "scroll" ? [120, 240] : [180];
+          for (const wait of waits) {
             await delay(wait, undefined, { signal });
             check();
             const label = destination ? destination.label : last.action === "type" ? last.text : undefined;
@@ -209,6 +230,7 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
             const front = after.focus?.id === app.id;
             const same = sameWindow(pin, after.focus);
             if (closing && after.windowVisible === false) result = "window_gone";
+            else if (last.action === "scroll" && same && front && scrolled(before, after, last.direction)) result = "scroll_observed";
             else if (destination && front && after.urlMatched) result = "url_matched";
             else if (destination && front && after.windows?.[0]?.title?.toLowerCase().includes(destination.label.toLowerCase())
               && after.windows[0].title !== before.windows?.[0]?.title) result = "title_matched";
@@ -221,6 +243,7 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
           const changed = after.data !== before.data;
           outcome = { ...outcome, observation: { ...after.context, changed, result } };
           detail = result === "app_frontmost" ? (zh() ? "，应用已在前台" : ", app in front")
+            : result === "scroll_observed" ? (zh() ? "，已核对滚动方向" : ", scrolling direction verified")
             : result === "window_gone" ? (zh() ? "，原窗口已不在屏幕上" : ", original window no longer visible")
             : result === "url_matched" ? (zh() ? "，已核对目标网址" : ", destination URL verified")
             : result === "title_matched" ? (zh() ? "，新页面标题与请求相符" : ", new title matches the request")
@@ -246,8 +269,10 @@ function createActions({ BrowserWindow, configStore, registry, current, zh, noti
         const task = first.target === "@close" ? (zh() ? "关闭窗口" : "Close window")
           : first.key === "cmd+z" ? (zh() ? "撤销" : "Undo")
           : first.key === "cmd+r" ? (zh() ? "刷新" : "Refresh")
+          : first.action === "scroll" ? (zh() ? "滚动" : "Scroll")
           : destination ? (zh() ? "网页导航" : "Navigate") : "";
-        turn.receipt = [app.name, task, status].filter(Boolean).join(" · ") + " (" + count + "/" + args.steps.length + ")";
+        const detailLine = [app.name, task, status].filter(Boolean).join(" · ");
+        turn.receipt = step ? previous + step.number + " · " + detailLine : detailLine + " (" + count + "/" + args.steps.length + ")";
         log("result", outcome.status, count, outcome.observation?.result);
         turn.showReceipt?.();
         return outcome;
