@@ -143,6 +143,7 @@ test("chat command bridge queues commands until ChatPage mounts and supports can
 
 test("CommandPalette renders grouped sections, filters items, and supports Arrow/Enter/Escape navigation", () => {
   const dictionary = loadTs("i18n/locales/en.ts", (name) => {
+    if (name === "../dashboardDesignResources") return loadTs("i18n/dashboardDesignResources.ts");
     if (name === "../productToolLabels") return loadTs("i18n/productToolLabels.ts");
     if (name === "../gatewayErrors.en") return { gwErrors: {} };
     return uiRequire(name);

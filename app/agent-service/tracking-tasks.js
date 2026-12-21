@@ -10,7 +10,7 @@ const TASK_ACTIONS = new Set(["watch_edit", "watch_pause", "watch_cancel", "watc
 const HISTORY_KINDS = new Set(["created", "updated", "paused", "resumed", "ended", "canceled", "failed", "checked",
   "check_failed", "check_interrupted", "check_canceled", "matched", "analyzed", "drafted", "notified", "sent", "waiting", "attention", "step"]);
 const CHANGES = new Set(["name", "modelSelection", "predicate", "intervalMs", "confirmation", "notifyIfInitiallyMatched", "stopAfterDelivery",
-  "deadlineAt", "action", "reviewInstruction", "compareOffers", "comparePage", "additionalPage", "dailyDigest", "diagnosticLog", "steps", "timeZone", "onReply", "ifNoReply", "body"]);
+  "deadlineAt", "action", "delivery", "reviewFirst", "reviewInstruction", "compareOffers", "comparePage", "additionalPage", "dailyDigest", "diagnosticLog", "steps", "timeZone", "onReply", "ifNoReply", "body"]);
 const DAY = 86_400_000;
 const archive = require("./tracking-usage-archive");
 const { sameRuntimeModel } = require("./runtime-model-selection");
@@ -252,6 +252,7 @@ function canResumeWatch(row, now) {
 }
 
 function taskActions(row, item, enabled, now) {
+  if (row.state === "completed" && item.retryEventId && enabled) return ["watch_retry"];
   if (CLOSE.has(row.state) || row.state==="executing") return [];
   if (!row.followUp) {
     const actions=["watch_cancel"];

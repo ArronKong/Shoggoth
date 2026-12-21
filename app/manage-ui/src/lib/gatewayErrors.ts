@@ -16,6 +16,10 @@ type TFn = (key: string, opts?: Record<string, unknown>) => string;
 // string. Match the complete message against the shared public catalog.
 const publicErrorKeys = new Map(Object.entries(publicErrors).flatMap(([group, messages]) =>
   Object.entries(messages).map(([code, message]) => [message, `chatErrors:${group}.${code}`] as const)));
+publicErrorKeys.set(
+  "暂时无法隐藏这次发送内容中的私密信息，对话已暂停。已完成的操作不会重复执行",
+  "chatErrors:chatSecrets.SECRET_MODEL_PROJECTION_UNAVAILABLE",
+);
 const cronPartial = `\n${publicErrors.hermesCron.PARTIAL}`;
 publicErrorKeys.set(
   "读取 Agent 登录状态失败，本次任务尚未发送；请检查 CLI 与 App 的版本兼容性和账号状态后重试",
@@ -106,10 +110,10 @@ const FAILURE_SUMMARIES: Record<string, string> = {
 function detailedFailure(raw: string, t: TFn): string | null {
   // This exact envelope is emitted by the App bridge. Never translate a
   // provider sentence merely because it contains a familiar error keyword.
-  const match = /^(错误：)?([^\n]+)\n(上游原因|启动详情)：([\s\S]+)\n错误码：([A-Z][A-Z0-9_]{0,127})$/u.exec(raw);
+  const match = /^(错误：)?([^\n]+)\n(上游原因|启动详情|本地原因)：([\s\S]+)\n错误码：([A-Z][A-Z0-9_]{0,127})$/u.exec(raw);
   if (!match) return null;
   const [, prefix, summary, detailLabel, originalDetail, code] = match;
-  const detail = originalDetail
+  let detail = originalDetail
     .replace(/^Insufficient Balance(?=(?: \(request_id: [^()\r\n]+\))?(?:\r?\n|$))/u,
       () => t("chat.gwErrors.insufficientBalance"))
     .replace(/\[(已隐藏|地址已隐藏|邮箱已隐藏|路径已隐藏)\]/gu, (_match, label: string) =>
@@ -118,7 +122,16 @@ function detailedFailure(raw: string, t: TFn): string | null {
   const summaryKey = freeUsageLimit ? "runtimeFreeUsageLimit" : FAILURE_SUMMARIES[code];
   const title = summaryKey ? t(`chat.gwErrors.${summaryKey}`)
     : productErrorMessage(summary, t) ?? t("chat.gwErrors.runtimeFailureSummary", { summary });
-  const detailKey = detailLabel === "启动详情" ? "chat.gwErrors.startupDetail" : "chat.gwErrors.providerReason";
+  const local = code === "SECRET_MODEL_PROJECTION_UNAVAILABLE";
+  if (local) {
+    if (detail === code || detail === `${code}\nHTTP 400 · ${code}`) return prefix ? t("chat.errorPrefix", { msg: title }) : title;
+    detail = detail.replace(/^([^\n]+?)(?:（已重试 ([12]) 次）)?(?= · [A-Za-z0-9_]+$|\n|$)/u, (_match, reason: string, count: string) => {
+      const text = productErrorMessage(reason, t) ?? reason;
+      return count ? t("chat.gwErrors.localRetry", { reason: text, count: Number(count) }) : text;
+    });
+  }
+  const detailKey = local ? "chat.gwErrors.localReason"
+    : detailLabel === "启动详情" ? "chat.gwErrors.startupDetail" : "chat.gwErrors.providerReason";
   const message = `${title}\n${t(detailKey, { detail })}\n${t("chat.gwErrors.errorCode", { code })}`;
   return prefix ? t("chat.errorPrefix", { msg: message }) : message;
 }

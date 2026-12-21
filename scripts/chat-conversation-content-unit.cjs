@@ -5,7 +5,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { contextFixture } = require("./fixtures/shoggoth-context-fixture.cjs");
-const { fixture: serviceFixture } = require("./native-chat-ui-service-unit.cjs");
+const { openHandoffFixture } = require("./fixtures/runtime-handoff-service.cjs");
+const { requestService, readClientToken } = require("../app/agent-service/client");
+const { SERVICE_PROTOCOL_VERSION } = require("../app/agent-service/service-protocol-version");
 const { openFixture, sendAndDrain, directRuntimeManager, FakeHost, PROFILE_ID } = require("./shoggoth-work-run-coordinator-unit.cjs");
 const { normalizeCodexEvent } = require("../app/agent-service/codex-event-normalizer");
 const { contextToolContent } = require("../app/agent-service/context-tool-content");
@@ -55,7 +57,7 @@ test("user and assistant bodies survive private transcript persistence and conte
     assert.throws(() => f.append({ id: credential, kind: "assistant", content: { text: "body" } }),
       { code: "TRANSCRIPT_SECRET_REJECTED" }, "control identifiers still use the credential guard");
     assert.throws(() => f.transcripts.saveContextContent(f.profile.id, f.transcriptSessionId,
-      { text: "x".repeat(8 * 1024 * 1024) }), { code: "TRANSCRIPT_EVENT_TOO_LARGE" });
+      { text: "x".repeat(16 * 1024 * 1024 + 1) }), { code: "TRANSCRIPT_EVENT_TOO_LARGE" });
   } finally { f.cleanup(); }
 });
 
@@ -128,21 +130,26 @@ for (const [runtime, long] of [["antigravity", false], ["codex", false], ["antig
 }
 
 test("actual Service chat history returns private user and assistant text after restart", async () => {
-  const f = await serviceFixture();
+  let f = await openHandoffFixture();
   try {
     await f.service.secretStore.put("chat-policy-fixture", credential, { kind: "custom-responses" });
-    const store = f.service.transcriptStore, session = f.service.chatSessionStore.getSession(f.owner.sessionKey);
-    for (const kind of ["user", "assistant"]) store.appendEvent({ profileId: f.owner.profileId,
-      sessionId: session.id, id: `private-service-${kind}`, runId: f.runId, kind,
+    const session = f.createSession();
+    const store = f.service.transcriptStore;
+    const run = await f.send(session.sessionKey, "private-conversation-test");
+    await f.complete(run, "fixture");
+    for (const kind of ["user", "assistant"]) store.appendEvent({ profileId: session.profileId,
+      sessionId: session.id, id: `private-service-${kind}`, runId: run.id, kind,
       content: { text: reply }, contextContent: { text: reply, contextComplete: true },
       runtimeRef: null, contextExcluded: false, occurredAt: Date.now() });
-    await assert.rejects(f.service.memoryEngine.propose({ profileId: f.owner.profileId, scope: "user",
+    await assert.rejects(f.service.memoryEngine.propose({ profileId: session.profileId, scope: "user",
       type: "semantic", content: reply, sourceRefs: ["private-service-user"], classification: "explicit" }),
     { code: "MEMORY_SECRET_REJECTED" });
-    const texts = async () => (await f.ipc("chat.history", { sessionKey: f.owner.sessionKey, cursor: null, limit: 50 })).messages
+    const texts = async () => (await requestService(f.paths, { id: require("node:crypto").randomUUID(),
+      token: readClientToken(f.paths), version: SERVICE_PROTOCOL_VERSION, method: "chat.history",
+      params: { sessionKey: session.sessionKey, cursor: null, limit: 50 } })).messages
       .map(item => item.payload.message).filter(message => message.content.some(part => part.text === reply));
     assert.deepEqual((await texts()).map(message => message.role), ["user", "assistant"]);
-    await f.close(); await f.open();
+    await f.close({ remove: false }); f = await openHandoffFixture({ root: f.root });
     assert.deepEqual((await texts()).map(message => message.role), ["user", "assistant"]);
-  } finally { await f.remove(); }
+  } finally { await f.close(); }
 });

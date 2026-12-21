@@ -106,6 +106,16 @@ async function main() {
       const { session } = await host.sessionStart({ source, model, cwd: workspace, permissionPolicy });
       const prompt = attachmentPrompt("Read the saved HTML file and confirm it.", attachments);
       await run(host, session.id, `new-${source}`, prompt, attachments);
+      // A wide history GET can fail before any of the current turn is visible.
+      // Verify the installed server's narrow-page cursor using only reads.
+      const route = `/session/${session.id}/message`;
+      const latest = await host.client.request("GET", route + "?limit=1");
+      assert.equal(latest.data.length, 1);
+      const before = latest.cursor || latest.data[0].info.id;
+      const previous = await host.client.request("GET", route + "?limit=1&before=" + encodeURIComponent(before));
+      assert.equal(previous.data.length, 1);
+      assert.equal(previous.data[0].info.sessionID, session.id);
+      assert.notEqual(previous.data[0].info.id, latest.data[0].info.id);
     }
     assert.ok(sawInlineBytes, "the actual model input must include bounded HTML text from the submitted copy");
     if (sandbox === "danger-full-access") assert.ok(sawFileBytes, "the native read tool must also read the saved HTML copy");

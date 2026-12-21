@@ -1,0 +1,28 @@
+.title {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  gap: 10px;
+  line-height: 22px;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.avatar { width: 32px; height: 32px; }
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
+}
+.context {
+  flex: none;
+  color: var(--muted-strong);
+  font-size: 13px;
+}
+.name + .context {
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--border-strong);
+  line-height: 14px;
+}

@@ -11,6 +11,17 @@ function scalarAt(data, field) {
 }
 
 function eventEvidence({ source, predicate }, data, provider) {
+  // Native Gmail events may already contain a preview of the body. Keep
+  // that out of predicates, history and prompts for metadata-only watches.
+  if (source.mail?.readBody === false && source.kind === "connector_event") {
+    if (provider === "agently-mail") {
+      const { subject, from, message_id, created_at } = data.message ?? {};
+      data = { message: { subject, from: { email: from?.email }, message_id, created_at } };
+    } else {
+      const { id, threadId, subject, sender, date } = data;
+      data = { id, threadId, subject, sender, date };
+    }
+  }
   if (predicate.field) {
     const value = scalarAt(data, predicate.field);
     if (predicate.equals !== undefined ? value !== predicate.equals : !value?.includes(predicate.contains)) return null;

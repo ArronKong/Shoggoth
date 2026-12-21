@@ -1,0 +1,24 @@
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.row { padding: 12px; border-radius: 20px; background: var(--ui-canvas); }
+.controls, .links, .label, .cards { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.controls { margin-bottom: 10px; }
+.controls > span { font-size: var(--ui-fs-body); color: var(--ui-text-2); margin: 0 6px; }
+.width { margin-left: auto; width: 140px; }
+.picker { width: 146px; }
+.width button, .picker button { min-height: 32px; }
+.row :is(.controls, .label) > button {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--ui-text-1); font-size: 18px; line-height: 1;
+}
+.row :is(.controls, .label) > button:hover:not(:disabled) { background: var(--ui-surface-2); color: var(--ui-text-1); }
+.cards { align-items: flex-start; gap: 8px; }
+.cell { flex: 1 1 136px; min-width: 0; padding: 8px 12px; border-radius: 14px; background: var(--ui-surface-1); }
+.cell:has(textarea) { flex-basis: 208px; }
+.cell:has([role="tablist"]) { flex-basis: 222px; }
+.cell [role="tablist"] { margin: 8px 0 4px; max-width: 100%; flex-wrap: wrap; }
+.cards[data-layout="wide-left"] .cell:first-child, .cards[data-layout="wide-right"] .cell:last-child { flex-grow: 2; }
+.label { flex-wrap: nowrap; justify-content: space-between; font-size: var(--ui-fs-label); overflow-wrap: anywhere; }
+.cell input, .cell textarea { margin-top: 8px; width: 100%; font: inherit; }
+.cell small { color: var(--ui-text-2); }
+.links { justify-content: space-between; }
+.links button:last-child, .form [role="alert"] { color: var(--ui-error); }

@@ -145,7 +145,7 @@ function noticeProgressFields(event) {
 class ConversationRecallService {
   constructor({ paths, transcriptStore, chatSessionStore, workDispatcher, getRunSessionKey,
     getInspirationOrigin = null, verifyWatchPublication = null, recallPolicy, memoryStore = null, index = null, now = Date.now,
-    semanticSearch = null, isPrivateSession = () => false, isProactiveRunCurrent = () => false, withBackgroundReadView = null }) {
+    semanticSearch = null, isPrivateSession = () => false, isProactiveRunCurrent = () => false, getWatchTarget = null, withBackgroundReadView = null }) {
     if (!transcriptStore?.listEvents || !transcriptStore?.getRevision || !chatSessionStore?.listSessions
       || !chatSessionStore?.getSession || !workDispatcher?.getRun
       || typeof getRunSessionKey !== "function" || !recallPolicy?.assertReady
@@ -161,6 +161,7 @@ class ConversationRecallService {
     this.getRunSessionKey = getRunSessionKey;
     this.getInspirationOrigin = getInspirationOrigin;
     this.isProactiveRunCurrent = isProactiveRunCurrent;
+    this.getWatchTarget = getWatchTarget;
     this.verifyWatchPublication = verifyWatchPublication;
     this.policy = recallPolicy;
     this.memories = memoryStore;
@@ -410,11 +411,29 @@ class ConversationRecallService {
   _caller(profileId, args, run, continuation = false) {
     this.policy.assertReady(profileId);
     if (!run || run.profileId !== profileId || args.source !== run.source
-      || args.sourceId !== run.sourceId || !["chat", "inspiration", "proactive"].includes(run.source)
+      || args.sourceId !== run.sourceId || !["chat", "inspiration", "proactive", "watch"].includes(run.source)
       || (run.source === "proactive" && this.isProactiveRunCurrent(run) !== true)
       || NON_DIRECT_CHAT.test(run.idempotencyKey || "")
       || !this._directInspiration(run)) {
       throw recallError("MCP_TOOL_FORBIDDEN", "该工具仅供当前原生用户对话使用");
+    }
+    // A watch can read on behalf of its original direct conversation. It
+    // never becomes a user turn and cannot supply provenance to write tools.
+    if (run.source === "watch") {
+      const current = this.runs.getRun(run.id);
+      if (!current || current.source !== "watch" || current.profileId !== profileId || current.sourceId !== run.sourceId
+        || current.workspace !== run.workspace || current.idempotencyKey !== run.idempotencyKey
+        || !["starting", "running"].includes(current.status)) throw recallError("MCP_TOOL_FORBIDDEN", "跟进执行已失效");
+      const target = this.getWatchTarget?.(current);
+      const session = target?.kind === "chat" && this.sessions.getSession(target.sessionKey);
+      if (!session || session.status !== "ready" || target.profileId !== profileId || session.profileId !== profileId
+        || target.sessionId !== session.id || !target.messageId || session.workspace !== run.workspace
+        || !this._isRecallableSession(profileId, session) || this.sessions.getCronSessionOrigin?.(session.sessionKey)) {
+        throw recallError("MCP_TOOL_FORBIDDEN", "原会话没有可用的记忆读取授权");
+      }
+      const origin = this._event(profileId, session, target.messageId, null, this._policyView(profileId));
+      if (origin?.event?.kind !== "user") throw recallError("CONVERSATION_SOURCE_INVALID", "原委托已不可见");
+      return session;
     }
     const sessionKey = this.getRunSessionKey(run);
     const session = sessionKey ? this.sessions.getSession(sessionKey) : null;
@@ -487,6 +506,40 @@ class ConversationRecallService {
       events: page.rows.map((row) => ({ sessionId: session.id, eventId: row.eventId,
         runId: row.runId, seq: row.seq, kind: row.kind, text: row.text,
         occurredAt: row.occurredAt, contentHash: row.contentHash })) };
+  }
+
+  // Compaction notes cite sparse, overlapping Product events. Validate them
+  // against a single synchronous session view, without cloning intermediate
+  // tool events or re-opening the journal and policy for each citation.
+  verifyCompletedMemorySources(profileId, sessionId, sources, digests) {
+    const session = findProfileSession(this.sessions, profileId, sessionId);
+    if (!isMemorySourceSession(session, this.sessions, this.isPrivateSession)) return false;
+    const policy = this._policyView(profileId, true);
+    const revision = this.transcripts.getRevision(profileId, sessionId);
+    const events = this.transcripts.eventsView?.(profileId, sessionId)
+      ?? this.transcripts.listEvents(profileId, sessionId);
+    const runs = new Map();
+    for (const source of sources) {
+      if (!Number.isSafeInteger(source.seq) || source.seq < 1) return false;
+      const event = events[source.seq - 1];
+      if (event?.seq !== source.seq || isPublishedNoticeEvent(event)) return false;
+      if (!runs.has(event.runId)) runs.set(event.runId, this._verifiedRun(profileId, session, event.runId, null));
+      if (runs.get(event.runId)?.status !== "completed") return false;
+      // Reuse only immutable text validation and its digest, never the policy
+      // decision. A detached context body must still be current on disk.
+      let entry = digests?.get(event);
+      const ref = event.content?.contextRef;
+      if (!entry || (ref && !this.transcripts.isContextContentCurrent?.(profileId, sessionId, ref))) {
+        const current = this._readableEvent(profileId, session, event, false, true);
+        if (!current) return false;
+        const line = `${event.kind === "user" ? "User" : "Assistant"}: ${current.content.text.replace(/\s+/gu, " ").trim()}`;
+        entry = { current, hash: hashText(line) };
+        if (Object.isFrozen(event) && Object.isFrozen(current.content)) digests?.set(event, entry);
+      }
+      if (entry.hash !== source.hash || !policy.isEventVisible(entry.current)) return false;
+    }
+    return this.transcripts.getRevision(profileId, sessionId) === revision
+      && this.policy.getRevision(profileId) === policy.revision;
   }
 
   // Service-only context for a background check. It does not authorize an
@@ -606,12 +659,15 @@ class ConversationRecallService {
     return context.runs.get(runId);
   }
 
-  _resolvedText(profileId, session, event, policyView = null, historicalRead = false) {
+  _readableEvent(profileId, session, event, historicalRead, shared = false) {
     if (event.contextExcluded || !["user", "assistant"].includes(event.kind)
       || isUiActionSubmission(event)) return null;
     let current;
-    try { current = this.transcripts.contextEvent?.(profileId, session.id, event) || event; }
-    catch { return null; }
+    try {
+      current = shared && this.transcripts.contextEventView
+        ? this.transcripts.contextEventView(profileId, session.id, event)
+        : this.transcripts.contextEvent?.(profileId, session.id, event) || event;
+    } catch { return null; }
     if (isUiActionSubmission(current)) return null;
     if (isBorrowedMemoryDerived(event) || isBorrowedMemoryDerived(current)) {
       // Only an exact, independently reverified outbox publication may recover
@@ -622,10 +678,15 @@ class ConversationRecallService {
     const text = current.content?.text;
     if (typeof text !== "string" || !text.trim() || !text.isWellFormed()
       || Buffer.byteLength(text, "utf8") > MAX_INDEX_TEXT_BYTES || hasSecret(text)) return null;
-    const visibleEvent = { ...current, content: { ...current.content, text } };
+    return current;
+  }
+
+  _resolvedText(profileId, session, event, policyView = null, historicalRead = false) {
+    const visibleEvent = this._readableEvent(profileId, session, event, historicalRead);
+    if (!visibleEvent) return null;
     if (!(policyView ? policyView.isEventVisible(visibleEvent)
       : this.policy.isEventVisible(profileId, visibleEvent))) return null;
-    return text;
+    return visibleEvent.content.text;
   }
 
   _rows(profileId, session, events, policyView) {
