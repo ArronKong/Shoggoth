@@ -23,7 +23,9 @@ import FusionLoader from "./components/FusionLoader";
 import ScrollbarProvider from "./components/ScrollbarProvider";
 import { useToast } from "./components/ui";
 import UiResourceBoundary from "./components/UiResourceBoundary";
-import { getConfig, getShoggothProductStatus } from "./api/client";
+import { getShoggothProductStatus } from "./api/client";
+import { useOnboardingSetup } from "./lib/useOnboardingSetup";
+import SetupBanner from "./components/SetupBanner";
 import { useDebugEnabled } from "./components/debug/store";
 import {
   INITIAL_AGENT_SERVICE_RESTART_STATE,
@@ -78,35 +80,9 @@ const UsagePage = lazy(navigationPages["/token"]);
 const SkillsPage = lazy(navigationPages["/skills"]);
 const McpApprovalInbox = lazy(() => import("./components/McpApprovalInbox"));
 const DebugInspector = lazy(() => import("./components/debug/DebugInspector"));
-const SetupOverlay = lazy(() => import("./components/SetupOverlay"));
+const SetupProviderDrawer = lazy(() => import("./components/SetupProviderDrawer"));
 const Notifier = lazy(() => import("./components/Notifier"));
 const AppUpdateReminder = lazy(() => import("./components/AppUpdateReminder"));
-const SETUP_SEEN_KEY = "shoggoth.setup.seen";
-function readSetupSeen(): boolean {
-  try {
-    // A changed loopback port or cleared web storage loses the local flag.
-    // The preload still knows whether this installation completed onboarding.
-    const host = (window as Window & { openclawDesktop?: { getConfig?: () => { setupCompleted?: boolean } } }).openclawDesktop;
-    if (host?.getConfig?.()?.setupCompleted === true) return true;
-    return window.localStorage.getItem(SETUP_SEEN_KEY) === "1";
-  } catch {
-    return true;
-  }
-}
-function SetupOverlayGate() {
-  const [mountSetup, setMountSetup] = useState(() => !readSetupSeen());
-  useEffect(() => {
-    if (mountSetup) return;
-    let alive = true;
-    void getConfig()
-      .then((cfg) => {
-        if (alive && !cfg.setupCompletedAt && !cfg.token) setMountSetup(true);
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [mountSetup]);
-  return mountSetup ? <Suspense fallback={null}><SetupOverlay /></Suspense> : null;
-}
 const ConnectorsPage = lazy(async () => {
   const [page, { officialConnectorResources }] = await Promise.all([
     navigationPages["/connectors"](),
@@ -513,6 +489,7 @@ export default function App() {
   const pinnedPages = usePinnedPages();
   const toast = useToast();
   const debugOn = useDebugEnabled();
+  const onboarding = useOnboardingSetup();
   useEffect(installProductActivityListener, []);
   const agentServiceRestartState = useRef(INITIAL_AGENT_SERVICE_RESTART_STATE);
   const [serviceNeedsApplicationsFolder, setServiceNeedsApplicationsFolder] = useState(false);
@@ -597,7 +574,6 @@ export default function App() {
     <div className="app">
       <ScrollbarProvider />
       {deferredShellReady && <Suspense fallback={null}><Notifier /></Suspense>}
-      <SetupOverlayGate />
       {debugOn && <Suspense fallback={null}><DebugInspector /></Suspense>}
       <aside className="sidebar" aria-label={t("a11y.mainNav")}>
         <nav className="nav" aria-label={t("a11y.mainNav")}>
@@ -616,6 +592,12 @@ export default function App() {
       </aside>
       <Suspense fallback={null}><McpApprovalInbox /></Suspense>
       <main className="content">
+        {onboarding.showBanner && (
+          <SetupBanner
+            onConfigure={onboarding.openDrawer}
+            onDismiss={onboarding.dismissBanner}
+          />
+        )}
         {/* 常驻保活：display:contents 让 .chat-shell 仍是 .content 的直接子（不破坏其 grid/flex 布局），隐藏时彻底不占位。 */}
         {(chatMounted || needsChat) && (
           <div style={{ display: onChat ? "contents" : "none" }}>
@@ -663,6 +645,16 @@ export default function App() {
         </UiResourceBoundary>}
       </main>
       {!onChat && <ScrollBlur className="page-scroll-blur" />}
+      {onboarding.drawerOpen && (
+        <Suspense fallback={null}>
+          <SetupProviderDrawer
+            snapshot={onboarding.providerSnapshot}
+            onClose={onboarding.closeDrawer}
+            onBuiltInConfigured={onboarding.handleBuiltInConfigured}
+            onCustomEndpointConfigured={onboarding.handleCustomEndpointConfigured}
+          />
+        </Suspense>
+      )}
       {(settingsOpen || keepSettings) && (
         <UiResourceBoundary resetKey="/settings">
           <Suspense fallback={null}>
