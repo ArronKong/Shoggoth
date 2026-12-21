@@ -139,6 +139,7 @@ state.prepareScreenshot = async () => {
   }
   await wait(() => allRequested() && (pageSkeleton() || scenario === "cache"), "Initial request/loading state missing");
   await wait(() => document.querySelector('.kpi [aria-hidden="true"]'), "Placeholder did not mount");
+  check(!document.querySelector(".page-head-actions"), "Default Dashboard should hide the editor and its action slot");
   if (scenario !== "cache") {
     await wait(() => Array.from(pageSkeleton()!.querySelectorAll("span")).some(element =>
       getComputedStyle(element).animationName !== "none" && getComputedStyle(element).opacity === "1")

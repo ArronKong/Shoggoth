@@ -398,12 +398,14 @@ class ActiveMemory {
       if (sessionPolicy.disabled) return null;
       const sessionScope = service.activeMemoryCommands.scope(session.sessionKey, check);
       const indexSignal = AbortSignal.any([signal, preflightDeadline]);
-      const prepareLenders = config.enabled && config.agents.includes(profileId)
+      // The native hook can still admit its independent sessions-only lane.
+      const prepareFileRecall = core.isActiveMemoryEnabledForAgent(config, profileId);
+      const prepareLenders = prepareFileRecall
         && config.toolsAllow.includes("memory_search") && config.toolsAllow.includes("memory_get")
         && !config.allowedChatIds.length;
       timed("memory_session_policy");
       const [triggerRead] = await Promise.all([
-        host.searchIndex.prepareTriggerRead(indexSignal, fileProof),
+        prepareFileRecall ? host.searchIndex.prepareTriggerRead(indexSignal, fileProof) : null,
         prepareLenders ? service.sharing?.prepareTriggerOwners({ ...searchInput, signal: indexSignal, assertCurrent: check }) : null,
       ]);
       timed("memory_index_sync");

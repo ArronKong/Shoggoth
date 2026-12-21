@@ -10,7 +10,7 @@ const { groupCapabilities } = require("./group-capabilities");
 // 群成员目录：公开设定的确定性提取与版本快照。
 // 原生 Agent 的角色写在 IDENTITY.md（角色 / 默认定位），协作风格写在 SOUL.md；两份文件经
 // 共享前过滤后才进入成员卡或被同伴读取。USER.md、AGENTS.md、记忆与会话永不导出。
-const EXTRACTOR_VERSION = 3;
+const EXTRACTOR_VERSION = 4;
 const MAX_ROLE_CHARS = 60;
 const MAX_SPECIALTY_CHARS = 40;
 const MAX_SPECIALTIES = 5;
@@ -24,6 +24,7 @@ const SPECIALTY_HEADING = /专长|擅长|职责|技能|能力|负责|expertise|s
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$/u;
 
 const DEFAULTS = createDefaultDocuments("default");
+const DEFAULT_STYLES = new Set([DEFAULTS.SOUL, createDefaultDocuments("default", "zh-CN").SOUL].map(normalizeText));
 const DEFAULT_ROLE = ROLE_LINE.exec(DEFAULTS.IDENTITY)?.[1] ?? null;
 
 function sha256(value) {
@@ -139,7 +140,7 @@ function extractCard(exported) {
   const identity = exported.identity ?? "";
   const roleLine = ROLE_LINE.exec(identity)?.[1] ?? null;
   const templateIdentity = roleLine === null && OPENCLAW_IDENTITY_UNFILLED.test(identity);
-  const usesDefaultStyle = exported.soul !== null && (normalizeText(exported.soul) === normalizeText(DEFAULTS.SOUL)
+  const usesDefaultStyle = exported.soul !== null && (DEFAULT_STYLES.has(normalizeText(exported.soul))
     || OPENCLAW_SOUL_TEMPLATE.test(exported.soul));
   const firstIdentityParagraph = templateIdentity ? null : paragraphs(identity)[0] ?? null;
   // 没有 IDENTITY（如 Hermes 只有 SOUL.md）或 IDENTITY 还是没填过的模板时，角色退回 SOUL 第一段的第一句。

@@ -32,7 +32,7 @@ const chatCallback = chat.node.initializer.arguments[0].getText(chat.source);
 const rest = sourceNode('app/manage-ui/src/api/client.ts', node =>
   ts.isFunctionDeclaration(node) && node.name?.text === 'respondBackendPrompt');
 
-let backendId = 'shoggoth', send, execRespond, restSend;
+let backendId = 'shoggoth', send, execRespond, restSend, answeringInput;
 const sent = [], notices = [];
 const context = {
   exports: {}, acknowledgeDashboardPrompt,
@@ -44,6 +44,7 @@ const context = {
   execApprovals: { respond: (...args) => execRespond(...args) },
   send: (...args) => { sent.push(args); return send(...args); },
   pendingPromptsRef: { current: new Map() },
+  setAnsweringInput: next => { answeringInput = typeof next === 'function' ? next(answeringInput) : next; },
   replacePendingPrompts() {}, timelineFeed() {}, renderLiveStateForSession() {},
   inFlightRef: { current: new Set() }, updateSessionMessages() {},
   t: key => key, setToast: notice => notices.push(notice), setTimeout: () => 0,
@@ -97,7 +98,10 @@ for (const wrong of [
 }
 const input = { ...entry('chat-input'), kind: 'user_input' };
 send = async () => receipt(input);
-await respondChat(input, { action: 'submit', answers: { answer: 'fixture' } });
+const inputResponse = respondChat(input, { action: 'submit', answers: { answer: 'fixture' } });
+assert.equal(answeringInput.pair, JSON.stringify([input.runId, input.requestId]));
+await inputResponse;
+assert.equal(answeringInput, null);
 assert.equal(remaining([pending(input)]).length, 0, 'Input responses use the same acknowledgment boundary');
 
 const exec = { ...entry('exec-request'), approvalSource: 'openclaw_exec', sessionKey: 'session-exec' };

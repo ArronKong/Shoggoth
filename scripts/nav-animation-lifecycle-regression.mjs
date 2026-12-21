@@ -103,7 +103,7 @@ async function compileGuardedNavLink() {
     platform: "node",
     format: "cjs",
     external: ["react", "react-test-renderer", "react-router-dom"],
-    loader: { ".svg": "dataurl" },
+    loader: { ".svg": "dataurl", ".png": "dataurl" },
     plugins: [plugin],
     logLevel: "silent",
   });

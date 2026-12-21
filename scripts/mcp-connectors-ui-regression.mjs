@@ -183,6 +183,12 @@ for(const language of ["zh-CN","en"]){
   const tr=translate(language);
   check.equal(api.formatMcpError({code:"MCP_REQUEST_ACK_UNKNOWN",message:"private-canary"},tr),resources[language].errors.ackUnknown);
   check.equal(api.formatMcpError({code:"MCP_AUTH_REQUIRED",message:"private-canary"},tr),resources[language].errors.auth);
+  for (const [code, key] of Object.entries({ MCP_OAUTH_DNS_BLOCKED: "dnsBlocked", MCP_SIGN_IN_REQUIRED: "signInRequired", MCP_CONNECTOR_NEXT_RUN: "nextRun", MCP_CONNECTOR_ACCESS_DENIED: "access" })) {
+    const text = api.formatMcpError({code, message:"private-canary"},tr);
+    check.ok(text && text !== resources[language].errors.fallback);
+    check.equal(text,resources[language].errors[key]);
+    check.equal(/助理设置|agent settings|private-canary/i.test(text),false);
+  }
   check.ok(resources[language].errors.providerAccessDenied);
   check.equal(api.formatMcpError({code:"MCP_SERVER_ACCESS_DENIED",message:"private-canary"},tr),resources[language].errors.providerAccessDenied);
   check.equal(resources[language].errors.providerAccessDenied===resources[language].errors.auth,false);

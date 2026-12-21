@@ -8,7 +8,7 @@ import {
   validateCustomEndpoint,
 } from "../api/client";
 import { measureTelemetry, telemetryOnboardingStep } from "../lib/productTelemetry";
-import { providerOperationId } from "../lib/shoggothProvider";
+import { endpointDefaults, providerOperationId } from "../lib/shoggothProvider";
 import { Field, TextInput } from "./Field";
 import styles from "./CustomEndpointForm.module.css";
 
@@ -35,7 +35,9 @@ export function CustomEndpointForm({
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [fetched, setFetched] = useState<string[]>([]);
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelected] = useState<string[] | null>(null);
+  const [suggested, setSuggested] = useState<string[]>([]);
+  const selected = selection ?? suggested;
   const [manual, setManual] = useState("");
   const chipsRef = useRef<HTMLDivElement>(null);
   const revealRef = useRef<string | null>(null);
@@ -48,8 +50,10 @@ export function CustomEndpointForm({
   const key = apiKey.trim();
   const typed = manual.trim();
 
+  useEffect(() => { setSelected(null); }, [url, key]);
   useEffect(() => {
     setFetched([]);
+    setSuggested([]);
     setFetchNote(null);
     setFetching(false);
     if (!fetchableUrl(url)) return;
@@ -67,7 +71,7 @@ export function CustomEndpointForm({
         if (abort.signal.aborted) return;
         const found = result.models ?? [];
         setFetched(found);
-        if (found.length === 1) setSelected((current) => current.length > 0 ? current : found);
+        if (result.ok) setSuggested(result.suggestedModels ?? (found.length === 1 ? found : []));
         setFetchNote(!result.ok
           ? t(result.code === "authentication_failed"
             ? "models.settings.endpoints.fetchAuthFailed" : "models.settings.endpoints.fetchFailed")
@@ -85,13 +89,13 @@ export function CustomEndpointForm({
   }, [url, key, profileId, t]);
 
   const chips = [...new Set([...fetched, ...selected])];
-  const toggle = (id: string) => setSelected((current) =>
-    current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]);
+  const toggle = (id: string) => setSelected(
+    selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id]);
   const addManual = () => {
     if (!typed) return;
     revealRef.current = typed;
     setRevealTick((n) => n + 1);
-    setSelected((current) => current.includes(typed) ? current : [...current, typed]);
+    setSelected(selected.includes(typed) ? selected : [...selected, typed]);
     setManual("");
   };
 
@@ -120,16 +124,17 @@ export function CustomEndpointForm({
     setMessage(null);
     try {
       const { endpoints } = await listCustomEndpoints("shoggoth", profileId ?? undefined, { refreshAuth: false });
-      const bare = (value: string) => value.trim().replace(/\/+$/, "");
+      const bare = (value: string) => {
+        const root = new URL(value.trim()).href.replace(/\/+$/, "");
+        return root === "https://api.openai.com" ? root + "/v1" : root;
+      };
       const existing = endpoints.find((entry) => bare(entry.baseUrl) === bare(url));
-      const host = new URL(url).hostname;
-      const base = host.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").toLowerCase() || "custom-endpoint";
-      let id = existing?.id ?? base;
-      for (let n = 2; !existing && endpoints.some((entry) => entry.id === id); n += 1) id = `${base}-${n}`;
+      const { id, name } = existing ?? endpointDefaults(url, endpoints);
       await measureTelemetry("model_save", "shoggoth", async () => {
         await saveCustomEndpoint("shoggoth", profileId ?? undefined, {
           id,
-          name: host || id,
+          name,
+          ...(!existing ? { creationId: providerOperationId("endpoint-create") } : {}),
           baseUrl: url,
           api: "openai-responses",
           model: selected[0],

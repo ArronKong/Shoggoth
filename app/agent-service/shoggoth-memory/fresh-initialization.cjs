@@ -7,10 +7,13 @@ const {acquirePrivateWriterLease}=require("../private-writer-lease");
 const {transaction}=require("../inspiration-database");
 const {TurnMemo,databaseChangeStamp}=require("../turn-memo");
 const {createMemoryVolumeIdentityResolver,isVolumeIdentity}=require("./memory-volume-identity.cjs");
+const {EMPTY_DOCUMENTS,defaultsFor}=require("./document-templates.cjs");
 const UPSTREAM="c10679395819ede78bb073f979f95c157e165bfa",OWNER="shoggoth-memory-core";
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u,HASH=/^[a-f0-9]{64}$/u,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 const stable=value=>Array.isArray(value)?`[${value.map(stable).join(",")}]`:value&&typeof value==="object"?`{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`:JSON.stringify(value);
 const sha=value=>crypto.createHash("sha256").update(value).digest("hex");
+const initialTemplates = new Map([EMPTY_DOCUMENTS, defaultsFor("en"), defaultsFor("zh-CN")]
+  .map(documents => [sha(documents["USER.md"]), documents]));
 const exact=(value,keys)=>value&&Object.getPrototypeOf(value)===Object.prototype&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const equal=(a,b)=>stable(a)===stable(b),exists=target=>{try{fs.lstatSync(target);return true;}catch(error){if(error.code==="ENOENT")return false;throw error;}};
 const fail=(message,code="MEMORY_NATIVE_OWNER_INVALID")=>{throw serviceError(code,message);};
@@ -23,7 +26,7 @@ const checksum=value=>sha(stable(Object.fromEntries(Object.entries(value).filter
 // is no legacy reader, decoded legacy snapshot, import or migration checkpoint.
 // The private intent and SQLite anchor bind later restarts to that same owner.
 class FreshMemoryInitialization {
- constructor({paths,database,now=Date.now,randomUUID=crypto.randomUUID,fault=()=>{},resolveVolumeIdentity=createMemoryVolumeIdentityResolver()}){this.paths=paths;this.database=database;this.now=now;this.randomUUID=randomUUID;this.fault=fault;this.resolveVolumeIdentity=resolveVolumeIdentity;this.ownedChecks=new TurnMemo();}
+ constructor({paths,database,now=Date.now,randomUUID=crypto.randomUUID,fault=()=>{},resolveVolumeIdentity=createMemoryVolumeIdentityResolver(),getDocumentLocale=()=>"en"}){this.paths=paths;this.database=database;this.now=now;this.randomUUID=randomUUID;this.fault=fault;this.resolveVolumeIdentity=resolveVolumeIdentity;this.ownedChecks=new TurnMemo();this.getDocumentLocale=getDocumentLocale;}
  _volume(l){const identity=this.resolveVolumeIdentity(l.profileDir);if(!isVolumeIdentity(identity)||[this.paths.trustedRoot,this.paths.stateDir].some(target=>this.resolveVolumeIdentity(target)!==identity))fail("记忆归属目录不在受信存储卷内");return identity;}
  _matchesDirectory(target,saved,m){if(!validPin(saved))return false;const current=profilePin(target);if(["ino","mode","uid"].some(key=>current[key]!==saved[key]))return false;
   if(m.schemaVersion===2)return this.resolveVolumeIdentity(target)===m.volumeIdentity;
@@ -47,7 +50,14 @@ class FreshMemoryInitialization {
   });return this.assertOwned(m.profileId);
  }
  locations(profileId){if(!ID.test(profileId||""))fail("记忆 Profile 标识无效");const profileDir=path.join(this.paths.agentsDir,profileId),directory=path.join(profileDir,"memory-native-initialization-v1");return{profileDir,directory,manifest:path.join(directory,"owner.json"),staging:path.join(directory,"workspace-staging"),workspace:path.join(profileDir,"memory-workspace"),lock:path.join(profileDir,"memory-native-initialization.writer.lock")};}
- _files(manifest){return{"MEMORY.md":"# Memory\n\n","USER.md":"# User\n\n",".shoggoth-native-owner.json":stable({schemaVersion:1,type:"memory.native-workspace",profileId:manifest.profileId,ownerId:manifest.ownerId,owner:OWNER,upstreamRevision:UPSTREAM})+"\n"};}
+ _files(manifest){
+  // Select once, before preparing the owner. Resume the recorded language
+  // even if the app locale changed while the creation was interrupted.
+  const documents=manifest.initialFiles===null ? defaultsFor(this.getDocumentLocale(manifest.profileId))
+   : initialTemplates.get(manifest.initialFiles?.["USER.md"]);
+  if(!documents)fail("首次记忆文件权威不可验证");
+  return{...documents,".shoggoth-native-owner.json":stable({schemaVersion:1,type:"memory.native-workspace",profileId:manifest.profileId,ownerId:manifest.ownerId,owner:OWNER,upstreamRevision:UPSTREAM})+"\n"};
+ }
  _save(locations,manifest){this.ownedChecks.clear();manifest={...manifest,checksum:checksum(manifest)};atomicWritePrivateFile(locations.manifest,stable(manifest)+"\n",{trustedRoot:this.paths.trustedRoot});return manifest;}
  _read(locations,profileId,expectedIdentity){
   const sourceFs=expectedIdentity?Object.assign(Object.create(fs),{fstatSync(fd){const stat=fs.fstatSync(fd);if(stat.dev!==expectedIdentity.dev||stat.ino!==expectedIdentity.ino)fail("首次初始化恢复文件 fd 已变化");return stat;}}):fs;
