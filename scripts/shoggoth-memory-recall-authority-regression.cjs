@@ -44,13 +44,23 @@ test("one fresh file sync serves both trigger reads, never general search or cha
     memorySearch: { sources: ["memory"], rememberAcrossConversations: false,
       sync: { watch: false, onSearch: false, onSessionStart: false } },
   });
+  // File changes also schedule a separate Service warmup, independent of
+  // watcher settings. Join any admitted warmup before issuing receipts.
+  t.mock.method(f.owner, "scheduleIndexWarm", () => {});
+  clearTimeout(f.owner.indexWarmTimers.get(A));
+  f.owner.indexWarmTimers.delete(A);
+  await f.owner.indexWarmFlights.get(A);
   await f.saveUser(FACT);
   const index = f.owner.host(A).searchIndex;
   index.backgroundSync = false;
   await index.sync();
   const signal = new AbortController().signal;
-  const prepare = async (scope = signal) => index.prepareTriggerRead(scope, await f.owner.withAsyncMemoryReadView(A, scope, v => v.retainProof()));
-  const count = t.mock.method(index, "sync");
+  const retainProof = scope => f.owner.withAsyncMemoryReadView(A, scope, view => view.retainProof());
+  const prepare = async () => index.prepareTriggerRead(signal, await retainProof(signal));
+  const sync = t.mock.method(index, "sync");
+  // A native owner can still enqueue its own provenance repair during
+  // curated lookup. The receipt only authorizes the foreground barrier.
+  const foregroundSyncs = () => sync.mock.calls.filter(call => call.arguments[0]?.foreground === true);
   const read = await prepare();
   assert.ok(read);
   await index.listTriggerCandidates({ triggerRead: read, signal });
@@ -59,29 +69,43 @@ test("one fresh file sync serves both trigger reads, never general search or cha
     () => index.search(query, options));
   const hits = await search("amber telescope", args);
   assert.ok(hits.some(hit => hit.snippet.includes("telescope")));
-  assert.equal(count.mock.callCount(), 1);
+  assert.equal(foregroundSyncs().length, 1);
   await search("amber", args);
-  assert.equal(count.mock.callCount(), 2, "a receipt is single-use per lane");
+  assert.equal(foregroundSyncs().length, 2, "a receipt is single-use per lane");
   const changed = await prepare();
   fs.appendFileSync(path.join(f.owner.store.workspace(A), "USER.md"), "\nNew zephyr marker.\n");
   assert.ok((await search("zephyr", { ...args, triggerRead: changed })).some(hit => hit.snippet.includes("zephyr")));
-  assert.equal(count.mock.callCount(), 4, "even additions require fresh discovery");
+  assert.equal(foregroundSyncs().length, 4, "even additions require fresh discovery");
   const semantic = await prepare();
   await search("amber", { ...args, triggerRead: semantic, lexicalOnly: false });
-  assert.equal(count.mock.callCount(), 6);
+  assert.equal(foregroundSyncs().length, 6);
   const stale = await prepare();
-  await index.sync();
+  await index.sync({ foreground: true });
   await index.listTriggerCandidates({ triggerRead: stale, signal });
-  assert.equal(count.mock.callCount(), 9, "a new queue generation wins");
+  assert.equal(foregroundSyncs().length, 9, "a new queue generation wins");
+  await index.searchOwner.awaitManagerIdle();
   const parent = new AbortController();
-  const cancelled = await prepare(parent.signal);
+  const parentProof = await retainProof(signal);
+  const preparation = index.prepareTriggerRead(parent.signal, parentProof);
+  const parentGeneration = index.tail;
+  const cancelled = await preparation;
+  assert.ok(cancelled, "the parent receives a preflight receipt before cancellation");
+  assert.equal(index.tail, parentGeneration, "the parent receipt still belongs to the current queue generation");
+  assert.equal(parentProof.current(), true);
+  assert.equal(foregroundSyncs().length, 10);
+  const recipient = new AbortController().signal;
   parent.abort();
-  await index.listTriggerCandidates({ triggerRead: cancelled, signal });
-  assert.equal(count.mock.callCount(), 11, "a cancelled parent cannot delegate its receipt");
+  assert.equal(parentProof.current(), true, "the independently retained file proof survives parent cancellation");
+  await index.listTriggerCandidates({ triggerRead: cancelled, signal: recipient });
+  const afterCancellation = foregroundSyncs();
+  assert.equal(afterCancellation.length, 11, "a cancelled parent cannot delegate its receipt");
+  assert.equal(afterCancellation.at(-1).arguments[0].signal, recipient);
+  await index.searchOwner.awaitManagerIdle();
   const configured = await prepare();
+  assert.ok(configured);
   f.config.memory.search.query = { minScore: 0.45 };
   await index.listTriggerCandidates({ triggerRead: configured, signal });
-  assert.equal(count.mock.callCount(), 13, "changed settings invalidate the preflight");
+  assert.equal(foregroundSyncs().length, 13, "changed settings invalidate the preflight");
 });
 
 test("legacy evidence without a prefix proof keeps the whole-file comparison", () => {
