@@ -35,6 +35,7 @@ fixture.backend.readSessionImage = async (key, ref) => { requests.push({ key, re
 let mediaServer, server;
 try {
   await build({ entryPoints: [path.join(root, "scripts/fixtures/native-agent-images.tsx")], bundle: true, format: "esm",
+    alias: { react: path.join(root, "app/manage-ui/node_modules/react"), "react-dom": path.join(root, "app/manage-ui/node_modules/react-dom") },
     define: { "process.env.NODE_ENV": '"production"' }, loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     external: ["/fonts/*"],
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(root, "app/manage-ui/node_modules")], logLevel: "silent",

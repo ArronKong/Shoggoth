@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { safeStorage } = require("./desktop-companion-voice-fixture.cjs");
 const microphone = { status: "granted" };
-const sessions = [], auditions = [], sockets = [];
+const sessions = [], auditions = [], reports = [], sockets = [];
 const heading = "夏日放映会";
 let sensitive = false;
 let holdReply = false, sendHeldReply;
@@ -35,7 +35,9 @@ function socketFactory(url) {
     const event = JSON.parse(raw);
     if (!events.length) {
       preview = JSON.stringify(event).includes("voice audition");
-      (preview ? auditions : sessions).push(events);
+      const report = JSON.stringify(event).includes("completed background task");
+      if (report) preview = true;
+      (report ? reports : preview ? auditions : sessions).push(events);
     }
     events.push(event);
     if (event.setup) emit(undefined, { setupComplete: {} });
@@ -47,7 +49,9 @@ function socketFactory(url) {
     if (event.type === "session.start") emit("session.started");
     if (event.type === "session.update") emit("session.updated");
     if (preview && live && event.type === "session.input_audio.append" && !events.some(e => e !== event && e.audio)) {
-      answer("我在呢。今天想先做什么？我们可以一件一件来。");
+      answer(events[0].session.instructions.includes("English line")
+        ? "I'm here. What would you like to do first today? We can take it one step at a time."
+        : "我在呢。今天想先做什么？我们可以一件一件来。");
     }
     if (event.type === "session.thinking.append") {
       if (events[0].session.instructions.includes("购票按钮就用深色吧")) {
@@ -98,7 +102,7 @@ function socketFactory(url) {
         emit("conversation.item.input_audio_transcription.completed", { transcript: "帮我分析一下这张海报。" });
         emit("response.done", { response: { status: "completed", output: [{ type: "function_call",
           name: "ask_agent", call_id: "task1", arguments: '{"text":"never submit this"}' }] } });
-      } else answer("助理已经给出了建议。");
+      } else answer("我在后台分析，你可以继续说。");
     }
   };
   return socket;
@@ -123,11 +127,23 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     assert.deepEqual(layout, [2, true, 44, 0, 40, true, true, true]);
   };
   const model = name => '#companion-realtime [data-model="' + name + '"]';
+  const screenSwitch = '#companion-realtime [role=switch][aria-label="连续看屏"]';
+  const screenState = enabled => "document.querySelector(" + JSON.stringify(screenSwitch) + ")?.ariaChecked === '" + enabled + "'";
+  const savedScreen = async (id, enabled) => {
+    await until(main, "!document.querySelector('#companion-realtime form') && document.querySelector(" +
+      JSON.stringify(model(id)) + ")?.getAttribute('aria-pressed') === 'true' && " + screenState(enabled));
+    const state = await evalUI(main, "window.openclawDesktop.desktopCompanion.request('get').then(r=>r.result)");
+    assert.equal(state.realtime.model, id);
+    assert.equal(!!state.realtime.continuousScreen, enabled);
+    assert.ok(!state.direct?.enabled);
+    assert.ok(!(await stateOfVoice()).sharingScreen);
+  };
   const center = () => evalUI(main, "document.querySelector('#companion-realtime').scrollIntoView({block:'center',behavior:'instant'})");
   const voiceRows = () => evalUI(view, "Array.from(document.querySelectorAll('[role=log] .chat-bubble'), e => e.innerText.trim())");
   const select = async (label, value) => {
     await click(main, '#companion-realtime button[aria-label="' + label + '"]');
     await until(main, "!!document.querySelector('[role=option]')");
+    if (value === "Tanyang · 普通话男声") await shot(main, "openai-voices", "#companion-realtime");
     await evalUI(main, "Array.from(document.querySelectorAll('[role=option]')).find(o=>o.innerText.trim()===" + JSON.stringify(value) + ").click()");
     await until(main, "document.querySelector('#companion-realtime button[aria-label=" + label + "]').innerText.includes(" + JSON.stringify(value) + ")");
   };
@@ -138,7 +154,7 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     await click(main, "#companion-realtime [data-audition]");
     // A cold macOS speech service can take up to ten seconds to produce the
     // input. Give it its own deadline before checking provider playback.
-    for (let i = 0; i < 100 && await evalUI(main, "document.querySelector('[data-audition]')?.innerText.includes('取消试听')"); i++) await delay(120);
+    for (let i = 0; i < 100 && await evalUI(main, "/取消试听|Cancel preview/.test(document.querySelector('[data-audition]')?.innerText)"); i++) await delay(120);
     await until(main, "document.querySelector('#companion-realtime audio')?.currentTime > 0");
     assert.equal(captures(), count);
     assert.equal(sessions.length, turns);
@@ -173,7 +189,10 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   }; true`);
   await installMic(view);
   await click(main, "#companion-realtime button");
-  await click(main, model("gpt-live-1.1"));
+  await click(main, model("gpt-live-1.2"));
+  await until(main, screenState(false));
+  await click(main, screenSwitch);
+  await until(main, screenState(true));
   await center();
   await shot(main, "realtime-setup", "#companion-realtime");
   await evalUI(main, `(() => {
@@ -181,7 +200,25 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'only-for-the-fake-socket');
     input.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
-  await select("音色", "Cedar");
+  const changeLanguage = async (label, locale) => {
+    await click(main, ".settings-directory [data-section=general]");
+    await click(main, "#settings-appearance [role=combobox]");
+    await until(main, "!!document.querySelector('[role=option]')");
+    await evalUI(main, `[...document.querySelectorAll('[role=option]')].find(o => o.innerText.trim() === '${label}').click()`);
+    await until(main, `document.documentElement.lang === '${locale}' && !document.querySelector('#companion-realtime audio')`);
+    await click(main, ".settings-directory [data-section=companion]");
+    await until(main, "document.querySelector('[data-audition]:enabled')?.offsetWidth");
+  };
+  await changeLanguage("英文", "en");
+  assert.match(await evalUI(main, "document.querySelector('[data-voice-expression]').innerText"), /short English phrase/);
+  await audition();
+  assert.match(auditions[0][0].session.instructions, /English line.*What would you like to do first today/);
+  assert.doesNotMatch(auditions[0][0].session.instructions, /我在呢/);
+  await evalUI(main, "document.querySelector('[data-voice-expression]').scrollIntoView({block:'center',behavior:'instant'})");
+  await shot(main, "voice-preview-en", ".settings-workspace");
+  await changeLanguage("简体中文", "zh-CN");
+  await select("音色", "Tanyang · 普通话男声");
+  await select("音色", "Bailin · 普通话女声");
   await select("说话风格", "温柔");
   await select("语速", "稍慢");
   await select("情绪表现", "丰富");
@@ -192,13 +229,35 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     input.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
   await audition();
-  assert.equal(auditions[0][0].session.audio.output.voice, "cedar");
-  assert.match(auditions[0][0].session.instructions, /聊到重点/);
+  assert.equal(auditions[1][0].session.audio.output.voice, "bailin");
+  assert.match(auditions[1][0].session.instructions, /聊到重点.*Mandarin line.*我在呢/);
+  const cue = events => events.filter(e => e.audio && Buffer.from(e.audio, "base64").some(Boolean)).map(e => e.audio).join("");
+  assert.ok(cue(auditions[0]) !== cue(auditions[1]), "the same sample rate must not reuse the other language's audio");
   assert.equal(await evalUI(main, "window.openclawDesktop.desktopCompanion.request('get').then(r=>r.result.realtime)"), null);
   await evalUI(main, "document.querySelector('[data-voice-expression]').scrollIntoView({block:'center',behavior:'instant'})");
   await shot(main, "voice-expression", "[data-voice-expression]");
   await click(main, "#companion-realtime [type=submit]");
   await until(view, phase("muted"));
+  // Screen sharing is per model, even though OpenAI credentials are shared.
+  // A settings change or preview must not implicitly start a camera, mic or screen capture.
+  await savedScreen("gpt-live-1.2", true);
+  await center();
+  await shot(main, "openai-live-screen", "#companion-realtime");
+  await click(main, model("gpt-realtime-2.1"));
+  await savedScreen("gpt-realtime-2.1", false);
+  await click(main, screenSwitch);
+  await savedScreen("gpt-realtime-2.1", true);
+  await center();
+  await shot(main, "openai-realtime-screen", "#companion-realtime");
+  await click(main, screenSwitch);
+  await savedScreen("gpt-realtime-2.1", false);
+  await click(main, model("gpt-live-1.2"));
+  await savedScreen("gpt-live-1.2", true);
+  await click(main, screenSwitch);
+  await savedScreen("gpt-live-1.2", false);
+  await until(view, activeModel("GPT-Live 1.2"));
+  assert.equal(sockets.length, auditions.length);
+  console.log("PASS OpenAI screen choices persist per model without granting desktop control or streaming while muted");
   await icon("idle");
   assert.equal(view.getSize()[1], 108);
   await shot(view, "voice-icon-idle");
@@ -249,7 +308,7 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   assert.ok(!JSON.stringify(sessions[0]).includes("data:image"));
   assert.equal(captures(), 1);
   await click(main, model("gpt-realtime-2.1"));
-  await until(view, activeModel("GPT-Realtime"));
+  await until(view, activeModel("GPT-Realtime 2.1"));
   await until(view, phase("muted"));
   assert.equal(await evalUI(view, "window.testTrack.readyState"), "ended");
   await click(main, "#companion-realtime button.btn-secondary");
@@ -257,7 +316,7 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   await audition();
   assert.equal(auditions.at(-1)[0].session.audio.output.speed, 1.14);
   await click(main, "#companion-realtime [type=submit]");
-  await until(view, activeModel("GPT-Realtime"));
+  await until(view, activeModel("GPT-Realtime 2.1"));
   await center();
   await shot(main, "realtime-switch", "#settings-companion");
   await shot(view, "realtime-ready");
@@ -299,7 +358,15 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   assert.equal((await history()).length, before + 4);
   assert.equal(captures(), 2);
   await talk();
-  await until(view, visible("助理已经给出了建议"));
+  await until(view, visible("我在后台分析，你可以继续说。"));
+  await until(view, "!!document.querySelector('button[aria-label=停止后台任务]')");
+  await shot(view, "background-task");
+  await until(view, visible("两个按钮都很醒目"));
+  await until(view, "!document.querySelector('button[aria-label=停止后台任务]')");
+  for (let i = 0; i < 100 && !reports.length; i++) await delay(100);
+  assert.equal(reports.length, 1);
+  assert.match(JSON.stringify(reports[0]), /两个按钮都很醒目/);
+  assert.doesNotMatch(JSON.stringify(reports[0]), /ask_agent|input_image|Agent profile|never submit this/);
   await until(view, phase("listening"));
   assert.equal((await stateOfVoice()).listenId, first.listenId);
   const rows = await history();
@@ -308,13 +375,13 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   assert.equal(captures(), 3);
   assert.equal(rows.length, before + 6);
   assert.equal(JSON.stringify(sessions[2]).split("这张海报用了什么颜色？").length, 2);
-  assert.doesNotMatch(JSON.stringify(rows), /助理已经给出了建议/);
+  assert.doesNotMatch(JSON.stringify(rows), /我在后台分析，你可以继续说/);
   assert.equal(sessions[2].filter(event => event.item?.type === "function_call_output").length, 1);
   const log = await evalUI(view, "document.querySelector('[role=log]').innerText");
   assert.equal(log.split("帮我分析一下这张海报。").length, 2, log);
   assert.ok(log.indexOf("这张海报用了什么颜色") < log.indexOf("帮我分析一下这张海报"), log);
-  assert.ok(log.indexOf("助理已经给出了建议") > log.indexOf("两个按钮都很醒目"), log);
-  assert.equal((await voiceRows()).at(-1), "助理已经给出了建议。");
+  assert.ok(log.includes("两个按钮都很醒目") && log.includes("我在后台分析，你可以继续说"), log);
+  assert.equal((await voiceRows()).at(-1), "我在后台分析，你可以继续说。");
   await shot(view, "realtime-agent");
   await click(view, "button[aria-label=收起]");
   await until(view, "window.testTrack.readyState === 'ended'");
@@ -360,7 +427,7 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   await until(main, "document.querySelector('#companion-realtime [type=submit]').disabled");
   await fill("workspace", "ws-test");
   await audition();
-  assert.equal(auditions.length, 4);
+  assert.equal(auditions.length, 5);
   assert.equal(auditions.at(-1)[0].session.audio.output.voice, "Tina");
   await click(main, "#companion-realtime [type=submit]");
   await until(view, activeModel("Qwen3.8"));
@@ -430,8 +497,8 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   assert.equal(captures(), 9);
   assert.equal(await evalUI(view, visible("不应播放")), false);
   await shot(view, "voice-off-text");
-  await click(main, model("gpt-live-1.1"));
-  await until(view, activeModel("GPT-Live"));
+  await click(main, model("gpt-live-1.2"));
+  await until(view, activeModel("GPT-Live 1.2"));
   for (sensitive of ["before-open", "after-open"]) {
     const count = sockets.length;
     await launch();
@@ -482,7 +549,7 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
   assert.equal(reopened.split("这张海报用了什么颜色？").length, 2, reopened);
   assert.equal(reopened.split("帮我分析一下这张海报。").length, 2, reopened);
   assert.match(reopened, /你是谁？[\s\S]*我们刚才在聊什么？[\s\S]*我们接着用文字聊吧/);
-  assert.doesNotMatch(reopened, /助理已经给出了建议|不应播放/);
+  assert.doesNotMatch(reopened, /我在后台分析，你可以继续说|不应播放/);
   await until(resumed, `(() => {
     const log = document.querySelector('[role=log]').getBoundingClientRect();
     const rows = document.querySelectorAll('[role=log] .chat-bubble');
@@ -546,6 +613,30 @@ async function run({ main, view, evalUI, until, delay, click, shot, focusCompose
     await until(view, phase("muted"));
     console.log("PASS", title, "barge-in cancels once, ignores late audio and records only the replacement");
   }
+  interruption = null;
+  // A network loss after onset but before the final worklet frame must not
+  // leave the text composer read-only or submit the rest as a new command.
+  for (const key of ["qwen3.8-omni-flash-realtime", "gpt-live-1.2"]) {
+    if (key === "gpt-live-1.2") {
+      await click(main, model(key));
+      await until(view, activeModel("GPT-Live 1.2"));
+    }
+    const oldCount = sockets.length;
+    await launch();
+    const current = await stateOfVoice();
+    for (let i = 0; sockets.length === oldCount && i < 40; i++) await delay(10);
+    assert.equal(sockets.length, oldCount + 1);
+    sockets.at(-1).socket.close();
+    await until(view, phase("listening"));
+    await delay(1100);
+    assert.equal((await stateOfVoice()).listenId, current.listenId);
+    assert.equal((await stateOfVoice()).error, "VOICE_NETWORK");
+    assert.equal(await evalUI(view, "!!document.querySelector('textarea:not([readonly])') && window.testTrack.enabled"), true);
+    assert.equal(sockets.length, oldCount + 1, "no new session for trailing audio");
+    await click(view, closeMic);
+    await until(view, phase("muted"));
+  }
+  console.log("PASS mid-sentence loss releases input and drops the remainder on Qwen and full-duplex GPT-Live");
   console.log("PASS immediate playback with storage blocked, shared voice and text history, provider switch, reopen and no duplicated delegation");
   console.log("PASS idle beyond 18s without network or screen, automatic next turn and delegation, no playback feedback, stale ID rejection, switch off during listening, playback or wait, typed chat after close");
   await delay(150);
