@@ -1,3 +1,4 @@
+import { IconChevronDown, IconChevronRight } from "../../components/ActionIcons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ImmersivePhase } from "./immersiveBg";
@@ -77,7 +78,7 @@ export default function ImmersiveStatusLine({ phase, live }: { phase: ImmersiveP
       <button type="button" className={styles.pill} onClick={() => setOpen((v) => !v)} title={t("chat.liveDetail")}>
         <span className={styles.dot} />
         <span className={styles.label}>{label}</span>
-        <span className={styles.chev}>{open ? "▾" : "▸"}</span>
+        {open ? <IconChevronDown className={styles.chev} size={12} /> : <IconChevronRight className={styles.chev} size={12} />}
       </button>
       {open && (
         <>

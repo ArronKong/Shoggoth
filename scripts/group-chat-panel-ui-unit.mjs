@@ -82,7 +82,7 @@ function load(relative) {
   const code = ts.transpileModule(fs.readFileSync(path.join(ui, relative), "utf8"), {
     compilerOptions: { jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { module, exports: module.exports, Date, Set, Map, Error, JSON, Promise, Array, TextEncoder, Uint8Array, crypto: globalThis.crypto,
+  vm.runInNewContext(code, { module, exports: module.exports, queueMicrotask, Date, Set, Map, Error, JSON, Promise, Array, TextEncoder, Uint8Array, crypto: globalThis.crypto,
     URL: { createObjectURL: (file) => `blob:${file.name}`, revokeObjectURL: () => {} },
     requestAnimationFrame: (callback) => callback(), setInterval: () => 0, clearInterval: () => {}, setTimeout, clearTimeout,
     window: { addEventListener() {}, removeEventListener() {} },
@@ -90,7 +90,8 @@ function load(relative) {
     require: (name) => {
       // 样式类名按属性名返回，便于按类名定位元素。
       if (name.endsWith(".css")) return new Proxy({}, { get: (_target, key) => (key === "__esModule" ? undefined : String(key)) });
-      if (name.endsWith(".svg")) return name;
+      if (name.endsWith(".svg") || name.endsWith(".png?inline")) return name;
+      if (name.endsWith("/managed-agent-file-media-types.json")) return require(path.resolve(ui, "../managed-agent-file-media-types.json"));
       if (name === "react-dom") return { createPortal: children => children };
       if (name.endsWith("/api/client") || name.endsWith("/api/groupReads") || name.endsWith("/api/groupMemberModel")) return api;
       if (name.endsWith("/group-journal-recovery")) return require(path.resolve(ui, "../group-journal-recovery.js"));
@@ -102,6 +103,7 @@ function load(relative) {
       if (name.endsWith("/groupReply")) return load("src/lib/groupReply.ts");
       if (name.endsWith("/lib/groupMentions")) return load("src/lib/groupMentions.ts");
       if (name.endsWith("/lib/groupTimeline")) return load("src/lib/groupTimeline.ts");
+      if (name.endsWith("/lib/chatReplyScroll")) return load("src/lib/chatReplyScroll.ts");
       if (name.endsWith("/lib/chatTime")) return load("src/lib/chatTime.ts");
       if (name.endsWith("/lib/chatClipboard")) return load("src/lib/chatClipboard.ts");
       if (name.endsWith("/lib/groupMessagePresentation")) return load("src/lib/groupMessagePresentation.ts");
@@ -111,7 +113,7 @@ function load(relative) {
       if (name.endsWith("/groupReferenceExcerpt")) return load("src/lib/groupReferenceExcerpt.ts");
       if (name.endsWith("/i18n/groupCollaborationResources") || name.endsWith("/i18n/groupComposerResources")) return {};
       if (/\/i18n\/(?:group(?:Reference|Search|Execution|Model|Files|Error)|chatError)Resources$/u.test(name)) return {};
-      if (name.endsWith("/components/ui")) return { useToast: () => ({ error: (value) => calls.push({ name: "toast", args: [value] }) }),
+      if (name.endsWith("/components/ui") || name === "./ui") return { useToast: () => ({ error: (value) => calls.push({ name: "toast", args: [value] }) }),
         useConfirm: () => (options) => { calls.push({ name: "confirm", args: [options] }); return Promise.resolve(confirmAnswer); },
         usePrompt: () => (options) => { calls.push({ name: "prompt", args: [options] }); return Promise.resolve(promptAnswer); } };
       if (name.endsWith("/lib/groupChat")) return { onGroupChanged: callback => { groupChangedListeners.add(callback); return () => groupChangedListeners.delete(callback); }, GROUP_NATIVE_BACKEND_ID: "shoggoth", GROUP_MIN_MEMBERS: 2, GROUP_MAX_MEMBERS: 32,
@@ -151,7 +153,11 @@ function load(relative) {
       if (name === "./inspiration-media") return { ...load("src/pages/inspiration-media.ts"), ...media };
       if (name === "react-router-dom") return { Link: (props) => React.createElement("a", null, props.children) };
       if (name === "react-i18next") return { useTranslation: () => ({ t: translate }) };
-      if (name.startsWith("./")) return load(path.join(path.dirname(relative), `${name}.tsx`));
+      if (name === "../i18n") return { t: translate, on() {} };
+      if (name === "../types" || name.startsWith("../lib/") || name.startsWith("../components/") || name.startsWith("./")) {
+        const source = path.join(path.dirname(relative), name);
+        return load(fs.existsSync(path.join(ui, `${source}.ts`)) ? `${source}.ts` : `${source}.tsx`);
+      }
       return require(name);
     },
   });

@@ -1,0 +1,42 @@
+{
+  "en": [
+    "# Heartbeat",
+    "",
+    "## Spark Notes status check",
+    "",
+    "Check my Spark Notes and let me know if a task has failed or needs my confirmation.",
+    "Stay quiet if nothing has changed.",
+    "",
+    "<!--",
+    "Add other checks outside this comment. Describe each one in plain language.",
+    "",
+    "- What to check and where the evidence comes from.",
+    "- Which change or condition is worth a reminder.",
+    "- When to stay quiet, and when to stop repeating a reminder after it is handled.",
+    "",
+    "Use current evidence. Missing access or a failed check is not proof that everything is fine. Keep reminders useful and actionable.",
+    "Frequency, active hours, and notifications are controlled by the heartbeat settings.",
+    "-->",
+    ""
+  ],
+  "zh-CN": [
+    "# 心跳检查",
+    "",
+    "## 灵感便签状态检查",
+    "",
+    "检查我的灵感便签，有执行失败或需要我确认的任务时提醒我。",
+    "没有变化时保持安静。",
+    "",
+    "<!--",
+    "添加其他检查时，请在注释外用日常语言写清以下几点。",
+    "",
+    "- 检查什么，从哪里取得依据。",
+    "- 出现哪些变化或满足什么条件时值得提醒。",
+    "- 什么时候应保持安静，事项处理后何时停止重复提醒。",
+    "",
+    "以最新证据为准。没有访问权限或检查失败，都不能证明一切正常。提醒要对我有用，让我知道接下来可以做什么。",
+    "检查频率、活跃时段和通知方式由心跳设置控制。",
+    "-->",
+    ""
+  ]
+}

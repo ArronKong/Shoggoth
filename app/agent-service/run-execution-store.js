@@ -96,6 +96,9 @@ class RunExecutionStore {
         || !["chat", "inspiration", "kanban", "cron"].includes(run.source)
         || c.agentWorkspace !== require("./chat-workspace").agentWorkspaceRoot(this.paths, run.profileId)))
       || !validPolicy(c.runtimeHostPermissionPolicy) || typeof c.developerInstructions !== "string"
+      || (run.source === "watch" && (command?.threadId !== null || c.contextFresh !== true || c.permissionPolicy.sandbox !== "read-only"
+        || c.transcriptSessionId !== require("./watch-work-run").watchTranscriptId(run)
+        || !require("./native-cron-model").validCronModelSelection(command?.modelSelection)))
       || (c.cronAuthorization != null && (run.source !== "cron"
         || !require("./cron-authorization-store").validCronAuthorizationScope(c.cronAuthorization)
         || c.cronAuthorization.jobId !== run.sourceId || c.cronAuthorization.profileId !== run.profileId))
