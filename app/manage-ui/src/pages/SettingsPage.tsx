@@ -1,3 +1,4 @@
+import { IconChevronDown } from "../components/ActionIcons";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { useTranslation } from "react-i18next";
@@ -1068,7 +1069,7 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
                   <summary className="settings-advanced-summary">
                     <div><h3 className="settings-h">{t("settings.copy.debug.section")}</h3><p className="settings-sech">{t("settings.debugSectionDesc")}</p></div>
                     <span className="settings-count">{t("settings.immediateEffect")}</span>
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m5 6 3 3 3-3" /></svg>
+                    <IconChevronDown />
                   </summary>
                   <div className="settings-card settings-debug-card">
                     <div className="settings-heading-row">

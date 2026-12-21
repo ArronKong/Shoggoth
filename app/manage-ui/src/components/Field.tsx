@@ -4,6 +4,7 @@
 // dropdown); their styling is colocated in Field.module.css. Select keeps a
 // native-<select>-like API: <Select value onChange><Option value>…</Option>.
 
+import { IconCheck, IconChevronDown } from "./ActionIcons";
 import { Children, forwardRef, isValidElement, type ReactNode } from "react";
 import type { InputHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
@@ -94,7 +95,7 @@ export function Select({
             typeof val === "string" && labels[val] !== undefined ? labels[val] : val
           }
         </BaseSelect.Value>
-        {!hideIcon && <BaseSelect.Icon className={styles.icon}>▾</BaseSelect.Icon>}
+        {!hideIcon && <BaseSelect.Icon className={styles.icon}><IconChevronDown size={14} /></BaseSelect.Icon>}
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner
@@ -116,7 +117,7 @@ export function Option({ value, children, disabled }: { value: string; children:
   return (
     <BaseSelect.Item value={value} className={styles.item} disabled={disabled}>
       <BaseSelect.ItemText>{children}</BaseSelect.ItemText>
-      <BaseSelect.ItemIndicator className={styles.indicator}>✓</BaseSelect.ItemIndicator>
+      <BaseSelect.ItemIndicator className={styles.indicator}><IconCheck size={14} /></BaseSelect.ItemIndicator>
     </BaseSelect.Item>
   );
 }

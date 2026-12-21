@@ -354,10 +354,11 @@ class ShoggothPageStore {
     return { ...page.assets, ...this.#pageAssetUploads(page) };
   }
 
-  async attachAsset(pageId, assetName, dataUri) {
+  async attachAsset(pageId, assetName, dataUri, profileId = null) {
     await this.ensureSeeded();
     const existing = this.pages.get(pageId);
     if (!existing) throw pageError("PAGE_NOT_FOUND");
+    if (profileId && existing.profileId && existing.profileId !== profileId) throw pageError("PAGE_SCOPE_MISMATCH");
     const ref = assetName.startsWith("asset:") ? assetName : `asset:${assetName}`;
     const uploads = { revision: existing.revision, assets: { ...this.#pageAssetUploads(existing), [ref]: dataUri } };
     if (this.storageDir) atomicWriteFile(path.join(this.#pageDir(pageId), "asset-uploads.json"), JSON.stringify(uploads));
@@ -369,8 +370,8 @@ class ShoggothPageStore {
     await this.ensureSeeded();
     const all = Array.from(this.pages.values());
     const filtered = all.filter((p) => {
-      if (p.builtin) return true;
       if (profileId && p.profileId && p.profileId !== profileId) return false;
+      if (p.builtin) return true;
       if (sessionKey && p.sessionKey && p.sessionKey !== sessionKey) return false;
       return true;
     });

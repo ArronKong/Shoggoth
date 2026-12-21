@@ -94,7 +94,7 @@ class SessionCapture {
     const cfg = this.service.config(profileId);
     const config = core.resolveMemoryDeepDreamingConfig({ cfg, pluginConfig: core.resolveMemoryDreamingPluginConfig(cfg) });
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone: config.timezone || undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-    return { day: core.formatMemoryDreamingDay(time, config.timezone), clock: clock.format(time) };
+    return { day: core.formatMemoryDreamingDay(time, config.timezone), clock: clock.format(time), timezone: clock.resolvedOptions().timeZone };
   }
 
   async withLock(profileId, sessionId, task) {

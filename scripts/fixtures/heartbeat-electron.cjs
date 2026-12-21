@@ -52,6 +52,34 @@ app.whenReady().then(async () => {
     await run("window.heartbeatFixture.i18n.changeLanguage('en');document.documentElement.style.colorScheme='dark'");
     await wait("document.body.textContent.includes('Save check settings')");
     await shot("heartbeat-en-dark.png");
+    const { SOUL, USER, HEARTBEAT } = require("../../app/agent-service/data/agent-document-templates.json");
+    const preview = (file, text) => run(`window.heartbeatFixture.preview(${JSON.stringify(file)},${JSON.stringify(text)})`);
+    for (const locale of ["en", "zh-CN"]) {
+      await run(`void window.heartbeatFixture.i18n.changeLanguage("${locale}")`);
+      await preview("SOUL.md", SOUL[locale].join("\n"));
+      await wait("document.querySelectorAll('.markdown-document h2').length===4");
+      await preview("USER.md", USER[locale].join("\n"));
+      await wait("document.querySelectorAll('.markdown-document li').length===4");
+      await preview("HEARTBEAT.md", HEARTBEAT[locale].join("\n"));
+      await wait("!!document.querySelector('.markdown-document > h1') && !!document.querySelector('.markdown-document aside')");
+      assert.match(await run("document.querySelector('aside header').textContent"), locale === "en" ? /Not executed/ : /不会执行/);
+      assert.equal(await run("document.querySelector('.markdown-document > h1').textContent"), locale === "en" ? "Heartbeat" : "心跳检查");
+      assert.equal(await run("document.querySelectorAll('.markdown-document > :not(h1,aside)').length"), 0);
+      assert.equal(await run("document.querySelectorAll('.markdown-document pre').length"), 0);
+    }
+    await preview("HEARTBEAT.md", require("./shoggoth-defaults-v6.json").HEARTBEAT);
+    await wait("!!document.querySelector('.markdown-document aside pre code')");
+    assert.match(await run("document.querySelector('aside pre code').textContent"), /^---\ninspiration: true\nweb:[\s\S]*\n---$/);
+    const header = "---\ninspiration: true\n---";
+    await preview("HEARTBEAT.md", [header, "# Review", "**Check**", "", "- [x] Done", "", "[Link](https://example.org)",
+      "![image](https://example.invalid/img)", "<img onerror=alert(1)>", "[bad](javascript:alert(1))",
+      "```text", "<!--", "literal", "-->", "```"].join("\n"));
+    await wait("document.querySelector('.markdown-document h1')?.textContent==='Review'");
+    assert.equal(await run("document.querySelector('.markdown-document pre code').textContent"), header);
+    assert.equal(await run("document.querySelector('.markdown-document strong').textContent"), "Check");
+    assert.equal(await run("document.querySelectorAll('.markdown-document :is(aside,img,script,iframe)').length"), 0);
+    assert.equal(await run("document.querySelectorAll('.markdown-document input[disabled][checked]').length"), 1);
+    assert.deepEqual(await run("[...document.querySelectorAll('.markdown-document a[href]')].map(a=>a.href)"), ["https://example.org/"]);
     assert.equal(await run("window.fixtureError||null"),null);
     console.log(JSON.stringify({ verified:true, defaults:true, systemTimezone:true, tokenBudgetBoundary:true, activeHoursReset:true, settingsRevision:true, explicitEnable:true, scratchClear:true, conflictVisible:true, narrow:true, locales:["zh-CN","en"] }));
     ok = true;

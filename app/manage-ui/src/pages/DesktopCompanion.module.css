@@ -33,8 +33,14 @@
   touch-action: none; user-select: none; cursor: grab;
 }
 .panel > header:active { cursor: grabbing; }
-.sharing { display: flex; align-items: center; gap: 4px; flex: none; font-size: 12px; font-weight: 550; letter-spacing: 0; color: #086653; }
-.sharing::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #00876c; }
+.panel .screenPicker { position: absolute; left: 0; width: 28px; height: 28px; }
+.panel .screenPicker:hover, .panel .taskStop:hover { background: #1427300f; }
+.panel .taskStop { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 4px 6px; width: auto;
+  font-size: 12px; font-weight: 550; border-radius: 8px; letter-spacing: 0; color: var(--ink); }
+.taskStop span { width: 8px; height: 8px; background: currentColor; border-radius: 2px; }
+.sharing { display: flex; align-items: center; gap: 4px; max-width: 96px; min-width: 0; white-space: nowrap; overflow: hidden; font-size: 12px; font-weight: 550; letter-spacing: 0; color: #086653; }
+.sharing[data-active="false"] { color: inherit; }
+.sharing[data-active="true"]::before { flex: none; content: ''; width: 6px; height: 6px; border-radius: 50%; background: #00876c; }
 .panel > header .avatar { width: 28px; height: 28px; pointer-events: none; }
 .panel[data-motion] > header, .panel[data-motion] > header .avatar { z-index: 1; }
 .panel > header strong { font-weight: 650; }

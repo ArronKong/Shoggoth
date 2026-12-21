@@ -5,9 +5,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 const yaml = require("js-yaml");
 const { packageNames, fileDigest, assertDraft, assertAssetInventory, githubClient,
-  recordBuild, assemble, uploadDraft, verifyDraft, confirmDraft } = require("./release-draft.cjs");
+  recordBuild, assemble, downloadSignedBuilds, uploadDraft, verifyDraft, confirmDraft } = require("./release-draft.cjs");
 const { downloadNativeDraft } = require("./release-native-download.cjs");
 
 const version = "1.2.3", tag = "v1.2.3", sha = "a".repeat(40), runId = "42";
@@ -90,6 +91,48 @@ test("native draft download retries a broken stream and installs only the verifi
   assert.deepEqual(fs.readFileSync(destination), bytes);
   assert.deepEqual(backoffs, [1500, 3000]);
   assert.equal(calls, 3);
+});
+
+test("a truncated Intel archive retries Intel only and both receipts reach draft assembly", async t => {
+  const { root } = await fixture(t);
+  const downloads = [];
+  const artifacts = [];
+  const archives = new Map();
+  const destination = path.join(root, "downloaded");
+  for (const [id, arch] of [[101, "arm64"], [102, "x64"]]) {
+    const archive = path.join(root, `${arch}.zip`);
+    const contents = path.join(root, `signed-${arch}`);
+    execFileSync("zip", ["-q", archive, ...fs.readdirSync(contents)], { cwd: contents });
+    archives.set(id, fs.readFileSync(archive));
+    artifacts.push({ id, name: `signed-${arch}`, expired: false, size_in_bytes: archives.get(id).length,
+      digest: `sha256:${await fileDigest(archive)}` });
+  }
+  const client = githubClient("ArronKong/Shoggoth", "test-only", {
+    fetch: async (input, options) => {
+      const url = new URL(input);
+      assert.equal(options.headers.Accept, "application/vnd.github+json");
+      if (url.pathname.endsWith(`/actions/runs/${runId}/artifacts`)) {
+        return Response.json({ total_count: artifacts.length, artifacts });
+      }
+      const match = url.pathname.match(/\/actions\/artifacts\/(\d+)\/zip$/u);
+      assert.ok(match, `Unexpected archive route: ${url.pathname}`);
+      const id = Number(match[1]);
+      const previous = downloads.includes(id);
+      downloads.push(id);
+      const bytes = archives.get(id);
+      return new Response(id === 102 && !previous ? bytes.subarray(0, 64) : bytes);
+    },
+    sleep: async delay => {
+      assert.equal(delay, 1500);
+      assert.ok(fs.existsSync(path.join(destination, "signed-arm64", "build-receipt.json")));
+      assert.ok(!fs.existsSync(path.join(destination, "signed-x64")));
+    },
+  });
+  await downloadSignedBuilds(client, destination, version, runId);
+  assert.deepEqual(downloads, [101, 102, 102]);
+  assert.deepEqual(fs.readdirSync(destination).sort(), ["signed-arm64", "signed-x64"]);
+  const releaseAssets = await assemble(destination, path.join(root, "reassembled"), version, sha, runId);
+  assert.equal(releaseAssets.length, 8);
 });
 
 test("draft asset size, digest, TLS and access failures do not retry or leave partial bytes", async t => {

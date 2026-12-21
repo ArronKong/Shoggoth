@@ -3,7 +3,7 @@
 // One public read tool, shared by every runtime. Do not import stores here:
 // MCP helpers load this contract only to advertise and validate the schema.
 const APP_STATE_SECTIONS = Object.freeze([
-  "overview", "service", "backends", "agents", "cron", "inspiration", "kanban",
+  "overview", "service", "backends", "agents", "cron", "inspiration",
   "runs", "sessions", "runtime_accounts", "models", "skills", "mcp", "plugins", "connectors",
   "usage", "settings", "computer", "browser",
 ]);
