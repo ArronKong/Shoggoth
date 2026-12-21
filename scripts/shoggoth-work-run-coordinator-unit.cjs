@@ -14,6 +14,10 @@ const {
   WorkRunCoordinator,
 } = require(path.join(ROOT, "app", "agent-service", "work-run-coordinator.js"));
 const {
+  ACTIVE_WORK_RUN_STATUSES,
+  TERMINAL_WORK_RUN_STATUSES,
+} = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
+const {
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_MCP_TOOL_TIMEOUT_MS,
   DEFAULT_MCP_TOOL_TIMEOUT_SEC,
@@ -317,6 +321,7 @@ class FakeDispatcher {
   constructor(log, options = {}) {
     this.log = log;
     this.runs = new Map();
+    this.now = options.now ?? (() => 1_000);
     this.busy = options.busy === true;
     this.enqueueFailures = options.enqueueFailures || 0;
     this.canonicalWorkspace = options.canonicalWorkspace || null;
@@ -339,10 +344,17 @@ class FakeDispatcher {
       ...clone(input),
       workspace: input.workspace === null ? null : (this.canonicalWorkspace || input.workspace),
       status: "queued",
+      contextSnapshotId: null,
       runtimeSessionRef: null,
       runtimeTurnRef: null,
+      runtimeAttemptRef: null,
+      eventSeq: 1,
+      waitingRequestId: null,
+      startedAt: null,
+      finishedAt: null,
       resultSummary: null,
       errorCode: null,
+      retryOf: input.retryOf ?? null,
     };
     this.runs.set(run.id, run);
     return clone(run);
@@ -355,6 +367,8 @@ class FakeDispatcher {
     if (!run) throw codedError("WORK_RUN_NOT_FOUND");
     if (this.busy) return { disposition: "queued", reason: "PROFILE_ACTIVE_LIMIT", run: clone(run) };
     run.status = "starting";
+    run.eventSeq += 1;
+    run.startedAt = this.now();
     if (options && Object.prototype.hasOwnProperty.call(options, "contextSnapshotId")) {
       run.contextSnapshotId = options.contextSnapshotId;
     }
@@ -373,6 +387,10 @@ class FakeDispatcher {
     if (!run) throw codedError("WORK_RUN_NOT_FOUND");
     run.status = status;
     Object.assign(run, clone(patch));
+    const time = this.now();
+    run.eventSeq += 1;
+    run.startedAt ??= ACTIVE_WORK_RUN_STATUSES.has(status) ? time : null;
+    run.finishedAt = TERMINAL_WORK_RUN_STATUSES.has(status) ? Math.max(time, run.startedAt ?? time) : null;
     if (status !== "waiting_approval" && status !== "waiting_input") run.waitingRequestId = null;
     return clone(run);
   }
@@ -385,6 +403,11 @@ class FakeDispatcher {
     return [...this.runs.values()]
       .filter((run) => !query.source || run.source === query.source)
       .filter((run) => !query.sourceId || run.sourceId === query.sourceId)
+      .filter((run) => !query.status || run.status === query.status)
+      .filter((run) => {
+        const active = ACTIVE_WORK_RUN_STATUSES.has(run.status);
+        return (!query.activeOnly || active) && (!query.liveOnly || active || run.status === "queued");
+      })
       .map(clone);
   }
 
@@ -1126,6 +1149,8 @@ test("interrupted 保留安全具体原因且任意CLI文本不会成为公共�
     ["ANTIGRAVITY_TURN_OUTPUT_TOO_LARGE", "RUNTIME_OUTPUT_LIMIT_EXCEEDED"],
     ["RPC_FRAME_TOO_LARGE", "RUNTIME_OUTPUT_LIMIT_EXCEEDED"],
     ["OPENCODE_HTTP_RESPONSE_TOO_LARGE", "RUNTIME_OUTPUT_LIMIT_EXCEEDED"],
+    ["OPENCODE_POLL_TIMEOUT", "OPENCODE_POLL_TIMEOUT"],
+    ["RUNTIME_CONNECTION_LOST", "RUNTIME_CONNECTION_LOST"],
     ["RUNTIME_MODEL_CATALOG_TOO_LARGE", "RUNTIME_MODEL_CATALOG_TOO_LARGE"],
     ["DEEPSEEK_HARNESS_WRITE_FAILED", "RUNTIME_CONNECTION_LOST"],
     ["PI_PROCESS_FAILED", "RUNTIME_CONNECTION_LOST"],
@@ -7768,6 +7793,163 @@ test("Chat Run 在 Runtime admission 前持久化 user Transcript，失败时保
   assert.equal(queued.status, "queued");
   assert.equal(failing.host.turnStartCalls, 0);
   await failing.coordinator.close();
+});
+
+test("WorkDispatcher and WorkRunCoordinator scheduling hot paths only issue filtered listWorkRuns queries", async () => {
+  const { JsonlProductStore, DEFAULT_AGENT_PROFILE_ID } = require(path.join(ROOT, "app", "agent-service", "product-store.js"));
+  const { createWorkDispatcher } = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
+  const isFilteredQuery = (query) => Boolean(
+    query && (query.activeOnly === true || query.liveOnly === true || query.status === "queued"
+      || query.source !== undefined || query.profileId !== undefined),
+  );
+
+  // Part A: WorkDispatcher.admit, prepareAttempt, markAttemptDispatch, bindAcceptedAttempt
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "shoggoth-filter-hotpath-"));
+  const paths = resolveServicePaths({
+    stateRoot: path.join(tmpRoot, "state"),
+    cacheRoot: path.join(tmpRoot, "cache"),
+  });
+  let clock = 5000;
+  const store = new JsonlProductStore({ paths, now: () => (clock += 1) });
+  store.open();
+  const dispatcherQueries = [];
+  const origListWorkRuns = store.listWorkRuns.bind(store);
+  store.listWorkRuns = (query = {}) => {
+    dispatcherQueries.push({ ...query });
+    return origListWorkRuns(query);
+  };
+  try {
+    const dispatcher = createWorkDispatcher({ store, now: () => (clock += 1) });
+    const profile = store.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
+    const binding = {
+      runtime: profile.runtime,
+      runtimeProfileId: profile.runtimeProfileId,
+      runtimeAccountId: profile.runtimeAccountId,
+    };
+    const fp = "b".repeat(64);
+    dispatcher.enqueue({
+      id: "run-hot-1",
+      source: "chat",
+      sourceId: "chat-hot-1",
+      idempotencyKey: "idem-hot-1",
+      profileId: DEFAULT_AGENT_PROFILE_ID,
+      workspace: null,
+    });
+    dispatcherQueries.length = 0;
+    const admitted = dispatcher.admit("run-hot-1", { writable: false });
+    assert.equal(admitted.disposition, "started");
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `admit issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+
+    dispatcherQueries.length = 0;
+    dispatcher.prepareAttempt("run-hot-1", {
+      ...binding,
+      sessionId: "sess-hot-1",
+      turnId: "turn-hot-1",
+      attemptId: "att-hot-1",
+      operationId: "op-hot-1",
+      fingerprint: fp,
+      dispatchState: "prepared",
+    });
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `prepareAttempt issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+
+    dispatcherQueries.length = 0;
+    dispatcher.markAttemptDispatch("run-hot-1", {
+      sessionId: "sess-hot-1",
+      turnId: "turn-hot-1",
+      attemptId: "att-hot-1",
+      operationId: "op-hot-1",
+      fingerprint: fp,
+    });
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `markAttemptDispatch issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+
+    dispatcherQueries.length = 0;
+    dispatcher.bindAcceptedAttempt("run-hot-1", {
+      sessionId: "sess-hot-1",
+      turnId: "turn-hot-1",
+      attemptId: "att-hot-1",
+    });
+    assert.ok(dispatcherQueries.length >= 1);
+    assert.ok(dispatcherQueries.every((q) => q.activeOnly === true),
+      `bindAcceptedAttempt issued unfiltered query: ${JSON.stringify(dispatcherQueries)}`);
+  } finally {
+    store.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // Part B: WorkRunCoordinator #drainQueuedRuns, #admit, #admissionCapacityFingerprint, nativeCapacitySnapshot, quiesceIfIdle
+  const value = await openFixture({
+    busy: true,
+    getNativeRuntimeConfig: () => ({
+      revision: 1,
+      maxActive: 2,
+      startupConcurrency: 2,
+      flags: { runtimeAdmissionV1: true },
+    }),
+  });
+  const coordinatorQueries = [];
+  const origListRuns = value.dispatcher.listRuns.bind(value.dispatcher);
+  value.dispatcher.listRuns = (query = {}) => {
+    coordinatorQueries.push({ ...query });
+    return origListRuns(query);
+  };
+  try {
+    // Send a turn while dispatcher is busy: it queues and gets parked via #admissionCapacityFingerprint
+    const queuedAck = await value.coordinator.send({
+      operationId: "hotpath-queued-1",
+      sessionKey: SESSION_KEY,
+      prompt: "queued turn",
+    });
+    assert.equal(queuedAck.disposition, "queued");
+    assert.equal(value.coordinator.getRun(queuedAck.run.id).status, "queued");
+
+    // Trigger capacityChanged -> #drainQueuedRuns while still busy (re-evaluates queued run + fingerprint)
+    coordinatorQueries.length = 0;
+    await value.coordinator.capacityChanged();
+    assert.ok(coordinatorQueries.length >= 1, "expected #drainQueuedRuns to query dispatcher.listRuns");
+    assert.ok(
+      coordinatorQueries.every(isFilteredQuery),
+      `#drainQueuedRuns (busy) issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`,
+    );
+
+    // nativeCapacitySnapshot must issue filtered { liveOnly: true } query
+    coordinatorQueries.length = 0;
+    const snap = value.coordinator.nativeCapacitySnapshot();
+    assert.equal(snap.queued, 1);
+    assert.ok(coordinatorQueries.length >= 1);
+    assert.ok(coordinatorQueries.every((q) => q.liveOnly === true),
+      `nativeCapacitySnapshot issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`);
+
+    // Release capacity -> #drainQueuedRuns admits and starts the queued run
+    value.dispatcher.busy = false;
+    coordinatorQueries.length = 0;
+    await value.coordinator.capacityChanged();
+    await value.coordinator.waitForIdle(queuedAck.run.id);
+    assert.equal(value.host.turnStartCalls, 1);
+    assert.ok(coordinatorQueries.length >= 1);
+    assert.ok(
+      coordinatorQueries.every(isFilteredQuery),
+      `#drainQueuedRuns (admit) issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`,
+    );
+
+    // Verify quiesceIfIdle issues { activeOnly: true } query
+    coordinatorQueries.length = 0;
+    try {
+      assert.deepEqual(value.coordinator.quiesceIfIdle(), { quiesced: true });
+    } catch (error) {
+      assert.equal(error.code, "SERVICE_MAINTENANCE_BUSY");
+    }
+    assert.ok(coordinatorQueries.length >= 1);
+    assert.ok(coordinatorQueries.every((q) => q.activeOnly === true),
+      `quiesceIfIdle issued unfiltered query: ${JSON.stringify(coordinatorQueries)}`);
+  } finally {
+    await value.coordinator.close();
+  }
 });
 
 module.exports = { openFixture, sendAndDrain, waitUntil, FakeChatSessionStore, FakeHost,

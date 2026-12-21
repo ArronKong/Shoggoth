@@ -150,12 +150,64 @@ test("real E5 worker vectors satisfy native file-memory search without lexical f
   assert.ok(Array.isArray(providerVector), "native memory provider requires a plain numeric array");
   assert.deepEqual(providerVector, Array.from(workerVector));
   assert.equal(providerVector.length, 384); assert.ok(providerVector.every(Number.isFinite));
+  // The native chunker estimates by characters. This fits one nominal chunk
+  // but exceeds the real prefixed E5 limit with mixed Unicode.
+  const longText = "紫色望远镜需要日常校准。🐹".repeat(75);
+  const { E5Encoder } = require("../app/agent-service/e5-encoder");
+  const encoder = new E5Encoder();
+  try {
+    await assert.rejects(encoder.encode(longText), { code: "E5_INPUT_TOO_LONG" });
+    const ranges = encoder.splitText(longText);
+    assert.ok(ranges.length > 1);
+    const vector = await owner.embedding.encode(longText, "passage");
+    assert.equal(vector.length, 384);
+    assert.ok(Math.abs(Math.hypot(...vector) - 1) < 1e-6);
+    const changedEnd = longText.slice(0, ranges[0].end) + "珊瑚岛上的灯塔与海水。".repeat(70);
+    assert.notDeepEqual(await owner.embedding.encode(changedEnd, "passage"), vector, "content beyond the first window contributes");
+    const queryVector = await owner.embedding.encode(longText, "query");
+    assert.ok(Math.abs(Math.hypot(...queryVector) - 1) < 1e-6);
+  } finally { await encoder.close(); }
   const host = owner.host(f.profileId); await host.searchIndex.sync();
   const found = await owner.searchMemory({ profileId: f.profileId, query, minScore: 0, maxResults: 5, record: false });
   assert.equal(found.semantic.status, "ready");
   assert.equal(host.searchIndex.embeddingFailure, null);
   assert.ok(found.results.some(row => row.snippet.includes("松子")), "real bilingual search must find the saved fact");
   assert.ok(host.searchIndex.db.prepare("SELECT count(*) AS n FROM memory_index_chunks WHERE model <> 'fts-only'").get().n > 0);
+});
+
+test("E5 repairs unchanged lexical notes after restart without editing files or replacing healthy vectors", { timeout: 60_000 }, async t => {
+  const f = await serviceFixture(t), profileId = f.profileId;
+  const options = { memoryCoreConfig: { memory: { search: { provider: "shoggoth-e5", rememberAcrossConversations: false } } } };
+  const owner = (await f.open(true, options)).memoryEngine, index = owner.host(profileId).searchIndex;
+  const root = owner.store.workspace(profileId), file = path.join(root, "memory", "2026-12-12.md");
+  fs.writeFileSync(path.join(root, "MEMORY.md"), "# Memory\n\n- 桌上有一只蓝色的水杯。\n", { mode: 0o600 });
+  await owner.semanticService.embedding.start();
+  await index.sync();
+  const healthy = db => db.prepare("SELECT id,hash,embedding FROM memory_index_chunks WHERE path='MEMORY.md' ORDER BY id").all();
+  const before = healthy(index.db);
+  const original = owner.embedding.encode.bind(owner.embedding);
+  owner.embedding.encode = async (text, mode, settings) => mode === "passage" ? [NaN] : original(text, mode, settings);
+  const note = "# Diary\n\n- 我养的仓鼠叫松子。\n";
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, note, { mode: 0o600 });
+  await index.sync();
+  assert.equal(index.hasMissingVectors(), true);
+  const search = (engine, query) => engine.searchMemory({ profileId, query, minScore: 0, maxResults: 5, record: false });
+  const lexical = await search(owner, "仓鼠叫松子");
+  assert.equal(lexical.semantic.status, "fallback");
+  assert.ok(lexical.results.some(row => row.snippet.includes("松子")));
+  await f.close();
+  const next = (await f.open(true, options)).memoryEngine;
+  const reopened = next.host(profileId).searchIndex;
+  await next.semanticService.embedding.start();
+  const deadline = Date.now() + 15_000;
+  while ((!reopened.db || reopened.hasMissingVectors()) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(reopened.db && !reopened.hasMissingVectors(), "startup schedules repair without a user search");
+  const found = await search(next, "What is my hamster called?");
+  assert.equal(found.semantic.status, "ready");
+  assert.ok(found.results.some(row => row.snippet.includes("松子")));
+  assert.deepEqual(healthy(reopened.db), before);
+  assert.equal(fs.readFileSync(file, "utf8"), note);
 });
 
 test("explicit reauthorization recalls only the new fact while old copies, imports and raw sources stay hidden", async t => {
@@ -370,6 +422,59 @@ function seedSession(f, service, { tag = "flush", workspace = path.join(f.root, 
   service.workDispatcher.transition(run.id, "completed");
   return { session, event, workspace };
 }
+
+test("overlapping compaction notes check every citation without rescanning the same transcript per reference", async t => {
+  const f = await serviceFixture(t), profileId = f.profileId;
+  const service = await f.open(true, { memoryCoreConfig: { memory: { search: { provider: "none" } } } });
+  const { session, workspace } = seedSession(f, service);
+  const owner = service.memoryEngine, transcripts = service.transcriptStore;
+  const sessionId = session.id, evidence = [], now = Date.now();
+  // A long conversation can generate many flush notes with overlapping tails.
+  for (let i = 0; i < 25; i++) {
+    const text = `Mail reminder ${i}. Follow the specified thread for a reply.`;
+    const event = transcripts.appendEvent({ profileId, sessionId, id: `source-${i}`, runId: "flush-run-fixture",
+      kind: "assistant", content: { text: "Summary" }, contextContent: { text } });
+    evidence.push({ sessionId, seq: event.seq, hash: sha256(`Assistant: ${text}`) });
+  }
+  const notes = Array.from({ length: 6 }, (_, i) => {
+    return { id: `flush-citation-${i}`, profileId, scope: "agent", type: "semantic", content: `Mail reminder follow up ${i}.`,
+      sourceRefs: [`compaction-flush:${i}`], confidence: 0.5, sensitivity: "normal", status: "active",
+      validFrom: now, validUntil: null, supersedes: null, createdAt: now, updatedAt: now,
+      memoryPath: `memory/2026-11-${10 + Math.floor(i / 3)}.md`, sourceEvidence: evidence.slice(i, i + 20) };
+  });
+  await owner.store.upsertMany(notes);
+  const query = { profileId, workspace, query: "Mail reminder", record: false, minScore: 0, sources: ["memory"] };
+  assert.ok((await owner.searchMemory(query)).results.some(row => row.snippet.includes("Mail reminder")));
+  const lookups = t.mock.method(owner.host(profileId).sessions, "current");
+  const reads = t.mock.method(transcripts, "contextEventView");
+  await owner.withAsyncMemoryReadView(profileId, undefined, view => {
+    const items = view.list({ status: "active" }).filter(row => row.id.startsWith("flush-citation-"));
+    assert.equal(items.length, notes.length);
+    lookups.mock.resetCalls();
+    reads.mock.resetCalls();
+    assert.ok(items.every(item => owner.visible(item, { workspace })));
+    assert.equal(lookups.mock.callCount(), notes.length, "one session lookup per note suffices");
+    assert.equal(reads.mock.callCount(), evidence.length, "overlapping citations validate immutable body text once per view");
+    assert.equal(owner.sourceEvidenceVisible(profileId, [{ ...evidence[0], hash: "0".repeat(64) }], workspace), false);
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, path.join(workspace, "other")), false);
+    const event = transcripts.getEvent(profileId, sessionId, "source-1");
+    const bodyPath = path.join(f.paths.agentsDir, profileId, "transcripts", sessionId, "context-content", `${event.content.contextRef.hash}.json`);
+    const original = fs.readFileSync(bodyPath);
+    fs.writeFileSync(bodyPath, "corrupt");
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), false, "an invalidated body cannot reuse a cached hash");
+    fs.writeFileSync(bodyPath, original);
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), true);
+    transcripts.setContextExcluded({ profileId, sessionId, eventId: "source-0", contextExcluded: true });
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), false);
+  });
+  await owner.withAsyncMemoryReadView(profileId, undefined, () => {
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence, workspace), false);
+    assert.equal(owner.sourceEvidenceVisible(profileId, evidence.slice(1), workspace), true);
+  });
+  await owner.forgetSession(profileId, sessionId);
+  assert.equal(owner.sourceEvidenceVisible(profileId, evidence.slice(1), workspace), false);
+  assert.deepEqual((await owner.searchMemory(query)).results, []);
+});
 
 test("Product startup transcript stats use one worker view for more than 64 sessions", async t => {
   const f = await serviceFixture(t), profileId = f.profileId;
@@ -1649,8 +1754,15 @@ test("Product sessions feed upstream Dreaming, and excluded source events cannot
     if (fingerprintRead.getStore()) fingerprintWalks++;
     return stamp(...args);
   });
-  service.memoryEngine.complete = async () => ({ text: "The observatory notes were reviewed." });
+  let narratives = 0;
+  service.workRunCoordinator.generateMemoryText = async () => assert.fail("Dreaming must not use the general recall route");
+  service.workRunCoordinator.generateMemoryDreamingText = async input => {
+    input.assertCurrent(); assert.equal(input.profileId, profileId); narratives++;
+    return { text: "The observatory notes were reviewed." };
+  };
   const result = await service.memoryEngine.dream(profileId); assert.equal(result.handled, true);
+  assert.ok(narratives > 0, "the dedicated Dreaming purpose reaches the Coordinator");
+  assert.equal(result.outcome.degraded, 0);
   assert.ok(fingerprints > 0, "Dreaming went through Product's fingerprint reader");
   assert.equal(fingerprintWalks, 0, "fingerprint preparation did not walk the memory tree on Service");
   const corpus = path.join(host.workspaceDir, "memory/.dreams/session-corpus");

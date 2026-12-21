@@ -5,7 +5,7 @@ const { randomUUID, createHmac } = require("node:crypto");
 const { createServer } = require("node:net");
 const { verifyEndpoint } = require("../configure-connector-watch.cjs");
 
-async function checkChat({ service, profile, now, ipc, directRun, viaHelper, finish, tick, history, waitCheck }) {
+async function checkChat({ service, profile, now, ipc, directRun, viaHelper, finish, tick, history, waitCheck, until, host }) {
   const socket = createServer();
   await new Promise((res, rej) => socket.once("error", rej).listen(0, "127.0.0.1", res));
   const { port } = socket.address(); await new Promise(res => socket.close(res));
@@ -50,11 +50,25 @@ async function checkChat({ service, profile, now, ipc, directRun, viaHelper, fin
   const rows = await history(w.id);
   assert.equal(rows.length, 2); assert.equal(rows.filter(r => r.event).length, 1);
   tick();
+  assert.equal(w.definition.action, "agent_run");
+  const executing = await until(() => {
+    const active = service.workDispatcher.listRuns().find(r => r.source === "watch" && r.sourceId === w.id);
+    if (active?.errorCode) assert.fail(active.errorCode);
+    return active?.status === "running" && active.runtimeTurnRef && active;
+  }, "native GitHub watch run");
+  assert.equal(executing.profileId, profileId);
+  assert.match(host.lastWatchPrompt, /Native fixture PR/u);
+  host.complete(executing, "Native fixture PR");
   await waitCheck(w.id, check => check.event?.state === "published");
   const notice = service.transcriptStore.listEvents(profileId, session.id).filter(r => r.content?.proactiveNotice);
   assert.equal(notice.length, 1); assert.match(JSON.stringify(notice), /Native fixture PR/u);
+  const verified = (target, row) => service.conditionWatchService.verifyHistoricalPublication(profileId, target, row);
+  assert.equal(verified(session, notice[0]), true, "matching receipt and currently visible review inputs");
+  assert.equal(verified({ ...session, id: "other-session" }, notice[0]), false);
+  assert.equal(verified(session, { ...notice[0], content: { ...notice[0].content, text: "changed" } }), false);
   await ipc("connector.mcp.agents.set", { id: serverId, expectedRevision: service.nativeMcpStore.revision, disabledProfileIds: [profileId] });
   assert.equal(await post(), 404);
+  assert.equal(verified(session, notice[0]), false, "revoked connector cannot authorize a legacy read");
   assert.equal((await ipc("watch.get", { watchId: w.id })).watch.state, "blocked");
   await ipc("watch.connector.configure", { remove: { profileId, alias: grant.alias } });
 }

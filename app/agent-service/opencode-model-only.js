@@ -3,7 +3,7 @@
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { serviceError } = require("./security");
-const { runBoundedModelOnly } = require("./runtime-model-only");
+const { runBoundedModelOnly, modelOnlyOutputError } = require("./runtime-model-only");
 const { effortId } = require("./model-reasoning-catalog");
 const { providerRetryAfterMs } = require("./runtime-provider-errors");
 
@@ -112,6 +112,7 @@ async function generateOpenCodeModelOnly(host, input) {
     const worker = new OpenCodeRuntimeHost({ paths: host.paths, runtimeBinding: host.binding,
       runtimeEnvironment: host.runtimeEnvironment, parentEnv: host.parentEnv, fs: host.fs,
       fetch: host.fetch, spawnProcess: host.spawnProcess, controlInstance: true, modelOnlyInstance: true,
+      modelCatalogFromConfig: host.privateConfig,
       secretGateway: host.secretGateway, modelProjectionPluginPath: host.modelProjectionPluginPath,
       permissionPolicy: { approvalPolicy: "never", sandbox: "read-only" } });
     let sessionId = null, stopError = null, originalError = null;
@@ -131,18 +132,23 @@ async function generateOpenCodeModelOnly(host, input) {
       const secretScope = worker.secretGateway ? Object.freeze({ profileId: scope.profileId, sessionId: scope.sessionId }) : null;
       fence(); await worker.initialize(); fence();
       let settings = {};
-      if (input.execution) {
-        if (!requested) {
-          const config = (await worker.client.request("GET", "/config", undefined, { signal })).data;
-          requested = modelRef(config?.model);
-        }
+      let prompt = input.prompt;
+      if (input.execution && !requested) {
+        const config = (await worker.client.request("GET", "/config", undefined, { signal })).data;
+        requested = modelRef(config?.model);
         if (!requested) throw fail("MODEL_ONLY_SETTINGS_UNAVAILABLE");
-        const catalog = await worker.readConfiguredProviderCatalog(signal);
-        const provider = catalog?.all?.find(item => item.id === requested.providerID);
-        const model = provider?.models?.[requested.id];
-        if (!catalog?.connected?.includes(requested.providerID) || !model) throw fail("RUNTIME_MODEL_UNAVAILABLE");
-        settings = resolveOpenCodeModelSettings(input.execution, model);
+      }
+      if (requested) {
+        const model = await worker.assertModelAvailable(`${requested.providerID}/${requested.id}`, signal);
+        if (input.execution) settings = resolveOpenCodeModelSettings(input.execution, model);
         fence();
+        // This is the isolated worker's own provider catalog. Never borrow a
+        // chat default or change an implicit selection to enable annotations.
+        if (input.prepareReview) {
+          const { context, input: limit } = model?.limit ?? {};
+          prompt = input.prepareReview(Number.isSafeInteger(context) && context > 0
+            ? (Number.isSafeInteger(limit) && limit > 0 ? Math.min(context, limit) : context) : null);
+        }
       }
       const created = (await worker.client.request("POST", "/session", {
         title: "Shoggoth model task", permission: PERMISSION,
@@ -178,7 +184,7 @@ async function generateOpenCodeModelOnly(host, input) {
         ...(host.modelInstructions ? { system: host.modelInstructions } : {}),
         ...(requested ? { model: { providerID: requested.providerID, modelID: requested.id } } : {}),
         ...settings,
-        parts: [{ type: "text", text: input.prompt }],
+        parts: [{ type: "text", text: prompt }],
       }, { signal, timeoutMs });
       posting.catch(() => {});
       let response;
@@ -196,6 +202,10 @@ async function generateOpenCodeModelOnly(host, input) {
       const info = response?.info;
       if (info?.error) {
         const error = fail(openCodeFailureCode(info.error));
+        if (error.code === "SECRET_MODEL_PROJECTION_UNAVAILABLE") {
+          const { projectionFailureDetail, openCodeProjectionFailure } = require("./model-projection-failure");
+          error.failure = projectionFailureDetail(openCodeProjectionFailure(info.error), worker.registeredSecrets);
+        }
         const headers = info.error.data?.responseHeaders;
         const now = Date.now();
         const retryAfter = providerRetryAfterMs(headers?.["retry-after"] ?? headers?.["Retry-After"], now);
@@ -214,7 +224,7 @@ async function generateOpenCodeModelOnly(host, input) {
       }
       const text = response.parts.filter(part => part.type === "text").map(part => part.text).join("");
       if (typeof text !== "string" || !text.isWellFormed() || text.includes("\0")
-        || !text.trim() || Buffer.byteLength(text) > 32 * 1024) throw fail("MODEL_ONLY_OUTPUT_INVALID");
+        || !text.trim() || Buffer.byteLength(text) > 32 * 1024) throw modelOnlyOutputError(text);
       fence(); input.onText?.(text);
       return { text, model: `${selected.providerID}/${selected.id}`, provider: selected.providerID,
         usage: usageFromTokens(info.tokens) };

@@ -1,6 +1,7 @@
 "use strict";
 
 const { atomicWritePrivateFile, readPrivateFile } = require("./private-file");
+const { modelVisible } = require("./tool-registry");
 const { lstatIfExists, serviceError } = require("./security");
 
 function permissionError(code, message) { return serviceError(code, message); }
@@ -96,13 +97,14 @@ class PermissionEngine {
     this._persist();
     return this.revision;
   }
-  profileProjection(profileId) {
+  profileProjection(profileId, source) {
     this._assertOpen();
     const overrides = this.profileOverrides.get(profileId) || new Map();
     return {
       registryRevision: this.toolRegistry.revision,
       revision: this.revision,
-      tools: this.toolRegistry.list().filter((tool) => tool.modelVisible !== false).map((tool) => ({
+      tools: (this.toolRegistry.permissionMetadata?.() ?? this.toolRegistry.list())
+        .filter((tool) => modelVisible(tool, source)).map((tool) => ({
         name: tool.tool,
         domain: tool.domain,
         description: tool.description,
@@ -127,7 +129,9 @@ class PermissionEngine {
   authorize(input) {
     this._assertOpen();
     const tool = this.toolRegistry.get(input.name);
-    if (!tool || !tool.enabled) throw permissionError("MCP_TOOL_FORBIDDEN", "工具已撤销或不存在");
+    if (!tool || !tool.enabled || (tool.domain === "kanban" && !modelVisible(tool, input.run?.source))) {
+      throw permissionError("MCP_TOOL_FORBIDDEN", "工具已撤销或不存在");
+    }
     if (input.profile !== undefined
       && (!input.profile || input.profile.id !== input.profileId || input.profile.enabled !== true)) {
       throw permissionError("MCP_TOOL_FORBIDDEN", "Profile 无权调用工具");

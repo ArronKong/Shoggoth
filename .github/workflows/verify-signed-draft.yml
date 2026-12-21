@@ -251,13 +251,18 @@ jobs:
           mkdir -p "$MOUNT"
           trap 'hdiutil detach "$MOUNT" >/dev/null 2>&1 || true' EXIT
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
-          test "$(lipo -archs "$MOUNT/Shoggoth.app/Contents/MacOS/Shoggoth")" = "$SHOGGOTH_DRAFT_BINARY_ARCH"
-          codesign --verify --deep --strict "$MOUNT/Shoggoth.app"
-          codesign -dv --verbose=4 "$MOUNT/Shoggoth.app" 2>&1 |
-            grep -Fx "TeamIdentifier=$SHOGGOTH_EXPECT_TEAM_ID"
-          node scripts/release-stapler.cjs validate "$MOUNT/Shoggoth.app"
-          spctl --assess --type execute --verbose=4 "$MOUNT/Shoggoth.app"
-          cmp "$APP/Contents/Resources/app.asar" "$MOUNT/Shoggoth.app/Contents/Resources/app.asar"
+          INSTALLER="$MOUNT/Install Shoggoth.app"
+          PAYLOAD="$INSTALLER/Contents/Helpers/Shoggoth.app"
+          test "$(lipo -archs "$INSTALLER/Contents/MacOS/Installer")" = "$SHOGGOTH_DRAFT_BINARY_ARCH"
+          test "$(lipo -archs "$PAYLOAD/Contents/MacOS/Shoggoth")" = "$SHOGGOTH_DRAFT_BINARY_ARCH"
+          for BUNDLE in "$INSTALLER" "$PAYLOAD"; do
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUNDLE/Contents/Info.plist")" = "$VERSION"
+            codesign --verify --deep --strict "$BUNDLE"
+            codesign -dv --verbose=4 "$BUNDLE" 2>&1 | grep -Fx "TeamIdentifier=$SHOGGOTH_EXPECT_TEAM_ID"
+            spctl --assess --type execute --verbose=4 "$BUNDLE"
+          done
+          node scripts/release-stapler.cjs validate "$PAYLOAD"
+          cmp "$APP/Contents/Resources/app.asar" "$PAYLOAD/Contents/Resources/app.asar"
 
       - name: Normal quarantined first launch on the empty hosted account
         run: node scripts/shoggoth-quarantined-first-launch.cjs --app "$GITHUB_WORKSPACE/dist/$SHOGGOTH_DRAFT_APP_SUBDIR/Shoggoth.app" --output "$RUNNER_TEMP/shoggoth-first-launch"
