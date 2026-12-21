@@ -358,7 +358,7 @@ class FakeSdk {
       session_id: sessionId,
       message: {
         role: "user",
-        content: [{ type: "tool_result", tool_use_id: "tool-call-one", content: "ok" }],
+        content: [{ type: "tool_result", tool_use_id: "tool-call-one", content: this.behavior.toolResult ?? "ok" }],
       },
     });
     query.push({
@@ -366,7 +366,7 @@ class FakeSdk {
       subtype: "success",
       is_error: false,
       num_turns: 1,
-      result: "任务完成",
+      result: this.behavior.result ?? "任务完成",
       modelUsage: {
         "claude-sonnet": {
           inputTokens: 100,
@@ -713,7 +713,7 @@ test("Claude Code Adapter 覆盖会话、审批、流式、Token、模型与物�
       prompt: "运行 pwd",
       agentWorkspace,
       turnDeveloperInstructions: "CURRENT_RUN_ONLY",
-      attachments: [image],
+      attachments: [image, { mimeType: "image/jpeg", inlineData: "aGVsbG8=" }],
       thinkingLevel: "high",
       context: "上下文",
       cwd: ctx.workspace,
@@ -726,6 +726,9 @@ test("Claude Code Adapter 覆盖会话、审批、流式、Token、模型与物�
     assert.equal(approvals.length, 1);
     assert.deepEqual(ctx.sdk.userMessages[0].content[1], { type: "image", source: {
       type: "base64", media_type: image.mimeType, data: image.data,
+    } });
+    assert.deepEqual(ctx.sdk.userMessages[0].content[2], { type: "image", source: {
+      type: "base64", media_type: "image/jpeg", data: "aGVsbG8=",
     } });
     assert.equal(approvals[0].sessionId, started.session.id);
     assert.equal(events.some((event) => event.type === "text_delta" && event.delta === "完成"), true);
@@ -1024,6 +1027,37 @@ async function runTurn(runtime, workspace, sessionId, operationId, prompt, extra
     unsubscribe();
   }
 }
+
+test("Claude Code can continue the same session after an oversized result and retain large tool and text output", async () => {
+  const mib = 1024 * 1024;
+  const ctx = fixture({ result: "x".repeat(16 * mib + 1) });
+  try {
+    const runtime = await ctx.adapter.acquire(bindingFor("capacity-profile"), {
+      workspace: ctx.workspace, permissionPolicy: PERMISSION,
+    });
+    const { session } = await runtime.sessionStart({
+      source: "chat:capacity", cwd: ctx.workspace, model: "sonnet", permissionPolicy: PERMISSION,
+    });
+    const events = [];
+    runtime.subscribe(event => events.push(event));
+    assert.equal((await runTurn(runtime, ctx.workspace, session.id, "overflow", "large")).status, "failed");
+    assert.equal(events.find(event => event.type === "complete").errorCode, "CLAUDE_CODE_TURN_OUTPUT_TOO_LARGE");
+    ctx.sdk.behavior.result = "y".repeat(10 * mib);
+    ctx.sdk.behavior.toolResult = [{ type: "text", text: "t".repeat(17 * mib) }];
+    await runtime.sessionResume({ sessionId: session.id, cwd: ctx.workspace, model: "sonnet", permissionPolicy: PERMISSION });
+    assert.equal((await runTurn(runtime, ctx.workspace, session.id, "continue", "continue")).status, "completed");
+    assert.equal(ctx.sdk.prompts.length, 2);
+    const tool = validateRuntimeEvent(events.filter(event => event.type === "tool_result").at(-1));
+    assert.ok(tool.tool.output[0].text.length < 64 * 1024);
+    assert.equal(tool.contextTool.output[0].text.length, 17 * mib);
+    const history = await runtime.sessionRead({ sessionId: session.id, includeTurns: true });
+    assert.equal(history.session.id, session.id);
+    assert.deepEqual(history.session.turns.map(turn => turn.status), ["failed", "completed"]);
+    assert.equal(history.session.turns[1].items.at(-1).text.length, 10 * mib);
+  } finally {
+    await ctx.close();
+  }
+});
 
 test("Claude Code 常驻进程：同一会话跨 WorkRun 复用一个进程，每回合换上本 Run 的 MCP 门票", async () => {
   const ctx = fixture();

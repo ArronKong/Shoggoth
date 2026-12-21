@@ -29,7 +29,7 @@ const MIMO_RESPONSES_HOSTS = new Set([
 const MIMO_MODELS = [
   "mimo-v2.6-flash", "mimo-v2.6-pro", "mimo-v2.6-pro-ultraspeed",
 ];
-const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0"]);
+const MIMO_CATALOG_RUNTIME_VERSIONS = new Set(["0.167.1", "0.170.0", "0.177.4"]);
 const CUSTOM_PROVIDER_KINDS = new Set([
   "openai-api-key", "openrouter", "ollama", "lmstudio", "custom-responses",
 ]);
@@ -95,7 +95,13 @@ function providerConfigAlias(provider) {
   return `shoggoth_${digest}`;
 }
 
+function customResponseRoot(root) {
+  // Also handle providers saved before the official root was normalized on save.
+  return root === "https://api.openai.com" ? OPENAI_RESPONSES_BASE_URL : root;
+}
+
 function runtimeProviderBaseUrl(provider) {
+  if (provider.kind === "custom-responses") return customResponseRoot(provider.baseUrl);
   return provider.kind === "openai-api-key" ? OPENAI_RESPONSES_BASE_URL : provider.baseUrl;
 }
 
@@ -749,6 +755,8 @@ module.exports = {
   MANAGED_CONFIG,
   OPENAI_API_KEY_ENV,
   OPENAI_RESPONSES_BASE_URL,
+  customResponseRoot,
+  runtimeProviderBaseUrl,
   PROVIDER_ENV_PATTERN,
   configOverridesFor,
   mcpBootstrapReceipt,

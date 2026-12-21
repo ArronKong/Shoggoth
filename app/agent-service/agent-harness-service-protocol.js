@@ -15,7 +15,10 @@ const AGENT_HARNESS_METHODS = Object.freeze([
   "harness.definition.import.preview",
   "harness.definition.import.commit",
   "harness.memory.list",
+  "harness.memory.cognition",
   "harness.memory.explain",
+  "harness.memory.preferences.list",
+  "harness.memory.preferences.decide",
   "harness.memory.candidates.list",
   "harness.memory.candidates.accept",
   "harness.memory.candidates.acceptMany",
@@ -295,11 +298,22 @@ function validComputerStatus(value) {
 function validateAgentHarnessParams(method, params) {
   if (!METHOD_SET.has(method) || !own(params)) throw protocolError("INVALID_PARAMS");
   const profileId = params.profileId;
-  if (!id(profileId) && !(method === "harness.skills.query" && profileId === null)) {
+  if (!id(profileId) && !(["harness.skills.query", "harness.memory.cognition"].includes(method) && profileId === null)) {
     throw protocolError("INVALID_PARAMS");
   }
   let valid = false;
-  if (method === "harness.definition.meta" || method === "harness.tools.list"
+  if (method === "harness.memory.cognition") {
+    const fields = ["profileId", "actor", "action"];
+    const write = ["add", "update", "trim", "delete"].includes(params.action);
+    valid = exact(params.actor, ["backendId", "agentId"]) && id(params.actor.backendId) && id(params.actor.agentId)
+      && (params.action === "stage" ? profileId === null && exact(params, [...fields, "operationId", "sessionKey", "content"])
+        && id(params.operationId) && id(params.sessionKey) && text(params.content, 32 * 1024, false)
+        : params.action === "list" ? exact(params, [...fields, "cursor", "limit"]) && integer(params.cursor) && integer(params.limit, 1, 50)
+        : write && exact(params, [...fields, "operationId", "expectedRevision", ...(params.action === "add" ? [] : ["id"]),
+          ...(params.action === "delete" ? [] : params.action === "trim" ? ["start", "end"] : ["content"])]) && id(params.operationId) && integer(params.expectedRevision, 1)
+          && (params.action === "add" || id(params.id)) && (params.action === "trim" ? integer(params.start) && integer(params.end, params.start + 1)
+            : params.action === "delete" || text(params.content, 2048, false)));
+  } else if (method === "harness.definition.meta" || method === "harness.tools.list"
     || method === "harness.skills.usage" || method === "harness.computer.status"
     || method === "harness.memory.import.status") {
     valid = exact(params, ["profileId"]);
@@ -379,6 +393,13 @@ function validateAgentHarnessParams(method, params) {
       && integer(params.cursor, 0) && integer(params.limit, 1, 100);
   } else if (method === "harness.memory.explain") {
     valid = exact(params, ["profileId", "id"]) && id(params.id);
+  } else if (method === "harness.memory.preferences.list") {
+    valid = exact(params, ["profileId", "evidenceId"]) && (params.evidenceId === null || id(params.evidenceId));
+  } else if (method === "harness.memory.preferences.decide") {
+    valid = exact(params, ["profileId", "id", "action", "operationId", "expectedRevision", "scope", "content"])
+      && id(params.id) && id(params.operationId) && id(params.expectedRevision)
+      && (params.action === "ignore" ? params.scope === null && params.content === null
+        : params.action === "confirm" && ["user", "workspace"].includes(params.scope) && text(params.content, 1024, false));
   } else if (method === "harness.memory.candidates.list") {
     valid = exact(params, ["profileId", "status", "cursor", "limit", "expectedRevision"])
       && ["pending", "accepted", "rejected", "all"].includes(params.status)
@@ -458,6 +479,14 @@ function validateAgentHarnessResult(method, result, params = null) {
     valid = integer(result.baseRevision, 1) && Array.isArray(result.changes)
       && result.changes.every((change) => own(change) && KINDS.has(change.kind)
         && typeof change.changed === "boolean" && hash(change.beforeHash) && hash(change.afterHash));
+  } else if (method === "harness.memory.cognition") {
+    valid = typeof result.staged === "boolean" ? exact(result, ["staged"]) :
+      result.supported === false ? exact(result, ["supported"]) : result.supported === true &&
+      ["management", "chat"].includes(result.access) && integer(result.revision, 1) && own(result.summary) && Object.values(result.summary).every(n => integer(n)) &&
+      typeof result.hasMore === "boolean" && integer(result.nextCursor) && Array.isArray(result.items) && result.items.length <= 50 &&
+      result.items.every(row => own(row) && id(row.id) && id(row.entryId) && integer(row.revision, 1) && text(row.content, MAX_READ_CONTENT_BYTES, false)
+        && Array.isArray(row.facets) && row.facets.every(facet => /^(0[1-9]|10)$/u.test(facet))
+        && Array.isArray(row.conflicts) && row.conflicts.every(id) && Array.isArray(row.scenes) && row.scenes.every(id));
   } else if (method === "harness.memory.list") {
     valid = validPage(result, validMemoryItem, true) && validSharedMemory(result.shared);
   } else if (method === "harness.memory.explain") {
@@ -486,6 +515,17 @@ function validateAgentHarnessResult(method, result, params = null) {
           && (params.expectedHash === null || params.expectedHash === result.reportHash)
           && result.text.length <= params.limit
           && (result.nextCursor === null || result.nextCursor === params.cursor + result.text.length))));
+  } else if (method === "harness.memory.preferences.list") {
+    valid = exact(result, ["enabled", "items"]) && typeof result.enabled === "boolean" && Array.isArray(result.items)
+      && result.items.length <= 32 && result.items.every(item =>
+        exact(item, ["id", "revision", "workspace", "content", "count", "evidence"]) && id(item.id) && id(item.revision)
+        && text(item.workspace) && text(item.content, 1024, false) && integer(item.count, 3)
+        && Array.isArray(item.evidence) && (item.id === params?.evidenceId || !item.evidence.length)
+        && item.evidence.every(e => exact(e, ["sessionId", "eventId", "day", "quote"]) && id(e.sessionId) && id(e.eventId)
+          && text(e.day, 10) && text(e.quote, 1024, false)));
+  } else if (method === "harness.memory.preferences.decide") {
+    valid = exact(result, ["action", "memoryId"]) && (result.action === "ignore" ? result.memoryId === null
+      : result.action === "confirm" && id(result.memoryId));
   } else if (method === "harness.memory.candidates.list") {
     valid = own(result) && integer(result.revision) && Array.isArray(result.items)
       && result.items.length <= 100 && result.items.every(validReviewCandidate)

@@ -5,17 +5,47 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const { openDatabase, transaction } = require("../inspiration-database");
 const { preparePrivateParent } = require("../private-file");
 const { core } = require("./host.cjs");
+const { memoryFactText } = require("./document-templates.cjs");
+const { splitEntries } = require("./file-store.cjs");
 const { MemorySourceFiles } = require("./source-files.cjs");
 const { MemoryIndexEmbedding } = require("./index-embedding.cjs");
 const { MemoryIndexRebuild } = require("./index-rebuild.cjs");
+const { RecallTagIndex } = require("./recall-tag-index.cjs");
 const { MemoryIndexSearch } = require("./index-search.cjs");
+const { enrich, refresh: refreshFacts } = require("./fact-index.cjs");
 const { planCjkQueryTerms, scoreCjkCandidate, cjkQueryVariants } = require("./cjk-query.cjs");
+
+const MISSING_VECTOR = "(model='fts-only' OR length(embedding)=0)";
+const REPAIR_LIMIT = 4;
+const REPAIR_RETRY_MS = 60_000;
+
+// Native Markdown chunks end at the next bullet, which would include the
+// next record's opening marker. Keep storage delimiters out of the index,
+// but pass each raw body (including annotations) to the native chunker.
+function managedMarkdownParts(content) {
+  const parts = [], lines = content.split("\n");
+  let offset = 0;
+  const handwritten = end => {
+    const text = lines.slice(offset, end).join("\n");
+    if (text.trim()) parts.push({ text, startLine: offset + 1 });
+  };
+  for (const entry of splitEntries(content)) {
+    // Only whole-line delimiters can be removed without losing authored text.
+    if (entry.start && content[entry.start - 1] !== "\n" || entry.end < content.length && content[entry.end] !== "\n") continue;
+    handwritten(entry.startLine - 1);
+    parts.push({ text: entry.raw, startLine: entry.startLine + 1 });
+    offset = entry.endLine;
+  }
+  handwritten(lines.length);
+  return parts;
+}
 
 // The SQL schema and all retrieval/ranking policies come from the pinned core.
 // This owner supplies a derived local index and the Product embedding service.
 class MemorySearchIndex {
+  #triggerReads = new WeakMap();
   constructor({ host, databasePath, sharedDatabase = false, embedding = null, embeddingRuntime, embeddingAdapterFactory, remoteEmbeddingResources, acquireLocalService, assertLocalEmbeddingConfig, runLocalEmbedding, getConfig = () => ({}), provenance = () => undefined, allow = () => true, withCandidateReadView = read => read(), withAsyncCandidateReadView, logger = console,
-    backgroundSync = typeof host.sessions?.subscribeChanges === "function" }) {
+    recallSource, backgroundSync = typeof host.sessions?.subscribeChanges === "function" }) {
     this.host = host;
     this.agentId = host.profileId;
     this.workspaceDir = host.workspaceDir;
@@ -38,6 +68,7 @@ class MemorySearchIndex {
     this.getConfig = getConfig;
     this.sourceFiles = new MemorySourceFiles(host, getConfig);
     this.provenanceFor = provenance;
+    if (recallSource) this.autoRecall = new RecallTagIndex(this, recallSource);
     this.allow = allow;
     this.withCandidateReadView = withCandidateReadView;
     this.withAsyncCandidateReadView = withAsyncCandidateReadView || ((signal, read) => {
@@ -55,6 +86,9 @@ class MemorySearchIndex {
     this.memorySourceProvenanceRepairPending = false;
     this.tail = Promise.resolve();
     this.embeddingFailure = null;
+    this.repairAfter = 0;
+    this.repairOffset = 0;
+    this.foregroundSyncs = 0;
     this.embeddingDimensions = undefined;
     this.activeEmbedding = null;
     this.providerIdentities = [];
@@ -71,6 +105,7 @@ class MemorySearchIndex {
     try {
       const ftsSql = db.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(core.MEMORY_INDEX_FTS_TABLE)?.sql || "";
       this.admitSchema(db, /tokenize\s*=\s*['"]trigram case_sensitive 0['"]/iu.test(ftsSql) ? "trigram" : "unicode61");
+      this.autoRecall?.setup(db);
       this.db = db;
     } catch (error) { if (!this.sharedDatabase) db.close(); throw error; }
   }
@@ -78,6 +113,7 @@ class MemorySearchIndex {
     if (!["unicode61", "trigram"].includes(tokenizer)) throw new Error("Invalid memory tokenizer");
     db.exec(core.buildMemoryIndexStrictSchema({ embeddingCacheTable: core.MEMORY_EMBEDDING_CACHE_TABLE, includeEmbeddingCache: true }));
     db.exec("CREATE INDEX IF NOT EXISTS idx_memory_index_chunks_path_source ON memory_index_chunks(path,source,start_line)");
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_memory_vector_gaps ON memory_index_chunks(source,path) WHERE ${MISSING_VECTOR}`);
     const tokenizeClause = tokenizer === "trigram" ? ", tokenize='trigram case_sensitive 0'" : ", tokenize='unicode61'";
     core.ensureMemoryChunkFtsSchema({ db, ftsTable: core.MEMORY_INDEX_FTS_TABLE, tokenizeClause });
     core.ensureMemoryPathFtsSchema({ db, tokenizeClause });
@@ -85,11 +121,13 @@ class MemorySearchIndex {
   }
   close() {
     if (this.closePromise) return this.closePromise;
+    clearTimeout(this.repairTimer);
     this.closing = true;
     this.host.coordinationClosing = true;
     this.lifetime.abort(Object.assign(new Error("Memory index closed"), { code: "MEMORY_EMBEDDING_CANCELLED" }));
     this.closePromise = (async () => {
       await this.tail.catch(() => {});
+      await this.autoRecall?.close();
       await Promise.allSettled([...this.searches]);
       await this.registry.closeAll();
       await Promise.all([...this.searchOwners].map(owner => owner.close()));
@@ -102,6 +140,9 @@ class MemorySearchIndex {
     return this.closePromise;
   }
   async retireProviderOwner() {
+    clearTimeout(this.repairTimer);
+    this.repairTimer = null;
+    this.repairAfter = this.repairOffset = 0;
     // Catalog publication has already fenced old credential bindings. Join
     // the native scoped close without acquiring or probing a new provider.
     await this.registry.closeForAgent({ agentId: this.agentId, purpose: "default" });
@@ -114,6 +155,18 @@ class MemorySearchIndex {
     }
   }
   withManagerOperation(action) { return this.host.run(action); }
+  continueFactRefresh() {
+    if (this.factTimer || this.closing || this.lifetime.signal.aborted) return;
+    const db = this.db;
+    this.factTimer = setTimeout(() => {
+      this.factTimer = null;
+      if (this.closing || this.lifetime.signal.aborted || this.db !== db) return;
+      try {
+        if (this.foregroundSyncs || refreshFacts(db, this.lifetime.signal)) this.continueFactRefresh();
+      } catch { /* A later authorized search can resume rebuilding. */ }
+    }, 100);
+    this.factTimer.unref?.();
+  }
   syncAdmitted() { return this.sync(); }
   buildSourceFilter(prefix, sources = this.settings.searchSources || ["memory"]) {
     if (sources.some(source => !["memory", "sessions"].includes(source))) throw new Error("Invalid memory search source");
@@ -198,10 +251,14 @@ class MemorySearchIndex {
       pathClassification: { curatedRoot: /^(MEMORY|USER|memory)\.md$/.test(relative), originClass: "agent" },
       chunking: this.settings.chunking || { tokens: 400, overlap: 80 },
       ...(options.provider ? { provider: options.provider } : {}), hardMaxInputTokens: options.hardMaxInputTokens ?? 8192 }).chunks;
-    if (sourceKind !== "memory" || !/^(DREAMS|dreams)\.md$/u.test(relative)) return prepare(source.text);
-    // Keep the original path and native preparation/ranking metadata. Only
-    // Root report entry boundaries are narrowed before native publication.
-    return core.splitCuratedMarkdownEntries(source.text).flatMap(part => prepare(part.text).map(chunk => {
+    if (sourceKind !== "memory") return prepare(source.text);
+    // Keep the original file hash, path and line coordinates for validation.
+    const content = memoryFactText(relative, source.text);
+    let parts;
+    if (/^(DREAMS|dreams)\.md$/u.test(relative)) parts = core.splitCuratedMarkdownEntries(content);
+    else if (/^(MEMORY|USER)\.md$/u.test(relative) && content.includes("<!-- shoggoth-memory-entry:")) parts = managedMarkdownParts(content);
+    else return prepare(content);
+    return parts.flatMap(part => prepare(part.text).map(chunk => {
       const offset = part.startLine - 1;
       return { ...chunk, startLine: chunk.startLine + offset, endLine: chunk.endLine + offset,
         ...(chunk.entryStartLine !== undefined ? { entryStartLine: chunk.entryStartLine + offset } : {}),
@@ -336,16 +393,26 @@ class MemorySearchIndex {
     if (this.configStamp() !== stamp) throw Object.assign(new Error("Memory configuration changed during indexing"), { code: "MEMORY_CONFIG_CHANGED" });
   }
 
-  sync({ signal, force = false, nativeParams, owner, expectedConfigStamp } = {}) {
+  sync({ signal, force = false, nativeParams, owner, expectedConfigStamp, foreground = false } = {}) {
+    // Only optional backfill yields to a read. Ordinary source freshness and
+    // mandatory schema/provider changes remain serialized ahead of it.
+    if (foreground) {
+      this.foregroundSyncs++;
+      if (!signal?.aborted) this.backgroundRepair?.abort();
+    }
     signal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
     const next = this.tail.catch(() => {}).then(() => {
       signal.throwIfAborted();
       if (expectedConfigStamp !== undefined) this.assertConfig(expectedConfigStamp);
       return this.host.run(() => this.syncFiles(signal, force, nativeParams, owner));
     }).then(result => {
-      if (this.backgroundSync && !this.closing) this.searchOwner?.startBackground();
+      this.autoRecall?.schedule();
+      if (this.backgroundSync && !this.closing) {
+        this.searchOwner?.startBackground();
+        this.scheduleVectorRepair();
+      }
       return result;
-    });
+    }).finally(() => { if (foreground) this.foregroundSyncs--; });
     this.tail = next;
     // Abort the caller promptly while the admitted operation still owns its
     // shadow and published connections until physical provider work drains.
@@ -430,13 +497,92 @@ class MemorySearchIndex {
         && !["MEMORY_EMBEDDING_INVALID", "MEMORY_EMBEDDING_UNAVAILABLE", "MEMORY_EMBEDDING_OPERATION_FAILED"].includes(error.code)) throw error;
       if (error.code === "MEMORY_EMBEDDING_OPERATION_FAILED") error = Object.assign(new Error("Memory embedding provider is unavailable"), { code: "MEMORY_EMBEDDING_UNAVAILABLE" });
       this.embeddingFailure = error.code;
-      if (this.usesNativeProvider(resolved) && this.db.prepare("SELECT 1 FROM memory_index_chunks WHERE model<>'fts-only' LIMIT 1").get()) {
-        this.searchOwner.resetProviderInitializationForRetry();
-        throw error;
-      }
       // Native source state skips successes already published by this pass.
       await this.embeddingExecutor.syncSources(signal, { ...sourceOptions, forceFtsOnly: true });
+      return;
     }
+    if (targeted || this.settings.provider !== "shoggoth-e5" || !this.activeEmbedding
+      || (this.foregroundSyncs && this.backgroundSync) || this.repairAfter > this.host.database.now() || !this.hasMissingVectors()) return;
+    const controller = new AbortController();
+    this.backgroundRepair = controller;
+    try {
+      await this.repairVectors(AbortSignal.any([signal, controller.signal]), stamp);
+    } catch (error) {
+      signal.throwIfAborted(); this.assertConfig(stamp);
+      if (controller.signal.aborted) return;
+      if (!/^E5_[A-Z0-9_]+$/.test(error.code || "")
+        && !["MEMORY_EMBEDDING_INVALID", "MEMORY_EMBEDDING_UNAVAILABLE", "MEMORY_EMBEDDING_OPERATION_FAILED"].includes(error.code)) throw error;
+      // Existing rows remain readable. A failed repair must never republish
+      // them as lexical-only or retry on every foreground search.
+      this.repairAfter = this.host.database.now() + REPAIR_RETRY_MS;
+      this.embeddingFailure = error.code;
+    } finally {
+      this.backgroundRepair = null;
+    }
+  }
+
+  publishedDatabase() {
+    if (this.db) return this.db;
+    const db = this.sharedDatabase && this.host.database.db;
+    return db && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_index_chunks'").get() ? db : null;
+  }
+  hasMissingVectors() {
+    return Boolean(this.publishedDatabase()?.prepare(`SELECT 1 FROM memory_index_chunks WHERE ${MISSING_VECTOR} LIMIT 1`).get());
+  }
+  vectorCoverage() {
+    return this.publishedDatabase()?.prepare(`SELECT count(*) AS total,count(*) FILTER (WHERE ${MISSING_VECTOR}) AS pending
+      FROM memory_index_chunks`).get() ?? { total: 0, pending: 0 };
+  }
+
+  semanticStatus() {
+    const partial = this.settings.provider !== "none" && this.hasMissingVectors();
+    return { status: this.embeddingFailure || partial ? "fallback" : "ready", modelId: this.model };
+  }
+
+  scheduleVectorRepair() {
+    if (this.repairTimer || this.settings.provider !== "shoggoth-e5" || !this.activeEmbedding || !this.hasMissingVectors()) return;
+    const stamp = this.embeddingExecutor.stamp;
+    const delay = this.needsRebuild && this.embeddingFailure ? REPAIR_RETRY_MS
+      : Math.max(1000, this.repairAfter - this.host.database.now());
+    this.repairTimer = setTimeout(() => {
+      this.repairTimer = null;
+      if (this.closing) return;
+      void core.runInMemoryBackgroundContext(() => this.sync({ expectedConfigStamp: stamp }))
+        .catch(() => { if (!this.closing) this.logger.warn?.("memory: pending vector repair deferred"); });
+    }, delay);
+    this.repairTimer.unref?.();
+  }
+
+  // Content hashes deliberately survive lexical fallback. Re-read only pending
+  // sources using current authority and republish through the same per-source
+  // transaction as normal indexing. Never seed new vectors from old chunk text.
+  async repairVectors(signal, stamp) {
+    const query = this.db.prepare(`SELECT c.source,c.path,s.hash FROM
+      (SELECT DISTINCT source,path FROM memory_index_chunks WHERE ${MISSING_VECTOR}) c
+      JOIN memory_index_sources s USING (source,path)
+      ORDER BY CASE WHEN c.path IN ('USER.md','MEMORY.md') THEN 0
+        WHEN c.source='memory' AND c.path NOT LIKE 'memory/dreaming/%' THEN 1
+        WHEN c.source='sessions' THEN 2 ELSE 3 END, c.path,c.source LIMIT ? OFFSET ?`);
+    // Repaired paths leave the result set. Advance only past deferred paths
+    // so a single persistently bad input cannot starve later sources.
+    let pending = query.all(REPAIR_LIMIT, this.repairOffset);
+    if (!pending.length && this.repairOffset) {
+      this.repairOffset = 0;
+      pending = query.all(REPAIR_LIMIT, 0);
+    }
+    let repaired = 0;
+    for (const { source: kind, path: relative, hash } of pending) {
+      signal.throwIfAborted(); this.assertConfig(stamp);
+      if (!this.settings.sources.includes(kind)) { this.repairOffset++; continue; }
+      const snapshot = kind === "memory" ? await this.sourceFiles.readForIndexing(relative, this.settings)
+        : await this.withAsyncCandidateReadView(signal, () => this.readIndexedSource(relative, kind));
+      if (!snapshot || snapshot.hash !== hash) { this.repairOffset++; continue; }
+      try { await this.embeddingExecutor.indexSources([{ kind, relative, snapshot }], signal); }
+      catch (error) { if (!signal.aborted) this.repairOffset++; throw error; }
+      repaired++;
+    }
+    this.repairAfter = repaired ? 0 : this.host.database.now() + REPAIR_RETRY_MS;
+    if (repaired) await this.embeddingExecutor.pruneEmbeddingCacheIfNeeded();
   }
 
   validEmbedding(value) {
@@ -542,6 +688,8 @@ class MemorySearchIndex {
     });
     this.needsRebuild = this.db.prepare("SELECT value FROM memory_index_meta WHERE key='shoggoth-index-format'").get()?.value !== "5"
       || indexIdentity.status !== "valid"
+      || this.db.prepare("SELECT value FROM memory_index_meta WHERE key='shoggoth-managed-entry-policy'").get()?.value !== "1"
+        && Boolean(this.db.prepare("SELECT 1 FROM memory_index_chunks WHERE source='memory' AND path IN ('MEMORY.md','USER.md') AND instr(text,'shoggoth-memory-entry') LIMIT 1").get())
       || Boolean(this.db.prepare("SELECT 1 FROM memory_index_sources WHERE path IN ('DREAMS.md','dreams.md') LIMIT 1").get())
         && this.db.prepare("SELECT value FROM memory_index_meta WHERE key='shoggoth-root-report-policy'").get()?.value !== "1";
     const dimensions = Number(this.db.prepare("SELECT value FROM memory_index_meta WHERE key='shoggoth-vector-dimensions'").get()?.value);
@@ -552,6 +700,7 @@ class MemorySearchIndex {
   writePublicationMetadata(dimensions) {
     const write = this.db.prepare("INSERT OR REPLACE INTO memory_index_meta VALUES (?,?)");
     write.run("shoggoth-index-format", "5");
+    write.run("shoggoth-managed-entry-policy", "1");
     write.run("shoggoth-root-report-policy", "1");
     write.run("shoggoth-provider-identity", this.publicationIdentity);
     write.run("shoggoth-index-policy", this.publicationPolicy);
@@ -605,21 +754,28 @@ class MemorySearchIndex {
 
   async admitCandidates(candidates, signal = this.lifetime.signal) {
     if (!candidates.length) return candidates;
-    const metadata = this.recallMetadata({ candidates }).rows;
-    return this.withAsyncCandidateReadView(signal, () => candidates.filter(result => {
-      const projectKey = metadata.get(result.id)?.project_key;
-      return this.isCurrent({ ...result, ...(typeof projectKey === "string" ? { projectKey } : {}) });
-    }));
+    const metadata = this.recallMetadata({ candidates }, true).rows;
+    return this.withAsyncCandidateReadView(signal, () => {
+      const admitted = candidates.filter(result => {
+        const projectKey = metadata.get(result.id)?.project_key;
+        return this.isCurrent({ ...result, ...(typeof projectKey === "string" ? { projectKey } : {}) });
+      });
+      this.autoRecall?.admit(admitted, metadata);
+      return admitted;
+    });
   }
 
-  recallMetadata({ candidates }) {
+  recallMetadata({ candidates }, declaredOnly = false) {
+    const hints = this.autoRecall;
     const rows = new Map(), sourceMtimes = { memory: new Map(), sessions: new Map() };
-    for (const candidate of candidates) {
-      const row = this.db.prepare(`SELECT c.id,m.importance,m.triggers,m.project_key,p.origin_class,p.session_kind,p.observed_at,p.supersedes_key,s.mtime
+    const get = this.db.prepare(`SELECT ${hints?.columns ?? "c.id"},m.importance,m.triggers,m.project_key,p.origin_class,p.session_kind,p.observed_at,p.supersedes_key,s.mtime
         FROM memory_index_chunks c LEFT JOIN memory_index_chunk_recall_metadata m ON m.chunk_id=c.id
         LEFT JOIN memory_index_chunk_provenance p ON p.chunk_id=c.id
-        LEFT JOIN memory_index_sources s ON s.path=c.path AND s.source=c.source WHERE c.id=?`).get(candidate.id);
+        LEFT JOIN memory_index_sources s ON s.path=c.path AND s.source=c.source ${hints?.join ?? ""} WHERE c.id=?`);
+    for (const candidate of candidates) {
+      const row = get.get(candidate.id);
       if (!row) continue;
+      if (!declaredOnly) hints?.apply(row);
       rows.set(candidate.id, { ...row, provenance: { originClass: row.origin_class, sessionKind: row.session_kind, observedAt: row.observed_at, ...(row.supersedes_key ? { supersedesKey: row.supersedes_key } : {}) } });
       sourceMtimes[candidate.source].set(candidate.path, row.mtime);
     }
@@ -648,9 +804,33 @@ class MemorySearchIndex {
     return this.withAsyncCandidateReadView(signal, () => read(this.currentCandidates(results)));
   }
 
-  async listTriggerCandidates(options = {}) {
+  // The fast lane immediately reads the same index twice (curated triggers
+  // and lexical hits). Only these two reads can use this preflight receipt.
+  // A file proof cannot certify external libraries or conversation history.
+  async prepareTriggerRead(signal, proof) {
+    const stamp = this.configStamp();
+    const ready = this.sync({ signal, foreground: true });
+    const tail = this.tail;
+    await ready;
+    const { sources, extraPaths, multimodal, provider } = this.settings;
+    if (tail !== this.tail || !this.searchOwner || !proof || !sources?.includes("memory")
+      || extraPaths?.length || multimodal?.enabled || !["none", "shoggoth-e5"].includes(provider)) return;
+    const receipt = Object.freeze({});
+    this.#triggerReads.set(receipt, { tail, owner: this.searchOwner, db: this.db, stamp, proof, signal, used: new Set() });
+    return receipt;
+  }
+  #triggerReady(receipt, lane) {
+    const entry = this.#triggerReads.get(receipt);
+    if (!entry || entry.used.has(lane)) return false;
+    entry.used.add(lane);
+    return !entry.signal?.aborted && !this.lifetime.signal.aborted && !this.closing
+      && this.tail === entry.tail && this.searchOwner === entry.owner && this.db === entry.db
+      && !this.needsRebuild && !this.candidateScope.getStore() && this.configStamp() === entry.stamp
+      && entry.proof.current();
+  }
+  async listTriggerCandidates({ triggerRead, ...options } = {}) {
     options.signal?.throwIfAborted();
-    await this.sync({ signal: options.signal });
+    if (!this.#triggerReady(triggerRead, "curated")) await this.sync({ signal: options.signal, foreground: true });
     options.signal?.throwIfAborted();
     if (!this.settings.enabled || !this.searchOwner) return [];
     await this.prepareCandidateAdmission(options.signal);
@@ -662,7 +842,7 @@ class MemorySearchIndex {
   }
 
   async search(query, { maxResults, minScore, activeProjectKeys, signal, record = true, sources, lexicalOnly = false, sessionKey, onDebug,
-    onPartialResults, captureIdentities = false } = {}) {
+    onPartialResults, captureIdentities = false, recallPlan, triggerRead, assertRefreshAllowed } = {}) {
     const empty = () => captureIdentities ? { results: [], identities: new Map() } : [];
     if (!query?.trim()) return empty();
     signal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
@@ -674,7 +854,22 @@ class MemorySearchIndex {
     // Product source discovery remains a foreground freshness barrier even
     // with native background change events. Native search owns retrieval
     // generations, provider recovery, identity repair and ranking.
-    await this.sync({ signal });
+    if (!lexicalOnly || record || sources?.length !== 1 || sources[0] !== "memory" || !this.#triggerReady(triggerRead, "lexical")) {
+      try { await this.sync({ signal, foreground: true }); }
+      catch (error) {
+        // A concurrent append can invalidate a pending session proof. The
+        // index retains dirty sources. Refresh once before starting ranking,
+        // without replaying the tool, a result callback or a recall receipt.
+        // Provider-managed indexes own their recovery and may incur remote costs.
+        signal.throwIfAborted();
+        if (error?.code !== "MEMORY_SESSION_CHANGED" || record || !assertRefreshAllowed
+          || this.usesNativeProvider(resolved)) throw error;
+        this.assertConfig(stamp);
+        await assertRefreshAllowed();
+        signal.throwIfAborted();
+        await this.sync({ signal, foreground: true, expectedConfigStamp: stamp });
+      }
+    }
     this.assertConfig(stamp);
     const owner = this.searchOwner;
     await this.prepareCandidateAdmission(signal);
@@ -682,7 +877,7 @@ class MemorySearchIndex {
       let results;
       try {
         results = await owner.search(query, { maxResults, minScore, activeProjectKeys, signal, sources, lexicalOnly, sessionKey, onDebug,
-          onPartialResults: onPartialResults && (partial => onPartialResults(partial ? this.currentCandidates(partial) : null)),
+          onPartialResults: onPartialResults && (partial => onPartialResults(partial ? this.currentCandidates(this.autoRecall?.restoreDeclared(partial) ?? partial) : null)),
         });
       } catch (error) {
         // Native embedding errors wrap transport failures. Product cancellation
@@ -692,6 +887,15 @@ class MemorySearchIndex {
         throw error;
       }
       this.assertConfig(stamp);
+      if (this.autoRecall) results = this.autoRecall.restoreDeclared(results);
+      if (recallPlan && (recallPlan.calendar || recallPlan.related)
+        && (sources ?? resolved.searchSources ?? resolved.sources)?.includes("memory")) {
+        results = await this.withAsyncCandidateReadView(signal, () => enrich(this, query, {
+          plan: recallPlan.calendar, related: recallPlan.related && !this.candidateScope.getStore(), maxResults, minScore, signal,
+        }, this.currentCandidates(results)));
+        signal.throwIfAborted();
+        this.assertConfig(stamp);
+      }
       results = results.map(result => ({ ...result, citation: `${result.path}#L${result.startLine}-L${result.endLine}` }));
       // Native search has released its read lease before receipt mutations.
       if (record) {

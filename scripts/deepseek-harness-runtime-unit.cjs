@@ -164,6 +164,8 @@ function runtimeFixture(behavior = {}) {
       return;
     }
     if (message.command === "model/generate") {
+      if (message.params.operationId === "oversized-summary") return child.send({ type: "response", id: message.id,
+        command: message.command, success: false, error: { code: "MODEL_ONLY_OUTPUT_TOO_LARGE", message: "Model output too large" } });
       success(child, message, { text: "fixture summary", usage: null, provider: "deepseek-official", model: MODEL });
       return;
     }
@@ -477,6 +479,8 @@ async function verifyModelOnlyWithoutMcp() {
     assert.equal(value.bridgeEnvironments[0].SHOGGOTH_DSH_CONTROL_INSTANCE, "1", "the MCP client stays disabled");
     assert.equal(value.bridgeEnvironments[0].SHOGGOTH_RUNTIME_MCP_GATE_NONCE, undefined);
     const result = await host.generateModelOnly({ operationId: "memory-op-1", model: MODEL, prompt: "Summarize" });
+    await assert.rejects(host.generateModelOnly({ operationId: "oversized-summary", model: MODEL, prompt: "Summarize" }),
+      { code: "MODEL_ONLY_OUTPUT_INVALID", outputTooLarge: true });
     assert.equal(result.text, "fixture summary");
     for (const method of ["sessionStart", "sessionResume", "turnStart", "commandExecute"]) {
       await assert.rejects(host[method]({}), { code: "RUNTIME_CAPABILITY_UNSUPPORTED" },
@@ -636,9 +640,11 @@ async function main() {
     toolCalls: new Map([["large-search", { name: "grep" }]]) }, { type: "tool/result", data: {
     message: { source: { callId: "large-search" }, content: [
       { type: "tool-result", content: [{ type: "text", text: rawSearchText }] }] } } });
-  assert.equal(preview.contextIncomplete, true);
+  const { contextOutput, ...live } = preview;
+  assert.equal(preview.contextIncomplete, undefined);
+  assert.equal(contextOutput, rawSearchText);
   assert.equal(preview.tool.status, "completed");
-  assert.ok(Buffer.byteLength(JSON.stringify(preview)) < 70_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(live)) < 70_000);
   assert.match(preview.tool.output, /Live preview shortened/u);
   const summaryBridge = new BridgeRuntime({ llm: { async *stream() {
     yield { type: "reasoning-delta", text: "private reasoning" };
@@ -652,6 +658,9 @@ async function main() {
   assert.equal(summaryResult.text, "summary");
   assert.deepEqual(progress.map(evt => evt.type), ["model_progress", "model_text"]);
   assert.doesNotMatch(JSON.stringify(progress), /private reasoning/u);
+  const huge = new BridgeRuntime({ llm: { async *stream() { yield { type: "text-delta", text: "x".repeat(32 * 1024 + 1) }; } } });
+  await assert.rejects(huge.generateModelOnly({ operationId: "oversized-summary", prompt: "summarize", model: "fixture/model" }),
+    { code: "MODEL_ONLY_OUTPUT_TOO_LARGE" });
   const nativeAuthFailure = {
     type: "turn/end",
     data: { reason: { kind: "error", error: {

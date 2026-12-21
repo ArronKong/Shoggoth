@@ -244,6 +244,8 @@ assert.equal(renderer.root.findAllByProps({ 'data-inspiration-notices-badge': tr
 await click(renderer.root.findAllByType('button').find(node => node.findAllByType('span').some(span => span.children.includes('Needs help'))));
 assert.deepEqual(opened, ['idea-1']);
 assert.equal(renderer.root.findAllByType('dialog').length, 0);
+assert.equal(renderer.root.findAllByProps({ 'data-inspiration-notices': true }).length, 0,
+  'Once every notice has been opened, the notices button disappears');
 
 connectedRuntimeIds = ['shoggoth'];
 agents = [agent('Only Agent')];
@@ -338,6 +340,11 @@ localStorage.setItem = () => { throw new Error('Storage unavailable'); };
 await settle(() => noticeState.markRead());
 assert.equal(noticeState.unreadCount, 0, 'Unavailable persistence never prevents clearing the visible badge');
 localStorage.setItem = saveNotice;
+await settle(() => renderer.update(React.createElement(NoticeProbe, { failures: [failure('viewed-a'), failure('viewed-b')] })));
+await settle(() => noticeState.markViewed(failure('viewed-a')));
+assert.deepEqual(noticeState.failures.map(item => item.ideaId), ['viewed-b'], 'A clicked notice leaves the list');
+await settle(() => renderer.update(React.createElement(NoticeProbe, { failures: [failure('viewed-a', 'viewed-retry'), failure('viewed-b')] })));
+assert.equal(noticeState.failures.length, 2, 'A new failure on a viewed idea returns to the list');
 act(() => renderer.unmount());
 
 const visibilityListeners = new Set();
@@ -363,7 +370,7 @@ assert.equal(cycle().props['data-growing'], false);
 assert.equal(visibilityListeners.size, 0, 'Disabling removes the listener and stops the cycle');
 act(() => renderer.unmount());
 
-const Search = load('components/SearchCapsule.tsx', {}).default;
+const Search = load('components/SearchCapsule.tsx', { './ActionIcons': load('components/ActionIcons.tsx', {}) }).default;
 let query = '';
 function SearchFixture() {
   const [value, setValue] = React.useState('');

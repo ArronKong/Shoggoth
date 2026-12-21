@@ -481,9 +481,6 @@ function createAgentLifecycleServiceController(options = {}) {
   async function restore(binding, expectedGeneration) {
     let profile = loadProfile(binding.targetProfileId);
     options.archiveRetention?.assertRestorable(profile.id);
-    if (!require("../runtime-availability").isRuntimeAvailable(profile.runtime)) {
-      throw lifecycleError("AGENT_BACKEND_NOT_SUPPORTED");
-    }
     if (profile.enabled) {
       await activate(profile, expectedGeneration);
       options.archiveRetention?.cancel(profile.id);
@@ -531,7 +528,7 @@ function createAgentLifecycleServiceController(options = {}) {
         builtinAgents.beforeCreate?.(profile);
         profile = putProfile(profile);
       }
-      await initialize(profile, expectedGeneration);
+      await initialize(profile, expectedGeneration, { locale: params.locale });
       await activate(profile, expectedGeneration);
       profile = productStore.getAgentProfile(spec.id);
       if (!profile.enabled) profile = putProfile({ ...profile, enabled: true });

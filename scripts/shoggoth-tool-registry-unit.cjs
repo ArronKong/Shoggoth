@@ -69,6 +69,28 @@ console.log("PASS Registry 更新失败原子保留完整旧 revision");
 
 const permission = new PermissionEngine({ toolRegistry: registry });
 const profile = { id: "profile-1", enabled: true };
+assert.doesNotMatch(JSON.stringify([mcp, markdown, developer, ui, permission.profileProjection(profile.id)]), /kanban/iu);
+const cardToolNames = ["kanban_get", "kanban_update_progress", "kanban_add_comment", "kanban_request_complete"];
+for (const projection of [registry.mcpDefinitions("kanban"), permission.profileProjection(profile.id, "kanban").tools]) {
+  assert.deepEqual(projection.map(tool => tool.name).filter(name => name.startsWith("kanban_")), cardToolNames);
+}
+for (const tool of registry.list().filter(tool => tool.domain === "kanban")) {
+  const auth = { name: tool.tool, profileId: profile.id, profile, confirmed: true };
+  assert.throws(() => permission.authorize(auth), { code: "MCP_TOOL_FORBIDDEN" });
+  const run = { source: "kanban", profileId: profile.id };
+  if (cardToolNames.includes(tool.tool)) assert.doesNotThrow(() => permission.authorize({ ...auth, run }));
+  else assert.throws(() => permission.authorize({ ...auth, run }), { code: "MCP_TOOL_FORBIDDEN" });
+}
+const reference = new PermissionEngine({ toolRegistry: {
+  get: name => registry.get(name), list: () => registry.list(), get revision() { return registry.revision; },
+} });
+const metadata = registry.permissionMetadata();
+assert.ok(metadata.every(row => !("definition" in row) && !("inputSchema" in row)));
+metadata[0].tool = "modified";
+assert.deepEqual(permission.profileProjection(profile.id), reference.profileProjection(profile.id));
+const full = registry.list();
+full[0].definition.inputSchema = null;
+assert.ok(registry.get(full[0].tool).definition.inputSchema);
 assert.equal(permission.profileProjection(profile.id).tools.some(
   (tool) => tool.name === "external_agent_list",
 ), false);
@@ -88,6 +110,9 @@ assert.throws(() => permission.authorize({
   run: { profileId: profile.id, workspace: "/workspace-a" }, workspace: "/workspace-b",
 }), (error) => error.code === "MCP_TOOL_FORBIDDEN");
 permission.setProfileOverride(profile.id, "run_get", "deny");
+reference.setProfileOverride(profile.id, "run_get", "deny");
+assert.deepEqual(permission.profileProjection(profile.id), reference.profileProjection(profile.id));
+assert.deepEqual(permission.profileProjection("profile-2"), reference.profileProjection("profile-2"));
 assert.throws(() => permission.authorize({
   name: "run_get", profileId: profile.id, profile,
 }), (error) => error.code === "MCP_TOOL_FORBIDDEN");
@@ -97,6 +122,8 @@ const removed = inputs();
 removed.capabilities = removed.capabilities.filter((tool) => tool.tool !== "run_get");
 removed.definitions = removed.definitions.filter((tool) => tool.name !== "run_get");
 registry.replace(removed);
+assert.deepEqual(permission.profileProjection(profile.id), reference.profileProjection(profile.id));
+assert.equal(permission.profileProjection(profile.id).tools.some(tool => tool.name === "run_get"), false);
 assert.throws(() => permission.authorize({
   name: "run_get", profileId: profile.id, profile,
 }), (error) => error.code === "MCP_TOOL_FORBIDDEN");

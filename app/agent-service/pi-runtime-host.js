@@ -1,5 +1,7 @@
 "use strict";
+const { modelOnlyOutputError } = require("./runtime-model-only");
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { retireFailedSpawn, killStartedChild } = require("./failed-spawn");
 
@@ -85,7 +87,7 @@ function toolCatalogStartupError(stderr, exitCode) {
 
 const MAX_CONTROL_OUTPUT_BYTES = 1024 * 1024;
 const MAX_CREDENTIAL_FILE_BYTES = 1024 * 1024;
-const MAX_ASSISTANT_TEXT_BYTES = 8 * 1024 * 1024;
+const { MESSAGE_BYTES: MAX_ASSISTANT_TEXT_BYTES } = require("./runtime-capacity");
 const MAX_MODELS = 512;
 const PI_CREDENTIAL_ENV_KEYS = Object.freeze([
   "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN",
@@ -396,6 +398,7 @@ class PiRuntimeHost {
       // a CLI that implements the required protocol. Optional pinned features
       // (native Hooks) still require their separately verified contract.
       this.cliVersion = parsePiVersion(versionResult.stdout);
+      this.cliVersionLabel = versionResult.stdout.trim();
       await this._probeProtocol();
       this.protocolProbeVerified = true;
       if (this.state !== "initializing") throw hostError("RUNTIME_HOST_TERMINATED", "Pi host stopped during initialization");
@@ -505,6 +508,29 @@ class PiRuntimeHost {
     return state;
   }
 
+  deferredWriteIdentity() {
+    this._assertExecutionInstance();
+    this.assertRuntimeIdentityCurrent();
+    const proof = require("./pi-hook-contract").piNativeHookCapabilities(this).runtime_builtin?.guard;
+    if (proof?.runtimeVersion !== "1.7.0" || this.cliVersionLabel !== proof.runtimeVersion
+      || !/^[0-9a-f]{64}$/u.test(this.runtimeIdentity?.digest || "")
+      || this.nativeHookScope?.toolNames?.length || this.workspaceExecutionVersion) {
+      throw hostError("MCP_EXTERNAL_APPROVAL_INVALID", "Pi 写入授权不可用");
+    }
+    return crypto.createHash("sha256").update(JSON.stringify([this.runtimeIdentity.digest,
+      // Bind the real account files and environment across restarts. An
+      // in-memory cache invalidation counter has no cross-process meaning.
+      this._modelCatalogIdentity(0), proof.extensionDigest, this.launch, this.home, this.workspace])).digest("hex");
+  }
+
+  async checkDeferredWriteAccount(model, identity) {
+    if (!parsePiModelRef(model) || this.deferredWriteIdentity() !== identity) return false;
+    // Probe the exact provider/model that issued the call. Neither a warm
+    // default-model cache nor a successful protocol probe attests this account.
+    const result = await this._runControl(["auth", "check", "--model", model, "--json", "--no-refresh"], { timeoutMs: 15000 });
+    return result.code === 0 && JSON.parse(result.stdout)?.status === "ready" && this.deferredWriteIdentity() === identity;
+  }
+
   subscribe(listener) {
     if (typeof listener !== "function") throw hostError("PI_SUBSCRIBER_INVALID", "Pi listener is invalid");
     this.listeners.add(listener);
@@ -610,7 +636,7 @@ class PiRuntimeHost {
     if (session.turns.some((turn) => turn.acceptance === "unknown" && turn.executionEndedAt === null)) {
       return Promise.reject(hostError("RUNTIME_TURN_ACCEPTANCE_UNKNOWN", "Pi turn acceptance is unknown"));
     }
-    return Promise.resolve({ session: this._projectSession(session, input.includeTurns === true) });
+    return Promise.resolve({ session: projectLedgerSession(this.ledger, session, input, this._projectSession.bind(this)) });
   }
 
   sessionList(input = {}) {
@@ -1234,6 +1260,15 @@ class PiRuntimeHost {
       return;
     }
     if (event.type === "message_end" && event.message?.role === "assistant" && active.currentMessageId) {
+      if (this.deferredWrite && active.messageSequence === 1 && Array.isArray(event.message.content)) {
+        const calls = event.message.content.filter(part => part?.type === "toolCall");
+        if (calls.length === 1 && calls[0].name === "write") {
+          try {
+            const model = piModelRef(event.message.provider, event.message.model);
+            if (!active.model || active.model === model) active.writeCall = { ...calls[0], model };
+          } catch { /* Missing model identity keeps the normal prompt. */ }
+        }
+      }
       const text = messageText(event.message);
       const itemId = active.currentMessageId;
       if (text && !active.completedMessages.has(itemId)) {
@@ -1253,6 +1288,11 @@ class PiRuntimeHost {
     }
     if (event.type === "tool_execution_start" && safeString(event.toolCallId, 512)
       && safeString(event.toolName, 256)) {
+      if (this.deferredWrite) {
+        if (active.writeStarted || event.toolName !== "write" || active.writeCall?.id !== event.toolCallId
+          || JSON.stringify(active.writeCall.arguments) !== JSON.stringify(event.args)) active.writeCall = null;
+        active.writeStarted = true;
+      }
       const input = event.args === undefined ? undefined : safeSnapshot(event.args, {
         registeredSecrets: this.registeredSecrets,
         maxSnapshotBytes: 64 * 1024,
@@ -1275,6 +1315,10 @@ class PiRuntimeHost {
     }
     if (event.type === "tool_execution_end" && safeString(event.toolCallId, 512)
       && safeString(event.toolName, 256)) {
+      if (active.deferredId === event.toolCallId && event.toolName === "write" && event.isError === true
+        && event.result?.content?.[0]?.text === "The user declined this tool call.") {
+        active.deferredAbort = active.process.request("abort", {}, { timeoutMs: 3000 }).then(() => true, () => false);
+      }
       const output = event.result === undefined ? undefined : safeSnapshot(event.result, {
         registeredSecrets: this.registeredSecrets,
         maxSnapshotBytes: 64 * 1024,
@@ -1298,13 +1342,19 @@ class PiRuntimeHost {
       });
       return;
     }
+    if (event.type === "agent_end" && Array.isArray(event.messages) && active.promptDispatched
+      && active.baselineMessageCount > 0 && !this.deferredWrite) {
+      // The Pi process owns one prompt. Confirm the exact tail against
+      // get_state after settlement before trusting this shortcut.
+      active.terminalMessages = event.messages;
+    }
     if (event.type === "agent_settled" && !active.commandRpc) {
       active.agentSettled = true;
       if (active.accepted) void this._finishSettled(active);
     }
   }
 
-  async _observeContextUsage(active, state, messages = null) {
+  async _observeContextUsage(active, state, messages = null, lastUsage = null) {
     if (!active.observeContextUsage) return;
     let stats = null;
     try {
@@ -1315,27 +1365,61 @@ class PiRuntimeHost {
     const window = state.model?.contextWindow;
     const contextWindow = Number.isSafeInteger(window) && window > 0 ? window : active.contextWindow;
     this._publish({ known: true, type: "context_usage", sessionId: active.sessionId, turnId: active.turnId,
-      contextUsage: piRuntimeContextUsage(active.sessionId, stats, contextWindow, this.now(), messages) });
+      contextUsage: piRuntimeContextUsage(active.sessionId, stats, contextWindow, this.now(), messages, lastUsage) });
   }
 
   async _finishSettled(active) {
     if (active.settled || active.finishing) return;
     active.finishing = true;
     try {
-      const [payload, state] = await Promise.all([
-        active.process.request("get_messages", {}, { timeoutMs: this.requestTimeoutMs }),
-        active.process.request("get_state", {}, { timeoutMs: this.requestTimeoutMs }),
-      ]);
-      if (!plain(payload) || !Array.isArray(payload.messages) || !plain(state)
-        || state.sessionId !== active.remoteSessionId) {
+      const state = await active.process.request("get_state", {}, { timeoutMs: this.requestTimeoutMs });
+      if (!plain(state) || state.sessionId !== active.remoteSessionId) {
         throw hostError("PI_RPC_STATE_INVALID", "Pi terminal state is invalid");
       }
       this._recordSessionFile(active.sessionId, state.sessionFile);
-      await this._observeContextUsage(active, state, payload.messages);
-      const turnMessages = payload.messages.slice(active.baselineMessageCount);
+      let turnMessages = active.terminalMessages;
+      active.terminalMessages = null;
+      let history = null;
+      const tailAssistants = turnMessages?.filter(message => message?.role === "assistant");
+      if (!tailAssistants?.length || turnMessages[0]?.role !== "user"
+        || active.baselineMessageCount + turnMessages.length !== state.messageCount
+        || tailAssistants.length !== active.messageSequence
+        || !tailAssistants.every((message, i) => messageText(message) ===
+          (active.completedMessages.get(`pi-message-${active.turnId}-${i + 1}`) || ""))) {
+        const payload = await active.process.request("get_messages", {}, { timeoutMs: this.requestTimeoutMs });
+        if (!plain(payload) || !Array.isArray(payload.messages)) {
+          throw hostError("PI_RPC_STATE_INVALID", "Pi terminal history is invalid");
+        }
+        history = payload.messages;
+        turnMessages = history.slice(active.baselineMessageCount);
+      }
       const assistants = turnMessages.filter((message) => message?.role === "assistant");
+      await this._observeContextUsage(active, state, history, assistants.at(-1)?.usage);
       let usage = emptyPiUsage();
       for (const message of assistants) usage = addUsage(usage, piUsage(message.usage));
+      if (active.deferredId && !active.interruptRequested) {
+        const refused = turnMessages.some(m => m?.role === "toolResult" && m.toolCallId === active.deferredId
+          && m.toolName === "write" && m.isError === true);
+        if (!refused || active.writeCall?.id !== active.deferredId || !(await active.deferredAbort))
+          throw hostError("PI_TURN_FAILED", "无法确认 Pi 已取消写入");
+        active.drainingWrite = true;
+        active.process.endInput();
+        const closed = await Promise.race([active.process.closedPromise, delay(this.killGraceMs)]);
+        if (active.settled) return;
+        if (!active.process.closed || closed?.error || closed?.code !== 0 || closed?.signal) {
+          this._killActiveProcess(active, "SIGKILL");
+          if (!active.process.closed) this.deferredWrite.poison(hostError("RUNTIME_STOP_UNCONFIRMED", "无法确认 Pi 已停止"));
+          throw hostError("PI_PROCESS_CLOSE_TIMEOUT", "无法确认 Pi 已停止");
+        }
+        this.mcpGateIssuer.revokeMcpServer({ reservationId: active.reservationId });
+        active.reservationId = null;
+        if (active.interruptRequested) throw hostError("PI_TURN_FAILED", "Pi 写入已取消");
+        this.deferredWrite.stopped();
+        const first = assistants[0];
+        return this._finishActive(active, { status: "completed", usage, errorCode: null,
+          responseId: responseIdFor(active, assistants), provider: first?.provider ?? null, model: first?.model ?? null,
+          texts: ["新建文件需要你确认。请在工具审批卡片中核对文件路径和内容。"] });
+      }
       const last = assistants[assistants.length - 1] || null;
       const status = active.interruptRequested || last?.stopReason === "aborted"
         ? "interrupted" : last?.stopReason === "error" ? "failed" : "completed";
@@ -1533,6 +1617,7 @@ class PiRuntimeHost {
   }
 
   _onProcessClosed(active, result) {
+    if (active.drainingWrite) return;
     if (!active.settled) {
       const projectionFailed = result?.code === 78 && this.modelSecretEndpoints?.has(active.sessionId)
         && /(?:^|\n)SECRET_MODEL_PROJECTION_UNAVAILABLE\n?$/u.test(result?.stderr || "");
@@ -1558,6 +1643,7 @@ class PiRuntimeHost {
   }
 
   async _onExtensionRequest(active, request) {
+    if (active.deferredId || active.deferringWrite) return { type: "extension_ui_response", id: request.id, cancelled: true };
     const { PI_HOOK_TITLE, PI_CALL_BINDING_TITLE, piNativeHookCapabilities } = require("./pi-hook-contract");
     if (request.method === "input" && [PI_HOOK_TITLE, PI_CALL_BINDING_TITLE].includes(request.title)) {
       const binding = request.title === PI_CALL_BINDING_TITLE;
@@ -1608,6 +1694,19 @@ class PiRuntimeHost {
         else {
           try { toolInput = JSON.parse(detail); } catch {}
           if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) toolInput = undefined;
+        }
+        if (this.deferredWrite && toolName === "write" && active.writeStarted && active.writeCall
+          && active.messageSequence === 1 && active.accepted && !active.interruptRequested
+          && toolInput && Object.keys(toolInput).sort().join(",") === "content,path"
+          && JSON.stringify(active.writeCall.arguments) === detail) {
+          active.deferringWrite = true;
+          try {
+            const id = active.writeCall.id;
+            await this.deferredWrite.prepare(active, id, { file_path: toolInput.path, content: toolInput.content });
+            active.deferredId = id;
+            return { type: "extension_ui_response", id: request.id, confirmed: false };
+          } catch { /* Unsupported calls keep their live permission prompt. */ }
+          finally { active.deferringWrite = false; }
         }
         const params = method === "item/fileChange/requestApproval"
           ? {
@@ -1746,10 +1845,10 @@ class PiRuntimeHost {
     }
   }
 
-  _modelCatalogIdentity() {
+  _modelCatalogIdentity(authGeneration = this.profileState.authGeneration || 0) {
     return modelCatalogIdentity({
       fs: this.fs,
-      values: [this.runtimeEnvironment, this.cliVersion, this.profileState.authGeneration || 0,
+      values: [this.runtimeEnvironment, this.cliVersion, authGeneration,
         PARENT_ENV_ALLOWLIST.map((key) => [key, this.parentEnv[key] ?? null])],
       files: [this.binaryPath, ...["auth.json", "settings.json", "models.json", "models-store.json"]
         .map((name) => path.join(this.home, name))],
@@ -1893,14 +1992,14 @@ class PiRuntimeHost {
             if (update?.type === "text_delta") {
               if (!safeString(update.delta, 32 * 1024, { empty: true })
                 || Buffer.byteLength(streamedText) + Buffer.byteLength(update.delta) > 32 * 1024) {
-                throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+                throw modelOnlyOutputError(update.delta, Buffer.byteLength(streamedText));
               }
               if (update.delta.length) input.onProgress?.();
               streamedText += update.delta; input.onText?.(streamedText);
             }
             if (event.type === "message_end" && event.message?.role === "assistant") {
               const text = messageText(event.message);
-              if (!safeString(text, 32 * 1024, { empty: true })) throw hostError("MODEL_ONLY_OUTPUT_INVALID", "Model output too large");
+              if (!safeString(text, 32 * 1024, { empty: true })) throw modelOnlyOutputError(text);
               input.onText?.(text);
             }
             if (event.type === "tool_execution_start") {

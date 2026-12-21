@@ -2,7 +2,7 @@
 
 const crypto = require("node:crypto");
 const { ShoggothPageStore } = require("./agent-service/page-store");
-const { PAGE_SANDBOX_CSP } = require("./page-sandbox-html");
+const { PAGE_SANDBOX_HTTP_CSP } = require("./page-sandbox-html");
 const {
   PAGE_AUTHORING_DECISION_PROMPT,
   PAGE_SDK_REFERENCE_MD,
@@ -96,7 +96,7 @@ function createPageApiHandler({ store, registry } = {}) {
         res.writeHead(html ? 200 : 404, {
           "Content-Type": "text/html; charset=utf-8",
           "Content-Length": buf.length,
-          "Content-Security-Policy": PAGE_SANDBOX_CSP,
+          "Content-Security-Policy": PAGE_SANDBOX_HTTP_CSP,
           "Permissions-Policy": FRAME_PERMISSIONS_POLICY,
           "Cache-Control": "no-store",
           "Referrer-Policy": "no-referrer",
@@ -131,12 +131,18 @@ function createPageApiHandler({ store, registry } = {}) {
         const id = url.searchParams.get("id") || "";
         if (!id) return sendJson(res, 400, { ok: false, error: "missing id" });
         const metadataOnly = url.searchParams.get("metadata") === "1";
-        const remote = await tryRegistry((reg) => reg.getPage(id, { metadataOnly }));
+        const includeChat = metadataOnly && url.searchParams.get("chat") === "1";
+        const revision = includeChat && url.searchParams.has("revision") ? Number(url.searchParams.get("revision")) : undefined;
+        if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) {
+          return sendJson(res, 400, { ok: false, error: "invalid revision" });
+        }
+        const remote = await tryRegistry((reg) => reg.getPage(id, { metadataOnly, ...(includeChat && { includeChat, revision }) }));
         if (metadataOnly) {
-          const page = remote ? remote.page : await getFallbackStore().getPage(id);
+          const page = remote ? remote.page : await getFallbackStore().getPage(id, revision);
           if (!page) return sendJson(res, 404, { ok: false, error: "page not found" });
           res.setHeader("Cache-Control", "no-store");
-          return sendJson(res, 200, { ok: true, page: { id: page.id, revision: page.revision,
+          return sendJson(res, 200, { ok: true, ...(includeChat && remote?.chat && { chat: remote.chat }),
+            page: { id: page.id, revision: page.revision,
             firstAvailableRevision: page.firstAvailableRevision ?? page.revision, title: page.title } });
         }
         if (remote) return sendJson(res, 200, remote);

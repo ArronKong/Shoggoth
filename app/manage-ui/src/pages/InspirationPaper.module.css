@@ -5,7 +5,7 @@
   --note-font-size: 12px;
   --note-line-height: 20px;
   --note-paper: light-dark(#fcfcfa, #3b3f37);
-  --note-ink: rgb(0 0 0 / 90%);
+  --note-ink: light-dark(rgb(0 0 0 / 90%), rgb(240 243 232 / 90%));
   --note-muted: var(--note-ink);
   --note-edge-light: light-dark(#ffffffbf, #c7d1b926);
   --note-edge-shade: light-dark(#71756a2e, #10170d70);
