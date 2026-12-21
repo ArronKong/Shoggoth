@@ -343,7 +343,7 @@ export function localFileLabel(path: string): string {
 }
 
 // Show a filename for local links; retain full paths in the Host marker and title.
-// Link prose and inline code without touching external links, images or fenced code.
+// Link prose and inline code without touching external links or fenced code.
 md.core.ruler.after("linkify-cjk-trim", "local-file-links", (state) => {
   if (!state.env?.localFiles) return;
   for (const block of state.tokens) {
@@ -368,6 +368,13 @@ md.core.ruler.after("linkify-cjk-trim", "local-file-links", (state) => {
         linkDepth--;
       }
       if (localLinkDepth) return [];
+      if (token.type === "image") {
+        const src = token.attrGet("src") ?? "";
+        if (src.includes("/managed-files/") && typeof window !== "undefined" && managedAgentFileFromHref(src, window.location.href)) {
+          token.meta = { managedFile: true, inLink: linkDepth > 0 };
+        }
+        return [token];
+      }
       if (linkDepth || (token.type !== "text" && token.type !== "code_inline")) return [token];
       const links = findLocalFileLinks(token.content, token.type === "code_inline");
       if (!links.length) return [token];
@@ -392,6 +399,35 @@ md.core.ruler.after("linkify-cjk-trim", "local-file-links", (state) => {
       return result;
     });
   }
+});
+
+// For a gallery made entirely of headings followed by a single managed
+// image each, keep the headings as file links above the thumbnail row. Leave
+// prose, formatted headings and distinct image descriptions untouched.
+md.core.ruler.after("local-file-links", "managed-image-captions", (state) => {
+  const blocks = state.tokens;
+  if (!state.env?.localFiles || blocks[0]?.type !== "heading_open" || !state.src.includes("/managed-files/")) return;
+  const captions: typeof blocks = [];
+  // Each top-level heading and paragraph has open, inline and close tokens.
+  for (let i = 0; i < blocks.length; i += 6) {
+    const [heading, title, , paragraph, body] = blocks.slice(i, i + 6);
+    if (heading.type !== "heading_open" || paragraph?.type !== "paragraph_open"
+      || title.children?.length !== 1 || body.children?.length !== 1) return;
+    const label = title.children[0], image = body.children[0];
+    if (label.type !== "text" || !image.meta?.managedFile) return;
+    const alt = image.content.trim();
+    if (alt && label.content !== alt && !label.content.endsWith(` ${alt}`)) return;
+    if (captions.length) {
+      const space = new state.Token("text", "", 0);
+      space.content = "\u2003";
+      captions.push(space);
+    }
+    const open = new state.Token("link_open", "a", 1);
+    open.attrSet("href", image.attrGet("src")!);
+    captions.push(open, label, new state.Token("link_close", "a", -1));
+  }
+  blocks[4].children = captions;
+  state.tokens = blocks.slice(3, 6);
 });
 
 md.use(markdownItTaskLists, { enabled: false, label: false });
@@ -424,6 +460,11 @@ md.renderer.rules.image = (tokens, idx, _options, env) => {
   // Parsed text includes escaped punctuation without its Markdown backslashes.
   const label = token.children?.map(child => child.type === "softbreak" ? " " : child.content).join("") ?? token.content;
   const alt = normalizeMarkdownImageLabel(label);
+  // ChatPublishedMedia loads the checked preview. Keep a Finder link in the
+  // body even if the file is unavailable, without nesting it in another link.
+  if (token.meta?.managedFile) {
+    return token.meta.inLink ? escapeHtml(alt) : `<a href="${escapeHtml(ref)}">${escapeHtml(alt)}</a>`;
+  }
   let decoded = ref;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(ref)) {
     try { decoded = decodeURIComponent(ref); } catch { return escapeHtml(alt); }
@@ -485,25 +526,46 @@ function renderCodeChrome(text: string, lang: string): string {
 }
 // A ```html fence renders as a live, sandboxed preview (upgraded client-side by
 // lib/htmlArtifacts.ts). Until that upgrader runs — or on any surface that never
-// installs it — data-view="source" shows the fallback code block below, so the
+// installs it — the fallback code block stays visible, so the
 // HTML is never silently swallowed. The raw source is URI-encoded into data-html:
 // encodeURIComponent output is attribute-safe and survives DOMPurify as data-*.
 export type HtmlArtifactPolicy = "source" | { mode: "legacy-preview"; scope: string };
 function renderHtmlArtifact(text: string, scope: string): string {
-  return `<div class="chat-html-artifact" data-html-scope="${escapeHtml(scope)}" data-view="source" data-html="${encodeURIComponent(text)}">${renderCodeChrome(text, "html")}</div>`;
+  return `<div class="chat-html-artifact" data-html-scope="${escapeHtml(scope)}" data-html="${encodeURIComponent(text)}">${renderCodeChrome(text, "html")}</div>`;
 }
 // A ```html block becomes a live preview ONLY when it's a self-contained,
 // runnable document — it has a doctype / <html>, or brings its own <script> or
 // <style>. Plain HTML snippets (documentation markup an agent is *showing*, not
 // demoing) stay a normal highlighted code block, so previews don't mis-fire.
 const RUNNABLE_HTML_RE = /<!doctype\s|<html[\s>]|<script[\s>]|<style[\s>]/i;
+function isRunnableHtml(lang: string, body: string): boolean {
+  return lang.toLowerCase() === "html" && RUNNABLE_HTML_RE.test(body);
+}
+
+// Use the Markdown parser's line ranges so quoted examples and longer outer
+// fences keep their literal meaning. Keep the transcript itself intact.
+export function separateChatHtmlCards(markdown: string): { prose: string; cards: { html: string }[] } | null {
+  if (markdown.length > MARKDOWN_PARSE_LIMIT || !/(?:`{3,}|~{3,})\s*html\b/i.test(markdown)) return null;
+  const input = markdown.trim().replace(/\r\n?/g, "\n");
+  const tokens = md.parse(input, {});
+  const lines = input.split("\n");
+  const prose: string[] = [], cards: { html: string }[] = [];
+  let start = 0;
+  for (const token of tokens) {
+    if (token.type !== "fence" || !token.map || !isRunnableHtml(token.info.trim().split(/\s+/)[0], token.content)) continue;
+    prose.push(...lines.slice(start, token.map[0]), "");
+    cards.push({ html: token.content });
+    start = token.map[1];
+  }
+  return cards.length ? { prose: prose.concat(lines.slice(start)).join("\n").trim(), cards } : null;
+}
 md.renderer.rules.fence = (tokens, idx, _options, env) => {
   const token = tokens[idx];
   const lang = token.info.trim().split(/\s+/)[0] || "";
   const body = token.content;
   const policy: HtmlArtifactPolicy = env?.htmlArtifactPolicy || "source";
   if (policy !== "source" && policy.mode === "legacy-preview" && policy.scope
-    && lang.toLowerCase() === "html" && body.trim() && RUNNABLE_HTML_RE.test(body)) return renderHtmlArtifact(body, policy.scope);
+    && isRunnableHtml(lang, body)) return renderHtmlArtifact(body, policy.scope);
   return renderCodeChrome(body, lang);
 };
 md.renderer.rules.code_block = (tokens, idx) => renderCodeChrome(tokens[idx].content, "");
@@ -520,8 +582,9 @@ export function managedAgentFileLinksInMarkdown(parts: readonly string[], curren
     if (input.length > MARKDOWN_PARSE_LIMIT) continue;
     try {
       for (const block of md.parse(input, {})) for (const token of block.children ?? []) {
-        if (token.type !== "link_open") continue;
-        const file = managedAgentFileFromHref(token.attrGet("href") ?? "", currentHref);
+        const href = token.type === "link_open" ? token.attrGet("href") : token.type === "image" ? token.attrGet("src") : null;
+        if (!href) continue;
+        const file = managedAgentFileFromHref(href, currentHref);
         if (file) files.set(JSON.stringify([file.backend, file.agentId, file.fileId]), file);
       }
     } catch { /* A Markdown fallback cannot supply clickable file links. */ }
@@ -548,6 +611,10 @@ function canonicalSessionImageKey(ref: string, imageContext: AgentMediaContext):
 const IMAGE_LINK_HINT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)|%/i;
 const EMPTY_SESSION_IMAGE_LINKS: SessionImageLink[] = [];
 
+export function hasSessionImageLinkCandidate(text: string): boolean {
+  return (text.includes("](") || text.includes("]:")) && IMAGE_LINK_HINT_RE.test(text);
+}
+
 /** Extract explicit Markdown links to local images in an assistant reply, deduplicated against inline/MEDIA images. */
 export function sessionImageLinksInMarkdown(
   parts: readonly string[],
@@ -556,7 +623,7 @@ export function sessionImageLinksInMarkdown(
   if (!imageContext || !parts.length) return EMPTY_SESSION_IMAGE_LINKS;
   let hasCandidate = false;
   for (const part of parts) {
-    if (part && (part.includes("](") || part.includes("]:")) && IMAGE_LINK_HINT_RE.test(part)) {
+    if (part && hasSessionImageLinkCandidate(part)) {
       hasCandidate = true;
       break;
     }

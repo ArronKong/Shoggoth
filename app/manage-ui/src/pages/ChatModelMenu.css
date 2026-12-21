@@ -25,9 +25,6 @@
   padding-right: 34px;
   overflow: hidden;
   text-overflow: ellipsis;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238993a3' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 14px center;
 }
 
 .chat-pill--select:hover { background-color: var(--bg-hover, var(--ui-surface-2)); }
@@ -37,7 +34,6 @@
   min-width: 72px;
   padding: 0 12px 0 32px;
   line-height: 1.2;
-  background-image: none;
 }
 .chat-pill__icon {
   position: absolute;
@@ -75,7 +71,7 @@
   background: light-dark(rgba(255, 255, 255, 0.8), rgba(31, 31, 35, 0.94));
   -webkit-backdrop-filter: blur(24px);
   backdrop-filter: blur(24px);
-  box-shadow: 0 25px 50px -12px light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.4));
+  box-shadow: var(--ui-floating-surface-shadow);
 }
 
 /* Shared layout for the model catalog and session history (Figma 336:1089). */
@@ -99,6 +95,7 @@
   bottom: auto;
   right: auto;
   max-width: calc(100vw - 64px);
+  container-type: inline-size;
 }
 .session-menu__search-row {
   display: grid;
@@ -154,13 +151,6 @@
 .session-menu__create > svg {
   width: var(--model-menu-icon-size);
   height: var(--model-menu-icon-size);
-}
-.session-menu__create:hover {
-  background: color-mix(in srgb, var(--model-menu-ink) 8%, transparent);
-}
-.session-menu__create:focus-visible {
-  outline: 2px solid var(--model-menu-ink);
-  outline-offset: 2px;
 }
 .model-menu--catalog .model-menu__head {
   display: flex;
@@ -218,7 +208,12 @@
   padding-right: 0;
   scrollbar-gutter: stable;
 }
-.model-menu--catalog.session-menu .model-menu__list { scrollbar-gutter: auto; }
+.model-menu--catalog.session-menu .model-menu__list {
+  /* Place the native scrollbar in the panel padding, 4px beyond the rows. */
+  margin-inline-end: calc(-1 * (var(--ui-scrollbar-track-size, 12px) + 4px));
+  scrollbar-gutter: auto;
+}
+.session-menu .model-menu__list > * { max-inline-size: 100cqi; }
 
 .model-menu--catalog .model-menu__provisional {
   padding: 7px 14px;

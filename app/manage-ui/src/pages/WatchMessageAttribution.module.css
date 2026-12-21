@@ -8,6 +8,21 @@
   white-space: normal;
   color: var(--ui-text-2);
 }
+.attribution[data-immersive] {
+  --ui-text-2: rgba(255, 255, 255, .75);
+  --ui-focus: #9cc6ff;
+}
 .attribution dd { margin: 0; overflow-wrap: anywhere; }
+.supplement { grid-column: 1 / -1; }
+.original {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  border-inline-start: 3px solid color-mix(in srgb, currentColor 18%, transparent);
+  padding-inline-start: 14px;
+  color: color-mix(in srgb, currentColor 82%, transparent);
+  line-height: 1.65;
+}
+.original:first-child { margin-top: 0; }
 .attribution a { color: var(--ui-focus); text-decoration: none; }
 .attribution a:hover { text-decoration: underline; }

@@ -186,7 +186,7 @@ export default function ChatSessionMenu({
               )}
               <button
                 type="button"
-                className="session-menu__create"
+                className="session-menu__create" data-icon-button=""
                 title={t("chat.createTopic")}
                 aria-label={t("chat.createTopic")}
                 onClick={() => {

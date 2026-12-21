@@ -249,10 +249,16 @@ function loadChatExportModule(context = {}) {
       listeners.delete(type);
     },
   };
+  const actionIconsExports = {};
+  vm.runInNewContext(transpile("app/manage-ui/src/components/ActionIcons.tsx"), {
+    exports: actionIconsExports,
+    require,
+  });
+
   const iconsExports = {};
   vm.runInNewContext(transpile("app/manage-ui/src/pages/chatIcons.tsx"), {
     exports: iconsExports,
-    require,
+    require: (name) => (name === "../components/ActionIcons" ? actionIconsExports : require(name)),
   });
 
   const menuExports = {};

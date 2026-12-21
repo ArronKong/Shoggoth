@@ -1,4 +1,9 @@
+import capacity from "../../../agent-service/runtime-capacity.json";
+
 export const CHAT_HISTORY_PAGE_SIZE = 50;
+const MAX_HISTORY_BYTES = capacity.largeResultMiB * 1024 * 1024;
+// Reserve space for one legal message plus its enclosing history records.
+const WINDOW_BYTES = Math.max(1, MAX_HISTORY_BYTES - (capacity.messageMiB * 1024 * 1024 + 512 * 1024));
 export interface HistoryTransportPage<T> {
   messages: T[];
   hasMore: boolean;
@@ -98,7 +103,7 @@ export function createChatHistoryPager<T>(deps: {
       || (page.hasMore ? typeof page.nextCursor !== "string" || !page.nextCursor : page.nextCursor !== null)) throw failure();
     if (state.sourceId && state.sourceId !== page.sourceId) throw Object.assign(failure(), { code: "CHAT_HISTORY_CURSOR_INVALID" });
     read.bytes += utf8ByteLength(JSON.stringify(page.messages));
-    if (read.bytes > 8 * 1024 * 1024) throw failure();
+    if (read.bytes > MAX_HISTORY_BYTES) throw failure();
     if (page.hasMore && (page.nextCursor === state.cursor || read.cursors.has(page.nextCursor!))) throw failure();
     if (page.nextCursor) read.cursors.add(page.nextCursor);
     state.sourceId = page.sourceId;
@@ -110,7 +115,10 @@ export function createChatHistoryPager<T>(deps: {
   const take = async (state: HistoryState<T>, read: ReadContext) => {
     while (true) {
       const window = deps.window(state.buffer, CHAT_HISTORY_PAGE_SIZE, state.key);
-      if (state.exhausted || (window.count >= CHAT_HISTORY_PAGE_SIZE && !window.needsEarlier)) {
+      // Leave the cursor at a complete message boundary for large replies.
+      // Older messages remain available through the next explicit page.
+      const largeWindow = read.bytes >= WINDOW_BYTES && window.count > 0;
+      if (state.exhausted || largeWindow || (window.count >= CHAT_HISTORY_PAGE_SIZE && !window.needsEarlier)) {
         let start = window.count < CHAT_HISTORY_PAGE_SIZE ? 0 : window.start;
         if (state.exhausted && !deps.window(state.buffer.slice(0, start), 1, state.key).count) start = 0;
         state.messages = [...state.buffer.slice(start), ...state.messages];
@@ -190,6 +198,9 @@ export function createChatHistoryPager<T>(deps: {
             state.expanded = true;
             break;
           }
+          // A large new answer can fill the read budget before overlap.
+          // Keep the verified new cursor; do not splice an unverified prefix.
+          if (read.bytes >= WINDOW_BYTES) break;
           if (state.exhausted && !state.buffer.length) {
             // The same logical session may have been reset/rewritten. A failed
             // overlap search must not expose the entire replacement transcript.

@@ -157,7 +157,8 @@ function rpcFixture(behavior = {}) {
 
   function rpcChild(options, { turn = false, sessionId = "control", sessionDir = trustedRoot } = {}) {
     let buffered = "";
-    const messages = [];
+    const messages = turn && behavior.priorMessages ? behavior.priorMessages.slice() : [];
+    const baselineCount = messages.length;
     let prompted = false;
     let confirmationSent = false;
     const sessionFile = path.join(sessionDir, `${sessionId}.jsonl`);
@@ -298,6 +299,7 @@ function rpcFixture(behavior = {}) {
           } else if (command.type === "extension_ui_response") {
             if (confirmationSent) settle(current);
           } else if (command.type === "get_messages") {
+            if (turn) behavior.historyReads = (behavior.historyReads || 0) + 1;
             current.send({
               id: command.id,
               type: "response",
@@ -354,6 +356,8 @@ function rpcFixture(behavior = {}) {
       };
       messages.push(assistant);
       current.send({ type: "message_end", message: assistant });
+      if (behavior.priorMessages) current.send({ type: "agent_end",
+        messages: messages.slice(baselineCount + (behavior.missingTail ? 1 : 0)) });
       current.send({ type: "agent_settled" });
     }
     return child;
@@ -813,6 +817,30 @@ test("Pi normal turns append complete policy to the native system prompt and kee
   } finally { value.cleanup(); }
 });
 
+for (const missingTail of [false, true]) test(`Pi resumes with a verified current turn (incomplete snapshot: ${missingTail})`, async () => {
+  const behavior = { priorMessages: [{ role: "user", content: missingTail ? "earlier" : "x".repeat(33 * 1024 * 1024) }],
+    missingTail };
+  const value = rpcFixture(behavior);
+  try {
+    const permissionPolicy = { approvalPolicy: "on-request", sandbox: "workspace-write" };
+    const runtime = await value.adapter.acquire(PI_BINDING, { workspace: value.workspace, permissionPolicy });
+    const { session } = await runtime.sessionStart({ source: "chat:oversized-history", cwd: value.workspace,
+      model: "openai/gpt-5.6", permissionPolicy });
+    const observations = [];
+    runtime.subscribe(event => { if (event.type === "context_usage") observations.push(event.contextUsage); });
+    for (const operationId of ["continue-one", "continue-two"]) {
+      await runtime.turnStart({ sessionId: session.id, operationId, prompt: "continue", observeContextUsage: true,
+        model: "openai/gpt-5.6", cwd: value.workspace, permissionPolicy });
+      await waitFor(() => runtime.host.turnProcesses.size === 0, "Pi exit after continuation");
+    }
+    const read = await runtime.sessionRead({ sessionId: session.id, includeTurns: true });
+    assert.deepEqual(read.session.turns.map(turn => turn.status), ["completed", "completed"]);
+    assert.equal(behavior.historyReads || 0, missingTail ? 2 : 0);
+    assert.equal(observations.at(-1)?.quality, "estimated");
+    if (!missingTail) assert.equal(observations.at(-1).usedTokens, 105);
+  } finally { await value.adapter.stopAll().catch(() => {}); value.cleanup(); }
+});
+
 test("Pi sends an oversized encoded image by its workspace path and keeps smaller images inline", async () => {
   const value = rpcFixture();
   try {
@@ -824,7 +852,7 @@ test("Pi sends an oversized encoded image by its workspace path and keeps smalle
     const large = path.join(root, "large.png"), small = path.join(root, "small.png");
     const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=", "base64");
     for (const filename of [large, small]) fs.writeFileSync(filename, pixel, { mode: 0o600 });
-    fs.truncateSync(large, 7 * 1024 * 1024);
+    fs.truncateSync(large, 13 * 1024 * 1024);
     const attachments = [large, small].map(filename => ({ name: path.basename(filename), mimeType: "image/png",
       path: filename, workspacePath: filename }));
     const prompt = require("../app/agent-service/chat-attachments").attachmentPrompt("Describe these images", attachments);
@@ -834,7 +862,7 @@ test("Pi sends an oversized encoded image by its workspace path and keeps smalle
     const frame = spawned.child.input.trim().split("\n").map(line => JSON.parse(line)).find(input => input.type === "prompt");
     assert.ok(frame.message.includes(large));
     assert.deepEqual(frame.images, [{ type: "image", mimeType: "image/png", data: pixel.toString("base64") }]);
-    assert.ok(Buffer.byteLength(JSON.stringify(frame)) < 8 * 1024 * 1024);
+    assert.ok(Buffer.byteLength(JSON.stringify(frame)) < 16 * 1024 * 1024);
     await value.adapter.stopAll();
   } finally { value.cleanup(); }
 });
@@ -1578,6 +1606,23 @@ test("Pi explicit discovery passes the requested route to its worker and returns
     assert.ok(control); assert.equal(control.args[control.args.indexOf("--provider") + 1], "openai");
     assert.equal(control.args[control.args.indexOf("--model") + 1], "fixture-alias");
     assert.doesNotMatch(control.child.input, /"type":"prompt"/u); assert.ok(control.child.closed);
+    assert.equal(worker.host.controlProcesses.size, 0);
+    await value.adapter.stopAll();
+  } finally { value.cleanup(); }
+});
+
+test("Companion uses one inline image on a regular Pi chat turn", async () => {
+  const value = rpcFixture();
+  try {
+    const permissionPolicy = { approvalPolicy: "on-request", sandbox: "workspace-write" };
+    const worker = await value.adapter.acquire(PI_BINDING, { workspace: value.workspace, permissionPolicy });
+    const options = { model: "openai/gpt-5.6", cwd: value.workspace, permissionPolicy };
+    const { session } = await worker.sessionStart({ ...options, source: "chat:companion" });
+    await worker.turnStart({ ...options, sessionId: session.id, prompt: "Here?", operationId: "companion",
+      attachments: [{ mimeType: "image/jpeg", inlineData: "aGVsbG8=" }] });
+    const prompts = value.spawns.flatMap(entry => entry.child.input.trim().split("\n").filter(Boolean)
+      .map(line => JSON.parse(line))).filter(row => row.type === "prompt");
+    assert.deepEqual(prompts.map(row => row.images), [[{ type: "image", mimeType: "image/jpeg", data: "aGVsbG8=" }]]);
     assert.equal(worker.host.controlProcesses.size, 0);
     await value.adapter.stopAll();
   } finally { value.cleanup(); }

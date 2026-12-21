@@ -2,6 +2,9 @@
 // 抽成独立模块是为了让沉浸层复用同形状图标而不反向 import ChatPage（避免循环依赖）；
 // 颜色一律 currentColor：普通模式随主题、沉浸模式按钮 color:#fff 即白色。
 
+import { IconClose } from "../components/ActionIcons";
+export { IconPencil, IconPlus, IconSearch, IconSend, IconTrash as IconDeleteGroup } from "../components/ActionIcons";
+
 export function IconModel() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.92" strokeLinecap="round" strokeLinejoin="round">
@@ -19,15 +22,6 @@ export function IconPlugin() {
   );
 }
 
-export function IconSend() {
-  // exact Figma vector (node 6377:473 "send-diagonal")
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M22.1525 3.55273L11.1772 21.0039L9.50684 12.4073L2 7.89747L22.1525 3.55273Z" />
-      <path d="M9.45508 12.4431L22.1519 3.55273" />
-    </svg>
-  );
-}
 export function IconClip() {
   // exact Figma vector (node 6377:486 "attachment")
   return (
@@ -37,12 +31,7 @@ export function IconClip() {
   );
 }
 export function IconRemoveAttachment() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"
-      strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-      <path d="M3 3l6 6M9 3l-6 6" />
-    </svg>
-  );
+  return <IconClose size={12} />;
 }
 export function IconAttachmentFolder() {
   return (
@@ -50,21 +39,6 @@ export function IconAttachmentFolder() {
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"
       style={{ verticalAlign: "-2px", flexShrink: 0 }}>
       <path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h3l1.5 2H13A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12Z" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
-export function IconSearch() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="11" cy="11" r="7" />
-      <path d="M21 21l-4.3-4.3" />
-    </svg>
-  );
-}
-export function IconPlus() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-      <path d="M12 4v16M4 12h16" />
     </svg>
   );
 }
@@ -100,19 +74,6 @@ export function IconClock() {
     </svg>
   );
 }
-export function IconArchive() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="4" width="18" height="5" rx="1.5" />
-      <path d="M5 9v9a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 18V9M10 13h4" />
-    </svg>
-  );
-}
-export function IconDeleteGroup() {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" />
-  </svg>;
-}
 export function IconMic() {
   // exact Figma vector (node 6377:476), 24×24 centred
   return (
@@ -140,18 +101,11 @@ export function IconFast() {
     </svg>
   );
 }
-export function IconStop() {
+export function IconStop({ pending = false }: { pending?: boolean } = {}) {
+  if (pending) return <span className="ui-activity-indicator" aria-hidden="true" />;
   return (
     <svg viewBox="0 0 12 12" width="12" height="12" fill="currentColor" stroke="none" aria-hidden="true">
       <rect width="12" height="12" rx="4" />
-    </svg>
-  );
-}
-export function IconPencil() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 20h4L19 9l-4-4L4 16v4z" />
-      <path d="M13.5 6.5l4 4" />
     </svg>
   );
 }
@@ -175,6 +129,13 @@ export function IconExcerptMessage() {
     <path d="M2.1 2.1 h6.8 a3 3 0 0 1 3 3 v2.8 a3 3 0 0 1 -3 3 h-3.8 a3 3 0 0 1 -3 -3 Z"
       stroke="currentColor" strokeWidth="1.05" strokeLinejoin="miter" />
     {[4.9, 7, 9.1].map(x => <circle key={x} cx={x} cy="6.5" r=".7" fill="currentColor" />)}
+  </svg>;
+}
+export function IconBackgroundChatMark() {
+  return <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
+    <circle cx="1.75" cy="6" r="1.25" />
+    <circle cx="6" cy="6" r="1.25" />
+    <circle cx="10.25" cy="6" r="1.25" />
   </svg>;
 }
 export function IconBoard() {

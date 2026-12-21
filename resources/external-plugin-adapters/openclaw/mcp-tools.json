@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "serviceProtocolVersion": 41,
+  "serviceProtocolVersion": 44,
   "sharedSkillTools": [
     {
       "name": "shoggoth_capability_search",
@@ -118,7 +118,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -175,7 +175,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -220,7 +220,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -281,7 +281,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -321,12 +321,12 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
       "name": "mcp_server_list",
-      "description": "List ready MCP connectors available to this Agent in the current Run. New access applies next Run; disabling or removing a connector revokes access immediately.",
+      "description": "List ready MCP connectors and native Shoggoth plugins available to this Agent in the current Run. Optional unavailable entries explain why permitted connectors cannot be called. Absence alone does not establish that access was disabled. Inspect ext.* plugins with mcp_server_tools and use mcp_server_call without credentials or secret references. New access applies next Run. Disabling or removing revokes access immediately.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -346,7 +346,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -414,7 +414,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -425,7 +425,7 @@
         "properties": {
           "serverId": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|ext\\.[a-z][a-z0-9-]{0,47})$"
           },
           "cursor": {
             "type": "integer",
@@ -457,7 +457,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -468,7 +468,7 @@
         "properties": {
           "serverId": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            "pattern": "^(?:[a-z0-9][a-z0-9-]{0,63}|ext\\.[a-z][a-z0-9-]{0,47})$"
           },
           "toolName": {
             "type": "string",
@@ -499,7 +499,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -536,7 +536,7 @@
         "openWorldHint": true
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     }
   ],
@@ -564,7 +564,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -619,7 +619,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -652,7 +652,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -718,7 +718,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -811,7 +811,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -859,7 +859,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -885,7 +885,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -930,7 +930,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -963,7 +963,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -1022,7 +1022,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -1105,7 +1105,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     },
     {
@@ -1145,7 +1145,7 @@
         "openWorldHint": false
       },
       "_meta": {
-        "shoggoth/toolRegistryRevision": "9705961d46c00a7e658a1ae1a9ff493aab47d53f1203d3b10d96221adf08f130"
+        "shoggoth/toolRegistryRevision": "3a574c4d4d83f4f23149cc9c2f6beb7ab28a55df9e55bfe3a9ee657011f01a3f"
       }
     }
   ]

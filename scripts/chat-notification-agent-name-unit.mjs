@@ -218,4 +218,23 @@ await browser.click(0);
 assert.equal(browser.storage.get("openclaw.pendingChatSession"), "agent:ada:main");
 await browser.unmount();
 
+{
+  const location = { hash: "#/chat?session=demo" };
+  const document = { hasFocus: () => true, hidden: false };
+  class Notification {
+    static permission = "granted";
+    static async requestPermission() { location.hash = "#/chat"; return "granted"; }
+  }
+  const { fireNotification } = load("lib/notify.ts", { window: { location }, document, Notification });
+  const send = () => fireNotification({ category: "chat", title: "Agent", body: "Done" });
+  assert.equal(await send(), false);
+  document.hidden = true;
+  assert.equal(await send(), true);
+  document.hidden = false;
+  location.hash = "#/settings?section=general";
+  assert.equal(await send(), true);
+  Notification.permission = "default";
+  assert.equal(await send(), false, "Returning to Chat while granting permission suppresses a stale alert");
+}
+
 console.log("chat notification Agent names: PASS (all backends, initial delay, rename, dedup, degraded/failed/late lookup, preferences, reconnect, cleanup, native/browser delivery)");

@@ -152,12 +152,17 @@ class RuntimeAdapterRegistry {
     return !!entry && (entry.pending > 1 || [...entry.requests].some(scope => scope !== current));
   }
 
+  canSendScreenImage(runtime) {
+    return isRuntimeAvailable(runtime) && this.#adapters.get(runtime)?.chatInlineImages === true;
+  }
+
   canGenerateModelOnly(runtime, { purpose = null, binding = null } = {}) {
     const adapter = this.#adapters.get(runtime);
     // A purpose-specific proof must not silently enable other model-only
     // consumers, such as conversation compaction or memory extraction.
     // With a Binding, the adapter may also rule out the CLI it actually runs.
     return isRuntimeAvailable(runtime) && adapter?.modelOnly === true
+      && purpose !== "screen_companion"
       && (!adapter.modelOnlyPurposes || adapter.modelOnlyPurposes.includes(purpose))
       && (!binding || typeof adapter.canGenerateModelOnlyFor !== "function"
         || adapter.canGenerateModelOnlyFor(binding, purpose) !== false);
@@ -178,7 +183,8 @@ class RuntimeAdapterRegistry {
 
   stop(value) {
     const binding = runtimeBinding(value);
-    const adapter = this.#adapter(binding.runtime);
+    const adapter = this.#adapter(binding.runtime, { forStop: true });
+    if (!adapter) return Promise.resolve();
     if (!this.isIdle) return adapter.stop(binding);
     const key = this.#key(binding);
     this.#forget(key);
@@ -272,8 +278,11 @@ class RuntimeAdapterRegistry {
     this.#idle.delete(key);
   }
 
-  #adapter(runtime) {
+  #adapter(runtime, { forStop = false } = {}) {
     if (!isRuntimeAvailable(runtime)) {
+      // Saved bindings outlive a release gate. There is nothing to stop when
+      // the Service omitted this adapter, but a registered one must still drain.
+      if (forStop) return this.#adapters.get(runtime);
       throw registryError("RUNTIME_UNSUPPORTED", "Runtime is unavailable in this release");
     }
     const adapter = this.#adapters.get(runtime);

@@ -42,8 +42,6 @@ function fixture() {
     productStore: { listAgentProfiles: () => profiles, listWorkRuns: () => [{ id: "r1", source: "cron", sourceId: "job-1", profileId: "p1", status: "waiting_input", createdAt: 1, prompt: CANARY }],
       listModelProviders: () => [{ id: "provider", name: "Provider", apiKey: CANARY, credentialRef: CANARY }] },
     cronStore: { listJobs: input => { assert.equal(input, undefined); return jobs; } },
-    kanbanStore: { listBoards: () => [{ id: "b1", profileId: "p2", name: "Board", description: CANARY }],
-      listCards: () => [{ id: "c1", boardId: "b1", profileId: "p2", title: "Card", body: CANARY, status: "running", archivedAt: null }], listCardRunLinks: () => [] },
     inspirationStore: { list: () => ideas }, inspirationService: { view: id => ({ ...ideas.find(row => row.id === id), status: "saved",
       latestExecution: id === "idea-assigned-saved" ? { agentId: "shoggoth-one", backendId: "shoggoth", status: "skipped", attention: { command: CANARY } } : null }),
       handle: async () => ({ enabled: true, executors: [], private: CANARY }) },
@@ -100,7 +98,7 @@ test("overview covers every section without bodies, secrets, credential URLs or 
   assert.deepEqual(Object.keys(value.summary.sections).sort(), APP_STATE_SECTIONS.filter(section => section !== "overview").sort());
   assert.equal(value.items.length, 0); assert.equal(JSON.stringify(value).includes(CANARY), false);
   assert.equal(value.summary.sections.agents.summary.connectedTotal, 3);
-  assert.equal(value.summary.sections.kanban.summary.cards, 3);
+  assert.equal(Object.hasOwn(value.summary.sections, "kanban"), false);
   assert.equal(value.summary.sections.computer.summary.permissions.accessibility, false);
   assert.equal(value.summary.sections.usage.summary.totalTokens, 40);
   assert.equal(value.summary.sections.runs.total, null, "recent external history is never a complete history total");
@@ -108,6 +106,45 @@ test("overview covers every section without bodies, secrets, credential URLs or 
     const detail = await all(f.service, section); assert.equal(JSON.stringify(detail).includes(CANARY), false, section);
   }
   const settings = await all(f.service, "settings"); assert.equal(settings.items[0].notificationPolicy.quietHours.enabled, true);
+});
+
+test("public state never reads or advertises boards, while the private host protocol is preserved", async () => {
+  const { host, options } = fixture(), boardReads = [];
+  options.kanbanStore = new Proxy({}, { get(_, key) { boardReads.push(key); } });
+  const request = options.federationClient.request;
+  options.federationClient.request = async (method, params) => {
+    if (method === "app.state.read" && params.section === "kanban") boardReads.push("host");
+    return request(method, params);
+  };
+  const service = new AppStateReadService(options);
+  for (const authority of [AUTH, { ...AUTH, federationClient: "hermes" }]) {
+    const overview = await service.get(query("overview"), authority);
+    const status = await service.get(query("service"), authority);
+    assert.equal(status.items[0].cronAvailable, true);
+    assert.doesNotMatch(JSON.stringify([overview, status]), /kanban/iu);
+    for (const cursor of [null, "a".repeat(32) + ":1"]) {
+      await assert.rejects(() => service.get(query("kanban", 50, cursor), authority), { code: "APP_STATE_INVALID_ARGUMENTS" });
+    }
+  }
+  assert.deepEqual(boardReads, []);
+  const internal = await host.read(query("kanban"));
+  assert.equal(internal.summary.cards, 2);
+  assert.ok(validateAppStateHostResult(internal, query("kanban")));
+});
+
+test("existing runs and sessions keep their history without exposing card operations", async () => {
+  const { service, options } = fixture();
+  options.productStore.listWorkRuns = () => [{ id: "legacy-run", source: "kanban", sourceId: "c1", profileId: "p1",
+    status: "running", action: "kanban_run_dispatch", body: CANARY }];
+  options.chatSessionStore.listSessions = () => [{ id: "legacy-chat", profileId: "p1", source: "kanban",
+    sessionKey: "session-key", action: "kanban_card_update", transcript: CANARY }];
+  const runs = await all(service, "runs"), sessions = await all(service, "sessions");
+  assert.equal(runs.summary.nativeHistoryTotal, 1);
+  assert.equal(runs.items.find(row => row.id === "legacy-run").status, "running");
+  assert.equal(sessions.items.find(row => row.id === "legacy-chat").sessionKey, "session-key");
+  const response = JSON.stringify([runs, sessions]);
+  assert.equal(response.includes(CANARY), false);
+  assert.doesNotMatch(response, /kanban_|#\/tasks/iu);
 });
 
 test("App host loss retains native records and reports unknown connectivity and totals", async () => {

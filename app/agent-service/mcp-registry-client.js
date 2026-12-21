@@ -123,7 +123,29 @@ async function readJson(response) {
 }
 class McpRegistryClient {
   constructor(options={}) {this.fetch=options.fetch||require("./mcp-http-fetch").getMcpFetch();this.now=options.now||Date.now;this.ttlMs=options.ttlMs??5*60*1000;this.baseUrl=BASE;this.packageLauncher=options.packageLauncher||new McpPackageLauncher();this.cache=new Map();this.seenCursors=new Map();}
-  async _fetch(url) {const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);try{return await readJson(await this.fetch(url,{signal:controller.signal,redirect:"error",headers:{accept:"application/json"}}));}catch(e){if(typeof e?.code==="string"&&e.code.startsWith("MCP_"))throw e;fail("MCP_REGISTRY_UNAVAILABLE");}finally{clearTimeout(timer);}}
+  // Registry discovery may still be reading a response when the desktop
+  // closes. A stopped Service must not wait for the full network timeout.
+  #reads = new Set();
+  cancelPendingReads() {
+    for (const controller of this.#reads) controller.abort();
+  }
+  async _fetch(url) {
+    const controller = new AbortController();
+    this.#reads.add(controller);
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await this.fetch(url, { signal: controller.signal, redirect: "error", headers: { accept: "application/json" } });
+      const data = await readJson(response);
+      controller.signal.throwIfAborted();
+      return data;
+    } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("MCP_")) throw error;
+      fail("MCP_REGISTRY_UNAVAILABLE");
+    } finally {
+      this.#reads.delete(controller);
+      clearTimeout(timer);
+    }
+  }
   async _availability(item) {
     for(const option of item.options) {
       option.available=true;option.errorCode=null;

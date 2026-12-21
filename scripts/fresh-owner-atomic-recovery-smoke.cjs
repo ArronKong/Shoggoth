@@ -18,7 +18,9 @@ for(const phase of ["initial-temp","prepared-backup","prepared-published","activ
  const workspace=service.memoryEngine.store.workspace(profileId);assert.deepEqual(fs.readdirSync(workspace).sort(),[".shoggoth-native-owner.json","MEMORY.md","USER.md","memory"].sort());
 });
 for(const kind of ["initial-temp-hardlink","backup-owner-mismatch","backup-extra-link","staging-temp-hardlink","staging-existing-backup"])test("fresh recovery preserves and rejects foreign "+kind,async t=>{
- const phase=kind==="initial-temp-hardlink"?"initial-temp":kind.startsWith("backup-")?"prepared-published":"staging-user-temp",f=crashed(t,phase);
+ // Both localized documents have been staged by the time the owner marker is written.
+ const stagingPhase=kind==="staging-existing-backup"?"staging-marker-temp":"staging-user-temp";
+ const phase=kind==="initial-temp-hardlink"?"initial-temp":kind.startsWith("backup-")?"prepared-published":stagingPhase,f=crashed(t,phase);
  let artifact;if(kind==="initial-temp-hardlink"){artifact=f.manifest+".tmp";fs.linkSync(artifact,path.join(f.root,"foreign-link"));}
  if(kind.startsWith("backup-")){artifact=path.join(f.directory,fs.readdirSync(f.directory).find(name=>name.startsWith("owner.json.backup-")));
   if(kind==="backup-extra-link")fs.linkSync(artifact,path.join(f.root,"foreign-link"));
