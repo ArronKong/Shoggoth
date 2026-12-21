@@ -27,6 +27,8 @@ const declaration = name => {
 };
 const settle = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "settlePendingAssistant");
 assert(settle);
+const visible = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "visibleTimelineSteps");
+assert(visible);
 const finalize = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "finalizeAssistant");
 assert(finalize);
 const verify = declaration("verifyPendingTrackedSends").initializer.arguments[0].getText(ast);
@@ -44,6 +46,7 @@ async function fixture(status, options = {}) {
   ] }];
   let timeline = reduceTimeline(createTimeline(), { kind: "tool", toolCallId: "original-tool",
     name: "browser_read", phase: "start" }, 1);
+  timeline = reduceTimeline(timeline, { kind: "progress", activityId: "progress-1", text: "Already checked the first result." }, 1);
   const liveTimelinesRef = { current: new Map([[key, timeline]]) };
   const liveToolsRef = { current: new Map([[key, [{ id: "original-tool" }]], [other, [{ id: "other-tool" }]]]) };
   const pendingThinkingRef = { current: new Map([[key, "original thought"], [other, "other thought"]]) };
@@ -54,8 +57,8 @@ async function fixture(status, options = {}) {
     withoutPlanSteps, classifyChatSendObservation,
     normalize: raw => ({ role: raw.role, parts: raw.content }),
     readPendingTrackedSends: () => records, backendOfSession: () => "shoggoth", agentOf: () => "fixture",
-    sendObservationEpochRef: { current: new Map() }, pendingReceiptReadsRef: { current: new Map() },
-    terminalObservedSendRef: { current: new Map() },
+    sendObservationEpochRef: { current: new Map() }, terminalObservedSendRef: { current: new Map() },
+    pendingReceiptReadsRef: { current: new Map() },
     pendingChatSendStore: { clearTerminalObservation: () => true, telemetryId: () => "saved-statistics-id" },
     pendingSendDraftRef: { current: new Map() }, telemetrySends: new Map(),
     restoreChatTelemetryOperation: id => { assert.equal(id, "saved-statistics-id"); return {
@@ -87,11 +90,10 @@ async function fixture(status, options = {}) {
     updateSessionMessages: (owner, update) => { assert.equal(owner, key); messages = update(messages); },
     replacePendingPrompts: (owner, prompts) => { pendingPrompts.set(owner, prompts); },
     progressCardPlan: () => [], clearTimeout, setTimeout,
-    visibleTimelineSteps: steps => steps,
     subagentActivity: { project: (_owner, steps) => steps }, observedRunBySessionRef: { current: new Map() },
     withStartupWait: steps => steps, runWaitBySession: {},
   };
-  const compiled = ts.transpileModule(`${settle.getText(ast)}\n${finalize.getText(ast)}\nglobalThis.verify = ${verify};\nglobalThis.liveSteps = ${liveSteps};`, {
+  const compiled = ts.transpileModule(`${visible.getText(ast)}\n${settle.getText(ast)}\n${finalize.getText(ast)}\nglobalThis.verify = ${verify};\nglobalThis.liveSteps = ${liveSteps};`, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   vm.runInNewContext(compiled, context);
@@ -110,6 +112,7 @@ for (const status of ["interrupted", "canceled", "failed", "completed"]) {
     assert.equal(f.messages[1].parts.some(part => part.type === "text" && part.text === "Already checked the first result."), true);
     const steps = f.messages[1].parts.flatMap(part => part.type === "timeline" ? part.steps : []);
     assert.equal(steps.some(step => step.toolCallId === "original-tool"), true, "keep this run's process snapshot");
+    assert.equal(steps.some(step => step.kind === "text"), false, "progress stays in the interrupted bubble only");
     assert.equal(steps.some(step => ["running", "pending"].includes(step.status)), false);
     assert.equal(f.liveToolsRef.current.has(key), false, "history decoration cannot recreate the retired bubble");
     assert.equal(f.pendingThinkingRef.current.has(key), false);

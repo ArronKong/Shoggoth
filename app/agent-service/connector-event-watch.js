@@ -101,8 +101,9 @@ class ConnectorEventWatch {
     }, Math.max(1000, Math.min(2_147_000_000, due(row) - this.now())));
     this.renewTimer.unref();
   }
-  configure(input) {
+  configure(input, assertConsent) {
     return this.#write(async () => {
+      assertConsent?.();
       const { port = this.config.port, grant, remove, inspect } = input;
       if (!Number.isInteger(port) || port < 1024 || port > 65535 || Number(!!grant) + Number(!!remove) + Number(!!inspect) !== 1) fail();
       const selected = grant ?? remove ?? inspect;
@@ -137,6 +138,7 @@ class ConnectorEventWatch {
       try {
         if (directoryKinds.includes(row.provider)) row.dirIdentity = await this.streamDriver.directoryIdentity(row, this.lifetime.signal);
         if (row.gmail) Object.assign(row, await this.gmail.renew({ ...row, cursor: existing?.cursor }, this.lifetime.signal));
+        assertConsent?.();
         await this.#persist({ port, routes: [...next, row] });
       }
       catch (e) { if (candidate) await this.#closeHttp(candidate); throw e; }
@@ -248,6 +250,60 @@ class ConnectorEventWatch {
     const row = this.config.routes.find(r => r.profileId === profileId && r.alias === alias && this.#permitted(r));
     if (!row) fail("WATCH_CONNECTOR_SETUP");
     return row;
+  }
+  async #agentlyCandidates(profileId, signal) {
+    if (this.closed || !id(profileId) || !this.streamDriver?.agentlyMailAccounts) fail("WATCH_CONNECTOR_SETUP");
+    const available = await this.streamDriver.agentlyMailAccounts(profileId, signal);
+    if (this.closed || signal?.aborted) fail("WATCH_CANCELED");
+    return available.flatMap(({ serverId, email }) => {
+      const grant = { profileId, serverId, provider: "agently-mail", resource: email };
+      const authority = this.authority(grant);
+      if (!authority) return [];
+      const existing = this.config.routes.find(row => row.serverId === serverId && row.provider === grant.provider
+        && row.resource === email && row.profileId === profileId && this.#permitted(row));
+      const alias = existing?.alias ?? "agent-mail-" + digest([profileId, serverId, authority, email]).slice(0, 16);
+      return [{ account: { alias, email, configured: !!existing }, grant: { ...grant, alias }, authority }];
+    });
+  }
+  async agentlyMailAccounts(profileId, signal) {
+    return (await this.#agentlyCandidates(profileId, signal)).map(row => row.account);
+  }
+  async authorizeAgentlyMail(profileId, alias, email, assertConsent, signal) {
+    if (typeof assertConsent !== "function" || assertConsent() === false) fail("WATCH_ACCESS_DENIED");
+    const candidates = await this.#agentlyCandidates(profileId, signal);
+    const selected = candidates.find(({ account }) => account.alias === alias && account.email === email);
+    if (!selected) fail("WATCH_CONNECTOR_SETUP");
+    const { grant, authority, account } = selected;
+    const check = () => {
+      if (signal?.aborted || this.closed) fail("WATCH_CANCELED");
+      if (this.authority(grant) !== authority || assertConsent() === false) fail("WATCH_ACCESS_DENIED");
+    };
+    check();
+    if (!account.configured) await this.configure({ grant }, check);
+    check();
+    const row = this.#account(profileId, alias);
+    if (row.resource !== email || row.serverId !== grant.serverId || row.authority !== authority) fail("WATCH_CONFLICT");
+    return { ...account, configured: true };
+  }
+  async readWatchMail(watch, id, signal, verify) {
+    const { kind, slug, account } = watch.definition.source;
+    const row = this.#account(watch.target.profileId, account);
+    const check = () => {
+      verify();
+      const current = this.#account(watch.target.profileId, account);
+      const binding = this.#binding(current, slug);
+      if (kind !== "connector_event" || current.provider !== watch.binding?.provider
+        || ["scope","triggerId","accountId","userId"].some(key => binding[key] !== watch.binding?.[key]))
+        fail("WATCH_SOURCE_DENIED");
+    };
+    check();
+    if (row.provider === "agently-mail" && slug === "NEW_MAIL") return this.streamDriver.readWatchMail(row, id, signal, check);
+    if (row.provider === "google-workspace" && row.gmail && slug === "GMAIL_NEW_MESSAGE") {
+      const route = this.nativeGmailRoute(watch);
+      return this.gmail.readWatchMail(row.gmail, id, signal, () => { check(); route.verify(); },
+        watch.definition.source.mail?.readBody !== false);
+    }
+    fail("WATCH_SOURCE_DENIED");
   }
   #events(row, signal) {
     if (row.gmail) return [{ slug: "GMAIL_NEW_MESSAGE", fields: ["id","threadId","sender","subject","date","snippet"] }];
