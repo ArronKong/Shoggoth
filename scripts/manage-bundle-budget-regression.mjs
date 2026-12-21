@@ -29,3 +29,22 @@ assert.ok(initialBytes <= maxInitialBytes,
 
 console.log(`PASS manage initial JS budget: ${initialBytes} <= ${maxInitialBytes} bytes`);
 for (const item of assetSizes) console.log(`  ${item.asset}: ${item.bytes} bytes`);
+
+const assetsDir = path.join(distDir, "assets");
+const mcpIconChunks = fs.readdirSync(assetsDir)
+  .filter(name => /^McpConnectorIcon-.*\.js$/u.test(name))
+  .sort();
+assert.ok(mcpIconChunks.length > 0, "构建产物 assets/ 中缺少 McpConnectorIcon-*.js chunk");
+const maxMcpIconChunkBytes = 50 * 1024;
+const mcpIconSummary = [];
+for (const chunk of mcpIconChunks) {
+  const chunkPath = path.join(assetsDir, chunk);
+  const bytes = fs.statSync(chunkPath).size;
+  const content = fs.readFileSync(chunkPath, "utf8");
+  assert.ok(!content.includes("data:image/png;base64,"),
+    `${chunk} 包含内联 PNG base64 data URI（MCP 连接器图标应作为独立哈希 PNG 静态资源输出）`);
+  assert.ok(bytes <= maxMcpIconChunkBytes,
+    `${chunk} 大小 ${bytes} bytes 超过预算 ${maxMcpIconChunkBytes} bytes (50 KB)`);
+  mcpIconSummary.push(`${chunk} (${bytes} bytes)`);
+}
+console.log(`PASS McpConnectorIcon chunk budget: ${mcpIconSummary.join(", ")} <= ${maxMcpIconChunkBytes} bytes`);

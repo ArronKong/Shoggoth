@@ -34,9 +34,11 @@ try {
     const file = path.resolve(dist, "." + (route === "/" ? "/index.html" : route));
     if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
     const ext = path.extname(file);
+    const relativeFile = path.relative(dist, file).replace(/\\/g, "/");
+    const fingerprintedPng = /^assets\/[^/]+-[A-Za-z0-9_-]{8}\.png$/u.test(relativeFile);
     if (ext === ".png") imageRequests.push(route);
     res.writeHead(200, { "Content-Type": ({ ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" })[ext] || "application/octet-stream",
-      "Cache-Control": "no-cache", "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY });
+      "Cache-Control": fingerprintedPng ? "private, max-age=31536000, immutable" : "no-cache", "Content-Security-Policy": UI_CONTENT_SECURITY_POLICY });
     res.end(fs.readFileSync(file));
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -65,7 +67,7 @@ const onMessage=async message=>{if(message.type!=='held')return;pendingUpdates++
 process.on('message',onMessage);
 const offlineTimer=setInterval(async()=>{if(checking)return;checking=true;try{if(!offline&&await win.webContents.executeJavaScript('!!window.offlineRequested')){offline=true;win.webContents.session.enableNetworkEmulation({offline:true});await win.webContents.executeJavaScript('window.offlineReady();void 0');}if(await win.webContents.executeJavaScript('!!window.releaseRequested'))process.send?.({type:'release'});}catch(error){driverError=error;}finally{checking=false;}},20);
 try{const report=await win.webContents.executeJavaScript('window.runFixture()');console.log(JSON.stringify(report));
-if(${JSON.stringify(Boolean(screenshot))})require('node:fs').writeFileSync(${JSON.stringify(screenshot || "")},(await win.webContents.capturePage()).toPNG());passed=true;}finally{clearInterval(timer);clearInterval(offlineTimer);process.off('message',onMessage);while(checking||pendingUpdates)await new Promise(resolve=>setTimeout(resolve,5));if(driverError)throw driverError;}
+if(${JSON.stringify(Boolean(screenshot))}){await new Promise(r=>setTimeout(r,500));require('node:fs').writeFileSync(${JSON.stringify(screenshot || "")},(await win.webContents.capturePage()).toPNG());}passed=true;}finally{clearInterval(timer);clearInterval(offlineTimer);process.off('message',onMessage);while(checking||pendingUpdates)await new Promise(resolve=>setTimeout(resolve,5));if(driverError)throw driverError;}
 }catch(error){passed=false;console.error(error);}finally{win.destroy();app.exit(passed?0:1);}});`);
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
     const child = spawn(require("electron"), [driver], { env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
@@ -75,7 +77,9 @@ if(${JSON.stringify(Boolean(screenshot))})require('node:fs').writeFileSync(${JSO
     const code = await new Promise((resolve, reject) => { child.on("error", reject); child.on("exit", resolve); });
     clearTimeout(timeout);
     assert.equal(code, 0, "connector icon browser regression failed");
-    assert.equal(imageRequests.length, 0, "bundled artwork must not compete with API requests");
+    assert.ok(imageRequests.length > 0, "cold load must fetch fingerprinted connector PNG assets");
+    assert.equal(imageRequests.length, new Set(imageRequests).size, "immutable fingerprinted PNGs must not be re-requested across reopen, dark theme, or offline phases");
+    assert.ok(imageRequests.every(route => /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.png$/u.test(route)), "all connector icon requests must target fingerprinted /assets/*.png URLs");
   }
 } finally {
   if (!serving) {

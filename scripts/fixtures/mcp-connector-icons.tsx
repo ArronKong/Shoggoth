@@ -30,11 +30,14 @@ function Fixture() {
 createRoot(document.getElementById("root")!).render(<Fixture />);
 const images = () => [...document.querySelectorAll<HTMLImageElement>("[data-bundled-icon] img")];
 const visibleImages = () => images().filter(img => img.complete && img.naturalWidth > 0 && getComputedStyle(img).opacity === "1");
+const fingerprintedPng = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.png$/u;
+const networkImageEntries = () => performance.getEntriesByType("resource")
+  .filter(entry => (entry as PerformanceResourceTiming).initiatorType === "img" && (entry as PerformanceResourceTiming).transferSize > 0);
 state.runFixture = async () => {
   await wait(() => state.showCatalog, "fixture did not mount");
-  const pending = Array.from({ length: 6 }, (_, index) => fetch(`/slow/${index}`));
-  await wait(() => state.heldRequests === 6, "six local requests did not occupy the connection pool");
+  let pending: Promise<Response>[] = [];
   const phases: Record<string, unknown>[] = [];
+  let coldNetworkImageRequests = 0;
   try {
     for (const phase of ["cold", "reopen", "dark", ...(state.goOffline ? ["offline"] : [])]) {
       state.showCatalog(false);
@@ -42,15 +45,22 @@ state.runFixture = async () => {
       const started = performance.now();
       state.showCatalog(true);
       check(images().every(img => img.style.opacity === "1"), `${phase}: bundled icons wait for a load callback before becoming visible`);
-      await wait(() => visibleImages().length === ids.length, `${phase}: only ${visibleImages().length}/${ids.length} bundled icons loaded while API requests were pending`);
-      check(images().every(img => img.src.startsWith("data:image/png;base64,")), "bundled icons still require separate requests");
-      check(images().every(img => img.loading !== "lazy"), "bundled icons must not wait for viewport scheduling");
+      await wait(() => visibleImages().length === ids.length, `${phase}: only ${visibleImages().length}/${ids.length} bundled icons loaded`);
+      check(images().every(img => !img.src.startsWith("data:image/png;base64,") && fingerprintedPng.test(new URL(img.src).pathname)), "bundled icons must use fingerprinted /assets/*.png URLs");
+      check(images().every(img => img.loading === "lazy"), "bundled icons must defer offscreen fetches with loading=lazy");
       check(document.querySelector("#custom [data-mcp-icon]")?.textContent === "GI", "custom names must not select a trusted brand");
       check(!document.querySelector("#custom img"), "unknown custom service keeps its text fallback");
+      if (phase === "cold") {
+        coldNetworkImageRequests = networkImageEntries().length;
+        check(coldNetworkImageRequests > 0, "cold load did not fetch fingerprinted PNG assets");
+        pending = Array.from({ length: 6 }, (_, index) => fetch(`/slow/${index}`));
+        await wait(() => state.heldRequests === 6, "six local requests did not occupy the connection pool");
+      } else {
+        check(networkImageEntries().length === coldNetworkImageRequests, `${phase}: bundled icons were re-fetched instead of reused from immutable cache`);
+      }
       phases.push({ phase, icons: ids.length, loaded: visibleImages().length, ms: Math.round(performance.now() - started) });
       if (phase === "dark") await state.goOffline?.();
     }
-    check(!performance.getEntriesByType("resource").some(entry => (entry as PerformanceResourceTiming).initiatorType === "img" && /^https?:/.test(entry.name)), "icons made network requests");
     state.showCatalog(false);
     // A corrupt trusted image must still leave a usable local fallback.
     const fallbackRoot = document.createElement("div");
@@ -62,7 +72,9 @@ state.runFixture = async () => {
     check(fallbackRoot.textContent === "GI", "failed icon fallback lost the name");
     root.unmount(); fallbackRoot.remove(); state.showCatalog(true);
     await wait(() => visibleImages().length === ids.length, "final catalog did not restore");
-    return { passed: true, phases, imageRequests: 0, customIdentityAndFailureFallback: true };
+    await Promise.all(images().map(img => img.decode()));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { passed: true, phases, imageRequests: coldNetworkImageRequests, customIdentityAndFailureFallback: true };
   } finally {
     await state.releaseRequests?.();
     await Promise.allSettled(pending);
