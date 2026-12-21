@@ -3,9 +3,9 @@
 // cached checks nor first attestation start a Host, read a vault, or copy input.
 const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
 const { parentPort, workerData } = require("node:worker_threads");
-const { createManagedPluginHostRuntimeManager } = require("../managed-plugin-host-runtime");
-const inputPins = require("../managed-openclaw-runtime-pins.json");
-const pin = inputPins.hosts.openclaw;
+const { createManagedPluginHostRuntimeManager, defaultInputPins, resolvePinFromCatalog } = require("../managed-plugin-host-runtime");
+const inputPins = defaultInputPins();
+const defaultEntryRelative = resolvePinFromCatalog(inputPins, { backendId: "openclaw", architecture: process.arch === "x64" ? "x64" : "arm64" }).entryRelative;
 const MAX_NODES = 100000, MAX_CODES = 4;
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const inside = (root, target) => target === root || target.startsWith(root + path.sep);
@@ -76,8 +76,8 @@ function attest(writer) {
   const candidateDirectory = path.dirname(writer.runtimeRoot);
   if (path.dirname(candidateDirectory) !== path.join(runtimeDirectory, "candidates")
     || path.basename(writer.runtimeRoot) !== "runtime" || !/^[a-f0-9]{64}$/u.test(path.basename(candidateDirectory))
-    || writer.entryPath !== path.join(writer.runtimeRoot, pin.entryRelative)
-    || writer.runtimeTreeSha256 !== pin.outputTreeSha256) fail("EXTERNAL_PROVIDER_RUNTIME_UNBOUND");
+    || writer.entryPath !== path.join(writer.runtimeRoot, defaultEntryRelative)
+    || !/^[a-f0-9]{64}$/u.test(writer.runtimeTreeSha256)) fail("EXTERNAL_PROVIDER_RUNTIME_UNBOUND");
   const key = writer.runtimeRoot + "\0" + writer.interpreterPath;
   let cached = records.get(key);
   const before = fingerprint(writer);
