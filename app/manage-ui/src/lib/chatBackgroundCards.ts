@@ -19,13 +19,16 @@ export function attachBackgroundCards<T extends CardMessage>(messages: T[], task
   const runs = new Map<string, T[]>(), sources = new Map<string, T>();
   const selectionIds = new Set(tasks.flatMap(task => task.selection ? [task.selection.eventId] : []));
   for (const message of messages) {
-    if (message.backgroundReport || (message.role !== "assistant" && message.role !== "user")) continue;
+    if (message.role !== "assistant" && message.role !== "user") continue;
     if (selectionIds.size && !message.pending) {
-      for (const id of [message.canonicalSourceEventId, ...(message.sourceEventIds ?? []), ...message.parts.map(p => p.sourceEventId)]) {
+      // A report belongs to the parent chat, but its Pages retain child event IDs.
+      const ids = message.backgroundReport ? [message.canonicalSourceEventId]
+        : [message.canonicalSourceEventId, ...(message.sourceEventIds ?? []), ...message.parts.map(p => p.sourceEventId)];
+      for (const id of ids) {
         if (id && selectionIds.has(id)) sources.set(id, message);
       }
     }
-    if (!message.nativeRunId) continue;
+    if (message.backgroundReport || !message.nativeRunId) continue;
     const run = runs.get(message.nativeRunId) ?? [];
     run.push(message);
     runs.set(message.nativeRunId, run);

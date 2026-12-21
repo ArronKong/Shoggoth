@@ -9,6 +9,9 @@
     "skipLibCheck": true,
     "noEmit": true,
     "paths": {
+      "react": ["../manage-ui/node_modules/@types/react/index.d.ts"],
+      "react/*": ["../manage-ui/node_modules/@types/react/*"],
+      "react-dom/client": ["../manage-ui/node_modules/@types/react-dom/client.d.ts"],
       "@base-ui/react/select": ["../manage-ui/node_modules/@base-ui/react/esm/select/index.d.ts"]
     },
     "typeRoots": ["../manage-ui/node_modules/@types"]

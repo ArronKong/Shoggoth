@@ -43,7 +43,7 @@ class ProductMcpApprovalPolicy {
     if (!profile || profile.enabled !== true || profile.id !== input.executionContract.profileId
       || profile.runtimeProfileId !== input.executionContract.runtimeProfileId) return null;
     let projection;
-    try { projection = this.permissionEngine.profileProjection(profile.id); } catch { return null; }
+    try { projection = this.permissionEngine.profileProjection(profile.id, input.run.source); } catch { return null; }
     if (!projection || projection.registryRevision !== this.toolRegistry.revision
       || projection.registryRevision !== input.executionContract.toolRegistryRevision
       || projection.revision !== input.executionContract.toolPermissionRevision) return null;

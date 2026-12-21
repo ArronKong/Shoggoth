@@ -4,7 +4,9 @@ const { textValue } = require("./secret-detector");
 const { serviceError } = require("./security");
 const fail = code => { throw serviceError(code, SECRET_MESSAGES[code]); };
 class ChatSecretService {
-  constructor({ secrets, execution, disclosures, getOwner }) { Object.assign(this, { secrets, execution, disclosures, getOwner }); }
+  constructor({ enabled = true, secrets, execution, disclosures, getOwner }) {
+    Object.assign(this, { enabled, secrets, execution, disclosures, getOwner });
+  }
   async owner(input) {
     if (![input.backendId, input.agentId, input.sessionKey].every(v => textValue(v, 1024) && v)) fail("SECRET_INPUT_INVALID");
     const owner = await this.getOwner(input);
@@ -18,6 +20,10 @@ class ChatSecretService {
       "chat.secret.result": ["receiptId"], "chat.secret.decide": ["disclosureId", "choice"] }[method] || [];
     if (Object.keys(input).some(key => !["backendId", "agentId", "sessionKey", ...extra].includes(key))) fail("SECRET_INPUT_INVALID");
     const scope = await this.owner(input);
+    // Keep access to existing receipts and revocation, but never accept a
+    // new manual selection while outgoing chat masking is disabled.
+    if (!this.enabled && method === "chat.secret.capabilities") return secretCapability();
+    if (!this.enabled && method === "chat.secret.prepare") fail("SECRET_PROCESSING_UNAVAILABLE");
     if (method === "chat.secret.disclosures") return { items: this.disclosures?.list(scope) || [] };
     if (method === "chat.secret.decide") {
       if (!this.disclosures || !/^[a-f0-9]{64}$/u.test(input.disclosureId || "")
