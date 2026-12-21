@@ -51,7 +51,7 @@
 .status[data-state="ready"], .status[data-state="connected"] { color: var(--ui-success, #3c7a5a); }
 .notice { padding: 12px 14px; border-radius: 9px; background: var(--ui-surface-2); font-size: 12px; line-height: 1.6;
   color: var(--ui-text-2); overflow-wrap: anywhere; white-space: pre-line; margin: 12px 0; }
-.error { color: var(--ui-danger, #a8533d); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.error { color: var(--ui-danger, #a8533d); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-line; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .button, .primary, .danger { border: 1px solid var(--ui-hairline); background: var(--ui-surface-1); color: var(--ui-text-1);
   padding: 8px 13px; border-radius: 9px; font-size: 12px; cursor: pointer; line-height: 1.4; }
@@ -77,6 +77,7 @@
 .modal > header p { word-break: normal; overflow-wrap: anywhere; }
 .field input, .field select, .field textarea { width: 100%; }
 .field textarea { resize: vertical; min-height: 75px; line-height: 1.6; }
+.field textarea.codeArea { font-family: var(--mono); font-size: 12px; min-height: 180px; }
 .field small { color: var(--ui-text-2); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .masked { -webkit-text-security: disc; }
 .scopes { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0; margin: 8px 0; list-style: none; color: var(--ui-text-2); font-size: 11px; overflow-wrap: anywhere; }
