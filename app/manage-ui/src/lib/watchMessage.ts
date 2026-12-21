@@ -1,5 +1,5 @@
 import { legacyWatchHeader } from "./groupReply";
-import { watchCardKinds, type GroupChatMessage, type WatchMessageDetails } from "../types";
+import { watchCardKinds, type GroupChatMessage, type WatchFile, type WatchMessageDetails } from "../types";
 
 export function watchSourceHref(value?: string) {
   if (!value) return undefined;
@@ -20,16 +20,41 @@ function legacyWatchBody(text: string, source?: (label: string, url: string) => 
     .replace(/https:\/\/[^\s<>，。！？]+$/u, url => { source?.("", url); return ""; }).trim();
 }
 
+// Only a Service-marked literal envelope is a mail body. Keep the full wire
+// text for quoting/copying, but never interpret its contents as Agent media.
+function originalBody(text: string) {
+  const fence = /\n(`{3,})$/u.exec(text);
+  if (!fence) return;
+  const opening = fence[1] + "text\n";
+  const start = text.lastIndexOf(opening, fence.index);
+  if (start < 0 || start > 0 && text.slice(start - 2, start) !== "\n\n") return;
+  const body = text.slice(start + opening.length, fence.index);
+  if (body.includes(fence[1])) return;
+  return { intro: text.slice(0, start).trimEnd(), text: body };
+}
+
 // Old deliveries kept their title and sources in Markdown. Project them only
 // for authenticated watch messages so ordinary dialogue keeps its original text.
-export function watchMessage(text: string, notice?: Partial<WatchMessageDetails>) {
+export function watchMessage(text: string, notice?: Partial<WatchMessageDetails>, files?: unknown): { text: string; details: WatchMessageDetails } {
   const name = typeof notice?.title === "string" ? notice.title : "";
-  if (Array.isArray(notice?.sources)) {
-    const sources = notice.sources.filter(source => source && typeof source.label === "string"
+  if (notice?.action === "agent_run" || Array.isArray(notice?.sources)) {
+    const sources = (Array.isArray(notice.sources) ? notice.sources : []).filter(source => source && typeof source.label === "string"
       && (!source.detail || typeof source.detail === "string"));
     const { cardKind, watchId } = notice;
     const card = cardKind && watchCardKinds.includes(cardKind) && typeof watchId === "string"
       && /^watch-[a-f0-9]{64}$/.test(watchId) ? { cardKind, watchId } : {};
+    // The Agent already authored the response. A legacy header or connector
+    // footer can legitimately occur inside quoted material.
+    if (notice.action === "agent_run") {
+      const attachments = Array.isArray(files) ? files.filter((file): file is WatchFile => file && typeof file.id === "string"
+        && typeof file.url === "string" && typeof file.name === "string" && file.name.trim()
+        && typeof file.mimeType === "string" && Number.isSafeInteger(file.size) && file.size >= 0) : [];
+      return { text, details: { title: name, sources, ...card, action: notice.action,
+        ...(notice.original === true && { quotedBody: originalBody(text) }),
+        ...(attachments.length && { files: attachments }),
+        ...(typeof notice.supplementOf === "string" && /^notice-[a-f0-9]{64}$/u.test(notice.supplementOf) && { supplementOf: notice.supplementOf }),
+      } };
+    }
     return { text, details: { title: name, sources, ...card } };
   }
   const title = name || legacyWatchHeader.exec(text)?.[1].replace(/\\([^\s])/gu, "$1") || "";

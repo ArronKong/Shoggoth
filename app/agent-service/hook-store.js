@@ -5,7 +5,7 @@ const crypto = require("node:crypto");
 const { openDatabase, transaction } = require("./inspiration-database");
 const { preparePrivateParent, fsyncPrivateParent, atomicWritePrivateFile, readPrivateFile } = require("./private-file");
 const { acquirePrivateWriterLease } = require("./private-writer-lease");
-const { HOOK_LIMITS, HOOK_EVENTS, id, fail, digest, safeJson, matches, dataAccess, validateDefinition } = require("./hook-contract");
+const { HOOK_LIMITS, HOOK_EVENTS, HOOK_SOURCES, id, fail, digest, safeJson, matchesSource, matches, dataAccess, validateDefinition } = require("./hook-contract");
 const { projectHookMemoryEvent, projectHookMemoryOutput } = require("./hook-memory-projection");
 const SCHEMA = [
   "CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);",
@@ -121,7 +121,7 @@ class HookStore {
         const item = safeJson(parse(row), 65536);
         if (item.id !== row.id || !id(item.id) || item.runId !== row.run_id || (item.runId !== null && !id(item.runId))
           || item.profileId !== row.profile_id || !id(item.profileId) || !id(item.incarnation)
-          || !time(item.createdAt) || !["chat", "cron", "kanban", "inspiration", "proactive", "compaction"].includes(item.source)
+          || !time(item.createdAt) || !(HOOK_SOURCES.includes(item.source) || item.source === "compaction")
           || !(item.workspace === null || typeof item.workspace === "string" && path.isAbsolute(item.workspace) && path.normalize(item.workspace) === item.workspace)
           || !Array.isArray(item.entries) || item.entries.length > HOOK_LIMITS.perProfile) fail("HOOK_STORE_CORRUPT");
         for (const entry of item.entries) {
@@ -311,8 +311,7 @@ class HookStore {
     }
     let entries = run.source === "compaction" ? [] : this.db.prepare("SELECT * FROM hooks WHERE profile_id=? AND active IS NOT NULL AND removed=0 ORDER BY id")
       .all(run.profileId).map(row => ({ ...this.version(row.id, row.active), hookId: row.id, version: row.active, epoch: row.epoch }))
-      .filter(item => (item.definition.scope.sources.includes(run.source)
-        || run.source === "proactive" && item.definition.scope.sources.includes("chat"))
+      .filter(item => matchesSource(item.definition, run.source)
         && (item.definition.scope.workspace === null || item.definition.scope.workspace === run.workspace))
       .filter(item => onlyEvent === null || item.definition.kind === "observe" && item.definition.event === onlyEvent)
       .filter(item => onlyEvent === null || this.row(run.profileId, item.hookId).updated_at <= run.finishedAt);

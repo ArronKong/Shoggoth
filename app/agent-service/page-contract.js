@@ -148,7 +148,7 @@ function validatePageRpcParams(method, raw) {
   }
 
   if (method === "page.get") {
-    const allowed = new Set(["id", "revision", "offset", "maxBytes"]);
+    const allowed = new Set(["id", "revision", "offset", "maxBytes", "includeChat"]);
     if (Object.keys(params).some((key) => !allowed.has(key))) throw pageError("PAGE_REQUEST_INVALID");
     if (typeof params.id !== "string" || !PAGE_ID_PATTERN.test(params.id)) throw pageError("PAGE_REQUEST_INVALID");
     const offset = params.offset === undefined ? 0 : params.offset;
@@ -158,7 +158,9 @@ function validatePageRpcParams(method, raw) {
       throw pageError("PAGE_REQUEST_INVALID");
     }
     if (params.revision !== undefined && (!Number.isSafeInteger(params.revision) || params.revision < 1)) throw pageError("PAGE_REQUEST_INVALID");
-    return { id: params.id, ...(params.revision !== undefined && { revision: params.revision }), offset, maxBytes };
+    if (params.includeChat !== undefined && (params.includeChat !== true || offset !== 0)) throw pageError("PAGE_REQUEST_INVALID");
+    return { id: params.id, ...(params.revision !== undefined && { revision: params.revision }), offset, maxBytes,
+      ...(params.includeChat && { includeChat: true }) };
   }
 
   if (method === "page.upload.chunk") {

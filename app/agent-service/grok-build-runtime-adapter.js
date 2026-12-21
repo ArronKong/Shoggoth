@@ -11,7 +11,7 @@ const { serviceError } = require("./security");
 const GROK_BUILD_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
-  "session.read": true,
+  "session.read": true, "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,
@@ -92,7 +92,7 @@ class GrokBuildRuntimeAdapter {
     }
     this.runtimePool = options.runtimePool;
     this.modelOnly = true;
-    this.modelOnlyPurposes = Object.freeze(["memory_review", "memory_dreaming", "condition_watch_review", "conversation_compaction"]);
+    this.modelOnlyPurposes = Object.freeze(["memory_review", "memory_dreaming", "condition_watch_review", "conversation_compaction", "dashboard_design"]);
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }

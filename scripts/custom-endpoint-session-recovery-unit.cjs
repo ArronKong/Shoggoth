@@ -257,6 +257,44 @@ test("same-named GPT and custom models validate and execute the selected source'
   } finally { await f.close(); }
 });
 
+test("existing OpenAI API endpoint exposes its own efforts and dispatches the chosen level to Codex", async () => {
+  const model = "gpt-6.3-astra", provider = "fixture-openai";
+  const f = await openHandoffFixture({ catalogs: { codex: [model] } });
+  const originalFetch = globalThis.fetch;
+  try {
+    const session = f.createSession();
+    const bindingId = f.binding("codex").id;
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push([String(url), init.method]);
+      return Response.json({ data: [{ id: model }, { id: "gpt-6.2-sol", reasoning: false },
+        { id: "gpt-6.1-terra", supported_efforts: ["low", "high"] }] });
+    };
+    f.service.providerService.protocolValidator = async () => ({ parsedBy: "fixture" });
+    await request(f, "provider.endpoints.save", { profileId: f.profile.id, endpoint: {
+      id: provider, name: "openai api", baseUrl: "https://api.openai.com/v1",
+      models: [model, "gpt-6.2-sol", "gpt-6.1-terra"],
+    } });
+    const page = await request(f, "profile.binding.models.list", { profileId: f.profile.id, bindingId, cursor: null, limit: 100 });
+    assert.deepEqual(page.models.filter(row => row.sourceProviderRef === provider).map(row => row.capabilities?.thinkingOptions),
+      [["low", "medium", "high", "xhigh", "max"], undefined, ["low", "high"]]);
+    await request(f, "chat.session.runtime.model.set", { profileId: f.profile.id,
+      sessionKey: session.sessionKey, bindingId, model, modelProviderRef: provider,
+      revision: f.service.chatSessionStore.getSession(session.sessionKey).revision, acceptAdjustments: true });
+    const set = thinkingLevel => request(f, "chat.session.settings.set", { sessionKey: session.sessionKey, patch: { thinkingLevel } });
+    await assert.rejects(set("none"), { code: "CHAT_SESSION_MODEL_SETTINGS_INVALID" });
+    await set("max");
+    assert.equal(f.service.chatSessionStore.getSession(session.sessionKey).modelSettings.thinkingLevel, "max");
+    const run = await f.send(session.sessionKey, "custom-openai-effort");
+    assert.equal(run.status, "running", run.errorCode);
+    const turn = f.transport.hosts.get("codex").lastTurnStartParams;
+    assert.equal(turn.model, model);
+    assert.equal(turn.effort, "max");
+    assert.deepEqual(calls, [["https://api.openai.com/v1/models", "GET"]]);
+    await f.complete(run);
+  } finally { globalThis.fetch = originalFetch; await f.close(); }
+});
+
 test("a model change during pending binding observation invalidates selection CAS", async () => {
   const { f, session, raw } = await openFailedTurnFixture({ legacy: true });
   try {

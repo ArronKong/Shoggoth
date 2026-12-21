@@ -93,6 +93,10 @@ for (const [code, expectedKey] of Object.entries({
 }
 const cases = [];
 const requestIdSuffix = " (request_id: balance-fixture)";
+const localCode = "SECRET_MODEL_PROJECTION_UNAVAILABLE";
+const localSummary = tEn("chatErrors:chatSecrets.SECRET_MODEL_PROJECTION_UNAVAILABLE");
+const legacyProjection = `错误：暂时无法隐藏这次发送内容中的私密信息，对话已暂停。已完成的操作不会重复执行\n上游原因：${localCode}\nHTTP 400 · ${localCode}\n错误码：${localCode}`;
+assert.equal(translate(legacyProjection, tEn), `Error: ${localSummary}`);
 for (const [code, failure, englishSummary, { englishDetail, chineseSummary, chineseDetail } = {}] of [
   ["ANTIGRAVITY_REGION_UNSUPPORTED", { message: "User location is not supported for the API use.", httpStatus: 400, upstreamCode: "FAILED_PRECONDITION" }, englishRegion],
   ["RUNTIME_TURN_FAILED", { message: `Insufficient Balance${requestIdSuffix}`, httpStatus: 402, upstreamCode: "QUOTA" },
@@ -122,6 +126,10 @@ for (const [code, failure, englishSummary, { englishDetail, chineseSummary, chin
     "This session’s working directory is missing or inaccessible. Restore it or start a new session with the default workspace. The message was not sent."],
   ["PI_TOOL_DESCRIPTION_TOO_LARGE", { message: "Tool description is 200 bytes over its limit." },
     "Pi could not load the Shoggoth tools because a tool description exceeded the size limit. The message was not sent. Update Shoggoth and try again."],
+  [localCode, { message: "与本地隐私保护服务的连接中断（已重试 2 次）", upstreamCode: "ECONNRESET" },
+    localSummary, { englishDetail: "The connection to the local privacy service was interrupted. Retries: 2" }],
+  [localCode, { message: catalog.projection.identity, upstreamCode: "SECRET_MODEL_IDENTITY_UNAVAILABLE" },
+    localSummary, { englishDetail: tEn("chatErrors:projection.identity") }],
 ]) {
   const frames = [], runId = "run-fixture";
   backend._getHistoryItems = async () => [];
@@ -129,14 +137,16 @@ for (const [code, failure, englishSummary, { englishDetail, chineseSummary, chin
     error: errorMessage => frames.push({ type: "event", event: "chat", payload: { sessionKey: key, runId, state: "error", errorMessage } }),
   } };
   await backend._consumeEvent(context, { text: "", settled: false }, { type: "terminal", payload: { status: "failed", errorCode: code, failure } });
-  const item = transcriptHistoryItem({ id: "terminal-fixture", runId, kind: "error", seq: 1, contextExcluded: false, occurredAt: 200,
+  const item = transcriptHistoryItem({ id: "terminal-fixture", runId, kind: "error", seq: 1, contextExcluded: false, occurredAt: Date.now(),
     content: { transcriptType: "terminal", status: "failed", errorCode: code, failure, resultSummary: null } });
   backend._getHistoryItems = async () => [item];
   const history = (await backend.getHistory(key)).messages[0];
   assert.equal(history.content[0].text, `错误：${frames[0].payload.errorMessage}`);
   const status = failure ? [failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.upstreamCode].filter(Boolean).join(" · ") : "";
-  const detailLabel = code === "PI_TOOL_DESCRIPTION_TOO_LARGE" ? "Startup details" : "Provider error";
-  const expectedEnglish = `Error: ${englishSummary}${failure ? `\n${detailLabel}: ${englishDetail || failure.message}${status ? `\n${status}` : ""}\nError code: ${code}` : ""}`;
+  const detailLabel = code === localCode ? "Local error" : code === "PI_TOOL_DESCRIPTION_TOO_LARGE" ? "Startup details" : "Provider error";
+  if (code === localCode) assert.doesNotMatch(history.content[0].text, /上游原因|HTTP 400/u);
+  const separator = code === localCode ? " · " : "\n";
+  const expectedEnglish = `Error: ${englishSummary}${failure ? `\n${detailLabel}: ${englishDetail || failure.message}${status ? separator + status : ""}\nError code: ${code}` : ""}`;
   let expectedChinese = history.content[0].text;
   if (chineseSummary) expectedChinese = expectedChinese.replace(catalog.runtime[code], chineseSummary);
   if (chineseDetail) expectedChinese = expectedChinese.replace(failure.message, chineseDetail);
@@ -183,6 +193,9 @@ const checked=await w.webContents.executeJavaScript('(async()=>{try{return{ok:tr
 if(!checked.ok)throw Error(JSON.stringify({language,width,mode,sample,error:checked.error}));
 results.push({language,width,sample,...checked.value});
 if(sample<=1)fs.writeFileSync(${JSON.stringify(output)}+'/'+language+'-'+width+'-'+mode+'-'+sample+'.png',(await w.webContents.capturePage()).toPNG());
+if(checked.value.projection && width===1360 && language==='zh-CN' && mode===1){
+fs.writeFileSync(${JSON.stringify(output)}+'/projection-'+checked.value.projection+'.png',(await w.webContents.capturePage()).toPNG());
+}
 }console.log(JSON.stringify({passed:true,results}));passed=true;}catch(error){console.error(error.stack||error);}finally{w.destroy();app.exit(passed?0:1);}});`);
   const result = spawnSync(path.join(root, "node_modules/.bin/electron"), [main], { encoding: "utf8", timeout: 60_000,
     env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" } });

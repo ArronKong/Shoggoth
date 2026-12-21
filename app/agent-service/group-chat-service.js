@@ -63,13 +63,14 @@ class GroupChatService {
   #cardRefreshes = new Map();
 
   constructor({ store, driver, directory = null, productStore, getFederationClient = () => null,
-    getMediaStore = () => null, nativeExecutor = null, onChanged = () => {} }) {
+    getMediaStore = () => null, nativeExecutor = null, onChanged = () => {}, backgroundChats = null }) {
     this.responsePages = new GroupResponsePages({ now: store.now ?? Date.now });
     this.store = store;
     this.driver = driver;
     this.directory = directory;
     this.productStore = productStore;
     this.nativeExecutor = nativeExecutor;
+    this.backgroundChats = backgroundChats;
     this.getFederationClient = getFederationClient;
     this.getMediaStore = getMediaStore;
     this.onChanged = onChanged;
@@ -139,8 +140,16 @@ class GroupChatService {
         this.#cardRefreshes.set(groupId, this.#refreshCards(groupId).finally(() => this.#cardRefreshes.delete(groupId)));
       }
     }
-    const view = publicGroupView(this.store.getGroup(groupId), this.productStore);
+    const stored = this.store.getGroup(groupId);
+    const view = publicGroupView(stored, this.productStore);
     if (view.group.status !== "active") return view;
+    if (this.backgroundChats) {
+      for (const [index, member] of stored.members.entries()) {
+        if (!member.profileId || member.state !== "active") continue;
+        const key = this.backgroundChats.groupSideChatKey?.(stored.ownerScope, member);
+        if (key) view.members[index].backgroundChatKey = key;
+      }
+    }
     // 正在发言 / 在后台干活的成员：带上它们的草稿与活动（只在内存，不进群日志）。
     view.activeTurns = view.activeTurns.map((turn) => ({ ...turn, draft: this.driver.draftFor?.(turn.opportunityId) ?? null,
       activity: this.driver.activityFor?.(turn.opportunityId) ?? null, individualMessages: true }));
@@ -197,6 +206,7 @@ class GroupChatService {
     if (method === "group.execution.receipt") return this.store.executionTerminalReceipt(params);
     if (method === "group.delete") {
       const deletion = this.store.deleteGroup(params);
+      this.backgroundChats?.closeGroupChats?.(params.groupId);
       this.responsePages.deleteGroup(params.groupId);
       if (params.force === true) {
         this.#changed(params.groupId);
@@ -300,6 +310,7 @@ class GroupChatService {
       if (params.patch.status === "archived") {
         const view = publicGroupView(this.store.getGroup(params.groupId), this.productStore);
         this.store.deleteGroup(params);
+        this.backgroundChats?.closeGroupChats?.(params.groupId);
         await this.driver.deleteGroup(params.groupId);
         this.responsePages.deleteGroup(params.groupId);
         this.#changed(params.groupId);
@@ -325,6 +336,7 @@ class GroupChatService {
       const addMembers = await this.resolveAgentAccessMembers(params.addMembers);
       if (addMembers.some(member => member.backendId === NATIVE_BACKEND_ID)) this.assertAgentAccessMembersCurrent(addMembers);
       const { aborts } = this.store.updateMembers({ ...params, addMembers });
+      if (params.removeMemberIds.length) this.backgroundChats?.closeGroupChats?.(params.groupId, params.removeMemberIds);
       await this.driver.abortAll(aborts);
       this.#changed(params.groupId);
       this.driver.wake(params.groupId);
@@ -340,6 +352,7 @@ class GroupChatService {
     }
     if (method === "group.members.remove") {
       const { aborts } = this.store.removeMember(params);
+      this.backgroundChats?.closeGroupChats?.(params.groupId, [params.memberId]);
       await this.driver.abortAll(aborts);
       this.#changed(params.groupId);
       this.driver.wake(params.groupId);

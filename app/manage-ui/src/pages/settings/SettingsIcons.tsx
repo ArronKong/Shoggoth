@@ -1,3 +1,5 @@
+import { ChatBubbleGlyph } from "../../components/ChatBubbleGlyph";
+
 // Small line icons for Settings rows. Decorative only: every row keeps its text label.
 const paths = {
   storage: <><path d="m3 13 2.8-8h12.4l2.8 8" /><rect x="3" y="13" width="18" height="6" rx="2" /><path d="M6.5 16h.1m3 0h.1" /></>,
@@ -16,7 +18,7 @@ const paths = {
   cursor: <><path d="m5 4 13 6.5-5.5 1.5L10.5 18 5 4Z" /><path d="m13 13 5 5" /></>,
   eyeOff: <><path d="M3 3l18 18M10.6 6.1A9.7 9.7 0 0 1 12 6c5 0 8.5 4.5 9.5 6a15.6 15.6 0 0 1-3 3.4M6.6 7.6A15.4 15.4 0 0 0 2.5 12c1 1.5 4.5 6 9.5 6a9 9 0 0 0 3.5-.7" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></>,
   key: <><circle cx="8" cy="15" r="4" /><path d="m11 12 8.5-8.5M16 7l2.5 2.5M14 9l2 2" /></>,
-  chat: <><path d="M20 11.5c0 4.1-3.6 7.5-8 7.5-1.3 0-2.5-.3-3.6-.8L4 19.5l1.2-3.6A7.2 7.2 0 0 1 4 11.5C4 7.4 7.6 4 12 4s8 3.4 8 7.5Z" /><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" /></>,
+  chat: <ChatBubbleGlyph />,
 } as const;
 
 export type SettingsIconName = keyof typeof paths;
