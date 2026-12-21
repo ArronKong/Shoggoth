@@ -1,6 +1,7 @@
 "use strict";
 const crypto = require("node:crypto");
-const { auth, refreshAuthorization, extractWWWAuthenticateParams, RegistrationRejectedError } = require("@modelcontextprotocol/client");
+const { auth, refreshAuthorization, extractWWWAuthenticateParams, RegistrationRejectedError, OAuthError } = require("@modelcontextprotocol/client");
+const { CONNECTOR_PUBLIC_MESSAGES } = require("../core/connector-errors");
 const { serviceError } = require("./security");
 const { McpOAuthCallback, DEFAULT_CALLBACK_PORT } = require("./mcp-oauth-callback");
 const { endpointOf, boundedHttpResponse, validOAuthToken, assertSafeOAuthUrl, resolveOAuthEndpoint, createPinnedDispatcher } = require("./mcp-transport-utils");
@@ -9,7 +10,7 @@ const { GOOGLE_ISSUER, isGeminiNotebookOAuth, startGeminiNotebookAuthorization,
   exchangeGeminiNotebookCode, refreshGeminiNotebookTokens } = require("./gemini-notebook-oauth");
 const { sameGoogleDesktopClient } = require("./google-desktop-client");
 const SESSION_LIFETIME_MS = 5 * 60_000;
-function oauthError(code = "MCP_AUTH_REQUIRED") { return serviceError(code, "MCP 授权未完成，请在连接器页面重新登录"); }
+function oauthError(code = "MCP_AUTH_REQUIRED") { return serviceError(code, CONNECTOR_PUBLIC_MESSAGES[code] || "MCP 授权未完成，请在连接器页面重新登录"); }
 class McpOAuthClient {
   constructor({ store, secrets, googleDesktopClient, callback, callbackPort, fetch: fetchImpl = require("./mcp-http-fetch").getMcpFetch(), now = Date.now, onChange = null, deviceSleep, lookup } = {}) {
     if (!store || !secrets || typeof fetchImpl !== "function") throw new TypeError("McpOAuthClient requires store and encrypted secrets");
@@ -17,7 +18,7 @@ class McpOAuthClient {
     const configuredPort = callbackPort ?? Number(process.env.SHOGGOTH_MCP_OAUTH_CALLBACK_PORT || DEFAULT_CALLBACK_PORT);
     this.callback = callback || new McpOAuthCallback({ port: configuredPort, now });
     this.sessions = new Map(); this.refreshing = new Map(); this.challenges = new Map(); this.closed = false;
-    this.device = new McpDeviceAuthorization({ fetch: this._oauthFetch.bind(this), now, ...(deviceSleep ? { wait: deviceSleep } : {}) });
+    this.device = new McpDeviceAuthorization({ fetch: (input, init) => this._oauthFetch(input, init, { preserveTransient: true }), now, ...(deviceSleep ? { wait: deviceSleep } : {}) });
   }
   open() { for (const id of this.sessions.keys()) this.cancel(id); this.closed=false; this.sessions.clear(); this.refreshing.clear(); this.challenges.clear(); this.callback.open?.(); return this; }
   get redirectUri() { return this.callback.redirectUri; }
@@ -43,7 +44,12 @@ class McpOAuthClient {
       const proxied = Boolean(this.fetch.usesProxyFor?.(url));
       const shouldPinDns = Boolean(this.lookup) || typeof this.fetch.usesProxyFor === "function" || this.fetch === globalThis.fetch;
       if (!proxied && shouldPinDns) {
-        const { addresses } = await resolveOAuthEndpoint(url, { serverUrl, customServer, lookup: this.lookup });
+        // The URL passed validation above. A blocked DNS answer during a
+        // refresh must not be reported as a rejected OAuth grant.
+        const { addresses } = await resolveOAuthEndpoint(url, { serverUrl, customServer, lookup: this.lookup }).catch(error => {
+          if (preserveTransient && error.code === "MCP_SERVER_URL_INVALID") throw oauthError("MCP_OAUTH_DNS_BLOCKED");
+          throw error;
+        });
         pinnedDispatcher = createPinnedDispatcher(url.hostname, addresses);
       }
     }
@@ -58,7 +64,7 @@ class McpOAuthClient {
       if (pinnedDispatcher) void pinnedDispatcher.close().catch(() => {});
     }
     if (raw.status >= 300 && raw.status < 400) { void raw.body?.cancel().catch(() => {}); throw oauthError("MCP_OAUTH_REDIRECT_REJECTED"); }
-    if (preserveTransient && (raw.status === 429 || raw.status >= 500)) {
+    if (preserveTransient && (raw.status === 408 || raw.status === 429 || raw.status >= 500)) {
       void raw.body?.cancel().catch(() => {});
       throw oauthError("MCP_SERVER_CONNECTION_FAILED");
     }
@@ -163,7 +169,7 @@ class McpOAuthClient {
       session.status = "pending"; this._changed(session);
       return this.get(session.signInId);
     } catch (error) {
-      const code = ["MCP_OAUTH_CALLBACK_UNAVAILABLE", "MCP_OAUTH_CLIENT_REQUIRED", "MCP_SERVER_CONNECTION_FAILED", "MCP_SERVER_URL_INVALID", "MCP_OAUTH_REDIRECT_REJECTED"].includes(error?.code) ? error.code
+      const code = ["MCP_OAUTH_CALLBACK_UNAVAILABLE", "MCP_OAUTH_CLIENT_REQUIRED", "MCP_SERVER_CONNECTION_FAILED", "MCP_OAUTH_DNS_BLOCKED", "MCP_SERVER_URL_INVALID", "MCP_OAUTH_REDIRECT_REJECTED"].includes(error?.code) ? error.code
         : error instanceof RegistrationRejectedError && [400, 401, 403].includes(error.status) ? "MCP_OAUTH_REGISTRATION_DENIED" : "MCP_AUTH_REQUIRED";
       this._fail(session, code); throw oauthError(session.errorCode);
     }
@@ -239,7 +245,7 @@ class McpOAuthClient {
       this._changed(session);
     } catch (error) {
       const code = ["MCP_OAUTH_CLIENT_CHANGED", "MCP_OAUTH_CANCELLED", "MCP_OAUTH_EXPIRED", "MCP_CREDENTIALS_LOCKED",
-        "MCP_SERVER_CONNECTION_FAILED", "MCP_SERVER_RESPONSE_INVALID", "MCP_SERVER_RESPONSE_TOO_LARGE", "MCP_OAUTH_REDIRECT_REJECTED", "MCP_SERVER_URL_INVALID"].includes(error?.code) ? error.code : "MCP_OAUTH_FAILED";
+        "MCP_SERVER_CONNECTION_FAILED", "MCP_SERVER_RESPONSE_INVALID", "MCP_SERVER_RESPONSE_TOO_LARGE", "MCP_OAUTH_REDIRECT_REJECTED", "MCP_OAUTH_DNS_BLOCKED", "MCP_SERVER_URL_INVALID"].includes(error?.code) ? error.code : "MCP_OAUTH_FAILED";
       this._fail(session, code); throw oauthError(code);
     }
   }
@@ -309,24 +315,37 @@ class McpOAuthClient {
         tokens = await refreshGeminiNotebookTokens(client, saved.oauthToken.refresh_token, this._oauthFetchFor(target, { preserveTransient: true }));
       } else if (profile) tokens = await this.device.refresh(profile, saved.oauthToken);
       else tokens = await refreshAuthorization(discovery.authorizationServerUrl, { metadata: discovery.authorizationServerMetadata, clientInformation: client,
-        refreshToken: saved.oauthToken.refresh_token, resource, fetchFn: this._oauthFetchFor(target) });
+        refreshToken: saved.oauthToken.refresh_token, resource, fetchFn: this._oauthFetchFor(target, { preserveTransient: true }) });
       // Readiness checks update status/timestamps without changing credentials.
       // Fence the actual resource/client configuration and token generation.
-      if (this.closed || !validOAuthToken(tokens.access_token) || String(tokens.token_type || "Bearer").toLowerCase() !== "bearer"
-        || this._deviceConfiguration(this._record(id)) !== configuration) throw oauthError();
+      if (this.closed || this._deviceConfiguration(this._record(id)) !== configuration) throw oauthError("MCP_OAUTH_CANCELLED");
+      // A header-injection response still quarantines this grant. A truncated
+      // or malformed provider response cannot replace the saved credentials.
+      if (/[\r\n\0]/u.test(tokens.access_token)) throw oauthError();
+      if (!validOAuthToken(tokens.access_token) || String(tokens.token_type || "Bearer").toLowerCase() !== "bearer"
+        || (tokens.refresh_token !== undefined && !validOAuthToken(tokens.refresh_token))) throw oauthError("MCP_SERVER_RESPONSE_INVALID");
       if (discovery.geminiNotebook) {
         const shared = await this.googleDesktopClient?.get();
         if (shared && !sameGoogleDesktopClient(shared, saved.oauthClient)) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
       }
-      const latest = await this.secrets.read(id);
-      if (latest?.oauthToken?.access_token !== saved.oauthToken.access_token || latest?.oauthToken?.refresh_token !== saved.oauthToken.refresh_token) throw oauthError();
       const value = { ...tokens, issuer: saved.oauthToken.issuer, expiresAt: Number.isFinite(tokens.expires_in) ? this.now() + tokens.expires_in * 1000 : null };
-      await this.secrets.write(id, JSON.parse(JSON.stringify({ oauthToken: value })));
+      await this.secrets.write(id, JSON.parse(JSON.stringify({ oauthToken: value })), { expectedOAuthToken: saved.oauthToken });
       return { Authorization: `Bearer ${value.access_token}` };
     } catch (error) {
-      if (error?.code === "MCP_SERVER_CONNECTION_FAILED") throw oauthError(error.code);
-      const latest = await this.secrets.read(id);
-      if (latest?.oauthToken?.access_token === saved.oauthToken.access_token) await this.secrets.write(id, { oauthToken: null });
+      // A failed request does not prove the grant was revoked. Keep the last
+      // credentials on DNS, transport, provider and storage failures. Never
+      // replay a token POST or invalidate a newer sign-in on a late response.
+      const rejected = error?.code === "MCP_AUTH_REQUIRED"
+        || error instanceof OAuthError && ["invalid_grant", "invalid_token"].includes(error.code);
+      if (!rejected) {
+        if (error?.code === "MCP_SERVER_URL_INVALID") throw oauthError();
+        if (["MCP_OAUTH_DNS_BLOCKED", "MCP_OAUTH_REDIRECT_REJECTED", "MCP_OAUTH_CLIENT_CHANGED",
+          "MCP_OAUTH_CANCELLED", "MCP_CREDENTIALS_LOCKED", "MCP_SERVER_RESPONSE_TOO_LARGE", "MCP_SERVER_RESPONSE_INVALID"].includes(error?.code)) throw oauthError(error.code);
+        if (error instanceof OAuthError && ["invalid_client", "unauthorized_client"].includes(error.code)) throw oauthError("MCP_OAUTH_CLIENT_CHANGED");
+        throw oauthError("MCP_SERVER_CONNECTION_FAILED");
+      }
+      if (this.closed || this._deviceConfiguration(this._record(id)) !== configuration) throw oauthError("MCP_OAUTH_CANCELLED");
+      await this.secrets.write(id, { oauthToken: null }, { expectedOAuthToken: saved.oauthToken });
       this._changed({ id, status: "signedOut" }); throw oauthError();
     }
   }

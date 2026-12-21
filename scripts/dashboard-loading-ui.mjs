@@ -10,15 +10,17 @@ import { createRequire } from "node:module";
 const root = path.resolve(import.meta.dirname, "..");
 const require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const output = path.resolve(process.env.DASHBOARD_LOADING_OUTPUT || path.join(root, ".artifacts/dashboard-loading-20261106"));
+const design = process.argv.includes("--design");
 const watchActivity = process.argv.includes("--watch-activity");
 const temp = fs.mkdtempSync("/private/tmp/dashboard-loading-");
-await require("esbuild").build({ entryPoints: [path.join(root, "scripts/fixtures/dashboard-loading.tsx")],
+await require("esbuild").build({ entryPoints: [path.join(root, design ? "scripts/fixtures/dashboard-design.tsx" : "scripts/fixtures/dashboard-loading.tsx")],
   bundle: true, format: "esm", jsx: "automatic", nodePaths: [path.join(root, "app/manage-ui/node_modules")],
   alias: { react: path.dirname(require.resolve("react/package.json")), "react-dom": path.dirname(require.resolve("react-dom/package.json")) },
-  define: { "process.env.NODE_ENV": '"production"' }, external: ["/fonts/*"],
+  define: { "process.env.NODE_ENV": '"production"', "import.meta.env.MODE": JSON.stringify(design ? "dashboard-design-test" : "production") },
+  external: ["/fonts/*"],
   loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
   outfile: path.join(temp, "fixture.js"), logLevel: "silent" });
-fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard loading preview</title><link rel="stylesheet" href="/fixture.css"><style>body{margin:0}#root{height:100vh;display:flex;padding-left:24px;box-sizing:border-box}@media(max-width:600px){#root{padding-left:12px}}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
+fs.writeFileSync(path.join(temp, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dashboard loading preview</title><link rel="stylesheet" href="/fixture.css"><style>body{margin:0;background:var(--ui-canvas)}#root{height:100vh;display:flex;padding-left:24px;box-sizing:border-box}@media(max-width:600px){#root{padding-left:12px}}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
 const server = http.createServer((request, response) => {
   const name = new URL(request.url, "http://fixture").pathname;
   const paths = { "/": ["index.html", "text/html"], "/fixture.js": ["fixture.js", "text/javascript"], "/fixture.css": ["fixture.css", "text/css"] };
@@ -43,6 +45,31 @@ app.setPath("userData",${JSON.stringify(path.join(temp, "profile"))});
 app.whenReady().then(async()=>{const w=new BrowserWindow({show:false,width:1280,height:900,webPreferences:{backgroundThrottling:false}});let passed=false;
 const bounded=(promise,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(Error("Timed out: "+label)),12000))]);
 try{const results=[];
+if(${design}){
+const wc=w.webContents;
+const scene=async name=>{
+  console.log("CHECK design",name);
+  await bounded(wc.executeJavaScript("window.designScene("+JSON.stringify(name)+")"),name);
+  fs.writeFileSync(${JSON.stringify(output)}+"/"+name+".png",(await wc.capturePage()).toPNG());
+};
+w.setContentSize(1344,860);
+await bounded(w.loadURL(${JSON.stringify(url)}+"/?design=1#/dashboard"),"design navigation");
+wc.debugger.attach("1.3");
+await wc.debugger.sendCommand("Emulation.setFocusEmulationEnabled",{enabled:true});
+for (const name of ["default","editor","first","refined","layout","applied"]) await scene(name);
+await bounded(w.loadURL(${JSON.stringify(url)}+"/?design=2#/dashboard"),"reopen");
+await scene("reopened");
+await scene("manual");
+await scene("restore");
+await scene("errors");
+w.setContentSize(700,840);
+await scene("narrow");
+w.setContentSize(390,840);
+await scene("compact");
+await scene("reset");
+console.log("PASS Dashboard design: conversation, revision, actions, apply, reopen, errors, cancellation and reset");
+passed=true;return;
+}
 if(${watchActivity}){
 await bounded(w.loadURL(${JSON.stringify(url)}+"/?scenario=watch-activity"),"watch navigation");
 await bounded(w.webContents.executeJavaScript("window.showWatchActivity()"),"watch activity");
@@ -75,7 +102,7 @@ finally{w.destroy();app.exit(passed?0:1);}});`);
   const env = { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true" }; delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(require("electron"), [main], { env, stdio: ["ignore", "pipe", "pipe"] });
   let verified = false, timedOut = false;
-  const successMarker = watchActivity ? "PASS Dashboard watch activity:" : "PASS Dashboard loading:";
+  const successMarker = design ? "PASS Dashboard design:" : watchActivity ? "PASS Dashboard watch activity:" : "PASS Dashboard loading:";
   child.stdout.on("data", data => { process.stdout.write(data); if (String(data).includes(successMarker)) verified = true; });
   child.stderr.on("data", data => process.stderr.write(data));
   const timer = setTimeout(() => { timedOut = true; child.kill("SIGTERM"); }, 90000);

@@ -12,6 +12,7 @@
 // Pure frontend: no backend route, no config-store, no architecture surface. It
 // only reads getComputedStyle and writes one <style> element (no DOM mutation).
 
+import { IconClose } from "../ActionIcons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -586,8 +587,8 @@ export default function DebugInspector() {
               ))}
             </div>
             {el && (
-              <button className={styles.close} onClick={() => { setEl(null); setRect(null); }} title={t("common.close")}>
-                ×
+              <button data-icon-button="" className={styles.close} aria-label={t("common.close")} onClick={() => { setEl(null); setRect(null); }} title={t("common.close")}>
+                <IconClose />
               </button>
             )}
           </div>

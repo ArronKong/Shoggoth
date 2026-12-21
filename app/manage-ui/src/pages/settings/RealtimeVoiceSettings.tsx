@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Field, Option, Select, Switch, TextInput } from '../../components/Field';
-import type { RealtimeModel, RealtimeProfile, VoiceExpression } from '../../lib/desktop-companion';
+import { isOpenAILive, type RealtimeModel, type RealtimeProfile, type VoiceExpression } from '../../lib/desktop-companion';
 import { useVoicePreview } from './useVoicePreview';
 import styles from './SettingsCompanion.module.css';
 
-type Draft = { model: string; voice: string; apiKey: string; workspaceId: string; agentContext: boolean; expression: VoiceExpression };
+type Draft = { model: string; voice: string; apiKey: string; workspaceId: string; agentContext: boolean;
+  continuousScreen?: boolean; expression: VoiceExpression };
 const defaults = { style: 'agent', pace: 'normal', emotion: 'natural', length: 'brief' };
 const speaking = [
   ['style', '说话风格', 'Speaking style', [
@@ -25,21 +26,31 @@ const speaking = [
 const qwenNames: Record<string, string> = { Tina: '甜甜', longanlingxin: '龙安灵心', Cindy: '林欣宜', Raymond: '林川野',
   Zane: '泽恩', Ryan: '甜茶', Mia: '舒然', Cici: '绵绵', Serena: '苏瑶', Evan: '江晨', Maia: '四月', Momo: '茉兔' };
 
-export default function RealtimeVoiceSettings({ saved, models, agentName, zh, disabled, run }: {
+export default function RealtimeVoiceSettings({ saved, models, agentName, zh, disabled, run, children }: {
   saved?: RealtimeProfile | null; models: RealtimeModel[]; agentName?: string; zh: boolean; disabled: boolean;
   run: (action: string, value?: unknown) => Promise<boolean | undefined>;
+  children?: ReactNode;
 }) {
   const t = (cn: string, en: string) => zh ? cn : en;
   const [draft, setDraft] = useState<Draft>();
   const [removing, setRemoving] = useState(false);
   const preview = useVoicePreview('realtimeTest', zh);
   const title = t('实时语音', 'Realtime voice');
+  const screenTitle = t('连续看屏', 'Continuous screen sharing');
   const info = models.find(item => item.model === (draft?.model ?? saved?.model)) ?? models[0];
+  // Enabling companion can change the saved switch while this form is open.
+  const continuousScreen = draft?.continuousScreen ?? info.saved?.continuousScreen ?? false;
   const service = { openai: 'OpenAI', google: 'Google AI Studio', qwen: t('阿里云百炼', 'Alibaba Cloud Model Studio') };
   const provider = service[info.provider];
   const workspace = info.provider === 'qwen';
-  const voiceLabel = (name: string) => zh && workspace && qwenNames[name] ? qwenNames[name] + ' · ' + name :
-    name[0].toUpperCase() + name.slice(1);
+  const voiceLabel = (name: string) => {
+    if (zh && workspace && qwenNames[name]) return qwenNames[name] + ' · ' + name;
+    if (isOpenAILive(info.model)) {
+      if (name === 'bailin') return t('Bailin · 普通话女声', 'Bailin · Mandarin, feminine');
+      if (name === 'tanyang') return t('Tanyang · 普通话男声', 'Tanyang · Mandarin, masculine');
+    }
+    return name[0].toUpperCase() + name.slice(1);
+  };
   const reuse = info.saved && (!workspace || info.saved.workspaceId === draft?.workspaceId.trim().toLowerCase());
   const valid = draft && (reuse || draft.apiKey.trim()) && (!workspace || draft.workspaceId.trim());
   function update(next?: Draft) {
@@ -59,12 +70,13 @@ export default function RealtimeVoiceSettings({ saved, models, agentName, zh, di
   async function submit(remove = false) {
     if (disabled || preview.testing || (!remove && !valid)) return;
     preview.reset();
-    if (await run(remove ? 'realtimeRemove' : 'realtimeSave', remove ? { model: info.model } : draft)) {
+    const value = info.provider === 'openai' ? { ...draft, continuousScreen } : draft;
+    if (await run(remove ? 'realtimeRemove' : 'realtimeSave', remove ? { model: info.model } : value)) {
       setDraft(undefined);
       setRemoving(false);
     }
   }
-  return <div className={styles.voice} id="companion-realtime">
+  const settings = <div className={styles.voice} id="companion-realtime">
     <div className={styles.head}>
       <div className="settings-list-copy">
         <h4>{title}</h4>
@@ -84,8 +96,9 @@ export default function RealtimeVoiceSettings({ saved, models, agentName, zh, di
           else void run('realtimeSave', item.saved);
         }}>
         <strong>{item.name}</strong>
-        <span>{service[item.provider]} · {item.model === 'gpt-live-1.1' ? t('屏幕文字', 'Screen text')
-          : t('单帧截图', 'Screenshot')}{item.saved ? t(' · 已配置', ' · Saved') : ''}</span>
+        <span>{service[item.provider]} · {isOpenAILive(item.model) ? t('全双工 · 支持连续看屏', 'Duplex · Live screen available')
+          : item.model === 'gemini-live-duplex-1' ? t('全双工 · 画面流', 'Duplex · Video')
+          : item.provider === 'qwen' ? t('单帧截图', 'Screenshot') : t('支持连续看屏', 'Live screen available')}{item.saved ? t(' · 已配置', ' · Saved') : ''}</span>
       </button>)}
     </div>}
     {saved && !draft && <div className={styles.modelRow}>
@@ -93,6 +106,21 @@ export default function RealtimeVoiceSettings({ saved, models, agentName, zh, di
         ? t('同步助理设定和记忆', 'Agent context on') : t('未同步助理设定和记忆', 'Agent context off')}
         {saved.agentContext && agentName ? ' · ' + agentName : ''}</p>
       <button type="button" className="btn-secondary btn-sm" disabled={disabled} onClick={() => edit(info)}>{t('编辑', 'Edit')}</button>
+    </div>}
+    {info.provider === 'openai' && (draft || saved) && <div className={styles.modelRow}>
+      <div className="settings-list-copy">
+        <h4>{screenTitle}</h4>
+        <p>{isOpenAILive(info.model)
+          ? t('开麦时，以视频方式向 OpenAI 共享所选窗口或屏幕，关麦即停，可能增加费用。关闭此选项时，每轮只共享屏幕文字。',
+            'While the mic is on, OpenAI receives live video of the selected window or screen. Muting stops the stream. Extra charges may apply. When off, only screen text is shared each turn.')
+          : t('开麦时，持续向 OpenAI 发送所选窗口或屏幕的变化画面，关麦即停，可能增加费用。关闭此选项时，每轮只共享一张截图。',
+            'While the mic is on, OpenAI receives updated images of the selected window or screen. Muting stops the stream. Extra charges may apply. When off, one screenshot is shared per turn.')}</p>
+      </div>
+      <Switch ariaLabel={screenTitle} checked={continuousScreen}
+        disabled={disabled || (!draft && !saved?.enabled)} onChange={continuousScreen => {
+          if (draft) update({ ...draft, continuousScreen });
+          else if (saved?.enabled && info.saved) void run('realtimeSave', { ...info.saved, continuousScreen });
+        }} />
     </div>}
     {draft && <form ref={preview.form} className={styles.voiceForm} onSubmit={e => { e.preventDefault(); void submit(); }}>
       <div className={styles.credentials}>
@@ -144,7 +172,7 @@ export default function RealtimeVoiceSettings({ saved, models, agentName, zh, di
             onChange={e => update({ ...draft, expression: { ...draft.expression, custom: e.target.value } })} />
         </Field>
         <p className={styles.voiceHint}>{t('试听用固定中文短句和当前表达偏好，不开麦、不截图，也不读取助理资料。可能产生少量费用。',
-          'Preview uses a fixed Mandarin line and your delivery preferences. No mic, screen or agent data. API charges may apply.')}</p>
+          'Preview reads a short English phrase using your speaking preferences. No mic, screen or agent data. API charges may apply.')}</p>
       </section>
       <div className={styles.contextRow}>
         <div className="settings-list-copy">
@@ -155,12 +183,17 @@ export default function RealtimeVoiceSettings({ saved, models, agentName, zh, di
         <Switch checked={draft.agentContext} ariaLabel={t('同步助理设定和记忆', 'Share agent context')} disabled={disabled}
           onChange={agentContext => update({ ...draft, agentContext })} />
       </div>
-      <p className={styles.voiceHint}>{info.model === 'gemini-4-live'
+      <p className={styles.voiceHint}>{info.model === 'gemini-live-duplex-1'
+        ? t('此模型主要针对英语优化，中文表现和工具响应可能不稳定。全双工对话期间会向 Google 发送麦克风音频、约每秒一帧的共享画面', 'Optimized for English. Other languages and tool timing may vary. During duplex calls, Google receives microphone audio, about one shared frame per second')
+        : info.model === 'gemini-4-live' || info.model === 'gemini-live-1'
         ? t('开启实时电脑操作后，开麦期间会持续向 Gemini 分享屏幕变化和可见窗口信息。对话会发送语音、屏幕画面',
           'With real-time desktop control on, screen changes and visible windows are shared with Gemini while the mic is on. Conversations include speech, screen images')
-        : info.model === 'gpt-live-1.1'
-          ? t('GPT-Live 支持全双工。对话期间，包括助理说话时，麦克风音频会持续发送给 OpenAI。每轮还会发送本机识别的屏幕文字',
-            'GPT-Live uses full duplex. During a conversation, audio streams to OpenAI even while the assistant speaks. Each turn also includes screen text recognized on your Mac')
+        : isOpenAILive(info.model)
+          ? <>{t('GPT-Live 支持全双工。对话期间，包括助理说话时，麦克风音频会持续发送给 OpenAI。',
+            'GPT-Live uses full duplex. During a conversation, audio streams to OpenAI even while the assistant speaks. ')}
+            {continuousScreen ? t('还会发送共享画面', 'OpenAI also receives shared video')
+              : t('每轮还会发送本机识别的屏幕文字', 'Each turn also includes screen text recognized on your Mac')}</>
+          : continuousScreen ? t('向 OpenAI 发送语音、共享画面', 'OpenAI receives speech, shared images')
           : <>{t('每轮向', 'Each turn sends audio to ')} {provider} {t('发送语音、一张截图', 'with one screenshot')}</>}
         {draft.agentContext ? t('和最近 6 条陪伴消息。', ' and up to six recent Companion messages.')
           : t('和当前模型最近三轮语音对话。', ' and up to three recent voice exchanges with this model.')}
@@ -176,4 +209,6 @@ export default function RealtimeVoiceSettings({ saved, models, agentName, zh, di
       </div>
     </form>}
   </div>;
+  // Desktop authorization belongs to the saved model, never to the draft.
+  return <>{settings}{!draft && children}</>;
 }

@@ -27,6 +27,7 @@ function fixture(locale = "zh-CN") {
   const manager = { toasts: [], notices: [], closed: [],
     add(value) { this.notices.push(clone(value)); }, close(id) { this.closed.push(id); } };
   const dictionary = load(`i18n/locales/${locale}.ts`, name => {
+    if (name === "../dashboardDesignResources") return load("i18n/dashboardDesignResources.ts");
     if (name === "../productToolLabels") return load("i18n/productToolLabels.ts");
     if (name === "../gatewayErrors.en") return load("i18n/gatewayErrors.en.ts");
     return uiRequire(name);

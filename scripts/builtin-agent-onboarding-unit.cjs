@@ -20,6 +20,8 @@ const { BUILTIN_CLI_AGENT_PROFILES } = require(path.join(ROOT, "app", "agent-ser
 const { DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME, DEFAULT_RUNTIME_ACCOUNTS } = require(path.join(ROOT, "app", "agent-service", "runtime-account.js"));
 const { createAgentService, PROTOCOL_VERSION } = require(path.join(ROOT, "app", "agent-service", "server.js"));
 const { readClientToken, requestService } = require(path.join(ROOT, "app", "agent-service", "client.js"));
+const { SOUL, USER, HEARTBEAT } = require("../app/agent-service/data/agent-document-templates.json");
+const { isRuntimeAvailable } = require("../app/runtime-availability");
 
 const spec = (runtime) => BUILTIN_CLI_AGENT_PROFILES.find((entry) => entry.runtime === runtime);
 const account = (runtime) => DEFAULT_NATIVE_RUNTIME_ACCOUNT_ID_BY_RUNTIME[runtime];
@@ -34,7 +36,8 @@ function fixture({ detect = false } = {}) {
     profileRoot: path.join(root, "profile"), cacheRoot: path.join(root, "cache") });
   // Mutated by the test: the Service reads it on every request.
   const installed = [];
-  const value = { root, paths, installed, service: null };
+  const configStore = require("../app/core/config-store").createConfigStore(path.join(root, "config.json"));
+  const value = { root, paths, installed, configStore, service: null };
   let detection = { builtinCliInstalledAccountIds: installed };
   if (detect) {
     const home = path.join(root, "home");
@@ -44,7 +47,7 @@ function fixture({ detect = false } = {}) {
     detection = { parentEnv: { PATH: path.join(root, "bin") }, runtimeStorageHomedir: () => home };
   }
   value.start = async (version) => {
-    value.service = createAgentService({ paths, version, builtinCliProfiles: true, ...detection });
+    value.service = createAgentService({ paths, version, browserConfigStore: configStore, systemLocale: "zh-Hans", builtinCliProfiles: true, ...detection });
     await value.service.start();
     // As the desktop app applies it on every start: new installs bind each Agent to every connected CLI.
     const config = value.service.nativeRuntimeConfig.read();
@@ -57,15 +60,20 @@ function fixture({ detect = false } = {}) {
     value.call("agent.builtin.ensure", { runtimeAccountIds, locale });
   value.sessions = (profileId) => value.service.chatSessionStore.listSessions()
     .filter((session) => session.profileId === profileId);
+  value.assertTemplates = (id, locale) => {
+    const dir = path.join(paths.agentsDir, id);
+    assert.equal(fs.readFileSync(path.join(dir, "SOUL.md"), "utf8"), SOUL[locale].join("\n"));
+    assert.equal(fs.readFileSync(path.join(dir, "memory-workspace", "USER.md"), "utf8"), USER[locale].join("\n"));
+    assert.equal(fs.readFileSync(path.join(dir, "HEARTBEAT.md"), "utf8"), HEARTBEAT[locale].join("\n"));
+  };
   value.greeting = (profileId) => {
     const sessions = value.sessions(profileId);
     assert.equal(sessions.length, 1);
     return value.service.transcriptStore.listEvents(profileId, sessions[0].id).find((event) => event.id === "agent-greeting") || null;
   };
-  // An Agent made in Agents -> New, which starts on the built-in harness.
-  value.create = async (name) => (await value.call("agent.create", { operationId: `create-${name}`, backendId: "shoggoth",
-    name, defaultCwd: null, createdAt: Date.now() })).profile;
-  // Makes a connected CLI the Agent's default runtime, as the create dialog does.
+  value.create = async (name, initialModel) => (await value.call("agent.create", { operationId: `create-${name}`, backendId: "shoggoth",
+    name, defaultCwd: null, createdAt: Date.now(), ...(initialModel ? { initialModel } : {}) })).profile;
+  // Change the default runtime after creation.
   value.useCli = async (profileId, runtimeAccountId) => {
     const state = await value.call("agent.binding.sync", { profileId, runtimeAccountIds: [runtimeAccountId] });
     const binding = state.bindings.find((entry) => entry.runtimeAccountId === runtimeAccountId);
@@ -83,18 +91,29 @@ async function closeFixture(value) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+function assertBuiltinGreeting(f, profileId) {
+  const { name } = f.service.productStore.getAgentProfile(profileId);
+  const bubbles = f.greeting(profileId).content.text.split("\n\n");
+  assert.equal(bubbles.length, 5);
+  assert.equal(bubbles[0], `你好，我是 ${name}，很高兴认识你 👋`);
+  assert.match(bubbles[2], /灵感便签/u);
+  assert.equal(bubbles[3], `对了，${name} 是我的默认名字。点开上方的头像，再点一下名字就能改。`);
+  assert.equal(bubbles[4], "那我该怎么称呼你呢？");
+}
+
 test("fresh install greets the default Agent and creates CLI Agents on first connection", async () => {
   const f = fixture();
   try {
     await f.start("onboarding-fresh");
     assert.equal(f.service.productStore.getAgentProfile(spec("grok-build").id), null);
     const first = await f.ensure();
+    f.assertTemplates(DEFAULT_AGENT_PROFILE_ID, "zh-CN");
     assert.deepEqual(first, { createdProfileIds: [], greetedProfileIds: [DEFAULT_AGENT_PROFILE_ID] });
     const greeting = f.greeting(DEFAULT_AGENT_PROFILE_ID);
     assert.equal(greeting.kind, "assistant");
     assert.equal(greeting.runId, null);
     assert.equal(greeting.contextExcluded, false, "the greeting is part of the next turn's model context");
-    assert.match(greeting.content.text, /^你好，我是 .+，你的内置 AI 助理。/u);
+    assertBuiltinGreeting(f, DEFAULT_AGENT_PROFILE_ID);
 
     // Grok installed later and connected: its Agent appears with a greeting.
     f.installed.push(account("grok-build"));
@@ -103,7 +122,7 @@ test("fresh install greets the default Agent and creates CLI Agents on first con
     const grok = f.service.productStore.getAgentProfile(spec("grok-build").id);
     assert.equal(grok.enabled, true);
     assert.equal(grok.name, "Grok");
-    assert.match(f.greeting(grok.id).content.text, /^你好，我是 Grok，由你本机的 Grok 驱动。/u);
+    assertBuiltinGreeting(f, grok.id);
     assert.equal(f.service.agentDefinitionStore.get(grok.id).documents.IDENTITY.match(/^- Name: (.+)$/mu)?.[1], "Grok");
     assert.deepEqual(await f.ensure(), { createdProfileIds: [], greetedProfileIds: [] }, "ensure is idempotent");
 
@@ -113,15 +132,57 @@ test("fresh install greets the default Agent and creates CLI Agents on first con
     assert.equal(f.service.productStore.getAgentProfile(spec("pi").id), null);
     const connected = await f.ensure(ALL_CLI_ACCOUNTS, "en");
     assert.deepEqual(connected.createdProfileIds, [spec("pi").id]);
-    assert.match(f.greeting(spec("pi").id).content.text, /^Hi, I'm Pi, powered by Pi on this Mac\./u);
+    f.assertTemplates(spec("pi").id, "en");
+    f.assertTemplates(grok.id, "zh-CN");
+    const pi = f.greeting(spec("pi").id).content.text.split("\n\n");
+    assert.equal(pi[0], "Hi, I'm Pi. Nice to meet you 👋");
+    assert.match(pi[3], /Pi is my default name/u);
 
     f.installed.push(account("codex"));
     const codex = spec("codex");
     assert.deepEqual((await f.ensure()).createdProfileIds, [codex.id]);
-    assert.match(f.greeting(codex.id).content.text, /^你好，我是 Codex，由你本机的 Codex 驱动。/u);
+    assertBuiltinGreeting(f, codex.id);
   } finally {
     await closeFixture(f);
   }
+});
+
+test("each built-in uses its own name even when its runtime changes, and skips the hint if renamed", async () => {
+  const f = fixture();
+  try {
+    const installed = BUILTIN_CLI_AGENT_PROFILES.filter(entry => isRuntimeAvailable(entry.runtime));
+    f.installed.push(...installed.map(entry => account(entry.runtime)));
+    await f.start("onboarding-profile-names");
+    await f.useCli(spec("pi").id, account("codex"));
+    const main = f.service.productStore.getAgentProfile(DEFAULT_AGENT_PROFILE_ID);
+    await f.call("agent.update", { operationId: "rename-before-greeting", profileId: main.id, name: "小绘",
+      defaultCwd: main.defaultCwd, expectedUpdatedAt: main.updatedAt, createdAt: Date.now() });
+    await f.ensure();
+    for (const profile of installed) assertBuiltinGreeting(f, profile.id);
+    const renamed = f.greeting(main.id).content.text;
+    assert.equal(renamed.split("\n\n")[0], "嗨，我是小绘，你的新搭档 👋");
+    assert.doesNotMatch(renamed, /默认名字|Shoggoth/u);
+    assert.deepEqual((await f.ensure()).greetedProfileIds, []);
+  } finally { await closeFixture(f); }
+});
+
+test("a locale switch only affects documents of subsequently created Agents, including after an App update", async () => {
+  const f = fixture();
+  try {
+    f.configStore.write({ locale: "en" });
+    await f.start("first-version");
+    f.assertTemplates(DEFAULT_AGENT_PROFILE_ID, "en");
+    f.configStore.write({ locale: "zh-CN" });
+    const chinese = await f.create("Reader");
+    f.assertTemplates(chinese.id, "zh-CN");
+    f.assertTemplates(DEFAULT_AGENT_PROFILE_ID, "en");
+    await f.service.stop();
+    f.configStore.write({ locale: "en" });
+    await f.start("later-version");
+    f.assertTemplates(chinese.id, "zh-CN");
+    f.assertTemplates((await f.create("Writer")).id, "en");
+    f.assertTemplates(DEFAULT_AGENT_PROFILE_ID, "en");
+  } finally { await closeFixture(f); }
 });
 
 test("a deleted built-in Agent is never created again, also after restart", async () => {
@@ -155,8 +216,8 @@ test("Agents from an earlier install are not greeted when the record first appea
     await f.start("onboarding-upgrade-old");
     // The earlier version created the Agents and their sessions, but no record.
     const mine = await f.create("Mine");
-    await f.call("chat.session.create", { operationId: "mine-session", profileId: mine.id, workspace: null,
-      createdAt: Date.now() });
+    assert.equal(f.greeting(mine.id), null, "activation already provisioned exactly one main session");
+    f.assertTemplates(mine.id, "zh-CN");
     await f.service.stop();
     fs.rmSync(path.join(f.paths.stateDir, "builtin-agent-state.json"));
     await f.start("onboarding-upgrade-new");
@@ -189,15 +250,28 @@ test("a new Agent gets a default conversation on its chosen runtime and a first 
     f.installed.push(account("codex"));
     await f.start("onboarding-new-agent");
     await f.ensure();
-    const onCli = await f.create("CodeX");
+    // The dialog passes the selected model during creation. Simulate its
+    // catalog lookup without contacting a real CLI or account.
+    const selection = { runtimeAccountId: account("codex"), model: "fixture-model" };
+    f.service.profileServiceController.resolveCreationModel = async choice => {
+      assert.deepEqual(choice, selection);
+      return { runtimeAccountId: choice.runtimeAccountId, runtime: "codex", providerRef: null };
+    };
+    const onCli = await f.create("MyCodex", selection);
     const onHarness = await f.create("Helper");
-    assert.equal(f.sessions(onCli.id).length, 0, "creating an Agent alone adds no conversation");
-    const bindingId = await f.useCli(onCli.id, account("codex"));
+    assert.equal(f.greeting(onCli.id), null, "the main session is still waiting for its first greeting");
+    const bindingId = f.service.productStore.getAgentRuntimeBindings(onCli.id).bindings
+      .find(entry => entry.runtimeAccountId === account("codex")).id;
     const result = await f.ensure();
     assert.deepEqual(result.greetedProfileIds.toSorted(), [onCli.id, onHarness.id].toSorted());
     assert.equal(f.sessions(onCli.id)[0].runtimeBindingId, bindingId, "it runs on the runtime chosen when creating it");
-    assert.match(f.greeting(onCli.id).content.text, /^你好，我是 CodeX，由你本机的 Codex 驱动。/u);
-    assert.match(f.greeting(onHarness.id).content.text, /^你好，我是 Helper，你的 AI 助理。/u);
+    for (const profile of [onCli, onHarness]) {
+      const text = f.greeting(profile.id).content.text;
+      const bubbles = text.split("\n\n");
+      assert.equal(bubbles.length, 3);
+      assert.equal(bubbles[0], `嗨，我是 ${profile.name}，你的新搭档 👋`);
+      assert.doesNotMatch(text, /默认名字|Shoggoth/u);
+    }
     assert.deepEqual(await f.ensure(), { createdProfileIds: [], greetedProfileIds: [] }, "greeted only once");
     assert.equal(f.sessions(onCli.id).length, 1);
   } finally {
@@ -216,7 +290,7 @@ test("deleting the automation owner hands the Codex automations to the next Agen
     await f.call("agent.archive", { operationId: "delete-codex", profileId: codex.id,
       expectedUpdatedAt: codex.updatedAt, createdAt: Date.now() });
     assert.equal(await owner(), null, "with no Agent on the Codex CLI the automations are unavailable, not failing");
-    const created = await f.create("CodeX");
+    const created = await f.create("MyCodex");
     assert.equal(await owner(), null, "an Agent on the built-in harness does not qualify");
     await f.useCli(created.id, account("codex"));
     assert.equal(await owner(), created.id, "the new Codex CLI Agent takes over");

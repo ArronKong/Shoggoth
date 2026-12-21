@@ -59,7 +59,7 @@ class ProductHelpService {
     if (permission.effect === "deny" || !permission.enabled) {
       return { availability: "unavailable", reason: reason("TOOL_FORBIDDEN", locale) };
     }
-    if (this.getServiceStatus && ["cron", "kanban"].includes(tool.domain)) {
+    if (this.getServiceStatus && tool.domain === "cron") {
       const available = context.services?.domainAvailability?.[tool.domain]?.available;
       if (available === false) return { availability: "unavailable", reason: reason("TOOL_UNAVAILABLE", locale) };
       if (available !== true) return { availability: "unknown", reason: reason("SERVICE_STATE_UNKNOWN", locale) };
