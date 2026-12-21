@@ -1,6 +1,6 @@
 import { IconSearch } from "../../components/ActionIcons";
 import { measureTelemetry } from "../../lib/productTelemetry";
-import { endpointDefaults, providerOperationId } from "../../lib/shoggothProvider";
+import { providerOperationId } from "../../lib/shoggothProvider";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { CustomEndpoint, CustomEndpointInput, CustomEndpointsSnapshot } from "../../types";
@@ -81,11 +81,11 @@ export default function EndpointModal({
   const allowPrimaryRemoval = form?.allowPrimaryModelRemoval === true;
   const apiOptions = form?.apiOptions ?? [];
 
-  const autoSetup = controller.backend === "shoggoth" && !editing;
-  const [creationId] = useState(() => autoSetup ? providerOperationId("endpoint-create") : undefined);
   const [baseUrl, setBaseUrl] = useState(endpoint?.baseUrl ?? "");
+  const suggestion = editing ? undefined : controller.suggestCreationDefaults?.(baseUrl, snapshot.endpoints);
+  const autoSetup = suggestion !== undefined;
+  const [creationId] = useState(() => autoSetup ? providerOperationId("endpoint-create") : undefined);
   const [nameOverride, setName] = useState(endpoint?.name);
-  const suggestion = autoSetup ? endpointDefaults(baseUrl, snapshot.endpoints) : undefined;
   const name = nameOverride ?? suggestion?.name ?? "";
   const [id, setId] = useState(endpoint?.id ?? "");
   const [idTouched, setIdTouched] = useState(editing);

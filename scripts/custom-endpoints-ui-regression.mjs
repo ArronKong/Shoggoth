@@ -495,12 +495,13 @@ async function runUiRuntime() {
       const createRoot = ReactDomModule.createRoot ?? ReactDomModule.default?.createRoot;
       const ReactDomCore = await import("/node_modules/.vite/deps/react-dom.js");
       const flushSync = ReactDomCore.flushSync ?? ReactDomCore.default?.flushSync;
-      const [{ default: CustomEndpointsPanel }, { default: EndpointModal }, { UiProvider }, i18nModule] =
+      const [{ default: CustomEndpointsPanel }, { default: EndpointModal }, { UiProvider }, i18nModule, endpointController] =
         await Promise.all([
           import("/src/pages/models/CustomEndpointsPanel.tsx"),
           import("/src/pages/models/EndpointModal.tsx"),
           import("/src/components/ui.tsx"),
           import("/src/i18n/index.ts"),
+          import("/src/pages/models/endpoint-controller.ts"),
         ]);
       await i18nModule.default.changeLanguage("en");
 
@@ -728,7 +729,7 @@ async function runUiRuntime() {
         const state = snapshot([saved], { apiOptions: ["openai-responses"], firstModelIsDefault: false });
         let submitted;
         const controller = {
-          backend: "shoggoth",
+          ...endpointController.createShoggothEndpointController(),
           validate: async input => {
             const model = input.baseUrl.includes("other") ? "other" : "gpt-6.3-astra";
             return { ok: true, models: [model, "gpt-6.2-sol", "embedding"], suggestedModels: [model, "gpt-6.2-sol"] };

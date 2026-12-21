@@ -14,6 +14,10 @@ const {
   WorkRunCoordinator,
 } = require(path.join(ROOT, "app", "agent-service", "work-run-coordinator.js"));
 const {
+  ACTIVE_WORK_RUN_STATUSES,
+  TERMINAL_WORK_RUN_STATUSES,
+} = require(path.join(ROOT, "app", "agent-service", "work-run.js"));
+const {
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_MCP_TOOL_TIMEOUT_MS,
   DEFAULT_MCP_TOOL_TIMEOUT_SEC,
@@ -317,6 +321,7 @@ class FakeDispatcher {
   constructor(log, options = {}) {
     this.log = log;
     this.runs = new Map();
+    this.now = options.now ?? (() => 1_000);
     this.busy = options.busy === true;
     this.enqueueFailures = options.enqueueFailures || 0;
     this.canonicalWorkspace = options.canonicalWorkspace || null;
@@ -339,10 +344,17 @@ class FakeDispatcher {
       ...clone(input),
       workspace: input.workspace === null ? null : (this.canonicalWorkspace || input.workspace),
       status: "queued",
+      contextSnapshotId: null,
       runtimeSessionRef: null,
       runtimeTurnRef: null,
+      runtimeAttemptRef: null,
+      eventSeq: 1,
+      waitingRequestId: null,
+      startedAt: null,
+      finishedAt: null,
       resultSummary: null,
       errorCode: null,
+      retryOf: input.retryOf ?? null,
     };
     this.runs.set(run.id, run);
     return clone(run);
@@ -355,6 +367,8 @@ class FakeDispatcher {
     if (!run) throw codedError("WORK_RUN_NOT_FOUND");
     if (this.busy) return { disposition: "queued", reason: "PROFILE_ACTIVE_LIMIT", run: clone(run) };
     run.status = "starting";
+    run.eventSeq += 1;
+    run.startedAt = this.now();
     if (options && Object.prototype.hasOwnProperty.call(options, "contextSnapshotId")) {
       run.contextSnapshotId = options.contextSnapshotId;
     }
@@ -373,6 +387,10 @@ class FakeDispatcher {
     if (!run) throw codedError("WORK_RUN_NOT_FOUND");
     run.status = status;
     Object.assign(run, clone(patch));
+    const time = this.now();
+    run.eventSeq += 1;
+    run.startedAt ??= ACTIVE_WORK_RUN_STATUSES.has(status) ? time : null;
+    run.finishedAt = TERMINAL_WORK_RUN_STATUSES.has(status) ? Math.max(time, run.startedAt ?? time) : null;
     if (status !== "waiting_approval" && status !== "waiting_input") run.waitingRequestId = null;
     return clone(run);
   }
@@ -387,7 +405,7 @@ class FakeDispatcher {
       .filter((run) => !query.sourceId || run.sourceId === query.sourceId)
       .filter((run) => !query.status || run.status === query.status)
       .filter((run) => {
-        const active = ["starting", "running", "waiting_approval", "waiting_input"].includes(run.status);
+        const active = ACTIVE_WORK_RUN_STATUSES.has(run.status);
         return (!query.activeOnly || active) && (!query.liveOnly || active || run.status === "queued");
       })
       .map(clone);
