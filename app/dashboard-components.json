@@ -1,0 +1,47 @@
+{
+  "registryVersion": "1.0.0",
+  "components": {
+    "Metric": {
+      "props": { "source": ["tokens", "cost", "completed", "failed"] },
+      "description": "Today's total tokens, cost, successful tasks or failed tasks. Live, automatic label and unit. Once per source."
+    },
+    "TaskBoard": {
+      "props": {},
+      "description": "Today's success and failure counts with up to six agents ranked by completed tasks. Live, once."
+    },
+    "ActivityFeed": {
+      "props": { "filter": ["all", "cron", "inspiration"] },
+      "description": "Today's activity with live runs and approvals. Initial filter all, tasks (cron) or inspiration. Users can change filters, open details and load more. Once."
+    },
+    "Artifacts": {
+      "props": {},
+      "description": "Recent local and group output files. Click to reveal. Live, once."
+    },
+    "UsageTrend": {
+      "props": { "title": "title", "metric": ["tokens", "cost"] },
+      "description": "Live last seven days of usage. The user can switch metrics and inspect individual days. Once."
+    },
+    "Shortcuts": {
+      "props": { "title": "title", "targets": "targets" },
+      "description": "Opens selected app destinations."
+    },
+    "Checklist": {
+      "props": { "title": "title", "items": "items" },
+      "description": "Personal, locally checkable list with progress. Not connected to task execution."
+    },
+    "Note": {
+      "props": { "title": "title", "text": "text" },
+      "description": "Plain text with line breaks, e.g. a goal, memo, plan or reminder. No scheduled notifications."
+    },
+    "Table": {
+      "props": { "title": "title", "columns": "columns", "rows": "rows" },
+      "description": "Static user-provided data in a table. Not a live source."
+    }
+  },
+  "targets": ["chat", "inspirations", "cron", "agents", "token", "models", "skills", "connectors"],
+  "layouts": ["equal", "wide-left", "wide-right"],
+  "limits": {
+    "sections": 8, "cards": 16, "perRow": 3, "title": 48, "description": 120,
+    "text": 2000, "items": 24, "columns": 6, "rows": 30, "cell": 160
+  }
+}

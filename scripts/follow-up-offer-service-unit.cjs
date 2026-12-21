@@ -17,7 +17,19 @@ test("D4 starts with a fresh observation, recovers measured history and delivers
   assert.equal((await f.get()).priceHistory.lastAmount, 69_900);
   await f.tick("599");
   await f.restart("B");
-  const history = (await f.detail()).offer.history;
+  const { sessionKey, offer: { history } } = await f.detail();
+  const { validHistory } = require("../app/agent-service/follow-up-protocol");
+  const scoped = (await f.detail(undefined, sessionKey)).offer.history;
+  assert.deepEqual(scoped.points, [
+    { observedAt: f.time - 60_000, amount: 69_900 }, { observedAt: f.time, amount: 59_900 },
+  ]);
+  assert.equal(validHistory(scoped, true), true);
+  assert.equal(validHistory(scoped, false), false);
+  for (const points of [scoped.points.slice(1), [...scoped.points].reverse(),
+    scoped.points.map(p => ({ ...p, freshAt: p.observedAt })), scoped.points.map(p => ({ ...p, amount: p.amount + 1 }))]) {
+    assert.equal(validHistory({ ...scoped, points }, true), false);
+  }
+  await assert.rejects(f.detail(undefined, sessionKey + "-other"), { code: "WATCH_NOT_FOUND" });
   assert.deepEqual(history, { count: 2, firstAt: f.time - 60_000, lastAt: f.time, minAmount: 59_900, maxAmount: 69_900, lastAmount: 59_900 });
   await f.tick("475.50");
   assert.equal(f.reviews.length, 1);

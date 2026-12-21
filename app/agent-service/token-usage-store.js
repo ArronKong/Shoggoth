@@ -27,7 +27,7 @@ const MAX_MODEL_ROWS = 24;
 const MAX_AGENT_ROWS = 32;
 const MAX_MODEL_TIMELINE_ROWS = 240;
 const MAX_PROFILE_SCOPE_SIZE = 8192;
-const SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive"]);
+const SOURCES = new Set(["chat", "kanban", "cron", "inspiration", "compaction", "proactive", "watch"]);
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const USAGE_FIELDS = Object.freeze([
   "totalTokens", "inputTokens", "cachedInputTokens", "cacheWriteInputTokens",
@@ -538,7 +538,8 @@ class TokenUsageStore {
       if (estimated) estimatedCostEntries++;
       addParts(totals, parts);
       const date = timelineDate(record.createdAt, bucketRange);
-      mapRow(daily, date, () => ({ date, ...emptyParts() }), parts);
+      const day = mapRow(daily, date, () => ({ date, ...emptyParts() }), parts);
+      if (missing) day.missingCostEntries = (day.missingCostEntries ?? 0) + 1;
       const model = record.model || "unknown";
       const modelKey = `${model}\0${record.provider || ""}`;
       const modelRow = mapRow(byModel, modelKey, () => ({
@@ -570,7 +571,9 @@ class TokenUsageStore {
       const sessionKey = `${record.source}\0${record.sourceId}`;
       const session = bySession.get(sessionKey) || {
         key: `${scope.backendId}:${record.source}:${record.sourceId}`,
-        label: record.source === "chat" ? `${record.agentName} · Chat` : `${record.agentName} · ${record.source}`,
+        label: record.source === "chat" && record.sourceId === `dashboard-design:${record.profileId}`
+          ? `${record.agentName} · Dashboard`
+          : record.source === "chat" ? `${record.agentName} · Chat` : `${record.agentName} · ${record.source}`,
         sessionId: record.sourceId,
         agentId: record.agentId,
         model: record.model,

@@ -44,6 +44,9 @@
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.liquidButton svg:not([data-action-icon]) {
   stroke-width: 1.7;
 }
 

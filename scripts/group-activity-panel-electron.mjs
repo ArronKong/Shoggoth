@@ -84,6 +84,9 @@ const preview=(id:string)=>activity(id)?.querySelector<HTMLElement>('[data-chat-
 const activityDialog=()=>document.querySelector<HTMLElement>('[role="dialog"][data-modal-variant="activity"]');
 const interaction=(id:string)=>timeline()?.querySelector('[data-group-interaction="'+id+'"]')as HTMLElement;
 const rect=(element:Element)=>element.getBoundingClientRect();
+const bottomGap=()=>timeline().scrollHeight-timeline().clientHeight-timeline().scrollTop;
+const atBottom=()=>bottomGap()<=2;
+const jumpLatest=()=>document.querySelector<HTMLButtonElement>('[data-group-jump-latest]');
 const toBottom=async()=>{const list=timeline();list.scrollTop=list.scrollHeight;list.dispatchEvent(new Event('scroll',{bubbles:true}));await pause()};
 const reveal=async(element:Element)=>{
  const isVisible=()=>{const box=rect(element),header=rect(document.querySelector('.chat-header')!),composer=rect(document.querySelector('[data-chat-composer]')!);
@@ -98,7 +101,10 @@ const checkLayout=()=>{
  const list=timeline(),composer=document.querySelector('[data-chat-composer]')!,listRect=rect(list);
  equal(list.scrollHeight>list.clientHeight,true,'long history scrolls in the message viewport');
  equal(list.clientHeight>=96,true,'message stream retains reading space');
- equal(composer.closest('.chat-botdock')?.previousElementSibling===list,true,'activity stays within the shared message stream');
+ const blur=list.nextElementSibling;
+ equal(blur?.matches('.chat-thread-blur')&&blur.nextElementSibling===composer.closest('.chat-botdock'),
+   true,'the shared message viewport and its blur precede the composer');
+ equal(getComputedStyle(blur!).pointerEvents,'none','the scroll blur leaves the shared viewport interactive');
  equal(rect(composer).bottom<=innerHeight+1,true,'composer stays inside the window');
  equal(document.documentElement.scrollWidth<=innerWidth+1,true,'no horizontal overflow');
  const rows=Array.from(list.querySelectorAll('[data-group-execution],[data-group-interaction]'));
@@ -167,24 +173,39 @@ state.runActivityFixture=async()=>{
  equal(Math.round(rect(turn.querySelector('[role="status"] svg')!).top-rect(turn).top),14,'the group loader uses the approved top inset');
  equal(timeline().querySelectorAll('[data-group-stop-turn],button.chat-stop').length,0,'the timeline has no Stop action');
  equal(document.querySelectorAll('[data-chat-composer] button.chat-stop:not(:disabled)').length,1,'the composer offers one group Stop action');
+ await toBottom();
  view.activeTurns[0].draft='Current streamed answer — 同一气泡里的流式正文。';emitGroupChanged('g');
  await wait(()=>activity('alpha')?.querySelector('.chat-md')?.textContent?.includes('Current streamed answer'),'draft replaces the loading bubble');
  turn=activity('alpha');
  equal(Boolean(turn.querySelector('[role="status"] svg')),false,'the two-ball loader stops when the member starts streaming an answer');
  equal(timeline().querySelectorAll('[data-group-execution=alpha]').length,1,'draft and activity do not create duplicate member bubbles');
  equal(Boolean(activity('beta')),false,'approval does not add a second member execution bubble');
- await toBottom();view.activeTurns[0].draft+='\n\n'+('More streamed text. '.repeat(80));emitGroupChanged('g');
- await wait(()=>turn.closest('.chat-bubble')?.textContent?.includes('More streamed text.'),'streaming update rendered');await pause();
- equal(timeline().scrollHeight-timeline().clientHeight-timeline().scrollTop<=2,true,'new draft follows the bottom');
- const beforeToolReads=reads;view.activeTurns[0].activity={...data.initial.alpha,eventSeq:data.initial.alpha.eventSeq+1,tool:{...data.initial.alpha.tool,
+ await wait(atBottom,'short draft follows the bottom');
+ view.activeTurns[0].draft+='\n\n'+'More streamed text.\n\n'.repeat(36)+'Final paragraph of the streamed message.';
+ emitGroupChanged('g');
+ await wait(()=>turn.textContent?.includes('Final paragraph of the streamed message.'),'long streaming update rendered');
+ // The earlier approval is the first content in this reply, before Alpha's text.
+ const readingOffset=()=>{
+   const list=timeline(),fade=parseFloat(getComputedStyle(list).getPropertyValue('--chat-fade-top'));
+   const top=Math.max(rect(list).top+fade,rect(document.querySelector('.chat-header')!).bottom);
+   return rect(interaction('approval').querySelector('.chat-prompt')!).top-top;
+ };
+ const atReplyStart=()=>Math.abs(readingOffset()-24)<=1&&bottomGap()>80&&Boolean(jumpLatest());
+ await wait(atReplyStart,'long draft holds the first reply 24 px below the reading boundary');
+ view.activeTurns[0].activity={...data.initial.alpha,phase:'text',eventSeq:data.initial.alpha.eventSeq+1,tool:{...data.initial.alpha.tool,
    input:{...data.initial.alpha.tool.input,title:'New tool progress — '.repeat(24)}}};emitGroupChanged('g');
- await wait(()=>reads>beforeToolReads,'tool-only activity update received');await pause();
+ await wait(()=>activity('alpha')?.getAttribute('data-activity-phase')==='text','tool-only activity update rendered');
+ await pause();
  equal(Boolean(preview('alpha')),false,'a streamed reply has no duplicate activity preview');
- equal(timeline().scrollHeight-timeline().clientHeight-timeline().scrollTop<=2,true,'tool-only update follows the bottom');
+ equal(atReplyStart(),true,'tool-only activity does not move the opening out of view');
  timeline().scrollTop=0;timeline().dispatchEvent(new Event('scroll',{bubbles:true}));await pause();const readingTop=timeline().scrollTop;
  view.activeTurns[0].draft+=' Reader stays in history.';emitGroupChanged('g');
  await wait(()=>turn.closest('.chat-bubble')?.textContent?.includes('Reader stays in history.'),'new draft while reading history');await pause();
  equal(Math.abs(timeline().scrollTop-readingTop)<=1,true,'new activity does not pull the reader away from history');
+ jumpLatest()!.click();await wait(atBottom,'jump to latest resumes bottom follow');
+ view.activeTurns[0].draft+='\n\nFollow the reply after jumping.';emitGroupChanged('g');
+ await wait(()=>turn.textContent?.includes('Follow the reply after jumping.'),'new draft after jumping to latest');
+ await wait(atBottom,'new text continues following after the explicit jump');
  view.activeTurns[0].activity=data.initial.alpha;view.activeTurns[0].draft='Current streamed answer — 同一气泡里的流式正文。';emitGroupChanged('g');
  await wait(()=>activity('alpha')?.textContent?.trim()==='Current streamed answer — 同一气泡里的流式正文。','restore short fixture activity');
  turn=activity('alpha');
@@ -261,7 +282,8 @@ state.runActivityFixture=async()=>{
    await reveal(activity('alpha').closest('.chat-bubble')!);return{...checkLayout(),height:innerHeight};
  };
  state.snapshot={language,theme,...layout,executions:1,activityPreview:true,approvalVisible:true,
-   reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,writes,followedDraft:true,followedTools:true,preservedHistoryScroll:true};return state.snapshot;
+   reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,writes,followedShortDraft:true,
+   preservedReplyStart:true,resumedBottomFollow:true,preservedHistoryScroll:true};return state.snapshot;
 };
 state.runActivityTerminal=async()=>{
  const betaTool={...data.initial.alpha.tool,input:{title:'Verify Beta separately'}};

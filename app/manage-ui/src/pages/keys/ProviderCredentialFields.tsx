@@ -1,6 +1,9 @@
+import { IconCheck, IconClose, IconTrash } from "../../components/ActionIcons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import styles from "./KeysPanel.module.css";
+
+export { IconCheck, IconClose, IconTrash };
 
 export type EditableFieldValue = {
   value: string | null;
@@ -14,24 +17,6 @@ export type EditableFieldValue = {
 
 type ActionResult = boolean | void;
 type MaybeAsyncAction = Promise<ActionResult> | ActionResult;
-
-export function IconCheck() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m3.5 8.5 3 3 6-7" />
-    </svg>
-  );
-}
-
-export function IconClose() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
-      <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
-    </svg>
-  );
-}
 
 export function IconEye() {
   return (
@@ -50,16 +35,6 @@ export function IconEyeOff() {
       <path d="M6.4 4.3A6.6 6.6 0 0 1 8 4.1c4.1 0 6.5 3.9 6.5 3.9a12 12 0 0 1-2.2 2.6" />
       <path d="M4 5.4A11.8 11.8 0 0 0 1.5 8s2.4 3.9 6.5 3.9c1 0 1.9-.2 2.7-.6" />
       <path d="m2.6 2.6 10.8 10.8" />
-    </svg>
-  );
-}
-
-export function IconTrash() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor"
-      strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.8 4.4h10.4M6.4 4.4V3.2a.8.8 0 0 1 .8-.8h1.6a.8.8 0 0 1 .8.8v1.2" />
-      <path d="M4.4 4.4l.5 8a1 1 0 0 0 1 1h4.2a1 1 0 0 0 1-1l.5-8" />
     </svg>
   );
 }
@@ -126,16 +101,16 @@ export function ProviderSecretField({
           />
           <div className={styles.fieldIcons}>
             {onValidate && (
-              <button type="button" className={styles.iconBtn} disabled={busy || !editValue.trim()}
+              <button type="button" data-icon-button="" className={styles.iconBtn} disabled={busy || !editValue.trim()}
                 title={t("keys.validate")} aria-label={t("keys.validate")} onClick={onValidate}>
                 <IconPulse />
               </button>
             )}
-            <button type="button" className={styles.iconBtn} disabled={busy || !editValue.trim()}
+            <button type="button" data-icon-button="" className={styles.iconBtn} disabled={busy || !editValue.trim()}
               title={t("common.save")} aria-label={t("common.save")} onClick={onSave}>
               <IconCheck />
             </button>
-            <button type="button" className={styles.iconBtn} disabled={busy}
+            <button type="button" data-icon-button="" className={styles.iconBtn} disabled={busy}
               title={t("common.cancel")} aria-label={t("common.cancel")} onClick={onCancel}>
               <IconClose />
             </button>
@@ -158,7 +133,7 @@ export function ProviderSecretField({
           {secret.configured && (
             <div className={styles.fieldIcons}>
               {canReveal && (
-                <button type="button" className={styles.iconBtn} disabled={busy}
+                <button type="button" data-icon-button="" className={styles.iconBtn} disabled={busy}
                   title={revealedValue !== null ? t("keys.hide") : t("keys.reveal")}
                   aria-label={revealedValue !== null ? t("keys.hide") : t("keys.reveal")}
                   onClick={onReveal}>
@@ -166,7 +141,7 @@ export function ProviderSecretField({
                 </button>
               )}
               {canClear && (
-                <button type="button" className={styles.iconBtn} disabled={busy}
+                <button type="button" data-icon-button="" className={styles.iconBtn} disabled={busy}
                   title={clearLabel ?? t("keys.clear")} aria-label={clearLabel ?? t("keys.clear")}
                   onClick={onClear}>
                   <IconTrash />
@@ -359,11 +334,11 @@ export function ProviderCredentialFields({
                 }}
               />
               <div className={styles.fieldIcons}>
-                <button className={styles.iconBtn} disabled={isBusy || !baseEditValid}
+                <button data-icon-button="" className={styles.iconBtn} disabled={isBusy || !baseEditValid}
                   title={t("common.save")} aria-label={t("common.save")} onClick={() => void saveBaseUrl()}>
                   <IconCheck />
                 </button>
-                <button className={styles.iconBtn} disabled={isBusy}
+                <button data-icon-button="" className={styles.iconBtn} disabled={isBusy}
                   title={t("common.cancel")} aria-label={t("common.cancel")} onClick={cancelBaseEdit}>
                   <IconClose />
                 </button>
@@ -381,7 +356,7 @@ export function ProviderCredentialFields({
               </button>
               {capabilities.clearBaseUrl && (
                 <div className={styles.fieldIcons}>
-                  <button className={styles.iconBtn} disabled={isBusy}
+                  <button data-icon-button="" className={styles.iconBtn} disabled={isBusy}
                     title={t("keys.baseUrlReset")} aria-label={t("keys.baseUrlReset")}
                     onClick={() => void onClearBaseUrl()}>
                     <IconTrash />

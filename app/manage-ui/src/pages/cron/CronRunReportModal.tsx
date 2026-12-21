@@ -2,10 +2,12 @@
 // Dashboard 最近运行共用：标题行右侧有会话、重跑、编辑和关闭操作，下面是
 // 助理·时间·模型·耗时信息区（设计稿的 Provider 位按用户要求换成模型），再下面是
 // 可滚动的白色正文卡。
+import { IconPencil } from "../../components/ActionIcons";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { listCronJobs, runCronJob } from "../../api/client";
 import Modal from "../../components/Modal";
+import { SkeletonShape } from "../../components/Skeleton";
 import AgentAvatar from "../../components/AgentAvatar";
 import { useToast } from "../../components/ui";
 import { cronForceRunResumesPaused, useBackendCatalog } from "../../lib/backends";
@@ -16,6 +18,7 @@ import { fmtMs } from "../usage/charts";
 import { formatCronTime } from "./cronPresets";
 import { isCronMisfireSkipped } from "./runPresentation";
 import ManagedRunFiles from "../agents/ManagedRunFiles";
+import "../../components/ChatMarkdown.css";
 import styles from "./CronRunReportModal.module.css";
 
 // 图标与导航图标同一语言：1.2 描边、圆头圆角，32 盒子里约 14px 的字形。
@@ -25,19 +28,8 @@ function ChatGlyph() {
   return (
     <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
       <g {...ICON_STROKE}>
-        <path d="M9.5 15.25C9.5 12.627 11.627 10.5 14.25 10.5H17.75C20.373 10.5 22.5 12.627 22.5 15.25V16.75C22.5 19.373 20.373 21.5 17.75 21.5H9.5V15.25Z" />
+        <path d="M9.5 10.5H17.75C20.373 10.5 22.5 12.627 22.5 15.25V16.75C22.5 19.373 20.373 21.5 17.75 21.5H14.25C11.627 21.5 9.5 19.373 9.5 16.75Z" strokeLinejoin="miter" />
         <path d="M13 16H13.01M16 16H16.01M19 16H19.01" strokeWidth={2.4} />
-      </g>
-    </svg>
-  );
-}
-
-function EditGlyph() {
-  return (
-    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <g {...ICON_STROKE}>
-        <path d="M19.3 9.8L22.2 12.7L13.2 21.7L9.8 22.2L10.3 18.8Z" />
-        <path d="M17.4 11.7L20.3 14.6" />
       </g>
     </svg>
   );
@@ -82,7 +74,7 @@ function RerunButton({ jobId, backendId, onTriggered }: CronRerun & { backendId:
   };
 
   return (
-    <button type="button" className={`${styles.iconBtn} ${styles.rerunBtn}`} onClick={() => void rerun()}
+    <button type="button" data-icon-button="" className={`${styles.iconBtn} ${styles.rerunBtn}`} onClick={() => void rerun()}
       disabled={submitting} aria-busy={submitting || undefined} aria-label={label} title={label}>
       {submitting ? <span className="ui-activity-indicator" aria-hidden="true" /> : (
         <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -107,6 +99,7 @@ export default function CronRunReportModal({
   runId,
   agentName,
   run,
+  loading = false,
   model,
   children,
   onAskInChat,
@@ -125,6 +118,7 @@ export default function CronRunReportModal({
   runId?: string;
   agentName?: string;
   run?: Pick<CronRun, "status" | "summary" | "startedAt" | "finishedAt" | "durationMs" | "scheduleRecovery"> | null;
+  loading?: boolean;
   // 这次运行用的模型；页面负责回退（任务配置 / 默认模型文案），缺省显示「—」。
   model?: string;
   children: ReactNode;
@@ -157,7 +151,7 @@ export default function CronRunReportModal({
   const actions = (
     <>
       {!missedSchedule && chatAction && (
-        <button type="button" className={styles.iconBtn} onClick={chatAction}
+        <button type="button" data-icon-button="" className={styles.iconBtn} onClick={chatAction}
           aria-label={chatLabel} title={chatLabel}>
           <ChatGlyph />
         </button>
@@ -165,9 +159,9 @@ export default function CronRunReportModal({
       {failed && !missedSchedule && backendId && rerun?.jobId && (
         <RerunButton key={rerun.jobId} {...rerun} backendId={backendId} />
       )}
-      <button type="button" className={styles.iconBtn} onClick={onEdit} disabled={editDisabled}
+      <button type="button" data-icon-button="" className={styles.iconBtn} onClick={onEdit} disabled={editDisabled}
         aria-label={t("common.edit")} title={t("common.edit")}>
-        <EditGlyph />
+        <IconPencil size={20} />
       </button>
     </>
   );
@@ -218,12 +212,28 @@ export default function CronRunReportModal({
               {earlierMisses && ` · ${earlierMisses}`}
             </ReportNote>}
             {children}
-            {open && backendId && agentId && runId && <ManagedRunFiles backend={backendId} agentId={agentId} runId={runId} />}
+            {loading ? <ReportLoading expanded={(run?.summary?.length ?? 0) > 240} />
+              : open && backendId && agentId && runId && <ManagedRunFiles backend={backendId} agentId={agentId} runId={runId} />}
           </>
         )}
       </section>
     </Modal>
   );
+}
+
+function ReportLoading({ expanded }: { expanded: boolean }) {
+  const { t } = useTranslation();
+  return <div className={styles.loading} data-expanded={expanded} role="status" aria-busy="true">
+    <span className={styles.note}>{t("dashboard.fullTextLoading")}</span>
+    {Array.from({ length: expanded ? 7 : 1 }, (_, index) => (
+      <div key={index} className={styles.placeholder} aria-hidden="true">
+        <SkeletonShape style={{ width: "42%", height: "1.1em" }} />
+        <SkeletonShape />
+        <SkeletonShape style={{ width: "93%" }} />
+        <SkeletonShape style={{ width: "70%" }} />
+      </div>
+    ))}
+  </div>;
 }
 
 // 正文卡里的提示行：默认灰色说明；error 为红色错误原因。

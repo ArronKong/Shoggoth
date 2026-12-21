@@ -286,6 +286,7 @@ export async function installPreviewTransport(scene: Scene) {
       case "/__api/connectors/mcp/requests": return json({ items: id === "connector-secret" && !connectorResolved ? [secretRequest] : [] });
       case "/__api/connectors/mcp/approvals": return json({ generation: 1, items: id === "connector-approval" && !connectorResolved ? [approval] : [] });
       case "/__api/connectors/mcp/list": return json({ revision: 1, servers: [] });
+      case "/__api/connectors/mcp/watch-connect": return json({ items: [] });
       case "/__api/cron/jobs": {
         const job = cronJobs.find(item => item.id === params.get("id"));
         if (params.get("action") === "detail") return json({ job });
