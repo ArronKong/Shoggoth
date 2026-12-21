@@ -9814,11 +9814,13 @@ class WorkRunCoordinator {
     };
     const sameNativeRoute = !!previousRuntime && previousRuntime.bindingId === boundSession.runtimeBindingId
       && previousRuntime.runtime === profile.runtime && previousRuntime.runtimeAccountId === profile.runtimeAccountId;
+    const forkedDraftSession = !!boundSession?.forkSource && runtimeSessionIdOf(boundSession) === null;
     const allowRecentHistoryRestore = conversationTurn && command?.prompt !== "/compact"
       && this.getNativeRuntimeConfig()?.flags?.runtimeContextLifecycleV1 === true && !restorePolicy
       && typeof this.transcriptStore?.getIndexSnapshot === "function"
       && (preparedHandoff?.recentHistoryOnly === true
-        || (sameNativeRoute && ((directChat && !command.prompt.trim().startsWith("/")) || !completeCheckpoint())));
+        || (sameNativeRoute && ((directChat && !command.prompt.trim().startsWith("/")) || !completeCheckpoint()))
+        || (forkedDraftSession && !completeCheckpoint()));
     if (continuationRequest && !verifiedContinuation) {
       if (!allowRecentHistoryRestore) throw continuationUnavailable();
       verifiedContinuation = this.#prepareActionableContinuation(run, boundSession, command, continuationRequest);

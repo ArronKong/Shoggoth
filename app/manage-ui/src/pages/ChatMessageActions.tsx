@@ -3,9 +3,9 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChatPopupContainerContext } from "../components/ChatPopupContainerContext";
 import { IconClose, IconCopy, IconPin, IconTrash } from "../components/ActionIcons";
-import { IconQuote } from "./chatIcons";
+import { IconPencil, IconQuote } from "./chatIcons";
 
-export { IconCopy, IconPin, IconQuote, IconTrash };
+export { IconCopy, IconPencil, IconPin, IconQuote, IconTrash };
 
 // Temporarily hide message pinning in every chat view; keep saved pins for later.
 export const MESSAGE_PINNING_ENABLED = false;
@@ -17,6 +17,11 @@ export const MESSAGE_CONTINUATION_COPY_ENABLED = false;
 function IconFilter() {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
     <path d="M4 5h16l-6 8v6l-4-2v-4z" />
+  </svg>;
+}
+export function IconRegenerate() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M20 11A8 8 0 106.3 16.7M20 4v7h-7" />
   </svg>;
 }
 function IconTaskDetails() {
@@ -35,9 +40,11 @@ export function ChatTaskDetailsButton({ className, onOpen }: { className: string
 }
 
 /** The same bubble actions and keyboard behavior in direct and group chats. */
-export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuation, onQuote, quoteDisabled, onOpenTaskDetails, onPin, pinned, onDelete, extra }: {
+export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuation, onQuote, quoteDisabled, onEdit, editDisabled, onRegenerate, regenerateDisabled, onOpenTaskDetails, onPin, pinned, onDelete, extra }: {
   x: number; y: number; onClose(): void;
   onCopy?: () => void; onCopyContinuation?: () => void; onQuote?: () => void; quoteDisabled?: boolean;
+  onEdit?: () => void; editDisabled?: boolean;
+  onRegenerate?: () => void; regenerateDisabled?: boolean;
   onOpenTaskDetails?: () => void;
   onPin?: () => void; pinned?: boolean; onDelete?: () => void; extra?: ReactNode;
 }) {
@@ -45,7 +52,7 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
   const popupContainer = useContext(ChatPopupContainerContext);
   const deleteMessage = MESSAGE_DELETION_ENABLED ? onDelete : undefined;
   const copyContinuation = MESSAGE_CONTINUATION_COPY_ENABLED ? onCopyContinuation : undefined;
-  const hasActions = !!(onCopy || copyContinuation || onQuote || onOpenTaskDetails || extra || (MESSAGE_PINNING_ENABLED && onPin) || deleteMessage);
+  const hasActions = !!(onCopy || copyContinuation || onQuote || onEdit || onRegenerate || onOpenTaskDetails || extra || (MESSAGE_PINNING_ENABLED && onPin) || deleteMessage);
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose); closeRef.current = onClose;
   const [position, setPosition] = useState({ left: x, top: y });
@@ -95,6 +102,8 @@ export function ChatMessageContextMenu({ x, y, onClose, onCopy, onCopyContinuati
     }}>
       {onCopy && <button type="button" role="menuitem" className="chat-ctxmenu__item" onClick={() => select(onCopy)}><IconCopy /><span>{t("chat.copy")}</span></button>}
       {onQuote && <button type="button" role="menuitem" className="chat-ctxmenu__item" disabled={quoteDisabled} onClick={() => select(onQuote)}><IconQuote /><span>{t("chat.quote")}</span></button>}
+      {onEdit && <button type="button" role="menuitem" className="chat-ctxmenu__item" disabled={editDisabled} onClick={() => select(onEdit)}><IconPencil /><span>{t("chat.edit")}</span></button>}
+      {onRegenerate && <button type="button" role="menuitem" className="chat-ctxmenu__item" disabled={regenerateDisabled} onClick={() => select(onRegenerate)}><IconRegenerate /><span>{t("chat.regenerate")}</span></button>}
       {onOpenTaskDetails && <button type="button" role="menuitem" className="chat-ctxmenu__item" aria-haspopup="dialog" onClick={() => select(onOpenTaskDetails)}>
         <IconTaskDetails /><span>{t("backgroundTask.openDetails")}</span>
       </button>}
