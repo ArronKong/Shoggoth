@@ -63,6 +63,13 @@
   --skin-card-fg: #ffffff;
   --skin-card-border: #ffffff;
   --skin-shadow-card: 0px 8px 10px 0px rgba(0, 0, 0, 0.02);
+  --chat-composer-pad-right: 20px;
+  --chat-composer-pad-bottom: 8px;
+  --chat-send-size: 40px;
+  --chat-composer-bg:
+    linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 70.19%, rgba(255, 255, 255, 0.9) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.05) 0%, rgba(51, 51, 51, 0) 49.52%, rgba(102, 102, 102, 0) 100%),
+    #fff;
   --composer-fg: #000; /* composer toolbar icons + text — pure black per Figma */
   --skin-hairline: rgba(20, 24, 31, 0.08);
   --skin-gutter: 20px;
@@ -122,6 +129,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
     --skin-card-fg: #22252b;
     --skin-card-border: rgba(255, 255, 255, 0.06);
     --skin-shadow-card: 0px 8px 10px 0px rgba(0, 0, 0, 0.35);
+    --chat-composer-bg: var(--skin-card-fg);
     --composer-fg: #e4e6eb;
     --skin-hairline: rgba(255, 255, 255, 0.07);
     --skin-app-bg: linear-gradient(160deg, #16181d 0%, #0f1115 60%, #0c0e12 100%);
@@ -467,6 +475,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 
 /* ============================ conversation ============================ */
 .chat-conv {
+  --chat-fade-bottom: 179px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -915,9 +924,6 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   padding-right: 34px;
   overflow: hidden; /* 配合下面的 text-overflow:ellipsis——缺它则长模型名溢出盖住右侧 💡/🔧 */
   text-overflow: ellipsis;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238993a3' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 14px center;
 }
 .chat-pill--select:hover { background-color: var(--bg-hover); }
 
@@ -971,8 +977,52 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   to { opacity: 1; transform: translate(-50%, -50%); }
 }
 
-/* thread — full-height base layer; the floating header/composer docks overlay it,
-   so messages scroll continuously under the glass bars (top ↔ bottom). */
+/* Keep scroll-driven mask changes local to the viewport, off the message tree.
+   A thread with no overflow has an inactive timeline and stays clear. */
+@property --chat-top-strength { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --chat-bottom-strength { syntax: "<number>"; inherits: false; initial-value: 0; }
+@keyframes chat-mask-top { to { --chat-top-strength: 1; } }
+@keyframes chat-mask-bottom { to { --chat-bottom-strength: 1; } }
+@keyframes chat-blur-edge { from { opacity: 0; } to { opacity: 1; } }
+
+:has(> :is(.chat-thread, .chat-group-thread)) {
+  timeline-scope: --chat-scroll;
+  /* Match the history boundary tolerance, including fractional scroll offsets. */
+  --chat-edge-range: 32px;
+  --chat-top-range: 1px var(--chat-edge-range);
+  --chat-bottom-range: calc(100% - var(--chat-edge-range)) calc(100% - 1px);
+  @media (prefers-reduced-motion: reduce) { --chat-edge-range: 2px; }
+}
+
+/* The viewport and its blur share the same measured composer inset. Keep the
+   header/composer and jump pill above the effect and the scrollbar outside it. */
+.chat-thread,
+.chat-group-thread,
+.chat-thread-blur {
+  --chat-fade-top: 102px;
+  --chat-fade: 36px;
+  --chat-mask-size: min(29px, var(--chat-fade));
+}
+.scroll-blur.chat-thread-blur {
+  margin-block: calc(var(--chat-fade-top) - 18px) calc(var(--chat-fade-bottom) - 18px);
+  --blur-extent: min(calc(var(--blur-size) + 18px), 25% + 9px);
+}
+.scroll-blur.chat-thread-blur > span > span {
+  /* Allow the strongest layer to trail behind the curved dock edges. */
+  mask-image: linear-gradient(var(--toward),
+    transparent calc(var(--blur-from) * .8), #000 calc(var(--blur-to) * .8), #000 80%, transparent);
+}
+/* Fade each filter separately so the stack can still sample its backdrop. */
+:is(.chat-thread, .chat-group-thread) + .chat-thread-blur > span > span {
+  opacity: 0;
+  animation: chat-blur-edge linear both;
+  animation-timeline: --chat-scroll;
+  animation-range: var(--chat-top-range);
+}
+:is(.chat-thread, .chat-group-thread) + .chat-thread-blur > :last-child > span {
+  animation-direction: reverse;
+  animation-range: var(--chat-bottom-range);
+}
 .chat-thread,
 .chat-group-thread {
   position: absolute;
@@ -980,18 +1030,24 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   z-index: 1;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  /* Fade the stream out at BOTH ends so messages dissolve into the backdrop
-     instead of hard-cutting at the floating bars. Alpha
-     mask → theme-agnostic (no backdrop colour to match). --chat-fade-top / -bottom
-     are the header-bottom / input dock's content-top edges (measured from the conv top / bottom)
-     where content is ~fully gone; --chat-fade = the fade-band height at each end.
-     Bottom padding keeps the latest message and its footer above the fade at rest. */
-  --chat-fade: 36px;
-  --chat-fade-top: 102px;
-  --chat-fade-bottom: 179px;
-  /* The opaque right-hand strip keeps the native scrollbar outside the fade. */
-  -webkit-mask-image: linear-gradient(to bottom, transparent var(--chat-fade-top), #000 calc(var(--chat-fade-top) + var(--chat-fade)), #000 calc(100% - var(--chat-fade-bottom) - var(--chat-bottom-fade, var(--chat-fade))), transparent calc(100% - var(--chat-fade-bottom))), linear-gradient(#000, #000);
-          mask-image: linear-gradient(to bottom, transparent var(--chat-fade-top), #000 calc(var(--chat-fade-top) + var(--chat-fade)), #000 calc(100% - var(--chat-fade-bottom) - var(--chat-bottom-fade, var(--chat-fade))), transparent calc(100% - var(--chat-fade-bottom))), linear-gradient(#000, #000);
+  scroll-timeline: --chat-scroll block;
+  /* Keep the scroll duration explicit. A minified two-animation shorthand
+     can otherwise turn both ramps into zero-duration steps. */
+  animation-name: chat-mask-top, chat-mask-bottom;
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-direction: normal, reverse;
+  animation-fill-mode: both;
+  animation-timeline: --chat-scroll;
+  animation-range: var(--chat-top-range), var(--chat-bottom-range);
+  mask-image: linear-gradient(to bottom,
+    rgb(0 0 0 / calc(1 - var(--chat-top-strength))) calc(var(--chat-fade-top) - 9px),
+    rgb(0 0 0 / calc(1 - .58 * var(--chat-top-strength))) var(--chat-fade-top),
+    #000 calc(var(--chat-fade-top) + var(--chat-mask-size)),
+    #000 calc(100% - var(--chat-fade-bottom) - var(--chat-bottom-fade, var(--chat-mask-size))),
+    rgb(0 0 0 / calc(1 - .58 * var(--chat-bottom-strength))) calc(100% - var(--chat-fade-bottom)),
+    rgb(0 0 0 / calc(1 - var(--chat-bottom-strength))) calc(100% - var(--chat-fade-bottom) + 9px)
+  ), linear-gradient(#000, #000);
   -webkit-mask-size: 100% 100%, var(--ui-scrollbar-track-size) 100%;
           mask-size: 100% 100%, var(--ui-scrollbar-track-size) 100%;
   -webkit-mask-position: left top, right top;
@@ -1001,11 +1057,10 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 }
 .chat-thread {
   --chat-thread-tail-gap: 40px;
-  --chat-bottom-fade: 16px;
   --chat-thread-bottom: calc(var(--chat-fade-bottom) + var(--chat-thread-tail-gap));
 }
 @media (max-width: 640px) {
-  .chat-thread { --chat-fade-top: 86px; }
+  .chat-thread, .chat-group-thread, .chat-thread-blur { --chat-fade-top: 86px; }
 }
 .chat-thread__inner {
   display: flex;
@@ -1025,6 +1080,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   min-height: 0;
 }
 .chat-conv.is-board-split .chat-thread,
+.chat-conv.is-board-split .chat-thread-blur,
 .chat-conv.is-board-split .chat-botdock {
   right: 44%;
 }
@@ -1035,6 +1091,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 .chat-conv.is-board-split .chat-board-pane {
   left: 58%;
 }
+.chat-conv.is-board-dashboard .chat-thread-blur,
 .chat-conv.is-board-dashboard .chat-thread,
 .chat-conv.is-board-dashboard .chat-botdock {
   display: none;
@@ -1095,10 +1152,39 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 }
 .is-user .chat-bubble { background: #fae555; color: #000; border-radius: 24px 0 24px 24px; align-self: flex-end; --border-strong: rgba(0, 0, 0, 0.16); }
 .is-assistant .chat-bubble { background: var(--skin-bg-assistant); border-radius: 0 24px 24px 24px; }
+.chat-group__stack:has(> [data-agent-greeting]:only-child) { max-width: min(794px, 100%); }
+[data-agent-greeting] > .chat-bubble {
+  padding: 13px 20px;
+  font-size: 15px;
+  line-height: 25px;
+  text-wrap: balance;
+}
+.chat-group__stack:has(> [data-agent-greeting]:only-child) + .chat-group__footer { padding-left: 20px; }
+@media (max-width: 900px), (max-height: 740px) {
+  [data-agent-greeting] > .chat-bubble { padding: 10px 17px; font-size: 14px; line-height: 22px; }
+  .chat-group__stack:has(> [data-agent-greeting]:only-child) + .chat-group__footer { padding-left: 17px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes chat-greeting-arrive {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: none; }
+  }
+  [data-agent-greeting="opening"] > .chat-bubble {
+    animation: chat-greeting-arrive 260ms ease-out backwards;
+  }
+  [data-agent-greeting="opening"] > .chat-bubble:nth-child(2) { animation-delay: 230ms; }
+  [data-agent-greeting="opening"] > .chat-bubble:nth-child(3) { animation-delay: 460ms; }
+  [data-agent-greeting="opening"] > .chat-bubble:nth-child(4) { animation-delay: 690ms; }
+  [data-agent-greeting="opening"] > .chat-bubble:nth-child(5) { animation-delay: 920ms; }
+  .chat-group__stack:has(> [data-agent-greeting="opening"]) + .chat-group__footer {
+    animation: chat-greeting-arrive 200ms ease-out 920ms backwards;
+  }
+}
 /* markdown 容器回到正常排版——两种形态都要覆盖：定稿是 .chat-bubble.chat-md 同元素，
    流式 pending 气泡是 .chat-bubble > .chat-md 嵌套。嵌套层若不重置会继承气泡的
    pre-wrap，markdown-it 块级标签之间的换行符全被渲染成真实空行（流式行距爆炸）。 */
 .chat-bubble.chat-md, .chat-bubble .chat-md { white-space: normal; }
+.chat-bubble[data-watch-bubble] { box-sizing: border-box; width: min(100%, 572px); white-space: normal; }
 /* Keep history searchable/addressable without laying out every offscreen code
    block on open or on each stream update. Apply per bubble, not per group:
    delivery-only sessions can put hundreds of replies in a single group. Live
@@ -1279,22 +1365,16 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   position: relative; /* anchors the slash-command palette above the bar */
   min-height: 144px;
   margin: 10px var(--page-inset-right) 28px var(--skin-gutter);
-  padding: 14px 20px 8px 10px; /* top / right / bottom 8 / left 10 (per Figma) */
+  padding: 14px var(--chat-composer-pad-right) var(--chat-composer-pad-bottom) 10px;
   border-radius: 24px;
   border: 1px solid var(--skin-card-border);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 70.19%, rgba(255, 255, 255, 0.9) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.05) 0%, rgba(51, 51, 51, 0) 49.52%, rgba(102, 102, 102, 0) 100%),
-    #fff;
+  background: var(--chat-composer-bg);
   box-shadow: var(--skin-shadow-card);
 }
 .chat-composer:has(> :is(.chat-quote-bar, .chat-queue, .chat-att-row--pending)) { padding-top: 20px; }
 [data-chat-composer] > :is(.chat-quote-bar, .chat-queue, .chat-att-row--pending, .runtime-resume-notice) {
   margin-inline: var(--chat-composer-input-inset-start, 0px) var(--chat-composer-input-inset-end, 0px);
 }
-/* dark theme (driven by data-theme, was prefers-color-scheme) */
-:root[data-theme="dark"] .chat-composer { background: var(--skin-card-fg); } /* keep dark solid (light spec is white-based) */
-
 .chat-composer__input {
   /* Grow with the draft until the text area needs its own scrollbar. */
   display: block; width: 100%; resize: none; field-sizing: content;
@@ -1350,16 +1430,12 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   min-width: 72px;
   padding: 0 28px 0 12px;
   line-height: 1.2;
-  background-position: right 10px center;
 }
 /* model / thinking pills carry a leading icon (chip / brain) per Figma node 6377:264 */
 .chat-composer__bar .chat-pill--icon-label,
 .chat-composer__bar .chat-pill--think {
   field-sizing: content; /* auto-fit width to the selected text; max-width caps it */
   padding: 0 12px 0 32px; /* leading icon only — chevron removed */
-  background-repeat: no-repeat, no-repeat;
-  background-position: left 9px center, right 10px center;
-  background-size: 15px 15px, 0; /* 2nd layer = the dropdown chevron → hidden */
 }
 
 /* 模型菜单是 composer 里的浮层；绝对定位避免展开后挤压输入框布局。 */
@@ -1469,11 +1545,6 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
     width: auto;
   }
 }
-.chat-composer__bar .chat-pill--think {
-  background-image:
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.28' stroke-linecap='round' stroke-linejoin='round'><path d='M4.66699 9.33301C3.56243 9.33301 2.66699 10.2284 2.66699 11.333C2.66699 12.4376 3.56243 13.333 4.66699 13.333C4.90075 13.333 5.12514 13.2929 5.33366 13.2192'/><path d='M2.84226 10.4032C1.94918 9.97231 1.33301 9.05817 1.33301 8.00017C1.33301 7.19237 1.69216 6.46851 2.2595 5.97949'/><path d='M2.28035 5.92514C2.10327 5.6604 2 5.34209 2 4.99967C2 4.0792 2.74619 3.33301 3.66667 3.33301C4.04194 3.33301 4.38825 3.45703 4.66683 3.66634'/><path d='M4.82545 3.70989C4.72382 3.49444 4.66699 3.25369 4.66699 2.99967C4.66699 2.0792 5.41319 1.33301 6.33366 1.33301C7.25413 1.33301 8.00033 2.0792 8.00033 2.99967V13.333'/><path d='M5.33301 13.333C5.33301 14.0694 5.92996 14.6663 6.66634 14.6663C7.40274 14.6663 7.99967 14.0694 7.99967 13.333'/><path d='M8 4.66699C8 5.77156 8.8954 6.66699 10 6.66699'/><path d='M11.3337 9.33301C12.4383 9.33301 13.3337 10.2284 13.3337 11.333C13.3337 12.4376 12.4383 13.333 11.3337 13.333C11.0999 13.333 10.8755 13.2929 10.667 13.2192'/><path d='M13.1572 10.4032C14.0503 9.97231 14.6665 9.05817 14.6665 8.00017C14.6665 7.19237 14.3073 6.46851 13.74 5.97949'/><path d='M13.7195 5.92514C13.8965 5.6604 13.9998 5.34209 13.9998 4.99967C13.9998 4.0792 13.2536 3.33301 12.3331 3.33301C11.9579 3.33301 11.6115 3.45703 11.333 3.66634'/><path d='M8 2.99967C8 2.0792 8.7462 1.33301 9.66667 1.33301C10.5871 1.33301 11.3333 2.0792 11.3333 2.99967C11.3333 3.25369 11.2765 3.49444 11.1749 3.70989'/><path d='M10.6667 13.333C10.6667 14.0694 10.0697 14.6663 9.33333 14.6663C8.59693 14.6663 8 14.0694 8 13.333'/></svg>"),
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238993a3' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-}
 /* 💡 / 🔧 composer toggles read neutral (not accent pink) per Figma */
 .chat-composer__left > .chat-iconbtn.is-active {
   background: var(--bg-hover);
@@ -1481,16 +1552,9 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 }
 /* composer toolbar: all default text + icons pure black (Figma node 6377:264) */
 .chat-composer__bar .chat-pill,
-.chat-composer__bar .chat-iconbtn {
+.chat-composer__bar .chat-iconbtn:where(:not(.chat-send)) {
   color: var(--composer-fg);
 }
-/* dark theme (driven by data-theme, was prefers-color-scheme) */
-/* dark: the legacy brain select icon is baked into a data-URI. */
-  :root[data-theme="dark"] .chat-composer__bar .chat-pill--think {
-    background-image:
-      url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 16 16' fill='none' stroke='%23e4e6eb' stroke-width='1.28' stroke-linecap='round' stroke-linejoin='round'><path d='M4.66699 9.33301C3.56243 9.33301 2.66699 10.2284 2.66699 11.333C2.66699 12.4376 3.56243 13.333 4.66699 13.333C4.90075 13.333 5.12514 13.2929 5.33366 13.2192'/><path d='M2.84226 10.4032C1.94918 9.97231 1.33301 9.05817 1.33301 8.00017C1.33301 7.19237 1.69216 6.46851 2.2595 5.97949'/><path d='M2.28035 5.92514C2.10327 5.6604 2 5.34209 2 4.99967C2 4.0792 2.74619 3.33301 3.66667 3.33301C4.04194 3.33301 4.38825 3.45703 4.66683 3.66634'/><path d='M4.82545 3.70989C4.72382 3.49444 4.66699 3.25369 4.66699 2.99967C4.66699 2.0792 5.41319 1.33301 6.33366 1.33301C7.25413 1.33301 8.00033 2.0792 8.00033 2.99967V13.333'/><path d='M5.33301 13.333C5.33301 14.0694 5.92996 14.6663 6.66634 14.6663C7.40274 14.6663 7.99967 14.0694 7.99967 13.333'/><path d='M8 4.66699C8 5.77156 8.8954 6.66699 10 6.66699'/><path d='M11.3337 9.33301C12.4383 9.33301 13.3337 10.2284 13.3337 11.333C13.3337 12.4376 12.4383 13.333 11.3337 13.333C11.0999 13.333 10.8755 13.2929 10.667 13.2192'/><path d='M13.1572 10.4032C14.0503 9.97231 14.6665 9.05817 14.6665 8.00017C14.6665 7.19237 14.3073 6.46851 13.74 5.97949'/><path d='M13.7195 5.92514C13.8965 5.6604 13.9998 5.34209 13.9998 4.99967C13.9998 4.0792 13.2536 3.33301 12.3331 3.33301C11.9579 3.33301 11.6115 3.45703 11.333 3.66634'/><path d='M8 2.99967C8 2.0792 8.7462 1.33301 9.66667 1.33301C10.5871 1.33301 11.3333 2.0792 11.3333 2.99967C11.3333 3.25369 11.2765 3.49444 11.1749 3.70989'/><path d='M10.6667 13.333C10.6667 14.0694 10.0697 14.6663 9.33333 14.6663C8.59693 14.6663 8 14.0694 8 13.333'/></svg>"),
-      url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%238993a3' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-  }
 
 /* hide thread messages peeking above the floating header (Figma shows plain bg there) */
 .chat-conv::before {
@@ -1523,7 +1587,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 .chat-iconbtn.is-active { background: var(--accent-subtle); color: var(--accent); }
 .chat-iconbtn svg { width: 18px; height: 18px; }
 .chat-send {
-  width: 40px; min-width: 40px; height: 40px; padding: 0;
+  width: var(--chat-send-size); min-width: var(--chat-send-size); height: var(--chat-send-size); padding: 0;
   border-radius: 999px; background: #ffef84; color: #000; /* active = nav-bar yellow */
 }
 .chat-send:hover:not(:disabled) { background: #ffe96b; color: #000; }
@@ -1778,7 +1842,7 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
 .chat-group:hover .chat-response-model { opacity: 1; }
 .chat-group:focus-within .chat-copybtn { opacity: 1; transition: background 120ms ease, color 120ms ease; }
 .chat-group:focus-within .chat-response-model { opacity: 1; transition: none; }
-.chat-copybtn:hover { background: var(--bg-hover); color: var(--chat-text); }
+.chat-copybtn:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-hover); color: var(--chat-text); }
 .chat-copybtn svg { width: 14px; height: 14px; }
 .chat-copybtn.is-pinned { color: var(--accent); opacity: 1; }
 
@@ -1833,7 +1897,6 @@ body[data-immersive] .chat-surface[data-chat-context-positioner] {
   line-height: 1;
   cursor: pointer;
 }
-.chat-pinbar__x { font-size: 16px; }
 .chat-pinbar__nav button:disabled { opacity: 0.3; cursor: default; }
 .chat-pinbar__nav button:hover:not(:disabled),
 .chat-pinbar__x:hover,
@@ -2030,10 +2093,8 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
   background: rgba(0, 0, 0, 0.8);
   cursor: zoom-out;
 }
-.chat-lightbox__close {
+.chat-lightbox__close, .chat-lightbox__nav {
   position: absolute;
-  top: 20px;
-  right: 20px;
   z-index: 1;
   display: grid;
   place-items: center;
@@ -2048,8 +2109,27 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
   line-height: 1;
   cursor: pointer;
 }
-.chat-lightbox__close:hover { background: rgba(0, 0, 0, 0.85); }
-.chat-lightbox__close:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.chat-lightbox__close { top: 20px; right: 20px; }
+.chat-lightbox__nav { top: 50%; transform: translateY(-50%); }
+.chat-lightbox__nav.is-prev { left: 20px; }
+.chat-lightbox__nav.is-next { right: 20px; }
+.chat-lightbox__close:hover, .chat-lightbox__nav:hover { background: rgba(0, 0, 0, 0.85); }
+.chat-lightbox__close:focus-visible, .chat-lightbox__nav:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.chat-lightbox__count {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  cursor: default;
+  user-select: none;
+}
 /* 视频按**实际尺寸**播放（不主动放大——小片子放大只会糊），大视频由 max-* 收进
    视口。要更大就用原生控件里的全屏按钮，走系统全屏。 */
 .chat-lightbox__video {
@@ -2110,6 +2190,7 @@ body[data-immersive] .chat-ctxmenu.ui-floating-surface { color-scheme: dark; }
     overflow: hidden auto;
     scrollbar-gutter: stable;
   }
+  .chat-conv:has(.chat-botdock > [data-mcp-connection-requests]) .chat-thread-blur { --blur-size: 16px; }
   .chat-conv:has(.chat-botdock > [data-mcp-connection-requests]) .chat-thread {
     --chat-fade: 16px;
     --chat-bottom-fade: 8px;

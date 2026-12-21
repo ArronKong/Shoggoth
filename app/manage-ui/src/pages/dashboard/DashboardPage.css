@@ -20,8 +20,9 @@
   scrollbar-gutter: stable;
 }
 
-/* 页头（margin 24 / 标题 32 / 副标题 16）已升为全站页头规格，见 manage-skin.css
-   的 .management-page .page-head*——本页三条同值覆盖删除，页头改样式只改那一处。 */
+/* Custom titles can contain a single long word. Keep both title and actions in the viewport. */
+.dashboard-page .page-head-titles { max-width: 100%; overflow-wrap: anywhere; }
+.dashboard-page .page-head-actions { max-width: 100%; }
 
 /* —— KPI 卡（照设计 4 张 2:2:1:1，Figma 6941:441-463：白卡圆角 16、高 140、卡间距 8）；
       卡内标签左上，大数值贴底，副行与数值基线并排。 —— */

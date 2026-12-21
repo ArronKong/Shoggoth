@@ -14,6 +14,8 @@ export function useVoicePreview(action: 'voiceTest' | 'realtimeTest', zh: boolea
     pending.current = undefined;
   };
   useEffect(() => cancel, [action]);
+  // Settings tabs stay mounted while the language changes in General.
+  useEffect(reset, [zh]);
   useEffect(() => {
     const audio = player.current;
     if (!sample || !audio) return;

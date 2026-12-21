@@ -99,7 +99,71 @@ async function verifyLiveSourceBindings() {
   console.log("PASS live binding validation, concurrent readers, falsy JSON, in-flight revision change and removal");
 }
 
+async function verifyCardDelivery() {
+  const { PageController } = require("../app/agent-service/page-controller");
+  const events = new Map();
+  const store = new ShoggothPageStore({ compiler: {
+    compile: async source => ({ ok: true, compiledJs: source, metadata: { title: "Saved page" }, durationMs: 5 }),
+  } });
+  const run = { id: "current", profileId: "owner" };
+  const session = { profileId: "owner", id: "transcript", sessionKey: "new-chat" };
+  let streamError;
+  const controller = new PageController({
+    store, workDispatcher: { getRun: () => run }, chatSessionStore: { getSession: () => session },
+    transcriptStore: {
+      getEvent: (_profileId, _sessionId, id) => events.get(id),
+      appendEvent(event) { assert.ok(!events.has(event.id)); events.set(event.id, event); return event; },
+    },
+    coordinator: {
+      getRunSessionKey: () => session.sessionKey,
+      publishNativePageArtifact() {
+        if (streamError) throw Object.assign(new Error(streamError), { code: streamError });
+      },
+    },
+  });
+  const scope = { runId: run.id, assertCurrent() {} };
+  const auth = () => ({ profileId: run.profileId, callId: crypto.randomUUID() });
+  try {
+    const author = auth();
+    const original = await controller.writePage({ source: "original" }, author, scope);
+    const { pageId } = original;
+    const sender = auth();
+    streamError = "RUN_EVENT_STREAM_CLOSED";
+    const delivered = await controller.sendPage({ pageId }, sender, scope);
+    assert.equal(delivered.publishedInChat, true);
+    assert.equal(delivered.liveDelivery, false);
+    streamError = undefined;
+    await controller.writePage({ pageId, source: "revision" }, auth(), scope);
+    assert.deepEqual(await controller.writePage({ source: "original" }, author, scope), original);
+    assert.deepEqual((await controller.sendPage({ pageId }, sender, scope)).part, delivered.part);
+    assert.equal(events.size, 3, "pending receipts reuse the original transcript events");
+    assert.equal((await store.getPage(pageId)).revision, 2);
+    await assert.rejects(controller.sendPage({ pageId }, auth(), null), { code: "PAGE_SCOPE_MISMATCH" });
+
+    const foreign = { pageId: "shoggoth-runtime-report" };
+    await store.savePage({ id: foreign.pageId, profileId: "other", source: "private revision of an example" });
+    await assert.rejects(controller.sendPage(foreign, auth(), scope), { code: "PAGE_SCOPE_MISMATCH" });
+    await assert.rejects(controller.readPage(foreign, auth(), scope), { code: "PAGE_SCOPE_MISMATCH" });
+    await assert.rejects(controller.writePage({ ...foreign, source: "overwrite" }, auth(), scope), { code: "PAGE_SCOPE_MISMATCH" });
+    await assert.rejects(store.attachAsset(foreign.pageId, "image", "data", "owner"), { code: "PAGE_SCOPE_MISMATCH" });
+    for (let n = 0; n < 22; n++) await store.savePage({ id: "older-" + n, profileId: "owner", source: "old" });
+    const first = await controller.readPage({}, auth(), scope);
+    assert.equal(first.hasMore, true);
+    assert.equal(first.nextOffset, 20);
+    const last = await controller.readPage({ offset: first.nextOffset }, auth(), scope);
+    assert.equal(last.hasMore, false);
+    const ids = [...first.pages, ...last.pages].map(p => p.pageId);
+    assert.ok(!ids.includes(foreign.pageId));
+    assert.equal(new Set(ids.filter(id => id.startsWith("older-"))).size, 22);
+    streamError = "RUN_EVENT_SECRET_REJECTED";
+    await assert.rejects(controller.sendPage({ pageId }, sender, scope), { code: streamError });
+    assert.equal(events.size, 3);
+  } finally { await controller.close(); }
+  console.log("PASS page_send history pagination, private ownership, lost stream and pending publication recovery");
+}
+
 async function main() {
+  await verifyCardDelivery();
   await verifyRevisionStorage();
   await verifyLiveSourceBindings();
   const store = new ShoggothPageStore();

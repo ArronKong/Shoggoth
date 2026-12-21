@@ -188,10 +188,17 @@ test("group Cron uses shared silence and duplicate rules and delivers only to it
   assert.ok((await sessionList()).sessions.every(item => item.sessionKey !== sessionKey));
   await assert.rejects(ipc("chat.history", { sessionKey, cursor: null, limit: 30 }),
     { code: "CHAT_SESSION_NOT_FOUND" });
+  await assert.rejects(ipc("chat.history", { sessionKey, cronReportRunId: homepageRun.id, cursor: null, limit: 30 }),
+    { code: "CHAT_SESSION_NOT_FOUND" });
   const search = await ipc("chat.search", { profileId: profile.id, query: "例行核对完成", limit: 20 });
   assert.deepEqual(search.results, []);
   const audit = await ipc("chat.history", { sessionKey, auditRunId: homepageRun.id, cursor: null, limit: 30 });
   assert.ok(audit.messages.some(item => JSON.stringify(item).includes(homepageReport)), "retain the exact Cron audit");
+  const hidden = service.transcriptStore.listEvents(profile.id, session.id, { runId: homepageRun.id })
+    .find(item => item.kind === "user");
+  await assert.rejects(ipc("background.chat.start", { sessionKey, operationId: id(), message: "Why?",
+    selectedText: args.prompt, selection: { eventId: hidden.id, part: 0, start: 0, end: args.prompt.length } }),
+  { code: "BACKGROUND_TASK_SOURCE_REQUIRED" }, "group Cron can only be quoted from the member's published group reply");
   const homepageEvents = (await ipc("events.subscribe", { afterSeq: beforeHomepage })).events;
   assert.ok(!homepageEvents.some(event => event.type === "federation.chat.terminal" && event.payload.runId === homepageRun.id));
   assert.equal((await ipc("cron.job.get", { jobId })).job.deliveryTarget, "group");
