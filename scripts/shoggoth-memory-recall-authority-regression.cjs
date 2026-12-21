@@ -38,12 +38,15 @@ test("prefix evidence survives appends and rejects rewrites, glued text and brok
 });
 
 test("one fresh file sync serves both trigger reads, never general search or changed files", { timeout: 60000 }, async t => {
-  // Keep watcher-triggered background syncs out of the foreground receipt counts.
+  // Exercise receipt admission with explicit syncs. Native search can
+  // independently schedule an on-search refresh of a dirty manager.
   const f = await fixture(t, {
-    memorySearch: { sources: ["memory"], rememberAcrossConversations: false, sync: { watch: false } },
+    memorySearch: { sources: ["memory"], rememberAcrossConversations: false,
+      sync: { watch: false, onSearch: false, onSessionStart: false } },
   });
   await f.saveUser(FACT);
   const index = f.owner.host(A).searchIndex;
+  index.backgroundSync = false;
   await index.sync();
   const signal = new AbortController().signal;
   const prepare = async (scope = signal) => index.prepareTriggerRead(scope, await f.owner.withAsyncMemoryReadView(A, scope, v => v.retainProof()));
