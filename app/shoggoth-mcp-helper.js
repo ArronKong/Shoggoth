@@ -16,6 +16,7 @@ const {
 } = require("./agent-service/federation-mcp-auth");
 const {
   MCP_PRODUCT_TOOL_DEFINITIONS,
+  CARD_RUN_TOOL_DEFINITIONS,
   PUBLIC_MESSAGES: MCP_PRODUCT_PUBLIC_MESSAGES,
   explainMcpProductToolArguments,
   isNativeOnlyMcpTool,
@@ -25,7 +26,7 @@ const { SECRET_MESSAGES: SECRET_PUBLIC_MESSAGES } = require("./core/chat-secret-
 const { groupManagementRequest } = require("./agent-service/group-chat-agent-tools");
 const { PRODUCT_CONFIRMATION_META, productConfirmationIdentity } = require("./agent-service/cron-approval-policy");
 const {
-  SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS,
+  SHOGGOTH_NATIVE_MCP_INSTRUCTIONS,
   SHOGGOTH_EXTERNAL_PRODUCT_DEVELOPER_INSTRUCTIONS,
   productToolRisk,
 } = require("./agent-service/product-capability-manifest");
@@ -841,6 +842,48 @@ function jsonRpcResult(id, result) {
   return { jsonrpc: "2.0", id, result };
 }
 
+// Search and page reads must agree for text-only and structured MCP clients.
+// Measure both copies, JSON escaping, the actual request ID and the JSONL LF.
+function boundedJsonToolResult(id, value) {
+  const response = jsonRpcResult(id, { content: [{ type: "text", text: JSON.stringify(value) }],
+    structuredContent: value, isError: false });
+  return Buffer.byteLength(JSON.stringify(response), "utf8") + 1 <= MCP_MAX_FRAME_BYTES ? response : null;
+}
+
+function productToolSearchResponse(id, found, query, cache) {
+  const whole = boundedJsonToolResult(id, found);
+  if (whole) return whole;
+
+  // Keep definitions intact. A large match can leave room for later, smaller
+  // matches. For an exact lookup only the requested definition is needed.
+  const exact = found.tools[0]?.name === query.trim().toLowerCase();
+  const tools = [];
+  let response;
+  for (const tool of found.tools) {
+    const candidate = [...tools, tool];
+    const next = boundedJsonToolResult(id, { ...found, tools: candidate,
+      omittedNames: found.tools.filter(item => !candidate.includes(item)).map(item => item.name),
+      note: "For an omitted tool, use product_tool_search with its exact name and limit 1." });
+    if (next) {
+      response = next;
+      tools.push(tool);
+    }
+    if (exact || !response) break;
+  }
+  if (response) return response;
+
+  // Even the first definition can exceed the frame. The helper's existing
+  // session-local cache lets the caller recover the complete JSON losslessly.
+  const text = JSON.stringify(found);
+  const resultRef = cache.put(text);
+  if (!resultRef) return jsonRpcResult(id, { isError: true,
+    content: [{ type: "text", text: "Search results exceed the page cache. Use an exact tool name and limit 1." }],
+    structuredContent: { error: { code: "MCP_HELPER_RESPONSE_TOO_LARGE" } } });
+  return boundedJsonToolResult(id, { tools: [], total: found.total, truncated: true,
+    resultRef, nextOffset: 0, totalCharacters: text.length,
+    note: "Read the complete tool definitions with product_result_read starting at offset 0." });
+}
+
 function toolSuccessResponse(id, result, toolName) {
   const content = [{ type: "text", text: JSON.stringify(result) }];
   // Tool execution outcomes can arrive inside a successful Service RPC.
@@ -857,6 +900,13 @@ function toolSuccessResponse(id, result, toolName) {
 
 function toolListPages(definitions) {
   const revision = crypto.createHash("sha256").update(JSON.stringify(definitions)).digest("base64url");
+  // The catalog has one registry revision. Sending the same SHA with every
+  // tool pushes even the ordinary catalog past clients' single-page limit.
+  // Preserve all other metadata, including mixed/custom tool revisions.
+  const key = "shoggoth/toolRegistryRevision";
+  const versions = new Set(definitions.map(tool => tool._meta?.[key]).filter(Boolean));
+  const [version] = versions;
+  const pageMeta = versions.size === 1 && /^[a-f0-9]{64}$/u.test(version) ? { [key]: version } : null;
   const pages = new Map();
   let start = 0;
   while (start < definitions.length) {
@@ -865,14 +915,20 @@ function toolListPages(definitions) {
     let bytes = 0;
     // Reserve room for the JSON-RPC envelope, escaped request ID and cursor.
     while (end < definitions.length) {
-      const size = Buffer.byteLength(JSON.stringify(definitions[end]), "utf8") + 1;
+      const tool = structuredClone(definitions[end]);
+      if (pageMeta && tool._meta?.[key] === version) {
+        delete tool._meta[key];
+        if (!Object.keys(tool._meta).length) delete tool._meta;
+      }
+      const size = Buffer.byteLength(JSON.stringify(tool), "utf8") + 1;
       if (bytes + size > MCP_MAX_CATALOG_FRAME_BYTES - 2048) break;
-      tools.push(structuredClone(definitions[end++]));
+      tools.push(tool);
+      end++;
       bytes += size;
     }
     if (end === start) throw helperError("MCP_HELPER_RESPONSE_TOO_LARGE", "mcp_tool_definition_too_large");
     pages.set(start === 0 ? "" : `${revision}.${start}`, {
-      tools, ...(end < definitions.length ? { nextCursor: `${revision}.${end}` } : {}),
+      tools, ...(pageMeta ? { _meta: pageMeta } : {}), ...(end < definitions.length ? { nextCursor: `${revision}.${end}` } : {}),
     });
     start = end;
   }
@@ -1006,9 +1062,12 @@ function createMcpStdioHandler(options = {}) {
     throw helperError("MCP_HELPER_OPTIONS_INVALID", "mcp_helper_options_invalid");
   }
   const requestService = options.requestService;
-  const toolDefinitions = options.toolDefinitions || MCP_PRODUCT_TOOL_DEFINITIONS;
-  const instructions = options.instructions || SHOGGOTH_PRODUCT_DEVELOPER_INSTRUCTIONS;
-  const knownTools = new Set(MCP_PRODUCT_TOOL_DEFINITIONS.map((definition) => definition.name));
+  // One catalog per helper. This affects discovery only; the Service checks
+  // the calling run independently for every operation, including retries.
+  const catalog = options.cardRun === true ? CARD_RUN_TOOL_DEFINITIONS : MCP_PRODUCT_TOOL_DEFINITIONS;
+  const toolDefinitions = options.toolDefinitions || catalog;
+  const instructions = options.instructions || SHOGGOTH_NATIVE_MCP_INSTRUCTIONS;
+  const knownTools = new Set(catalog.map((definition) => definition.name));
   if (!Array.isArray(toolDefinitions) || toolDefinitions.length === 0
     || new Set(toolDefinitions.map((definition) => definition?.name)).size !== toolDefinitions.length
     || toolDefinitions.some((definition) => !knownTools.has(definition?.name))
@@ -1223,13 +1282,19 @@ function createMcpStdioHandler(options = {}) {
         || (Object.hasOwn(params, "_meta") && !boundedJsonObject(params._meta, 4 * 1024))) {
         return jsonRpcError(message.id, -32602, "Invalid params");
       }
-      const page = productToolResults.validReadArguments(params.arguments)
+      let page = productToolResults.validReadArguments(params.arguments)
         ? resultCache.read(params.arguments.resultRef, params.arguments.offset, params.arguments.length) : null;
       if (!page) {
         return jsonRpcResult(message.id, { content: [{ type: "text", text: "product_result_read needs a current resultRef and offset; the result may have expired, so call the original tool again." }],
           structuredContent: { error: { code: "MCP_TOOL_INVALID_ARGUMENTS" } }, isError: true });
       }
-      return jsonRpcResult(message.id, { content: [{ type: "text", text: JSON.stringify(page) }], structuredContent: page, isError: false });
+      // The character-count limit alone cannot bound escaped or multibyte JSON.
+      let response = boundedJsonToolResult(message.id, page);
+      while (!response && page.text.length > 1) {
+        page = resultCache.read(page.resultRef, page.offset, Math.floor(page.text.length / 2));
+        response = boundedJsonToolResult(message.id, page);
+      }
+      return response ?? toolFailureResponse(message.id, { code: "MCP_HELPER_RESPONSE_TOO_LARGE" });
     }
     if (message.method === "tools/call" && hasId && toolExposure === "resident"
       && productToolExposure.ENTRY_TOOL_NAMES.has(message.params?.name)) {
@@ -1245,8 +1310,7 @@ function createMcpStdioHandler(options = {}) {
           return entryError("product_tool_search needs { query: string (≤200), limit?: 1-10 }.");
         }
         const found = productToolExposure.searchProductTools(toolDefinitions, params.arguments);
-        return jsonRpcResult(message.id, { content: [{ type: "text", text: JSON.stringify(found) }],
-          structuredContent: found, isError: false });
+        return productToolSearchResponse(message.id, found, params.arguments.query, resultCache);
       }
       if (!productToolExposure.validCallArguments(params.arguments) || !allowedTools.has(params.arguments.name)) {
         return entryError("product_tool_call needs { name, arguments } with the exact name of a Shoggoth product tool from product_tool_search.");
@@ -1943,6 +2007,7 @@ async function startShoggothMcpHelper(options = {}) {
       sessionExpiresAt: session.expiresAt,
       serviceVersion,
       bindRuntimeCalls: true,
+      cardRun: process.env.SHOGGOTH_MCP_CARD_RUN === "1",
       toolDefinitions: options.toolDefinitions,
       toolExposure: binding.toolExposure,
       requestService: options.requestService || defaultRequestService,

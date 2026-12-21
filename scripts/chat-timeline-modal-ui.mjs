@@ -25,6 +25,7 @@ try {
   } }] : [];
   await build({ entryPoints: [path.join(root, "scripts/fixtures/chat-timeline-modal.tsx")], bundle: true,
     format: "esm", jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' },
+    alias: { react: path.join(uiRoot, "node_modules/react"), "react-dom": path.join(uiRoot, "node_modules/react-dom") },
     loader: { ".woff2": "dataurl", ".svg": "dataurl", ".webp": "dataurl", ".png": "dataurl" },
     outfile: path.join(temp, "fixture.js"), nodePaths: [path.join(uiRoot, "node_modules")],
     plugins: [viteArtworkFixturePlugin(root), ...plugins], logLevel: "silent" });
@@ -87,6 +88,7 @@ app.whenReady().then(async () => {
     }
     for (const immersive of [0, 1]) {
       await w.loadURL(${JSON.stringify(pathToFileURL(path.join(temp, "index.html")).href)} + "?backend=shoggoth&immersive=" + immersive + "#/chat");
+      if (!immersive) console.log(JSON.stringify(await w.webContents.executeJavaScript("window.runTaskProgressFixture()", true)));
       console.log(JSON.stringify(await w.webContents.executeJavaScript("window.runRenameRetryFixture()", true)));
     }
     w.setSize(1200, 850);

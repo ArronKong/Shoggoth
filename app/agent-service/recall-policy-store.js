@@ -844,8 +844,9 @@ class RecallPolicyStore {
     if (key !== null) state.incompleteThreshold = { key, value: threshold };
     return threshold;
   }
-  _isEventVisible(state, event) {
+  _isEventVisible(state, event, conversation = false, citationOnly = false) {
     if (!event || typeof event !== "object") return false;
+    if (!citationOnly && this.memoryStore.cognition && !this.memoryStore.cognition.historicalEvent(state.profileId, event, conversation)) return false;
     this._deriveRuns(state);
     if (state.suppressedRefs.has(event.id)
       || (event.runId && (state.suppressedRefs.has(event.runId) || state.derivedRuns.has(event.runId)))) return false;
@@ -878,7 +879,7 @@ class RecallPolicyStore {
       }
     }
     const content = event.content?.text;
-    if (typeof content === "string") {
+    if (typeof content === "string" && (state.normalizedContents.size || state.sourceTextCutoffs.size || state.sourceLiteralCutoffs.size)) {
       const normalized = normalizeContent(content);
       let authorization;
       const reauthorizedAfter = (forgotten, cutoff) => {
@@ -890,7 +891,7 @@ class RecallPolicyStore {
       for (const [forgotten, cutoff] of state.normalizedContents) {
         if (normalized.includes(forgotten) && !reauthorizedAfter(forgotten, cutoff)) return false;
       }
-      const sourceCutoffs = state.sourceTextCutoffs.get(hashContent(content));
+      const sourceCutoffs = state.sourceTextCutoffs.size && state.sourceTextCutoffs.get(hashContent(content));
       if (sourceCutoffs) for (const [forgotten, cutoff] of sourceCutoffs) {
         if (!reauthorizedAfter(forgotten, cutoff)) return false;
       }
@@ -904,7 +905,12 @@ class RecallPolicyStore {
     return true;
   }
   isEventVisible(profileId, event) {
-    return this._isEventVisible(this._conversationState(this.assertReady(profileId)), event);
+    return this._isEventVisible(this._conversationState(this.assertReady(profileId)), event, true);
+  }
+  // Only recheck a surviving excerpt against its original proof. The complete
+  // source still stays excluded from replay, search and later extraction.
+  isRetainedProfileCitationVisible(profileId, event) {
+    return this._isEventVisible(this.assertReady(profileId), event, false, true);
   }
   isMemorySourceEventVisible(profileId, event) {
     return this._isEventVisible(this.assertReady(profileId), event);
@@ -935,7 +941,7 @@ class RecallPolicyStore {
       hasRevocations: state.hasSuppressions,
       isMemoryVisible: (item) => this._isMemoryVisible(state, profileId, item),
       isForeignMemoryVisible: (item) => this._isForeignMemoryVisible(state, profileId, item),
-      isEventVisible: (event) => this._isEventVisible(this._conversationState(state), event),
+      isEventVisible: (event) => this._isEventVisible(this._conversationState(state), event, true),
       isMemorySourceEventVisible: (event) => this._isEventVisible(state, event) });
   }
   recordReason({ profileId, item, relatedItems = [], reason, operationId = this.randomUUID(),

@@ -62,7 +62,11 @@ class ProductResultCache {
     const text = this.#entries.get(ref);
     if (text === undefined) return null;
     const start = Math.min(offset, text.length);
-    const end = Math.min(text.length, start + length);
+    // Offsets are UTF-16 indices. Never start or end a page inside a code
+    // point. A one-character request may need two units to make progress.
+    if (start < text.length && /[\uDC00-\uDFFF]/u.test(text[start])) return null;
+    let end = Math.min(text.length, start + length);
+    if (end < text.length && /[\uDC00-\uDFFF]/u.test(text[end])) end += end === start + 1 ? 1 : -1;
     return { resultRef: ref, offset: start, text: text.slice(start, end), totalCharacters: text.length,
       nextOffset: end < text.length ? end : null };
   }
@@ -81,13 +85,21 @@ function validReadArguments(value) {
 // Returns a preview object for a large result, or null to keep it whole.
 function pagedResult(cache, toolName, result) {
   if (keepsWholeResult(toolName)) return null;
-  const text = JSON.stringify(result);
+  let text = JSON.stringify(result);
   if (text === undefined || Buffer.byteLength(text, "utf8") <= LARGE_RESULT_BYTES) return null;
+  // Cross-chat status is checked live. Keep it on the initial response only,
+  // outside the replayable JSON of the current conversation's local page.
+  let live;
+  if (toolName === "watch_list" && result?.otherConversations) {
+    const { otherConversations, ...local } = result;
+    live = { otherConversations };
+    text = JSON.stringify(local);
+  }
   const resultRef = cache.put(text);
   const preview = text.slice(0, PREVIEW_CHARACTERS).replace(/[\uD800-\uDBFF]$/u, "");
-  if (!resultRef) return { truncated: true, tool: toolName, totalCharacters: text.length, preview, nextOffset: null,
+  if (!resultRef) return { ...live, truncated: true, tool: toolName, totalCharacters: text.length, preview, nextOffset: null,
     note: "Output exceeded the page cache. Narrow the read-only search or read the original source or action receipt by range." };
-  return { truncated: true, tool: toolName, resultRef, totalCharacters: text.length,
+  return { ...live, truncated: true, tool: toolName, resultRef, totalCharacters: text.length,
     preview, nextOffset: preview.length,
     note: "Large result: this is the first part of its JSON text. Read the rest with product_result_read." };
 }

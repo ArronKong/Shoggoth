@@ -3,7 +3,10 @@
 const { TextDecoder } = require("node:util");
 const { serviceError } = require("./security");
 
-const DEFAULT_MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const { JsonlFrameBuffer } = require("./jsonl-frame-buffer");
+const { fitsEnvelope } = require("./jsonl-result-capacity");
+const { MESSAGE_BYTES: DEFAULT_MAX_FRAME_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, fitsToolResult,
+  pluginEventLimit } = require("./runtime-capacity");
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const { DEFAULT_SERVER_REQUEST_TIMEOUT_MS } = require("./interactive-timeouts");
 // Error codes and messages carry the owning runtime's name so existing
@@ -16,6 +19,35 @@ const DEFAULT_NAMING = Object.freeze({
 
 function acpError(code, message) {
   return serviceError(code, message);
+}
+
+function extendedLimit(prefix) {
+  return /"sessionUpdate"\s*:\s*"tool_call_update"/u.test(prefix.toString("latin1"))
+    ? MEDIA_BYTES : DEFAULT_MAX_FRAME_BYTES;
+}
+
+function largeResult(message, bytes) {
+  const update = message?.params?.update;
+  if (message?.jsonrpc !== "2.0" || message.method !== "session/update" || Object.hasOwn(message, "id")
+    || update?.sessionUpdate !== "tool_call_update" || typeof update.toolCallId !== "string"
+    || (update.rawOutput == null && !Array.isArray(update.content))) return false;
+  if (!fitsEnvelope({ ...message, params: { ...message.params,
+    update: { ...update, content: undefined, rawOutput: undefined } } })) return false;
+  return fitsToolResult(bytes, update.rawOutput ?? update.content);
+}
+
+// A Runtime V1 plugin shares JSONL transport with ACP, but not its protocol.
+// Correlate large responses with our own pending read, never a peer-supplied
+// method. Only validated notifications have access to the event budgets.
+function largePluginFrame(message, bytes, pending) {
+  if (message?.jsonrpc !== "2.0" || Object.keys(message).length !== 3) return false;
+  if (message.method === "runtime/event" && !Object.hasOwn(message, "id")) {
+    const event = require("./runtime-handle-v1").validateRuntimeEvent(message.params);
+    return !!event && bytes <= pluginEventLimit(event);
+  }
+  const request = pending.get(message.id);
+  return bytes <= LARGE_RESULT_BYTES && request?.method === "runtime/sessionRead"
+    && typeof request.params?.sessionId === "string" && message.result?.session?.id === request.params.sessionId;
 }
 
 function acpNaming(options = {}) {
@@ -133,7 +165,7 @@ class AcpJsonlClient {
     this.stderrAuthHints = options.stderrAuthHints !== false;
     this.maxFrameBytes = options.maxFrameBytes ?? DEFAULT_MAX_FRAME_BYTES;
     if (!Number.isSafeInteger(this.maxFrameBytes)
-      || this.maxFrameBytes < 1024 || this.maxFrameBytes > 16 * 1024 * 1024) {
+      || this.maxFrameBytes < 1024 || this.maxFrameBytes > DEFAULT_MAX_FRAME_BYTES) {
       throw acpError(`${this.naming.codePrefix}_OPTIONS_INVALID`, `${this.naming.protocolLabel} frame budget is invalid`);
     }
     this.notificationGuard = typeof options.notificationGuard === "function"
@@ -148,7 +180,15 @@ class AcpJsonlClient {
     this.activeServerRequestIds = new Set();
     this.serverRequestHandlers = new Map();
     this.subscribers = new Set();
-    this.stdoutBuffer = Buffer.alloc(0);
+    this.runtimePlugin = options.runtimePlugin === true;
+    const extend = this.runtimePlugin ? prefix => {
+      if (/"method"\s*:\s*"runtime\/event"/u.test(prefix.toString("latin1"))) return MEDIA_BYTES;
+      for (const request of this.pending.values()) if (request.method === "runtime/sessionRead") return LARGE_RESULT_BYTES;
+      return DEFAULT_MAX_FRAME_BYTES;
+    } : extendedLimit;
+    this.stdoutBuffer = new JsonlFrameBuffer(this.maxFrameBytes,
+      () => acpError(`${this.naming.codePrefix}_FRAME_TOO_LARGE`, `${this.naming.protocolLabel} frame exceeded its limit`),
+      options.maxFrameBytes == null ? extend : null);
     this.decoder = new TextDecoder("utf-8", { fatal: true });
     this.writeTail = Promise.resolve();
     this.ended = false;
@@ -387,38 +427,29 @@ class AcpJsonlClient {
 
   _consumeStdout(chunk) {
     if (this.ended) return;
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    this.stdoutBuffer = Buffer.concat([this.stdoutBuffer, bytes]);
-    for (;;) {
-      const newline = this.stdoutBuffer.indexOf(0x0a);
-      if (newline < 0) {
-        if (this.stdoutBuffer.length > this.maxFrameBytes) {
-          this._fail(acpError(`${this.naming.codePrefix}_FRAME_TOO_LARGE`, `${this.naming.protocolLabel} frame exceeded its limit`));
+    try {
+      this.stdoutBuffer.push(chunk, frame => {
+        if (frame.length === 0) {
+          throw acpError(`${this.naming.codePrefix}_MALFORMED_JSONL`, `${this.naming.protocolLabel} emitted an empty frame`);
         }
-        return;
-      }
-      const frame = this.stdoutBuffer.subarray(0, newline);
-      this.stdoutBuffer = this.stdoutBuffer.subarray(newline + 1);
-      if (frame.length === 0) {
-        this._fail(acpError(`${this.naming.codePrefix}_MALFORMED_JSONL`, `${this.naming.protocolLabel} emitted an empty frame`));
-        return;
-      }
-      if (frame.length > this.maxFrameBytes) {
-        this._fail(acpError(`${this.naming.codePrefix}_FRAME_TOO_LARGE`, `${this.naming.protocolLabel} frame exceeded its limit`));
-        return;
-      }
-      let message;
-      try {
-        message = JSON.parse(this.decoder.decode(frame));
-      } catch (error) {
-        this._fail(acpError(
-          error instanceof SyntaxError ? `${this.naming.codePrefix}_MALFORMED_JSONL` : `${this.naming.codePrefix}_MALFORMED_UTF8`,
-          `${this.naming.protocolLabel} emitted an invalid JSONL frame`,
-        ));
-        return;
-      }
-      this._handleMessage(message);
-      if (this.ended) return;
+        let message;
+        try {
+          message = JSON.parse(this.decoder.decode(frame));
+        } catch (error) {
+          throw acpError(
+            error instanceof SyntaxError ? `${this.naming.codePrefix}_MALFORMED_JSONL` : `${this.naming.codePrefix}_MALFORMED_UTF8`,
+            `${this.naming.protocolLabel} emitted an invalid JSONL frame`,
+          );
+        }
+        if (frame.length > this.maxFrameBytes && !(this.runtimePlugin
+          ? largePluginFrame(message, frame.length, this.pending) : largeResult(message, frame.length))) {
+          throw this.stdoutBuffer.tooLarge();
+        }
+        this._handleMessage(message);
+        return !this.ended;
+      });
+    } catch (error) {
+      this._fail(error);
     }
   }
 
@@ -659,6 +690,7 @@ class AcpJsonlClient {
   }
 
   _removeListeners() {
+    this.stdoutBuffer.clear();
     this.child.stdout.off?.("data", this.onStdoutData);
     this.child.stdout.off?.("end", this.onStdoutEnd);
     retireErrorListener(this.child.stdout, this.onStdoutError);

@@ -102,6 +102,17 @@ function runtimeAttemptRef(bindingValue, value) {
   return Object.freeze({ ...binding, ...Object.fromEntries(fields.map(key => [key, value[key]])) });
 }
 
+function confirmedAcpExecution(value, attempt, turn) {
+  return !!attempt && !!value && exactObject(value, ["version", "sessionId", "turnId", "attemptId", "operationId", "fingerprint",
+    "dispatchState", "frameWritten", "remoteAccepted", "terminal", "unknown", "stopReason"])
+    && value.version === 1 && ["sessionId", "turnId", "attemptId", "operationId", "fingerprint"].every(key => value[key] === attempt[key])
+    && value.dispatchState === "write_attempted" && typeof value.frameWritten === "boolean"
+    && value.remoteAccepted === true && value.terminal === true && value.unknown === false
+    && ["end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"].includes(value.stopReason)
+    && turn?.id === attempt.turnId && turn.status === (value.stopReason === "end_turn" ? "completed"
+      : value.stopReason === "cancelled" ? "canceled" : "failed");
+}
+
 function runtimeCapabilities(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)
     || Object.getPrototypeOf(value) !== Object.prototype
@@ -222,6 +233,7 @@ function assertRuntimeAdapter(value) {
 module.exports = {
   RUNTIME_CAPABILITY_KEYS,
   assertRuntimeAdapter,
+  confirmedAcpExecution,
   readRuntimeAuthenticationState,
   runtimeBinding,
   runtimeCapabilities,

@@ -59,6 +59,20 @@ function replyDecision(text) {
   return null;
 }
 
+// Automatic transfer of files has a wider scope than a notification.
+// Use the full authored message, never a selected substring or quoted mail.
+// Ambiguous wording can use the normal confirmable proposal in any language.
+function confirmFiles(definition, messages) {
+  if (!definition?.delivery?.attachments) return false;
+  const relevant = messages.filter(text => /附件|附档|随信文件|附[带上]的文件|attach(?:ed|ments?)?\b/iu.test(text));
+  const request = relevant.at(-1);
+  if (!request || /(?:不[用要需必想]|勿|别|无需|禁止|除了|仅看|只看|do not|don't|never|without|except|skip|no\b)[^。！？.!?\n]{0,24}(?:附件|附档|文件|attach)|(?:附件|附档|文件|attach\w*)[^。！？.!?\n]{0,12}(?:不[要用必需]|别|无需|除外|不用管)/iu.test(request)) return true;
+  // A filter ("messages with attachments") is not a request to transfer
+  // those files. Only skip confirmation for a direct verb/object link.
+  if (/[?？]|(?:只|仅)(?:发|给|要|告诉|转|通知|报|提醒|显示)(?:给我|我)?(?:邮件)?(?:标题|主题|发件人|通知|摘要)|\bonly (?:the )?(?:subject|title|sender|summary)\b/iu.test(request)) return true;
+  return !/(?:附件|附档|随信文件|附[带上]的文件)(?:也|都|一并|一起|全部|直接|顺便|请|再|给我|\s)*(?:[发传](?:给我|过来|来|到|我)|带上|转给我|下载|取回|保存)|(?:带上|附上|下载|保存|取回|转发|发给我|发来|给我)(?:全部|所有|邮件|原文和|正文和|\s)*(?:附件|附档|随信文件)|\b(?:send|bring|forward|include|download|save|deliver|share)\s+(?:(?:me|the|all|any|its|their|email|original|body|and)\s+)*(?:attachments?|attached files?)\b/iu.test(request);
+}
+
 class WatchSetupRequests {
   constructor({ store, transcripts, groups, products, sessions }) {
     Object.assign(this, { store, transcripts, groups, products, sessions });
@@ -359,7 +373,8 @@ class WatchSetupRequests {
         if (awaitingReplyTo) awaitingReplyTo = message.id;
       }
     }
-    if (followUp || args.definition?.source.comparePath || args.definition?.diagnosticLog) awaitingReplyTo = message.id;
+    if (followUp || args.definition?.source.comparePath || args.definition?.diagnosticLog
+      || confirmFiles(args.definition, refs.map(item => this.message(target, item.id).text))) awaitingReplyTo = message.id;
     const setup = { id, state: "pending", refs, source, reviewInstruction: criteria, awaitingReplyTo, proposal, ...followUp };
     const proof = groupSetupProof(this, target, setup);
     if (proof) setup.groupProof = proof;
@@ -383,9 +398,9 @@ class WatchSetupRequests {
       ...(needsConfirmation && setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }),
       ...(awaitingReplyTo && !proposal && { needsDefinition: true }),
       ...(setup.composioConnect && !setup.composioConnect.continued
-        && { connectionCard: { provider: "composio", toolkit: setup.composioConnect.toolkit } }),
+        && { connectionCard: { provider: setup.composioConnect.toolkit === "agently-mail" ? "connector" : "composio", toolkit: setup.composioConnect.toolkit } }),
       ...(proposal && { definition: proposal }) };
   }
 }
 
-module.exports = { WatchSetupRequests, supportsCriteria, replyDecision };
+module.exports = { confirmFiles, WatchSetupRequests, supportsCriteria, replyDecision };

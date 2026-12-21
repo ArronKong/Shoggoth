@@ -204,9 +204,34 @@ test("recovering a queued send over IPC lets two Codex Agents on the same accoun
   await handoff.complete(first);
 });
 
+test("ordinary chats and resumed turns do not depend on the temporary credential processor", async t => {
+  const { openHandoffFixture } = require("./fixtures/runtime-handoff-service.cjs");
+  const f = await openHandoffFixture({});
+  t.after(() => f.close());
+  const { service } = f;
+  assert.equal(service.piRuntimeAdapter.secretGateway, null);
+  assert.equal(service.openCodeRuntimePool.options.secretGateway, null);
+  assert.equal(service.deepSeekHarnessRuntimePool.options.secretGateway, null);
+  const gateway = service.codexRuntimeAdapter.secretGateway;
+  assert(gateway && gateway === service.grokBuildRuntimePool.options.secretGateway);
+  assert.equal(gateway.projection, null);
+  assert.equal(gateway.provenance, null);
+  const coordinator = service.workRunCoordinator;
+  const disabled = () => { throw Object.assign(Error("unavailable"), { code: "SECRET_STORE_UNCERTAIN" }); };
+  const checks = ["prepare", "projectText"].map(name => t.mock.method(coordinator.temporarySecrets, name, disabled));
+  const { sessionKey } = f.createSession();
+  for (const text of ["Read today's public news", "Continue with the previous result"]) {
+    const run = await f.send(sessionKey, randomUUID(), text);
+    assert.equal(run.status, "running", run.errorCode);
+    await f.complete(run);
+  }
+  assert.equal(f.transport.hosts.get("codex").turnStartCalls, 2);
+  for (const check of checks) assert.equal(check.mock.callCount(), 0);
+});
+
 test("a full disk during input protection reports the cause and leaves the message unqueued", async t => {
   const { startInspirationFixture } = require("./fixtures/inspiration-service-fixture.cjs");
-  const f = await startInspirationFixture({ isolatedHome: true, serviceOptions: { prewarmMcpAuth: false } });
+  const f = await startInspirationFixture({ isolatedHome: true, serviceOptions: { chatPrivacyEnabled: true, prewarmMcpAuth: false } });
   t.after(() => f.close());
   const { session } = await f.ipc("chat.session.create", { operationId: randomUUID(),
     profileId: DEFAULT_AGENT_PROFILE_ID, workspace: f.paths.defaultWorkspaceDir, createdAt: Date.now() });

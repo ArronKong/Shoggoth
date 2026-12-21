@@ -1,3 +1,4 @@
+import { IconChevronDown } from "../../components/ActionIcons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getRuntimeAccounts } from "../../api/client";
@@ -67,7 +68,7 @@ export default function RuntimeStorageCard({ onOpenService }: { onOpenService: (
         <div className="runtime-account-label"><strong>{accountName(account)}</strong><span>{t(account.kind === "native-user" ? "settings.runtimeNativeAccount" : "settings.runtimeManagedAccount")}</span></div>
         <span className="runtime-shared">{t("settings.runtimeSharedAgents", { count: account.sharedAgentCount })}</span>
         <span className="runtime-account-size">{!account.storage.available ? t("settings.runtimeStorageMissing") : `${account.storage.incomplete ? "≥ " : ""}${formatRuntimeBytes(account.storage.bytes)}`}</span>
-        <span className="runtime-chevron" aria-hidden="true">⌄</span>
+        <IconChevronDown className="runtime-chevron" />
       </summary>
       <div className="runtime-account-detail">
         <dl className="runtime-account-facts">

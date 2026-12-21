@@ -100,6 +100,90 @@ test("OAuth DCR, PKCE, resource, state forgery/replay, refresh serialization and
     assert.equal((await secrets.read("oauth")).oauthToken, undefined);
   } finally { await manager.close(); await oauth.close(); await fixture.close(); }
 });
+test("interrupted OAuth refresh keeps the last grant, reports network errors on 401 and never replays a write", async () => {
+  const fixture = await startFixture(), secrets = memorySecrets(), store = storeOf(remote("retry", fixture.origin + "/mcp", "oauth-dcr"));
+  let failure, requests = 0;
+  const changes = [];
+  const oauth = new McpOAuthClient({ store, secrets, callbackPort: await freePort(), onChange: item => changes.push(item),
+    fetch: async (input, init) => {
+      if (new URL(input).pathname === "/token" && new URLSearchParams(init.body).get("grant_type") === "refresh_token") {
+        requests++;
+        if (failure === "reset") throw Error(CANARY);
+        if (failure) return Response.json({ error: "temporarily_unavailable", error_description: CANARY }, { status: failure });
+      }
+      return fetch(input, init);
+    } });
+  const manager = new NativeMcpClientManager({ store, secrets, oauth });
+  try {
+    await login(oauth, "retry");
+    await manager.listTools("retry");
+    fixture.state.token = "server-requires-refresh";
+    const saved = (await secrets.read("retry")).oauthToken;
+    for (failure of ["reset", 400, 408, 429, 503]) {
+      const before = requests;
+      await assert.rejects(manager.listTools("retry"), e => e.code === "MCP_SERVER_CONNECTION_FAILED" && !e.message.includes(CANARY));
+      assert.equal(requests, before + 1);
+      assert.deepEqual((await secrets.read("retry")).oauthToken, saved);
+    }
+    // Each failed handshake retires its transport. Open a healthy one, then
+    // expire the server-side grant so the 401 happens on the business POST.
+    fixture.state.token = saved.access_token;
+    await manager.listTools("retry");
+    fixture.state.token = "server-requires-refresh";
+    const before = fixture.state.requests.filter(item => item.method === "tools/call").length;
+    await assert.rejects(manager.callTool("retry", "echo", { value: "no-replay" }), { code: "MCP_SERVER_RESULT_UNKNOWN" });
+    assert.equal(fixture.state.requests.filter(item => item.method === "tools/call").length, before + 1);
+    assert.equal(changes.some(item => item.status === "signedOut"), false);
+    failure = null;
+    assert.equal((await manager.listTools("retry"))[0].name, "echo");
+    assert.equal(fixture.state.refreshes, 1);
+    assert.equal((await secrets.read("retry")).oauthToken.access_token, fixture.state.token);
+  } finally { await manager.close(); await oauth.close(); await fixture.close(); }
+});
+test("malformed successful refresh replies and a late refresh cannot erase another sign-in", async () => {
+  const id = "refresh-race", secrets = memorySecrets(), issuer = "https://issuer.example.test";
+  const old = { access_token: "old", refresh_token: "refresh-old", token_type: "Bearer", expiresAt: 1 };
+  const record = remote(id, issuer + "/mcp", "oauth-dcr");
+  record.secretRef = await secrets.write(id, {
+    oauthToken: old, oauthClient: { client_id: "fixture", token_endpoint_auth_method: "none" },
+    oauthDiscovery: { serverUrl: record.transport.url, authorizationServerUrl: issuer,
+      authorizationServerMetadata: { issuer, token_endpoint: issuer + "/token" } },
+  });
+  const changes = [];
+  let reply;
+  const oauth = new McpOAuthClient({ store: storeOf(record), secrets, onChange: item => changes.push(item), fetch: async () => reply() });
+  try {
+    for (const fields of [{ access_token: "" }, { access_token: "bad token" }, { refresh_token: "" }, { token_type: "other" }]) {
+      reply = () => Response.json({ access_token: "rotated", token_type: "Bearer", ...fields });
+      await assert.rejects(oauth.authorization(id), { code: "MCP_SERVER_RESPONSE_INVALID" });
+      assert.deepEqual((await secrets.read(id)).oauthToken, old);
+    }
+    for (const rejected of [true, false]) {
+      await secrets.write(id, { oauthToken: old });
+      const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+      reply = () => { entered.resolve(); return finish.promise; };
+      const refresh = oauth.authorization(id);
+      await entered.promise;
+      // Hold the interactive sign-in in the storage queue while the old
+      // response arrives. The access token alone may be unchanged.
+      const started = Promise.withResolvers(), commit = Promise.withResolvers();
+      const put = secrets.secretStore.put;
+      secrets.secretStore.put = async (...args) => { started.resolve(); await commit.promise; return put(...args); };
+      const next = { ...old, refresh_token: "new-sign-in" };
+      const login = secrets.write(id, { oauthToken: next });
+      await started.promise;
+      finish.resolve(rejected ? Response.json({ error: "invalid_grant" }, { status: 400 })
+        : Response.json({ access_token: "stale", token_type: "Bearer" }));
+      await new Promise(setImmediate);
+      commit.resolve();
+      await login;
+      await assert.rejects(refresh, { code: "MCP_OAUTH_CANCELLED" });
+      assert.deepEqual((await secrets.read(id)).oauthToken, next);
+      secrets.secretStore.put = put;
+    }
+    assert.equal(changes.some(item => item.status === "signedOut"), false);
+  } finally { await oauth.close(); }
+});
 test("Gemini Notebook uses Google desktop OAuth, checks account access and refreshes before tool dispatch", async () => {
   const id = "gemini-notebook", endpoint = "https://notebook.googleapis.com/mcp";
   const scope = "https://www.googleapis.com/auth/notebook";

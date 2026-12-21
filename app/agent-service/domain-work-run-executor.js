@@ -5,7 +5,8 @@ const { MAX_PROMPT_BYTES } = require("./pending-command-inbox");
 const { WORK_RUN_FIELDS, validateWorkRun } = require("./product-store");
 const { exactObject } = require("../core/object-json-helpers");
 
-const DOMAIN_SOURCES = new Set(["kanban", "cron", "inspiration", "proactive", "automation"]);
+const DOMAIN_SOURCES = new Set(["kanban", "cron", "inspiration", "proactive", "watch", "automation"]);
+const WATCH_PAYLOAD_FIELDS = Object.freeze(["run", "watch", "prompt", "operationId", "recovered"]);
 const PROACTIVE_PAYLOAD_FIELDS = Object.freeze(["run", "monitor", "prompt", "scheduledAt", "recovered"]);
 const INSPIRATION_PAYLOAD_FIELDS = Object.freeze(["run", "execution", "prompt", "recovered"]);
 const KANBAN_PAYLOAD_FIELDS = Object.freeze([
@@ -49,12 +50,17 @@ function assertDomainRun(run) {
 }
 
 function assertDomainPayload(payload, run) {
-  const fields = run.source === "proactive" ? PROACTIVE_PAYLOAD_FIELDS : run.source === "inspiration" ? INSPIRATION_PAYLOAD_FIELDS
+  const fields = run.source === "watch" ? WATCH_PAYLOAD_FIELDS
+    : run.source === "proactive" ? PROACTIVE_PAYLOAD_FIELDS : run.source === "inspiration" ? INSPIRATION_PAYLOAD_FIELDS
     : run.source === "kanban" ? KANBAN_PAYLOAD_FIELDS : CRON_PAYLOAD_FIELDS;
   const validCommon = exactObject(payload, fields)
     && validPrompt(payload.prompt)
     && typeof payload.recovered === "boolean";
-  const validDomain = run.source === "proactive"
+  const validDomain = run.source === "watch"
+    ? payload.watch?.id === run.sourceId && payload.watch.target?.kind === "chat"
+      && payload.watch.target.profileId === run.profileId && payload.operationId === run.idempotencyKey
+      && run.id === require("./watch-work-run").watchRunId(run.sourceId, run.idempotencyKey)
+    : run.source === "proactive"
     ? payload.monitor?.id === run.sourceId && payload.monitor.profileId === run.profileId
       && Number.isSafeInteger(payload.scheduledAt) && payload.scheduledAt >= 0
     : run.source === "inspiration"
@@ -188,6 +194,7 @@ class DomainWorkRunExecutor {
         threadSource: domainThreadSource(run, run.source === "cron" ? payload.threadPolicy : "new"),
         threadId: run.source === "cron" && payload.threadPolicy === "continue"
           ? payload.threadId : null,
+        ...(run.source === "watch" ? { modelSelection: payload.watch.modelSelection ?? null } : {}),
         ...(run.source === "cron" && payload.job.modelSelection !== undefined
           ? { modelSelection: payload.job.modelSelection } : {}),
       });

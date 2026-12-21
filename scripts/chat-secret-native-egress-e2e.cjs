@@ -22,8 +22,19 @@ const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root
 const scope = { profileId: "synthetic-agent", sessionId: "synthetic-product-session" };
 const binding = { runtime: "codex", runtimeProfileId: "secret-egress-fixture", runtimeAccountId: SHOGGOTH_INTERNAL_CODEX_RUNTIME_ACCOUNT_ID };
 const chatgpt = process.argv.includes("--chatgpt"), providerKind = chatgpt ? "chatgpt" : "openai-api-key";
-const imageMode = process.argv.includes("--images");
+const imageBatch = process.argv.includes("--image-batch");
+const imageMode = imageBatch || process.argv.includes("--images");
 const referenceImage = imageMode ? require("./fixtures/native-chat-image.cjs")(workspace) : null;
+// A private ancillary PNG chunk keeps the fixture valid without checking in
+// megabytes of pixels. Three encoded images overflow the old 8 MiB history page.
+function largeFixturePng(data) {
+  const png = Buffer.from(data, "base64");
+  const body = Buffer.concat([Buffer.from("teSt"), Buffer.alloc(2816 * 1024, 90)]);
+  const uint32 = n => { const bytes = Buffer.alloc(4); bytes.writeUInt32BE(n); return bytes; };
+  return Buffer.concat([png.subarray(0, -12), uint32(body.length - 4), body,
+    uint32(require("node:zlib").crc32(body)), png.subarray(-12)]).toString("base64");
+}
+const generatedData = imageBatch ? largeFixturePng(referenceImage.data) : referenceImage?.data;
 const imageRequests = [];
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 const auth = chatgpt ? encode({ alg: "RS256" }) + "." + encode({ exp: Math.floor(Date.now() / 1000) + 3600,
@@ -75,7 +86,7 @@ const provider = http.createServer(async (req, res) => {
       }
       imageRequests.push(pathname);
       return res.writeHead(200, { "Content-Type": "application/json", "x-codex-imagegen-request-id": "fixture-image" })
-        .end(JSON.stringify({ created: 1, data: [{ b64_json: referenceImage.data }] }));
+        .end(JSON.stringify({ created: 1, data: [{ b64_json: generatedData }] }));
     }
     assert.equal(req.url, "/v1/responses"); assert.equal(req.headers.authorization, `Bearer ${auth}`);
     if (isolatedMemory && !systemMemory) {
@@ -127,7 +138,7 @@ const provider = http.createServer(async (req, res) => {
     const direct = tools.find(item => item.name === "exec_command");
     const n = ++serial, responseId = `fixture-response-${n}`;
     let item;
-    if (stage.noTool || received) item = { id: `msg-${n}`, type: "message", role: "assistant", status: "completed",
+    if (stage.noTool || (received && (!imageBatch || imageRequests.length >= 6))) item = { id: `msg-${n}`, type: "message", role: "assistant", status: "completed",
       content: [{ type: "output_text", text: stage.reply ?? "The existing operation is complete. No repeated execution.", annotations: [] }] };
     else if (imageMode) {
       stage.callId = `image-call-${n}`;
@@ -282,17 +293,32 @@ async function main() {
       if (message.method === "item/completed" && item?.type === "imageGeneration") images.push(item);
     });
     try {
-      for (const edit of [false, true]) {
+      if (imageBatch) {
+        stage = {};
+        await turn(handle, session.id, "Generate six synthetic images.");
+        const history = await handle.sessionRead({ sessionId: session.id, includeTurns: true });
+        assert.equal(history.session.id, session.id);
+        assert.equal(history.session.turns[0].items.filter(item => item.type === "imageGeneration").length, 6);
+        assert.ok(Buffer.byteLength(JSON.stringify(history)) < 1024 * 1024);
+        stage = { noTool: true, reply: "Verified follow-up" };
+        await handle.sessionResume({ ...sessionOptions, modelSecretScope: scope, sessionId: session.id });
+        await turn(handle, session.id, "Where are the images?");
+        const after = await handle.sessionRead({ sessionId: session.id, includeTurns: true });
+        assert.equal(after.session.turns.length, 2);
+        assert.ok(after.session.turns[1].items.some(item => item.text === stage.reply));
+      } else for (const edit of [false, true]) {
         stage = { edit };
         await turn(handle, session.id, edit ? "Edit the synthetic reference image." : "Generate a synthetic image.");
       }
     } finally { unsubscribe(); }
-    assert.deepEqual(imageRequests, ["/v1/images/generations", "/v1/images/edits"]);
-    assert.equal(images.length, 2);
+    assert.deepEqual(imageRequests, imageBatch ? Array(6).fill("/v1/images/generations") : ["/v1/images/generations", "/v1/images/edits"]);
+    assert.equal(images.length, imageBatch ? 6 : 2);
+    if (imageBatch) assert.equal(new Set(images.map(image => image.savedPath)).size, 6);
     for (const image of images) {
       assert.equal(image.status, "completed");
       assert(image.savedPath?.startsWith(home + path.sep), "native image must be saved in the isolated account");
-      assert.deepEqual(fs.readFileSync(image.savedPath), Buffer.from(referenceImage.data, "base64"));
+      assert.ok(fs.readFileSync(image.savedPath).equals(Buffer.from(generatedData, "base64")));
+      if (imageBatch) assert.ok(image.result.length < 1024);
     }
     console.log(JSON.stringify({ runtime: host.runtimeVersion, auth: providerKind, savedImages: images.length, imageRequests, safeReferenceProcessing: true }));
     return;
