@@ -6,7 +6,7 @@ import CompanionVoiceSettings from './CompanionVoiceSettings';
 import RealtimeVoiceSettings from './RealtimeVoiceSettings';
 import CronAgentPicker from '../cron/CronAgentPicker';
 import { CronTaskModelField } from '../cron/CronModelPicker';
-import { companionError, companionSettings as host, type CompanionSettings } from '../../lib/desktop-companion';
+import { companionError, companionSettings as host, isOpenAILive, type CompanionSettings } from '../../lib/desktop-companion';
 import styles from './SettingsCompanion.module.css';
 
 export default function SettingsCompanion({ disabled }: { disabled: boolean }) {
@@ -59,6 +59,9 @@ export default function SettingsCompanion({ disabled }: { disabled: boolean }) {
         <h4>{title}</h4>
         <p>{zh ? '向助理提问时，浮窗所在屏幕的截图会发给所选模型，随问题保存在本机。'
           : 'Questions to the agent share the panel’s screen with the selected model and save the screenshot with the question locally.'}</p>
+        {state?.realtime?.enabled && <p>{zh
+          ? '每次开启陪伴模式，当前模型支持的「连续看屏」和「实时电脑操作」会默认开启，可在下方关闭。'
+          : 'Each time you turn on companion mode, continuous screen sharing and real-time desktop control turn on where supported. You can turn them off below.'}</p>}
       </div>
       <Switch ariaLabel={title} checked={!!state?.enabled} disabled={locked || !state || (!state.enabled && !current)}
         onChange={v => void run('enabled', v)} />
@@ -83,9 +86,10 @@ export default function SettingsCompanion({ disabled }: { disabled: boolean }) {
       </div>}
     </div>}
     {!!state?.realtimeModels?.length && <RealtimeVoiceSettings zh={zh} saved={state.realtime}
-      models={state.realtimeModels} agentName={current?.name} disabled={locked} run={run} />}
-    {state?.direct && state.realtime?.enabled && <DirectSettings key={state.direct.agent + state.direct.model}
-      direct={state.direct} run={run} disabled={locked} zh={zh} />}
+      models={state.realtimeModels} agentName={current?.name} disabled={locked} run={run}>
+      {state.direct && state.realtime?.enabled && <DirectSettings key={state.direct.agent + state.direct.model}
+        direct={state.direct} continuousScreen={state.realtime.continuousScreen} run={run} disabled={locked} zh={zh} />}
+    </RealtimeVoiceSettings>}
     {/* 普通语音设置暂时仅供隔离的语音测试构建使用。 */}
     {import.meta.env.MODE === 'companion-voice-test' && state && <CompanionVoiceSettings zh={zh} saved={state.voice} disabled={locked} run={run} />}
     {error && <div className={styles.error} role="alert">{companionError(error, zh)}
@@ -94,8 +98,8 @@ export default function SettingsCompanion({ disabled }: { disabled: boolean }) {
   </div>;
 }
 
-function DirectSettings({ zh, direct, disabled, run }: {
-  zh: boolean; direct: NonNullable<CompanionSettings['direct']>;
+function DirectSettings({ zh, direct, continuousScreen, disabled, run }: {
+  zh: boolean; direct: NonNullable<CompanionSettings['direct']>; continuousScreen?: boolean;
   disabled: boolean; run: (action: string, input: unknown) => Promise<boolean | undefined>;
 }) {
   const label = zh ? '实时电脑操作' : 'Real-time desktop control';
@@ -105,9 +109,15 @@ function DirectSettings({ zh, direct, disabled, run }: {
       <div className="settings-list-copy"><h4>{label}</h4>
         <p>{zh ? '助理可以打开应用，在指定窗口后台点击和输入，无需逐次确认，可随时停止。说「圈给我看，我自己操作」，助理会标出位置并讲解。'
           : 'The assistant can open apps, click and type in a target window in the background without asking each time. Stop at any time. Say “Show me where, I’ll do it myself” for a marker and instructions.'}</p>
-        <p className={styles.voiceHint}>{direct.model === 'gemini-4-live'
-          ? zh ? '开麦时，Gemini 会持续接收浮窗所在屏幕的变化画面和可见窗口信息。关麦后仅在文字提问或核对操作时取图。可联网搜索，问答以文字保存。'
-            : 'While the mic is on, Gemini receives screen changes and visible window details on this display. With the mic off, it gets images only for typed requests and action checks. Web search is available. Chats are saved as text.'
+        <p className={styles.voiceHint}>{direct.model === 'gemini-4-live' || direct.model === 'gemini-live-1'
+          ? zh ? '开麦时，Gemini 会持续接收共享范围内的变化画面和可见窗口信息。关麦后仅在文字提问或核对操作时取图。可联网搜索，问答以文字保存。'
+            : 'While the mic is on, Gemini receives screen changes and visible window details within the shared area. With the mic off, it gets images only for typed requests and action checks. Web search is available. Chats are saved as text.'
+          : direct.model === 'gemini-live-duplex-1'
+          ? zh ? '语音对话期间持续共享麦克风和画面。可以直接操作电脑和联网搜索，文字提问由当前助理处理。'
+            : 'Duplex conversations stream audio and shared images. Voice can control the desktop and search the web. Typed questions go to your agent.'
+          : isOpenAILive(direct.model)
+          ? zh ? `GPT-Live 转写后，本机可直接处理「刷新」等指令。必要时会通过同一 OpenAI API 将转写和${continuousScreen ? '共享画面' : '屏幕文字'}发给 GPT-6 Luna，可能额外计费。复杂任务和文字消息交给当前助理。`
+            : `Your Mac handles commands like “Refresh” locally after GPT-Live transcribes them. GPT-6 Luna may receive the transcript and ${continuousScreen ? 'shared view' : 'screen text'} via the same OpenAI API. Extra charges may apply. Complex tasks and typed messages go to your agent.`
           : zh
           ? `实时模型会收到${voiceOnly ? '语音' : '语音或文字'}提问和截图。查询公开信息时可使用联网搜索。问答以文字保存。`
           : `The model receives ${voiceOnly ? 'speech' : 'speech or text'} and a screenshot. Public questions may use web search. Conversations are saved as text.`}</p>

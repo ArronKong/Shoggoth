@@ -1,4 +1,5 @@
 import React, { useContext, useEffect, useState } from "react";
+import { CheckMark, Chevron } from "./ControlIcons";
 import { SectionLayoutContext, useGrokTheme } from "../theme";
 import { SelectMenu } from "./SelectMenu";
 import type {
@@ -207,9 +208,7 @@ export function Checkbox({
     >
       <span className={`spk-check-box${value ? " spk-check-box--done" : ""}`}>
         {value ? (
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M2.5 6.2L5 8.7L9.5 3.6" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <CheckMark />
         ) : null}
       </span>
       {label ? <span>{label}</span> : null}
@@ -238,9 +237,7 @@ export function Stepper({
           disabled={clamped <= 1}
           onClick={() => onChange(Math.max(1, clamped - 1))}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75">
-            <path d="M10 3.5L5.5 8L10 12.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <Chevron back />
         </button>
         <button
           type="button"
@@ -249,9 +246,7 @@ export function Stepper({
           disabled={clamped >= count}
           onClick={() => onChange(Math.min(count, clamped + 1))}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75">
-            <path d="M6 3.5L10.5 8L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <Chevron />
         </button>
       </div>
     </div>

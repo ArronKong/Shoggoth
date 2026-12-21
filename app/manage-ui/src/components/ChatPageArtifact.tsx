@@ -1,22 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { NativePageArtifactPart } from "../lib/chatUiContent";
+import { ChatReportOpenContext } from "./ChatReport";
+import type { ExcerptSource } from "../lib/chatExcerpts";
 import { postTheme, renderFrame } from "../lib/pageArtifactPreview";
 import { usePageCache } from "../lib/usePageCache";
 import PageReader from "./PageReader";
 import ChatArtifactCard from "./ChatArtifactCard";
 import styles from "./ChatPageArtifact.module.css";
 
-export default function ChatPageArtifact({ part, previewScope, nestedBackdrop }: {
+export default function ChatPageArtifact({ part, previewScope, nestedBackdrop, excerptSource }: {
   part: NativePageArtifactPart;
   previewScope: string;
   nestedBackdrop?: boolean;
+  excerptSource?: ExcerptSource;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [nearViewport, setNearViewport] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
   const openerRef = useRef<HTMLButtonElement>(null);
+  const openReport = useContext(ChatReportOpenContext);
   const previewRef = useRef<HTMLIFrameElement>(null);
   const retriedPreview = useRef<string>();
   const { title, revision } = part;
@@ -74,7 +78,10 @@ export default function ChatPageArtifact({ part, previewScope, nestedBackdrop }:
     <>
       <ChatArtifactCard cardRef={cardRef} openerRef={openerRef} title={title}
         kind={`${t("chat.pageArtifact.page")} · v${revision}`} actionLabel={openLabel} actionDescription={`v${revision}`}
-        onOpen={() => setOpen(true)} data-page-artifact={part.pageId} data-page-revision={revision} data-page-segment={part.segmentId}>
+        onOpen={() => {
+          if (openReport && excerptSource && openerRef.current) openReport(part, excerptSource, openerRef.current);
+          else setOpen(true);
+        }} data-page-artifact={part.pageId} data-page-revision={revision} data-page-segment={part.segmentId}>
         {previewUrl ? (
           <iframe ref={previewRef} className={styles.thumbnailFrame} src={previewUrl + "&layout=thumbnail"} title={title}
             sandbox="allow-scripts" referrerPolicy="no-referrer" tabIndex={-1} scrolling="no"
@@ -88,7 +95,9 @@ export default function ChatPageArtifact({ part, previewScope, nestedBackdrop }:
 
       <PageReader pageId={part.pageId} title={title} entryRevision={revision}
         dialog={{ open, nestedBackdrop, onClose: () => setOpen(false),
-          onOpenChangeComplete: nowOpen => { if (!nowOpen) openerRef.current?.focus({ preventScroll: true }); } }} />
+          onOpenChangeComplete: nowOpen => {
+            if (!nowOpen) openerRef.current?.focus({ preventScroll: true });
+          } }} />
     </>
   );
 }

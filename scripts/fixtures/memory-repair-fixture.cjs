@@ -15,7 +15,7 @@ const { sha256 } = require("../../app/agent-service/shoggoth-memory/migration.cj
 const DAY = 24 * 60 * 60 * 1000;
 const FACT = "The amber telescope lens is calibrated every evening.";
 
-async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, daysAgo = 10, startMs, memorySearch = {}, features = {}, timezone } = {}) {
+async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, daysAgo = 10, sharedUserProfile = false, secondary = true, startMs, memorySearch = {}, features = {}, timezone } = {}) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "mrb-")); fs.chmodSync(root, 0o700);
   const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root, "s"), profileRoot: path.join(root, "p"), cacheRoot: path.join(root, "c") });
   const workspace = path.join(root, "w"); fs.mkdirSync(workspace, { mode: 0o700 });
@@ -25,7 +25,7 @@ async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, d
     ...(Object.keys(features).length ? { agents: { entries: { [A]: { memory: { ...features } } } } } : {}),
     plugins: { entries: { ...(timezone ? { "memory-core": { config: { dreaming: { timezone } } } } : {}),
       "active-memory": { enabled: true, config: { mode, model: "literal", timeoutMs: 15000, setupGraceTimeoutMs: 10000, ...activeMemory } } } } };
-  const service = createAgentService({ paths, prewarmMcpAuth: false, memoryCoreConfig: config, memorySharingFeatureReady: true, now: () => ++clock,
+  const service = createAgentService({ paths, sharedUserProfile, prewarmMcpAuth: false, memoryCoreConfig: config, memorySharingFeatureReady: true, now: () => ++clock,
     safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
     ...(runtimePool ? { runtimePool } : {
       runtimeManager: { async acquire() { assert.fail("baseline cannot acquire a Runtime"); }, async stop() {}, async stopAll() {} },
@@ -35,8 +35,10 @@ async function fixture(t, { mode = "escalate", activeMemory = {}, runtimePool, d
   const owner = service.memoryEngine, B = "repair-source-b", base = service.productStore.getAgentProfile(A);
   const profile = Object.fromEntries(AGENT_PROFILE_FIELDS.map(field => [field, base[field]]));
   Object.assign(profile, { id: B, agentId: B, name: B, runtimeProfileId: B, isDefault: false });
-  service.productStore.putAgentProfile(profile); service.agentDefinitionStore.ensureProfile({ profileId: B });
-  owner.store.ensureProfile(B); owner.recallPolicy.assertReady(B);
+  if (secondary) {
+    service.productStore.putAgentProfile(profile); service.agentDefinitionStore.ensureProfile({ profileId: B });
+    owner.store.ensureProfile(B); owner.recallPolicy.assertReady(B);
+  }
   require("./literal-memory-model-control.cjs").installLiteralMemoryModelControl(owner);
   let modelCalls = 0;
   const f = {

@@ -1,8 +1,11 @@
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import mediaTypes from "../../../managed-agent-file-media-types.json";
-import { getManagedAgentFile, managedAgentFileUrl } from "../api/client";
-import type { managedAgentFileFromHref } from "../lib/appLinks";
+import { ApiError, getManagedAgentFile, managedAgentFileUrl, revealManagedAgentFile } from "../api/client";
+import { managedAgentFileFromHref } from "../lib/appLinks";
+import type { WatchFile } from "../types";
+import ChatFileButton from "./ChatFileButton";
+import { useToast } from "./ui";
 import { managedAgentFileLinksInMarkdown, sessionImageLinksInMarkdown, type SessionImageLink } from "../lib/markdown";
 import { CHAT_MEDIA_READY_EVENT } from "../lib/chatReplyScroll";
 import { ChatMediaContext } from "./ChatMediaContext";
@@ -10,7 +13,7 @@ import type { ChatLightboxMedia } from "./ChatMediaLightbox";
 import styles from "./ChatPublishedMedia.module.css";
 
 type FileLink = NonNullable<ReturnType<typeof managedAgentFileFromHref>>;
-type MediaKind = ChatLightboxMedia["kind"];
+type OpenMedia = (media: ChatLightboxMedia) => void;
 const mediaTypeByExtension = new Map(Object.entries(mediaTypes));
 const supportedMimeTypes = new Set(mediaTypeByExtension.values());
 
@@ -36,10 +39,10 @@ function videoCoverFromFrame(video: HTMLVideoElement): string | undefined {
 
 function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
   file: FileLink;
-  onOpen: (src: string, kind: MediaKind) => void;
+  onOpen: OpenMedia;
 }) {
   const { t } = useTranslation();
-  const [media, setMedia] = useState<{ name: string; kind: MediaKind }>();
+  const [media, setMedia] = useState<{ name: string; kind: ChatLightboxMedia["kind"] }>();
   const [videoCover, setVideoCover] = useState<{ src: string; duration?: number }>();
   const [loaded, setLoaded] = useState(false);
   const readingPosition = useRef<{ viewport: HTMLElement; top: number; height: number }>();
@@ -117,8 +120,8 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
       <div className={styles.media} hidden={!loaded} data-chat-published-image={!video || undefined} data-chat-published-video={video || undefined}>
         {coverSrc && (
           <button type="button" className={video ? `${styles.open} ${styles.play}` : styles.open}
-            onClick={() => onOpen(src, kind)} aria-label={openLabel} title={openLabel}>
-            <img className="chat-att-thumb" src={coverSrc} alt={name} decoding="async"
+            onClick={event => onOpen({ src, kind, trigger: event.currentTarget })} aria-label={openLabel} title={openLabel}>
+            <img className="chat-att-thumb" data-chat-image={!video || undefined} src={coverSrc} alt={name} decoding="async"
               onLoad={event => showPreview(event.currentTarget)} onError={() => setMedia(undefined)} />
             {video && <span className="chat-att-play" aria-hidden="true">▶</span>}
             {duration !== undefined && (
@@ -133,7 +136,7 @@ function PublishedMedia({ file: { backend, agentId, fileId }, onOpen }: {
 
 function SessionImageMedia({ image: { src, label }, onOpen }: {
   image: SessionImageLink;
-  onOpen: (src: string, kind: MediaKind) => void;
+  onOpen: OpenMedia;
 }) {
   const { t } = useTranslation();
   const [loaded, setLoaded] = useState(false);
@@ -166,8 +169,8 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
   };
   return (
     <div className={styles.media} hidden={!loaded} data-chat-session-image>
-      <button type="button" className={styles.open} onClick={() => onOpen(src, "image")} aria-label={openLabel} title={openLabel}>
-        <img className="chat-att-thumb" src={src} alt={label} decoding="async"
+      <button type="button" className={styles.open} onClick={event => onOpen({ src, kind: "image", trigger: event.currentTarget })} aria-label={openLabel} title={openLabel}>
+        <img className="chat-att-thumb" data-chat-image src={src} alt={label} decoding="async"
           onLoad={event => showPreview(event.currentTarget)} onError={() => setFailed(true)} />
       </button>
     </div>
@@ -176,11 +179,12 @@ function SessionImageMedia({ image: { src, label }, onOpen }: {
 
 type ChatPublishedMediaProps = {
   markdownParts: readonly string[];
-  onOpen: (src: string, kind: MediaKind) => void;
+  attachments?: readonly WatchFile[];
+  onOpen: OpenMedia;
 };
 
 function arePublishedMediaPropsEqual(prev: ChatPublishedMediaProps, next: ChatPublishedMediaProps): boolean {
-  if (prev.onOpen !== next.onOpen) return false;
+  if (prev.onOpen !== next.onOpen || prev.attachments !== next.attachments) return false;
   if (prev.markdownParts === next.markdownParts) return true;
   if (prev.markdownParts.length !== next.markdownParts.length) return false;
   for (let i = 0; i < prev.markdownParts.length; i += 1) {
@@ -189,11 +193,41 @@ function arePublishedMediaPropsEqual(prev: ChatPublishedMediaProps, next: ChatPu
   return true;
 }
 
-const ChatPublishedMedia = memo(function ChatPublishedMedia({ markdownParts, onOpen }: ChatPublishedMediaProps) {
+function ManagedFileButton({ file, name }: { file: FileLink; name: string }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const open = async () => {
+    try {
+      // The host rechecks ownership and file status, and only reveals file
+      // types for which opening is not allowed.
+      await revealManagedAgentFile(file.backend, file.agentId, file.fileId, true);
+    } catch (error) {
+      const fallback = t("agents.managedFiles.unavailable");
+      toast.error(error instanceof ApiError && error.code
+        ? t(`agents.managedFiles.errors.${error.code}`, { defaultValue: fallback }) : fallback);
+    }
+  };
+  return <ChatFileButton name={name} title={`${t("agents.managedFiles.open")} · ${name}`} onClick={() => void open()} />;
+}
+
+const ChatPublishedMedia = memo(function ChatPublishedMedia({ markdownParts, attachments, onOpen }: ChatPublishedMediaProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
   const imageContext = useContext(ChatMediaContext);
-  const files = useMemo(() => managedAgentFileLinksInMarkdown(markdownParts, window.location.href), [markdownParts]);
+  const { files, buttons } = useMemo(() => {
+    const files = managedAgentFileLinksInMarkdown(markdownParts, window.location.href);
+    const buttons = new Map<string, { file: FileLink; name: string }>();
+    if (attachments && imageContext) for (const attachment of attachments) {
+      const file = managedAgentFileFromHref(attachment.url, window.location.href);
+      if (!file || file.backend !== imageContext.backendId || file.fileId !== attachment.id
+        || !imageContext.sessionKey.startsWith(`agent:${file.agentId}:`)) continue;
+      const key = JSON.stringify([file.backend, file.agentId, file.fileId]);
+      if (files.has(key)) continue;
+      buttons.set(key, { file, name: attachment.name });
+      if (mediaTypeByExtension.has(attachment.name.slice(attachment.name.lastIndexOf(".")).toLowerCase())) files.set(key, file);
+    }
+    return { files, buttons };
+  }, [markdownParts, attachments, imageContext]);
   const sessionImages = useMemo(() => sessionImageLinksInMarkdown(markdownParts, imageContext), [markdownParts, imageContext]);
   const hasMedia = files.size > 0 || sessionImages.length > 0;
   useEffect(() => {
@@ -213,11 +247,14 @@ const ChatPublishedMedia = memo(function ChatPublishedMedia({ markdownParts, onO
     return () => observer.disconnect();
   }, [hasMedia, nearViewport]);
 
-  if (!hasMedia) return null;
+  if (!hasMedia && !buttons.size) return null;
   return (
-    <div ref={rowRef} className={`chat-att-row ${styles.row}`}>
+    <div ref={rowRef} className={`chat-att-row ${buttons.size ? styles.files : styles.row}`}>
       {nearViewport && Array.from(files, ([key, file]) => <PublishedMedia key={key} file={file} onOpen={onOpen} />)}
       {nearViewport && sessionImages.map(image => <SessionImageMedia key={image.src} image={image} onOpen={onOpen} />)}
+      {buttons.size > 0 && <div className={styles.buttons} data-watch-files="">
+        {Array.from(buttons, ([key, entry]) => <ManagedFileButton key={key} {...entry} />)}
+      </div>}
     </div>
   );
 }, arePublishedMediaPropsEqual);

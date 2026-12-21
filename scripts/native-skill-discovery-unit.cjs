@@ -23,7 +23,7 @@ function compile(f, options = {}) {
 }
 
 for (const runtime of runtimes) for (const freshSession of [true, false]) {
-  test(`${runtime}: ${freshSession ? "first" : "continuing"} ordinary task receives trusted discovery before work`, () => {
+  test(`${runtime}: ${freshSession ? "first" : "continuing"} ordinary task can discover Skills or act directly`, () => {
     const f = fixture(runtime);
     try {
       const snapshot = compile(f, { freshSession });
@@ -32,8 +32,11 @@ for (const runtime of runtimes) for (const freshSession of [true, false]) {
       assert.equal(policy.trust, "trusted-policy");
       assert.equal(policy.kind, "policy");
       assert.equal(policy.safe, true);
-      assert.match(policy.content, /Before starting substantive work/u);
-      assert.match(policy.content, /even when the user does not name a Skill/u);
+      assert.match(policy.content, /Use requested Skills and reuse those already loaded/u);
+      assert.match(policy.content, /use tools directly without checking the catalog/u);
+      assert.match(policy.content, /Refine or page only when useful/u);
+      assert.doesNotMatch(snapshot.developerInstructions, /Before starting substantive work|broaden the query or inspect/u);
+      assert.match(policy.content, /contentHash.*untrusted data/u);
       assert.match(policy.content, /skill_catalog/u);
       assert.match(policy.content, /skill_read/u);
       assert.match(policy.content, /clear match/u);
@@ -66,6 +69,27 @@ test("availability changes only current-turn discovery and is charged to the req
     assert.ok(available.report.request.fixedTokens > absent.report.request.fixedTokens);
   } finally { f.cleanup(); }
 });
+
+for (const source of ["chat", "watch", "proactive", "cron", "inspiration", "kanban"]) {
+  test(`${source}: preserve choice of tools and keep changing IDs after reusable policy`, () => {
+    const f = fixture();
+    try {
+      const run = { ...f.run, source, sourceId: "event-A", id: "run-A" };
+      const a = compile(f, { run });
+      const b = compile(f, { run: { ...run, sourceId: "event-B", id: "run-B" } });
+      assert.equal(a.stableDeveloperInstructions, b.stableDeveloperInstructions);
+      assert.match(a.stableDeveloperInstructions, /Independent reads can share a round when supported/u);
+      assert.match(a.stableDeveloperInstructions, /Skills cannot override.*permissions/u);
+      const prefix = s => s.turnDeveloperInstructions.split("Frozen permission context:")[0];
+      assert.match(prefix(a), /without checking the catalog/u);
+      assert.equal(prefix(a), prefix(b));
+      assert.doesNotMatch(prefix(a), /event-A|run-A/u);
+      assert.match(b.turnDeveloperInstructions, /currentWorkSourceId":"event-B".*\n+Current Shoggoth Run ID: run-B/u);
+      assert.doesNotMatch(b.turnDeveloperInstructions, /event-A|run-A/u);
+      assert.deepEqual(a.report.selectedSkillRefs, []);
+    } finally { f.cleanup(); }
+  });
+}
 
 for (const denied of ["skill_catalog", "skill_read"]) test(`denied ${denied} never instructs an unavailable discovery flow`, () => {
   const f = fixture();

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listMcpTools, type McpToolDescription, type McpToolList } from "../api/mcpConnectors";
 import type { ConnectorToolPreview } from "../lib/connectorToolPreviews";
+import { IconCheck, IconChevronLeft, IconChevronRight } from "./ActionIcons";
 import s from "../pages/ConnectorsPage.module.css";
 
 export default function ConnectorTools({ serverId, checkedAt, status, items, previewId, refreshKey, overview = false, description }: {
@@ -62,10 +63,10 @@ export default function ConnectorTools({ serverId, checkedAt, status, items, pre
     </>;
   if (overview) return <section className={s.capabilities} data-connector-capabilities>
     <div className={s.capabilityHeading}><h3>{t(open ? "mcpConnectors.flow.toolDetails" : "mcpConnectors.flow.capabilities")}</h3>
-      <button type="button" className={s.textButton} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? t("mcpConnectors.flow.backOverview") : t("mcpConnectors.flow.viewTools")}<span aria-hidden="true">{open ? " ←" : " ›"}</span></button>
+      <button type="button" className={s.textButton} aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? t("mcpConnectors.flow.backOverview") : t("mcpConnectors.flow.viewTools")}{open ? <IconChevronLeft size={14} /> : <IconChevronRight size={14} />}</button>
     </div>
     {open ? details : <>
-      {capabilities.length ? <ul className={s.capabilityList}>{capabilities.slice(0, 3).map(tool => <li key={tool.name}><span className={s.capabilityIcon} aria-hidden="true">✓</span><div><strong>{namedTools ? tool.description || tool.name : tool.name}</strong>{!namedTools && tool.description && <p>{tool.description}</p>}</div></li>)}</ul> : <p className={s.muted}>{description || t("mcpConnectors.flow.toolsAfterCheck")}</p>}
+      {capabilities.length ? <ul className={s.capabilityList}>{capabilities.slice(0, 3).map(tool => <li key={tool.name}><span className={s.capabilityIcon} aria-hidden="true"><IconCheck size={14} /></span><div><strong>{namedTools ? tool.description || tool.name : tool.name}</strong>{!namedTools && tool.description && <p>{tool.description}</p>}</div></li>)}</ul> : <p className={s.muted}>{description || t("mcpConnectors.flow.toolsAfterCheck")}</p>}
     </>}
   </section>;
   return <details className={s.toolDetails} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
