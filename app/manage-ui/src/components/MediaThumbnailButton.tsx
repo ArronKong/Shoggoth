@@ -6,6 +6,7 @@ export interface MediaThumbnailButtonProps
   kind: "image" | "video";
   src: string;
   label: string;
+  dataChatImage?: boolean;
   onClick?: MouseEventHandler<HTMLButtonElement>;
   onContextMenu?: MouseEventHandler<HTMLButtonElement>;
   mediaClassName?: string;
@@ -20,6 +21,7 @@ export default function MediaThumbnailButton({
   className,
   mediaClassName,
   playClassName,
+  dataChatImage,
   onClick,
   onContextMenu,
   ...rest
@@ -55,6 +57,7 @@ export default function MediaThumbnailButton({
           src={src}
           alt=""
           decoding="async"
+          data-chat-image={dataChatImage ? "" : undefined}
         />
       )}
     </button>

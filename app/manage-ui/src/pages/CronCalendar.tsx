@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { UnifiedCronJob } from "../types";
@@ -209,23 +209,33 @@ export default function CronCalendar({
     () => (mode === "month" ? [] : cells.map(hourBuckets)),
     [cells, mode],
   );
-  // First hour that has any event (to scroll past empty pre-dawn hours).
-  const firstHour = useMemo(() => {
-    let h = Infinity;
-    for (const b of dayBuckets) for (const k of b.keys()) h = Math.min(h, k);
-    return Number.isFinite(h) ? h : 0;
-  }, [dayBuckets]);
-
-  // Collapse any expanded cells + scroll to the first event when the range changes.
-  useEffect(() => {
-    setExpanded(new Set());
-  }, [cursor, mode]);
-  useEffect(() => {
-    if (mode === "month" || !scrollRef.current) return;
-    const rows = scrollRef.current.querySelectorAll<HTMLElement>(".cal-hrow");
-    const row = rows[firstHour];
-    if (row) scrollRef.current.scrollTop = Math.max(0, row.offsetTop - 4);
-  }, [mode, cursor, firstHour]);
+  useLayoutEffect(() => {
+    setExpanded((previous) => previous.size ? new Set() : previous);
+    const viewport = scrollRef.current;
+    if (mode === "month" || !viewport) return;
+    const rows = viewport.querySelectorAll<HTMLElement>(".cal-hrow");
+    const first = rows[0];
+    let lastScrollTop: number | undefined;
+    const centerNow = () => {
+      if (!viewport.clientHeight) return;
+      // 窗口变高时浏览器会自动收紧滚动上限。只在用户已滚离上次定位时停止居中。
+      const limit = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      if (lastScrollTop !== undefined && Math.abs(viewport.scrollTop - Math.min(lastScrollTop, limit)) > 1) return;
+      const time = nowRef.current;
+      const row = rows[time.getHours()].getBoundingClientRect();
+      const line = row.top + row.height * (time.getMinutes() / 60);
+      // 在 24 小时的自然范围内尽量居中，凌晨贴顶，深夜贴底。
+      const offset = line - first.getBoundingClientRect().top - viewport.clientHeight / 2;
+      viewport.scrollTop = Math.min(limit, Math.max(0, offset));
+      lastScrollTop = viewport.scrollTop;
+    };
+    centerNow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(centerNow);
+    observer.observe(viewport);
+    rows.forEach((row) => observer.observe(row));
+    return () => observer.disconnect();
+  }, [mode, cursor]);
 
   const toggleCell = (key: string) =>
     setExpanded((prev) => {
@@ -378,6 +388,7 @@ export default function CronCalendar({
           </div>
           <div
             className="cal-tg-body"
+            data-page-scroll=""
             ref={scrollRef}
             tabIndex={0}
             role="region"

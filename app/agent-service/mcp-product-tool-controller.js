@@ -36,7 +36,7 @@ const { resourceRevision } = require("./app-state-projection");
 const { PermissionEngine } = require("./permission-engine");
 const { WORKSPACE_EXECUTION_TOOL, workspaceAutoExecution,
   validWorkspaceExecutionArguments } = require("./workspace-execution-tools");
-const { ToolRegistry } = require("./tool-registry");
+const { ToolRegistry, CARD_RUN_TOOLS } = require("./tool-registry");
 const { withActivityTitle, splitActivityArguments } = require("./tool-activity");
 const { INSPIRATION_MCP_TOOL_DEFINITIONS, INSPIRATION_MCP_WRITE_TOOLS,
   inspirationMcpMethod, inspirationMcpParams, inspirationMcpResult,
@@ -96,6 +96,8 @@ const CRON_ARGUMENT_DEFAULTS = Object.freeze({
 const MCP_SERVER_REFERENCE_PATTERN = "^(?:[a-z0-9][a-z0-9-]{0,63}|ext\\.[a-z][a-z0-9-]{0,47})$";
 const MCP_SERVER_REFERENCE = new RegExp(MCP_SERVER_REFERENCE_PATTERN, "u");
 
+// The host still supports existing cards. Agent-facing management is Cron only.
+const MCP_MANAGE_OPERATIONS = APP_MANAGE_OPERATIONS.filter(name => name.startsWith("cron_"));
 const INTERNAL_MCP_PRODUCT_TOOL_NAMES = Object.freeze(PRODUCT_CAPABILITIES.map(({ tool }) => tool));
 const MCP_PRODUCT_TOOL_NAMES = Object.freeze(PRODUCT_CAPABILITIES
   .filter(({ modelVisible }) => modelVisible !== false)
@@ -103,7 +105,7 @@ const MCP_PRODUCT_TOOL_NAMES = Object.freeze(PRODUCT_CAPABILITIES
 
 const MCP_PRODUCT_TOOL_NAME_SET = new Set(INTERNAL_MCP_PRODUCT_TOOL_NAMES);
 function isNativeOnlyMcpTool(name) {
-  return name === "workspace_execute" || name === "skill_learn" || name === "artifact_publish" || name === "cron_models"
+  return name.startsWith("kanban_") || name === "workspace_execute" || name === "skill_learn" || name === "artifact_publish" || name === "cron_models"
     || HEARTBEAT_SETTINGS_TOOL_NAMES.has(name) || WEB_PREFERENCE_TOOL_NAMES.has(name) || name === "app_manage"
     || Object.hasOwn(conditionWatch.toolMethods, name)
     || name.startsWith("computer_") || name.startsWith("browser_") || name.startsWith("native_agent_")
@@ -132,6 +134,7 @@ const DURABLE_WRITE_TOOL_NAMES = new Set([
   "federation_agent_run", "federation_agent_message", "federation_task_cancel",
   "background_task_start", "background_task_send", "background_task_cancel",
 ]);
+const SKILL_READ_TOOLS = new Set(["skill_catalog", "skill_read", "skill_file_read"]);
 const LIVE_HELP_TOOL_NAMES = new Set(["app_help_get", "heartbeat_settings_get", "web_settings_get", "app_capabilities", ...GROUP_CHAT_AGENT_READ_TOOLS]);
 // These reads depend on mutable memory, transcript, and recall-policy state.
 // An exact callId replay must recheck current visibility after a forget.
@@ -299,7 +302,7 @@ const cronModelSelectionSchema = {
 };
 
 const interactiveWorkSourceSchema = () => ({
-  source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive"] },
+  source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive", "watch"] },
   sourceId: { type: "string", maxLength: 512 },
 });
 
@@ -630,7 +633,7 @@ const BASE_MCP_PRODUCT_TOOL_DEFINITIONS = [
     inputSchema: {
       type: "object",
       properties: {
-        source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive"] },
+        source: { type: "string", enum: ["chat", "kanban", "cron", "inspiration", "proactive", "watch"] },
         sourceId: { type: "string", maxLength: 512 },
       },
       required: ["source", "sourceId"],
@@ -817,7 +820,7 @@ const BASE_MCP_PRODUCT_TOOL_DEFINITIONS = [
         runId: { type: "string", maxLength: 256 },
         relativePath: { type: "string", maxLength: 4096 },
         content: { type: "string", minLength: 1, maxLength: MAX_CRON_REPORT_BYTES,
-          description: "Native Cron only. The complete UTF-8 report, up to 24 KiB." },
+          description: "Native Cron and Watching Agent runs. The complete UTF-8 report, up to 24 KiB." },
         name: { type: "string", maxLength: 1024 },
         kind: { type: "string", maxLength: 64 },
         mimeType: nullableString(256),
@@ -903,7 +906,7 @@ const ADDITIONAL_MCP_PRODUCT_TOOL_DEFINITIONS = [
   }, required: ["featureId"], additionalProperties: false } },
   { name: "app_status", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "app_manage", inputSchema: { type: "object", properties: {
-    operation: { type: "string", enum: [...APP_MANAGE_OPERATIONS] },
+    operation: { type: "string", enum: [...MCP_MANAGE_OPERATIONS] },
     backendId: { type: "string", maxLength: 128 }, targetProfileId: nullableString(128), expectedRevision: nullableString(64),
     arguments: { type: "object", additionalProperties: true },
   }, required: ["operation", "backendId", "targetProfileId", "expectedRevision", "arguments"], additionalProperties: false } },
@@ -1333,6 +1336,7 @@ const DEFAULT_TOOL_REGISTRY = new ToolRegistry({
   lifecycle: productProjection.lifecycle,
 });
 const MCP_PRODUCT_TOOL_DEFINITIONS = deepFreeze(DEFAULT_TOOL_REGISTRY.mcpDefinitions());
+const CARD_RUN_TOOL_DEFINITIONS = deepFreeze(DEFAULT_TOOL_REGISTRY.mcpDefinitions("kanban"));
 
 if (MCP_TOOL_DEFINITION_BY_NAME.size !== INTERNAL_MCP_PRODUCT_TOOL_NAMES.length
   || MCP_PRODUCT_TOOL_DEFINITIONS.some((definition) => !definition.inputSchema)) {
@@ -1581,7 +1585,7 @@ function validateProductOperationArguments(name, args) {
     if (Object.hasOwn(args, "identity")) fields.push("identity");
     if (Object.hasOwn(args, "soul")) fields.push("soul");
     return exactObject(args, fields) && NATIVE_AGENT_BACKENDS.has(args.backendId)
-      && ["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source) && validText(args.sourceId, 512)
+      && ["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source) && validText(args.sourceId, 512)
       && validText(args.name, 128) && Boolean(args.name.trim())
       && validText(args.workspace, 2048, { nullable: true })
       && (args.workspace === null || path.isAbsolute(args.workspace))
@@ -1602,7 +1606,7 @@ function validateProductOperationArguments(name, args) {
     }
     return exactObject(args, fields) && NATIVE_AGENT_BACKENDS.has(args.backendId)
       && validOpaqueId(args.agentId, 128)
-      && (name === "native_agent_get" || (["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source)
+      && (name === "native_agent_get" || (["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source)
         && validText(args.sourceId, 512) && Number.isSafeInteger(args.expectedUpdatedAt) && args.expectedUpdatedAt >= 0));
   }
   if (["app_capabilities", "app_status", "profile_get", "backend_status"].includes(name)) {
@@ -1618,10 +1622,11 @@ function validateProductOperationArguments(name, args) {
       && (!Object.hasOwn(args, "limit") || (Number.isSafeInteger(args.limit) && args.limit >= 1 && args.limit <= 20))
       && (!Object.hasOwn(args, "backendId") || (validText(args.backendId, 128) && OPAQUE_ID_PATTERN.test(args.backendId)));
   }
-  if (name === "app_manage") return validAppManageArguments(args, validateProductOperationArguments);
+  if (name === "app_manage") return validAppManageArguments(args, validateProductOperationArguments)
+    && MCP_MANAGE_OPERATIONS.includes(args.operation);
   if (name === "runtime_context_get") {
     return (exactObject(args, ["source", "sourceId"])
-        && ["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source)
+        && ["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source)
         && validText(args.sourceId, 512));
   }
   if (name === "usage_get") {
@@ -1711,7 +1716,7 @@ function validateProductOperationArguments(name, args) {
   if (COMPUTER_TOOL_NAMES.has(name)) {
     if (name === "computer_status") return exactObject(args, []);
     const source = ["source", "sourceId"];
-    if (!["chat", "kanban", "cron", "inspiration", "proactive"].includes(args.source) || !validText(args.sourceId, 512)) {
+    if (!["chat", "kanban", "cron", "inspiration", "proactive", "watch"].includes(args.source) || !validText(args.sourceId, 512)) {
       return false;
     }
     if (name === "computer_session_open") {
@@ -2707,6 +2712,7 @@ class McpProductToolController {
     rawArgs = splitActivityArguments(rawArgs).arguments;
     const scope = this.executionContext.getStore();
     const run = scope?.mcpRun || (scope?.runId ? this.workDispatcher.getRun(scope.runId) : null);
+    if (name.startsWith("kanban_")) this.#assertCardRunTool(name, rawArgs, authority, scope);
     rawArgs = this.#callingRunSource(name, rawArgs, run, authority);
     if (this.hookToolExecution && run && !authority.federationClient && run.source !== "compaction" && name !== "proactive_respond"
       && !HOOK_TOOL_NAMES.includes(name) && name !== "mcp_server_call") {
@@ -2759,6 +2765,8 @@ class McpProductToolController {
     if (this.poisonError) throw this.poisonError;
     const scope = this.executionContext.getStore();
     const scopedRun = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null;
+    // Hooks can rewrite the arguments. Recheck before reading any receipt.
+    if (name.startsWith("kanban_")) this.#assertCardRunTool(name, rawArgs, authority, scope, scopedRun);
     if (scopedRun?.source === "proactive") {
       if (!this.proactiveService || isPageMcpTool(name) || name === "notification_send") throw toolError("MCP_TOOL_FORBIDDEN");
       this.proactiveService.assertRunCurrent(scopedRun);
@@ -2776,6 +2784,10 @@ class McpProductToolController {
     // External sessions bind a native product Profile for federation operations,
     // but never inherit that Profile's personal definitions, memory or desktop UI.
     if (authority.federationClient && isNativeOnlyMcpTool(name)) throw toolError("MCP_TOOL_FORBIDDEN");
+    if (name === "page_send" && (scopedRun?.profileId !== authority.profileId
+      || !ACTIVE_RUN_STATUSES.has(scopedRun.status) || scopedRun.source === "compaction")) {
+      throw toolError("PAGE_SCOPE_MISMATCH");
+    }
     // Connector access is checked before the callId cache, so revocation also fences an exact replay.
     const extensionCall = ["mcp_server_tools", "mcp_server_call"].includes(name) && rawArgs.serverId.startsWith("ext.");
     if (extensionCall) {
@@ -2789,9 +2801,11 @@ class McpProductToolController {
       if (name === "mcp_server_remove") this.mcpConnectorController.assertAvailable(rawArgs.id, subject.profileId, subject.runId);
     }
     try {
+      if (scopedRun?.source === "watch") this.conditionWatch.assertWorkRunCurrent(scopedRun);
       this.permissionEngine.authorize({
         name,
         profileId: authority.profileId,
+        ...(name.startsWith("kanban_") ? { run: scopedRun } : {}),
         // The device controller enforces its resource's read/write policy,
         // including Ask for callers whose Runtime grants product tools.
         confirmed: isAppleDeviceTool(name) || authority.confirmation === true,
@@ -2839,7 +2853,8 @@ class McpProductToolController {
       }
       // A native Run's in-flight catalog or call receipt must not be shared
       // with a different Run or a federated caller using the same Profile.
-      const runBound = extensionCall || (name === "mcp_server_list" && this.mcpConnectorController?.nativeExtensions);
+      const runBound = extensionCall || name === "page_send" || name.startsWith("kanban_") || SKILL_READ_TOOLS.has(name)
+        || (name === "mcp_server_list" && this.mcpConnectorController?.nativeExtensions);
       const fingerprint = fingerprintMcpToolCall(name, runBound
         ? [scope?.runId ?? null, authority.federationClient ?? null, rawArgs] : rawArgs);
       const readPolicy = REVOCABLE_READ_TOOL_NAMES.has(name)
@@ -3354,7 +3369,7 @@ class McpProductToolController {
   // rewritten to its real source. Any other value keeps the normal lookup.
   #callingRunSource(name, args, run, authority) {
     if ((!isMemoryMcpTool(name) && !isDefinitionMcpTool(name)) || authority.federationClient
-      || !run || run.profileId !== authority.profileId || !["chat", "inspiration", "proactive"].includes(run.source)
+      || !run || run.profileId !== authority.profileId || !["chat", "inspiration", "proactive", "watch"].includes(run.source)
       || typeof run.sourceId !== "string" || typeof args?.sourceId !== "string"
       || ![run.id, run.sourceId].includes(args.sourceId)
       || (args.source === run.source && args.sourceId === run.sourceId)) return args;
@@ -3364,6 +3379,7 @@ class McpProductToolController {
   async #currentInteractiveRun(args, authority) {
     if (!this.getRuntimeContext) throw toolError("MCP_TOOL_UNAVAILABLE");
     const context = await this.getRuntimeContext(authority.profileId, {
+      ...(args.source === "watch" && { runId: this.executionContext.getStore()?.runId }),
       source: args.source,
       sourceId: args.sourceId,
     });
@@ -3453,6 +3469,19 @@ class McpProductToolController {
       throw toolError("MCP_TOOL_NOT_FOUND");
     }
     return value;
+  }
+
+  #assertCardRunTool(name, args, authority, scope, run = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null) {
+    if (!CARD_RUN_TOOLS.includes(name) || authority.federationClient || !scope?.runId
+      || typeof scope.assertCurrent !== "function" || run?.id !== scope.runId
+      || run.source !== "kanban" || run.profileId !== authority.profileId || !ACTIVE_RUN_STATUSES.has(run.status)
+      || args.cardId !== run.sourceId || (args.runId !== undefined && args.runId !== run.id)) {
+      throw toolError("MCP_TOOL_FORBIDDEN");
+    }
+    scope.assertCurrent();
+    // Replays must still prove the original link even if the card was removed.
+    // The first execution additionally checks the current card and its owner.
+    this.#requireKanbanBinding({ id: args.cardId, profileId: authority.profileId }, run);
   }
 
   #requireKanbanBinding(cardValue, runValue) {
@@ -3696,17 +3725,21 @@ class McpProductToolController {
       const cardValue = this.#requireCard(args.cardId, authority.profileId);
       const links = this.kanbanStore.listCardRunLinks(cardValue.id);
       if (!Array.isArray(links) || links.length === 0) throw toolError("MCP_TOOL_STATE_CONFLICT");
-      const ordered = links.map((link) => {
+      const linked = links.map((link) => {
         if (!ownDataObject(link) || link.cardId !== cardValue.id || !validOpaqueId(link.runId)
           || !Number.isSafeInteger(link.createdAt) || link.createdAt < 0) {
           throw toolError("MCP_TOOL_RESPONSE_INVALID");
         }
         return { link, run: this.#requireRun(link.runId, authority.profileId) };
-      }).sort((left, right) => left.link.createdAt - right.link.createdAt
-        || (left.link.id < right.link.id ? -1 : left.link.id > right.link.id ? 1 : 0));
-      for (const item of ordered) this.#requireKanbanBinding(cardValue, item.run);
-      const active = ordered.filter((item) => ACTIVE_RUN_STATUSES.has(item.run.status));
-      if (active.length !== 1 || active[0] !== ordered[ordered.length - 1]) {
+      });
+      for (const item of linked) this.#requireKanbanBinding(cardValue, item.run);
+      // An immediate retry can share its predecessor's timestamp. UUID order
+      // does not identify the last attempt; verify the unique lineage tip.
+      const superseded = new Set(linked.map(item => item.link.retryOf));
+      const latest = linked.filter(item => !superseded.has(item.run.id));
+      const active = linked.filter(item => ACTIVE_RUN_STATUSES.has(item.run.status));
+      if (active.length !== 1 || latest.length !== 1 || active[0] !== latest[0]
+        || active[0].run.id !== this.executionContext.getStore()?.runId) {
         throw toolError("MCP_TOOL_STATE_CONFLICT");
       }
       return { runId: active[0].run.id };
@@ -3795,6 +3828,7 @@ class McpProductToolController {
       const scope = this.executionContext.getStore();
       if (name === "page_sdk_reference") return this.pageController.sdkReference(args, authority, scope);
       if (name === "page_read") return this.pageController.readPage(args, authority, scope);
+      if (name === "page_send") return this.pageController.sendPage(args, authority, scope);
       if (name === "page_asset_upload") return this.pageController.uploadAsset(args, authority, scope);
       if (name === "page_write") return this.pageController.writePage(args, authority, scope);
     }
@@ -3849,7 +3883,10 @@ class McpProductToolController {
     if (name === "app_help_get") return this.productHelpService.get(args, authority, this.executionContext.getStore());
     if (name === "app_status") {
       if (!this.getServiceStatus) throw toolError("MCP_TOOL_UNAVAILABLE");
-      return { service: safeJsonClone(await this.getServiceStatus()) };
+      const service = safeJsonClone(await this.getServiceStatus());
+      delete service.domainAvailability?.kanban;
+      delete service.native?.kanban;
+      return { service };
     }
     if (name === "app_manage") {
       this.#assertSecretSafe(JSON.stringify(args));
@@ -4239,12 +4276,20 @@ class McpProductToolController {
         const lark = this.#localLarkConnector(LARK_AGENT_SERVER_ID, authority, scope)
           ? await this.larkCliConnectorController.agentConnector() : null;
         const native = this.nativeMcpStore.list();
-        const servers = this.mcpConnectorController ? this.mcpConnectorController.available(subject.profileId, subject.runId) : native.servers;
+        const { servers, unavailable } = this.mcpConnectorController
+          ? this.mcpConnectorController.listForAgent(subject.profileId, subject.runId) : { servers: native.servers, unavailable: [] };
         const plugins = this.#nativeExtensions(authority, scope)?.available(subject.profileId, subject.runId) || [];
-        return safeJsonClone({ revision: native.revision, ...(lark ? { localConnectors: [lark] } : {}),
+        const result = { revision: native.revision, ...(lark ? { localConnectors: [lark] } : {}),
           servers: [...servers, ...plugins].map(server => ({ id: server.id, name: server.name, enabled: server.enabled,
           ...(server.status === undefined ? {} : {status: server.status}), ...(server.lastCheck === undefined ? {} : {lastCheck: server.lastCheck}),
-          ...(server.createdAt === undefined ? {} : {createdAt: server.createdAt}), ...(server.updatedAt === undefined ? {} : {updatedAt: server.updatedAt}) })) });
+          ...(server.createdAt === undefined ? {} : {createdAt: server.createdAt}), ...(server.updatedAt === undefined ? {} : {updatedAt: server.updatedAt}) })) };
+        // Supplementary status must never displace callable entries.
+        if (unavailable.length) {
+          result.unavailable = unavailable.slice(0, 16);
+          while (result.unavailable.length && responseFrameBytes(result) > MAX_FRAME_BYTES) result.unavailable.pop();
+          if (!result.unavailable.length) delete result.unavailable;
+        }
+        return safeJsonClone(result);
       }
       if (name === "mcp_server_register") {
         this.#assertSecretSafe(JSON.stringify(args));
@@ -4429,12 +4474,17 @@ class McpProductToolController {
       await this.nativeMcpClientManager.closeServer(args.id);
       return safeJsonClone(result);
     }
-    if (["skill_catalog", "skill_read", "skill_file_read"].includes(name)) {
+    if (SKILL_READ_TOOLS.has(name)) {
       if (!this.skillStore) throw toolError("MCP_TOOL_UNAVAILABLE");
       const profile = this.#requireProfile(authority.profileId);
-      const projection = this.permissionEngine.profileProjection(authority.profileId);
+      const scope = this.executionContext.getStore();
+      const run = scope?.runId ? this.workDispatcher.getRun(scope.runId) : null;
+      const cardRun = !authority.federationClient && run?.source === "kanban" && run.id === scope.runId
+        && run.profileId === authority.profileId && ACTIVE_RUN_STATUSES.has(run.status);
+      if (cardRun) this.#requireKanbanBinding({ id: run.sourceId, profileId: authority.profileId }, run);
+      const projection = this.permissionEngine.profileProjection(authority.profileId, cardRun ? "kanban" : undefined);
       const options = {
-        ...(this.executionContext.getStore()?.runId ? { runId: this.executionContext.getStore().runId } : {}),
+        ...(scope?.runId ? { runId: scope.runId } : {}),
         availableTools: projection.tools.filter((tool) => tool.enabled).map((tool) => tool.name),
         allowedTools: projection.tools.filter((tool) => tool.enabled && tool.effect !== "deny").map((tool) => tool.name),
         runtimeCapabilities: profile.runtime === "codex" || profile.runtime === undefined
@@ -4447,7 +4497,9 @@ class McpProductToolController {
       if (name === "skill_catalog") {
         const query = typeof args.query === "string" ? args.query.trim().toLocaleLowerCase() : "";
         const words = query.split(/\s+/u).filter(Boolean);
-        const visible = [...catalog.items, ...catalog.ineligible];
+        // A missing private tool must not be discoverable through Skill dependencies.
+        const visible = [...catalog.items, ...catalog.ineligible].filter(skill =>
+          !skill.requiredTools?.some(tool => tool.startsWith("kanban_") && !options.availableTools.includes(tool)));
         const matches = words.length === 0 ? visible : visible
           .map((skill) => {
             const title = skill.name.toLocaleLowerCase();
@@ -4531,7 +4583,7 @@ class McpProductToolController {
     }
     if (name === "runtime_context_get") {
       if (!this.getRuntimeContext) throw toolError("MCP_TOOL_UNAVAILABLE");
-      const context = await this.getRuntimeContext(authority.profileId, args);
+      const context = await this.getRuntimeContext(authority.profileId, args.source === "watch" ? { ...args, runId: this.executionContext.getStore()?.runId } : args);
       if (!exactObject(context, [
         "runId", "profileId", "source", "sourceId", "profileDefaultModel",
         "sessionModelOverride", "effectiveModel",
@@ -4976,7 +5028,7 @@ class McpProductToolController {
 
   async #readManagedArtifact(run, args) {
     if (args.content !== undefined) {
-      if (run.source !== "cron") throw toolError("MCP_TOOL_FORBIDDEN");
+      if (!["cron", "watch"].includes(run.source)) throw toolError("MCP_TOOL_FORBIDDEN");
       this.#assertSecretSafe(args.content);
       return Buffer.from(args.content, "utf8");
     }
@@ -5446,6 +5498,7 @@ class McpProductToolController {
 module.exports = {
   DEFAULT_TOOL_REGISTRY,
   MAX_ARTIFACT_BYTES,
+  CARD_RUN_TOOL_DEFINITIONS,
   MCP_PRODUCT_TOOL_DEFINITIONS,
   MCP_PRODUCT_TOOL_NAMES,
   PUBLIC_MESSAGES,

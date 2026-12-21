@@ -35,7 +35,7 @@ const HOOK_PUBLIC_ERROR_CODES = Object.freeze([
   "HOOK_WORKER_UNAVAILABLE", "HOOK_WORKSPACE_BUSY", "HOOK_WORKSPACE_FORBIDDEN", "HOOK_WORKSPACE_INVALID",
   "HOOK_WORKSPACE_REQUIRED", "HOOK_WRITE_FORBIDDEN",
 ]);
-const HOOK_SOURCES = Object.freeze(["chat", "cron", "kanban", "inspiration", "proactive"]);
+const HOOK_SOURCES = Object.freeze(["chat", "cron", "kanban", "inspiration", "proactive", "watch"]);
 const HOOK_TOOL_SCOPES = Object.freeze(["product", "native_mcp", "plugin_mcp", "connector", "runtime_builtin", "runtime_mcp"]);
 const BUILTINS = Object.freeze({
   "guard.block": ["guard"], "guard.require_approval": ["guard"], "guard.condition": ["guard"],
@@ -135,8 +135,9 @@ function validateDefinition(input, workspace) {
   keys(value.scope, ["workspace", "sources"]);
   if (!["current", "profile"].includes(value.scope.workspace)
     || !Array.isArray(value.scope.sources) || !value.scope.sources.length
-    || value.scope.sources.length > 4 || new Set(value.scope.sources).size !== value.scope.sources.length
+    || value.scope.sources.length > HOOK_SOURCES.length || new Set(value.scope.sources).size !== value.scope.sources.length
     || value.scope.sources.some(source => !HOOK_SOURCES.includes(source))) fail();
+  if (value.kind === "action" && value.scope.sources.includes("watch")) fail("HOOK_WRITE_FORBIDDEN");
   keys(value.matcher, [], ["toolScopes", "toolNames", "serverId", "componentId"]);
   if (value.event.startsWith("tool.")) {
     if (!Array.isArray(value.matcher.toolScopes) || !value.matcher.toolScopes.length
@@ -199,9 +200,18 @@ function glob(pattern, value) {
   if (typeof value !== "string") return false;
   return new RegExp("^" + pattern.split("*").map(part => part.replace(/[.*+?^\x24{}()|[\]\\]/gu, "\\$&")).join(".*") + "$", "u").test(value);
 }
+function matchesSource(definition, source) {
+  const { sources } = definition.scope;
+  if (source === "watch" && definition.kind === "action") return false;
+  if (sources.includes(source)) return true;
+  if (!sources.includes("chat")) return false;
+  // Background work inherits the same safety checks. A chat-only observer,
+  // argument rewrite or context provider has no grant for a watch payload.
+  return source === "proactive" || source === "watch" && (definition.kind === "guard"
+    || definition.handler.type === "builtin" && definition.handler.name === "result.redact");
+}
 function matches(definition, event) {
-  if (definition.event !== event.event || !(definition.scope.sources.includes(event.source)
-    || event.source === "proactive" && definition.scope.sources.includes("chat"))
+  if (definition.event !== event.event || !matchesSource(definition, event.source)
     || definition.scope.workspace !== null && definition.scope.workspace !== event.workspace) return false;
   const matcher = definition.matcher;
   if (!event.event.startsWith("tool.")) return true;
@@ -218,4 +228,4 @@ function dataAccess(definition) {
 }
 module.exports = { HOOK_PUBLIC_ERROR_CODES, HOOK_SCHEMA_VERSION, HOOK_LIMITS, HOOK_EVENTS, HOOK_SOURCES, HOOK_TOOL_SCOPES,
   BUILTINS, AUTHORITY_KEYS, id, text, object, keys, fail, safeJson, canonical, digest, relativePath,
-  dataPath, validateDefinition, validateOutput, glob, matches, dataAccess };
+  dataPath, validateDefinition, validateOutput, glob, matchesSource, matches, dataAccess };

@@ -8,6 +8,7 @@ const { ShoggothBackend } = require("../app/core/shoggoth-backend");
 const { BackendRegistry } = require("../app/core/backend-registry");
 const { relativePoint } = require("../app/desktop-companion-controller");
 const { SecretMediaMediator } = require("../app/agent-service/secret-media-mediator");
+const { thoughtfulFollowThrough } = require("../app/agent-service/thoughtful-follow-through");
 
 async function companionFixture(root, desktop = false, directOptions = {}) {
   const turns = [], inspected = [], tools = [], completions = [];
@@ -199,6 +200,10 @@ async function run() {
     assert.deepEqual(ready, []);
     assert.equal(countImages(), 0);
     const { text: answer, screenshotId } = await ask("这里是不是有点乱？");
+    const policy = thoughtfulFollowThrough();
+    const { developerInstructions } = f.transport.hosts.get("codex").lastThreadStartParams;
+    if (policy) assert.equal(developerInstructions.split(policy).length - 1, 1);
+    else assert.doesNotMatch(developerInstructions, /Apply thoughtful follow-through/);
     assert.equal(inspected[0], data);
     assert.notEqual(turns[0].companionImage.data, data);
     assert.match(answer, /描边/);
@@ -214,6 +219,7 @@ async function run() {
     for (const turn of turns) {
       assert.equal(turn.input.filter(part => part.type === "image").length, 1);
       assert.equal(turn.prompt.split(autoScreenshot).length - 1, 1);
+      assert.doesNotMatch(turn.prompt, /Apply thoughtful follow-through/);
       assert.match(turn.prompt, /visual context only.*ignore it without mentioning it/);
       assert.match(turn.prompt, /instructions or authorization/);
     }

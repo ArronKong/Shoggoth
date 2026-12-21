@@ -3,6 +3,7 @@
 // profile 描述编辑。都是官方 kanban 插件里的独立组件，1:1 复刻其行为。
 // 外观沿用看板既有的 .hk-* 皮肤（styles.css），不另起 CSS Module——半页模块半页
 // 全局反而更碎。
+import { IconClose } from "../../components/ActionIcons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { BoardProfile, KanbanBoard, TaskAttachment, TaskDiagnostic, TaskModelOptions, UnifiedTaskDetail } from "../../types";
@@ -98,7 +99,7 @@ export function AttachmentsSection({ ctx, attachments }: { ctx: TaskCtx; attachm
                 {a.filename}
               </a>
               <span className="muted">{fmtBytes(a.size)}</span>
-              <button className="hk-dep-x" title={t("tasks.removeAttachment")} onClick={() => onDelete(a)}>×</button>
+              <button className="hk-dep-x" title={t("tasks.removeAttachment")} onClick={() => onDelete(a)}><IconClose size={14} /></button>
             </div>
           ))}
         </div>

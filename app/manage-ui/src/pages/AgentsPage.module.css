@@ -246,9 +246,6 @@
   height: 56px;
   border: 1px solid currentColor;
   border-radius: 50%;
-  font-size: 28px;
-  font-weight: 200;
-  line-height: 1;
 }
 
 .cardNewLabel {
@@ -380,6 +377,8 @@
 }
 
 .panelClose {
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
   margin-left: auto;
   width: 32px;
@@ -394,20 +393,10 @@
   transition: opacity 0.15s ease, background-color 0.15s ease;
 }
 
-.panelClose:hover {
+.panelClose:is(:hover, :focus-visible) {
   opacity: 1;
   background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
   color: light-dark(#000000, #ffffff);
-}
-
-.panelClose svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
 }
 
 .panelBody {
@@ -890,7 +879,7 @@
   width: 16px;
   height: 16px;
   background: var(--muted);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("../assets/chevron-down.svg") center / contain no-repeat;
 }
 
 .defaultModelPicker :global(.chat-pill--model[aria-busy="true"]) {
@@ -956,24 +945,28 @@
   cursor: pointer;
 }
 
-.fallbackX:hover {
+.fallbackX:is(:hover, :focus-visible) {
   color: #e5484d;
+}
+
+.suActions .pillBtnGhost,
+.saveBtn {
+  padding: 8px 24px;
+  border-radius: 32px;
+  font-size: 16px;
+  font-weight: 300;
+  line-height: 24px;
+  letter-spacing: -0.31px;
 }
 
 /* 黄色 Save 胶囊（设计稿 7046-4800；品牌黄不做暗色配对） */
 .saveBtn {
   align-self: start;
-  padding: 8px 24px;
   border: 1px solid #fff7bf;
-  border-radius: 32px;
   background:
     linear-gradient(180deg, #f7de37 0%, rgba(255, 239, 132, 0) 49.5%, rgba(255, 239, 132, 0) 100%),
     linear-gradient(180deg, #ffef84 0%, #ffef84 51%, #fff29c 100%);
   color: #000000;
-  font-size: 16px;
-  font-weight: 300;
-  line-height: 24px;
-  letter-spacing: -0.31px;
   box-shadow: 0 8px 12px rgba(251, 234, 125, 0.3);
   cursor: pointer;
   transition: filter 0.15s ease, transform 0.1s ease;
@@ -1125,6 +1118,14 @@
   cursor: default;
 }
 
+.suActions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  flex: none;
+  gap: 8px;
+}
+
 .suFileHeading {
   display: flex;
   align-items: center;
@@ -1187,6 +1188,55 @@
 
 .suRead:hover {
   background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+}
+
+.suRead > :global(.markdown-document) {
+  max-width: 76ch;
+  font: inherit;
+  font-weight: 400;
+  line-height: 1.7;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: inherit;
+  user-select: text;
+}
+
+.suRead :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 0.5em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.suRead h1 { font-size: 1.55em; }
+.suRead h2 { font-size: 1.2em; }
+.suRead li { margin-block: 0.3em; }
+.suRead :is(ul, ol) { list-style: revert; }
+.suRead a[href] { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+.suRead aside {
+  margin-block: 1em;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+.suRead aside > header {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-strong);
+}
+
+.suRead pre {
+  margin-block: 1em;
+  border-radius: 10px;
+  background: var(--bg-muted);
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.suRead pre code {
+  padding: 0;
+  font-size: inherit;
+  background: transparent;
 }
 
 /* 编辑态：内容区衬 3% 黑圆角底（设计稿 7046-4666） */
@@ -1478,14 +1528,6 @@
     transform: none;
     transition: none;
   }
-}
-
-/* 图标描边并入全站 1.2 CSS px 口径（R376）。类名经 CSS module 哈希，全局样式表选不到。
-   `vector-effect` 不可继承，故连子元素一起选。 */
-.panelClose svg,
-.panelClose svg * {
-  vector-effect: non-scaling-stroke;
-  stroke-width: 1.2;
 }
 
 /* Leave the rule editor usable below the per-Agent heartbeat controls. */

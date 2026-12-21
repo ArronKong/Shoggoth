@@ -17,12 +17,24 @@ test("resident exposure lists core tools plus the two entry tools and much less 
   const resident = exposure.residentToolDefinitions(MCP_PRODUCT_TOOL_DEFINITIONS);
   assert.deepEqual(resident.slice(-2).map(tool => tool.name), ["product_tool_search", "product_tool_call"]);
   assert.equal(resident.length, exposure.RESIDENT_PRODUCT_TOOLS.size + 2);
-  for (const name of ["group_member_role_read", "group_messages_read", "request_user_input", "workspace_execute"]) {
+  for (const name of ["group_member_role_read", "group_messages_read", "request_user_input", "workspace_execute", "page_send"]) {
     assert.equal(exposure.RESIDENT_PRODUCT_TOOLS.has(name), true, `${name} must not need a search first`);
   }
   const size = tools => estimateContextTokens(JSON.stringify(tools.map(({ name, description, inputSchema }) =>
     ({ name, description, inputSchema }))));
   assert.ok(size(resident) * 2 < size(MCP_PRODUCT_TOOL_DEFINITIONS), "resident definitions are well under half the full list");
+});
+
+test("page_send accepts only an existing Page reference and an optional positive revision", () => {
+  const pageId = "page-abcdef12";
+  const valid = args => validateMcpProductToolArguments("page_send", args);
+  assert.ok(valid({ pageId }));
+  assert.ok(valid({ pageId, revision: 3 }));
+  for (const args of [{}, { pageId: "../page" }, { pageId, source: "new" }, { pageId, sourceFile: "new.tsx" },
+    { pageId, sessionKey: "another" }, { pageId, profileId: "another" }, { pageId, revision: "3" },
+    { pageId, revision: 0 }, { pageId, revision: 1.5 }]) {
+    assert.equal(valid(args), false, JSON.stringify(args));
+  }
 });
 
 test("only Runtimes that load every definition up front use resident exposure", () => {
@@ -34,7 +46,9 @@ test("only Runtimes that load every definition up front use resident exposure", 
 
 test("search ranks names, then domains, then descriptions, and an empty query lists names by domain", () => {
   const search = query => exposure.searchProductTools(MCP_PRODUCT_TOOL_DEFINITIONS, { query, limit: 3 }).tools.map(tool => tool.name);
-  assert.equal(search("kanban card")[0], "kanban_card_create");
+  assert.equal(search("cron create")[0], "cron_create");
+  assert.deepEqual(search("kanban"), []);
+  assert.equal(search("kanban card").some(name => name.startsWith("kanban_")), false);
   assert.equal(search("heartbeat interval")[0], "heartbeat_settings_set");
   assert.equal(search("federation agent run")[0], "federation_agent_run");
   assert.equal(search("memory save").some(name => exposure.RESIDENT_PRODUCT_TOOLS.has(name)), false,
