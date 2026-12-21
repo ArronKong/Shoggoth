@@ -18,6 +18,7 @@ function deterministicUuid(seed) {
 // 后端还没确认这次执行已经开始（或查不到它）时的快照状态。
 const UNCONFIRMED_STATUSES = new Set(["queued", "unknown"]);
 const DEFAULT_UNCONFIRMED_TIMEOUT_MS = 90_000;
+const DEFAULT_RESULT_RECOVERY_TIMEOUT_MS = 60_000;
 // 准备旧会话时对方表示这条会话已经续接不上（典型：App 重启后 Hermes 不再认它）。
 const SESSION_LOST_CODES = new Set(["HERMES_INSPIRATION_SESSION_UNCONFIRMED", "HERMES_INSPIRATION_WORKSPACE_UNCONFIRMED",
   "HERMES_INSPIRATION_TARGET_MISMATCH", "INSPIRATION_BINDING_INVALID", "OPENCLAW_GROUP_SESSION_ARCHIVED", "GROUP_HOST_SESSION_ARCHIVED"]);
@@ -31,7 +32,8 @@ const SESSION_LOST_CODES = new Set(["HERMES_INSPIRATION_SESSION_UNCONFIRMED", "H
 class GroupExternalExecutor {
   constructor({ store, getClient, onTerminal, getGroupToolCapability = () => null, onInteraction = () => {},
     onResumed = () => {}, onObservation = () => {}, pollMs = 1500, unconfirmedTimeoutMs = DEFAULT_UNCONFIRMED_TIMEOUT_MS,
-    lostTimeoutMs = 2 * unconfirmedTimeoutMs, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+    lostTimeoutMs = 2 * unconfirmedTimeoutMs, resultRecoveryTimeoutMs = DEFAULT_RESULT_RECOVERY_TIMEOUT_MS,
+    now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
     onChanged = () => {}, onError = () => {} }) {
     this.store = store;
     this.getClient = getClient;
@@ -43,6 +45,7 @@ class GroupExternalExecutor {
     this.pollMs = pollMs;
     this.unconfirmedTimeoutMs = unconfirmedTimeoutMs;
     this.lostTimeoutMs = lostTimeoutMs;
+    this.resultRecoveryTimeoutMs = resultRecoveryTimeoutMs;
     this.now = now;
     this.canceling = new Set();
     this.reading = new Set();
@@ -164,9 +167,14 @@ class GroupExternalExecutor {
         catch (error) {
           this.onError(error);
           if (!this.stopped) {
+            const reason = error.code === "GROUP_TURN_RESULT_EMPTY" ? error.code : "GROUP_TURN_RESULT_UNAVAILABLE";
             const marked = this.store.markReconciliation({ kind, id, runId: snapshot.runId,
-              type: "result", reason: error.code === "GROUP_TURN_RESULT_EMPTY" ? error.code : "GROUP_TURN_RESULT_UNAVAILABLE", fence: this.fence });
+              type: "result", reason, fence: this.fence });
             if (marked?.changed) this.onChanged(marked.groupId);
+            if (marked && this.#resultRecoveryExpired(marked.record)) {
+              this.#settle(key, { status: "failed", text: null, errorCode: reason });
+              return;
+            }
             this.#schedule(key);
           }
           return;
@@ -229,6 +237,14 @@ class GroupExternalExecutor {
     if (kind === "turn") this.onTerminal(id, outcome);
   }
 
+  #resultRecoveryExpired(record) {
+    if (record?.recovery?.type !== "result") return false;
+    const since = record.recovery.since;
+    if (!Number.isSafeInteger(since) || since < 0) return false;
+    if (!Number.isFinite(this.resultRecoveryTimeoutMs) || this.resultRecoveryTimeoutMs < 0) return false;
+    return this.now() - since >= this.resultRecoveryTimeoutMs;
+  }
+
   #unconfirmed(key, record) {
     if (record.observation?.dispatchState === "queued") return;
     const lost = record.observation?.acceptedAt != null;
@@ -275,6 +291,12 @@ class GroupExternalExecutor {
     try {
       const [kind, id] = key.split(":");
       const record = kind === "turn" ? this.store.getOpportunity(id) : null;
+      if (record && !record.abortReason && this.#resultRecoveryExpired(record)) {
+        const reason = record.recovery.reason === "GROUP_TURN_RESULT_EMPTY"
+          ? "GROUP_TURN_RESULT_EMPTY" : "GROUP_TURN_RESULT_UNAVAILABLE";
+        this.#settle(key, { status: "failed", text: null, errorCode: reason });
+        return;
+      }
       if (record?.observation?.terminalStatus) {
         await this.#observe(key, { ...external, status: record.observation.terminalStatus }, external.hostId);
         return;

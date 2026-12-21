@@ -18,6 +18,7 @@ const RENEWABLE_CONTEXT_ERRORS = /^(?:CONTEXT_COMPACTION_REQUIRED|CONTEXT_TRANSP
 // 只有执行状态持续不明且没有有效活动满两分钟，才让位；正常慢任务继续等。
 const FLOOR_IDLE_MS = 120_000;
 const ABORT_GRACE_MS = 30_000;
+const RESULT_RECOVERY_TIMEOUT_MS = 60_000;
 
 function anomalySince(turn) {
   if (turn.abortReason || turn.recovery?.cancelRequested || turn.recovery?.type === "result"
@@ -55,7 +56,8 @@ class GroupChatDriver {
   constructor({ store, executor, externalExecutor = null, directory = null, drafts = null, attachmentPath = null,
     ingestAttachment = null, onChanged = () => {}, setTimer = setTimeout, clearTimer = clearTimeout,
     releaseAfterToolMs = null, floorIdleMs = FLOOR_IDLE_MS,
-    inactivityMs = floorIdleMs, abortGraceMs = ABORT_GRACE_MS, reconcileMs = 5000, onError = () => {} }) {
+    inactivityMs = floorIdleMs, abortGraceMs = ABORT_GRACE_MS, reconcileMs = 5000,
+    resultRecoveryTimeoutMs = RESULT_RECOVERY_TIMEOUT_MS, onError = () => {} }) {
     this.store = store;
     this.executor = executor;
     this.externalExecutor = externalExecutor;
@@ -71,6 +73,7 @@ class GroupChatDriver {
     this.inactivityMs = inactivityMs;
     this.abortGraceMs = abortGraceMs;
     this.reconcileMs = reconcileMs;
+    this.resultRecoveryTimeoutMs = resultRecoveryTimeoutMs;
     this.onError = onError;
     this.fence = null;
     this.timers = new Map();
@@ -548,14 +551,36 @@ class GroupChatDriver {
     });
   }
 
+  #resultRecoveryExpired(opportunity) {
+    if (opportunity?.recovery?.type !== "result") return false;
+    const since = opportunity.recovery.since;
+    if (!Number.isSafeInteger(since) || since < 0) return false;
+    if (!Number.isFinite(this.resultRecoveryTimeoutMs) || this.resultRecoveryTimeoutMs < 0) return false;
+    return this.store.now() - since >= this.resultRecoveryTimeoutMs;
+  }
+
+  #resultRecoveryDelay(opportunity) {
+    if (opportunity?.recovery?.type !== "result" || !Number.isSafeInteger(opportunity.recovery.since)
+      || !Number.isFinite(this.resultRecoveryTimeoutMs) || this.resultRecoveryTimeoutMs < 0) {
+      return this.reconcileMs;
+    }
+    const remaining = Math.max(0, opportunity.recovery.since + this.resultRecoveryTimeoutMs - this.store.now());
+    return Math.min(this.reconcileMs, remaining);
+  }
+
   #pending(opportunity, type, reason) {
     const marked = this.store.markReconciliation({ kind: "turn", id: opportunity.id, runId: opportunity.runId,
       type, reason, cancelRequested: Boolean(opportunity.abortReason), fence: this.fence });
     if (!marked) return;
+    if (type === "result" && !marked.record.abortReason && this.#resultRecoveryExpired(marked.record)) {
+      this.#complete(opportunity.id, { status: "failed", errorCode: marked.record.recovery?.reason || reason });
+      return;
+    }
     this.#armInactivity(marked.record);
     this.drafts?.forget(opportunity.id);
     if (marked.changed) { this.onChanged(marked.groupId); this.wake(marked.groupId); }
-    if (opportunity.runKind !== "external") this.#timer(opportunity.id, this.reconcileMs,
+    if (opportunity.runKind !== "external") this.#timer(opportunity.id,
+      type === "result" ? this.#resultRecoveryDelay(marked.record) : this.reconcileMs,
       () => void this.reconcile(opportunity.id).catch((error) => this.onError(error)));
   }
 
@@ -565,6 +590,10 @@ class GroupChatDriver {
     const opportunity = this.store.getOpportunity(opportunityId);
     if (!opportunity || !["running", "waiting"].includes(opportunity.state)) return;
     if (opportunity.runKind === "external") return this.externalExecutor?.reconcile(opportunity);
+    if (!opportunity.abortReason && this.#resultRecoveryExpired(opportunity)) {
+      this.#complete(opportunity.id, { status: "failed", errorCode: opportunity.recovery.reason || "GROUP_TURN_RESULT_EMPTY" });
+      return;
+    }
     const sessionKey = opportunity.sessionKey
       ?? this.store.getDiscussionBinding?.(opportunity.groupId, opportunity.memberId)?.sessionKey
       ?? null;
@@ -638,8 +667,14 @@ class GroupChatDriver {
       // 去掉引用 / 附件标记后仍可能没有可见正文；继续读原结果，不丢掉自动核对定时器。
       const pending = this.store.getOpportunity(opportunityId);
       if (pending?.recovery) {
+        if (pending.recovery.type === "result" && !pending.abortReason && this.#resultRecoveryExpired(pending)) {
+          this.#complete(opportunityId, { status: "failed", errorCode: pending.recovery.reason || "GROUP_TURN_RESULT_EMPTY" });
+          return;
+        }
         if (pending.runKind === "external") this.externalExecutor?.resume(pending);
-        else this.#timer(opportunityId, this.reconcileMs, () => void this.reconcile(opportunityId).catch((error) => this.onError(error)));
+        else this.#timer(opportunityId,
+          pending.recovery.type === "result" ? this.#resultRecoveryDelay(pending) : this.reconcileMs,
+          () => void this.reconcile(opportunityId).catch((error) => this.onError(error)));
       }
     }
     if (result.groupId) {
@@ -674,8 +709,13 @@ class GroupChatDriver {
           : this.executor.findRun({ operationId: adopted.operationId, sessionKey });
       } catch (error) { this.onError(error); }
       if (!run) {
-        if (adopted.runId) this.#pending(adopted, "execution", "GROUP_TURN_EXECUTION_UNCONFIRMED");
-        else this.store.requeue({ opportunityId: adopted.id });
+        if (adopted.runId) {
+          if (!adopted.abortReason && this.#resultRecoveryExpired(adopted)) {
+            this.#complete(adopted.id, { status: "failed", errorCode: adopted.recovery.reason || "GROUP_TURN_RESULT_EMPTY" });
+          } else {
+            this.#pending(adopted, "execution", "GROUP_TURN_EXECUTION_UNCONFIRMED");
+          }
+        } else this.store.requeue({ opportunityId: adopted.id });
         continue;
       }
       this.#armInactivity(adopted);

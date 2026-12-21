@@ -623,6 +623,33 @@ test("removing a member or stopping a group while native abort hangs frees the f
   releaseAbort?.(); await f.settle();
 });
 
+test("native empty-text result recovery fails within resultRecoveryTimeoutMs across restart and triggers owner fallback", async (t) => {
+  const f = fixture(t);
+  let driver = f.driverFor(f.store, { resultRecoveryTimeoutMs: 12_000, reconcileMs: 5_000 });
+  await driver.start(); t.after(() => driver.stop());
+  f.send("普通问题"); driver.wake(f.groupId); await f.settle();
+  const owner = f.started("Chief")[0], turn = f.opportunity(owner);
+  f.finish(driver, owner, ""); await f.settle();
+  const initial = f.store.getOpportunity(turn.id);
+  assert.equal(initial.state, "running");
+  assert.equal(initial.recovery.type, "result");
+  await f.advance(5_000);
+  assert.equal(f.store.getOpportunity(turn.id).state, "running", "still retrying before deadline");
+  // Restart mid-recovery; persisted recovery.since must NOT reset.
+  driver.stop(); f.reopen();
+  driver = f.driverFor(f.store, { resultRecoveryTimeoutMs: 12_000, reconcileMs: 5_000 });
+  await driver.start(); await f.settle();
+  assert.equal(f.store.getOpportunity(turn.id).recovery.since, initial.recovery.since);
+  await f.advance(5_000);
+  assert.equal(f.store.getOpportunity(turn.id).state, "running");
+  // Remaining 2000ms (clamped below 5000ms reconcileMs) expires recovery cleanly.
+  await f.advance(2_000);
+  const failed = f.store.getOpportunity(turn.id);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.errorCode, "GROUP_TURN_RESULT_EMPTY");
+  assert.equal(f.started("写手").length, 1, "owner fallback hands off after result recovery expires");
+  assert.equal(f.timers.filter(timer => !timer.cleared).length, 0, "no reconcile timers left running");
+});
 test("restart cancels aborted pre-dispatch turns and orphaned queued turns so queuedMemberIds is empty", async (t) => {
   const f = fixture(t);
   let releaseSession;
