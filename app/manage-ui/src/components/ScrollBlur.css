@@ -1,0 +1,103 @@
+.scroll-blur {
+  --blur-size: 52px;
+  --blur-extent: min(var(--blur-size), 25%);
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+}
+.scroll-blur > span {
+  position: absolute;
+  left: 0;
+  right: var(--ui-scrollbar-track-size, 12px);
+  height: var(--blur-extent);
+}
+.scroll-blur > :first-child { top: 0; --toward: to top; }
+.scroll-blur > :last-child { bottom: 0; --toward: to bottom; }
+.scroll-blur > span > span {
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(var(--blur-radius));
+  mask-image: linear-gradient(var(--toward), transparent var(--blur-from), #000 var(--blur-to));
+}
+
+/* A route has one main vertical viewport. Full-page scroll cards opt in by
+   default. Mark a custom page viewport with data-page-scroll. Smaller lists,
+   fields and portals keep their own behavior. */
+.page-scroll-blur { display: none; }
+@supports (top: anchor(top)) and (animation-timeline: scroll()) and (timeline-scope: --page-scroll) {
+  .app { timeline-scope: --page-scroll, --notes-start; }
+  .app > .content:not(:has(.management-page__scroll-card, [data-page-scroll])),
+  .app > .content :is(.management-page__scroll-card, [data-page-scroll]) {
+    anchor-name: --page-viewport;
+    scroll-timeline: --page-scroll block;
+  }
+  .page-scroll-blur {
+    display: block;
+    position-anchor: --page-viewport;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    z-index: 3;
+    --edge-color: var(--ui-canvas);
+  }
+  /* A rounded overflow clip around the stack can flatten Chromium's backdrop
+     masks into a solid strip. Round each filter and its tint independently. */
+  .content:has(.management-page__scroll-card, .cron-page > .table-wrap, .cal-tg-body) + .page-scroll-blur {
+    --edge-color: var(--ui-surface-1);
+    & > :last-child { border-radius: 0 0 24px 24px; }
+  }
+  .content:has(.management-page__scroll-card) + .page-scroll-blur > :first-child {
+    border-radius: 24px 24px 0 0;
+  }
+  .content:has(.cron-table) + .page-scroll-blur {
+    top: anchor(--cron-heading bottom);
+  }
+  /* The assistant deck extends into the page gutters. Start the blur at
+     the actual visible edge, keeping the left navigation and track clear. */
+  .app > .content [data-page-scroll="horizontal"] { scroll-timeline-axis: inline; }
+  .agents-page { anchor-name: --agents-page; }
+  .content:has([data-page-scroll="horizontal"]) + .page-scroll-blur {
+    left: max(anchor(left), anchor(--agents-page left));
+    right: max(anchor(right), anchor(--agents-page right) + var(--ui-scrollbar-track-size, 12px));
+    --blur-size: 64px;
+    & > span {
+      inset: 0 auto var(--ui-scrollbar-track-size, 12px);
+      width: var(--blur-extent);
+      height: auto;
+    }
+    & > :first-child { left: 0; --toward: to left; }
+    & > :last-child { right: 0; --toward: to right; }
+  }
+  .page-scroll-blur > span::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(var(--toward), transparent 30%, var(--edge-color));
+  }
+  /* An inactive timeline (short page) leaves both edges clear. Fade the
+     individual layers in as the first/last 32px move out of the viewport. */
+  .page-scroll-blur > span > span,
+  .page-scroll-blur > span::after {
+    border-radius: inherit;
+    opacity: 0;
+    animation: reveal-page-blur linear both;
+    animation-timeline: --page-scroll;
+    animation-range: 0px 32px;
+  }
+  .page-scroll-blur > :last-child > span,
+  .page-scroll-blur > :last-child::after {
+    animation-direction: reverse;
+    animation-range: calc(100% - 32px) 100%;
+  }
+  /* The sticky toolbar's flow position includes the typewriter. Measure its
+     pinned backdrop from the viewport and reveal only as the cards scroll. */
+  .content:has([data-inspiration-toolbar]) + .page-scroll-blur {
+    top: calc(anchor(top) + anchor-size(--notes-header height, 0px));
+    & > :first-child > span,
+    & > :first-child::after {
+      animation-timeline: --notes-start;
+      animation-range: exit 0px exit 32px;
+    }
+  }
+  @keyframes reveal-page-blur { from { opacity: 0; } to { opacity: 1; } }
+}

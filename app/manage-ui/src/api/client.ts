@@ -109,6 +109,7 @@ import type {
   AppConfig,
   ConnTestResult,
   DashboardSections,
+  DashboardDesignRequest,
   DashboardLiveWork,
   DashboardActivityPage,
   OpenclawHostInfo,
@@ -133,6 +134,7 @@ import { isVisibleCronJob } from "../lib/cronVisibility";
 import { isVisibleRuntime } from "../lib/runtimeVisibility";
 import i18n from "i18next";
 import secretFallbackCodes from "../../../core/chat-secret-fallback-codes.json";
+import chatPrivacy from "../../../core/chat-privacy.json";
 import { publishSystemIssue } from "../lib/system-issues";
 import { acknowledgeDashboardPrompt } from "../lib/dashboardPromptResponses";
 
@@ -2169,6 +2171,16 @@ export async function importAgentDefinition(
     body: JSON.stringify({ action: "import", bundle, expectedRevision }),
   });
 }
+export function loadUserCognition(backend: string, id: string, cursor = 0, limit = 30) {
+  return jsonFetch<import("../types").UserCognitionPage>(
+    agentUrl(backend, id, "/user-cognition") + `&cursor=${cursor}&limit=${limit}`,
+  );
+}
+export function editUserCognition(backend: string, id: string, input: import("../types").UserCognitionEdit) {
+  return jsonFetch<import("../types").UserCognitionPage>(agentUrl(backend, id, "/user-cognition"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+}
 export async function listAgentMemories(
   backend: string, id: string, status?: string, scope?: string, cursor = 0, limit = 50,
 ): Promise<import("../types").AgentMemoryPage> {
@@ -2703,6 +2715,7 @@ export function prepareChatInput(sessionKey: string, operationId: string, text: 
   });
 }
 export async function prepareChatInputForSend(sessionKey: string, operationId: string, text: string) {
+  if (!chatPrivacy.enabled) return { text, references: [], version: 1 };
   try { return await prepareChatInput(sessionKey, operationId, text); }
   catch (error) {
     if (!(error instanceof ApiError) || error.systemIssue === "STORAGE_FULL"
@@ -2805,6 +2818,19 @@ export async function setLanDiscovery(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function generateDashboard(backend: string, input: DashboardDesignRequest, signal: AbortSignal) {
+  // Leave space for the Service envelope. Older turns are redundant with the current spec.
+  const history = input.history.slice(-4);
+  let body = JSON.stringify({ ...input, history });
+  while (history.length && new TextEncoder().encode(body).length > 60 * 1024) {
+    history.shift();
+    body = JSON.stringify({ ...input, history });
+  }
+  return jsonFetch<{ text: string }>(`/__api/dashboard/design?backend=${encodeURIComponent(backend)}`, {
+    method: "POST", body, signal,
   });
 }
 

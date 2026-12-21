@@ -53,15 +53,7 @@ export function IconSchedule() {
   );
 }
 
-// 新建按钮的加号（7018:188）。
-export function IconPlus() {
-  return (
-    <svg {...BASE}>
-      <path d="M14 8L2 8" />
-      <path d="M8 2V14" />
-    </svg>
-  );
-}
+export { IconPlus } from "../../components/ActionIcons";
 
 export function IconCalendar() {
   return (

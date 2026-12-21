@@ -1,3 +1,4 @@
+import { IconChevronRight, IconCopy, IconPencil, IconSend, IconTrash } from "../components/ActionIcons";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CHAT_MEDIA_READY_EVENT } from "../lib/chatReplyScroll";
@@ -5,13 +6,23 @@ import { getFollowUp } from "../api/client";
 import { useToast } from "../components/ui";
 import { watchSourceHref } from "../lib/watchMessage";
 import type { FollowUpDetail, WatchCardKind, WatchMessageDetails } from "../types";
-import { formatMoney } from "./ChatOfferDetail";
+import gmailLogo from "../assets/mcp-logos/gmail.png";
+import githubLogo from "../assets/mcp-logos/github.png";
+import agentMailLogo from "../assets/mcp-logos/agently-mail.png";
+import WatchPriceChart from "./WatchPriceChart";
 import styles from "./WatchMessageCard.module.css";
 
 const paths = {
+  open: "M6 18 18 6M7 6h11v11",
+  folder: "M2 7a3 3 0 0 1 3-3h4l3 3h7a3 3 0 0 1 3 3v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7ZM2 10h20",
+  tag: "M3 4a1 1 0 0 1 1-1h8l10 10-9 9L3 12ZM8 7a1 1 0 1 0 0 2 1 1 0 1 0 0-2",
+  pause: "M8 5v14M16 5v14",
+  resume: "M6 4.5v15L19 12Z",
+  stop: "M8.5 4h7a4.5 4.5 0 0 1 4.5 4.5v7a4.5 4.5 0 0 1-4.5 4.5h-7a4.5 4.5 0 0 1-4.5-4.5v-7a4.5 4.5 0 0 1 4.5-4.5Z",
+  history: "M3 5v5h5M3.4 10a9 9 0 1 1 1.7 8M12 7v5l3 2",
+  more: "M4 12h.1M12 12h.1M20 12h.1",
   task: "M9 6h11M9 12h11M9 18h11M2 6l1.5 1.5L6 4M2 12l1.5 1.5L6 10M2 18l1.5 1.5L6 16",
   mail: "M3 5h18v14H3z M3 6l9 7 9-7",
-  send: "M21 3 10 14M21 3l-7 18-4-7-7-4z",
   link: "M8 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M13 3h8v8M21 3 10 14",
   product: "M5 7h14l2 14H3zM9 10V6a3 3 0 0 1 6 0v4",
   pr: "M6 8v8M8.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M8.5 18.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M20.5 18.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 16V9a3 3 0 0 0-3-3h-3m3-3-3 3 3 3",
@@ -20,13 +31,20 @@ const paths = {
   connector: "M7 14a5 5 0 0 1 0-7l3-3a5 5 0 0 1 7 7l-2 2M17 10a5 5 0 0 1 0 7l-3 3a5 5 0 0 1-7-7l2-2",
   sent: "M4 12l5 5L20 6",
 };
-export function CardIcon({ name }: { name: keyof typeof paths }) {
+export function CardIcon({ name }: { name: keyof typeof paths | "copy" | "edit" | "chevron" | "trash" | "send" }) {
+  switch (name) {
+    case "copy": return <IconCopy />;
+    case "edit": return <IconPencil />;
+    case "chevron": return <IconChevronRight />;
+    case "trash": return <IconTrash />;
+    case "send": return <IconSend />;
+  }
   return <svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round"
-    strokeLinejoin="round" strokeWidth="1.7" viewBox="0 0 24 24"><path d={paths[name]} /></svg>;
+    strokeLinejoin="round" strokeWidth={name === "more" ? 3.4 : 1.7} viewBox="0 0 24 24"><path d={paths[name]} /></svg>;
 }
 
-export function CardShell({ kind, title, badge, children, immersive }: {
-  kind: WatchCardKind | "task"; title: string; badge?: ReactNode; children: ReactNode; immersive: boolean;
+export function CardShell({ kind, title, badge, children, immersive, inline }: {
+  kind: WatchCardKind | "task"; title: string; badge?: ReactNode; children: ReactNode; immersive: boolean; inline?: boolean;
 }) {
   const icon = kind === "task" ? "task" : kind === "mail_sent" ? "sent" : kind === "github_pr" ? "pr" : kind === "file" || kind === "workspace_file" ? "file"
     : kind === "product_offer" || kind === "product" ? "product" : kind === "web" || kind === "connector" ? kind : "mail";
@@ -38,11 +56,11 @@ export function CardShell({ kind, title, badge, children, immersive }: {
       root.current.closest("[data-chat-media-viewport]")?.dispatchEvent(new Event(CHAT_MEDIA_READY_EVENT));
     }
   }, [kind]);
-  return <section ref={root} className={styles.card} data-watch-card={kind} data-immersive={immersive || undefined} aria-label={title}>
-    <header className={styles.heading}>
-      <span className={styles.icon} data-icon={icon}><CardIcon name={icon} /></span>
+  return <section ref={root} className={inline ? styles.inline : styles.card} data-watch-card={kind} data-immersive={immersive || undefined} aria-label={title}>
+    {(!inline || kind === "mail_draft") && <header className={styles.heading}>
+      {inline ? <img src={gmailLogo} width={17} height={17} alt="" /> : <span className={styles.icon} data-icon={icon}><CardIcon name={icon} /></span>}
       <strong>{title}</strong>{badge}
-    </header>
+    </header>}
     {children}
   </section>;
 }
@@ -52,22 +70,28 @@ export function CardLoading({ immersive }: { immersive: boolean }) {
   return <div className={styles.loading} data-immersive={immersive || undefined} role="status">{t("common.loading")}</div>;
 }
 
-type Scope = { backendId: string; agentId: string; sessionKey: string; immersive: boolean;
-  onContinue: (scope: Pick<Scope, "backendId" | "agentId" | "sessionKey">, text: string) => void;
-};
-
-function matchesSource(item: FollowUpDetail, kind: WatchCardKind) {
-  if (item.kind === kind) return true;
-  if (item.kind !== "watch") return false;
-  if (kind === "web") return ["public_json", "public_html", "feed"].includes(item.sourceKind);
-  if (kind === "file") return ["directory", "log_file", "heartbeat_file"].includes(item.sourceKind);
-  return kind === "product" && item.sourceKind === "product_offer";
+// Avoid issuing a detail read for every old notice on opening a long chat.
+export function useCardVisibility() {
+  const anchor = useRef<HTMLDivElement>(null);
+  const [visible, reveal] = useState(false);
+  useEffect(() => {
+    if (visible || !anchor.current) return;
+    if (typeof IntersectionObserver === "undefined") { reveal(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) reveal(true);
+    });
+    observer.observe(anchor.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  return { anchor, visible };
 }
+
+type Scope = { backendId: string; agentId: string; sessionKey: string };
 
 async function scopedResult(scope: Scope, id: string, kind: WatchCardKind, signal: AbortSignal, readVersion?: string) {
   const { item } = await getFollowUp(scope.backendId, scope.agentId, id, signal, scope.sessionKey, readVersion);
   if (signal.aborted || !item || item.id !== id || item.agentId !== scope.agentId
-    || item.sessionKey !== scope.sessionKey || !matchesSource(item, kind)) return null;
+    || item.sessionKey !== scope.sessionKey || item.kind !== kind) return null;
   return item;
 }
 
@@ -142,18 +166,27 @@ function useCopy() {
   };
 }
 
-// A historical notice describes that observation. Read a fresh snapshot only
-// on expansion, and never replace the original observation with a newer one.
+// Details describe the latest verified record. Keep the source and text of
+// the historical notice intact, including the price recorded at that time.
 function Observation({ id, kind, scope }: { id: string; kind: WatchCardKind; scope: Scope }) {
+  const { anchor, visible } = useCardVisibility();
+  return <div ref={anchor} className={styles.observation}>
+    {visible && <RecordDetail id={id} kind={kind} scope={scope} onResize={() =>
+      anchor.current?.closest("[data-chat-media-viewport]")?.dispatchEvent(new Event(CHAT_MEDIA_READY_EVENT))} />}
+  </div>;
+}
+
+function RecordDetail({ id, kind, scope, onResize }: { id: string; kind: WatchCardKind; scope: Scope; onResize: () => void }) {
   const { t, i18n } = useTranslation();
   const copy = useCopy();
   const [result, set] = useState<FollowUpDetail | "failed">();
   const [attempt, retry] = useState(0);
+  const { backendId, agentId, sessionKey } = scope;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     set(undefined);
-    void scopedResult(scope, id, kind, signal).then(item => {
+    void scopedResult({ backendId, agentId, sessionKey }, id, kind, signal).then(item => {
       if (signal.aborted) return;
       if (!item || (item.kind === "product_offer" ? !item.offer?.history
         : (item.kind !== "workspace_file" && item.kind !== "github_pr") || !item.investigation
@@ -161,100 +194,90 @@ function Observation({ id, kind, scope }: { id: string; kind: WatchCardKind; sco
       set(item);
     }).catch(() => { if (!signal.aborted) set("failed"); });
     return () => controller.abort();
-  }, [scope.backendId, scope.agentId, scope.sessionKey, id, kind, attempt]);
+  }, [backendId, agentId, sessionKey, id, kind, attempt]);
+
+  // Before a queued scroll event can mistake asynchronous growth for a
+  // deliberate scroll, let the current viewport apply its own follow policy.
+  useLayoutEffect(() => { onResize(); }, [result]);
 
   if (!result) return <p role="status">{t("common.loading")}</p>;
   if (result === "failed" || result.kind === undefined || result.kind === "sequence" || result.kind === "watch") return <p role="alert">{t("chat.followUp.card.unsupported")}{" "}
     <button type="button" onClick={() => retry(n => n + 1)}>{t("common.retry")}</button></p>;
-  const time = result.lastVerifiedAt && new Date(result.lastVerifiedAt).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" });
-  if (result.kind === "product_offer") {
-    const { history, currency, target, op, seller, sku } = result.offer;
-    const money = formatMoney(i18n.language, currency);
-    return <div className={styles.record}>
-      <div>{seller} · {sku} · {t("chat.followUp.offer.target")} {t(`chat.followUp.offer.${op}`, { amount: money(target) })}</div>
-      {history.count ? <>
-        <dl className={styles.prices}>{([["latest", history.lastAmount], ["low", history.minAmount], ["high", history.maxAmount]] as const)
-          .map(([key, amount]) => amount != null && <div key={key}><dt>{t(`chat.followUp.offer.${key}`)}</dt><dd>{money(amount)}</dd></div>)}</dl>
-        <div>{t("chat.followUp.offer.observed", { count: history.count })}{time ? " · " + time : ""}</div>
-      </> : t("chat.followUp.offer.empty")}
-    </div>;
-  }
-  const { version, reviews, resource, requiredChecks, mode } = result.investigation;
+  if (result.kind === "product_offer") return <WatchPriceChart offer={result.offer} />;
+  const time = result.lastVerifiedAt && new Date(result.lastVerifiedAt).toLocaleString(i18n.language,
+    { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const { version, reviews, resource, requiredChecks } = result.investigation;
+  const file = result.kind === "workspace_file";
   return <div className={styles.record}>
-    <div>{t("chat.followUp.card.latest")} · {resource}{time ? " · " + time : ""}</div>
-    <div>{t(`chat.followUp.investigation.mode.${mode}`)} · {t("chat.followUp.investigation.reviews")} {reviews}</div>
-    {requiredChecks.length > 0 && <div>{t("chat.followUp.investigation.requiredChecks")} · {requiredChecks.join(", ")}</div>}
-    {version && <div><code title={version}>{version.slice(0, 12)}</code>{" "}
-      <button type="button" onClick={() => void copy(version)}>{t("chat.followUp.card.copyVersion")}</button></div>}
-    {result.kind === "workspace_file" && version && result.tracking?.actions.includes("view_file")
-      && <WorkspaceFilePreview key={JSON.stringify([scope.backendId, scope.agentId, scope.sessionKey, id, version])}
-        scope={scope} id={id} version={version} />}
+    <div className={styles.recordTitle}><strong dir="auto">{resource}</strong>
+      <span>{t(file ? "chat.followUp.card.analysisCount" : "chat.followUp.card.reviewCount", { count: reviews })}</span></div>
+    {requiredChecks.length > 0 && <div className={styles.checks}>
+      {t("chat.followUp.investigation.requiredChecks")}{requiredChecks.map(check => <span key={check}>{check}</span>)}
+    </div>}
+    {version && <div className={styles.version}>{t("chat.followUp.investigation.version")}
+      <code title={version}>{version.slice(0, 12)}</code>
+      <button type="button" aria-label={t("chat.followUp.card.copyVersion")} title={t("chat.followUp.card.copyVersion")}
+        onClick={() => void copy(version)}><CardIcon name="copy" /></button>
+    </div>}
+    {file && version && result.tracking?.actions.includes("view_file")
+      && <WorkspaceFilePreview key={version} scope={scope} id={id} version={version} />}
+    {!!time && <div className={styles.foot}><time>{t("chat.followUp.card.updated", { time })}</time></div>}
   </div>;
 }
 
-export function WatchSourceCard({ details, scope, outcome }: {
-  details: WatchMessageDetails; scope: Scope; outcome?: "sent" | "canceled";
+export function SourceIcon({ kind, name = "" }: { kind: WatchCardKind | "agently-mail" | "task"; name?: string }) {
+  const logo = kind === "agently-mail" || /^Agent Mail(?: · |$)/i.test(name) ? agentMailLogo
+    : kind.startsWith("mail_") || kind === "gmail" || /^Gmail(?: · |$)/i.test(name) ? gmailLogo
+    : kind === "github_pr" || /^GitHub(?: · |$)/i.test(name) ? githubLogo : null;
+  if (logo) return <img src={logo} alt="" width={16} height={16} className={logo === githubLogo ? styles.github : undefined} />;
+  return <CardIcon name={kind === "file" ? "folder" : kind === "workspace_file" ? "file" :
+    kind === "product_offer" ? "tag" : kind === "web" || kind === "product" || kind === "task" ? kind : "connector"} />;
+}
+
+export function WatchSourceCard({ details, scope, immersive, outcome }: {
+  details: WatchMessageDetails; scope?: Scope; immersive: boolean; outcome?: "sent" | "canceled";
 }) {
   const { t } = useTranslation();
-  const toast = useToast();
-  const [expanded, show] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const pending = useRef<AbortController>();
   const copy = useCopy();
-  const kind = outcome === "sent" ? "mail_sent" : details.cardKind ?? "mail_attention";
-  const id = details.watchId;
+  const run = details.action === "agent_run";
+  const kind = outcome === "sent" ? "mail_sent" : details.cardKind ?? (run ? "connector" : "mail_attention");
   const file = kind === "file" || kind === "workspace_file";
-  const continuation = kind === "web" ? "continueAnalysis" : file ? "continueProcessing"
-    : kind === "product" || kind === "product_offer" ? "adjustTarget" : null;
-  const action = kind === "web" ? "continue_analysis" : file ? "continue_processing" : "adjust_target";
-  useLayoutEffect(() => {
-    setBusy(false);
-    return () => { pending.current?.abort(); pending.current = undefined; };
-  }, [scope.backendId, scope.agentId, scope.sessionKey, scope.immersive, id, kind]);
-  const continueInChat = async () => {
-    if (!continuation || !id || pending.current || document.hidden) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    pending.current = controller;
-    setBusy(true);
-    try {
-      const item = await scopedResult(scope, id, kind, signal);
-      if (signal.aborted || document.hidden) return;
-      if (item?.tracking?.actions.includes(action)) scope.onContinue(scope, t(`chat.followUp.card.${continuation}Prompt`));
-      else toast.error(t("chat.followUp.card.actionUnavailable"));
-    } catch {
-      if (!signal.aborted && !document.hidden) toast.error(t("chat.followUp.card.actionUnavailable"));
-    } finally {
-      if (!signal.aborted) { pending.current = undefined; setBusy(false); }
-    }
-  };
-  const label = outcome === "canceled" ? "canceled" : kind === "mail_draft" ? "mail" : kind;
-  const more = kind === "product_offer" ? "prices" : kind === "github_pr" ? "viewReport" : kind === "workspace_file" ? "analysis" : null;
-  const link = kind === "product" || kind === "product_offer" ? "openProduct" : kind === "github_pr" ? "openPull"
+  const product = kind === "product" || kind === "product_offer";
+  const mail = kind.startsWith("mail_");
+  const status = outcome === "canceled" ? "canceled" : kind === "mail_draft" ? "mail" : kind;
+  const record = kind === "product_offer" || kind === "github_pr" || kind === "workspace_file";
+  const link = product ? "openProduct" : kind === "github_pr" ? "openPull"
     : kind === "gmail" ? "openMail" : kind === "mail_reply" ? "openReply" : kind === "mail_sent" && !outcome ? "openSent"
-    : kind.startsWith("mail_") ? "openOriginal" : "source";
-  return <CardShell kind={kind} title={t(`chat.followUp.card.${label}`)} immersive={scope.immersive}>
-    <div className={styles.subject}>{details.title}</div>
-    {details.sources.map(({ href, label: name, detail }, index) => {
-      const url = !file && watchSourceHref(href);
-      return <div key={index} className={styles.source}>
-        {name && name !== details.title && !kind.startsWith("mail_") && <div dir="auto">{name}</div>}
-        {detail && <div className={styles.notes}>{detail}</div>}
-        <div className={styles.actions}>
-          {url && <a href={url} target="_blank" rel="noopener noreferrer" className={styles.primary}>
-            {t(`chat.followUp.card.${link}`)}<CardIcon name="link" /></a>}
-          {(url || name) && <button type="button" onClick={() => void copy(url || name)}>
-            {t(file ? "chat.followUp.card.copyPath" : url ? "chat.followUp.card.copyLink" : "chat.followUp.card.copyInfo")}</button>}
-          {index === 0 && more && details.watchId && <button type="button" aria-expanded={expanded}
-            onClick={() => show(value => !value)}>{t(`chat.followUp.card.${expanded ? "collapse" : more}`)}</button>}
+    : mail ? "openOriginal" : "source";
+  const title = t(`chat.followUp.card.${status}`);
+  const sources: WatchMessageDetails["sources"] = details.sources.length ? details.sources : [{ label: "" }];
+  return <section className={styles.inline} data-watch-card={kind} data-immersive={immersive || undefined} aria-label={title}>
+    {sources.map(({ href, label: name, detail }, index) => {
+      const local = file || kind === "github_pr" && index > 0 && !href;
+      const url = !local && watchSourceHref(href);
+      const git = /^GitHub · ([^ ]+)(?: (#\d+))?(?: · ([a-f0-9]{7,64}))?$/iu.exec(name);
+      const price = product && detail?.match(/(?:^| · )当前 ([^·]+)/u)?.[1]?.trim();
+      const primary = index === 0 && !run && (mail || kind === "web" || kind === "github_pr");
+      const label = (primary && details.title) || git?.[1] || name.replace(/^Gmail · /u, "") || (!run && details.title) || title;
+      const marker = price || git?.[2] || git?.[3] || (mail && label !== title && title);
+      const tooltip = [!run && details.title, name, detail, url].filter(Boolean).join("\n");
+      const content = <>
+        <SourceIcon kind={local && !file ? "workspace_file" : kind} name={name} />
+        <span className={styles.name} dir="auto">{label}</span>
+        {marker && <span className={styles.marker} data-price={price ? "" : undefined}>{marker}</span>}
+        {url && <CardIcon name="open" />}
+      </>;
+      return <div key={index}>
+        <div className={styles.rail}>
+          {url ? <a href={url} target="_blank" rel="noopener noreferrer" className={styles.origin}
+            title={tooltip} aria-label={t(`chat.followUp.card.${link}`) + " · " + label}>{content}</a>
+            : <span className={styles.origin} title={tooltip}>{content}</span>}
+          {local && name && <button className={styles.pathCopy} type="button" onClick={() => void copy(name)}>
+            <CardIcon name="copy" />{t("chat.followUp.card.copyPath")}</button>}
         </div>
+        {detail && (!price || /疑似异常标价/u.test(detail)) && <div className={styles.detail} dir="auto">{detail}</div>}
       </div>;
     })}
-    {continuation && id && /^watch-[a-f0-9]{64}$/.test(id) && <footer className={styles.actions}>
-      <button type="button" disabled={busy} onClick={() => void continueInChat()}>
-        {t(`chat.followUp.card.${continuation}`)}
-      </button>
-    </footer>}
-    {expanded && more && details.watchId && <Observation id={details.watchId} kind={kind} scope={scope} />}
-  </CardShell>;
+    {record && details.watchId && scope && <Observation id={details.watchId} kind={kind} scope={scope} />}
+  </section>;
 }

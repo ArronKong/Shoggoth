@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { IconChevronRight } from "../../components/ActionIcons";
 import { Option, Select } from "../../components/Field";
 import { APP_UPDATE_SECTION_ID } from "../../lib/appUpdate";
 import { companionSettings } from "../../lib/desktop-companion";
@@ -24,7 +25,6 @@ const paths = {
  connections:<><path d="m10.5 7.4 2.8-2.8a4.4 4.4 0 1 1 6.2 6.2l-3 3a4.4 4.4 0 0 1-6.1 0M13.5 16.6l-2.8 2.8a4.4 4.4 0 1 1-6.2-6.2l3-3a4.4 4.4 0 0 1 6.1 0"/></>,
  data:<><path d="M12 2.5c2 1.6 5.3 2.9 8 3.3v5.5c0 4.4-3.1 7.8-8 10.2-4.9-2.4-8-5.8-8-10.2V5.8c2.7-.4 6-1.7 8-3.3Z"/><path d="m8.8 11.6 2.1 2.2 4.5-4.5"/></>,
  about:<><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2V8" strokeWidth="2"/></>,
- next:<path d="m9 6 6 6-6 6"/>,
 };
 function Icon({name,size=19}:{name:keyof typeof paths;size?:number}) {
  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
@@ -218,7 +218,7 @@ export default function SettingsWorkspace({ sections, detail, closeDetail, statu
           <button type="button" className="settings-service-jump" onClick={() => selectTopic("connections", true)}>
             <span className="settings-service-indicator" aria-hidden="true" />
             {t(stopped ? "settings.workspace.stopped" : "settings.workspace.serviceIssue")}
-            <Icon name="next" size={14} />
+            <IconChevronRight size={14} />
           </button>
         )}
         <div className="settings-mobile-directory">
@@ -239,7 +239,7 @@ export default function SettingsWorkspace({ sections, detail, closeDetail, statu
         <div className="settings-workspace-heading">
           {detail && (
             <button ref={back} type="button" className="settings-detail-back" aria-label={t("common.back")} onClick={closeDetail}>
-              <Icon name="next" size={20} />
+              <IconChevronRight size={20} />
             </button>
           )}
           <h2 id="settings-workspace-title">{detail?.title ?? labels[topic]}</h2>

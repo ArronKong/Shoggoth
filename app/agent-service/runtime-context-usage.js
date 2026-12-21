@@ -70,19 +70,24 @@ function codexRuntimeContextUsage(sessionId, event, observedAt = Date.now()) {
     contextWindow: integer(event.modelContextWindow, 1) ? event.modelContextWindow : null,
     quality: usedTokens === null ? "unknown" : "exact", source: "runtime_event", observedAt });
 }
-function piRuntimeContextUsage(sessionId, stats, contextWindow, observedAt = Date.now(), messages = null) {
+function piRuntimeContextUsage(sessionId, stats, contextWindow, observedAt = Date.now(), messages = null, lastUsage = null) {
   // stats.tokens is cumulative billing usage in both supported Pi generations.
   // Older versions omit contextUsage. A reported null token count marks the
   // interval after compaction before the first usable assistant response.
   const current = stats?.contextUsage;
   const estimateFromMessages = current?.tokens === undefined && Array.isArray(messages);
+  // A verified Pi tail can avoid loading the entire prior history. On
+  // versions without contextUsage only the last model request is relevant.
+  const estimateFromTail = !estimateFromMessages && current?.tokens === undefined
+    && integer(lastUsage?.totalTokens, 1);
   const usedTokens = integer(current?.tokens) ? current.tokens : estimateFromMessages
-    ? Math.ceil(Buffer.byteLength(JSON.stringify(messages), "utf8") / 3) : null;
+    ? Math.ceil(Buffer.byteLength(JSON.stringify(messages), "utf8") / 3)
+    : estimateFromTail ? lastUsage.totalTokens : null;
   return validateRuntimeContextUsage({ runtimeSessionId: sessionId, usedTokens,
     contextWindow: integer(contextWindow, 1) ? contextWindow
       : integer(current?.contextWindow, 1) ? current.contextWindow : null,
     quality: usedTokens === null ? "unknown" : "estimated",
-    source: estimateFromMessages ? "estimate" : "session_stats", observedAt });
+    source: estimateFromMessages || estimateFromTail ? "estimate" : "session_stats", observedAt });
 }
 
 function claudeRuntimeContextUsage(sessionId, usage, contextWindow, observedAt = Date.now()) {
