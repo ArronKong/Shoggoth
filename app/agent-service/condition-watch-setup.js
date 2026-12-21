@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { digest, fail, validWatchQuote } = require("./condition-watch-protocol");
 const { truncateUtf8 } = require("./context-compiler");
 const { destinationKey } = require("./condition-watch-store");
+const { groupProof } = require("./follow-up-group");
 const { isUiActionSubmission } = require("./ui-input-provenance");
 const { transcriptEventId } = require("./transcript-store");
 const { normalizeInteractiveRequestV1, validInteractiveApprovalOptions } = require("../core/shoggoth-interaction-contract");
@@ -42,12 +43,34 @@ function setupIdFor(target, message, quote) {
   return "setup-" + digest([destinationKey(target), message.id, quote]);
 }
 
+function groupSetupProof(host, target, setup) {
+  if (target.kind !== "group" || !(setup.followUp?.kind === "sequence" || setup.proposal?.source.compareHistory)) return undefined;
+  // The current turn may already be the confirmation. Recheck the original
+  // user rows in full, including any text outside the quoted fragments.
+  const [messageId, ...sourceMessageIds] = setup.refs.map(ref => ref.id);
+  return groupProof(host, { ...target, messageId, sourceMessageIds });
+}
+
 function replyDecision(text) {
   const reply = text.trim().replace(/[。.!！\s]+$/gu, "").toLowerCase();
   if (/^(?:算了[，, ]*)?(?:先|暂时)?(?:算了|取消(?:这个)?(?:监控|守望|帮你盯|任务)?|(?:别|不要|不用)(?:再)?(?:建|创建|开启|启用|监控)?(?:它|这个监控)?了?|(?:暂不|不)(?:配置|创建|启用|确认)|拒绝|停下)$/u.test(reply)
     || /^(?:cancel|decline|deny|stop|no|not now|do not (?:create|enable) it|don't (?:create|enable) it)$/u.test(reply)) return "cancel";
   if (/^(?:好(?:的)?|是(?:的)?|可以|行|确认|同意|启用|继续|按(?:这个|刚才|上述)(?:方案|条件)?(?:来|启用|创建)|(?:可以|确认|同意)[，, ]*(?:启用|创建|继续)(?:吧)?|yes|ok(?:ay)?|confirm|enable(?: it)?|go ahead|proceed)$/u.test(reply)) return "confirm";
   return null;
+}
+
+// Automatic transfer of files has a wider scope than a notification.
+// Use the full authored message, never a selected substring or quoted mail.
+// Ambiguous wording can use the normal confirmable proposal in any language.
+function confirmFiles(definition, messages) {
+  if (!definition?.delivery?.attachments) return false;
+  const relevant = messages.filter(text => /附件|附档|随信文件|附[带上]的文件|attach(?:ed|ments?)?\b/iu.test(text));
+  const request = relevant.at(-1);
+  if (!request || /(?:不[用要需必想]|勿|别|无需|禁止|除了|仅看|只看|do not|don't|never|without|except|skip|no\b)[^。！？.!?\n]{0,24}(?:附件|附档|文件|attach)|(?:附件|附档|文件|attach\w*)[^。！？.!?\n]{0,12}(?:不[要用必需]|别|无需|除外|不用管)/iu.test(request)) return true;
+  // A filter ("messages with attachments") is not a request to transfer
+  // those files. Only skip confirmation for a direct verb/object link.
+  if (/[?？]|(?:只|仅)(?:发|给|要|告诉|转|通知|报|提醒|显示)(?:给我|我)?(?:邮件)?(?:标题|主题|发件人|通知|摘要)|\bonly (?:the )?(?:subject|title|sender|summary)\b/iu.test(request)) return true;
+  return !/(?:附件|附档|随信文件|附[带上]的文件)(?:也|都|一并|一起|全部|直接|顺便|请|再|给我|\s)*(?:[发传](?:给我|过来|来|到|我)|带上|转给我|下载|取回|保存)|(?:带上|附上|下载|保存|取回|转发|发给我|发来|给我)(?:全部|所有|邮件|原文和|正文和|\s)*(?:附件|附档|随信文件)|\b(?:send|bring|forward|include|download|save|deliver|share)\s+(?:(?:me|the|all|any|its|their|email|original|body|and)\s+)*(?:attachments?|attached files?)\b/iu.test(request);
 }
 
 class WatchSetupRequests {
@@ -229,6 +252,7 @@ class WatchSetupRequests {
   read(target, id) {
     const setup = this.store.getSetup(target, id);
     if (!setup || setup.state === "canceled") fail("WATCH_SETUP_STALE");
+    if (setup.groupProof !== groupSetupProof(this, target, setup)) fail("WATCH_SETUP_STALE");
     const quotes = setup.refs.map(ref => {
       const { text } = this.message(target, ref.id);
       const quote = text.slice(ref.start, ref.end);
@@ -245,7 +269,7 @@ class WatchSetupRequests {
         const excerpt = text => Array.from(text).slice(0, 96).join("");
         return [{ setupId: row.id, state: "pending", request: excerpt(quotes[0]),
           ...(quotes.length > 1 && { latest: excerpt(quotes.at(-1)) }), sourceKind: row.source?.kind ?? row.proposal?.source.kind ?? null,
-          needsConfirmation: Boolean(row.awaitingReplyTo) }];
+          ...(row.amendment && { watchId: row.amendment.watchId }), needsConfirmation: Boolean(row.awaitingReplyTo) }];
       } catch (error) {
         if (["WATCH_SETUP_QUOTE", "WATCH_SETUP_STALE"].includes(error.code)) return [];
         throw error;
@@ -258,7 +282,8 @@ class WatchSetupRequests {
     if (setup.state !== "pending") fail("WATCH_SETUP_STALE");
     return { setupId: id, state: setup.state, request: quotes[0], latest: quotes.at(-1), source: setup.source,
       reviewInstruction: setup.reviewInstruction, needsConfirmation: Boolean(setup.awaitingReplyTo),
-      ...(setup.proposal && { definition: setup.proposal }),
+      ...(setup.amendment && setup.amendment),
+      ...(setup.followUp ? { sourceRef: setup.sourceRef, preview: setup.preview } : setup.proposal && { definition: setup.proposal }),
       ...(setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }) };
   }
 
@@ -277,7 +302,24 @@ class WatchSetupRequests {
     }
   }
 
-  prepare(target, args, { message, quote, requirements = quote, choice }, runId) {
+  prepareAmendment(target, args, { message, quote }, amendment, proposal) {
+    this.assertLatest(target);
+    if (replyDecision(message.text)) fail("WATCH_SETUP_QUOTE");
+    const id = args.setupId ?? setupIdFor(target, message, quote);
+    const prior = this.store.getSetup(target, id);
+    if (prior || args.setupId) {
+      if (prior?.state !== "pending" || prior.amendment?.watchId !== amendment.watchId) fail("WATCH_SETUP_STALE");
+      this.read(target, id);
+    }
+    const same = prior && prior.awaitingReplyTo === message.id && digest(prior.proposal) === digest(proposal)
+      && digest(prior.amendment) === digest(amendment);
+    const setup = { id, state: "pending", refs: [sourceRef(message, quote)], amendment, proposal, awaitingReplyTo: message.id,
+      confirmationQuestionId: same ? prior.confirmationQuestionId : "watch_confirm_" + randomUUID() };
+    this.store.saveSetup(target, setup);
+    return this.detail(target, id);
+  }
+
+  prepare(target, args, { message, quote, requirements = quote, choice }, runId, followUp = null) {
     this.assertLatest(target);
     if (args.connectToolkit && (target.kind !== "chat" || !runId)) fail("WATCH_ACCESS_DENIED");
     const id = args.setupId ?? setupIdFor(target, message, quote);
@@ -292,6 +334,7 @@ class WatchSetupRequests {
       this.store.saveSetup(target, { ...prior, state: "canceled" });
       return { setupId: id, state: "canceled" };
     }
+    if (prior?.amendment || prior?.followUp && !followUp) fail("WATCH_SETUP_STALE");
     let awaitingReplyTo = prior?.awaitingReplyTo ?? null;
     if (prior) {
       this.read(target, id);
@@ -330,9 +373,13 @@ class WatchSetupRequests {
         if (awaitingReplyTo) awaitingReplyTo = message.id;
       }
     }
-    const setup = { id, state: "pending", refs, source, reviewInstruction: criteria, awaitingReplyTo, proposal };
+    if (followUp || args.definition?.source.comparePath || args.definition?.diagnosticLog
+      || confirmFiles(args.definition, refs.map(item => this.message(target, item.id).text))) awaitingReplyTo = message.id;
+    const setup = { id, state: "pending", refs, source, reviewInstruction: criteria, awaitingReplyTo, proposal, ...followUp };
+    const proof = groupSetupProof(this, target, setup);
+    if (proof) setup.groupProof = proof;
     if (target.kind === "chat" && awaitingReplyTo && proposal) {
-      const sameProposal = prior?.confirmationQuestionId && prior.awaitingReplyTo === awaitingReplyTo
+      const sameProposal = prior?.confirmationQuestionId && prior.awaitingReplyTo === awaitingReplyTo && prior.sourceRef === setup.sourceRef
         && digest(prior.proposal) === digest(proposal);
       setup.confirmationQuestionId = sameProposal ? prior.confirmationQuestionId : "watch_confirm_" + randomUUID();
     }
@@ -344,14 +391,16 @@ class WatchSetupRequests {
       setup.composioConnect = { toolkit: args.connectToolkit, runId, messageId: message.id };
     }
     this.store.saveSetup(target, setup);
+    if (followUp) return { setupId: id, state: "pending", sourceRef: setup.sourceRef, preview: setup.preview,
+      confirmationQuestionId: setup.confirmationQuestionId, needsConfirmation: true };
     const needsConfirmation = !this.confirmed(setup, { message, choice });
     return { setupId: id, state: "pending", source, reviewInstruction: criteria, needsConfirmation,
       ...(needsConfirmation && setup.confirmationQuestionId && { confirmationQuestionId: setup.confirmationQuestionId }),
       ...(awaitingReplyTo && !proposal && { needsDefinition: true }),
       ...(setup.composioConnect && !setup.composioConnect.continued
-        && { connectionCard: { provider: "composio", toolkit: setup.composioConnect.toolkit } }),
+        && { connectionCard: { provider: setup.composioConnect.toolkit === "agently-mail" ? "connector" : "composio", toolkit: setup.composioConnect.toolkit } }),
       ...(proposal && { definition: proposal }) };
   }
 }
 
-module.exports = { WatchSetupRequests, supportsCriteria, replyDecision };
+module.exports = { confirmFiles, WatchSetupRequests, supportsCriteria, replyDecision };

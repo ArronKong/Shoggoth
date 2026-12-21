@@ -30,6 +30,17 @@ export type TelemetryPayload =
   | { kind: "onboarding_step"; payload: { step: TelemetryStep } };
 export type TelemetrySignal = TelemetryPayload & { collectionEpoch: string };
 
+export type StorageGroup = "workspaces" | "background" | "integration" | "agents" | "programs" | "accounts" | "other";
+export interface DesktopStorageUsage {
+  total: number;
+  groups: Record<StorageGroup, number>;
+  lastCheck: { at: number; pending: boolean } | null;
+}
+export interface DesktopStorageBridge {
+  read: () => Promise<DesktopStorageUsage | null>;
+  open: (kind: "workspaces" | "background") => Promise<boolean>;
+}
+
 export interface DesktopProductTelemetryBridge {
   record: (signal: TelemetrySignal) => void;
   getSettings: () => Promise<TelemetrySettings | null>;
@@ -110,6 +121,212 @@ export interface CronBackendDetails {
   profile?: string;
   hermesHome?: string;
   raw?: Record<string, unknown>;
+}
+
+export type FollowUpState = "setup" | "waiting" | "checking" | "processing" | "awaiting_user"
+  | "executing" | "needs_attention" | "paused" | "completed" | "canceled" | "failed";
+
+export type TrackingScheduleTime = { at: number; timeZone?: string } | { localTime: string; timeZone: string };
+export type TrackingScheduleChange = { before: TrackingScheduleTime; after: TrackingScheduleTime };
+
+export interface WatchExecution {
+  state: "queued" | "running" | "waiting_approval" | "waiting_input" | "delivered" | "partial" | "silent" | "uncertain" | "failed" | "canceled";
+  triggeredAt?: number;
+  model?: string;
+  usage?: { inputTokens: number | null; outputTokens: number | null };
+  delivered?: string[];
+  pending?: string[];
+  reason?: string;
+  noticeId?: string;
+}
+
+export interface TrackingSummary {
+  action?: string;
+  assignment?: { text: string; messageId?: string; updates?: string[] };
+  lastRun?: WatchExecution;
+  filePreview?: string;
+  modelSelection?: NativeCronModelSelection | null;
+  modelBindingIds?: string[];
+  group: "attention" | "active" | "paused" | "history";
+  actions: string[];
+  trigger?: { op: string; intervalMs: number | null; confirmation: number; target?: number; currency?: string; provider?: "agently-mail" };
+  condition?: {
+    op: string;
+    value?: string | number;
+    unit?: string;
+    confirmation?: number;
+    fromAt?: number;
+    localTime?: string;
+    timeZone?: string;
+    durationMs?: number;
+  };
+  access?: "bound" | "required" | "closed";
+  changes?: string[];
+  scheduleChange?: TrackingScheduleChange;
+  dailyDigest?: { at: string; timeZone: string };
+  diagnosticLog?: { path: string };
+  additionalPage?: { url: string; elementId: string };
+  anchorRunId?: string;
+  updated?: boolean;
+  instruction?: string;
+  timeline?: Array<{ at: number; kind: string; summary?: string; scheduleChange?: TrackingScheduleChange }>;
+  usage?: {
+    checks: number;
+    modelCalls: number;
+    tokens: number | null;
+    timing?: { onlineMs: number | null; recoveryMs: number | null; userWaitMs: number | null };
+  };
+}
+
+interface FollowUpBase {
+  tracking?: TrackingSummary;
+  id: string;
+  revision: number;
+  agentId: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  nextCheckAt: number | null;
+  lastVerifiedAt: number | null;
+  reason: string | null;
+  sessionKey: string;
+}
+
+export interface MailFollowUp extends FollowUpBase {
+  kind?: never;
+  noticeId?: string;
+  state: FollowUpState;
+  deadlineAt: number;
+  timeZone: string;
+  onReply: "close_quietly" | "notify" | "analyze";
+  ifNoReply: "remind" | "draft" | "draft_for_approval";
+}
+
+export interface SequenceFollowUp extends FollowUpBase {
+  kind: "sequence";
+  state: "waiting" | "paused" | "needs_attention" | "completed" | "canceled" | "failed";
+  deadlineAt: number;
+  timeZone: string;
+  stepsDone: number;
+  stepsTotal: number;
+  nextStep: "event" | "time" | null;
+}
+
+export interface SequenceFollowUpDetail extends SequenceFollowUp {
+  sequence: {
+    steps: Array<{ kind: "event"; watchId: string; name: string; completedAt: number | null }
+      | { kind: "time"; at: number; completedAt: number | null }>;
+    wakes: number;
+    maxWakes: number;
+  };
+}
+
+interface ReadOnlyFollowUp extends FollowUpBase {
+  retryEventId?: string;
+  state: "waiting" | "paused" | "needs_attention" | "processing" | "completed";
+  deadlineAt: number | null;
+}
+
+export interface OrdinaryWatch extends ReadOnlyFollowUp {
+  kind: "watch";
+  sourceKind: "gmail" | "public_json" | "public_html" | "product_offer" | "feed" | "directory" |
+    "log_file" | "heartbeat_file" | "composio_trigger" | "connector_event" | "github_activity";
+}
+
+export interface OrdinaryWatchDetail extends OrdinaryWatch {
+  canResume: boolean;
+  intervalMs: number | null;
+  stopAfterDelivery: boolean;
+}
+
+export interface ProductFollowUp extends ReadOnlyFollowUp {
+  kind: "product_offer";
+}
+
+export interface InvestigationFollowUp extends ReadOnlyFollowUp {
+  kind: "github_pr" | "workspace_file";
+}
+
+export interface InvestigationFollowUpDetail extends InvestigationFollowUp {
+  intervalMs: number | null;
+  canResume: boolean;
+  investigation: {
+    resource: string;
+    mode: "review" | "extract" | "diagnose";
+    requiredChecks: string[];
+    version: string | null;
+    wakes: number;
+    calls: number;
+    reviews: number;
+    maxWakes: number;
+    maxCalls: number;
+    maxReviews: number;
+  };
+}
+
+export interface ProductOfferDetail extends ProductFollowUp {
+  intervalMs: number | null;
+  canResume: boolean;
+  offer: {
+    sku: string;
+    seller: string;
+    condition: "NewCondition" | "UsedCondition" | "RefurbishedCondition";
+    priceBasis: "regular" | "coupon" | "member" | "trade_in";
+    eligibility: string | null;
+    currency: string;
+    shippingCountry: string | null;
+    op: "lt" | "lte";
+    target: number;
+    history: {
+      count: number;
+      firstAt: number | null;
+      lastAt: number | null;
+      minAmount: number | null;
+      maxAmount: number | null;
+      lastAmount: number | null;
+      points?: { observedAt: number; amount: number }[];
+    };
+  };
+}
+
+export type FollowUpItem = MailFollowUp | SequenceFollowUp | ProductFollowUp | InvestigationFollowUp | OrdinaryWatch;
+export type FollowUpDetail = MailFollowUpDetail | SequenceFollowUpDetail | ProductOfferDetail | InvestigationFollowUpDetail | OrdinaryWatchDetail;
+
+export type FollowUpChange =
+  | { action: "set_model"; modelSelection: NativeCronModelSelection | null }
+  | { action: "watch_retry"; eventId: string }
+  | { action: "watch_pause" | "watch_resume" | "watch_cancel" | "watch_recheck" }
+  | { action: "watch_edit"; name: string; intervalMs: number | null; targetAmount?: number }
+  | { action: "pause" | "resume" | "retry" | "cancel" | "check_now" }
+  | { action: "defer"; checkAt: number; timeZone: string }
+  | { action: "edit"; body: string }
+  | { action: "reschedule"; deadlineAt: number; timeZone: string };
+
+export interface MailFollowUpDetail extends MailFollowUp {
+  progress?: {
+    checks: number; analyses: number; drafts: number; notices: number; lastNoticeAt: number | null;
+    modelCallsToday: number; modelLimit: number;
+  };
+  sendReview?: { actionId: string; expiresAt: number; threadId: string; messageId: string };
+  canReconcile?: true;
+  draft?: { version: number; body: string; recipient: string; from: string; subject: string; digest: string };
+}
+
+interface FollowUpDesktopRequest {
+  backend: string; agentId: string; sessionKey: string; id: string; expectedRevision: number; operationId: string;
+}
+
+type FollowUpDesktopResult = { ok: true; item: MailFollowUp } | { ok: false; code: string };
+
+export interface GmailReplyPermission {
+  account: string; revision: string; email: string | null; expiresAt: number | null;
+}
+type GmailPermissionResult = { ok: true; accounts: GmailReplyPermission[]; canGrant: boolean } | { ok: false; code: string };
+export interface FollowUpDesktopBridge {
+  sendAccounts?(request: { backend: string; agentId: string }): Promise<GmailPermissionResult>;
+  permission?(request: { backend: string; agentId: string; account: string; revision: string; enable: boolean }): Promise<GmailPermissionResult>;
+  confirm(request: FollowUpDesktopRequest & { actionId: string; draftVersion: number; digest: string }): Promise<FollowUpDesktopResult>;
+  reconcile(request: FollowUpDesktopRequest): Promise<FollowUpDesktopResult>;
 }
 
 export interface UnifiedCronJob {
@@ -895,6 +1112,8 @@ export interface CustomEndpointsSnapshot {
 export interface CustomEndpointInput {
   advanced?: Record<string, unknown>;
   id?: string;
+  /** A newly suggested Shoggoth provider ID must never update an existing route. */
+  creationId?: string;
   name: string;
   baseUrl: string;
   model: string;
@@ -919,6 +1138,7 @@ export interface CustomEndpointValidation {
   reachable: boolean;
   message: string;
   models: string[];
+  suggestedModels?: string[];
   /** Optional stable discovery error code; remote error bodies are not required. */
   code?: string;
 }
@@ -2257,6 +2477,25 @@ export interface AgentDefinitionState {
   historyHasMore?: boolean;
   files: Array<{ kind: string; name: string; readOnly: boolean }>;
 }
+export interface UserCognitionEntry {
+  id: string; entryId: string; revision: number; content: string;
+  facets: string[]; scenes: string[]; conflicts: string[]; sources: number;
+  sourceKinds: Array<"manual" | "conversation">; timezone: string | null;
+  state: "current" | "scheduled" | "expired" | "disputed";
+  occurredAt: number | null; lastConfirmedAt: number | null;
+  from: string | null; until: string | null; exception: boolean; unresolved: boolean;
+}
+export type UserCognitionPage = { supported: false } | {
+  supported: true; access: "management" | "chat"; revision: number; items: UserCognitionEntry[]; nextCursor: number; hasMore: boolean;
+  summary: Record<"active" | "classified" | "insufficient" | "pending" | "paused" | "conflicts" | "excluded" | "merged", number>;
+};
+export type UserCognitionEdit = { operationId: string; expectedRevision: number } & (
+  | { action: "add"; content: string }
+  | { action: "update"; id: string; content: string }
+  | { action: "trim"; id: string; start: number; end: number }
+  | { action: "delete"; id: string }
+);
+
 export interface AgentMemoryItem {
   id: string;
   profileId: string;
@@ -2367,6 +2606,13 @@ export interface AgentMemoryCandidate {
   updatedAt: number;
   acceptedMemoryId: string | null;
 }
+export type MemoryPreference = {
+  id: string; revision: string; workspace: string; content: string; count: number;
+  evidence: Array<{ sessionId: string; eventId: string; day: string; quote: string }>;
+};
+export type PreferenceDecision = {
+  id: string; operationId: string; expectedRevision: string;
+} & ({ action: "ignore"; scope: null; content: null } | { action: "confirm"; scope: "workspace" | "user"; content: string });
 export interface AgentMemoryCandidatePage {
   revision: number;
   items: AgentMemoryCandidate[];
@@ -2813,9 +3059,10 @@ export type NativeMemoryTextModel = { source: 'agent-default' | 'local' }
   | { source: 'binding'; profileId: string; bindingId: string; model?: string };
 export interface NativeMemorySettings {
   models?: { providers?: { 'llama-cpp'?: NativeMemoryLocalProviderConfig } };
-  memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel };
+  memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel; temporal?: boolean; relations?: boolean };
   agents?: {
-    entries?: Record<string, { memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel }; models?: Record<string, { alias?: string }> }>;
+    entries?: Record<string, { memory?: { search?: NativeMemorySearchConfig; textModel?: NativeMemoryTextModel; temporal?: boolean;
+      relations?: boolean; quickCapture?: boolean; preferences?: boolean }; models?: Record<string, { alias?: string }> }>;
     defaults?: { userTimezone?: string; models?: Record<string, { alias?: string }>; compaction?: { memoryFlush?: {
       enabled?: boolean; model?: string; softThresholdTokens?: number; forceFlushTranscriptBytes?: number | string;
     } } };
@@ -2897,16 +3144,21 @@ export interface BackendDescriptor {
     durableChatStop?: boolean;
     structuredChatContinuation?: boolean;
     agents: boolean;
+    agentReconnect?: boolean;
     models: boolean;
     skills: boolean;
     usage: boolean;
     oauth: boolean;
     oauthAccountQuota?: boolean;
     dashboardRuns: boolean;
+    dashboardDesign?: boolean;
     conditionWatchActivity?: boolean;
+    followUps?: boolean;
+    nativeExtensions?: boolean;
     agentHarness: boolean;
     agentFiles?: boolean;
     nativeCapacity?: boolean;
+    memoryPreferences?: boolean;
     nativeMemoryConfig?: boolean;
     nativeMemorySharingConfig?: boolean;
     runtimeBindings?: boolean;
@@ -2988,6 +3240,12 @@ export interface BackendStatus {
     starting?: boolean;
     /** 当前确实可服务聊天的 agent；Hermes 按 profile dashboard 精确投影。 */
     readyAgentIds?: string[];
+    /** Unready Agents eligible for individual reconnect. */
+    reconnectableAgentIds?: string[];
+    /** Agents whose startup or reconnect is in progress. */
+    connectingAgentIds?: string[];
+    /** Short diagnostic codes only. Never raw backend errors or process output. */
+    agentConnectionErrors?: Record<string, string>;
   };
 }
 
@@ -3074,6 +3332,7 @@ export interface DashboardRunEntry {
 
 export interface DashboardRunningItem {
   id: string;
+  chatVisible?: boolean;
   backendId?: string;
   title?: string;
   kind?: string;
@@ -3269,7 +3528,7 @@ export interface ShoggothStopImpact {
   totalCount: number | null;
   runs: Array<{
     runId: string;
-    source: "chat" | "kanban" | "cron" | "inspiration" | "compaction" | "proactive";
+    source: "chat" | "kanban" | "cron" | "inspiration" | "compaction" | "proactive" | "watch";
     status: "starting" | "running" | "waiting_approval" | "waiting_input";
     agentName: string | null;
     title: string | null;
@@ -3729,11 +3988,19 @@ export interface DashboardSectionScope {
 
 export type DashboardSections = {
   activity: DashboardSectionScope & Pick<DashboardSummary, "runs" | "activityPage" | "runStats" | "taskStats">;
-  usage: DashboardSectionScope & Pick<DashboardSummary, "usage"> & { trends?: Array<Pick<UsageSeries, "daily">> };
+  usage: DashboardSectionScope & Pick<DashboardSummary, "usage"> & { trends?: Array<Pick<UsageSeries, "daily"> & { incompleteCost?: boolean }> };
   artifacts: DashboardSectionScope & Pick<DashboardSummary, "artifacts" | "groupArtifacts">;
 };
 
 export type DashboardSnapshot = Omit<DashboardSummary, "status"> & DashboardSectionScope;
+
+export interface DashboardDesignRequest {
+  agentId: string;
+  request: string;
+  current: object | null;
+  history: Array<{ request: string; reply: string }>;
+  language: string;
+}
 
 export type InspirationStatus = 'saved' | 'queued' | 'starting' | 'running' | 'waiting_input' | 'waiting_approval' | 'completed' | 'failed' | 'canceled' | 'interrupted' | 'skipped' | 'unknown';
 export type InspirationFilter = 'all' | 'saved' | 'active' | 'result' | 'favorite' | 'archived';
@@ -3934,6 +4201,8 @@ export interface GroupChatMemberModels {
 }
 
 export interface GroupChatMember {
+  /** Only for private background chats anchored to this member's published group messages. */
+  backgroundChatKey?: string;
   modelSelection?: GroupChatModelSelection | null;
   peerId?: string;
   card?: GroupChatMemberCard | null;
@@ -3963,9 +4232,28 @@ export interface ChatResponseMetadata {
   context?: { usedTokens: number; windowTokens: number; quality: "exact" | "estimated" };
 }
 
+export const watchCardKinds = ["mail_draft", "mail_reply", "mail_reminder", "mail_attention", "mail_sent", "mail_uncertain",
+  "gmail", "product_offer", "product", "github_pr", "workspace_file", "file", "web", "connector"] as const;
+export type WatchCardKind = typeof watchCardKinds[number];
+
 export interface WatchMessageDetails {
+  watchId?: string;
+  cardKind?: WatchCardKind;
+  action?: "agent_run";
+  original?: boolean;
+  quotedBody?: { intro: string; text: string };
+  supplementOf?: string;
+  files?: WatchFile[];
   title: string;
   sources: Array<{ label: string; href?: string; detail?: string }>;
+}
+
+export interface WatchFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  url: string;
 }
 
 export interface RuntimeFailureDetail {

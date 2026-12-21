@@ -23,6 +23,17 @@
     "test:mcp-connectors:history": {
       "job": "isolated-checks"
     },
+    "test:icons:ui": {
+      "job": "isolated-checks"
+    },
+    "test:icons:brand": {
+      "job": "isolated-checks",
+      "aliasOf": "build:manage"
+    },
+    "test:icons": {
+      "job": "isolated-checks",
+      "aliasOf": "test:icons:ui"
+    },
     "test:apple-device": {
       "job": "macos-hook-checks"
     },
@@ -632,6 +643,84 @@
           "runner": "node"
         }
       ]
+    },
+    {
+      "name": "native-extensions",
+      "description": "Native extension catalog, context, MCP, work-run, and management/context smoke checks",
+      "coversScripts": [
+        "test:native-extensions"
+      ],
+      "entries": [
+        {
+          "script": "native-extension-service-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "native-extension-context-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "native-extension-mcp-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "native-extension-work-run.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "native-extension-management-smoke.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "native-extension-context-smoke.cjs",
+          "runner": "node-test"
+        }
+      ]
+    },
+    {
+      "name": "shared-user-cognition",
+      "description": "Shared user cognition unit, matrix, review, pairs, recovery, evidence, window, exceptions, and project boundaries checks",
+      "coversScripts": [
+        "test:shared-user-cognition"
+      ],
+      "entries": [
+        {
+          "script": "shared-user-cognition-unit.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-matrix.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-review.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-pairs.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-recovery.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-evidence.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-review-window.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shared-user-cognition-exceptions.cjs",
+          "runner": "node-test"
+        },
+        {
+          "script": "shoggoth-memory-project-boundaries-regression.cjs",
+          "runner": "node-test"
+        }
+      ]
     }
   ],
   "excludedScripts": {
@@ -798,6 +887,10 @@
     "test:chat-secrets:native-models": {
       "category": "requires-host-cli",
       "reason": "Spawns real darwin Codex, Pi, OpenCode, DeepSeek Harness, and Grok CLIs unavailable on ubuntu-latest CI runners"
+    },
+    "test:native-extensions:ui": {
+      "category": "macos-only",
+      "reason": "Native extension UI smoke tests skip on non-darwin platforms (process.platform !== 'darwin')"
     }
   },
   "knownLinuxBlockers": {
@@ -831,6 +924,8 @@
     "runtime-idle-integration.cjs": "pre-existing assertion failure on main",
     "runtime-account-resolver-unit.cjs": "requires darwin Codex runtime manifest",
     "shoggoth-service-chat-unit.cjs": "pre-existing failure on main",
-    "native-cron-chat-unit.cjs": "pre-existing timeout (>120s) on Linux"
+    "native-cron-chat-unit.cjs": "pre-existing timeout (>120s) on Linux",
+    "shared-user-cognition-adapters.cjs": "subtest 3 requires installed Python module hermes_cli",
+    "shared-user-cognition-runtime.cjs": "pre-existing Linux failure: Service REQUEST_TIMEOUT"
   }
 }

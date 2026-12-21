@@ -7,7 +7,7 @@ const { serviceError } = require("./security");
 const PI_CAPABILITIES = runtimeCapabilities({
   "session.start": true,
   "session.resume": true,
-  "session.read": true,
+  "session.read": true, "session.read.scoped": true,
   "session.list": true,
   "session.rename": true,
   "session.archive": true,
@@ -100,6 +100,7 @@ class PiRuntimeAdapter {
     this.runtimePool = options.runtimePool;
     this.secretGateway = options.secretGateway || null;
     this.modelOnly = true;
+    this.chatInlineImages = true;
     this.handles = new Map();
     assertRuntimeAdapter(this);
   }

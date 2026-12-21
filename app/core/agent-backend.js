@@ -313,10 +313,10 @@ class AgentBackend {
    *   disconnectable: boolean,
    *   agentLifecycle: {create: boolean, update: boolean, remove: boolean,
    *     archive: boolean, restore: boolean, readStates: boolean},
-   *   surfaces: {chat: boolean, agents: boolean, models: boolean, skills: boolean,
-   *     usage: boolean, oauth: boolean, oauthAccountQuota?: boolean, dashboardRuns: boolean, agentHarness: boolean,
-   *     nativeCapacity?: boolean, nativeMemoryConfig?: boolean, nativeMemorySharingConfig?: boolean, runtimeBindings?: boolean, runtimeStatus?: boolean,
-   *     durableChatStop?: boolean, conditionWatchActivity?: boolean,
+   *   surfaces: {chat: boolean, agents: boolean, agentReconnect?: boolean, models: boolean, skills: boolean,
+   *     usage: boolean, oauth: boolean, oauthAccountQuota?: boolean, dashboardRuns: boolean, dashboardDesign?: boolean, agentHarness: boolean,
+   *     nativeCapacity?: boolean, nativeMemoryConfig?: boolean, memoryPreferences?: boolean, userCognitionOwner?: boolean, userCognition?: boolean, userCognitionProjection?: boolean, nativeMemorySharingConfig?: boolean, runtimeBindings?: boolean, runtimeStatus?: boolean,
+   *     durableChatStop?: boolean, conditionWatchActivity?: boolean, followUps?: boolean, nativeExtensions?: boolean, screenCompanion?: boolean,
    *     structuredChatContinuation?: boolean,
    *     cron: null|{kind: "openclaw"|"hermes"|"native"},
    *     kanban: null|{kind: "workboard"|"hermes"|"native"}}}}
@@ -327,6 +327,31 @@ class AgentBackend {
 
   /** Service-wide native execution capacity; expose only with surfaces.nativeCapacity. */
   async getNativeCapacity() { throw new Error(`${this.id}: getNativeCapacity() not supported`); }
+
+  /** Private desktop surface only. No screen capture method is exposed to a backend. */
+  async listCompanionAgents() { return []; }
+  async getCompanionModels(_agent) { return null; }
+  async openCompanion(_request) { throw new Error("Screen companion unavailable"); }
+  /** Read only this Agent's voice context for the current companion session.
+   * Private to the desktop host. Never return this payload to a renderer. */
+  async getCompanionVoiceContext(_request, _options) { throw new Error("Voice context unavailable"); }
+  async companionAction(_binding, _action, _signal) { throw new Error("Companion actions unavailable"); }
+  /** Append a completed direct exchange to the selected companion transcript.
+   * Private desktop host only. Never submits a chat request or starts a Run. */
+  async recordCompanionVoice(_request, _options) { throw new Error("Voice history unavailable"); }
+  /** Validate a desktop-owned frame through the companion's whole-frame
+   * credential check without creating a chat run or saving the image. */
+  async checkCompanionFrame(_request, _options) { throw new Error("Screen companion unavailable"); }
+  /** Prepare a checked screen attachment, then send an ordinary chat turn.
+   * options.onImageReady(userEventId) identifies the upcoming user message after screen checks.
+   * options.onAccepted() signals that chat.history can observe the run.
+   * options.onInteraction(request) reports pending prompts to non-Chat consumers.
+   * options.onEvent receives non-terminal Chat display events ({event, payload}).
+   * options.onText and options.onTool are the text and tool callbacks for simpler consumers. */
+  async askCompanion(_request, _options) { throw new Error("Screen companion unavailable"); }
+
+  /** Local tool packages managed by the built-in service, separate from retired plugin selections. */
+  async nativeExtensionRequest(_method, _params) { throw new Error(`${this.id}: native extensions unavailable`); }
 
   /** Local CLI inventory, separate from backend/Agent ownership. The creation
    * view uses installed executables and existing readiness evidence without
@@ -669,11 +694,27 @@ class AgentBackend {
    * ChatPage keeps such a backend's cached agents visible (dimmed) instead of
    * dropping them, which is what makes a slow boot look like loading rather
    * than disappearance.
+   * For agentReconnect, info.reconnectableAgentIds identifies unready Agents
+   * eligible to reconnect, and info.connectingAgentIds identifies Agents in flight.
+   * Optional info.agentConnectionErrors maps affected IDs to diagnostic codes.
+   * Do not pass credentials, process output, or local paths in those codes.
    * Default: not connected.
+   * @param {{retryStart?: boolean}} [_options] Pass false to query reconnect
+   * eligibility without initiating backend-wide recovery.
    * @returns {Promise<{id: string, name: string, connected: boolean, info: object}>}
    */
-  async getStatus() {
+  async getStatus(_options) {
     return { id: this.id, name: this.name, connected: false, info: {} };
+  }
+
+  /**
+   * Reconnect only the addressed Agent on backends with surfaces.agentReconnect.
+   * Revalidate ownership and readiness before doing any work.
+   * @param {string} _agentId
+   * @returns {Promise<{connected: true}>}
+   */
+  async reconnectAgent(_agentId) {
+    throw new Error("Agent reconnect unavailable");
   }
 
   /**
@@ -770,13 +811,15 @@ class AgentBackend {
    * Background tasks an Agent dispatched from one exact chat session. A backend
    * declares support with getChatCapabilities(agentId).backgroundTasks === true;
    * every call re-checks that the task belongs to this source session.
+   * A group member's optional backgroundChatKey is a scoped source for these
+   * background APIs only. It must never authorize ordinary chat operations.
    * @returns {Promise<{supported: boolean, tasks: Array<object>}>}
    */
   async listBackgroundTasks(sessionKey) {
     return { supported: false, tasks: [] };
   }
 
-  /** Start a user-initiated private chat at a transcript selection. */
+  /** Start a user-initiated private chat at a transcript or published group selection. */
   async startBackgroundChat(sessionKey, input) {
     throw Object.assign(new Error("此后端不支持后台聊天"), { code: "BACKGROUND_TASK_UNSUPPORTED" });
   }
@@ -819,6 +862,11 @@ class AgentBackend {
     return { supported: false, reason: "unsupported" };
   }
 
+  /** Read a managed HTML attachment from an assistant reply in this session. */
+  async readChatHtmlAttachment(_agentId, _sessionKey, _artifactId) {
+    throw Object.assign(new Error("HTML attachments unavailable"), { statusCode: 501 });
+  }
+
   /** Apply a closed OpenClaw 2026.8.1 Board layout operation list. */
   async updateSessionBoard(agentId, sessionKey, ops) {
     return unsupportedSessionBoardResult();
@@ -836,7 +884,8 @@ class AgentBackend {
 
   /**
    * Return session rows for the sessions.list response.
-   * @returns {Array<object>} GatewaySessionRow[]
+   * Set agentOffline on fallback rows for an Agent with unavailable session data.
+   * @returns {Array<{agentOffline?: boolean} & Record<string, unknown>>} GatewaySessionRow[]
    */
   getSessionRows() { return []; }
 
@@ -846,7 +895,7 @@ class AgentBackend {
    * so a federating caller must preserve cached rows that are absent from this
    * partial snapshot. Backends with synchronous/always-authoritative rows keep
    * the default implementation.
-   * @returns {{rows: Array<object>, complete: boolean}}
+   * @returns {{rows: ReturnType<AgentBackend["getSessionRows"]>, complete: boolean}}
    */
   getSessionRowsSnapshot() {
     return { rows: this.getSessionRows(), complete: true };
@@ -969,6 +1018,8 @@ class AgentBackend {
    * @param {{ delta?: Function, final?: Function, error?: Function, interim?: Function,
    *           thinking?: Function, tool?: Function, plan?: Function, status?: Function,
    *           prompt?: Function, promptExpire?: Function }} hooks
+   *        Native content deltas may identify a completed public commentary
+   *        segment with meta.sealedActivityId for live, local observers.
    *        status may include stage: preparing | context | capabilities | connecting | restoring | opening | waiting.
    *        Stages describe observed startup work, never a predicted completion time.
    * @param {{ attachments?: Array<{type: string, mimeType?: string, fileName?: string,
@@ -995,6 +1046,7 @@ class AgentBackend {
   setChatSecretOwner(owner) { this._chatSecretOwner = owner || null; }
 
   getChatSecretCapabilities() {
+    if (!require("./chat-privacy.json").enabled) return require("./chat-secret-contract").secretCapability();
     return require("./chat-secret-contract").secretCapability({ input: !!this._chatSecretOwner,
       productTools: !!this._chatSecretOwner });
   }
@@ -1007,6 +1059,7 @@ class AgentBackend {
   // Automatic sends can continue with their original input on local masking
   // failure. Manual input review remains strict and never claims false success.
   async prepareChatSendInput(agentId, sessionKey, input) {
+    if (!require("./chat-privacy.json").enabled) return { text: input.text, references: [], version: 1 };
     return require("./chat-secret-fallback").processOrOriginal(
       () => this.prepareChatInput(agentId, sessionKey, input),
       { text: input.text, references: [], version: 1 });
@@ -1069,7 +1122,9 @@ class AgentBackend {
   /** Durable Shoggoth Page Component artifacts live in the native Agent Service
    * management plane; non-supporting backends remain unsupported without error. */
   async listPages(opts = {}) { return { supported: false }; }
-  /** An optional positive revision selects that exact publication, including for chunked reads. */
+  /** An optional positive revision selects that exact publication, including for chunked reads.
+   * metadataOnly + includeChat may return a separate chat target for a pinned reader:
+   * { backendId, agentId, sessionKey?, eventId?, part? }. No session means offer creation only. */
   async getPage(id, opts = {}) { return { supported: false }; }
   async compilePage(source) { return { supported: false }; }
   async savePage(spec) { return { supported: false }; }
@@ -1147,6 +1202,8 @@ class AgentBackend {
    * An acknowledged response may include `messages`: the canonical question
    * and user answer in history order, with stable message IDs. These are safe
    * display records from history, never the unfiltered submitted form values.
+   * History and receipts can pair these display records by shoggoth.runId
+   * and shoggoth.promptRequestId even when a publication separates them.
    * @param {string} sessionKey
    * @param {{kind: string, requestId?: string, choice?: string, all?: boolean, value?: string}} data
    * @returns {Promise<object>}
@@ -1451,6 +1508,9 @@ class AgentBackend {
    * so a recurring job's older slots show their own report, not the latest.
    * Returns source "none" when no matching run exists. A backend without per-run
    * transcripts returns summary-only / nulls.
+   * Optional getCronRunResult(id, runId) resolves by exact execution ID.
+   * Private reports use public history. For group runs, only groupChat
+   * identifies a published message; task history may include an audit draft.
    * outputDisposition="silent" or "pending" returns source="none" and no
    * summary/fullText. An explicit run trajectory may still expose audit data.
    * @param {string} id full unified id
@@ -1482,6 +1542,8 @@ class AgentBackend {
    * adapter may use its per-execution session id when no ledger id is known;
    * never use a shared conversation id for multiple executions. runIdAliases
    * declares proven alternative execution IDs for reconciling older snapshots.
+   * A missing summary may use a bounded preview of this run's delivered reply.
+   * Never substitute another execution's reply from a shared conversation.
    * Default implementation synthesizes ≤1 entry per job from getCronJobs()'
    * lastRunAt/lastStatus/lastError, marked `synthesized: true` (no per-run
    * summary/transcript behind it) — right for backends without a run log
@@ -2154,9 +2216,10 @@ class AgentBackend {
   /**
    * Remove an agent according to descriptor.agentLifecycle. Native backends
    * archive for seven days before deleting their owned product data; external
-   * workspace files and shared Runtime accounts are retained. opts: { trash?: boolean }.
+   * workspace files and shared Runtime accounts are retained. Retry unfinished
+   * native cleanup with the original operationId, createdAt and expectedUpdatedAt.
    * @param {string} id
-   * @param {object} [opts]
+   * @param {{trash?: boolean, operationId?: string, createdAt?: number, expectedUpdatedAt?: number}} [opts]
    * @returns {Promise<void>}
    */
   async deleteAgent(id, opts) { throw new Error(`${this.id}: deleteAgent() not supported`); }
@@ -2250,6 +2313,11 @@ class AgentBackend {
   /** One-time import of the user's Codex memories into the main Agent. */
   async getAgentMemoryImport(_id) { return { supported: false, reason: "unsupported" }; }
   async getAgentMemoryImportReport(_id, _options) { return { supported: false, reason: "unsupported" }; }
+  // A single product owner serves all bound agents. A backend must explicitly
+  // declare its participation. Never route to a random Agent's USER.md.
+  async userCognition(_request) { return { supported: false }; }
+  async listMemoryPreferences(_id, _evidenceId) { return { enabled: false, items: [] }; }
+  async decideMemoryPreference(_id, _input) { throw new Error("Memory preferences unavailable"); }
   async listAgentMemoryCandidates(_id, _opts) {
     return { supported: false, reason: "unsupported", revision: 0, items: [],
       nextCursor: 0, hasMore: false, usage: { day: null, calls: 0, inputTokens: 0, outputTokens: 0 } };
@@ -2346,7 +2414,9 @@ class AgentBackend {
   /**
    * Work items executing RIGHT NOW (cron runs, agent turns, subagent tasks).
    * item: { id, title?, kind?, runtime?, status?, agentId?, sessionKey?,
-   *         runId?, createdAt?, startedAt?, progressSummary? }
+   *         runId?, createdAt?, startedAt?, progressSummary?, chatVisible? }
+   * Set chatVisible only for a verified user Cron delivered to this agent's
+   * private chat. Group, system and unknown destinations stay out of chat.
    * @returns {Promise<{supported: boolean, reason?: string, items: Array<object>}>}
    */
   async getRunningWork() { return { supported: false, reason: "unsupported", items: [] }; }
@@ -2358,6 +2428,18 @@ class AgentBackend {
    */
   async getDashboardRunDetail(_runId) {
     throw new Error(`${this.id}: getDashboardRunDetail() not supported`);
+  }
+
+  /**
+   * Generate a proposed Dashboard spec with the selected Agent's default model.
+   * No tools, chat session, profile documents or Dashboard data. The renderer
+   * validates the returned text against its component registry before preview.
+   * @param {{agentId:string, request:string, current:object|null, history:Array<{request:string,reply:string}>, language:string}} input
+   * @param {{signal:AbortSignal}} options
+   * @returns {Promise<{text:string}>}
+   */
+  async generateDashboardDesign(input, options) {
+    throw new Error(`${this.id}: generateDashboardDesign() not supported`);
   }
 
   /** Resolve a pending prompt/approval from the dashboard WorkRun surface. */
@@ -2401,6 +2483,30 @@ class AgentBackend {
 
   /** One activity per retained condition-watch hit in the requested time range. */
   async getRecentConditionWatchActivities(_opts = {}) { return []; }
+
+  /** Resolve a published watch receipt for a desktop click. No fallback chat. */
+  async watchNoticeTarget(_eventId) { return null; }
+
+  /** Only the notification owner can reserve a verified desktop Cron receipt. */
+  async claimDesktopCron(_receipt) {
+    throw Object.assign(new Error("Notification ledger unavailable"), { code: "PROACTIVE_UNAVAILABLE" });
+  }
+
+  /** Agent-scoped tracking. The default list includes all current tasks. view=history returns closed tasks only.
+   * Chat cards constrain list/detail reads to their sessionKey. Actions are
+   * returned per task and rechecked by the Service. Lists never include drafts.
+   * Details advertising set_model include the eligible modelBindingIds for
+   * getCronModels. followUp.command accepts a native modelSelection or null
+   * (inherit the Agent default), scoped to this task and expectedRevision. */
+  // Approval, reconciliation and sendAccounts/prepareGrant/setGrant are
+  // private desktop operations. No grant operation is available over REST.
+  // Neither is a REST or model command. Only the Service reconstructs mail.
+  async followUp(method, params) {
+    if (method === "followUp.capabilities") return require("../agent-service/follow-up-protocol").disabledCapabilities();
+    if (method === "followUp.list") return { supported: false, items: [],
+      ...(params?.limit !== undefined || params?.cursor !== undefined ? { nextCursor: null } : {}) };
+    throw Object.assign(new Error("Follow-ups unavailable"), { code: "WATCH_UNAVAILABLE" });
+  }
 
   /**
    * 健康采样目标（registry 45s 采样 → DashboardJournal 健康事件）。默认由

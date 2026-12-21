@@ -1,5 +1,6 @@
 "use strict";
 const { runtimeFailureDetail } = require("./runtime-failure-detail");
+const { openCodeProjectionFailure, projectionFailureDetail } = require("./model-projection-failure");
 
 const { executionTimeoutMs, isExecutionTimeoutMs } = require("../execution-timeout");
 
@@ -10,12 +11,15 @@ const { spawn } = require("node:child_process");
 const { ensurePrivateDirectoryTree, serviceError } = require("./security");
 const { runtimeBinding } = require("./runtime-adapter");
 const { validateResolvedEnvironment } = require("./runtime-account-resolver");
+const { projectLedgerSession } = require("./runtime-ledger-content");
 const { openRuntimeLedger, settledRuntimeSession } = require("./runtime-shared-ledger");
 const { OpenCodeRuntimeLedger } = require("./opencode-runtime-ledger");
 const { OpenCodeHttpClient } = require("./opencode-http-client");
 const { openCodeThinkingOptions } = require("./opencode-model-only");
 const { IMAGE_TYPES, nativeAttachmentParts, legacyAttachmentText } = require("./opencode-attachments");
 const { validateRegisteredSecrets } = require("./codex-rpc-safety");
+const { safeSnapshot } = require("./codex-event-snapshot");
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES } = require("./runtime-capacity");
 const { contextToolContent } = require("./context-tool-content");
 const { classifyProviderFailure, classifyProviderLimit } = require("./runtime-provider-errors");
 const { normalizeRuntimeCommands, parseRuntimeCommand } = require("./runtime-commands");
@@ -39,10 +43,10 @@ const MODEL_LIMIT = 2048;
 const OPENCODE_COMMANDS = normalizeRuntimeCommands([{ name: "compact", description: "Compact conversation history",
   source: "OpenCode runtime", execution: "runtime" }]);
 const unsupportedFilePart = part => part?.type === "file" && !IMAGE_TYPES.has(part.mime);
-const copiedMessageContent = messages => JSON.stringify(messages.map(message => ({
+const copiedMessageContent = message => JSON.stringify({
   role: message.info.role, error: message.info.error ?? null,
   parts: message.parts.map(({ id, sessionID, messageID, ...content }) => content),
-})));
+});
 // Settings sign-in into model providers (OpenCode's own provider auth API).
 const LOGIN_PROVIDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const LOGIN_PROMPT_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
@@ -81,12 +85,15 @@ function loginMethods(raw) {
         prompts: Array.isArray(method.prompts) ? method.prompts.slice(0, 8).map(loginPrompt).filter(Boolean) : [] }]));
 }
 const OUTCOME_UNKNOWN = "RUNTIME_TURN_OUTCOME_UNKNOWN";
+const OUTPUT_LIMIT = "OPENCODE_HTTP_RESPONSE_TOO_LARGE";
 // OpenCode honors provider retry-after for up to days; a retry this far away
 // is a limit, not a hiccup, so the turn is stopped instead of held.
 const LONG_RETRY_MS = 2 * 60_000;
 const EVENT_SETTLE_MS = 500;
+const POLL_RETRY_DELAYS_MS = [200, 600];
+const POLL_ERRORS = new Set(["RUNTIME_CONNECTION_LOST", "OPENCODE_POLL_TIMEOUT"]);
 const STOP_CODES = new Set(["RUNTIME_RATE_LIMITED", "RUNTIME_QUOTA_EXHAUSTED",
-  "RUNTIME_UPSTREAM_UNAVAILABLE", "OPENCODE_TURN_TIMEOUT"]);
+  "RUNTIME_UPSTREAM_UNAVAILABLE", "OPENCODE_TURN_TIMEOUT", OUTPUT_LIMIT, ...POLL_ERRORS]);
 // Only the private server that accepted a turn can still execute it. The shared
 // workspace ledger is reopened only after every host of the previous generation
 // stopped, so this liveness is kept per ledger instance and never persisted.
@@ -95,6 +102,21 @@ const LIVE_TURNS = new WeakMap();
 function completedAssistant(message) {
   return Number.isSafeInteger(message?.info?.time?.completed)
     && (message.info.error || message.info.finish !== "tool-calls");
+}
+
+function assistantOutput(messages) {
+  const texts = [];
+  let oversized = false;
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (!["text", "reasoning"].includes(part?.type) || typeof part.text !== "string") continue;
+      // The native session keeps the original. Settle the operation with an
+      // explicit error rather than poisoning all future ledger writes.
+      if (Buffer.byteLength(part.text) > MESSAGE_BYTES) oversized = true;
+      else if (part.type === "text") texts.push({ id: part.id || message.info.id, text: part.text });
+    }
+  }
+  return { texts, oversized };
 }
 
 function missingAssistantResult(message) {
@@ -154,7 +176,8 @@ function openCodeRateLimited(value) {
 
 function openCodeFailureCode(nativeError) {
   if ([nativeError?.data?.message, nativeError?.message]
-    .some(value => value === "SECRET_MODEL_PROJECTION_UNAVAILABLE")) return "SECRET_MODEL_PROJECTION_UNAVAILABLE";
+    .some(value => value === "SECRET_MODEL_PROJECTION_UNAVAILABLE")
+    || openCodeProjectionFailure(nativeError)) return "SECRET_MODEL_PROJECTION_UNAVAILABLE";
   if (classifyProviderLimit(nativeError?.data?.responseBody, nativeError?.data?.message,
     nativeError?.message) === "RUNTIME_QUOTA_EXHAUSTED") return "RUNTIME_QUOTA_EXHAUSTED";
   if (openCodeRateLimited(nativeError)) return "RUNTIME_RATE_LIMITED";
@@ -168,7 +191,20 @@ function openCodeFailureCode(nativeError) {
   return "OPENCODE_TURN_FAILED";
 }
 
-function openCodeFailureDetail(error, secrets) {
+function recordTurnError(turn, code, nativeError) {
+  turn.errorCode = code;
+  // History can settle before the live event or after a restart. Only
+  // preserve the bounded local reason and count, never a native error body.
+  const local = code === "SECRET_MODEL_PROJECTION_UNAVAILABLE" && openCodeProjectionFailure(nativeError);
+  if (local) turn.projectionFailure = local;
+  else delete turn.projectionFailure;
+}
+
+function openCodeFailureDetail(error, secrets, code) {
+  if (code === "SECRET_MODEL_PROJECTION_UNAVAILABLE") {
+    // The plugin's 400 only stops the SDK from replaying the turn.
+    return projectionFailureDetail(openCodeProjectionFailure(error), secrets);
+  }
   const statusCode = error?.data?.statusCode ?? error?.statusCode;
   return runtimeFailureDetail({ message: error?.data?.responseBody, statusCode }, secrets)
     || runtimeFailureDetail({ message: error?.data?.message ?? error?.message, statusCode }, secrets);
@@ -200,6 +236,8 @@ function projectedSession(session, includeTurns = false) {
     ...(includeTurns ? { turns: session.turns.map(turn => ({
       id: turn.id, status: turn.status,
       ...(turn.errorCode ? { errorCode: turn.errorCode } : {}),
+      ...(turn.errorCode === "SECRET_MODEL_PROJECTION_UNAVAILABLE" && turn.projectionFailure
+        ? { error: projectionFailureDetail(turn.projectionFailure) } : {}),
       itemsView: "full",
       items: turn.acceptance !== "accepted" ? [] : [
         { type: "userMessage", clientId: turn.operationId },
@@ -285,7 +323,7 @@ const MODEL_CONNECTION_KEYS = Object.freeze(["provider", "model", "small_model",
 const PROVIDER_DISCOVERY_TIMEOUT_MS = 3_000;
 const PROVIDER_DISCOVERY_MAX_BYTES = 4 * 1024 * 1024;
 const PROVIDER_DISCOVERY_MAX_PROVIDERS = 16;
-const PUBLIC_MODEL_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const PUBLIC_MODEL_CACHE_MAX_BYTES = LARGE_RESULT_BYTES;
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function parseOpenCodeConfig(content) {
@@ -580,6 +618,8 @@ function preparePrivateOpenCodeConfig(fileSystem, sourceHome, privateConfig, tru
 }
 
 class OpenCodeRuntimeHost {
+  #largeHistorySessions = new Set();
+
   constructor(options = {}) {
     this.paths = options.paths;
     if (!this.paths?.stateDir || !this.paths?.trustedRoot) throw error("OPENCODE_HOST_OPTIONS_INVALID", "OpenCode paths are invalid");
@@ -593,6 +633,7 @@ class OpenCodeRuntimeHost {
     this.controlInstance = options.controlInstance === true;
     this.modelOnlyInstance = options.modelOnlyInstance === true;
     this.modelCatalogFromConfig = options.modelCatalogFromConfig;
+    this.storageOptimization = options.storageOptimization;
     this.modelInstructions = options.modelInstructions ?? "";
     if (!safe(this.modelInstructions, 1024 * 1024, true)) {
       throw error("OPENCODE_HOST_OPTIONS_INVALID", "OpenCode model instructions are invalid");
@@ -835,6 +876,24 @@ class OpenCodeRuntimeHost {
       .data === true;
   }
 
+  #checkSecretScope(session, scope) {
+    const previous = session && this.modelSecretScopes.get(session.attachmentSessionId ?? session.id);
+    if (previous && (previous.profileId !== scope?.profileId || previous.sessionId !== scope?.sessionId)) {
+      throw error("SECRET_MODEL_IDENTITY_UNAVAILABLE", "OpenCode session ownership changed");
+    }
+    if (scope && !this.modelSecretRoute?.ready()) throw error("SECRET_MODEL_PROJECTION_UNAVAILABLE", "OpenCode model protection is not ready");
+  }
+
+  #configureSession(id, input) {
+    // Check again after asynchronous probes. A retry during backoff must
+    // never acquire another conversation's credentials or instructions.
+    const session = this.#requireSession(id);
+    const scope = input.modelSecretScope;
+    this.#checkSecretScope(session, scope);
+    if (scope) this.modelSecretScopes.set(session.attachmentSessionId ?? id, Object.freeze({ ...scope }));
+    this.sessionConfigs.set(id, { model: input.model ?? null, developerInstructions: input.developerInstructions ?? "" });
+  }
+
   async sessionStart(input) {
     this.#assertExecution();
     if (!input || !safe(input.source, 256) || !safe(input.developerInstructions ?? "", 1024 * 1024, true)) {
@@ -845,10 +904,10 @@ class OpenCodeRuntimeHost {
     const model = modelRef(input.model);
     await this.assertModelAvailable(input.model);
     const existing = this.ledger.snapshot().sessions.find(session => session.source === input.source);
+    this.#checkSecretScope(existing, input.modelSecretScope);
     if (existing) {
       await this.#ensureNativeSession(existing);
-      this.sessionConfigs.set(existing.id, { model: input.model ?? null,
-        developerInstructions: input.developerInstructions ?? "" });
+      this.#configureSession(existing.id, input);
       return { session: projectedSession(existing) };
     }
     const now = this.now();
@@ -865,8 +924,7 @@ class OpenCodeRuntimeHost {
     const session = { id, source: input.source, cwd: this.workspace, title: null, archived: false,
       created: true, createdAt: now, updatedAt: now, turns: [] };
     this.ledger.update(data => data.sessions.push(session));
-    this.sessionConfigs.set(id, { model: input.model ?? null,
-      developerInstructions: input.developerInstructions ?? "" });
+    this.#configureSession(id, input);
     return { session: projectedSession(this.#requireSession(id)) };
   }
 
@@ -923,6 +981,31 @@ class OpenCodeRuntimeHost {
     return `/session/${encodeURIComponent(this.#nativeSessionId(sessionId))}${suffix}`;
   }
 
+  async *#legacyFileParts(nativeId) {
+    for await (const { data } of this.#messagePages(nativeId, { scan: true })) {
+      for (const message of data) {
+        if (message.info.role !== "user") continue;
+        for (const part of message.parts) if (unsupportedFilePart(part)) yield { message, part };
+      }
+    }
+  }
+
+  async #hasLegacyFiles(nativeId) {
+    for await (const _ of this.#legacyFileParts(nativeId)) return true;
+    return false;
+  }
+
+  async #attachmentHistoryDigest(nativeId) {
+    const digest = crypto.createHash("sha256");
+    // Pages arrive newest first, with oldest-first rows inside each page.
+    // Compare the same content in a stable order even when the fork uses
+    // different page sizes. Exclude only native IDs regenerated by the fork.
+    for await (const { data } of this.#messagePages(nativeId, { scan: true })) {
+      for (let i = data.length - 1; i >= 0; i--) digest.update(copiedMessageContent(data[i])).update("\n");
+    }
+    return digest.digest("hex");
+  }
+
   // Older Hosts sent ordinary files as native multimodal parts. OpenCode then
   // carries those parts into every later prompt, even after a failed turn. Only
   // a new, explicit operation may continue: fork the idle session, keep the
@@ -941,12 +1024,10 @@ class OpenCodeRuntimeHost {
     if (statuses[nativeId] && statuses[nativeId].type !== "idle") {
       throw error("RUNTIME_SESSION_BUSY", "OpenCode attachment history is still active");
     }
-    let messages;
-    const hasFiles = () => messages.some(message => message.info.role === "user" && message.parts.some(unsupportedFilePart));
     try {
-      messages = await this.#messages(sessionId, null, true);
-      if (!hasFiles()) return;
+      if (!await this.#hasLegacyFiles(nativeId)) return;
       if (!session.attachmentSessionId) {
+        const original = await this.#attachmentHistoryDigest(nativeId);
         const fork = (await this.client.request("POST", this.#sessionRoute(sessionId, "/fork"), {})).data;
         if (!/^ses_[A-Za-z0-9_-]{8,128}$/u.test(fork?.id) || fork.id === sessionId
           || fork.directory !== session.cwd || this.ledger.snapshot().sessions.some(item =>
@@ -959,35 +1040,38 @@ class OpenCodeRuntimeHost {
           || JSON.stringify(configured.permission) !== JSON.stringify(permission)) {
           throw error("OPENCODE_SESSION_IDENTITY_MISMATCH", "OpenCode attachment copy permissions differ");
         }
-        const copied = await this.#messages(sessionId, null, true, fork.id);
-        if (copiedMessageContent(copied) !== copiedMessageContent(messages)) {
+        if (await this.#attachmentHistoryDigest(fork.id) !== original) {
           throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment copy lost history");
         }
         // Persist before normalizing: an interrupted preparation resumes on the
         // same copy, and cannot execute the unmodified original by accident.
         this.ledger.update(data => { sessionById(data, sessionId).attachmentSessionId = fork.id; });
-        messages = copied;
-      }
-      for (const message of messages.filter(item => item.info.role === "user")) {
-        for (const part of message.parts.filter(unsupportedFilePart)) {
-          if (!/^prt_[A-Za-z0-9_-]{8,128}$/u.test(part.id)
-            || part.messageID !== message.info.id || part.sessionID !== this.#nativeSessionId(sessionId)) {
-            throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment part identity differs");
-          }
-          const text = legacyAttachmentText({ ...part,
-            filename: safe(part.filename, 1024) ? part.filename : "attachment",
-            mime: safe(part.mime, 256) ? part.mime : "application/octet-stream" });
-          const replacement = { id: part.id, sessionID: part.sessionID, messageID: part.messageID, type: "text", text };
-          const updated = (await this.client.request("PATCH", this.#sessionRoute(sessionId,
-            `/message/${encodeURIComponent(message.info.id)}/part/${encodeURIComponent(part.id)}`), replacement)).data;
-          if (updated?.id !== part.id || updated.sessionID !== part.sessionID
-            || updated.messageID !== part.messageID || updated.type !== "text" || updated.text !== text) {
-            throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment update was not confirmed");
-          }
+        // Only the verified continuation can issue future model requests.
+        const scope = this.modelSecretScopes.get(sessionId);
+        if (scope) {
+          this.modelSecretScopes.delete(sessionId);
+          this.modelSecretScopes.set(fork.id, scope);
         }
       }
-      messages = await this.#messages(sessionId, null, true);
-      if (hasFiles()) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment history is still incompatible");
+      const copyId = this.#nativeSessionId(sessionId);
+      if (copyId === sessionId) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment copy is unavailable");
+      for await (const { message, part } of this.#legacyFileParts(copyId)) {
+        if (!/^prt_[A-Za-z0-9_-]{8,128}$/u.test(part.id) || part.messageID !== message.info.id
+          || part.sessionID !== copyId || copyId !== this.#nativeSessionId(sessionId)) {
+          throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment part identity differs");
+        }
+        const text = legacyAttachmentText({ ...part,
+          filename: safe(part.filename, 1024) ? part.filename : "attachment",
+          mime: safe(part.mime, 256) ? part.mime : "application/octet-stream" });
+        const replacement = { id: part.id, sessionID: part.sessionID, messageID: part.messageID, type: "text", text };
+        const updated = (await this.client.request("PATCH", this.#sessionRoute(sessionId,
+          `/message/${encodeURIComponent(message.info.id)}/part/${encodeURIComponent(part.id)}`), replacement)).data;
+        if (updated?.id !== part.id || updated.sessionID !== part.sessionID
+          || updated.messageID !== part.messageID || updated.type !== "text" || updated.text !== text) {
+          throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment update was not confirmed");
+        }
+      }
+      if (await this.#hasLegacyFiles(copyId)) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode attachment history is still incompatible");
     } catch {
       throw error("RUNTIME_ATTACHMENT_RECOVERY_REQUIRED", "OpenCode attachment history could not be safely prepared");
     }
@@ -999,6 +1083,7 @@ class OpenCodeRuntimeHost {
     this.#cwd(input?.cwd);
     const session = this.#requireSession(input?.sessionId);
     if (session.archived) throw error("RUNTIME_SESSION_NOT_FOUND", "OpenCode session is archived");
+    this.#checkSecretScope(session, input.modelSecretScope);
     // Resolve the provider and native identity in parallel. No permission
     // update or continuation may start until both read-only probes succeed.
     const preparation = await Promise.allSettled([
@@ -1008,8 +1093,7 @@ class OpenCodeRuntimeHost {
     this.#assertExecution();
     for (const result of preparation) if (result.status === "rejected") throw result.reason;
     await this.#ensureNativeSession(session, preparation[1].value);
-    this.sessionConfigs.set(session.id, { model: input.model ?? null,
-      developerInstructions: input.developerInstructions ?? "" });
+    this.#configureSession(session.id, input);
     await this.#reconcileSession(session.id);
     const reconciled = this.#requireSession(session.id);
     if (reconciled.turns.some(turn => turn.acceptance === "unknown" && this.#mayStillRun(turn))) {
@@ -1024,7 +1108,7 @@ class OpenCodeRuntimeHost {
 
   async sessionRead(input) {
     const settled = settledRuntimeSession(this, input?.sessionId);
-    if (settled) return { session: projectedSession(settled, input?.includeTurns === true) };
+    if (settled) return { session: projectLedgerSession(this.ledger, settled, input, projectedSession) };
     this.#assertReady();
     const session = this.#requireSession(input?.sessionId);
     await this.#reconcileSession(session.id);
@@ -1036,7 +1120,7 @@ class OpenCodeRuntimeHost {
     if (updated.turns.some(turn => turn.errorCode === OUTCOME_UNKNOWN && this.#mayStillRun(turn))) {
       throw error("RUNTIME_TURN_OUTCOME_UNKNOWN", "OpenCode turn outcome is unknown");
     }
-    return { session: projectedSession(updated, input?.includeTurns === true) };
+    return { session: projectLedgerSession(this.ledger, updated, input, projectedSession) };
   }
 
   sessionList(input = {}) {
@@ -1048,7 +1132,7 @@ class OpenCodeRuntimeHost {
     }
     const sessions = this.ledger.snapshot().sessions.filter(item => item.archived === (input.archived === true))
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    return { data: sessions.slice(offset, offset + limit).map(projectedSession),
+    return { data: sessions.slice(offset, offset + limit).map(session => projectedSession(session)),
       nextCursor: offset + limit < sessions.length ? String(offset + limit) : null };
   }
 
@@ -1079,6 +1163,7 @@ class OpenCodeRuntimeHost {
     for (const nativeId of new Set([session.attachmentSessionId, session.id].filter(Boolean))) {
       const result = await this.client.request("DELETE", `/session/${encodeURIComponent(nativeId)}`, undefined, { accept: [404] });
       if (result.status !== 404 && result.data !== true) throw error("OPENCODE_SESSION_DELETE_UNCONFIRMED", "OpenCode did not confirm deletion");
+      this.modelSecretScopes.delete(nativeId);
     }
     this.ledger.update(data => { data.sessions.splice(data.sessions.findIndex(item => item.id === session.id), 1); });
     this.sessionConfigs.delete(session.id);
@@ -1200,7 +1285,7 @@ class OpenCodeRuntimeHost {
       current.turns.push({ id, operationId: input.operationId, fingerprint: hash, messageId,
         acceptance: "unknown", status: "inProgress", errorCode: null, assistantMessages: [],
         createdAt: now, updatedAt: now }); current.updatedAt = Math.max(current.updatedAt, now); });
-    const active = { sessionId: session.id, turnId: id, messageId, accepted: false,
+    const active = { sessionId: session.id, turnId: id, operationId: input.operationId, messageId, accepted: false,
       done: false, idle: false, cursor: 0, pending: new Set(), responded: new Set(), usage: null,
       model: selectedModel, contextWindow: nativeModel?.limit?.context ?? defaultRow?.contextWindow,
       abort: new AbortController() };
@@ -1296,18 +1381,64 @@ class OpenCodeRuntimeHost {
     active.reasoningSeen = new Map();
     active.toolSeen = new Map();
     const deadline = this.promptTimeoutMs === null ? Infinity : this.now() + this.promptTimeoutMs;
+    const turnDeadline = () => deadline + (active.managedToolWaitMs || 0)
+      + (active.managedToolWaitDepth > 0 ? Math.max(0, this.now() - active.managedToolWaitStarted) : 0);
+    let failures = 0;
     while (!active.done && this.state === "ready") {
-      const messages = await this.#messages(active.sessionId, active.messageId);
+      if (active.interruptRequested) { await sleep(50); continue; }
+      // Retry only the read-only snapshot on the accepting server. Discard
+      // partial reads, including prompts for permission, and keep the original
+      // operation, approval receipts, stream cursors and execution deadline.
+      const readDeadline = failures ? this.now() + 5000 : Infinity;
+      const pollOptions = () => {
+        const options = { poll: true, signal: active.abort.signal };
+        if (!failures) return options;
+        const remaining = turnDeadline() - this.now();
+        if (remaining <= 0) throw error("OPENCODE_TURN_TIMEOUT", "OpenCode turn did not settle");
+        // All history pages and status endpoints share the same retry budget.
+        options.timeoutMs = Math.min(remaining, readDeadline - this.now());
+        if (options.timeoutMs <= 0) throw error("OPENCODE_POLL_TIMEOUT", "OpenCode status read timed out");
+        return options;
+      };
+      let messages, permission, question, statuses;
+      try {
+        messages = await this.#messages(active.sessionId, active.messageId, { pollOptions });
+        permission = (await this.client.request("GET", "/permission", undefined, pollOptions())).data;
+        question = (await this.client.request("GET", "/question", undefined, pollOptions())).data;
+        statuses = (await this.client.request("GET", "/session/status", undefined, pollOptions())).data;
+      } catch (cause) {
+        if (active.done || this.state !== "ready") return;
+        if (active.interruptRequested) continue;
+        if (!POLL_ERRORS.has(cause?.code)) throw cause;
+        if (failures >= POLL_RETRY_DELAYS_MS.length) {
+          // A status read can fail even after the native final answer was
+          // committed. The matching user and assistant pair is also the
+          // evidence used by history reconciliation. A tool step is not final.
+          if (messages) {
+            this.#projectMessageParts(active, messages);
+            if (!active.managedToolWaitDepth) await this.#finishFromMessages(active, messages, true);
+          }
+          if (active.done) return;
+          if (active.interruptRequested) continue;
+          if (this.now() >= turnDeadline()) throw error("OPENCODE_TURN_TIMEOUT", "OpenCode turn did not settle");
+          throw cause;
+        }
+        await sleep(Math.min(POLL_RETRY_DELAYS_MS[failures++], Math.max(0, turnDeadline() - this.now())));
+        continue;
+      }
+      if (active.done || this.state !== "ready") return;
+      if (active.interruptRequested) continue;
+      failures = 0;
       this.#projectMessageParts(active, messages);
-      await this.#pollInteractions(active);
-      const statuses = (await this.client.request("GET", "/session/status")).data;
+      await this.#pollInteractions(active, { permission, question });
+      if (active.done) return;
+      if (active.interruptRequested) continue;
       if (!statuses || typeof statuses !== "object" || Array.isArray(statuses)) {
         throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode session status is invalid");
       }
       const nativeStatus = statuses[this.#nativeSessionId(active.sessionId)];
       const status = nativeStatus?.type ?? "idle";
-      const currentDeadline = deadline + (active.managedToolWaitMs || 0)
-        + (active.managedToolWaitDepth > 0 ? Math.max(0, this.now() - active.managedToolWaitStarted) : 0);
+      const currentDeadline = turnDeadline();
       if (status === "retry") {
         // OpenCode can retry a provider error for a long time without writing
         // a completed assistant message. A short retry keeps the turn with a
@@ -1351,7 +1482,11 @@ class OpenCodeRuntimeHost {
       if (!Array.isArray(message.parts)) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode message parts are invalid");
       for (const part of message.parts) {
         if (part?.type === "text" || part?.type === "reasoning") {
-          if (!safe(part.id) || !safe(part.text, 8 * 1024 * 1024, true)) continue;
+          if (typeof part.text === "string" && Buffer.byteLength(part.text) > MESSAGE_BYTES) {
+            if (completedAssistant(message)) continue; // assistantOutput reports the terminal size error.
+            throw error(OUTPUT_LIMIT, "OpenCode message part exceeds its size limit");
+          }
+          if (!safe(part.id) || !safe(part.text, MESSAGE_BYTES, true)) continue;
           const cache = part.type === "text" ? active.textSeen : active.reasoningSeen;
           const prior = cache.get(part.id) || "";
           if (!part.text.startsWith(prior)) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode text part changed non-monotonically");
@@ -1361,26 +1496,35 @@ class OpenCodeRuntimeHost {
             itemId: part.id, delta });
         } else if (part?.type === "tool" && safe(part.id) && safe(part.callID)) {
           const previous = active.toolSeen.get(part.id);
-          const input = part.state?.input ?? {};
-          const inputSignature = JSON.stringify(input);
+          const original = part.state?.input ?? {};
+          const inputSignature = crypto.createHash("sha256").update(JSON.stringify(original)).digest("hex");
           const status = part.state?.status;
           const activityTitle = safe(part.state?.title, 256) ? part.state.title : undefined;
+          if (previous && previous.status === status && previous.inputSignature === inputSignature
+            && previous.activityTitle === activityTitle) continue;
+          // Keep the source once for context. Tool cards get bounded, redacted
+          // snapshots. Permission decisions still use the full native request.
+          const snapshot = value => safeSnapshot(value, { registeredSecrets: this.registeredSecrets });
+          const input = snapshot(original);
           if (!previous) this.#publish({ ...base, type: "tool_start", itemId: part.id,
             toolCallId: part.callID, tool: { name: part.tool, kind: part.tool, input, activityTitle },
             input,
-            ...contextToolContent({ input }, this.registeredSecrets) });
-          else if ((previous.inputSignature !== inputSignature || previous.activityTitle !== activityTitle)
-            && !["completed", "error"].includes(status)) {
+            ...contextToolContent({ input: original }, this.registeredSecrets) });
+          else if (previous.inputSignature !== inputSignature
+            || previous.activityTitle !== activityTitle && !["completed", "error"].includes(status)) {
             this.#publish({ ...base, type: "tool_update", itemId: part.id, toolCallId: part.callID,
               tool: { name: part.tool, kind: part.tool, input, activityTitle },
-              ...contextToolContent({ input }, this.registeredSecrets) });
+              ...contextToolContent({ input: original }, this.registeredSecrets) });
           }
           if (status !== previous?.status && ["completed", "error"].includes(status)) {
+            const result = part.state?.output ?? part.state?.error ?? "";
+            const output = snapshot(result);
+            const attachments = part.state?.attachments;
+            const originalOutput = Array.isArray(attachments) && attachments.length ? { output: result, attachments } : result;
             this.#publish({ ...base, type: "tool_result", itemId: part.id, toolCallId: part.callID,
               tool: { name: part.tool, kind: part.tool, status: status === "error" ? "failed" : "completed",
-                input, activityTitle, output: part.state?.output ?? part.state?.error ?? "" },
-              output: part.state?.output ?? part.state?.error ?? "",
-              ...contextToolContent({ output: part.state?.output ?? part.state?.error ?? "" }, this.registeredSecrets) });
+                input, activityTitle, output },
+              output, ...contextToolContent({ output: originalOutput }, this.registeredSecrets) });
           }
           active.toolSeen.set(part.id, { status, inputSignature, activityTitle });
         }
@@ -1388,13 +1532,134 @@ class OpenCodeRuntimeHost {
     }
   }
 
-  async #pollInteractions(active) {
+  deferredWriteIdentity() {
+    this.#assertExecution();
+    this.assertRuntimeIdentityCurrent();
+    const env = this.runtimeEnvironment;
+    if (this.cliVersion?.join(".") !== "1.19.6" || !this.runtimeIdentity?.digest || this.runtimeIdentity.interpreted
+      || this.modelOnlyInstance || this.workspaceExecutionVersion || !this.mcpExecutionRunId
+      || !this.effectivePermissionsVerified || (this.secretGateway && !this.modelSecretRoute?.ready()) || !this.reservationId
+      || this.permissionPolicy.approvalPolicy !== "on-request" || this.permissionPolicy.sandbox !== "danger-full-access") {
+      throw error("MCP_EXTERNAL_APPROVAL_INVALID", "OpenCode 写入授权不可用");
+    }
+    const files = [...(this.secretGateway ? [this.modelProjectionPluginPath] : []),
+      path.join(env.spawnEnv.XDG_DATA_HOME, "opencode", "auth.json")];
+    for (const name of ["opencode.json", "opencode.jsonc"]) {
+      files.push(path.join(env.configSourceHome, "opencode", name), path.join(this.privateConfig, "config", "opencode", name));
+    }
+    const digest = crypto.createHash("sha256").update(JSON.stringify([this.runtimeIdentity.digest, env, this.workspace,
+      this.permissionPolicy, files]));
+    for (const file of files) {
+      const content = readSafeOwnedFile(this.fs, file);
+      digest.update(content === null ? "absent" : crypto.createHash("sha256").update(content).digest("hex"));
+    }
+    return digest.digest("hex");
+  }
+
+  async checkDeferredWriteAccount(model, identity) {
+    const reference = modelRef(model);
+    if (!reference || this.deferredWriteIdentity() !== identity
+      || !await require("./opencode-deferred-write").verifiedBinary(this)) return false;
+    const config = (await this.client.request("GET", "/config")).data;
+    const provider = config?.provider?.[reference.providerID], key = provider?.options?.apiKey;
+    // Only explicit, local static credentials and a declared model. Dynamic
+    // auth plugins, OAuth refresh and the default free catalog give no proof
+    // of the original credential. Never probe by sending another prompt.
+    const declarations = ["opencode.json", "opencode.jsonc"].flatMap(name => {
+      const source = readSafeOwnedFile(this.fs, path.join(this.runtimeEnvironment.configSourceHome, "opencode", name));
+      const entry = source && parseOpenCodeConfig(source).provider?.[reference.providerID];
+      return entry ? [entry] : [];
+    });
+    if (declarations.length !== 1 || /\{(?:env|file):/u.test(JSON.stringify(declarations))
+      || !safe(key, 8192) || !key.trim() || declarations[0].options?.apiKey !== key
+      || declarations[0].options?.baseURL !== provider.options.baseURL
+      || provider.npm !== "@ai-sdk/openai-compatible" || !Object.hasOwn(provider.models || {}, reference.id)
+      || JSON.stringify(config.permission) !== '{"*":"ask"}'
+      || JSON.stringify(config.plugin ?? []) !== JSON.stringify(this.secretGateway
+        ? [require("node:url").pathToFileURL(this.modelProjectionPluginPath).href] : [])
+      || Object.keys(config.mcp || {}).some(name => name !== "shoggoth")) return false;
+    await this.assertModelAvailable(model);
+    return this.deferredWriteIdentity() === identity;
+  }
+
+  async #deferWrite(active, request) {
+    if (!this.deferredWrite || request.permission !== "edit" || !active.accepted || !active.dispatched
+      || active.done || active.pending.size || active.responded.size || active.managedToolWaitDepth
+      || this.activeTurns.size !== 1 || this.compactions.size || this.modelWorkers.size) return false;
+    const { matchWrite } = require("./opencode-deferred-write");
+    const read = () => this.#messages(active.sessionId, active.messageId);
+    const native = async () => (await this.client.request("GET", this.#sessionRoute(active.sessionId))).data;
+    const permissions = async () => (await this.client.request("GET", "/permission")).data;
+    const current = () => !active.done && !active.interruptRequested && this.state === "ready"
+      && this.activeTurns.get(active.sessionId) === active && this.activeTurns.size === 1;
+    let call;
+    try {
+      const session = await native();
+      if (session?.directory !== this.workspace || session.id !== request.sessionID
+        || JSON.stringify(session.permission) !== JSON.stringify(this.#sessionPermissionRules())) return false;
+      call = matchWrite(request, await read(), active, this.workspace);
+      if (!call || !current()) return false;
+      active.cwd = this.workspace;
+      active.writeCall = call;
+      await this.deferredWrite.prepare(active, call.id, call.args);
+      if (!current() || JSON.stringify(await permissions()) !== JSON.stringify([request])
+        || JSON.stringify(matchWrite(request, await read(), active, this.workspace)) !== JSON.stringify(call)) return false;
+    } catch { return false; } // No decision sent yet. Retain the live prompt.
+    const failed = () => { throw error("OPENCODE_TURN_FAILED", "无法确认 OpenCode 已取消写入"); };
+    if (!current()) failed();
+    // From here on, no fallback to an approval callback or a second reply.
+    const reply = await this.client.request("POST", "/permission/" + request.id + "/reply", { reply: "reject" });
+    if (reply.data !== true || !current()) failed();
+    const stopped = await this.client.request("POST", this.#sessionRoute(active.sessionId, "/abort"), {});
+    if (stopped.data !== true || !await this.#waitIdle(active.sessionId) || (await permissions()).length !== 0) failed();
+    const messages = await read();
+    if (!current() || JSON.stringify(matchWrite(request, messages, active, this.workspace, true)) !== JSON.stringify(call)) failed();
+    this.#projectMessageParts(active, messages);
+    this.mcpGateIssuer.revokeMcpServer({ reservationId: this.reservationId });
+    this.reservationId = null;
+    active.done = true;
+    active.abort.abort();
+    this.activeTurns.delete(active.sessionId);
+    this.#onWriteClose = () => {
+      // Require both a closed child and an empty detached process group.
+      let gone = false;
+      try { process.kill(-this.child.pid, 0); } catch (cause) { gone = cause.code === "ESRCH"; }
+      if (!gone) {
+        this.deferredWrite.poison(error("RUNTIME_STOP_UNCONFIRMED", "无法确认 OpenCode 已停止"));
+        failed();
+      }
+      const message = { id: "deferred-" + active.turnId, text: "新建文件需要你确认。请在工具审批卡片中核对文件路径和内容。" };
+      this.ledger.update(data => {
+        const session = sessionById(data, active.sessionId), turn = turnById(session, active.turnId);
+        if (turn.acceptance !== "accepted" || turn.status !== "inProgress" || turn.messageId !== active.messageId) failed();
+        turn.status = "completed";
+        turn.assistantMessages = [message];
+        turn.updatedAt = Math.max(turn.updatedAt, this.now());
+        session.updatedAt = Math.max(session.updatedAt, turn.updatedAt);
+      });
+      this.deferredWrite.stopped(projectLedgerSession(this.ledger, this.#requireSession(active.sessionId),
+        { includeTurns: true, operationId: active.operationId, turnId: active.turnId }, projectedSession));
+      const base = { known: true, method: "opencode/session.message", sessionId: active.sessionId, turnId: active.turnId };
+      this.#publish({ ...base, type: "text", itemId: message.id, text: message.text, phase: "final_answer", delivery: "local" });
+      this.#publish({ ...base, type: "complete", status: "completed" });
+    };
+    try { await this.stop(); }
+    catch (cause) { this.deferredWrite.poison(cause); throw cause; }
+    return true;
+  }
+
+  #onWriteClose;
+
+  async #pollInteractions(active, requests) {
     for (const [kind, method] of [["permission", "item/commandExecution/requestApproval"],
       ["question", "mcpServer/elicitation/request"]]) {
-      const result = (await this.client.request("GET", `/${kind}`)).data;
+      const result = requests[kind];
       if (!Array.isArray(result)) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode interaction list is invalid");
       for (const request of result.filter(item => item?.sessionID === this.#nativeSessionId(active.sessionId))) {
+        if (active.done || active.interruptRequested) return;
         if (!safe(request?.id) || active.pending.has(request.id) || active.responded.has(request.id)) continue;
+        if (this.deferredWrite && kind === "permission" && result.length === 1 && await this.#deferWrite(active, request)) return;
+        if (active.done || active.interruptRequested) return;
         active.pending.add(request.id);
         void this.#replyInteraction(active, kind, method, request).catch(cause => {
           this.#failActive(active, cause);
@@ -1437,6 +1702,7 @@ class OpenCodeRuntimeHost {
           if (["accept", "acceptForSession"].includes(reply?.decision)) decision = "once";
         } catch {}
       }
+      if (active.done || active.interruptRequested) return;
       await this.client.request("POST", `/permission/${request.id}/reply`,
         { reply: decision });
       active.responded.add(request.id);
@@ -1460,6 +1726,7 @@ class OpenCodeRuntimeHost {
         serverName: "opencode", mode: "form", message: "OpenCode requires input",
         requestedSchema: { type: "object", properties, required }, elicitationId: request.id }, {});
     } catch {}
+    if (active.done || active.interruptRequested) return;
     if (response?.action !== "accept") {
       await this.client.request("POST", `/question/${request.id}/reject`, {});
       active.responded.add(request.id);
@@ -1471,26 +1738,61 @@ class OpenCodeRuntimeHost {
     active.responded.add(request.id);
   }
 
-  async #messages(sessionId, targetMessageId, all = false, nativeId = this.#nativeSessionId(sessionId)) {
-    const messages = [];
-    let before = null;
-    for (let page = 0; page < 20; page += 1) {
-      const route = `/session/${encodeURIComponent(nativeId)}/message?limit=100${before ? `&before=${encodeURIComponent(before)}` : ""}`;
-      const batch = (await this.client.request("GET", route)).data;
-      if (!Array.isArray(batch) || batch.length > 100
+  async *#messagePages(nativeId, { scan = false, pollOptions } = {}) {
+    const cursors = new Set();
+    let before = null, cursorPaging = false;
+    let limit = this.#largeHistorySessions.has(nativeId) ? 1 : 100;
+    // A broken server can keep issuing distinct cursors. Bound a read-only
+    // scan by pages as well as each HTTP response, independently of text size.
+    for (let page = 0; page < (scan ? 4096 : 20); page += 1) {
+      if (scan) this.#assertExecution();
+      // Retry only a read, at the same cursor. An unrelated old output must
+      // not keep a new prompt from being observed. Grow pages back gradually.
+      const read = () => this.client.request("GET",
+        `/session/${encodeURIComponent(nativeId)}/message?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+        undefined, pollOptions?.());
+      let response;
+      try { response = await read(); } catch (cause) {
+        if (cause?.code !== OUTPUT_LIMIT || limit === 1) throw cause;
+        this.#largeHistorySessions.add(nativeId);
+        limit = 1;
+        response = await read();
+      }
+      const batch = response.data;
+      if (!Array.isArray(batch) || batch.length > limit
         || batch.some(message => message?.info?.sessionID !== nativeId
           || !safe(message.info.id) || !Array.isArray(message.parts))) {
         throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode messages are invalid");
       }
-      if (!batch.length) return messages;
-      messages.unshift(...batch);
-      if (!all && (!targetMessageId || batch.some(message => message.info.id === targetMessageId))) return messages;
-      const next = batch[0].info.id;
-      if (next === before) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode message cursor did not advance");
+      if (!batch.length) return;
+      yield response;
+      if (response.cursor) cursorPaging = true;
+      else if (cursorPaging || batch.length < limit) return;
+      const next = response.cursor || batch[0].info.id;
+      if (cursors.has(next)) throw error("RUNTIME_PROTOCOL_INVALID", "OpenCode message cursor did not advance");
+      cursors.add(next);
       before = next;
-      if (batch.length < 100) return messages;
+      limit = Math.min(limit * 2, 100);
     }
     throw error("OPENCODE_MESSAGE_HISTORY_LIMIT", "OpenCode turn history exceeds reconciliation limit");
+  }
+
+  async #messages(sessionId, targetMessageId, { pollOptions } = {}) {
+    const messages = [];
+    let retained = 0;
+    for await (const response of this.#messagePages(this.#nativeSessionId(sessionId), { pollOptions })) {
+      const batch = response.data;
+      const target = targetMessageId ? batch.findIndex(message => message.info.id === targetMessageId) : -1;
+      const needed = target > 0 ? batch.slice(target) : batch;
+      // Only the observed operation needs to fit in the snapshot. Earlier
+      // messages fetched with the target are not part of the retained data.
+      retained += needed !== batch && retained + response.historyBytes > MEDIA_BYTES
+        ? Buffer.byteLength(JSON.stringify(needed)) : response.historyBytes ?? 0;
+      if (retained > MEDIA_BYTES) throw error(OUTPUT_LIMIT, "OpenCode reconciliation snapshot exceeds its size limit");
+      messages.unshift(...needed);
+      if (target >= 0 || (!targetMessageId && messages.length >= 100)) return messages;
+    }
+    return messages;
   }
 
   async #messageContextUsage(active, info) {
@@ -1515,7 +1817,7 @@ class OpenCodeRuntimeHost {
       quality: "estimated", source: "session_stats", observedAt: this.now() };
   }
 
-  async #finishFromMessages(active, messages) {
+  async #finishFromMessages(active, messages, recoveringPoll = false) {
     const userIndex = messages.findIndex(message => message.info.id === active.messageId
       && message.info.role === "user");
     if (userIndex < 0) return;
@@ -1524,25 +1826,25 @@ class OpenCodeRuntimeHost {
     const last = subsequent.at(-1);
     if (!completedAssistant(last)) return;
     const missingResult = missingAssistantResult(last);
+    if (recoveringPoll && (missingResult || !last.info.error && last.info.finish !== "stop")) return;
     // V1 can publish retry -> idle between polls and persist an empty
     // assistant without its error. Let the event stream catch up to history.
     if (missingResult && !active.done && active.observesEvents && !active.observedIdle && !active.retryFailure
       && this.now() - (active.idleSince ?? this.now()) < EVENT_SETTLE_MS) return;
-    const texts = subsequent.flatMap(message => (message.parts || []).filter(item => item.type === "text"
-      && typeof item.text === "string").map(item => ({ id: item.id || message.info.id, text: item.text })));
-    const status = aborted(last.info.error) ? "interrupted" : last.info.error || missingResult ? "failed" : "completed";
-    const errorCode = status !== "failed" ? null : missingResult
+    const { texts, oversized } = assistantOutput(subsequent);
+    const status = aborted(last.info.error) ? "interrupted" : last.info.error || missingResult || oversized ? "failed" : "completed";
+    const errorCode = status !== "failed" ? null : oversized ? OUTPUT_LIMIT : missingResult
       ? active.retryFailure?.code ?? "OPENCODE_TURN_FAILED" : openCodeFailureCode(last.info.error);
     const failure = missingResult ? active.retryFailure?.detail ?? runtimeFailureDetail("OpenCode did not return a reply.")
-      : openCodeFailureDetail(last.info.error, this.registeredSecrets);
+      : openCodeFailureDetail(last.info.error, this.registeredSecrets, errorCode);
     const beforeObservation = active.done;
     const contextUsage = status === "completed" ? await this.#messageContextUsage(active, last.info) : null;
-    if (active.done !== beforeObservation || this.activeTurns.get(active.sessionId) !== active) return;
+    if (active.done !== beforeObservation || active.interruptRequested || this.activeTurns.get(active.sessionId) !== active) return;
     const timestamp = this.now();
     this.ledger.update(data => { const session = sessionById(data, active.sessionId);
       const turn = turnById(session, active.turnId);
       turn.acceptance = "accepted"; turn.status = status;
-      turn.errorCode = errorCode;
+      recordTurnError(turn, errorCode, last.info.error);
       turn.assistantMessages = texts;
       turn.updatedAt = Math.max(turn.updatedAt, timestamp);
       session.updatedAt = Math.max(session.updatedAt, timestamp); });
@@ -1566,9 +1868,21 @@ class OpenCodeRuntimeHost {
   }
 
   async #reconcileSession(sessionId) {
-    const pending = this.#requireSession(sessionId).turns.filter(unresolvedTurn);
-    if (!pending.length) return;
-    const messages = await this.#messages(sessionId, pending[0].messageId);
+    const unresolved = this.#requireSession(sessionId).turns.filter(unresolvedTurn);
+    if (!unresolved.length) return;
+    // Do not force observation of a new, live operation to walk back through
+    // an older unobservable receipt. Its own idempotency fence is unchanged.
+    const live = unresolved.filter(turn => this.#mayStillRun(turn));
+    const pending = live.length ? live : unresolved;
+    let messages;
+    try { messages = await this.#messages(sessionId, pending[0].messageId); }
+    catch (cause) {
+      // As for missing history, the receipt remains unknown and its operation
+      // remains fenced. Never assume a still-live server has stopped a turn.
+      if (![OUTPUT_LIMIT, "OPENCODE_MESSAGE_HISTORY_LIMIT"].includes(cause?.code)
+        || pending.some(turn => this.#mayStillRun(turn))) throw cause;
+      messages = [];
+    }
     const pendingIds = new Set(pending.map(turn => turn.id));
     // A live observer can settle the receipt while the history read is in flight.
     for (const turn of this.#requireSession(sessionId).turns) {
@@ -1599,12 +1913,11 @@ class OpenCodeRuntimeHost {
       this.ledger.update(data => { const current = turnById(sessionById(data, sessionId), turn.id);
         current.acceptance = "accepted";
         if (completed) {
-          current.status = aborted(last.info.error) ? "interrupted" : last.info.error || missingResult ? "failed" : "completed";
-          current.errorCode = current.status === "failed"
-            ? missingResult ? "OPENCODE_TURN_FAILED" : openCodeFailureCode(last.info.error) : null;
-          current.assistantMessages = assistants.flatMap(message => (message.parts || [])
-            .filter(item => item.type === "text" && typeof item.text === "string")
-            .map(item => ({ id: item.id || message.info.id, text: item.text })));
+          const { texts, oversized } = assistantOutput(assistants);
+          current.status = aborted(last.info.error) ? "interrupted" : last.info.error || missingResult || oversized ? "failed" : "completed";
+          recordTurnError(current, current.status === "failed"
+            ? oversized ? OUTPUT_LIMIT : missingResult ? "OPENCODE_TURN_FAILED" : openCodeFailureCode(last.info.error) : null, last.info.error);
+          current.assistantMessages = texts;
         } else if (!this.#mayStillRun(turn) && current.status === "inProgress") {
           current.status = "failed";
           current.errorCode = OUTCOME_UNKNOWN;
@@ -1630,6 +1943,12 @@ class OpenCodeRuntimeHost {
 
   #failActive(active, cause) {
     if (active.done) return;
+    if (active.interruptRequested && this.state === "ready") {
+      // A pending reply can fail while the user's /abort is in flight. The
+      // explicit stop owns settlement; never send a second /abort or reply.
+      active.interruptFailure = cause;
+      return;
+    }
     active.done = true;
     active.abort.abort();
     // A turn this server accepted is stopped natively first, so its own history
@@ -1638,7 +1957,7 @@ class OpenCodeRuntimeHost {
       void this.#stopAndSettle(active, cause);
       return;
     }
-    this.#settleUnknown(active);
+    this.#settleUnknown(active, cause);
   }
 
   async #stopAndSettle(active, cause) {
@@ -1652,7 +1971,7 @@ class OpenCodeRuntimeHost {
         finally { this.#markStopped(active.turnId); }
       }
     } catch {}
-    this.#settleUnknown(active);
+    this.#settleUnknown(active, cause);
   }
 
   async #waitIdle(sessionId) {
@@ -1679,15 +1998,17 @@ class OpenCodeRuntimeHost {
       await this.#finishFromMessages(active, messages);
       return true;
     }
-    const errorCode = STOP_CODES.has(cause?.code) ? cause.code
-      : nativeError && !aborted(nativeError) ? openCodeFailureCode(nativeError) : null;
-    const status = errorCode && errorCode !== "OPENCODE_TURN_TIMEOUT" ? "failed" : "interrupted";
-    const texts = subsequent.flatMap(message => (message.parts || []).filter(item => item.type === "text"
-      && typeof item.text === "string").map(item => ({ id: item.id || message.info.id, text: item.text })));
+    const providerFailure = nativeError && !aborted(nativeError) ? openCodeFailureCode(nativeError) : null;
+    const errorCode = STOP_CODES.has(cause?.code) && !(POLL_ERRORS.has(cause.code) && providerFailure)
+      ? cause.code : providerFailure;
+    const status = errorCode && errorCode !== "OPENCODE_TURN_TIMEOUT" && !POLL_ERRORS.has(errorCode)
+      ? "failed" : "interrupted";
+    const { texts } = assistantOutput(subsequent);
     const timestamp = this.now();
     this.ledger.update(data => { const session = sessionById(data, active.sessionId);
       const turn = turnById(session, active.turnId);
-      turn.acceptance = "accepted"; turn.status = status; turn.errorCode = errorCode;
+      turn.acceptance = "accepted"; turn.status = status;
+      recordTurnError(turn, errorCode, nativeError);
       turn.assistantMessages = texts;
       turn.updatedAt = Math.max(turn.updatedAt, timestamp);
       session.updatedAt = Math.max(session.updatedAt, timestamp); });
@@ -1703,12 +2024,12 @@ class OpenCodeRuntimeHost {
       usage, ...(typeof last.info.cost === "number" ? { costUsd: last.info.cost } : {}) });
     this.#publish({ known: true, method: "opencode/session.message", type: "complete",
       sessionId: active.sessionId, turnId: active.turnId, status, ...(errorCode ? { errorCode,
-        failure: active.retryFailure?.code === errorCode ? active.retryFailure.detail
-          : openCodeFailureDetail(nativeError, this.registeredSecrets) } : {}) });
+        failure: POLL_ERRORS.has(errorCode) ? null : active.retryFailure?.code === errorCode ? active.retryFailure.detail
+          : openCodeFailureDetail(nativeError, this.registeredSecrets, errorCode) } : {}) });
     return true;
   }
 
-  #settleUnknown(active) {
+  #settleUnknown(active, cause) {
     this.activeTurns.delete(active.sessionId);
     // A transport failure cannot prove acceptance or completion. Only native
     // message reconciliation may clear this state; never send this turn again.
@@ -1717,8 +2038,10 @@ class OpenCodeRuntimeHost {
       turn.status = "failed"; turn.acceptance = active.accepted ? "accepted" : "unknown";
       turn.errorCode = code; turn.updatedAt = Math.max(turn.updatedAt, this.now()); }); }
     catch { /* The failure event still releases Service waiters; ledger recovery remains conservative. */ }
+    const failure = POLL_ERRORS.has(cause?.code) ? { upstreamCode: cause.code,
+      message: cause.code === "OPENCODE_POLL_TIMEOUT" ? "OpenCode status read timed out." : "OpenCode connection lost." } : null;
     this.#publish({ known: true, type: "complete", method: "opencode/failed",
-      sessionId: active.sessionId, turnId: active.turnId, status: "failed", errorCode: code });
+      sessionId: active.sessionId, turnId: active.turnId, status: "failed", errorCode: code, ...(failure && { failure }) });
   }
 
   async turnSteer(input) {
@@ -1737,9 +2060,20 @@ class OpenCodeRuntimeHost {
     }
     // A failing turn is already being stopped natively and settles on its own.
     if (active.done) return {};
-    const response = await this.client.request("POST", this.#sessionRoute(session.id, "/abort"), {});
-    if (response.data !== true) throw error("RUNTIME_TURN_CANCEL_UNKNOWN", "OpenCode did not accept interruption");
-    if (!await this.#waitIdle(session.id)) throw error("RUNTIME_TURN_CANCEL_UNKNOWN", "OpenCode did not become idle");
+    active.interruptRequested = true;
+    try {
+      const response = await this.client.request("POST", this.#sessionRoute(session.id, "/abort"), {});
+      if (response.data !== true) throw error("RUNTIME_TURN_CANCEL_UNKNOWN", "OpenCode did not accept interruption");
+      if (!await this.#waitIdle(session.id)) throw error("RUNTIME_TURN_CANCEL_UNKNOWN", "OpenCode did not become idle");
+    } catch (cause) {
+      if (!active.done && active.interruptFailure) {
+        active.done = true;
+        active.abort.abort();
+        this.#settleUnknown(active, active.interruptFailure);
+      }
+      throw cause;
+    } finally { active.interruptRequested = false; }
+    if (active.done) return {};
     active.done = true;
     active.abort.abort();
     this.#markStopped(turn.id);
@@ -1802,6 +2136,10 @@ class OpenCodeRuntimeHost {
   async #startServer(shard) {
     const privateConfig = this.privateConfig = path.join(this.paths.stateDir, "runtime-integration", "opencode",
       this.runtimeAccountId, this.runtimeProfileId, this.modelOnlyInstance ? `model-only-${crypto.randomUUID()}` : shard);
+    if (this.storageOptimization && !this.modelOnlyInstance) {
+      await this.storageOptimization.useRuntime(privateConfig, this.terminated);
+      if (this.state !== "initializing") throw error("OPENCODE_HOST_STATE_INVALID", "OpenCode initialization canceled");
+    }
     ensurePrivateDirectoryTree(privateConfig, this.paths.trustedRoot);
     for (const name of ["cache", "state"]) {
       ensurePrivateDirectoryTree(path.join(privateConfig, name), this.paths.trustedRoot);
@@ -1811,7 +2149,8 @@ class OpenCodeRuntimeHost {
       // refresh is pending. Start with the parent's downloaded public catalog.
       seedPublicModelCache(this.fs, this.modelCatalogFromConfig, privateConfig, this.paths.trustedRoot);
     }
-    const protectedModel = this.secretGateway && (!this.controlInstance || this.modelOnlyInstance);
+    const isolated = !this.controlInstance || this.modelOnlyInstance;
+    const protectedModel = this.secretGateway && isolated;
     const protectionPlugin = protectedModel ? require("node:url").pathToFileURL(this.modelProjectionPluginPath).href : null;
     const discoveredProviderModels = await discoverOpenCodeProviderModels(
       this.fs,
@@ -1820,7 +2159,7 @@ class OpenCodeRuntimeHost {
       { fetch: this.fetch },
     );
     preparePrivateOpenCodeConfig(this.fs, this.runtimeEnvironment.configSourceHome,
-      privateConfig, this.paths.trustedRoot, this.modelOnlyInstance || protectedModel ? 1 : this.workspaceExecutionVersion,
+      privateConfig, this.paths.trustedRoot, isolated ? 1 : this.workspaceExecutionVersion,
       discoveredProviderModels);
     const password = crypto.randomBytes(32).toString("hex");
     let gate = null;
@@ -1837,11 +2176,9 @@ class OpenCodeRuntimeHost {
       require("./opencode-model-only").isolateOpenCodeModelEnvironment(env, privateConfig);
       ensurePrivateDirectoryTree(env.HOME, this.paths.trustedRoot);
     }
-    if (protectedModel) {
-      // --pure suppresses even the explicitly installed protection hook.
-      // Preserve its external-plugin isolation with an empty process Home,
-      // private model-only config and disabled project/skill discovery. The
-      // native account's XDG data (auth and sessions) stays at its original path.
+    if (isolated) {
+      // Isolate execution even with no protection hook. Native account
+      // credentials and sessions stay at their original XDG data path.
       const runtimeHome = path.join(privateConfig, "home");
       ensurePrivateDirectoryTree(runtimeHome, this.paths.trustedRoot);
       env.HOME = runtimeHome;
@@ -1849,6 +2186,8 @@ class OpenCodeRuntimeHost {
       env.OPENCODE_DISABLE_EXTERNAL_SKILLS = "1";
       env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS = "1";
       env.OPENCODE_DISABLE_LSP_DOWNLOAD = "1";
+    }
+    if (protectedModel) {
       // This local JavaScript plugin has no package imports. OpenCode starts a
       // background SDK install even for such plugins; keep that unrelated
       // discovery offline so readiness never depends on npm availability.
@@ -1883,6 +2222,9 @@ class OpenCodeRuntimeHost {
     child.stderr.on("data", () => {});
     child.once("close", () => {
       this.childClosed = true;
+      try { this.#onWriteClose?.(); }
+      catch { /* No proven terminal. Existing host-loss reconciliation fails closed. */ }
+      this.#onWriteClose = null;
       this.modelSecretRoute?.close(); this.modelSecretScopes.clear();
       this.resolveTerminated();
       if (this.state === "ready") {
@@ -1930,7 +2272,7 @@ class OpenCodeRuntimeHost {
           || (this.workspaceExecutionVersion === 1 && configuration.permission["shoggoth_*"] !== "ask")) {
           throw error("OPENCODE_PERMISSION_UNSAFE", "OpenCode effective tool permissions differ from Shoggoth policy");
         }
-        if (this.workspaceExecutionVersion === 1 && Object.keys(configuration?.mcp || {}).some(name => name !== "shoggoth")) {
+        if ((isolated || this.workspaceExecutionVersion === 1) && Object.keys(configuration?.mcp || {}).some(name => name !== "shoggoth")) {
           throw error("WORKSPACE_RUNTIME_GUARD_UNSAFE", "OpenCode loaded an unmanaged native MCP server");
         }
         this.answersShoggothToolPrompts = answersShoggothToolPrompts(configuration);

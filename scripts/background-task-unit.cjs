@@ -189,6 +189,56 @@ function hostFor(f, run) {
     && handle.runtimeProfileId === ref.runtimeProfileId && handle.runtimeAccountId === ref.runtimeAccountId).host;
 }
 
+test("a report delivered during an input wait reaches the same suspended turn, separate from user answers", { timeout: 60_000 }, async t => {
+  const { createMcpStdioHandler, MCP_STDIO_PROTOCOL_VERSION } = require("../app/shoggoth-mcp-helper");
+  const f = await open(t);
+  const session = f.createSession();
+  const parent = await f.send(session.sessionKey, "op-input-report", "Research and schedule updates.");
+  const { task: job } = await callTool(f, parent, "background_task_start", { brief: "Private brief: check releases." });
+  const bg = await childRun(f, job.taskId);
+  const ref = f.service.workRunCoordinator.getRun(parent.id).runtimeTurnRef;
+  const handler = createMcpStdioHandler({ runtimeProfileId: ref.runtimeProfileId, runtimeAccountId: ref.runtimeAccountId,
+    sessionToken: crypto.randomBytes(32).toString("base64url"), requestService: async () => assert.fail("no polling") });
+  t.after(() => handler.close());
+  await handler({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: MCP_STDIO_PROTOCOL_VERSION,
+    capabilities: { elicitation: {} }, clientInfo: { name: "fixture", version: "1.0" } } });
+  const ask = id => handler({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "request_user_input",
+    arguments: { questions: [{ header: "Frequency", question: "How often?", id: "frequency" }] } } }, {
+    requestClient: (_, params) => hostFor(f, parent).request("mcpServer/elicitation/request", {
+      ...params, serverName: "shoggoth", mode: "form", threadId: ref.sessionId, turnId: ref.turnId,
+    }, id),
+  });
+  const wait = async () => {
+    const current = () => f.service.workRunCoordinator.getRun(parent.id);
+    await waitUntil(() => current().status === "waiting_input", "parent waiting for input", TIMEOUT);
+    return current().waitingRequestId;
+  };
+  const answer = requestId => rpc(f, "run.input.respond", { runId: parent.id, requestId, operationId: crypto.randomUUID(),
+    createdAt: Date.now(), action: "submit", answers: { frequency: "每3天检查一次" } });
+  const first = ask(2);
+  const requestId = await wait();
+  await f.complete(bg, "Private report text");
+  await delivered(f, session);
+  await answer(requestId);
+  const result = (await first).result;
+  const answers = { frequency: { answers: ["每3天检查一次"] } };
+  assert.deepEqual(result.structuredContent.answers, answers);
+  assert.deepEqual(result.structuredContent.deliveredBackgroundReports, [{ taskId: job.taskId, generation: 1, status: "completed" }]);
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+  assert.doesNotMatch(JSON.stringify(result), /Private|workspace|sessionKey/u);
+  const history = await rpc(f, "chat.history", { sessionKey: session.sessionKey, cursor: null, limit: 20 });
+  const rows = history.messages.filter(item => item.type === "text").slice(-3).map(item => item.payload.message);
+  assert.equal(rows[0].shoggoth.promptRequestId, requestId);
+  assert.equal(rows[1].shoggoth.backgroundTaskReport.taskId, job.taskId);
+  assert.equal(rows[2].shoggoth.promptRequestId, requestId);
+  assert.equal(rows[2].content[0].text, "每3天检查一次");
+  const second = ask(3);
+  await answer(await wait());
+  assert.deepEqual((await second).result.structuredContent, { answers }, "previous reports do not recur");
+  await f.complete(parent, "Done.");
+  assert.equal(reports(f, session).length, 1);
+});
+
 async function interrupt(f, run) {
   const current = f.service.workRunCoordinator.getRun(run.id);
   const raw = hostFor(f, run);
@@ -407,12 +457,16 @@ test("cross runtime: each supported binding reports back to the same Agent's ori
     }
   }
   assert.deepEqual([...BACKGROUND_TASK_RUNTIMES].sort(), ["antigravity", "claude-code", "codex", "deepseek-harness", "grok-build", "opencode", "pi"]);
+  // The registry keeps disabled bindings for saved history. Only the bindings
+  // enabled by this release are eligible to receive a new dispatch.
+  const available = [...BACKGROUND_TASK_RUNTIMES].filter(isRuntimeAvailable).sort();
+  assert.ok(available.includes("codex"));
   const source = ownSession(f);
   let reportCount = 0;
-  for (const runtime of BACKGROUND_TASK_RUNTIMES) {
+  for (const runtime of available) {
     const parent = await f.send(source.sessionKey, `ask-${runtime}`, `Use ${runtime} for the research.`);
     const listed = await callTool(f, parent, "background_task_get", {});
-    assert.deepEqual(listed.bindings.map(b => b.runtime).sort(), [...BACKGROUND_TASK_RUNTIMES].sort());
+    assert.deepEqual(listed.bindings.map(b => b.runtime).sort(), available);
     const binding = f.binding(runtime);
     const { task: started } = await callTool(f, parent, "background_task_start", { brief: "Research", bindingRef: binding.id });
     const child = service.chatSessionStore.getSession(task(f, started.taskId).childSessionKey);
@@ -442,6 +496,10 @@ test("cross runtime: each supported binding reports back to the same Agent's ori
   const otherBinding = service.productStore.getAgentRuntimeBindings(other.id).bindings[0];
   const before = service.backgroundTaskStore.list({}).length;
   const asker = await f.send(source.sessionKey, "op-cross-refuse", "Try other runtimes.");
+  for (const runtime of BACKGROUND_TASK_RUNTIMES) if (!isRuntimeAvailable(runtime)) {
+    await expectCode(callTool(f, asker, "background_task_start", { brief: "disabled runtime", bindingRef: runtime }),
+      "BACKGROUND_TASK_BINDING_UNAVAILABLE");
+  }
   await expectCode(callTool(f, asker, "background_task_start", { brief: "foreign", bindingRef: otherBinding.id }),
     "BACKGROUND_TASK_BINDING_UNAVAILABLE");
   const { revision } = service.productStore.getAgentRuntimeBindings(f.profile.id);
@@ -590,6 +648,101 @@ test("non-steering runtimes queue once across restart and Stop discards unstarte
   assert.equal(reports(f, source).length, 1);
 });
 
+test("a personal Cron selection uses published history only and grants no model dispatch", { timeout: 60_000 }, async t => {
+  const f = await open(t);
+  const { chatSessionStore, transcriptStore, backgroundTaskService, workRunCoordinator } = f.service;
+  const runId = crypto.randomUUID(), jobId = crypto.randomUUID();
+  const source = chatSessionStore.ensureCronSession({ runId, jobId, profileId: f.profile.id, workspace: null,
+    runtimeSessionId: null, threadSource: null });
+  const { sessionKey, profileId } = source;
+  transcriptStore.ensureSession({ profileId, sessionId: source.id });
+  const append = (runId, text) => transcriptStore.appendEvent({ profileId, sessionId: source.id, runId,
+    kind: "assistant", id: crypto.randomUUID(), occurredAt: Date.now(), content: { text, phase: "final_answer" } });
+  const hidden = append(crypto.randomUUID(), "SILENT_DETAIL");
+  const pending = append(crypto.randomUUID(), "UNPUBLISHED_DETAIL");
+  const visible = append(runId, "PUBLIC_REPORT");
+  const original = workRunCoordinator.getCronOutput.bind(workRunCoordinator);
+  workRunCoordinator.getCronOutput = id => id === hidden.runId ? { disposition: "silent" }
+    : id === pending.runId ? { disposition: "pending" } : original(id);
+  const ask = event => rpc(f, "background.chat.start", { sessionKey, operationId: crypto.randomUUID(),
+    selection: { eventId: event.id, part: 0, start: 0, end: 6 }, selectedText: "PUBLIC", message: "Explain the data." });
+  await expectCode(ask(hidden), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  await expectCode(ask(pending), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  const { task: started } = await ask(visible);
+  const child = await childRun(f, started.taskId);
+  assert.equal(chatSessionStore.getSession(child.sourceId).permissionMode, "request-approval");
+  const prompt = f.service.backgroundTaskStore.readPrompt(started.taskId, 1);
+  assert.match(prompt, /PUBLIC_REPORT/u);
+  assert.doesNotMatch(prompt, /SILENT_DETAIL|UNPUBLISHED_DETAIL/u);
+  await expectCode(backgroundTaskService.start({ source: "chat", sourceId: sessionKey, profileId,
+    status: "running", idempotencyKey: "shoggoth:chat-send:user-op" }, { operationId: "blocked", brief: "Dispatch." }),
+  "BACKGROUND_TASK_SOURCE_REQUIRED");
+  await f.complete(child, "Private explanation.");
+  assert.equal(reports(f, source).length, 0);
+});
+
+test("group side chats belong to the published author across renewal and stop on removal or deletion", { timeout: 60_000 }, async t => {
+  const f = await open(t);
+  const { groupChatStore: groups, chatSessionStore: sessions, backgroundTaskService: background } = f.service;
+  const id = () => crypto.randomUUID();
+  for (const name of ["Alice", "Bob"]) await rpc(f, "agent.create", { operationId: id(), backendId: f.profile.backendId,
+    name, defaultCwd: null, createdAt: Date.now() });
+  const members = [f.profile, ...f.service.productStore.listAgentProfiles().filter(p => ["Alice", "Bob"].includes(p.name))]
+    .map(({ agentId, backendId }) => ({ agentId, backendId }));
+  const setup = async () => {
+    const { group, ownerScope, members: [author] } = await rpc(f, "group.create", { name: id(), operationId: id(), purpose: "", members });
+    const target = { groupId: group.id, memberId: author.id, ownerScope };
+    groups.ensureMemberBinding(target);
+    const bind = () => {
+      const parent = ownSession(f);
+      sessions.setPermissionMode(parent.sessionKey, "full-access");
+      groups.bindSession({ ...target, sessionKey: parent.sessionKey });
+      return parent.sessionKey;
+    };
+    const raw = bind();
+    groups.publishCronReply({ target, profileId: f.profile.id, jobId: id(), runId: id(), text: "Public report." });
+    const message = groups.listMessages({ groupId: group.id }).messages.at(-1);
+    const view = await rpc(f, "group.get", { groupId: group.id });
+    const sessionKey = view.members[0].backgroundChatKey;
+    assert.ok(sessionKey && !sessionKey.includes(raw));
+    const input = { sessionKey, operationId: id(), selectedText: "Public", message: "Question",
+      selection: { eventId: message.id, part: 0, start: 0, end: 6 } };
+    return { group, target, input, bind, raw };
+  };
+  const first = await setup(), second = await setup();
+  const ask = input => rpc(f, "background.chat.start", input);
+  const { input, target, raw } = first;
+  for (const sessionKey of [raw, second.input.sessionKey, input.sessionKey.replace(target.ownerScope, "ga1:" + id())]) {
+    await expectCode(ask({ ...input, sessionKey }), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  }
+  const { task: started } = await ask(input);
+  const child = await childRun(f, started.taskId);
+  assert.equal(child.profileId, f.profile.id);
+  assert.equal(sessions.getSession(child.sourceId).permissionMode, "request-approval");
+  const detail = sessionKey => rpc(f, "background.task.get", { sessionKey, taskId: started.taskId });
+  await expectCode(detail(second.input.sessionKey), "BACKGROUND_TASK_NOT_FOUND");
+  await expectCode(detail(raw), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  groups.resetSession(target);
+  assert.notEqual(first.bind(), raw);
+  assert.equal((await ask(input)).task.taskId, started.taskId);
+  await background.recover();
+  assert.equal((await detail(input.sessionKey)).task.taskId, started.taskId);
+  const verifyStop = async (run, taskId) => {
+    await waitUntil(() => hostFor(f, run).turnInterruptCalls > 0 || task(f, taskId).closedReason, "group stop", TIMEOUT);
+    await interrupt(f, run).catch(() => {});
+    await waitUntil(() => task(f, taskId).closedReason === "source_deleted", "closed after removal", TIMEOUT);
+    assert.equal(task(f, taskId).generations.at(-1).report.state, "withheld");
+  };
+  await rpc(f, "group.members.remove", { groupId: target.groupId, memberId: target.memberId,
+    expectedRosterRevision: first.group.rosterRevision });
+  await verifyStop(child, started.taskId);
+  await expectCode(detail(input.sessionKey), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  const other = (await ask(second.input)).task;
+  const otherRun = await childRun(f, other.taskId);
+  await rpc(f, "group.delete", { groupId: second.group.id, expectedMetadataRevision: second.group.metadataRevision });
+  await verifyStop(otherRun, other.taskId);
+});
+
 test("a selected excerpt starts a background chat while revoked history stays filtered", { timeout: 60000 }, async t => {
   const f = await open(t, { serviceOptions: { memoryCore: true } });
   const source = ownSession(f);
@@ -617,6 +770,67 @@ test("a selected excerpt starts a background chat while revoked history stays fi
   assert.match(prompt, /VISIBLE_USER_CONTEXT/u);
   assert.doesNotMatch(prompt, /UNATTRIBUTED_PRIOR_HISTORY|UNSELECTED_SOURCE_DETAILS/u);
   await f.complete(child, "The explicitly selected excerpt can be discussed privately.");
+});
+
+test("a background report keeps an explicitly sent Page revision alongside the final draft", { timeout: 60_000 }, async t => {
+  const f = await open(t);
+  const source = ownSession(f);
+  const parent = await f.send(source.sessionKey, "page-report", "对比两版行程。");
+  const { task } = await callTool(f, parent, "background_task_start", { brief: "修改行程并重发第一版。" });
+  await f.complete(parent, "正在整理。");
+  const child = await childRun(f, task.taskId);
+  const { publishPage } = require("./shoggoth-background-task-preview.cjs");
+  const pageId = "trip-report";
+  await publishPage(f, child, pageId, "初稿");
+  const latest = await publishPage(f, child, pageId, "修订稿");
+  const original = await callTool(f, child, "page_send", { pageId, revision: 1 });
+  await f.complete(child, "两版行程已整理好。");
+  const [report] = await delivered(f, source);
+  assert.deepEqual(f.service.backgroundTaskService.reportPageParts(source, report), [latest, original.part]);
+});
+
+test("a background chat accepts only a valid Page publication in its own source conversation", { timeout: 60_000 }, async t => {
+  const f = await open(t);
+  const source = ownSession(f);
+  const parent = await f.send(source.sessionKey, "page-request", "PAGE_REQUEST_CONTEXT");
+  const page = await callTool(f, parent, "page_write", { source: `
+    import { Page, Section, Text } from "shoggoth/page";
+    export default function Report() {
+      return <Page title="行程报告" width="wide" lang="zh-Hans">
+        <Section heading="路线"><Text>赛里木湖 UNSELECTED_PAGE_BODY</Text></Section>
+      </Page>;
+    }
+  ` });
+  assert.equal(page.publishedInChat, true);
+  await f.complete(parent, "AFTER_PAGE_PUBLICATION");
+  const { transcriptStore, backgroundTaskStore } = f.service;
+  const anchor = transcriptStore.getEvent(source.profileId, source.id, page.part.sourceEventId);
+  const selectedText = "赛里木湖";
+  const ask = (eventId, sessionKey = source.sessionKey) => rpc(f, "background.chat.start", {
+    sessionKey, operationId: crypto.randomUUID(), selectedText, message: "建议停留多久？",
+    selection: { eventId, part: 0, start: 0, end: selectedText.length },
+  });
+  await expectCode(ask(anchor.id, ownSession(f).sessionKey), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  await expectCode(ask("missing-page-event"), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  for (const { contextExcluded, ...overrides } of [
+    { origin: "other" }, { pageArtifact: null }, { pageArtifact: page.part },
+    { contextExcluded: true }, { phase: "commentary" }, { transcriptType: "interaction.response" },
+  ]) {
+    const id = crypto.randomUUID();
+    transcriptStore.appendEvent({ profileId: source.profileId, sessionId: source.id, id, runId: parent.id,
+      kind: "artifact", occurredAt: Date.now(), contextExcluded: Boolean(contextExcluded),
+      content: { ...anchor.content, pageArtifact: { ...page.part, sourceEventId: id }, ...overrides } });
+    await expectCode(ask(id), "BACKGROUND_TASK_SOURCE_REQUIRED");
+  }
+  const { task: started } = await ask(anchor.id);
+  assert.deepEqual(started.selection, { eventId: anchor.id, part: 0, start: 0, end: selectedText.length });
+  const child = await childRun(f, started.taskId);
+  const prompt = backgroundTaskStore.readPrompt(started.taskId, 1);
+  assert.match(prompt, /赛里木湖/u);
+  assert.match(prompt, /建议停留多久？/u);
+  assert.match(prompt, /PAGE_REQUEST_CONTEXT/u);
+  assert.doesNotMatch(prompt, /UNSELECTED_PAGE_BODY|AFTER_PAGE_PUBLICATION/u);
+  await f.complete(child, "建议至少半天。");
 });
 
 test("a background chat sends its first turn to the source conversation's selected model provider", { timeout: 60_000 }, async t => {

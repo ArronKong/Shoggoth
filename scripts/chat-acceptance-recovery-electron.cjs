@@ -186,7 +186,7 @@ if (!process.versions.electron) {
       server = await staticServerForDist()(0, { registry, chatUpstreamUrl: proxy.url, chatOrigin: "http://127.0.0.1",
         homeDir: f.root, userDataRoot: path.join(f.root, "desktop-assets"), configStore: { read: () => config },
         authResolver: { resolveConnectAuth: () => ({ ...identity, token: "isolated-chat-acceptance", scopes: DEFAULT_OPERATOR_SCOPES }), storeDeviceToken() {} } });
-      ipcMain.on("openclaw:get-config", event => { event.returnValue = config; });
+      ipcMain.on("openclaw:get-config", event => { event.returnValue = { ...config, setupCompleted: config.setupCompletedAt > 0 }; });
       ipcMain.handle("shoggoth:app-update:get-state", () => null);
       if (!verifyTelemetryRecovery) ipcMain.handle("shoggoth:telemetry:get-settings", () => ({ enabled: false, detailed: false }));
       ipcMain.handle("openclaw:notify", () => false);
@@ -214,6 +214,12 @@ if (!process.versions.electron) {
           || !!document.querySelector(${JSON.stringify(lookupNotice)})
           || !!document.querySelector(${JSON.stringify(stopNotice)})
           || (${waiting} && !!document.querySelector(${JSON.stringify(waitingBubble)})))`), `${mode} chat and current turn state`);
+        if (verifyModelSelection || verifyAccountModelSwitch) {
+          const scripts = await js("performance.getEntriesByType('resource').map(r => new URL(r.name).pathname)");
+          const dictionaries = scripts.flatMap(file => /^\/assets\/(zh-CN|en)-[\w-]+\.js$/u.exec(file)?.[1] ?? []);
+          assert.deepEqual([...new Set(dictionaries)], [locale], "Chat loads only the configured language");
+          assert.ok(!scripts.some(file => file.startsWith("/assets/SetupOverlay-")), "an existing setup skips the onboarding bundle");
+        }
       }
       async function assertContinuationReferenceHidden(selector, text, index = 0) {
         const target = `Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
@@ -779,13 +785,25 @@ if (!process.versions.electron) {
       const pendingStopStorage = () => js('JSON.parse(localStorage.getItem("shoggoth.chat.pending-native-stops.v1") || "[]")');
       const stopVisible = () => js(`!!document.querySelector(${JSON.stringify(stopNotice)})?.getClientRects().length`);
       await open("immersive");
+      await until(() => js(`Array.from(document.querySelectorAll('.chat-pill--model:not(:disabled)'))
+        .some(button => button.getClientRects().length && button.textContent.includes("fixture-model"))`),
+        "immersive model selection loaded before sending the turn to stop");
       const stopped = await send("immersive", stoppedPrompt);
       await until(() => stateFor(stopped).then(entry => entry?.accepted), "stop case is durably accepted");
       const stopButton = "button[title='Stop generating']";
       await until(() => js(`Array.from(document.querySelectorAll(${JSON.stringify(stopButton)})).some(button => !button.disabled && button.getClientRects().length)`), "immersive Stop is available for the original send");
-      await js(`Array.from(document.querySelectorAll(${JSON.stringify(stopButton)})).find(button => !button.disabled && button.getClientRects().length).click()`);
+      const clickedAt = await js(`(() => {
+        const button = Array.from(document.querySelectorAll(${JSON.stringify(stopButton)})).find(button => !button.disabled && button.getClientRects().length);
+        const start = performance.now();
+        button.click();
+        return start;
+      })()`);
       await until(() => service.pendingCommandInbox.get(heldStopOperation)?.cancelRequested, "Service durable cancellation latch");
+      await until(() => js(`!!document.querySelector('button[aria-busy="true"]:disabled .ui-activity-indicator')`),
+        "Stop shows in-place progress while waiting for proof");
+      assert.equal(await stopVisible(), false);
       await until(stopVisible, "immersive Stop remains pending until proof");
+      assert.ok(await js("performance.now()") - clickedAt >= 5_000, "Stop notice must wait five seconds");
       assert.deepEqual(await pendingStopStorage(), [{ key, backendId: "shoggoth", idempotencyKey: stopped }]);
       assert.equal(countEvents(heldStopOperation), 0);
       await open("normal");

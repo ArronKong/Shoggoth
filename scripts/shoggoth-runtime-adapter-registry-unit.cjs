@@ -92,6 +92,21 @@ test("发布策略暂停 Claude Code 时，已注册的 Adapter 也不能启动"
   assert.equal(called, false);
 });
 
+test("暂停接入的历史绑定可重复停止，已注册的清理失败仍须上报", async () => {
+  const registry = new RuntimeAdapterRegistry();
+  const binding = { runtime: "claude-code", runtimeProfileId: "saved-profile", runtimeAccountId: "saved-account" };
+  assert.throws(() => registry.stop({ ...binding, runtimeAccountId: "" }), { code: "RUNTIME_BINDING_INVALID" });
+  await registry.stop(binding);
+  await registry.stop(binding);
+  await assert.rejects(registry.acquire(binding), { code: "RUNTIME_UNSUPPORTED" });
+  const failure = new Error("cleanup failed");
+  registry.register(binding.runtime, adapter({ async stop(target) {
+    assert.deepEqual(target, binding);
+    throw failure;
+  } }));
+  await assert.rejects(registry.stop(binding), error => error === failure);
+});
+
 test("主动检查专用能力不会自动启用摘要或记忆任务", async () => {
   const registry = new RuntimeAdapterRegistry();
   const pool = { get() { throw new Error("capability read must not spawn"); }, stop() {}, stopAll() {} };
@@ -104,9 +119,9 @@ test("主动检查专用能力不会自动启用摘要或记忆任务", async ()
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_extraction" }), false);
     // Proactive checks are ordinary Main-session turns, not model-only tasks.
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "proactive" }), false);
-    // 2026-11-07: the nightly memory review is a verified purpose;
-    // recall and Dreaming text (memory_text) stay closed.
+    // Nightly tasks have dedicated purposes. General memory text remains closed.
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_review" }), true);
+    assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_dreaming" }), true);
     assert.equal(registry.canGenerateModelOnly(runtime, { purpose: "memory_text" }), false);
   }
   assert.equal(registry.canGenerateModelOnly("pi"), true);

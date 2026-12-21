@@ -144,7 +144,11 @@ test("model-only handoff cannot send a summary after the retained foreign proof 
       });
       return facade;
     };
+    // The dispatcher retains the checkpoint code. The handoff API exposes
+    // its public compaction equivalent at the session boundary.
     await assert.rejects(f.switch(old.sessionKey, "pi"), { code: "PRODUCT_COMPACTION_SOURCE_STALE" });
+    assert.ok(f.service.workDispatcher.listRuns({ source: "compaction", sourceId: old.sessionKey })
+      .some(summary => summary.errorCode === "CHECKPOINT_STALE"));
     assert.equal(guards, 1);
     assert.equal(sent, 0);
     assert.equal(synchronous, 0);
@@ -166,19 +170,21 @@ for (const withdraw of [false, true]) {
         const historical = "BORROWED_HISTORICAL_ANSWER_90631";
         await f.complete(previous, historical);
         const old = f.service.chatSessionStore.getSession(session.sessionKey);
-        const foreignRead = f.owner.withAsyncMemoryReadView.bind(f.owner);
+        const sharing = f.owner.sharing;
+        const readDependencies = sharing.withDependencyReadViews.bind(sharing);
+        const resumeAdmission = new Promise(resolve => { release = resolve; });
         let entered = false;
-        f.owner.withAsyncMemoryReadView = async (id, ...args) => {
-          if (id === f.B && !entered) {
+        sharing.withDependencyReadViews = async (profileId, owners, ...args) => {
+          if (!entered && profileId === old.profileId && [...owners].includes(f.B)) {
             entered = true;
-            await new Promise(resolve => { release = resolve; });
+            await resumeAdmission;
           }
-          return foreignRead(id, ...args);
+          return readDependencies(profileId, owners, ...args);
         };
-        const dependenciesCurrent = f.owner.sharing.dependenciesCurrent.bind(f.owner.sharing);
+        const dependenciesCurrent = sharing.dependenciesCurrent.bind(sharing);
         let phase = null;
         const checks = { admit: [], compile: [] };
-        f.owner.sharing.dependenciesCurrent = (profileId, sessionId, refs) => {
+        sharing.dependenciesCurrent = (profileId, sessionId, refs) => {
           const valid = dependenciesCurrent(profileId, sessionId, refs);
           if (phase && refs.some(ref => ref.ownerProfileId === f.B)) {
             checks[phase].push({ valid, view: Boolean(f.owner.memoryViewFor(f.B)) });
@@ -187,9 +193,19 @@ for (const withdraw of [false, true]) {
         };
         const checkpoints = f.service.conversationCheckpointStore;
         const nativeSessionStale = checkpoints.nativeSessionStale.bind(checkpoints);
-        checkpoints.nativeSessionStale = (...args) => {
+        let withdrawn = false;
+        checkpoints.nativeSessionStale = (profileId, sessionId, nativeSessionId, bindingId) => {
           phase = "admit";
-          try { return nativeSessionStale(...args); } finally { phase = null; }
+          try {
+            // Revoke inside the real retained view so admission exercises
+            // current authorization even after acquiring a valid file proof.
+            if (withdraw && !withdrawn && nativeSessionId === old.runtimeSessionId && f.owner.memoryViewFor(f.B)) {
+              f.service.nativeMemorySharingConfig.apply({ revision: 1,
+                config: { enabled: true, excludedProfiles: [f.B] } });
+              withdrawn = true;
+            }
+            return nativeSessionStale(profileId, sessionId, nativeSessionId, bindingId);
+          } finally { phase = null; }
         };
         const compiler = coordinator.contextCompiler, compile = compiler.compile.bind(compiler);
         let projected;
@@ -203,22 +219,23 @@ for (const withdraw of [false, true]) {
         };
         firstSend = coordinator.send({ sessionKey: old.sessionKey, operationId: "borrowed-queued-first", prompt: "Continue the project" });
         firstSend.catch(() => {});
-        await waitUntil(() => entered, 5000, "foreign admission worker wait");
+        await waitUntil(() => entered, 5000, "queued admission reached its dependency read");
         secondSend = coordinator.send({ sessionKey: old.sessionKey, operationId: "borrowed-queued-second", prompt: "Continue further" });
         secondSend.catch(() => {});
-        if (withdraw) f.service.nativeMemorySharingConfig.apply({ revision: 1,
-          config: { enabled: true, excludedProfiles: [f.B] } });
-        release(); release = null;
+        release();
         const firstAck = await firstSend;
         await coordinator.waitForIdle(firstAck.run.id);
         await waitUntil(() => coordinator.getRun(firstAck.run.id).status === "running", 5000, "first queued input running");
         const secondAck = await secondSend;
         assert.equal(coordinator.getRun(secondAck.run.id).status, "queued");
         if (withdraw) {
+          assert.equal(withdrawn, true, "withdrawal must happen while admission holds the foreign view");
           assert.notEqual(coordinator.getRun(firstAck.run.id).runtimeSessionRef.sessionId, old.runtimeSessionId);
           assert.doesNotMatch(projected, new RegExp(historical));
-          assert.ok(checks.admit.every(check => !check.valid && check.view), "the acquired view cannot override exclusion");
-          assert.ok(checks.compile.every(check => !check.valid && !check.view), "excluded proof is not acquired for compilation");
+          assert.ok(checks.admit.some(check => check.view), "admission must check the borrowed source with a retained view");
+          assert.ok(checks.admit.every(check => !check.valid), "the acquired view cannot override exclusion");
+          assert.ok(checks.compile.length > 0 && checks.compile.every(check => !check.valid && !check.view),
+            "excluded proof is not acquired for compilation");
         } else {
           assert.equal(coordinator.getRun(firstAck.run.id).runtimeSessionRef.sessionId, old.runtimeSessionId);
           assert.match(projected, new RegExp(historical));

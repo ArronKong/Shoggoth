@@ -155,7 +155,10 @@ class WatchRuntime extends InspirationRuntime {
   }
   async turnStart(params) {
     const result = await super.turnStart(params);
-    if (!this.reviewThreads.has(params.threadId)) return result;
+    if (!this.reviewThreads.has(params.threadId)) {
+      this.lastWatchPrompt = params.input.map(item => item.text).join("\n");
+      return result;
+    }
     assert.equal(params.model, "fixture-review-model");
     assert.equal(params.input.length, 1);
     const text = params.input[0].text;
@@ -252,8 +255,8 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   }, "bound group turn");
   const groupNotices = () => service.groupChatStore.listMessages({ groupId: newsroom.id, limit: 50 }).messages
     .filter(message => message.origin?.watchId);
-  async function directRun(session, prompt) {
-    const sent = await ipc("chat.send", { operationId: id(), sessionKey: session.sessionKey, prompt, createdAt: now });
+  async function directRun(session, prompt, operationId = id()) {
+    const sent = await ipc("chat.send", { operationId, sessionKey: session.sessionKey, prompt, createdAt: now });
     const getRun = () => service.workDispatcher.getRun(sent.run?.id ?? sent.runId);
     try {
       return await until(() => {
@@ -338,7 +341,9 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const interest = "我关心 128GB 补货，这周要用它拍摄。";
   await finish(await directRun(privateSession, interest));
   const privateRun = await directRun(privateSession, quote(CHAT_URL));
-  const direct = (await viaHelper(privateRun, "watch_create", { definition: stock(CHAT_URL, { stopAfterDelivery: true }),
+  // This fixture exercises the older no-tools protocol (ephemeral
+  // thread, structured evidence, review receipts and restart recovery).
+  const direct = (await viaHelper(privateRun, "watch_create", { definition: stock(CHAT_URL, { stopAfterDelivery: true, action: "agent_review" }),
     sourceQuote: quote(CHAT_URL) })).watch;
   assert.equal(direct.state, "enabled");
   assert.equal(direct.target.sessionKey, privateSession.sessionKey);
@@ -352,6 +357,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const invalid = (await directTool(invalidRun, "watch_create", { definition: stock(BROKEN_URL),
     sourceQuote: quote(BROKEN_URL) })).watch;
   assert.equal(invalid.state, "draft");
+  assert.equal(invalid.definition.action, "agent_run");
   assert.equal(invalid.preview.reason, "WATCH_SOURCE_INVALID");
   await assert.rejects(ipc("watch.setEnabled", { operationId: id(), watchId: invalid.id, expectedRevision: invalid.revision, enabled: true }),
     { code: "WATCH_TEST_REQUIRED" });
@@ -516,6 +522,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     watchId: invalid.id, expectedRevision: beforeEdit.revision, definition: stock(CONTROL_URL), sourceQuote: editQuote,
   });
   assert.equal(edited.state, "draft");
+  assert.equal(edited.definition.action, "agent_run");
   const { watch: tested } = await viaHelper(editRun, "watch_test", {
     watchId: invalid.id, expectedRevision: edited.revision, sourceQuote: editQuote,
   });
@@ -547,7 +554,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
   const logFile = path.join(workspace, "service.log");
   fs.writeFileSync(logFile, "ERROR before preview\n");
   const logQuote = "每分钟检查 service.log，新一行含 ERROR 就告诉我。";
-  const logDefinition = { name: "日志", source: { kind: "log_file", path: "service.log" },
+  const logDefinition = { name: "日志", action: "agent_review", source: { kind: "log_file", path: "service.log" },
     predicate: { op: "new_line", contains: "ERROR" } };
   await sendGroup(logQuote);
   const localGroupRun = await groupRun();
@@ -778,7 +785,7 @@ test("direct and group MCP setup automatically previews and enables, quiet check
     // The preceding Composio scenario revokes its profile's connector during a delivery.
     // Verify this independent GitHub grant with its own Agent and conversation.
     const profile = await createReviewAgent("Native GitHub");
-    await require("./fixtures/connector-watch.cjs").checkChat({ service, profile, now: () => now, ipc, directRun, viaHelper, finish, tick, history, waitCheck });
+    await require("./fixtures/connector-watch.cjs").checkChat({ service, profile, now: () => now, ipc, directRun, viaHelper, finish, tick, history, waitCheck, until, host });
   });
 
   await t.test("unfinished and older discussions use the current reply, preserve cancellation, and bind the exact proposal", async () => {
@@ -970,11 +977,13 @@ test("review quota survives restart and deletion, and upgrading the original wat
   const definition = normalizeDefinition(stock(CHAT_URL));
   const legacyId = `watch-${"0".repeat(64)}`;
   store.operation("legacy", legacyId, definition, () => store.create(legacyId, definition, target));
-  store.db.exec("DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1");
+  store.db.exec(`DROP TABLE follow_up_operations; DROP TABLE follow_up_events; DROP TABLE follow_up_steps;
+    DROP TABLE follow_up_actions; DROP TABLE follow_up_outbox; DROP TABLE follow_ups;
+    DROP TABLE review_attempts; DROP TABLE composio_receipts; DROP TABLE watch_setups; PRAGMA user_version=1`);
   store.close();
   store.open();
   assert.deepEqual(store.get(legacyId).definition, definition);
-  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(store.db.prepare("PRAGMA user_version").get().user_version, 6);
   const route = { bindingId: "binding", runtime: "codex", model: "model", fingerprint: "fixed-route" };
   function create(index) {
     const watchId = `watch-${index.toString(16).padStart(64, "0")}`;

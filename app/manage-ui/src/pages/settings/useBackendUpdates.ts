@@ -4,7 +4,18 @@ import type { BackendSelfUpdate, BackendVersionStatus } from "../../types";
 
 let lastVersions: BackendVersionStatus[] = [];
 
-export function useBackendUpdates() {
+// The service retains its last result across launches. Only report failures
+// from a request or a running → finished transition observed in this dialog.
+function applyResults(failed: string[], finished: BackendSelfUpdate[]) {
+  const ids = new Set(failed);
+  for (const row of finished) {
+    if (row.status?.ok === false) ids.add(row.id);
+    else ids.delete(row.id);
+  }
+  return [...ids];
+}
+
+export function useBackendUpdates(open: boolean) {
   const [versions, setVersions] = useState(() => lastVersions);
   const [updates, setUpdates] = useState<BackendSelfUpdate[]>([]);
   const [pending, setPending] = useState<string[]>([]);
@@ -19,6 +30,11 @@ export function useBackendUpdates() {
     active.current = true;
     return () => { active.current = false; ++versionsRead.current; ++statusRead.current; };
   }, []);
+
+  // Closing can be reversed before the dialog's exit animation unmounts it.
+  useEffect(() => {
+    if (!open && failed.length) setFailed([]);
+  }, [open, failed.length]);
 
   const readVersions = useCallback(async (signal?: AbortSignal) => {
     const ticket = ++versionsRead.current;
@@ -37,7 +53,10 @@ export function useBackendUpdates() {
       if (!active.current || ticket !== statusRead.current) return;
       const finished = next.filter(row => !row.status?.running && previous.current.some(old => old.id === row.id && old.status?.running));
       previous.current = next;
-      if (finished.length) await readVersions(signal);
+      if (finished.length) {
+        setFailed(ids => applyResults(ids, finished));
+        await readVersions(signal);
+      }
       if (active.current && ticket === statusRead.current) setUpdates(next);
     } catch { /* An active update keeps polling across a transient error. */ }
   }, [readVersions]);
@@ -72,7 +91,10 @@ export function useBackendUpdates() {
       ++statusRead.current;
       previous.current = [...previous.current.filter(row => row.id !== id), result];
       setUpdates(previous.current);
-      if (!result.status.running) await readVersions();
+      if (!result.status.running) {
+        setFailed(ids => applyResults(ids, [result]));
+        await readVersions();
+      }
     } catch {
       if (active.current) { setFailed(ids => [...ids, id]); void readStatuses(); }
     } finally {

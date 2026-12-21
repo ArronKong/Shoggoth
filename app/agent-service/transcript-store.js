@@ -29,7 +29,16 @@ const RUNTIME_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const RUNTIME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 const HASH_PATTERN = /^[a-f0-9]{64}$/u;
 const MAX_EVENT_BYTES = 64 * 1024;
-const MAX_CONTEXT_CONTENT_BYTES = 8 * 1024 * 1024;
+const { MESSAGE_BYTES, LARGE_RESULT_BYTES, MEDIA_BYTES, ENVELOPE_BYTES, fitsToolResult } = require("./runtime-capacity");
+const MAX_CONTEXT_CONTENT_BYTES = MEDIA_BYTES + ENVELOPE_BYTES;
+function fitsContextContent(content, bytes) {
+  if (bytes <= MESSAGE_BYTES) return true;
+  if (content?.transcriptType === "tool.result" && content.tool?.output !== undefined) {
+    return fitsToolResult(bytes - ENVELOPE_BYTES, content.tool.output);
+  }
+  return bytes <= LARGE_RESULT_BYTES && typeof content?.text === "string" && Buffer.byteLength(content.text) <= MESSAGE_BYTES
+    && Buffer.byteLength(JSON.stringify({ ...content, text: undefined })) <= ENVELOPE_BYTES;
+}
 const MAX_LOG_BYTES = 256 * 1024 * 1024;
 // In-memory caches only; a dropped entry is read and verified again from disk.
 const MAX_CACHED_JOURNAL_BYTES = 256 * 1024 * 1024;
@@ -365,9 +374,9 @@ class TranscriptStore {
       profileId: state.profileId,
       sessionId: state.sessionId,
       eventId: record.type === "event.append" ? record.payload.id : record.payload.eventId,
-      revision: state.revision,
-      lastEventSeq: state.lastEventSeq,
-      sourceIdentity: state.indexDigests.at(-1),
+      revision: record.seq,
+      lastEventSeq: record.type === "event.append" ? record.payload.seq : state.lastEventSeq,
+      sourceIdentity: state.indexDigests[record.seq],
     });
     // Capture current subscriptions, rather than giving a later subscriber an
     // old commit. Membership checks also discard queued events after close,
@@ -722,7 +731,7 @@ class TranscriptStore {
     return this._load(profileId, sessionId).events;
   }
 
-  _appendRecord(state, type, payload) {
+  _appendRecord(state, type, payload, following = null) {
     this._assertOpen(true);
     const targets = this._paths(state.profileId, state.sessionId);
     const record = {
@@ -732,7 +741,14 @@ class TranscriptStore {
       payload,
     };
     record.checksum = recordChecksum(record);
-    const line = `${stableJson(record)}\n`;
+    // An already completed dialogue can share one capacity check, journal
+    // write and fsync. Keep the same individually checksummed records on disk.
+    let line = `${stableJson(record)}\n`, second;
+    if (following) {
+      second = { schemaVersion: TRANSCRIPT_SCHEMA_VERSION, seq: record.seq + 1, type, payload: following };
+      second.checksum = recordChecksum(second);
+      line += `${stableJson(second)}\n`;
+    }
     const currentSize = lstatIfExists(targets.log)?.size || 0;
     if (currentSize + Buffer.byteLength(line, "utf8") > this.maxLogBytes) {
       throw transcriptError("TRANSCRIPT_LOG_TOO_LARGE", "Transcript journal 超过容量限制");
@@ -776,6 +792,7 @@ class TranscriptStore {
       throw failure;
     }
     this._validateRecord(record, state.revision + 1, state);
+    if (second) this._validateRecord(second, state.revision + 1, state);
     state.journalBytes += Buffer.byteLength(line, "utf8");
     this._bumpChangeRevision(state.profileId);
     if (type !== "event.append") this._bumpInvalidationRevision(state.profileId);
@@ -795,6 +812,7 @@ class TranscriptStore {
     }
     this._evictIdleSessions(this._sessionKey(state.profileId, state.sessionId));
     this._queueChange(state, record);
+    if (second) this._queueChange(state, second);
     return record;
   }
 
@@ -820,6 +838,29 @@ class TranscriptStore {
   appendEvent(input) {
     this._assertOpen(true);
     const state = this._load(input.profileId, input.sessionId);
+    const event = this._prepareEvent(state, input);
+    if (!state.byId.has(event.id)) this._appendRecord(state, "event.append", event);
+    return structuredClone(state.byId.get(event.id));
+  }
+
+  // Called only for two plain, already completed messages outside a WorkRun.
+  // Validate both before writing either and never replay a partial/conflicting pair.
+  appendDialogue({ profileId, sessionId, user, assistant }) {
+    this._assertOpen(true);
+    const state = this._load(profileId, sessionId);
+    const prepare = (kind, entry, offset) => this._prepareEvent(state, {
+      profileId, sessionId, kind, id: entry.id, content: entry.content,
+    }, offset);
+    const question = prepare("user", user, 1);
+    const answer = prepare("assistant", assistant, 2);
+    if (answer.seq !== question.seq + 1 || question.id === answer.id
+      || state.byId.has(question.id) !== state.byId.has(answer.id)) {
+      throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript dialogue 输入冲突");
+    }
+    if (!state.byId.has(question.id)) this._appendRecord(state, "event.append", question, answer);
+  }
+
+  _prepareEvent(state, input, offset = 1) {
     const existing = state.byId.get(input.id);
     let content = input.content;
     let contextContent = input.contextContent;
@@ -884,7 +925,7 @@ class TranscriptStore {
       id: input.id,
       sessionId: input.sessionId,
       runId: input.runId ?? null,
-      seq: existing?.seq ?? state.lastEventSeq + 1,
+      seq: existing?.seq ?? state.lastEventSeq + offset,
       kind: input.kind,
       content,
       runtimeRef: input.runtimeRef ?? null,
@@ -904,14 +945,10 @@ class TranscriptStore {
     if (safe === false || safe?.then) {
       throw transcriptError("TRANSCRIPT_SECRET_REJECTED", "Transcript event 含敏感信息");
     }
-    if (existing) {
-      if (stableJson(existing) !== stableJson(event)) {
-        throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript event id 输入冲突");
-      }
-      return structuredClone(existing);
+    if (existing && stableJson(existing) !== stableJson(event)) {
+      throw transcriptError("TRANSCRIPT_EVENT_CONFLICT", "Transcript event id 输入冲突");
     }
-    this._appendRecord(state, "event.append", event);
-    return structuredClone(state.byId.get(event.id));
+    return event;
   }
 
   setContextExcluded(input) {
@@ -1082,7 +1119,7 @@ class TranscriptStore {
       content = sanitizeBorrowedToolContent(content);
     }
     const encoded = JSON.stringify(content);
-    if (!encoded || Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES) {
+    if (!encoded || !fitsContextContent(content, Buffer.byteLength(encoded))) {
       throw transcriptError("TRANSCRIPT_EVENT_TOO_LARGE", "可迁移正文超过单个对象容量");
     }
     // Preserve the original conversation for history and context replay. The
@@ -1176,6 +1213,7 @@ class TranscriptStore {
       throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文校验失败");
     }
     const content = JSON.parse(bytes.toString("utf8"));
+    if (!fitsContextContent(content, bytes.length)) throw transcriptError("CONTEXT_CONTENT_CORRUPT", "可迁移正文容量无效");
     if (shared) deepFreeze(content);
     if (shared && identity !== null && ref.bytes <= this.maxCachedContextContentBytes) {
       const previous = this.contextContents.get(file);
@@ -1292,7 +1330,7 @@ class TranscriptStore {
     const items = require("./chat-history-adapter").reassembleHistoryItems(input.items);
     for (const item of items) {
       const encoded = JSON.stringify(item);
-      if (Buffer.byteLength(encoded) > MAX_CONTEXT_CONTENT_BYTES) throw transcriptError("TRANSCRIPT_IMPORT_INVALID", "Codex history item 超过容量");
+      if (Buffer.byteLength(encoded) > MESSAGE_BYTES) throw transcriptError("TRANSCRIPT_IMPORT_INVALID", "Codex history item 超过容量");
       const canonical = JSON.parse(encoded);
       if (!canonical || typeof canonical.id !== "string" || !ID_PATTERN.test(canonical.id)
         || !["user", "assistant", "toolResult", "system"].includes(canonical.role)

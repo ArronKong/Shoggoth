@@ -97,7 +97,7 @@ test("manifest entries are deduplicated and do not overlap existing CI workflow,
     ...[...ciYaml.matchAll(/scripts\/([a-z0-9._-]+\.(?:cjs|mjs|py))/gi)].map(m => m[1]),
     ...coreScripts,
   ]);
-  for (const scriptName of ["test:memory-core", "test:hooks", "test:hooks:pi", "test:mcp-connectors", "test:mcp-connectors:history"]) {
+  for (const scriptName of ["test:memory-core", "test:hooks", "test:hooks:pi", "test:mcp-connectors", "test:mcp-connectors:history", "test:icons:ui", "test:icons:brand"]) {
     for (const match of (pkg.scripts[scriptName] || "").matchAll(/scripts\/([a-z0-9._-]+\.(?:cjs|mjs|py))/gi)) {
       existingCiFiles.add(match[1]);
     }
