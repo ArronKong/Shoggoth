@@ -1,6 +1,7 @@
 .section { min-width: 0; container: computerUse / inline-size; }
 .card { gap: 0; }
-.permission { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; }
+.permission { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; }
+.permission:has(> button) { grid-template-columns: minmax(0, 1fr) auto auto; }
 .status { display: inline-flex; align-items: center; gap: 6px; color: var(--settings-muted-surface-1); font-size: 12px; white-space: nowrap; }
 .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .granted { color: var(--ui-success); }
@@ -8,6 +9,7 @@
 .footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 20px 0; border-top: 1px solid var(--settings-workspace-line); }
 .footer > :first-child { flex: 1 1 240px; margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reloadHint { flex-basis: 100%; max-width: 64ch; margin: 0; }
 .version { color: var(--settings-muted-surface-1); font-size: 11px; }
 .sessions { padding: 14px 0; border-top: 1px solid var(--ui-hairline); font-size: 12px; }
 .sessions summary { cursor: pointer; color: var(--ui-text-1); }

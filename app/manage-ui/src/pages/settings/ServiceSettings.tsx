@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ShoggothProductStatus } from "../../types";
 
@@ -23,6 +23,14 @@ export default function ServiceSettings({ status, error, busy, onRetry, onAction
   const locked = status?.service.pendingCommandsLocked;
   const ready = status?.service.healthy === true && !locked;
   const attention = !!status && (!ready || !!background?.needsRepair);
+  const [detailsOpen, setDetailsOpen] = useState(attention);
+  const prevAttention = useRef(attention);
+  useEffect(() => {
+    if (attention !== prevAttention.current) {
+      prevAttention.current = attention;
+      setDetailsOpen(attention);
+    }
+  }, [attention]);
   const domainsReady = !!status && status.service.domainAvailability.kanban && status.service.domainAvailability.cron;
   const backgroundText = t(!background?.supported ? "settings.serviceUnsupported" : background.needsRepair ? "settings.serviceNeedsRepair" : background.loaded ? "settings.serviceEnabled" : background.installed ? "settings.serviceNotRunning" : "settings.serviceNotInstalled");
   const action = (name: ServiceAction, key: string, primary = false) => <button
@@ -53,11 +61,21 @@ export default function ServiceSettings({ status, error, busy, onRetry, onAction
             {background?.supported && background.needsRepair && action("repair", "settings.shoggothRepair", true)}
           </div>
         </div>
-        <dl className="settings-service-facts">
-          <div className={background?.loaded && !background.needsRepair ? "is-ok" : "is-warn"}><dt>{t("settings.backgroundRun")}</dt><dd>{backgroundText}</dd></div>
-          <div className={domainsReady ? "is-ok" : "is-warn"}><dt>{t("settings.shoggothDomains")}</dt><dd>{t(domainsReady ? "settings.available" : "settings.partial")}</dd></div>
-          <div className={locked ? "is-warn" : "is-ok"}><dt>{t("settings.serviceData")}</dt><dd>{t(locked ? "settings.serviceLocked" : "settings.available")}</dd></div>
-        </dl>
+        <details
+          className="settings-service-details"
+          open={detailsOpen}
+          onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+        >
+          <summary className="settings-service-details-summary">
+            <span>{t("settings.serviceDiagnostics")}</span>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m5 6 3 3 3-3" /></svg>
+          </summary>
+          <dl className="settings-service-facts">
+            <div className={background?.loaded && !background.needsRepair ? "is-ok" : "is-warn"}><dt>{t("settings.backgroundRun")}</dt><dd>{backgroundText}</dd></div>
+            <div className={domainsReady ? "is-ok" : "is-warn"}><dt>{t("settings.shoggothDomains")}</dt><dd>{t(domainsReady ? "settings.available" : "settings.partial")}</dd></div>
+            <div className={locked ? "is-warn" : "is-ok"}><dt>{t("settings.serviceData")}</dt><dd>{t(locked ? "settings.serviceLocked" : "settings.available")}</dd></div>
+          </dl>
+        </details>
         {recoveryRequired && <p className="ui-hint status-error" role="alert">{t("settings.serviceRecoveryHint")}</p>}
         {!recoveryRequired && locked && <p className="ui-hint status-error">{t("settings.shoggothLocked")}</p>}
         {!background?.supported && <p className="ui-hint">{t(background?.reason === "unstable-install-location" ? "settings.shoggothMoveToApplications" : background?.reason === "unsupported-platform" ? "settings.shoggothBackgroundUnsupported" : "settings.shoggothBackgroundUnavailable")}</p>}

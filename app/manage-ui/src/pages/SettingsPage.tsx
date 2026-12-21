@@ -108,6 +108,13 @@ const EMPTY: AppConfig = {
   setupCompletedAt: 0,
 };
 
+type ConnectionModalDraft = {
+  gatewayUrl: string;
+  token: string;
+  hermesMode: AppConfig["hermesMode"];
+  hermesRemotes: HermesRemote[];
+};
+
 type RemoteProfileValidationIssue =
   | { kind: "missing-url"; row: number }
   | { kind: "duplicate-profile"; profile: string };
@@ -161,6 +168,10 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
   const backendUpdates = useBackendUpdates(open);
   const { versions, refresh: refreshVersions } = backendUpdates;
   const [manageId, setManageId] = useState<string | null>(null);
+  const [modalDraft, setModalDraft] = useState<ConnectionModalDraft | null>(null);
+  const [modalValidationError, setModalValidationError] = useState<string | null>(null);
+  const [modalSaving, setModalSaving] = useState(false);
+  const confirmingCloseRef = useRef(false);
   const [standingGrants, setStandingGrants] = useState<Record<string, StandingGrantList>>({});
   const [revokingGrant, setRevokingGrant] = useState<string | null>(null);
   const [shoggothStatus, setShoggothStatus] = useState<ShoggothProductStatus | null>(null);
@@ -184,8 +195,6 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
   const savedConfigRef = useRef<AppConfig | null>(null);
   const pendingSavesRef = useRef(0);
   const editVersionsRef = useRef<Partial<Record<keyof AppConfig, number>>>({});
-  const connectionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingConnectionRef = useRef<Partial<AppConfig>>({});
   const [tests, setTests] = useState<Record<string, ConnTestResult | "testing">>({});
   // Stable per-row ids for the remote list so test results + React keys don't
   // shift when a row above is removed (a bare array index would). Not persisted.
@@ -207,10 +216,10 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
 
   // Only write edited fields, in order. A slow response must not replace a newer
   // choice or another control's independently persisted configuration.
-  const persistSettings = useCallback((incoming: Partial<AppConfig>) => {
+  const persistSettings = useCallback((incoming: Partial<AppConfig>): Promise<boolean> => {
     const patch = filterLegacyHostSettings(incoming, managedModesRef.current);
     const keys = Object.keys(patch) as Array<keyof AppConfig>;
-    if (keys.length === 0) return settingsSaveQueue;
+    if (keys.length === 0) return settingsSaveQueue.then(() => true);
     const versions = { ...editVersionsRef.current };
     pendingSavesRef.current += 1;
     if (lifecycleGuard.isMounted()) setSaving(true);
@@ -224,10 +233,10 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
       cfgRef.current = current;
       if (lifecycleGuard.isMounted()) setCfg(current);
     };
-    settingsSaveQueue = settingsSaveQueue.then(async () => {
+    const task = settingsSaveQueue.then(async (): Promise<boolean> => {
       try {
         const currentPatch = filterLegacyHostSettings(patch, managedModesRef.current);
-        if (Object.keys(currentPatch).length === 0) return;
+        if (Object.keys(currentPatch).length === 0) return true;
         const saved = await updateConfig({
           ...currentPatch, setupCompletedAt: savedConfigRef.current?.setupCompletedAt || Date.now(),
         });
@@ -243,33 +252,24 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
           if ("hermesMode" in patch || "hermesRemotes" in patch) ids.push("hermes");
           setReconnectingBackends((current) => [...new Set([...current, ...ids])]);
         }
+        return true;
       } catch (e) {
         if (savedConfigRef.current) {
           reconcile(savedConfigRef.current);
           if ("theme" in patch) setTheme(savedConfigRef.current.theme);
         }
         toastRef.current.error(i18n.t("settings.autoSaveFailed", { msg: e instanceof Error ? e.message : String(e) }));
+        return false;
       } finally {
         pendingSavesRef.current -= 1;
         if (lifecycleGuard.isMounted()) setSaving(pendingSavesRef.current > 0);
       }
     });
-    return settingsSaveQueue;
+    settingsSaveQueue = task.then(() => undefined);
+    return task;
   }, [i18n, lifecycleGuard]);
 
-  const flushConnectionChanges = useCallback(() => {
-    if (connectionSaveTimerRef.current !== null) clearTimeout(connectionSaveTimerRef.current);
-    connectionSaveTimerRef.current = null;
-    const patch = filterLegacyHostSettings(pendingConnectionRef.current, managedModesRef.current);
-    // Incomplete text stays in the editor, while unrelated preferences can save.
-    if (patch.gatewayUrl !== undefined && !REMOTE_CONNECTIONS_ENABLED && !isLocalGatewayUrl(patch.gatewayUrl)) return;
-    if (REMOTE_CONNECTIONS_ENABLED && !managedModesRef.current.hermes && cfgRef.current.hermesMode === "remote"
-      && validateRemoteProfilesForSave(cfgRef.current.hermesRemotes)) return;
-    pendingConnectionRef.current = {};
-    void persistSettings(patch);
-  }, [persistSettings]);
-
-  const changeSettings = (incoming: Partial<AppConfig>, textInput = false) => {
+  const changeSettings = (incoming: Partial<AppConfig>) => {
     if (loading || configFailed) return;
     const patch = filterLegacyHostSettings(incoming, managedModesRef.current);
     const changed = Object.fromEntries(Object.entries(patch)
@@ -280,13 +280,7 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
     }
     cfgRef.current = { ...cfgRef.current, ...changed };
     setCfg(cfgRef.current);
-    if (textInput) {
-      pendingConnectionRef.current = { ...pendingConnectionRef.current, ...changed };
-      if (connectionSaveTimerRef.current !== null) clearTimeout(connectionSaveTimerRef.current);
-      connectionSaveTimerRef.current = setTimeout(flushConnectionChanges, 500);
-    } else {
-      void persistSettings(changed);
-    }
+    void persistSettings(changed);
   };
 
   const changeStopBackendOnQuit = async (enabled: boolean) => {
@@ -324,7 +318,6 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
     // can block ~8s on a dead gateway). A config-load failure disables editing so we
     // never PUT an empty form back over the user's real settings.
     try {
-      flushConnectionChanges();
       await settingsSaveQueue;
       if (!isCurrentRefresh()) return;
       const c = await getConfig(reads.signal);
@@ -336,7 +329,6 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
       setTheme(nextConfig.theme);
       cfgRef.current = nextConfig;
       setCfg(nextConfig);
-      pendingConnectionRef.current = {};
       setRemoteUids((c.hermesRemotes || []).map(() => nextUid()));
     } catch (e) {
       if (!isCurrentRefresh()) return;
@@ -385,7 +377,7 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
         if (isCurrentRefresh()) setShoggothError(true);
       });
     refreshVersions(reads.signal);
-  }, [flushConnectionChanges, lifecycleGuard, refreshVersions]);
+  }, [lifecycleGuard, refreshVersions]);
 
   const shoggothRetry = useCallback(() => {
     // Retry service diagnostics without replacing the user's connection draft.
@@ -453,11 +445,8 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
     return () => {
       lifecycleGuard.unmount();
       refreshReads.current?.abort();
-      // Navigation must not discard the last debounced edit. The queue finishes
-      // without writing component state after unmount.
-      flushConnectionChanges();
     };
-  }, [flushConnectionChanges, lifecycleGuard, refresh]);
+  }, [lifecycleGuard, refresh]);
   const shoggothStartupRecoveryNeeded = shoggothBusy === null
     && shouldRecoverShoggothStartup(shoggothStatus);
   useEffect(() => {
@@ -520,28 +509,48 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
     });
   };
 
+  const createDraftFromConfig = (source: AppConfig): ConnectionModalDraft => ({
+    gatewayUrl: source.gatewayUrl,
+    token: source.token,
+    hermesMode: source.hermesMode,
+    hermesRemotes: (source.hermesRemotes || []).map((remote) => ({ ...remote })),
+  });
+
+  const updateModalDraft = (updater: (current: ConnectionModalDraft) => ConnectionModalDraft) => {
+    setModalValidationError(null);
+    setModalDraft((current) => updater(current ?? createDraftFromConfig(cfgRef.current)));
+  };
+
   const setRemote = (i: number, patch: Partial<HermesRemote>) => {
-    const next = cfg.hermesRemotes.slice();
-    next[i] = { ...next[i], ...patch };
     const uid = remoteUids[i];
     if (uid && ("baseUrl" in patch || "token" in patch)) invalidateTest(`hermes-${uid}`);
-    changeSettings({ hermesRemotes: next }, true);
+    updateModalDraft((current) => {
+      const next = current.hermesRemotes.slice();
+      next[i] = { ...next[i], ...patch };
+      return { ...current, hermesRemotes: next };
+    });
   };
   const addRemote = () => {
-    changeSettings({ hermesRemotes: [...cfg.hermesRemotes, { profile: "default", baseUrl: "", token: "" }] }, true);
+    updateModalDraft((current) => ({
+      ...current,
+      hermesRemotes: [...current.hermesRemotes, { profile: "default", baseUrl: "", token: "" }],
+    }));
     setRemoteUids((u) => [...u, nextUid()]);
   };
   const removeRemote = (i: number) => {
     const uid = remoteUids[i];
-    changeSettings({ hermesRemotes: cfg.hermesRemotes.filter((_, idx) => idx !== i) }, true);
+    updateModalDraft((current) => ({
+      ...current,
+      hermesRemotes: current.hermesRemotes.filter((_, idx) => idx !== i),
+    }));
     setRemoteUids((u) => u.filter((_, idx) => idx !== i));
     if (uid) invalidateTest(`hermes-${uid}`);
   };
 
   // PUT 前阻止无 URL 或最终 agent identity 碰撞，避免后端清洗后行静默消失。
-  const validateRemotes = (): string | null => {
-    if (!REMOTE_CONNECTIONS_ENABLED || cfg.hermesMode !== "remote") return null;
-    const issue = validateRemoteProfilesForSave(cfg.hermesRemotes);
+  const validateRemotes = (draft: Pick<ConnectionModalDraft, "hermesMode" | "hermesRemotes">): string | null => {
+    if (!REMOTE_CONNECTIONS_ENABLED || draft.hermesMode !== "remote") return null;
+    const issue = validateRemoteProfilesForSave(draft.hermesRemotes);
     if (!issue) return null;
     if (issue.kind === "missing-url") return t("settings.remoteUrlRequired", { n: issue.row });
     return t("settings.remoteDuplicateProfile", { profile: issue.profile });
@@ -758,6 +767,9 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
 
   const gatewayUrlError = !REMOTE_CONNECTIONS_ENABLED && !loading && !configFailed && !isLocalGatewayUrl(cfg.gatewayUrl)
     ? t("settings.localGatewayUrlRequired") : null;
+  const activeDraft = modalDraft ?? createDraftFromConfig(cfg);
+  const modalGatewayUrlError = !REMOTE_CONNECTIONS_ENABLED && !loading && !configFailed && !isLocalGatewayUrl(activeDraft.gatewayUrl)
+    ? t("settings.localGatewayUrlRequired") : null;
   const openclawBackend = backends.find((b) => b.id === "openclaw");
   const openclawNeedsAttention = !!gatewayUrlError
     || (!!openclawBackend && !openclawBackend.disabled && !openclawBackend.connected && !openclawBackend.info.starting);
@@ -768,152 +780,160 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
   const hasHermesCard = backends.some((b) => b.id === "hermes");
 
   // OpenClaw gateway address and authentication, edited in the OpenClaw dialog.
-  const renderOpenclawGateway = () => (
-    <div className="settings-manage-form" id="settings-openclaw">
-      <Field label={t("settings.gatewayUrl")} hint={t("settings.gatewayUrlHint")}
-        error={gatewayUrlError} errorId="settings-gateway-url-error">
-        <TextInput
-          id="settings-gateway-url"
-          className="field-mono"
-          aria-invalid={!!gatewayUrlError}
-          aria-describedby={gatewayUrlError ? "settings-gateway-url-error" : undefined}
-          disabled={loading || configFailed}
-          value={cfg.gatewayUrl}
-          onBlur={flushConnectionChanges}
-          onChange={(e) => {
-            invalidateTest("openclaw");
-            changeSettings({ gatewayUrl: e.target.value }, true);
-          }}
-          placeholder="ws://127.0.0.1:18789"
-        />
-      </Field>
-      <Field label={t("settings.copy.gatewayToken")} hint={t("settings.tokenHint")}>
-        <TextInput
-          type="password"
-          className="field-mono"
-          disabled={loading || configFailed}
-          value={cfg.token}
-          onBlur={flushConnectionChanges}
-          onChange={(e) => {
-            invalidateTest("openclaw");
-            changeSettings({ token: e.target.value }, true);
-          }}
-          autoComplete="off"
-        />
-      </Field>
-      <div className="settings-actions">
-        <button
-          className="btn-secondary btn-sm"
-          disabled={loading || configFailed || !!gatewayUrlError}
-          onClick={() => runTest("openclaw", { backend: "openclaw", gatewayUrl: cfg.gatewayUrl })}
-        >
-          {t("common.test")}
-        </button>
-        {renderTest("openclaw")}
+  const renderOpenclawGateway = () => {
+    const inlineGatewayError = modalValidationError || modalGatewayUrlError;
+    return (
+      <div className="settings-manage-form" id="settings-openclaw">
+        <Field label={t("settings.gatewayUrl")} hint={t("settings.gatewayUrlHint")}
+          error={inlineGatewayError} errorId="settings-gateway-url-error">
+          <TextInput
+            id="settings-gateway-url"
+            className="field-mono"
+            aria-invalid={!!inlineGatewayError}
+            aria-describedby={inlineGatewayError ? "settings-gateway-url-error" : undefined}
+            disabled={loading || configFailed || modalSaving}
+            value={activeDraft.gatewayUrl}
+            onChange={(e) => {
+              invalidateTest("openclaw");
+              updateModalDraft((current) => ({ ...current, gatewayUrl: e.target.value }));
+            }}
+            placeholder="ws://127.0.0.1:18789"
+          />
+        </Field>
+        <Field label={t("settings.copy.gatewayToken")} hint={t("settings.tokenHint")}>
+          <TextInput
+            type="password"
+            className="field-mono"
+            disabled={loading || configFailed || modalSaving}
+            value={activeDraft.token}
+            onChange={(e) => {
+              invalidateTest("openclaw");
+              updateModalDraft((current) => ({ ...current, token: e.target.value }));
+            }}
+            autoComplete="off"
+          />
+        </Field>
+        <div className="settings-actions">
+          <button
+            className="btn-secondary btn-sm"
+            disabled={loading || configFailed || modalSaving || !!modalGatewayUrlError}
+            onClick={() => runTest("openclaw", { backend: "openclaw", gatewayUrl: activeDraft.gatewayUrl })}
+          >
+            {t("common.test")}
+          </button>
+          {renderTest("openclaw")}
+        </div>
+        {/* LAN 发现开关(S3):managed=false=无白名单默认已开(只读);写后重启网关生效 */}
+        {REMOTE_CONNECTIONS_ENABLED && lan?.supported &&
+          (lan.managed ? (
+            <div className="settings-actions">
+              <Switch
+                checked={!!lan.enabled}
+                onChange={(v) => {
+                  if (!lanBusy) void onToggleLan(v);
+                }}
+                label={t("settings.lanDiscovery")}
+              />
+              <span className="ui-hint">{t("settings.lanDiscoveryHint")}</span>
+            </div>
+          ) : (
+            <p className="ui-hint">{t("settings.lanDefaultOn")}</p>
+          ))}
+        {REMOTE_CONNECTIONS_ENABLED && <p className="ui-hint">
+          {t("settings.tunnelNote1")}
+          <span className="mono" data-selectable-text> ssh -L 18789:127.0.0.1:18789 user@host</span>
+          {t("settings.tunnelNote2")}
+          <span className="mono" data-selectable-text> ws://127.0.0.1:18789</span>
+          {t("settings.tunnelNote3")}
+        </p>}
       </div>
-      {/* LAN 发现开关(S3):managed=false=无白名单默认已开(只读);写后重启网关生效 */}
-      {REMOTE_CONNECTIONS_ENABLED && lan?.supported &&
-        (lan.managed ? (
-          <div className="settings-actions">
-            <Switch
-              checked={!!lan.enabled}
-              onChange={(v) => {
-                if (!lanBusy) void onToggleLan(v);
-              }}
-              label={t("settings.lanDiscovery")}
-            />
-            <span className="ui-hint">{t("settings.lanDiscoveryHint")}</span>
-          </div>
-        ) : (
-          <p className="ui-hint">{t("settings.lanDefaultOn")}</p>
-        ))}
-      {REMOTE_CONNECTIONS_ENABLED && <p className="ui-hint">
-        {t("settings.tunnelNote1")}
-        <span className="mono" data-selectable-text> ssh -L 18789:127.0.0.1:18789 user@host</span>
-        {t("settings.tunnelNote2")}
-        <span className="mono" data-selectable-text> ws://127.0.0.1:18789</span>
-        {t("settings.tunnelNote3")}
-      </p>}
-    </div>
-  );
+    );
+  };
 
   // Remote Hermes dashboards (only when remote connections are released).
-  const renderHermesRemotes = () => (
-    <div className="settings-manage-form" id="settings-hermes">
-      {validateRemotes() && (
-        <div className="error" role="alert">{validateRemotes()}</div>
-      )}
-      <Switch
-        checked={cfg.hermesMode === "remote"}
-        disabled={loading || configFailed}
-        onChange={(v) => changeSettings({ hermesMode: v ? "remote" : "local" }, true)}
-        label={cfg.hermesMode === "remote" ? t("settings.hermesRemoteMode") : t("settings.hermesLocalMode")}
-      />
-      {cfg.hermesMode === "remote" && (
-        <div className="remotes">
-          {cfg.hermesRemotes.length === 0 && <p className="muted">{t("settings.noRemotes")}</p>}
-          {cfg.hermesRemotes.map((r, i) => {
-            const uid = remoteUids[i] ?? String(i);
-            const testKey = `hermes-${uid}`;
-            return (
-              <div key={uid} className="remote-row">
-                <div className="field-row">
-                  <Field label={t("common.profile")}>
+  const renderHermesRemotes = () => {
+    const remoteError = modalValidationError || validateRemotes(activeDraft);
+    return (
+      <div className="settings-manage-form" id="settings-hermes">
+        {remoteError && (
+          <div className="error" role="alert">{remoteError}</div>
+        )}
+        <Switch
+          checked={activeDraft.hermesMode === "remote"}
+          disabled={loading || configFailed || modalSaving}
+          onChange={(v) => updateModalDraft((current) => ({ ...current, hermesMode: v ? "remote" : "local" }))}
+          label={activeDraft.hermesMode === "remote" ? t("settings.hermesRemoteMode") : t("settings.hermesLocalMode")}
+        />
+        {activeDraft.hermesMode === "remote" && (
+          <div className="remotes">
+            {activeDraft.hermesRemotes.length === 0 && <p className="muted">{t("settings.noRemotes")}</p>}
+            {activeDraft.hermesRemotes.map((r, i) => {
+              const uid = remoteUids[i] ?? String(i);
+              const testKey = `hermes-${uid}`;
+              return (
+                <div key={uid} className="remote-row">
+                  <div className="field-row">
+                    <Field label={t("common.profile")}>
+                      <TextInput
+                        disabled={modalSaving}
+                        value={r.profile}
+                        onChange={(e) => setRemote(i, { profile: e.target.value })}
+                        placeholder="default"
+                      />
+                    </Field>
+                    <Field label={t("settings.remoteDashboardUrl")}>
+                      <TextInput
+                        disabled={modalSaving}
+                        className="field-mono"
+                        value={r.baseUrl}
+                        onChange={(e) => setRemote(i, { baseUrl: e.target.value })}
+                        placeholder="http://host:9119"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Token" hint={t("settings.remoteTokenHint")}>
                     <TextInput
-                      value={r.profile}
-                      onChange={(e) => setRemote(i, { profile: e.target.value })}
-                      placeholder="default"
-                    />
-                  </Field>
-                  <Field label={t("settings.remoteDashboardUrl")}>
-                    <TextInput
+                      type="password"
+                      disabled={modalSaving}
                       className="field-mono"
-                      value={r.baseUrl}
-                      onChange={(e) => setRemote(i, { baseUrl: e.target.value })}
-                      placeholder="http://host:9119"
+                      value={r.token || ""}
+                      onChange={(e) => setRemote(i, { token: e.target.value })}
+                      autoComplete="off"
                     />
                   </Field>
+                  <div className="settings-actions">
+                    <button
+                      className="btn-secondary btn-sm"
+                      disabled={modalSaving}
+                      onClick={() => {
+                        // Empty URL → the backend would silently probe the LOCAL
+                        // default dashboard and could report a misleading ✓. Refuse.
+                        if (!r.baseUrl.trim()) {
+                          setTests((prev) => ({
+                            ...prev,
+                            [testKey]: { ok: false, error: t("settings.remoteUrlRequired", { n: i + 1 }) },
+                          }));
+                          return;
+                        }
+                        runTest(testKey, { backend: "hermes", baseUrl: r.baseUrl, token: r.token });
+                      }}
+                    >
+                      {t("common.test")}
+                    </button>
+                    {renderTest(testKey)}
+                    <button className="btn-secondary btn-sm" disabled={modalSaving} onClick={() => removeRemote(i)}>
+                      {t("common.remove")}
+                    </button>
+                  </div>
                 </div>
-                <Field label="Token" hint={t("settings.remoteTokenHint")}>
-                  <TextInput
-                    type="password"
-                    className="field-mono"
-                    value={r.token || ""}
-                    onChange={(e) => setRemote(i, { token: e.target.value })}
-                    autoComplete="off"
-                  />
-                </Field>
-                <div className="settings-actions">
-                  <button
-                    className="btn-secondary btn-sm"
-                    onClick={() => {
-                      // Empty URL → the backend would silently probe the LOCAL
-                      // default dashboard and could report a misleading ✓. Refuse.
-                      if (!r.baseUrl.trim()) {
-                        setTests((prev) => ({
-                          ...prev,
-                          [testKey]: { ok: false, error: t("settings.remoteUrlRequired", { n: i + 1 }) },
-                        }));
-                        return;
-                      }
-                      runTest(testKey, { backend: "hermes", baseUrl: r.baseUrl, token: r.token });
-                    }}
-                  >
-                    {t("common.test")}
-                  </button>
-                  {renderTest(testKey)}
-                  <button className="btn-secondary btn-sm" onClick={() => removeRemote(i)}>
-                    {t("common.remove")}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-          <button className="btn-dark btn-sm" onClick={addRemote}>{t("settings.addRemote")}</button>
-        </div>
-      )}
-    </div>
-  );
+              );
+            })}
+            <button className="btn-dark btn-sm" disabled={modalSaving} onClick={addRemote}>{t("settings.addRemote")}</button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   // Local CLIs run through the built-in Shoggoth backend, so they live in its card.
   const showRuntimeStatus = backendCatalog.some((descriptor) => descriptor.surfaces.runtimeStatus === true);
@@ -942,12 +962,49 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
   </ul> : undefined;
 
   // Backend-owned settings open in a dialog so every connection card stays compact.
-  const manageEntry = (id: string): { title: string; body: ReactNode; label: string; attention?: boolean } | null => {
+  const openManageModal = (id: string) => {
+    setModalDraft(createDraftFromConfig(cfgRef.current));
+    setModalValidationError(null);
+    setModalSaving(false);
+    setRemoteUids((cfgRef.current.hermesRemotes || []).map(() => nextUid()));
+    setManageId(id);
+  };
+
+  const manageEntry = (id: string): {
+    title: string;
+    body: ReactNode;
+    label: string;
+    attention?: boolean;
+    hasFooter?: boolean;
+    isDirty?: (draft: ConnectionModalDraft) => boolean;
+    prepareSave?: (draft: ConnectionModalDraft) => { error: string } | { patch: Partial<AppConfig> };
+  } | null => {
     if (isManagedPluginHost(id)) return null;
-    if (id === "openclaw") return { title: openclawBackend?.name || "OpenClaw", label: t("common.edit"),
+    if (id === "openclaw") return {
+      title: openclawBackend?.name || "OpenClaw",
+      label: t("common.edit"),
       attention: openclawNeedsAttention,
-      body: <>{renderOpenclawGateway()}{renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}</> };
-    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return { title: "Hermes", label: t("common.edit"), body: renderHermesRemotes() };
+      hasFooter: true,
+      isDirty: (draft) => draft.gatewayUrl !== cfg.gatewayUrl || draft.token !== cfg.token,
+      prepareSave: (draft) => (!REMOTE_CONNECTIONS_ENABLED && !isLocalGatewayUrl(draft.gatewayUrl))
+        ? { error: t("settings.localGatewayUrlRequired") }
+        : { patch: { gatewayUrl: draft.gatewayUrl, token: draft.token } },
+      body: <>{renderOpenclawGateway()}{renderStandingGrants({ id, name: openclawBackend?.name || "OpenClaw" })}</>,
+    };
+    if (REMOTE_CONNECTIONS_ENABLED && id === "hermes") return {
+      title: "Hermes",
+      label: t("common.edit"),
+      hasFooter: true,
+      isDirty: (draft) => draft.hermesMode !== cfg.hermesMode
+        || JSON.stringify(draft.hermesRemotes) !== JSON.stringify(cfg.hermesRemotes),
+      prepareSave: (draft) => {
+        const remoteError = validateRemotes(draft);
+        return remoteError
+          ? { error: remoteError }
+          : { patch: { hermesMode: draft.hermesMode, hermesRemotes: draft.hermesRemotes } };
+      },
+      body: renderHermesRemotes(),
+    };
     // Local CLIs run inside the built-in backend; nothing to switch while it is disconnected.
     const builtin = backends.find((b) => b.id === id && isBuiltinBackend(b));
     if ((builtin ? !builtin.disabled : id === "shoggoth" && !hasShoggothCard) && showRuntimeStatus) {
@@ -958,19 +1015,120 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
   const renderManage = (id: string) => {
     const entry = manageEntry(id);
     return entry && <button type="button" className={`btn-secondary btn-sm${entry.attention ? " settings-manage-attention" : ""}`}
-      data-manage={id} onClick={() => setManageId(id)}>{entry.label}</button>;
+      data-manage={id} onClick={() => openManageModal(id)}>{entry.label}</button>;
   };
   const openManage = manageId ? manageEntry(manageId) : null;
   const [showStorage, setShowStorage] = useState(false);
-  const closeDetail = () => {
-    flushConnectionChanges();
+  const isModalDirty = Boolean(openManage?.isDirty && modalDraft && openManage.isDirty(modalDraft));
+
+  const clearManageModal = () => {
     setManageId(null);
-    setShowStorage(false);
+    setModalDraft(null);
+    setModalValidationError(null);
   };
+
+  const requestCloseManage = async (): Promise<boolean> => {
+    if (modalSaving || confirmingCloseRef.current) return false;
+    if (isModalDirty) {
+      confirmingCloseRef.current = true;
+      try {
+        const discard = await confirm({
+          title: t("settings.discardChanges"),
+          message: t("settings.discardConnectionMessage"),
+          confirmLabel: t("settings.discardChanges"),
+          confirmVariant: "dark",
+          focusCancel: true,
+        });
+        if (!discard) return false;
+      } finally {
+        confirmingCloseRef.current = false;
+      }
+    }
+    if (lifecycleGuard.isMounted()) clearManageModal();
+    return true;
+  };
+
+  const saveManageModal = async () => {
+    if (!manageId || !modalDraft || loading || configFailed || modalSaving) return;
+    if (!openManage?.prepareSave) {
+      clearManageModal();
+      return;
+    }
+    const prepared = openManage.prepareSave(modalDraft);
+    if ("error" in prepared) {
+      setModalValidationError(prepared.error);
+      return;
+    }
+    const patch = prepared.patch;
+    if (!isModalDirty) {
+      clearManageModal();
+      return;
+    }
+    const filtered = filterLegacyHostSettings(patch, managedModesRef.current);
+    const changed = Object.fromEntries(Object.entries(filtered)
+      .filter(([key, value]) => JSON.stringify(cfgRef.current[key as keyof AppConfig]) !== JSON.stringify(value))) as Partial<AppConfig>;
+    if (Object.keys(changed).length === 0) {
+      clearManageModal();
+      return;
+    }
+    for (const key of Object.keys(changed) as Array<keyof AppConfig>) {
+      editVersionsRef.current[key] = (editVersionsRef.current[key] || 0) + 1;
+    }
+    cfgRef.current = { ...cfgRef.current, ...changed };
+    setCfg(cfgRef.current);
+    setModalSaving(true);
+    try {
+      const ok = await persistSettings(changed);
+      if (ok && lifecycleGuard.isMounted()) clearManageModal();
+    } finally {
+      if (lifecycleGuard.isMounted()) setModalSaving(false);
+    }
+  };
+
+  const closeDetail = () => {
+    if (showStorage) {
+      setShowStorage(false);
+      return;
+    }
+    if (manageId) void requestCloseManage();
+  };
+
   const detail = showStorage ? { title: t("settings.storage.title"), body: <StorageUsage /> }
-    : openManage ? { title: openManage.label === t("settings.localRuntimes") ? openManage.label : openManage.title, body: openManage.body } : null;
-  const closeSettings = () => {
-    flushConnectionChanges();
+    : openManage ? {
+      title: openManage.label === t("settings.localRuntimes") ? openManage.label : openManage.title,
+      body: (
+        <>
+          {openManage.body}
+          {openManage.hasFooter && (
+            <div className="settings-modal-footer">
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                disabled={modalSaving}
+                onClick={() => void requestCloseManage()}
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="button"
+                className="btn-dark btn-sm"
+                disabled={loading || configFailed || modalSaving}
+                onClick={() => void saveManageModal()}
+              >
+                {modalSaving ? t("common.saving") : t("common.save")}
+              </button>
+            </div>
+          )}
+        </>
+      ),
+    } : null;
+
+  const closeSettings = async () => {
+    if (manageId) {
+      const closed = await requestCloseManage();
+      if (!closed) return;
+    }
+    setShowStorage(false);
     onClose?.();
   };
 
@@ -983,8 +1141,9 @@ export default function SettingsPage({ open = true, onClose, onOpenChangeComplet
 
   return (
     <Modal open={open} title={t("settings.pageTitle")} width={944} variant="settings"
+      dismissible={!modalSaving}
       onOpenChangeComplete={onOpenChangeComplete}
-      onClose={reason => { if (reason === "escape-key" && detail) closeDetail(); else closeSettings(); }}>
+      onClose={reason => { if (reason === "escape-key" && detail) closeDetail(); else void closeSettings(); }}>
       <div className="management-page settings-page settings-workspace">
         <SettingsWorkspace
           detail={detail}
