@@ -1,3 +1,4 @@
+import ScrollBlur from "./components/ScrollBlur";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate, type Location } from "react-router-dom";
@@ -5,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import { useInspirationReturnTarget } from "./lib/inspiration-navigation";
 import { pinnedPagePath, usePagePinNotice, usePinnedPages, type PageMetadata } from "./lib/pinnedPages";
+import type { PinnedReportHost } from "./components/PinnedReportSlot";
 import { useScrollFade } from "./lib/useScrollFade";
 import { usePinnedPageReorder } from "./lib/usePinnedPageReorder";
 import agentsIcon from "./assets/nav-icons/agents.svg";
@@ -591,21 +593,22 @@ export default function App() {
     if (historyBackground) navigate(-1);
     else navigate(pageLocation ?? "/chat", { replace: true, state: pageLocation?.state });
   };
-  const [chatMounted, setChatMounted] = useState(onChat);
+  const [reportHost, setReportHost] = useState<PinnedReportHost | null>(null);
+  const pinnedReport = reportHost && pageLocation?.pathname === pinnedPagePath(reportHost.pageId) ? reportHost : null;
+  const needsChat = onChat || !!pinnedReport;
+  const [chatMounted, setChatMounted] = useState(needsChat);
   const [chatRecoveryKey, setChatRecoveryKey] = useState(0);
   const chatCrashedRef = useRef(false);
   const prevOnChatRef = useRef(onChat);
   useEffect(() => {
     const wasOnChat = prevOnChatRef.current;
     prevOnChatRef.current = onChat;
-    if (onChat) {
-      setChatMounted(true);
-      if (!wasOnChat && chatCrashedRef.current) {
-        chatCrashedRef.current = false;
-        setChatRecoveryKey((current) => current + 1);
-      }
+    if (needsChat) setChatMounted(true);
+    if (onChat && !wasOnChat && chatCrashedRef.current) {
+      chatCrashedRef.current = false;
+      setChatRecoveryKey((current) => current + 1);
     }
-  }, [onChat]);
+  }, [needsChat, onChat]);
   const handleChatBoundaryError = useCallback(() => {
     chatCrashedRef.current = true;
   }, []);
@@ -681,7 +684,7 @@ export default function App() {
           </div>
         )}
         {/* 常驻保活：display:contents 让 .chat-shell 仍是 .content 的直接子（不破坏其 grid/flex 布局），隐藏时彻底不占位。 */}
-        {(chatMounted || onChat) && (
+        {(chatMounted || needsChat) && (
           <div style={{ display: onChat ? "contents" : "none" }}>
             <UiResourceBoundary
               resetKey={`/chat:${chatRecoveryKey}`}
@@ -689,7 +692,7 @@ export default function App() {
               onRetry={handleChatBoundaryRetry}
             >
               <Suspense fallback={onChat ? <div className="page page-loading"><FusionLoader ariaLabel={t("common.loading")} /></div> : null}>
-                <ChatPage serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} />
+                <ChatPage serviceNeedsApplicationsFolder={serviceNeedsApplicationsFolder} pinnedReport={pinnedReport} />
               </Suspense>
             </UiResourceBoundary>
           </div>
@@ -700,7 +703,7 @@ export default function App() {
               <Route path="/" element={<Navigate to="/chat" replace />} />
               {/* /chat 由上方常驻渲染；此处占位，避免 * 兜底把 /chat 重定向成死循环。 */}
               <Route path="/chat" element={null} />
-              <Route path="/pinned-pages/:pageId" element={<PinnedPageView />} />
+              <Route path="/pinned-pages/:pageId" element={<PinnedPageView registerChat={setReportHost} />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/inspirations" element={<InspirationPage />} />
               <Route
@@ -730,6 +733,7 @@ export default function App() {
           </Suspense>
         </UiResourceBoundary>}
       </main>
+      {!onChat && <ScrollBlur className="page-scroll-blur" />}
       {(settingsOpen || keepSettings) && (
         <UiResourceBoundary resetKey="/settings">
           <Suspense fallback={null}>

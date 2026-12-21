@@ -153,6 +153,7 @@ test("OverlayBoundary isolates crashes in all 5 global overlays without unmounti
     if (name === "./components/UiResourceBoundary") return { __esModule: true, default: UiResourceBoundary };
     if (name === "./components/OverlayBoundary") return { __esModule: true, default: OverlayBoundary };
     if (name === "./components/ScrollbarProvider") return { __esModule: true, default: () => null };
+    if (name === "./components/ScrollBlur") return { __esModule: true, default: () => null };
     if (name === "./components/FusionLoader") return { __esModule: true, default: () => null };
     if (name === "./components/ui") return { useToast: () => stableToast };
     if (name === "./api/client") {

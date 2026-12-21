@@ -2,6 +2,9 @@
   display: contents;
 }
 
+.files { min-width: 0; max-width: 100%; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; min-width: 0; }
+
 .media {
   min-width: 0;
   max-width: 100%;

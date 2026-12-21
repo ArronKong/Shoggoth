@@ -383,9 +383,8 @@ async function renderer() {
     await until(() => evaluate("[...document.querySelectorAll('[role=tab]')].find(button => /^(设定|Settings|Setup)$/.test(button.textContent.trim()))?.click() || !!document.querySelector('button[title=\"USER.md\"]')"), "settings tab");
     await until(() => evaluate("!!document.querySelector('button[title=\"USER.md\"]')"), "user memory file");
     const files = await evaluate("[...document.querySelector('button[title=\"USER.md\"]').parentElement.querySelectorAll('button')].map(button => button.title)");
-    // Current product policy shows these three setup files. MEMORY.md remains
-    // canonical and readable through the same API; its setup button is hidden.
-    assert.deepEqual(files, ["SOUL.md", "USER.md", "HEARTBEAT.md"]);
+    // Other documents remain accessible to the service outside Setup.
+    assert.deepEqual(files, ["SOUL.md", "USER.md"]);
     await evaluate("document.querySelector('button[title=\"USER.md\"]').click()");
     await until(() => evaluate(`document.querySelector('main')?.innerText.includes(${JSON.stringify(userNote)})`), "user memory contents");
     const memoryUrl = `/__api/agents/${encodeURIComponent(option("--memory-agent"))}/file?backend=shoggoth&file=MEMORY.md`;

@@ -1117,6 +1117,8 @@ button:disabled {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 时间线由日历按实际行高居中，避免窗口缩放时浏览器再次移动滚动位置。 */
+  overflow-anchor: none;
 }
 /* one hour = one row: a right-aligned time label + N day cells that auto-grow */
 .cal-hrow {
@@ -1147,11 +1149,14 @@ button:disabled {
 .cal-hcell.is-now {
   position: relative;
 }
+/* 首尾行仅将 6px 高的水滴收在时间轴内，避免零点和深夜被裁切。 */
+.cal-hrow:first-child { --cal-now-min: 3px; }
+.cal-hrow:last-child { --cal-now-max: calc(100% - 3px); }
 .cal-hcell.is-now::before,
 .cal-hcell.is-now::after {
   content: "";
   position: absolute;
-  top: var(--cal-now-at, 0%);
+  top: clamp(var(--cal-now-min, 0%), var(--cal-now-at, 0%), var(--cal-now-max, 100%));
   background: light-dark(#000000, #ffffff);
   transform: translateY(-50%);
   pointer-events: none;
@@ -1529,7 +1534,7 @@ button:disabled {
 .hk-dep-list { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.5rem; }
 .hk-dep-row { display: flex; align-items: center; gap: 0.4rem; }
 .hk-dep-link { font-family: var(--mono); font-size: 0.72rem; color: light-dark(#4338ca, #a5b4fc); background: none; border: none; cursor: pointer; padding: 0; }
-.hk-dep-x { background: none; border: none; color: light-dark(#b42318, #f47c7c); cursor: pointer; font-size: 0.85rem; line-height: 1; padding: 0 0.2rem; }
+.hk-dep-x { display: inline-grid; place-items: center; background: none; border: none; color: light-dark(#b42318, #f47c7c); cursor: pointer; font-size: 0.85rem; line-height: 1; padding: 0 0.2rem; }
 .hk-dep-add { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 .hk-dep-add button[role="combobox"] { min-width: 7rem; }
 .hk-log { max-height: 280px; overflow: auto; background: #1e1e1e; color: #d4d4d4; font-size: 0.72rem; padding: 0.6rem; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
@@ -2701,6 +2706,9 @@ textarea.field-textarea:where(:focus) {
 }
 .cron-model-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cron-model-chip button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
   width: 20px;
   height: 20px;
   padding: 0;
@@ -3013,6 +3021,8 @@ textarea.field-textarea:where(:focus) {
 .kanban-card.is-failed { outline: 2px solid light-dark(#b42318, #f47c7c); outline-offset: -2px; }
 .hk-col-check { margin-right: 2px; cursor: pointer; accent-color: var(--accent, #e5484d); }
 .hk-col-add {
+  display: inline-grid;
+  place-items: center;
   margin-left: auto;
   background: none;
   border: none;
@@ -3056,7 +3066,6 @@ textarea.field-textarea:where(:focus) {
   border-color: light-dark(#b42318, #f47c7c);
   background: light-dark(rgba(180, 35, 24, 0.08), rgba(244, 124, 124, 0.12));
 }
-.hk-trash-icon { font-size: 1.1rem; }
 
 /* 附件区 */
 .hk-att-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
@@ -3137,7 +3146,7 @@ textarea.field-textarea:where(:focus) {
   border: 1px solid light-dark(rgba(0,0,0,0.06), rgba(255,255,255,0.08));
   border-radius: 999px;
 }
-.cli-search-icon { font-size: 1.15rem; color: #8e98a9; }
+.cli-search-icon { color: var(--muted); }
 .cli-search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 0.9rem; color: var(--fg); }
 .cli-search input::placeholder { color: #8e98a9; }
 
@@ -3193,7 +3202,7 @@ textarea.field-textarea:where(:focus) {
   backdrop-filter: none; box-shadow: none; max-height: none; top: auto;
 }
 .cli-drawer-head { position: relative; padding-right: 1.5rem; }
-.cli-drawer-x { position: absolute; top: -2px; right: -4px; border: 0; background: transparent; cursor: pointer; font-size: 1rem; color: var(--muted); padding: 0.2rem 0.35rem; }
+.cli-drawer-x { display: grid; place-items: center; position: absolute; top: -2px; right: -4px; border: 0; background: transparent; cursor: pointer; font-size: 1rem; color: var(--muted); padding: 0.2rem 0.35rem; }
 .cli-drawer-x:hover { color: var(--fg); }
 .cli-drawer-name { margin: 0 0 0.45rem; font-size: 1.375rem; font-weight: 400; color: light-dark(#1a1a1a, #f0f0f0); word-break: break-all; }
 .cli-drawer-version { font-size: 0.75rem; color: light-dark(rgba(0,0,0,0.5), rgba(255,255,255,0.5)); margin-bottom: 0.25rem; }
@@ -3244,6 +3253,37 @@ textarea.field-textarea:where(:focus) {
    控件而非图标，也不收编。
    ══════════════════════════════════════════════════════════════════════════════ */
 
+/* Pure action buttons share feedback without changing the host's hit area.
+   Primary send, destructive actions and labeled buttons keep their semantic colors. */
+svg[data-action-icon] { flex: none; pointer-events: none; }
+button[data-icon-button] {
+  --icon-hover: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
+  --icon-selected: light-dark(rgb(0 0 0 / 12%), rgb(255 255 255 / 17%));
+  --icon-pressed: light-dark(rgb(0 0 0 / 16%), rgb(255 255 255 / 24%));
+}
+button[data-icon-button="glass"] {
+  --icon-hover: rgb(255 255 255 / 16%);
+  --icon-selected: rgb(255 255 255 / 22%);
+  --icon-pressed: rgb(255 255 255 / 28%);
+}
+button[data-icon-button]:enabled:is(:hover, :focus-visible) {
+  background-color: var(--icon-hover);
+}
+button[data-icon-button]:enabled:is([aria-pressed="true"], [aria-expanded="true"], [data-popup-open]) {
+  background-color: var(--icon-selected);
+}
+button[data-icon-button]:enabled:active {
+  background-color: var(--icon-pressed);
+}
+button[data-icon-button]:enabled:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+button[data-icon-button]:disabled:not([aria-busy="true"]) {
+  opacity: .4;
+  cursor: default;
+}
+
 /* 时间线里的轨迹图标保持自己的线宽。 */
 :is(.nav-icon, .cli-path-icon,
     .chat-headbtn svg, .chat-pill--ghost svg, .chat-iconbtn svg,
@@ -3270,9 +3310,10 @@ textarea.field-textarea:where(:focus) {
   vector-effect: non-scaling-stroke;
   stroke-width: 1;
 }
-/* 代理双眼保留现有描边设置。 */
-.nav-icon .ni-eye {
+/* 40px 导航图框与源图等大。双眼由圆头短线绘制，需要让眨眼动画同时压缩描边。 */
+svg.nav-icon:not([data-trajectory-icon]) .ni-eye {
   stroke-width: 2.4;
+  vector-effect: none;
 }
 /* 聊天三点独立设为 2px。上方 :is(...) + :not(...) 的特异性是 (0,2,1)，
    这里用 (0,3,1) 确保设定值真正生效，同时不改变气泡轮廓和其他图标。 */

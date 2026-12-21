@@ -1,5 +1,5 @@
 "use strict";
-const { HOOK_LIMITS, HOOK_EVENTS, BUILTINS, id, object, safeJson, keys, fail } = require("./hook-contract");
+const { HOOK_LIMITS, HOOK_EVENTS, HOOK_SOURCES, BUILTINS, id, object, safeJson, keys, fail } = require("./hook-contract");
 const schema = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const identifier = { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" };
 const revision = { type: "integer", minimum: 1 };
@@ -24,7 +24,8 @@ const definition = schema({
   schemaVersion: { type: "integer", const: 1 }, name: { type: "string", minLength: 1, maxLength: 128 },
   event: { type: "string", enum: Object.keys(HOOK_EVENTS) }, kind: { type: "string", enum: ["observe", "guard", "transform", "action"] },
   scope: schema({ workspace: { type: "string", enum: ["current", "profile"] },
-    sources: { type: "array", minItems: 1, maxItems: 5, uniqueItems: true, items: { type: "string", enum: ["chat", "cron", "kanban", "inspiration", "proactive"] } } }, ["workspace", "sources"]),
+    sources: { type: "array", minItems: 1, maxItems: HOOK_SOURCES.length, uniqueItems: true, items: { type: "string", enum: HOOK_SOURCES },
+      description: "Watch runs inherit chat guards and builtin result redaction. Other rules need explicit watch scope. Workspace actions cannot target watch." } }, ["workspace", "sources"]),
   matcher: schema({ toolScopes: { type: "array", minItems: 1, maxItems: 5,
     items: { type: "string", enum: ["product", "native_mcp", "plugin_mcp", "connector", "runtime_builtin", "runtime_mcp"] } },
     toolNames: { type: "array", minItems: 1, maxItems: 32, items: { type: "string", maxLength: 128 } },

@@ -640,9 +640,11 @@ async function main() {
     toolCalls: new Map([["large-search", { name: "grep" }]]) }, { type: "tool/result", data: {
     message: { source: { callId: "large-search" }, content: [
       { type: "tool-result", content: [{ type: "text", text: rawSearchText }] }] } } });
-  assert.equal(preview.contextIncomplete, true);
+  const { contextOutput, ...live } = preview;
+  assert.equal(preview.contextIncomplete, undefined);
+  assert.equal(contextOutput, rawSearchText);
   assert.equal(preview.tool.status, "completed");
-  assert.ok(Buffer.byteLength(JSON.stringify(preview)) < 70_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(live)) < 70_000);
   assert.match(preview.tool.output, /Live preview shortened/u);
   const summaryBridge = new BridgeRuntime({ llm: { async *stream() {
     yield { type: "reasoning-delta", text: "private reasoning" };
