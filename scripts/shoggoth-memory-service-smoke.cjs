@@ -964,17 +964,35 @@ test("Dreaming schedule is durable, dispatches one run per occurrence, and does 
   const f = await serviceFixture(t), service = await f.open(true), profileId = f.profileId;
   const maintenance = service.memoryEngine.maintenance, due = maintenance.nextDueAt();
   assert.ok(due > Date.now());
-  let calls = 0, release;
+  let calls = 0, notify, release, timeout;
+  const entered = new Promise(resolve => { notify = resolve; });
+  const resume = new Promise(resolve => { release = resolve; });
   service.memoryEngine.dream = async () => {
     calls++;
-    await new Promise(resolve => { release = resolve; });
+    notify();
+    await resume;
     return { outcome: { candidates: 1, applied: 1, failed: 0, degraded: 0 } };
   };
   maintenance.tick(due); maintenance.tick(due);
-  // The occurrence first finishes session excerpts and the nightly review.
-  for (let turn = 0; turn < 100 && calls === 0; turn++) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls, 1); assert.ok(maintenance.nextDueAt() > due);
-  release(); await Promise.all([...maintenance.pending.values()]);
+  // Session excerpts, preference scanning and review can span asynchronous I/O.
+  // Observe entry into Dreaming itself, and unblock every invocation on failure.
+  try {
+    const pending = maintenance.pending.get(`dream:${profileId}`);
+    assert.ok(pending, "the due occurrence must be scheduled");
+    await Promise.race([
+      entered,
+      pending.then(() => assert.fail("the occurrence ended without dispatching Dreaming")),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Dreaming did not start within 15 seconds")), 15_000);
+      }),
+    ]);
+    assert.equal(calls, 1); assert.ok(maintenance.nextDueAt() > due);
+  } finally {
+    clearTimeout(timeout);
+    release();
+    await Promise.all([...maintenance.pending.values()]);
+  }
+  assert.equal(calls, 1, "the same occurrence must not dispatch twice");
   assert.equal(service.memoryEngine.database.db.prepare("SELECT state FROM memory_dream_schedule WHERE profile_id=?").get(profileId).state, "completed");
   service.memoryEngine.database.db.prepare("UPDATE memory_dream_schedule SET state='running',write_started=1 WHERE profile_id=?").run(profileId);
   const next = service.memoryEngine.database.db.prepare("SELECT next_at FROM memory_dream_schedule WHERE profile_id=?").get(profileId).next_at;
