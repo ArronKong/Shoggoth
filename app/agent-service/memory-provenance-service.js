@@ -6,7 +6,13 @@ const { hasPii, hasSecret, workspaceMemoryRef } = require("./memory-engine");
 const { isHistoricalChatSession } = require("./historical-chat-session");
 const { serviceError } = require("./security");
 
+// JSON tool arguments cannot grant the authenticated editor's write origin.
+const UI_WRITE_ORIGIN = Symbol("harness-memory-ui-write");
 const sha256 = (value) => crypto.createHash("sha256").update(value, "utf8").digest("hex");
+function matchesSharedConversation(source, receipt) {
+  return source.event === receipt.eventId && source.session === receipt.sessionId
+    && source.refs.includes(receipt.runId) && source.hash === receipt.eventTextHash;
+}
 const SAFE_IMPORT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,127}\.(?:md|txt|json)$/iu;
 function safeImportName(value) {
   return typeof value === "string" && Buffer.byteLength(value, "utf8") <= 255
@@ -76,22 +82,48 @@ class MemoryProvenanceService {
     }
     return null;
   }
+  // Shared rows are projected into every Agent. Only the originating Agent
+  // can attest a write, and a retired row has no readable body or quote.
+  _sharedProof(profileId, item) {
+    const owner = this.memoryStore.cognition, row = owner?.byId.get(item.id);
+    // The projection contains only the latest twelve local sources. Verify
+    // the original against the ledger even after it leaves that display set.
+    const source = row?.origins[0];
+    if (!row || item.profileId !== profileId || row.status !== item.status || row.hash !== item.contentHash
+      || source?.profileId !== profileId || source.excerptHash) return null;
+    if (item.status === "active") {
+      if (sha256(item.content) !== row.hash || row.content !== item.content || !owner.liveOrigin(source)) return null;
+    } else if (row.content !== undefined || item.content !== "[removed]" || !source.manual || !source.uiOrigin) {
+      return null;
+    }
+    // Older active records can still use their exact original journal match.
+    const revision = source.provenanceRevision ?? this.memoryStore.getContentRevision(profileId, item.id, row.hash);
+    return Number.isSafeInteger(revision) && revision > 0 ? { revision, hash: row.hash, source } : null;
+  }
   recordConversationSave({ profileId, item, operationId, source }) {
     if (!source || !item.sourceRefs.includes(source.eventId)) return null;
-    const revision = this.memoryStore.getContentRevision(profileId, item.id, sha256(item.content));
+    const shared = item.sharedUser && this._sharedProof(profileId, item);
+    if (item.sharedUser && (!shared || item.status !== "active" || !matchesSharedConversation(shared.source, source))) return null;
+    const revision = shared ? shared.revision : this.memoryStore.getContentRevision(profileId, item.id, sha256(item.content));
     if (revision === null) return null;
     return this.store.append({
       operationId, profileId, memoryId: item.id, memoryRevision: revision,
       contentHash: sha256(item.content), origin: "conversation", runId: source.runId,
       sessionId: source.sessionId, eventId: source.eventId,
-      eventTextHash: source.eventTextHash, quoteHash: source.quoteHash,
-      quoteStartUtf16: source.quoteStartUtf16, quoteEndUtf16: source.quoteEndUtf16,
+      // A correction binds the whole request but only its verified new value
+      // is evidence for this version. Do not republish the superseded text.
+      eventTextHash: source.eventTextHash, quoteHash: shared ? shared.source.quoteHash : source.quoteHash,
+      quoteStartUtf16: shared ? shared.source.start : source.quoteStartUtf16,
+      quoteEndUtf16: shared ? shared.source.end : source.quoteEndUtf16,
       observedAt: this.now(),
     });
   }
-  recordUiWrite({ profileId, item, operationId, origin }) {
+  recordUiWrite({ profileId, item, operationId, origin, sourceRef }) {
     if (!["ui_create", "ui_edit"].includes(origin)) throw new TypeError("UI origin invalid");
-    const revision = this.memoryStore.getContentRevision(profileId, item.id, sha256(item.content));
+    const shared = item.sharedUser && this._sharedProof(profileId, item);
+    if (item.sharedUser && (!shared || item.status !== "active" || !shared.source.manual
+      || shared.source.uiOrigin !== origin || shared.source.refs[0] !== sourceRef)) return null;
+    const revision = shared ? shared.revision : this.memoryStore.getContentRevision(profileId, item.id, sha256(item.content));
     if (revision === null) return null;
     return this.store.append({
       operationId, profileId, memoryId: item.id, memoryRevision: revision,
@@ -157,8 +189,26 @@ class MemoryProvenanceService {
     let record;
     let contentRevision;
     try {
-      contentRevision = this.memoryStore.getContentRevision(profileId, id, sha256(item.content));
-      record = contentRevision === null ? null : this.store.findForItem(profileId, item, contentRevision);
+      const shared = item.sharedUser && this._sharedProof(profileId, item);
+      if (item.sharedUser && !shared) return result({ status: "legacy_unverified", reason: "no_verified_provenance" });
+      contentRevision = shared ? shared.revision : this.memoryStore.getContentRevision(profileId, id, sha256(item.content));
+      if (shared && shared.source.uiOrigin) {
+        // Only a matching local UI journal receipt may verify a tombstone.
+        // Never hash the display placeholder or retrieve an old transcript.
+        const entry = this.store.getByOperation(profileId, `ui-${id}`);
+        if (shared.source.manual && entry?.profileId === profileId && entry.operationId === `ui-${id}` && entry.memoryId === id
+          && entry.memoryRevision === contentRevision && entry.contentHash === shared.hash
+          && entry.origin === shared.source.uiOrigin && ["ui_create", "ui_edit"].includes(entry.origin)) record = entry;
+        else return result({ status: "legacy_unverified", reason: "no_verified_provenance" });
+      } else {
+        record = contentRevision === null ? null : this.store.findForItem(profileId, item, contentRevision);
+        if (shared && shared.source.provenanceRevision && record) {
+          const { source } = shared;
+          if (record.origin !== "conversation" || !matchesSharedConversation(source, record)
+            || record.quoteHash !== source.quoteHash || record.quoteStartUtf16 !== source.start
+            || record.quoteEndUtf16 !== source.end) return result({ status: "unavailable", reason: "source_unavailable" });
+        }
+      }
     }
     catch {
       return result({ status: "unavailable", reason: "provenance_store_unavailable" });
@@ -228,8 +278,9 @@ class MemoryProvenanceService {
       const legacyExcerptMatches = typeof text === "string" && event.content?.contextRef
         && typeof event.content.text === "string"
         && sha256(event.content.text) === record.eventTextHash
-        && event.content.text === Buffer.from(text).subarray(0, 24 * 1024)
-          .toString("utf8").toWellFormed();
+        // TranscriptStore writes 20 KiB today. Older journals kept 24 KiB.
+        && [20, 24].some(kib => event.content.text === Buffer.from(text)
+          .subarray(0, kib * 1024).toString("utf8").toWellFormed());
       if ((!currentHashMatches && !legacyExcerptMatches)
         || (viewer === "agent" && !this.recallPolicy.isEventVisible(profileId, resolved))) {
         return result({ ...base, status: "unavailable", reason: "source_unavailable" });
@@ -254,4 +305,4 @@ class MemoryProvenanceService {
   }
 }
 
-module.exports = { MemoryProvenanceService };
+module.exports = { MemoryProvenanceService, UI_WRITE_ORIGIN };

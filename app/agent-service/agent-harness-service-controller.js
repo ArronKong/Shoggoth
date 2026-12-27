@@ -5,6 +5,7 @@ const path = require("node:path");
 const { DOCUMENT_KINDS, DEFINITION_EXPORT_FORMAT } = require("./agent-definition-store");
 const { assertValidDownstreamMcpTools } = require("./mcp-product-tool-controller");
 const { hasSecret } = require("./memory-engine");
+const { UI_WRITE_ORIGIN } = require("./memory-provenance-service");
 const { serviceError } = require("./security");
 const { querySkillManagementCatalog } = require("./skill-management-query");
 const { MAX_RESULT_BYTES } = require("./agent-harness-service-protocol");
@@ -724,15 +725,16 @@ class AgentHarnessServiceController {
     }
     if (method.endsWith("update") && previous?.status !== "active") throw harnessError("MEMORY_NOT_FOUND", "记忆不存在");
     const sourceRef = `user-edit:${crypto.randomUUID()}`;
+    const uiOrigin = previous ? "ui_edit" : "ui_create";
     const item = await this.memoryEngine.propose({ profileId: params.profileId, expectedRevision: params.expectedRevision,
       scope: previous?.scope ?? params.scope, type: previous?.type ?? "semantic", content: params.content,
       sourceRefs: [sourceRef, ...(previous?.sourceRefs.filter(ref => ref.startsWith("workspace:")) || [])],
-      classification: "explicit", sensitivity: previous?.sensitivity, confidence: params.confidence,
+      classification: "explicit", [UI_WRITE_ORIGIN]: uiOrigin, sensitivity: previous?.sensitivity, confidence: params.confidence,
       validUntil: params.validUntil, supersedes: previous?.id ?? null });
     return this.memoryEngine.withCommittedMemoryReadView(params.profileId, view => {
       if (item.sourceRefs.includes(sourceRef)) {
         try { this.memoryProvenanceService?.recordUiWrite({ profileId: params.profileId, item,
-          operationId: `ui-${item.id}`, origin: previous ? "ui_edit" : "ui_create" }); } catch {}
+          operationId: `ui-${item.id}`, origin: uiOrigin, sourceRef }); } catch {}
       }
       return { revision: view.getRevisions().revision, item };
     });

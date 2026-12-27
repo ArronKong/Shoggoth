@@ -4,6 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { workspaceMemoryRef } = require("../memory-workspace");
 const { serviceError } = require("../security");
 const { hostCorrectionEvent } = require("../host-memory-commands");
+const { UI_WRITE_ORIGIN } = require("../memory-provenance-service");
 const { contentHash, normalizeContent, lexicalTerms } = require("../memory-content");
 const { isBorrowedMemoryDerived } = require("./borrowed-memory-provenance.cjs");
 const { sha256 } = require("./migration.cjs");
@@ -581,6 +582,12 @@ class UserCognition extends ProfileLedger {
           r.replaces = null;
         }
       }
+      // The ledger commit advances every participant's file revision once.
+      // Pin this writer's version for provenance only. Later support, labels
+      // and withdrawals must not change the identity of the original write.
+      const source = r.origins[0];
+      source.provenanceRevision = revision + 1;
+      if (source.manual && ["ui_create", "ui_edit"].includes(input[UI_WRITE_ORIGIN])) source.uiOrigin = input[UI_WRITE_ORIGIN];
       records.push(r);
     }
     this.commit(records, {
