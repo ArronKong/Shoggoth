@@ -52,6 +52,14 @@ function keys(raw, descriptor) {
   }
   return { ...descriptor, ...extra };
 }
+// A choice key includes the entire object. A new preference alone cannot
+// retire another one. Require the user to explicitly invalidate that exact
+// previous object, in addition to the caller's revision and scope checks.
+function retractsChoice(text, previous) {
+  if (previous.value !== "yes" || !previous.slot?.startsWith("choice:")) return false;
+  const match = text.trim().match(/^我(?:现在|以后|今后)(?:喜欢|偏好|改用|改为)[^，,。；;！？\n]+[，,。；;]\s*旧的([^，,。；;！？\n]{1,120})不再有效[。！]?$/u);
+  return !!match && previous.slot === "choice:" + hash(clean(match[1]));
+}
 function applies(r, requested, query) {
   const t = r.time;
   if (t.partition && t.partition !== requested.namedScope) return false;
@@ -73,4 +81,4 @@ function rederive(r, describe) {
   }
   Object.assign(r.time, keys(r.content, describe(r.content)));
 }
-module.exports = { keys, scopeOf, applies, clean, attributed, rederive };
+module.exports = { keys, scopeOf, applies, clean, attributed, rederive, retractsChoice };

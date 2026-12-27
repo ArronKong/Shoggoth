@@ -75,7 +75,10 @@ function eligible(owner, profileId, job, workspace) {
   if (!r || !owner.inScope(r, workspace) || job.revision !== r.revision || r.status !== "active" || r.conflicts.length || r.time.unresolved ||
     owner.stateAt(r, owner.memory.now()) !== "current" || !owner.visible(r) ||
     !owner.memory.recallPolicy.isMemoryVisible(profileId, owner.row(profileId, r))) return null;
-  if (!r.origins.some(o => owner.liveOrigin(o) && (o.manual || o.quoteHash === r.hash || o.excerptHash === r.hash))) return null;
+  // Recheck the source when reserving history and again before use. A
+  // duplicate can qualify through its own independent permitted citation.
+  if (!r.origins.some(o => owner.reviewOrigin(o)
+    && owner.historyEvidence(r, o))) return null;
   const segment = r.segments.find(s => s.id === job.segment);
   if (!segment || r.insufficient.includes(segment.id) || r.labels.some(l => l.span[0] >= segment.start && l.span[1] <= segment.end)) return null;
   const text = r.content.slice(segment.start, segment.end);

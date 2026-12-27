@@ -20,7 +20,9 @@ export function createLatestRequestGuard() {
 
 export interface ChatAttachment {
   id: string;
+  // dataUrl is always the original for sending, quoting and copying.
   dataUrl: string;
+  previewUrl?: string;
   mimeType: string;
   name: string;
   // 附件种类（S5）：缺省 image（历史重试路径只恢复内嵌图片）。pdf/file/video 仅在
@@ -66,7 +68,7 @@ export function nativeChatMedia(raw: unknown): {
       ...(item.local === true ? { local: true as const } : {}) };
     const preview = kind === "image" && (nativeRef.local || /^image\/hei[cf]$/.test(item.mimeType)) ? `${src}&preview=1` : src;
     attachments.push({ id: item.id, name: item.name, mimeType: item.mimeType, sizeBytes: item.size, kind,
-      dataUrl: src, nativeRef });
+      dataUrl: src, ...(preview !== src ? { previewUrl: preview } : {}), nativeRef });
     if (item.mimeType === PAGE_QUOTE_MIME_TYPE) continue;
     if (item.mimeType.startsWith("image/")) images.push(preview);
     else files.push({ name: item.name, mimeType: item.mimeType, sizeBytes: item.size, src, nativeRef,

@@ -23,6 +23,7 @@ const schema = [
 const conflict = () => { throw serviceError("MEMORY_REVISION_CONFLICT", "共享用户资料已变化，请重新读取"); };
 const invalid = () => { throw serviceError("MEMORY_DOCUMENT_INVALID", "共享用户资料与收据不一致，已暂停使用，请核对原文件"); };
 const MAX_BYTES = 16 * 1024 * 1024;
+const RETIRED_USER = "# User\n\n";
 // An independent watermark detects restoring just the product database or
 // the state directory. It never stores profile text, actor ids or labels.
 const watermarkPath = memory => path.join(memory.paths.profileDir, "user-memory", "committed.json");
@@ -31,6 +32,35 @@ function read(target) {
   catch (error) { if (error.code === "ENOENT" && !fs.existsSync(target)) return null; throw error; }
 }
 const digest = text => text == null ? null : sha256(text);
+const archivePath = (directory, profileId, hash) => path.join(directory, "archive", sha256(profileId) + "-" + hash + ".md");
+
+// A first conversion can lose power while retiring one Agent's USER.md.
+// Its backup link prevents even a read-only scan. Resolve only the interrupted
+// filesystem replacement here. The ledger still owns publication and replay.
+function recoverUserRetirement(store, profileId) {
+  const db = store.database.db;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_owner'").get()) return;
+  const row = db.prepare("SELECT * FROM profile_owner WHERE singleton=1 AND revision=0 AND pending IS NOT NULL").get();
+  if (!row) return;
+  const plan = JSON.parse(row.pending);
+  if (row.format !== 1 || row.digest !== null || read(watermarkPath(store)) !== null || !/^[0-9a-f-]{36}$/u.test(row.user_id)
+    || plan?.user !== row.user_id || plan.actor !== "host" || plan.reason !== "migration"
+    || plan.revision !== 1 || plan.before !== null || !Array.isArray(plan.retire)) invalid();
+  const sources = plan.retire.filter(s => s.profileId === profileId);
+  if (!sources.length) return;
+  const hash = sources[0].digest;
+  if (sources.length !== 1 || !/^[a-f0-9]{64}$/u.test(hash)) invalid();
+  const archive = archivePath(path.join(store.paths.stateDir, "users", row.user_id), profileId, hash);
+  if (fs.realpathSync.native(archive) !== archive || digest(read(archive)) !== hash) invalid();
+  const target = path.join(store.workspace(profileId), "USER.md");
+  const status = recoverInterruptedPrivateFile(target, {
+    trustedRoot: store.paths.trustedRoot, maxBytes: MAX_BYTES,
+    replacement: { beforeHashes: new Set([hash]), after: RETIRED_USER },
+  });
+  if (status === "uncertain") conflict();
+  const actual = read(target);
+  if (actual !== RETIRED_USER && digest(actual) !== hash) conflict();
+}
 const active = item => item.status === "active";
 function render(records, templateLocale) {
   const entries = records.filter(active).map(r => renderMemoryEntry({ ...r, id: r.entryId })).join("\n");
@@ -228,7 +258,7 @@ class ProfileLedger {
     }
   }
   backup(profileId, body) {
-    const file = path.join(this.directory, "archive", sha256(profileId) + "-" + sha256(body) + ".md");
+    const file = archivePath(this.directory, profileId, sha256(body));
     preparePrivateParent(file, this.options.trustedRoot);
     if (read(file) === null) atomicWritePrivateFile(file, body, this.options);
     if (read(file) !== body) invalid();
@@ -310,11 +340,12 @@ class ProfileLedger {
     if (digest(read(this.file)) !== after) invalid();
     for (const source of plan.retire) {
       const file = path.join(this.memory.store.workspace(source.profileId), "USER.md");
+      const expectedIdentity = fs.lstatSync(file);
       const body = read(file);
-      if (body === "# User\n\n") continue;
+      if (body === RETIRED_USER) continue;
       if (digest(body) !== source.digest) conflict();
       this.backup(source.profileId, body);
-      atomicWritePrivateFile(file, "# User\n\n", this.options);
+      atomicWritePrivateFile(file, RETIRED_USER, { ...this.options, expectedIdentity });
       this.memory.store.snapshots.delete(source.profileId);
     }
     this.database.transact(() => {
@@ -333,4 +364,4 @@ class ProfileLedger {
     this.checkpoint(plan.revision, plan.body);
   }
 }
-module.exports = { ProfileLedger, active, conflict, invalid, segments, read, watermarkPath };
+module.exports = { ProfileLedger, active, conflict, invalid, segments, read, watermarkPath, recoverUserRetirement };

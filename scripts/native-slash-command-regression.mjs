@@ -44,6 +44,13 @@ assert.equal(nativeMedia.images.length, 1);
 assert.equal(nativeMedia.files[0].name, "报告.pdf");
 assert.deepEqual(JSON.parse(JSON.stringify(nativeMedia.files[0].nativeRef)), mediaRefs[1]);
 assert.deepEqual(JSON.parse(JSON.stringify(nativeMedia.attachments.map(chatRuntime.buildOpenClawAttachment))), mediaRefs.map(nativeRef => ({ nativeRef })));
+for (const mimeType of ["image/heic", "image/heif"]) {
+  const ref = { ...mediaRefs[0], name: "IMG_2026." + mimeType.slice(6), mimeType };
+  const { attachments: [image], images } = chatRuntime.nativeChatMedia([ref]);
+  assert.equal(image.previewUrl, image.dataUrl + "&preview=1");
+  assert.equal(images[0], image.previewUrl);
+  assert.deepEqual(JSON.parse(JSON.stringify(chatRuntime.buildOpenClawAttachment(image))), { nativeRef: ref });
+}
 assert.equal(chatRuntime.nativeChatMedia([{ ...mediaRefs[0], id: "../../private" }]).attachments.length, 0);
 const plain = (value) => JSON.parse(JSON.stringify(value));
 function deferred() {
@@ -166,6 +173,7 @@ const environment = {
   abortSession: async (key) => { calls.push(["durable-stop", key]); return "requested"; },
   markInFlight() {}, setSending() {}, setToast() {}, setTimeout() {},
   optimisticHistoryRef: { current: { forget: key => calls.push(["forget-optimistic", key]) } },
+  forgetReplyTurn: key => calls.push(["forget-reply", key]),
   openclawPreamblesRef: { current: { forget() {} } },
   active: { model: "gpt-5.6", modelProvider: "codex" }, models: [], modelsBackendRef: { current: "codex" },
   inheritedModelChoice: () => undefined, ensureSessionRow() {}, openSession: (key) => calls.push(["open", key]),
@@ -212,8 +220,10 @@ assert.equal(drafts.get("session-a"), "/compact", "unsubmitted commands remain r
 state.key = "session-a";
 const submissions = [], cleared = [];
 let ready = true;
+const imageSession = { key: "session-a" };
 const submit = closure("submit", {
-  ...environment, attachments: [], draftExcerpts: [], runtimeModels: { getPendingWrite: () => null }, input: "", slashPool: () => [memoryCommand, { ...memoryCommand, name: "compact", allowWhileRunning: false }],
+  ...environment, preparingImage: key => imageSession.key === key,
+  attachments: [], draftExcerpts: [], runtimeModels: { getPendingWrite: () => null }, input: "", slashPool: () => [memoryCommand, { ...memoryCommand, name: "compact", allowWhileRunning: false }],
   sendController: { composerButton: (_key, action) => ready ? action() : undefined, slash: (_key, action) => ready ? action() : undefined },
   supportsBackendSlash: () => true, capabilitiesForSession: () => ({ slash: true }),
   recoverySlashCommandsForBackend: policy.recoverySlashCommandsForBackend, SLASH_COMMANDS: [],
@@ -224,6 +234,8 @@ const submit = closure("submit", {
   execServerSlash: async (key, text) => submissions.push([key, text]),
   sendChatMessage: async () => assert.fail("a memory command must not become model input"),
 });
+await submit("/active-memory off"); assert.deepEqual(submissions, []); assert.deepEqual(cleared, [], "do not send before the dropped HEIF is ready");
+imageSession.key = "session-b";
 await submit("/compact"); assert.deepEqual(submissions, []); assert.deepEqual(cleared, []);
 await submit("/active-memory off"); assert.deepEqual(submissions, [["session-a", "/active-memory off"]]); assert.deepEqual(cleared, [""]);
 ready = false;

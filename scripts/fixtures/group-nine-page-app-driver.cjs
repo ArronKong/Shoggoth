@@ -10,6 +10,7 @@ const root = process.env.SHOGGOTH_APP_RECOVERY_FIXTURE_ROOT, snapshot = path.joi
 if (process.env.SHOGGOTH_CONNECTOR_APP_ACCEPTANCE === "1") throw Object.assign(new Error("OPEN_CONNECTOR_RETIRED: the old connector acceptance scenario cannot start"), { code: "OPEN_CONNECTOR_RETIRED" });
 const connectorAcceptance = false;
 const dailyReviewAcceptance = process.env.SHOGGOTH_DAILY_REVIEW_APP_ACCEPTANCE === "1";
+const heifChat = process.env.SHOGGOTH_HEIF_CHAT_ACCEPTANCE === "1";
 assert(root.startsWith("/private/tmp/sg-model-app-restart-") && fs.realpathSync(root) === root); assert.equal(app.getAppPath(), snapshot);
 assert.equal(app.isReady(), false); assert.equal(fs.statSync(root).mode & 0o777, 0o700);
 const originalUserInfo = os.userInfo.bind(os); os.userInfo = (...args) => ({ ...originalUserInfo(...args), homedir: isolatedHome });
@@ -161,11 +162,13 @@ async function run() {
   }
   const workspace = path.join(root, "chat-workspace"); fs.mkdirSync(workspace, { mode: 0o700 });
   let secondProfile;
-  if (connectorAcceptance) {
+  if (connectorAcceptance || heifChat) {
     await requestService(paths, { token: readClientToken(paths), version: SERVICE_PROTOCOL_VERSION, method: "agent.create",
       params: { operationId: "app-fixture-second-agent", backendId: "shoggoth", name: "隔离群聊助理", defaultCwd: null, createdAt: Date.now() } });
     secondProfile = service.productStore.listAgentProfiles().find(item => item.id !== profile.id);
     assert.ok(secondProfile); secondProfile = service.productStore.putAgentProfile({ ...secondProfile, defaultModel: "fake-model" });
+  }
+  if (connectorAcceptance) {
     const result = await requestService(paths, { token: readClientToken(paths), version: SERVICE_PROTOCOL_VERSION,
       method: "cron.job.create", params: { operationId: "app-cron-create", name: "连接器隔离定时任务", enabled: false,
         profileId: profile.id, prompt: "仅隔离定时任务", workspace, schedule: { kind: "at", at: Date.now() + 60000 },
@@ -193,9 +196,9 @@ async function run() {
   assert.equal(await js("typeof require"), "undefined");
   const links = await js("Array.from(document.querySelectorAll('.nav-link')).map(a=>({href:a.getAttribute('href'),label:a.getAttribute('aria-label')||a.getAttribute('title')}))");
   assert(links.length >= 9); report.navigationInventory = links;
-  if (connectorAcceptance) {
+  if (connectorAcceptance || heifChat) {
     assert(links.every(link => !link.label?.startsWith("nav.")), "navigation labels must be translated");
-    const input = { operationId: "app-group-create", name: "连接器隔离群聊", purpose: "本地受控模型与实际群聊界面验收",
+    const input = { operationId: "app-group-create", name: heifChat ? "照片预览" : "连接器隔离群聊", purpose: "本地受控模型与实际群聊界面验收",
       members: [profile, secondProfile].map(item => ({ backendId: "shoggoth", agentId: item.agentId })) };
     const created = await js(`fetch('/__api/group-chats',{method:'POST',headers:{'content-type':'application/json'},body:${JSON.stringify(JSON.stringify(input))}}).then(async response=>({status:response.status,body:await response.json()}))`);
     assert.equal(created.status, 200, JSON.stringify(created.body));
@@ -330,15 +333,54 @@ async function run() {
     await until(async () => await js("!!document.querySelector('.chat-connector-menu input[type=checkbox]:not(:disabled)')"), "granted account discovered through real REST");
     await js("document.querySelector('.chat-connector-menu input[type=checkbox]:not(:disabled)').click();document.querySelector('.chat-connector-menu button[aria-label=\"关闭\"]').click();void 0");
   }
-  const prompt = "隔离集成验收：请回复一个确认词。";
+  const prompt = heifChat ? "请看一下这张照片。" : "隔离集成验收：请回复一个确认词。";
+  let originalPhoto;
+  const photoReady = selector => until(() => js(`(() => {
+    const image = document.querySelector(${JSON.stringify(selector)});
+    return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && image.clientWidth > 0;
+  })()`), `HEIF preview decoded: ${selector}`);
+  const capturePhoto = async (name, selector) => {
+    await js("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+    const file = path.join(root, `heif-${name}.png`);
+    const rect = selector && await js(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: Math.floor(r.x - 12), y: Math.floor(r.y - 12), width: Math.ceil(r.width + 24), height: Math.ceil(r.height + 24) };
+    })()`);
+    const image = rect ? await mainWindow.webContents.capturePage(rect) : await mainWindow.webContents.capturePage();
+    fs.writeFileSync(file, image.toPNG(), { mode: 0o600 });
+    report.screenshots.push(file);
+  };
+  const dropPhoto = (selector, name) => js(`(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(atob('${originalPhoto.toString("base64")}'), c => c.charCodeAt(0))], ${JSON.stringify(name)}));
+    document.querySelector(${JSON.stringify(selector)}).dispatchEvent(new DragEvent('drop',
+      { dataTransfer: transfer, bubbles: true, cancelable: true }));
+  })()`);
+  if (heifChat) {
+    const photo = path.join(root, "IMG_2026.HEIC");
+    require("node:child_process").execFileSync("/usr/bin/sips", ["-s", "format", "heic",
+      path.join(moduleRoot, "assets/agent-avatars/builtin/Shoggoth.jpg"), "--out", photo], { timeout: 15000 });
+    originalPhoto = fs.readFileSync(photo);
+    assert.equal(originalPhoto.toString("ascii", 4, 8), "ftyp");
+    // Finder may omit the MIME. Exercise the production drop handler with a real HEIC file.
+    await dropPhoto('.chat-conv [data-chat-composer]', "IMG_2026.HEIC");
+    await photoReady('.chat-att-row--pending img[alt="IMG_2026.HEIC"]');
+    await js("document.querySelector('[data-testid=chat-immersive-enter]').click();void 0");
+    await photoReady('[data-testid=immersive-chat] img[alt="IMG_2026.HEIC"]');
+    await capturePhoto("immersive");
+    await js(`document.querySelector('[data-testid=immersive-chat] button[aria-label="退出沉浸模式"]').click();void 0`);
+    await until(() => js("!document.querySelector('[data-testid=immersive-chat]')"), "back to chat");
+  }
   mainWindow.show(); mainWindow.focus(); app.focus({ steal: true });
   await js("document.querySelector('.chat-conv textarea').focus();void 0"); await mainWindow.webContents.insertText(prompt);
   await until(async () => await js(`document.querySelector('.chat-conv textarea')?.value===${JSON.stringify(prompt)}&&document.activeElement===document.querySelector('.chat-conv textarea')`), "real Chat input committed and focused");
   await until(async () => await js("!!document.querySelector('.chat-conv .chat-send:not(:disabled)')"), "real send enabled");
+  if (heifChat) await capturePhoto("draft", ".chat-conv [data-chat-composer]");
   await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
   // Use the actual enabled send button. Native key events depend on App focus
   // after the navigation sweep and can disappear before reaching React.
   report.chatSubmit = await js(`(()=>{const input=document.querySelector('.chat-conv textarea'),button=document.querySelector('.chat-conv .chat-send:not(:disabled)');if(input?.value!==${JSON.stringify(prompt)}||!button)throw new Error('Chat draft changed before submission');button.click();return {inputMethod:'Electron insertText',submitMethod:'production send button click',draft:${JSON.stringify(prompt)}}})()`);
+  if (heifChat) await photoReady(".chat-thread .is-user .chat-att-thumb");
   const run = await until(() => { const rows = service.productStore.listWorkRuns(); return rows.length === 1 && rows[0].status === "completed" && rows[0]; }, "actual native Chat execution completed");
   await until(async () => await js(`document.querySelector('.chat-thread')?.innerText.includes(${JSON.stringify(prompt)})&&document.querySelector('.chat-thread')?.innerText.includes('completed ')`), "real UI received native answer");
   const events = service.transcriptStore.listEvents(profile.id, chat.id);
@@ -371,7 +413,40 @@ async function run() {
     return {model:modelId,text:footer.innerText,modelHiddenByDefault:hidden,modelRevealedOnFocus:focused,shortcuts};})()`),
     "canonical Service metadata and Copy/Quote reached the real React footer");
   report.chat.responseMetadata = metadata;
+  if (heifChat) {
+    const [attachment] = user[0].content.attachments;
+    assert.equal(attachment.mimeType, "image/heic");
+    assert.equal(attachment.name, "IMG_2026.HEIC");
+    const saved = await fetch(report.origin + "/__api/inspirations/media?id=" + attachment.id);
+    assert.equal(saved.headers.get("content-type"), "image/heic");
+    assert.deepEqual(Buffer.from(await saved.arrayBuffer()), originalPhoto);
+    report.chat.heifOriginalVerified = true;
+    await photoReady(".chat-thread .is-user .chat-att-thumb");
+    await capturePhoto("sent", ".chat-thread .is-user .chat-group__stack:has(.chat-att-thumb)");
+    await js("document.querySelector('.chat-thread .is-user .chat-att-thumb').click();void 0");
+    await photoReady(".chat-lightbox__img");
+    await capturePhoto("open");
+    await js("document.querySelector('.chat-lightbox__close').click();void 0");
+    const loaded = new Promise(resolve => mainWindow.webContents.once("did-finish-load", resolve));
+    mainWindow.webContents.reload();
+    await loaded;
+    await photoReady(`.chat-thread .is-user .chat-att-thumb[src*="${attachment.id}"][src*="preview=1"]`);
+    await capturePhoto("history");
+  }
   const screenshot = path.join(root, "nine-page-chat-roundtrip.png"); fs.writeFileSync(screenshot, (await mainWindow.webContents.capturePage()).toPNG(), { mode: 0o600 }); report.screenshots.push(screenshot);
+  if (heifChat) {
+    const group = '.chat-agent[title="照片预览"]';
+    await until(() => js(`!!document.querySelector('${group}')`), "HEIF group ready");
+    await js(`document.querySelector('${group}').click();void 0`);
+    const editor = '[data-group-composer-input][contenteditable="plaintext-only"]';
+    await until(() => js(`!!document.querySelector('${editor}')`), "group draft ready");
+    await dropPhoto(editor, "IMG_2026.heif");
+    await photoReady('.chat-att-row--pending img[alt="IMG_2026.heif"][src*="preview=1"]');
+    await capturePhoto("group", "[data-chat-composer]:has([data-group-composer-input])");
+    await js(`document.querySelector('${editor}').closest('[data-chat-composer]').querySelector('.chat-send:not(:disabled)').click();void 0`);
+    await photoReady('[data-seq] img.chat-att-thumb[alt="IMG_2026.heif"][src*="preview=1"]');
+    report.group.heifSent = true;
+  }
   if (connectorAcceptance) {
     assert.deepEqual(user[0].content.connectorSelection, [connectorAccount.connectionId], "normal chat freezes the selected Connector account");
     assert.equal(user[0].content.connectorSelectionSnapshot[0].connectionId, connectorAccount.connectionId);
@@ -407,13 +482,15 @@ async function run() {
     const groupPrompt = "隔离群聊验收：请群主回复一个确认词。"; await mainWindow.webContents.insertText(groupPrompt);
     await until(async () => await js("!!document.querySelector('textarea[aria-label=\"群聊消息\"]')?.closest('.chat-composer')?.querySelector('.chat-send:not(:disabled)')"), "group send enabled");
     await js("document.querySelector('textarea[aria-label=\"群聊消息\"]').closest('.chat-composer').querySelector('.chat-send:not(:disabled)').click();void 0");
+  }
+  if (connectorAcceptance || heifChat) {
     const memberReply = await until(async () => {
       const response = await fetch(report.origin + '/__api/group-chats/messages?id=' + encodeURIComponent(report.group.id) + '&limit=100');
       const page = await response.json(); return page.messages?.find(message => message.author?.kind === 'member' && message.body?.includes('completed '));
     }, "actual native group reply persisted");
     await until(async () => await js(`document.querySelector('main.content')?.innerText.includes(${JSON.stringify(memberReply.body)})`), "actual group reply rendered in production React");
     report.group.received = true; report.group.replySequence = memberReply.seq;
-    const groupImage = path.join(root, "connector-group-roundtrip.png");
+    const groupImage = path.join(root, heifChat ? "heif-group-sent.png" : "connector-group-roundtrip.png");
     fs.writeFileSync(groupImage, (await mainWindow.webContents.capturePage()).toPNG(), { mode: 0o600 }); report.screenshots.push(groupImage);
   }
   assert.equal(report.preloadErrors.length, 0); assert.equal(report.rendererCrashes.length, 0); assert.equal(report.forbiddenRequests.length, 0);

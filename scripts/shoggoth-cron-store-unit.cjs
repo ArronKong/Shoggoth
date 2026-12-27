@@ -77,10 +77,10 @@ test("pins cron-parser as the sole Cron semantic dependency", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
   const lock = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package-lock.json"), "utf8"));
   const installed = require("cron-parser/package.json");
-  assert.equal(manifest.dependencies["cron-parser"], "5.4.0");
-  assert.equal(lock.packages[""].dependencies["cron-parser"], "5.4.0");
-  assert.equal(lock.packages["node_modules/cron-parser"].version, "5.4.0");
-  assert.equal(installed.version, "5.4.0");
+  assert.equal(manifest.dependencies["cron-parser"], "5.10.1");
+  assert.equal(lock.packages[""].dependencies["cron-parser"], "5.10.1");
+  assert.equal(lock.packages["node_modules/cron-parser"].version, "5.10.1");
+  assert.equal(installed.version, "5.10.1");
   assert.equal(MIN_EVERY_INTERVAL_MS, 60_000);
   assert.equal(NATIVE_CRON_STORE_VERSION, 3);
   assert.ok(IDEMPOTENCY_WINDOW_MS / MIN_EVERY_INTERVAL_MS < DEFAULT_CAPACITIES.operations);
@@ -718,7 +718,7 @@ test("write error probes ignore accessor/Proxy traps and never leak raw messages
   })
 ));
 
-test("strict v1 migration backs up once and writes v3 with legacy operation replay", () => (
+test("retired v1 and v2 stores reject writes without rewriting bytes, valid v3 still replays operations", () => (
   withRoot((paths) => {
     const seed = createStore(paths).open();
     const create = createInput();
@@ -732,47 +732,48 @@ test("strict v1 migration backs up once and writes v3 with legacy operation repl
     const updated = seed.updateJob(legacyUpdate);
     seed.close();
     const filePath = path.join(paths.stateDir, "native-cron.json");
-    const legacy = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    legacy.version = 1; delete legacy.tombstones;
-    const legacyRevision = legacy.revision;
-    fs.writeFileSync(filePath, `${JSON.stringify(legacy)}\n`, { mode: 0o600 });
-
-    let writes = 0;
-    const migrated = createStore(paths, {
-      atomicWrite(target, serialized) {
-        writes += 1;
-        fs.writeFileSync(target, serialized, { mode: 0o600 });
-      },
-    }).open();
-    assert.equal(writes, 2, "immutable backup and migrated authority are separate writes");
-    assert.deepEqual(JSON.parse(fs.readFileSync(filePath + ".pre-v3", "utf8")), legacy);
-    const persisted = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    assert.equal(persisted.version, 3);
-    assert.equal(persisted.revision, legacyRevision + 1);
-    assert.deepEqual(migrated.updateJob(legacyUpdate), updated);
-    migrated.close();
+    const original = fs.readFileSync(filePath);
+    for (const version of [1, 2]) {
+      const legacy = JSON.parse(original);
+      legacy.version = version; delete legacy.tombstones;
+      const bytes = Buffer.from(`${JSON.stringify(legacy)}\n`);
+      fs.writeFileSync(filePath, bytes, { mode: 0o600 });
+      let writes = 0;
+      const incompatible = createStore(paths, { atomicWrite() { writes++; } });
+      expectCode("CRON_STORE_CORRUPT", () => incompatible.open());
+      assert.equal(incompatible.opened, false);
+      assert.equal(writes, 0);
+      assert.deepEqual(fs.readFileSync(filePath), bytes);
+      assert.equal(fs.existsSync(filePath + ".pre-v3"), false);
+    }
+    fs.writeFileSync(filePath, original, { mode: 0o600 });
+    const recovered = createStore(paths).open();
+    assert.deepEqual(recovered.updateJob(legacyUpdate), updated);
+    recovered.close();
   })
 ));
 
-test("failed v1 migration leaves original bytes intact and releases the writer lease", () => (
+test("failed v3 window refresh leaves original bytes intact and releases the writer lease", () => (
   withRoot((paths) => {
     const seed = createStore(paths).open();
     seed.createJob(createInput());
     seed.close();
     const filePath = path.join(paths.stateDir, "native-cron.json");
-    const legacy = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    legacy.version = 1; delete legacy.tombstones;
-    const originalBytes = Buffer.from(`${JSON.stringify(legacy)}\n`);
-    fs.writeFileSync(filePath, originalBytes, { mode: 0o600 });
-
+    const originalBytes = fs.readFileSync(filePath);
+    const now = () => BASE_TIME + IDEMPOTENCY_WINDOW_MS + 1;
     const failed = createStore(paths, {
-      atomicWrite() { throw new Error("migration write failed"); },
+      now,
+      atomicWrite() { throw new Error("refresh write failed"); },
     });
     expectCode("CRON_WRITE_FAILED", () => failed.open());
     assert.deepEqual(fs.readFileSync(filePath), originalBytes);
     assert.equal(failed.opened, false);
-    const recovered = createStore(paths).open();
-    assert.equal(JSON.parse(fs.readFileSync(filePath, "utf8")).version, 3);
+    const recovered = createStore(paths, { now }).open();
+    const refreshed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    assert.equal(refreshed.version, 3);
+    assert.equal(refreshed.revision, JSON.parse(originalBytes).revision + 1);
+    assert.equal(Object.keys(refreshed.operations).length, 0);
+    assert.equal(recovered.listJobs().length, 1);
     recovered.close();
   })
 ));

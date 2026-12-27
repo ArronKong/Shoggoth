@@ -32,7 +32,8 @@ export function observeAgentService(
   // An enabled but unloaded job can be a crash and must still report a fault.
   const intentionallyStopped = background?.supported === true
     && background.enabled === false && background.needsRepair === false;
-  const unavailableHere = previous.wasHealthy === null && background?.supported === false
+  // An initial transport failure can precede the first authoritative platform status.
+  const unavailableHere = !previous.hasBeenHealthy && background?.supported === false
     && (background.reason === "unsupported-platform" || background.reason === "unstable-install-location");
   if (intentionallyStopped || unavailableHere) {
     return { state: INITIAL_AGENT_SERVICE_RESTART_STATE, notice: null };

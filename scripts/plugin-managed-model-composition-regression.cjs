@@ -65,6 +65,13 @@ const safeSpec = () => normalizeModelChangeRequest({ providerKey: "local", model
 async function fixture(options = {}) {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sg-managed-model-composition-"));
   activeRoots.add(temporaryRoot);
+  const resourcesPath = options.packaged ? path.join(temporaryRoot, "Resources") : path.join(ROOT, "resources");
+  const adapters = path.join(resourcesPath, "external-plugin-adapters");
+  const manifest = path.join(adapters, "openclaw", "mcp-tools.json");
+  if (options.packaged) {
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, "resources/external-plugin-adapters/openclaw/mcp-tools.json"), manifest);
+  }
   const config = { gatewayUrl: "ws://127.0.0.1:9", token: "fixture-unusable-token", openclawPluginHostMode: "managed", disabledBackends: [] };
   const modelConfig = { models: { providers: { local: { baseUrl: "http://127.0.0.1:9", api: "openai-completions", models: [] } } }, agents: { defaults: {} } };
   const events = [], brands = new WeakSet(), rawRecords = [];
@@ -128,8 +135,9 @@ async function fixture(options = {}) {
     },
   };
   const sandbox = {
-    path, crypto, process, __dirname: path.join(ROOT, "app"),
-    app: { isPackaged: false, getPath: name => { assert.equal(name, "userData"); return temporaryRoot; } },
+    path, crypto, process: options.packaged ? { resourcesPath } : process,
+    __dirname: options.packaged ? path.join(resourcesPath, "app.asar", "app") : path.join(ROOT, "app"),
+    app: { isPackaged: !!options.packaged, getPath: name => { assert.equal(name, "userData"); return temporaryRoot; } },
     shoggothServicePaths: { stateDir: temporaryRoot, runtimeDir: temporaryRoot,
       socketPath: path.join(temporaryRoot, "credential-fixture.sock"), tokenPath: path.join(temporaryRoot, "credential-fixture-token") },
     readConfig: () => config,
@@ -145,8 +153,15 @@ async function fixture(options = {}) {
     createOpenClawRuntimeApply, createOpenClawModelChange, createManagedOpenClawModelApply,
     require: name => {
       if (name === "./agent-service/external-host-pairing") return { ensureCredential: () => events.push({ kind: "credential-boundary-not-executed" }) };
-      if (name === "../resources/external-plugin-adapters/openclaw/mcp-tools.json") return require("../resources/external-plugin-adapters/openclaw/mcp-tools.json");
-      if (name === "./managed-openclaw-host-client") return { createManagedOpenClawHostClient: () => { createCount++; return client; } };
+      if (name === manifest) return require(manifest);
+      if (name === "./managed-openclaw-host-client") return { createManagedOpenClawHostClient: input => {
+        assert.equal(input.adapterResourcesRoot, adapters);
+        assert.deepEqual(Array.from(input.gatewayConfiguration.tools.alsoAllow), [
+          ...require(manifest).tools.map(tool => tool.name),
+          "shoggoth_capability_search", "shoggoth_skill_read", "shoggoth_skill_file_read",
+        ]);
+        createCount++; return client;
+      } };
       throw new Error(`unanticipated desktop composition import ${name}`);
     },
   };
@@ -185,7 +200,7 @@ async function fixture(options = {}) {
 const groups = [];
 const test = (name, run) => groups.push({ name, run });
 test("actual own model withdrawal preserves Core scope through one write and exact finish", async () => {
-  const f = await fixture();
+  const f = await fixture({ packaged: true });
   try {
     const spec = safeSpec(), context = await f.context(spec, "own-model-transaction");
     const first = f.events.length, before = f.backend._connectionGeneration;

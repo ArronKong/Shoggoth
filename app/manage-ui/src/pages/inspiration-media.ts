@@ -24,6 +24,7 @@ const FILE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg'
   mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', ...INSPIRATION_DOCUMENT_TYPES };
 export const INSPIRATION_MEDIA_ACCEPT = '*/*';
 export const inspirationMediaUrl = (id: string, preview = false, local = false) => `/__api/inspirations/media?id=${encodeURIComponent(id)}${preview ? '&preview=1' : ''}${local ? '&local=1' : ''}`;
+export const isHeifImage = (mime: string) => mime === 'image/heic' || mime === 'image/heif';
 export const normalizeMediaType = (type: string, name = '') => {
   const mime = type.split(';')[0].toLowerCase();
   const extension = name.split('.').pop()?.toLowerCase() || '';

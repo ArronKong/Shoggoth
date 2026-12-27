@@ -7,11 +7,38 @@ const { isUiActionSubmission } = require("./ui-input-provenance");
 const { isBorrowedMemoryDerived, isReferentialMemoryRequest } = require("./shoggoth-memory/borrowed-memory-provenance.cjs");
 const { memoryOperationId } = require("./conversation-memory-service");
 const NAMESPACE = "host-memory-commands-v1";
+const CORRECTION_EVENT = Symbol("host-memory-correction");
 const hash = value => crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const normalized = value => value.normalize("NFKC").trim().replace(/\s+/gu, " ");
 const fail = (code, text) => { throw serviceError(code, text); };
 const quote = String.raw`(?:"([^"\n]+)"|“([^”\n]+)”|「([^」\n]+)」)`;
 const textOf = match => match.slice(1).find(value => value !== undefined);
+const matchesTarget = (item, target) => target.startsWith("id:")
+  ? item.id === target.slice(3) : normalized(item.content) === normalized(target);
+const correctionPattern = new RegExp(String.raw`^\s*(?:(?:请)?(?:更正|修改)记忆\s*[：:]?\s*|(?:please\s+)?correct memory\s*:\s*|/memory\s+correct\s+)${quote}\s*(?:为|改为|to|=>)\s*${quote}[。.!！]?\s*$`, "diu");
+function parseCorrection(text) {
+  const match = correctionPattern.exec(text);
+  if (!match) return null;
+  // A replacement may also occur in the old value. Take the second quoted
+  // group's UTF-16 range from the original message, before normalization.
+  const index = match.findIndex((part, i) => i >= 4 && part !== undefined);
+  const content = match[index], start = match.indices[index][0] + content.length - content.trimStart().length;
+  return { target: textOf(match.slice(0, 4)), content, start };
+}
+
+// Only the Host can attach this in-process proof. Never infer edit authority
+// from a model's supersedes argument or a quoted command in another turn.
+function hostCorrectionEvent(input, item, prior) {
+  const eventId = input[CORRECTION_EVENT];
+  if (!eventId) return null;
+  const intent = parseCorrection(input.sourceQuote);
+  if (!intent || intent.content.trim() !== item.content
+    || !prior?.content || !matchesTarget(prior, intent.target)
+    || prior.validFrom !== item.validFrom || prior.validUntil !== item.validUntil) {
+    fail("MEMORY_CONFLICT_INVALID", "更正内容、目标或有效期已变化");
+  }
+  return { id: eventId, start: intent.start };
+}
 
 // Deliberately bounded grammar. A quote, question, document or model output
 // cannot become write authority. Unclear targets produce a local clarification.
@@ -20,8 +47,8 @@ function parseHostMemoryCommand(text) {
   const value = text.trim();
   let match = /^(?:(?:请)?(?:记住|记下|保存记忆)\s*[：:]\s*|(?:please\s+)?remember\s*:\s*|\/memory\s+(?:save|remember)\s+)(.+)$/iu.exec(value);
   if (match) return { action: "save", content: match[1].trim(), language: /[\u3400-\u9fff]/u.test(value) ? "zh" : "en" };
-  match = new RegExp(String.raw`^(?:(?:请)?(?:更正|修改)记忆\s*[：:]?\s*|(?:please\s+)?correct memory\s*:\s*|/memory\s+correct\s+)${quote}\s*(?:为|改为|to|=>)\s*${quote}[。.!！]?$`, "iu").exec(value);
-  if (match) return { action: "correct", target: textOf(match.slice(0, 4)), content: match.slice(4).find(value => value !== undefined), language: /[\u3400-\u9fff]/u.test(value) ? "zh" : "en" };
+  const correction = parseCorrection(text);
+  if (correction) return { action: "correct", target: correction.target, content: correction.content, language: /[\u3400-\u9fff]/u.test(value) ? "zh" : "en" };
   match = /^(?:(?:请)?(?:忘记|遗忘|删除记忆)\s*[：:]\s*|(?:please\s+)?forget\s*:\s*|\/memory\s+forget\s+)(.*)$/iu.exec(value);
   if (match) {
     const target = new RegExp(String.raw`^${quote}[。.!！]?$`, "u").exec(match[1].trim());
@@ -100,7 +127,7 @@ class HostMemoryCommands {
       && (intent.action !== "correct" || intent.content?.trim() && Buffer.byteLength(intent.content) <= 8192)) {
       const targets = this.memory.store.list(run.profileId, { status: "active" }).filter(item =>
         this.memory.visible(item, { workspace: run.workspace, maxSensitivity: "private" })
-        && (intent.target.startsWith("id:") ? item.id === intent.target.slice(3) : normalized(item.content) === normalized(intent.target)));
+        && matchesTarget(item, intent.target));
       if (targets.length === 1) {
         const item = targets[0];
         receipt.args = { expectedRevision: this.memory.store.getRevision(run.profileId), sourceQuote: command.prompt,
@@ -124,12 +151,18 @@ class HostMemoryCommands {
     if (receipt.args) {
       const name = receipt.action === "forget" ? "memory_forget" : "memory_save";
       const binding = this.conversation.bind(name, receipt.args, run);
-      const result = await this.conversation.write(name, run.profileId, receipt.args,
+      const args = receipt.action === "correct" ? { ...receipt.args, [CORRECTION_EVENT]: scope.source.id } : receipt.args;
+      const result = await this.conversation.write(name, run.profileId, args,
         { operationId: `host-${command.operationId}`, binding, assertCurrent: scope.check });
       scope.check();
       if (name === "memory_save" && !result.saved) text = /[\u3400-\u9fff]/u.test(command.prompt)
         ? "该操作已有记录，但对应记忆已撤回或尚未确认，没有重新保存。"
         : "This operation already exists, but its memory is withdrawn or unconfirmed; it was not saved again.";
+      if (receipt.action === "correct" && result.saved && result.item?.supersedes !== args.supersedes) {
+        text = /[\u3400-\u9fff]/u.test(command.prompt)
+          ? "新内容已单独保存，原记忆仍保留。"
+          : "Saved the new information separately and kept the original memory.";
+      }
       if (name === "memory_save" && result.item?.id !== memoryOperationId(run.profileId, `host-${command.operationId}`)
         && result.saved !== true) fail("MEMORY_COMMAND_STATE_INVALID", "记忆操作结果不可确认");
     }
@@ -139,4 +172,4 @@ class HostMemoryCommands {
   }
 }
 
-module.exports = { HostMemoryCommands, parseHostMemoryCommand };
+module.exports = { HostMemoryCommands, parseHostMemoryCommand, hostCorrectionEvent };

@@ -281,6 +281,14 @@ async function run() {
       assert.equal(secondContext[kind.toLowerCase()]?.trim(), content);
       assert.ok(!firstContext[kind.toLowerCase()]?.includes(content));
     }
+    const { createVoiceContext } = require("../app/desktop-companion-context");
+    const voice = createVoiceContext(secondContext).instructions;
+    assert.ok(voice.includes(testProfile.USER));
+    assert.doesNotMatch(voice, /shoggoth-memory-entry|# User/);
+    assert.ok(!createVoiceContext(firstContext).instructions.includes(testProfile.USER));
+    await assert.rejects(backend._call("companion.voicePreferences", {
+      profileId: second.profileId, agentId: second.agentId, sessionKey: chat.sessionKey,
+    }, { signal: new AbortController().signal }), { code: "COMPANION_STALE" });
     assert.deepEqual(secondContext.history, []);
     const firstHistory = firstContext.history;
     assert.ok(firstHistory.some(row => row.role === "assistant"));

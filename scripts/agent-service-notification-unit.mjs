@@ -118,6 +118,10 @@ for (const reason of ["unsupported-platform", "unstable-install-location"]) {
   sample = observe(initial, offline, { supported: false, reason }, 0);
   assert.equal(observe(sample.state, offline, { supported: false, reason }, 60_000).notice, null,
     "An initially unsupported environment must stay silent");
+  const failedRead = observe(initial, null, undefined, 0);
+  const unsupported = observe(failedRead.state, offline, { supported: false, reason }, 60_000);
+  assert.equal(unsupported.notice, null, "A failed first probe must not turn an unsupported install into an outage");
+  assert.equal(unsupported.state.recoveringNotified, false);
 }
 sample = observe(initial, offline, { supported: false, reason: "status-unavailable" }, 0);
 assert.equal(observe(sample.state, offline, { supported: false, reason: "status-unavailable" }, 45_000).notice,
@@ -131,7 +135,12 @@ const { create, act } = require("react-test-renderer");
 const notices = [], intervals = new Map(), listeners = new Map();
 let response = { service: healthy, background }, rejectRequest = false, pending = null;
 let pathname = "/settings", calls = 0, timerId = 0;
-const toast = { error: key => notices.push({ type: "error", key }), info: key => notices.push({ type: "info", key }) };
+const activeErrors = new Set();
+const toast = {
+  error: (key, options) => { activeErrors.add(options?.persistentId); notices.push({ type: "error", key }); },
+  close: id => activeErrors.delete(id),
+  info: key => notices.push({ type: "info", key }),
+};
 const t = key => key;
 const doc = {
   visibilityState: "visible",
@@ -140,7 +149,7 @@ const doc = {
 };
 const localRequire = name => {
   if (name === "react") return { ...React, lazy: () => () => null };
-  if (name === "react-router-dom") return { useLocation: () => ({ pathname, search: "" }),
+  if (name === "react-router-dom") return { useLocation: () => ({ pathname, search: "" }), useNavigate: () => () => {},
     NavLink: () => null, Navigate: () => null, Route: () => null, Routes: () => null };
   if (name === "react-i18next") return { useTranslation: () => ({ t }) };
   if (name.endsWith("/components/ui")) return { useToast: () => toast };
@@ -205,8 +214,10 @@ pathname = "/dashboard";
 await settle(() => renderer.update(React.createElement(App)));
 await poll();
 assert.equal(notices.length, 1, "Polling and route changes must not duplicate the outage");
+assert.deepEqual([...activeErrors], ["agent-service-outage"]);
 response = { service: healthy, background };
 await poll();
+assert.equal(activeErrors.size, 0, "Recovery without a restart also removes the persistent error");
 rejectRequest = true;
 await poll();
 assert.equal(notices.length, 1, "A new failed read must receive its own verification window");
@@ -218,6 +229,7 @@ rejectRequest = false;
 response = { service: { ...healthy, startedAt: 200 }, background };
 await poll();
 assert.deepEqual(notices[2], { type: "info", key: "common.agentServiceRestarted" });
+assert.equal(activeErrors.size, 0);
 
 doc.visibilityState = "hidden";
 response = { service: offline, background: unloadedBackground };
@@ -227,6 +239,9 @@ assert.equal(calls, beforeHidden, "Hidden windows must not consume the notificat
 doc.visibilityState = "visible";
 await settle(() => listeners.get("visibilitychange")());
 assert.equal(notices.length, 4, "Returning to the window must immediately check service health");
+response = { service: offline, background: { ...background, enabled: false, loaded: false } };
+await poll();
+assert.equal(activeErrors.size, 0, "An intentional stop clears a previous outage");
 
 response = { service: healthy, background };
 await poll();

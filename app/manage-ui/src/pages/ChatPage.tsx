@@ -64,7 +64,7 @@ import AgentAvatarView from "../components/AgentAvatar";
 import { batchAttachmentReads, imgCacheKey, putImages, getImages, fileCacheKey, putFiles, getFiles, getOperationAttachments, putOperationAttachments } from "../lib/imageCache";
 import { chatSelectionAt, pastedChatAttachment, desktopChatClipboard, writeChatClipboard, type ChatClipboardAttachment } from "../lib/chatClipboard";
 import type { InspirationAttachment } from "../types";
-import { normalizeMediaType } from "./inspiration-media";
+import { isHeifImage, normalizeMediaType } from "./inspiration-media";
 import {
   clearCachedChatHistoryExcept,
   deleteCachedChatHistory,
@@ -284,6 +284,7 @@ import {
   searchGlobalChats,
   updateSessionBoard,
   reconnectAgent,
+  previewHeifDraft,
   revealAttachment,
   revealPath,
   locateManagedAgentFile,
@@ -857,6 +858,15 @@ const OPENCLAW_MEDIA_PLACEHOLDER = "[User sent media without caption]";
 // 重载后回落成 chip —— 预览很好，但不值得为它塞爆浏览器存储配额。
 const FILE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const MEDIA_METADATA_TIMEOUT_MS = 2_000;
+
+function readAttachmentUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
 
 function readBrowserMediaMetadata(file: File, kind: ChatAttachment["kind"]): Promise<Pick<ChatAttachment, "durationMs" | "width" | "height">> {
   if ((kind !== "audio" && kind !== "video") || !URL?.createObjectURL) return Promise.resolve({});
@@ -2668,7 +2678,7 @@ function continuationMessageReference(message: ChatMsg | undefined, partIndex?: 
 
 function messageImage(message: ChatMsg, preview: string, index: number): MessageAttachment {
   const item = (message.nativeAttachments ?? message.retryAttachments)?.filter(item => !item.kind || item.kind === "image")[index];
-  const original = item && (item.dataUrl === preview || item.dataUrl.startsWith("/") && `${item.dataUrl}&preview=1` === preview) ? item : undefined;
+  const original = item && (item.dataUrl === preview || item.previewUrl === preview) ? item : undefined;
   const extension = /^data:image\/([a-z0-9]+)[;,]/i.exec(preview)?.[1] ?? "png";
   return { kind: "image", name: original?.name ?? `image.${extension}`, src: original?.dataUrl ?? preview, preview, original };
 }
@@ -4642,6 +4652,10 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
   // Learned xhigh support keyed by `provider:model` (see the probe effect below).
   const [xhighOk, setXhighOk] = useState<Record<string, boolean>>({});
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  // A drop can take longer than typing Enter. Keep only that conversation's
+  // draft back until its HEIF originals and display previews are both ready.
+  const [preparingImages, setPreparingImages] = useState<Map<string, string>>(() => new Map());
+  const preparingImage = (key?: string | null) => !!key && Array.from(preparingImages.values()).includes(key);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const attachmentDraftsRef = useRef<Map<string, ChatAttachment[]>>(new Map());
@@ -5102,7 +5116,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
         const exact = operations[index];
         if (exact?.length) {
           m.retryAttachments = exact;
-          m.images = exact.filter(item => !item.kind || item.kind === "image").map(item => item.dataUrl);
+          m.images = exact.filter(item => !item.kind || item.kind === "image").map(item => item.previewUrl ?? item.dataUrl);
           m.files = exact.filter(item => item.kind && item.kind !== "image").map(item => ({
             name: item.name, kind: item.kind || "file", src: item.dataUrl, mimeType: item.mimeType,
             sizeBytes: item.sizeBytes, durationMs: item.durationMs, width: item.width, height: item.height,
@@ -8074,7 +8088,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
     // R20; the gateway already honors main's entry model on a plain chat.send.)
 
     // 本地气泡缩略/缓存只针对图片；PDF/文件走 files chip。
-    const imgs = atts.filter((a) => !a.kind || a.kind === "image").map((a) => a.dataUrl);
+    const imgs = atts.filter((a) => !a.kind || a.kind === "image").map((a) => a.previewUrl ?? a.dataUrl);
     const nonImageAtts = atts.filter((a) => a.kind && a.kind !== "image" && a.mimeType !== PAGE_QUOTE_MIME_TYPE);
     const previousMessages = settlePendingAssistant(messagesRef.current, liveTimelinesRef.current.get(key)?.steps);
     interactiveRunsRef.current.add(key);
@@ -8919,6 +8933,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
     const key = activeKeyRef.current;
     // 第一条可执行逻辑就是 readiness 门禁：拒绝时草稿、引用、附件、历史和队列均不动。
     if (!sendController.composerButton(key, () => true)) return;
+    if (preparingImage(key)) return;
     if (attachments.length && key
       && !supportsBackendAttachments(backendOfSession(key), capabilitiesForSession(key))) {
       const name = attachments[0]?.name ?? "";
@@ -9878,7 +9893,8 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
     if ("id" in picked) { appendReference(picked); return; }
     const file = picked;
     const atts: ChatCapabilities["attachments"] = caps?.attachments ?? (supportsBackendAttachments(backend, undefined) ? { image: {} } : {});
-    const normalizedType = backend === "shoggoth" ? normalizeMediaType(file.type, file.name) : "application/octet-stream";
+    const normalizedType = backend === "shoggoth" || /\.hei[cf]$/i.test(file.name)
+      ? normalizeMediaType(file.type, file.name) : "application/octet-stream";
     const mimeType = normalizedType !== "application/octet-stream" ? normalizedType : file.type || normalizedType;
     const kind: ChatAttachment["kind"] = mimeType.startsWith("image/")
       ? "image"
@@ -9928,20 +9944,33 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
       referenceInstead(showBatchLimit);
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || "");
-      if (dataUrl) {
-        const mediaMetadata = await readBrowserMediaMetadata(file, kind);
-        if (activeKeyRef.current !== targetKey) return;
-        if (exceedsBatch(file.size)) {
-          referenceInstead(showBatchLimit);
-          return;
-        }
-        append({ id: crypto.randomUUID(), dataUrl, mimeType, name: file.name, kind, sizeBytes: file.size, ...mediaMetadata });
+    const id = crypto.randomUUID();
+    const heif = isHeifImage(mimeType);
+    if (heif) setPreparingImages(current => new Map(current).set(id, targetKey));
+    void Promise.all([
+      readAttachmentUrl(file),
+      heif ? previewHeifDraft(file, mimeType).then(readAttachmentUrl) : undefined,
+      readBrowserMediaMetadata(file, kind),
+    ]).then(([dataUrl, previewUrl, mediaMetadata]) => {
+      if (activeKeyRef.current !== targetKey) return;
+      if (exceedsBatch(file.size)) {
+        referenceInstead(showBatchLimit);
+        return;
       }
-    };
-    reader.readAsDataURL(file);
+      append({ id, dataUrl, ...(previewUrl ? { previewUrl } : {}), mimeType, name: file.name, kind,
+        sizeBytes: file.size, ...mediaMetadata });
+    }, () => {
+      if (activeKeyRef.current !== targetKey) return;
+      const notice = { text: t("chat.localAttachmentUnavailable", { name: file.name }), kind: "error" as const };
+      setToast(notice);
+      setTimeout(() => setToast(current => current === notice ? null : current), 3200);
+    }).finally(() => {
+      if (heif) setPreparingImages(current => {
+        const next = new Map(current);
+        next.delete(id);
+        return next;
+      });
+    });
   };
   const onPickFiles = (files: FileList | null) => {
     if (files) Array.from(files).forEach(addFile);
@@ -10615,7 +10644,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
       });
     }
   };
-  const activeSendReady = sendController.canSend(active?.key);
+  const activeSendReady = sendController.canSend(active?.key) && !preparingImage(active?.key);
   const writerHintKey = active?.source === "codex-desktop" ? codexDesktopWriterHintKey(active.codexDesktopWriter) : null;
   const activeWriterHint = writerHintKey ? t(writerHintKey) : null;
   const activeRecoveryRequired = activeGroupId ? recoveryBackends.has(GROUP_NATIVE_BACKEND_ID)
@@ -13103,7 +13132,7 @@ function ChatPageApp({ serviceNeedsApplicationsFolder, companion, pinnedReport }
                       }
                     >
                       {!a.kind || a.kind === "image" ? (
-                        <img src={a.nativeRef?.local ? `${a.dataUrl}&preview=1` : a.dataUrl} alt={a.name} />
+                        <img src={a.previewUrl ?? a.dataUrl} alt={a.name} />
                       ) : a.kind === "video" ? (
                         // 待发区也给视频真预览（首帧），而不是一个看不出内容的文件名。
                         <video src={a.dataUrl} title={a.name} preload="metadata" muted playsInline />

@@ -192,6 +192,57 @@ function interruptReplacement(target, content, renamed) {
   throw new Error("interrupted replacement");
 }
 
+for (const [phase, renamed] of [["before rename", false], ["after rename", true], ["foreign backup", true], ["external edit", false]]) {
+  test("first profile conversion retires USER.md safely: " + phase, async t => {
+    const f = fixture(t), target = f.file("USER"), backup = target + ".backup-12345-0123456789abcdef";
+    const fact = "我喜欢浅色背景。";
+    const old = await f.start("zh-CN");
+    await old.propose({ profileId, scope: "user", content: fact, classification: "explicit", sourceRefs: ["user-edit:test"] });
+    const original = f.read("USER");
+    const save = ProfileLedger.prototype.backup;
+    const fault = t.mock.method(ProfileLedger.prototype, "backup", function(id, body) {
+      save.call(this, id, body);
+      // The second backup check runs after the shared document is durable.
+      if (this.fenced && id === profileId) interruptReplacement(target, "# User\n\n", renamed);
+    });
+    await assert.rejects(f.start("en", { shared: true }), /interrupted replacement/u);
+    fault.mock.restore();
+    await f.close();
+    assert.equal(fs.readFileSync(backup, "utf8"), original);
+    if (phase === "foreign backup" || phase === "external edit") {
+      const edited = renamed ? backup : target;
+      fs.writeFileSync(edited, "independent edit");
+      await assert.rejects(f.start("en", { shared: true }), { code: "MEMORY_REVISION_CONFLICT" });
+      assert.equal(fs.readFileSync(edited, "utf8"), "independent edit");
+      return;
+    }
+    const engine = await f.start("en", { shared: true });
+    assert.equal(fs.existsSync(backup), false);
+    assert.equal(fs.existsSync(target + ".tmp"), false);
+    assert.equal(f.read("USER"), "# User\n\n");
+    assert.equal(engine.cognition.owner().pending, null);
+    assert.equal(engine.cognition.revision, 1);
+    assert.deepEqual(engine.cognition.records.map(r => r.content), [fact]);
+    assert.equal(engine.cognition.summary().pending, 1);
+  });
+}
+
+test("first profile conversion preserves a USER.md edit between validation and replacement", async t => {
+  const f = fixture(t), target = f.file("USER");
+  await f.start("en");
+  fs.writeFileSync(target, "# User\n\nI prefer drawings.\n");
+  const open = fs.openSync, edit = "# User\n\nI prefer short notes instead.\n";
+  const fault = t.mock.method(fs, "openSync", function(file, ...args) {
+    if (file === target + ".tmp") fs.writeFileSync(target, edit);
+    return open.call(this, file, ...args);
+  });
+  await assert.rejects(f.start("en", { shared: true }), { code: "PRIVATE_FILE_COMPARE_FAILED" });
+  fault.mock.restore();
+  assert.equal(f.read("USER"), edit);
+  await assert.rejects(f.start("en", { shared: true }), { code: "MEMORY_REVISION_CONFLICT" });
+  assert.equal(f.read("USER"), edit);
+});
+
 for (const [kind, renamed, foreign] of [["USER", false], ["MEMORY", true], ["USER", true, true]]) {
   test("recover pending " + kind + " " + (renamed ? "after" : "before") + " rename" + (foreign ? " with unrelated backup" : ""), async t => {
     const f = fixture(t), target = f.file(kind);

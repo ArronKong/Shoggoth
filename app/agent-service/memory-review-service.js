@@ -309,6 +309,9 @@ class MemoryReviewService {
     const assertCurrent = () => {
       signal?.throwIfAborted();
       proof?.read(view => this.memory.withSuppliedReadView(profileId, view, checkRows));
+      if (known.slice(0, references.length).some(item => item.sharedUser && !this.memory.cognition?.reviewReference(item))) {
+        throw serviceError("MEMORY_SOURCE_REVOKED", "复盘的资料来源已变化");
+      }
     };
     const messages = rows.map(row => reviewMessage(row, datedDay(this.memory.sessionCapture.day(profileId, row.occurredAt).day)));
     const references = [];
@@ -389,7 +392,8 @@ class MemoryReviewService {
     return this.memory.store.list(profileId, { status: "active" })
       .filter(item => !String(item.memoryPath || "").startsWith("memory/")
         && (["user", "agent"].includes(item.scope) || ["project", "workspace"].includes(item.scope) && matchesWorkspace(item, workspace))
-        && (!item.sharedUser || this.memory.visible(item, { workspace, maxSensitivity: "normal" }))
+        && (!item.sharedUser || (this.memory.cognition?.reviewReference(item)
+          && this.memory.visible(item, { workspace, maxSensitivity: "normal" })))
         && this.memory.recallPolicy.isMemoryVisible(profileId, item))
       .map((item, index) => ({ item, index, overlap: [...lexicalTerms(item.content)].filter(term => terms.has(term)).length }))
       .sort((a, b) => b.overlap - a.overlap || b.index - a.index)

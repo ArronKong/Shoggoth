@@ -4042,7 +4042,10 @@ class ShoggothBackend extends AgentBackend {
       || this._isCompanionDisabled(chat.target)) throw safeError({ code: "COMPANION_STALE" });
     const document = kind => this._call("harness.definition.read", { profileId, kind, revision: null }, { signal });
     const [identity, soul, user, memory, background] = await Promise.all([
-      document("IDENTITY"), document("SOUL"), document("USER").catch(() => null), document("MEMORY").catch(() => null),
+      document("IDENTITY"), document("SOUL"),
+      // Never fall back to the editable shared document on older services.
+      this._call("companion.voicePreferences", { profileId, agentId, sessionKey }, { signal }).catch(() => null),
+      document("MEMORY").catch(() => null),
       this._call("background.task.list", { sessionKey }, { signal }).catch(() => null),
     ]);
     check();

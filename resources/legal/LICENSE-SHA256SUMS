@@ -28,7 +28,7 @@ de4d1f2d2ad5ad0cfd1657a106476b31cb5db5ef9d1ff842b237c0c81f0c8a23  licenses/npm/a
 8e4aa1aef825c37d6f74d4b867dccb7b059b66c75ecdedc74834e2f403568a27  licenses/npm/boolean@3.2.0/LICENSE.txt
 3f13dd7700ec33a0af7df671aa19452b3a3d9034f16621d72544d6a2821624a1  licenses/npm/builder-util-runtime@9.7.0/LICENSE
 fe9538ec27e7fb9bfbcc05c97bc5087a2a25a7caf4ad7e6bc99fbcbf1a37e6ce  licenses/npm/cookie@1.1.1/LICENSE
-7eba1c8774e8bcb77356bafc70ac9de8383e7592bb79ab979130ab757d40f53d  licenses/npm/cron-parser@5.4.0/LICENSE
+7eba1c8774e8bcb77356bafc70ac9de8383e7592bb79ab979130ab757d40f53d  licenses/npm/cron-parser@5.10.1/LICENSE
 aaa78451b6fecd1b9c4594c796c133c0e90cad100372ff8bc6de615e9ef9adf1  licenses/npm/cross-spawn@7.1.2/LICENSE
 11d55bd4541c75ee7879547ac49089c489163dae49551389713c3d026cab383e  licenses/npm/csstype@3.2.3/LICENSE
 23eb8602cd5902bcfca56b23aa08e8672a809f5a12eaf8bb56abfa9d44e1a4fd  licenses/npm/debug@4.4.3/LICENSE

@@ -63,3 +63,19 @@ test("attachments cannot fall back to a default application when Finder is unava
     assert.equal(response.status, 501);
   }
 });
+
+test("HEIF draft previews require same-origin image bytes and never expose file paths", async t => {
+  const server = await startStaticServer(0, { registry: {} });
+  t.after(() => server.close());
+  const url = server.url + "/__api/host/heif-preview";
+  const post = (body, type, origin) => fetch(url, { method: "POST", body,
+    headers: { "Content-Type": type, ...(origin ? { Origin: origin } : {}) } });
+  assert.equal((await fetch(url)).status, 405);
+  assert.equal((await post("ignored", "image/heic")).status, 403);
+  assert.equal((await post("ignored", "image/heif", "https://example.com")).status, 403);
+  assert.equal((await post("ignored", "image/jpeg", server.url)).status, 415);
+  assert.equal((await post("/tmp/example.HEIC", "image/heic", server.url)).status, 400);
+  const corrupt = await post(Buffer.from("000000186674797068656963", "hex"), "image/heif", server.url);
+  assert.equal(corrupt.status, 422);
+  assert.deepEqual(await corrupt.json(), { error: "HEIF preview unavailable" });
+});

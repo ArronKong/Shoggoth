@@ -215,10 +215,10 @@ class RecallPolicyStore {
       fs: this.fs, trustedRoot: this.paths.trustedRoot,
     });
   }
-  _record(profileId, seq, item, reason, operationId, createdAt, relatedItems = [], revocationSourceRefs = []) {
+  _record(profileId, seq, item, reason, operationId, createdAt, relatedItems = [], revocationSourceRefs = [], verifiedRevision) {
     const refs = [...new Set([...sourceRefs(item), ...revocationSourceRefs])];
     const record = { schemaVersion: SCHEMA_VERSION, seq, type: "recall.reason", profileId,
-      operationId, memoryId: item.id, memoryRevision: this.memoryStore.getRevision(profileId),
+      operationId, memoryId: item.id, memoryRevision: verifiedRevision ?? this.memoryStore.getRevision(profileId),
       contentHash: hashContent(item.content), normalizedContent: normalizeContent(item.content),
       sourceRefs: refs,
       related: relatedItems.filter((related) => related.id !== item.id).map((related) => ({
@@ -679,7 +679,11 @@ class RecallPolicyStore {
   getMemoryReason(profileId, item) {
     const state = this.assertReady(profileId);
     if (!item || item.profileId !== profileId || item.status !== "deleted") return null;
-    const hash = hashContent(item.content);
+    // A shared deletion removes the body. Compare the sealed record's
+    // original normalized hash, never the display placeholder "[removed]".
+    const removed = item.sharedUser ? this.memoryStore.cognition?.byId.get(item.id) : null;
+    if (item.sharedUser && (removed?.status !== "deleted" || removed.hash !== item.contentHash)) return null;
+    const hash = removed ? removed.normalized : hashContent(item.content);
     const records = state.byMemory.get(item.id) || [];
     for (let index = records.length - 1; index >= 0; index -= 1) {
       const record = records[index];
@@ -850,7 +854,7 @@ class RecallPolicyStore {
     if (key !== null) state.incompleteThreshold = { key, value: threshold };
     return threshold;
   }
-  _isEventVisible(state, event, conversation = false, citationOnly = false) {
+  _isEventVisible(state, event, conversation = false, citationOnly = false, profileFactHash = null) {
     if (!event || typeof event !== "object") return false;
     if (!citationOnly && this.memoryStore.cognition && !this.memoryStore.cognition.historicalEvent(state.profileId, event, conversation)) return false;
     this._deriveRuns(state);
@@ -878,7 +882,14 @@ class RecallPolicyStore {
         if (!state.ownDependencyVisibility.has(key)) {
           if (state.ownDependencyVisibility.size >= 2048) state.ownDependencyVisibility.clear();
           const item = this.memoryStore.get(state.profileId, ref.id);
-          state.ownDependencyVisibility.set(key, Boolean(item && hashContent(item.content) === ref.hash
+          // Shared tombstones discard the body. Only a memory-only removal
+          // can keep the matching conversation dependency, never extraction.
+          const removed = conversation && item?.sharedUser && item.status === "deleted"
+            ? this.memoryStore.cognition?.byId.get(ref.id) : null;
+          const retained = removed?.removal === "memory_removed" && removed.normalized === ref.hash
+            && this.getMemoryReason(state.profileId, item) === "memory_removed"
+            && ![...state.contentCutoffs.keys()].some(text => hashContent(text) === ref.hash);
+          state.ownDependencyVisibility.set(key, Boolean(item && (removed ? retained : hashContent(item.content) === ref.hash)
             && this._isMemoryVisible(state, state.profileId, item)));
         }
         if (!state.ownDependencyVisibility.get(key)) return false;
@@ -891,6 +902,10 @@ class RecallPolicyStore {
       const reauthorizedAfter = (forgotten, cutoff) => {
         if (event.kind !== "user" || !event.runId || !Number.isSafeInteger(event.occurredAt)
           || event.occurredAt <= cutoff) return false;
+        // When verifying a new explicit profile fact, the entry does not
+        // exist yet. Re-reading the whole profile here would recurse. Only
+        // that exact fact may be renewed by its verified later user event.
+        if (profileFactHash) return hashContent(forgotten) === profileFactHash;
         authorization ??= this._reauthorizedContents(state).get(`${event.id}\0${event.runId}`);
         return (authorization?.get(forgotten) ?? 0) > cutoff;
       };
@@ -918,8 +933,8 @@ class RecallPolicyStore {
   isRetainedProfileCitationVisible(profileId, event) {
     return this._isEventVisible(this.assertReady(profileId), event, false, true);
   }
-  isMemorySourceEventVisible(profileId, event) {
-    return this._isEventVisible(this.assertReady(profileId), event);
+  isMemorySourceEventVisible(profileId, event, profileFactHash = null) {
+    return this._isEventVisible(this.assertReady(profileId), event, false, false, profileFactHash);
   }
   isSourceVisible(profileId, refs) {
     const state = this.assertReady(profileId);
@@ -951,7 +966,7 @@ class RecallPolicyStore {
       isMemorySourceEventVisible: (event) => this._isEventVisible(state, event) });
   }
   recordReason({ profileId, item, relatedItems = [], reason, operationId = this.randomUUID(),
-    revocationSourceRefs = [] }) {
+    revocationSourceRefs = [] }, verifiedRevision) {
     if (!REASONS.has(reason) || !item || item.profileId !== profileId) {
       throw policyError("RECALL_POLICY_INVALID", "撤回原因或记忆无效");
     }
@@ -986,14 +1001,14 @@ class RecallPolicyStore {
           }
         } else {
           const repair = this._record(profileId, state.revision + 1, item, reason,
-            supplementalId, this.now(), relatedItems, revocationSourceRefs);
+            supplementalId, this.now(), relatedItems, revocationSourceRefs, verifiedRevision);
           this._append(state, repair, this._paths(profileId));
         }
       }
       return prior;
     }
     const record = this._record(profileId, state.revision + 1, item, reason, operationId,
-      this.now(), relatedItems, revocationSourceRefs);
+      this.now(), relatedItems, revocationSourceRefs, verifiedRevision);
     this._append(state, record, this._paths(profileId));
     return record;
   }

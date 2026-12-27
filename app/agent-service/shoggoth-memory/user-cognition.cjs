@@ -3,13 +3,15 @@
 const { randomUUID } = require("node:crypto");
 const { workspaceMemoryRef } = require("../memory-workspace");
 const { serviceError } = require("../security");
+const { hostCorrectionEvent } = require("../host-memory-commands");
 const { contentHash, normalizeContent, lexicalTerms } = require("../memory-content");
 const { isBorrowedMemoryDerived } = require("./borrowed-memory-provenance.cjs");
 const { sha256 } = require("./migration.cjs");
 const { splitEntries } = require("./file-store.cjs");
-const { EMPTY_DOCUMENTS, defaultsFor, documentLocale, projectTemplate } = require("./document-templates.cjs");
+const { EMPTY_DOCUMENTS, defaultsFor, documentLocale, projectTemplate, memoryFactText } = require("./document-templates.cjs");
 const { verifiedException, recurringBelief, datedConfirmation } = require("./profile-calendar-exception.cjs");
 const { civilDay } = require("./recall-calendar.cjs");
+const { retractsChoice } = require("./profile-rules.cjs");
 const { ProfileLedger, active, conflict, invalid, segments } = require("./profile-ledger.cjs");
 const { inspect, eligibleText, wholeEvidence, evidenceStart, constraints, facetsFor, select, evidenceLine } = require("./profile-evidence.cjs");
 
@@ -21,6 +23,16 @@ const manualItem = (profileId, content, now) => ({
   status: "active", scope: "user", type: "semantic", sensitivity: "normal", validFrom: now, validUntil: null,
   createdAt: now, updatedAt: now, supersedes: null,
 });
+// The display excerpt can omit a restriction at the end of a long message.
+function userEvent(memory, id, sessionId, raw) {
+  if (!raw || raw.kind !== "user" || raw.contextExcluded || isBorrowedMemoryDerived(raw)) return null;
+  try {
+    const store = memory.transcriptStore;
+    const event = raw.content?.contextRef
+      ? (store.contextEventView ?? store.contextEvent).call(store, id, sessionId, raw) : raw;
+    return typeof event?.content?.text === "string" && !event.contextExcluded ? event : null;
+  } catch { return null; }
+}
 function tombstone(r, status, now) {
   r.status = status;
   r.updatedAt = now;
@@ -58,17 +70,43 @@ class UserCognition extends ProfileLedger {
     const snapshots = ids.map(profileId => {
       const store = this.memory.store, text = store.readFile(profileId, "USER.md");
       const items = store.list(profileId, { scope: "user", status: "active" });
-      if (text.trim() && text.trim() !== "# User" && text !== defaultsFor("en")["USER.md"] && text !== defaultsFor("zh-CN")["USER.md"]) {
+      // Chunk boundaries are for retrieval. Reconstruct the full unmarked
+      // section during migration, including plain prose split across lines.
+      const projected = items.filter(item => item.projection && item.memoryPath === "USER.md");
+      if (projected.length) {
+        const lines = memoryFactText("USER.md", text).split("\n");
+        for (const entry of splitEntries(text)) lines.fill("", entry.startLine - 1, entry.endLine);
+        const sections = require("./host.cjs").core.splitCuratedMarkdownEntries(lines.join("\n"));
+        let index = 0;
+        for (const item of projected.sort((a, b) => a.startLine - b.startLine)) {
+          while (sections[index]?.endLine < item.startLine) index++;
+          const section = sections[index];
+          if (!section || section.startLine > item.startLine || section.endLine < item.endLine) item.authorityText = null;
+          else if (section.kind === "section") item.authorityText = section.text;
+        }
+      }
+      if (this.enabled(profileId) && text.trim() && text.trim() !== "# User" && text !== defaultsFor("en")["USER.md"] && text !== defaultsFor("zh-CN")["USER.md"]) {
         this.backup(profileId, text);
         retire.push({ profileId, digest: sha256(text) });
       }
       return { profileId, items, digest: sha256(text) };
     });
     const used = new Set(), duplicates = new Map();
+    // Each chunk of a handwritten entry carries the same complete source.
+    // A restriction or withdrawal anywhere in that entry governs every chunk.
+    const checkedEntries = new Map();
+    const eligibleEntry = item => {
+      if (!item.projection) return true;
+      const text = item.authorityText?.trim();
+      if (!text) return false;
+      if (!checkedEntries.has(text)) checkedEntries.set(text, eligibleText(text)
+        && !ids.some(id => this.memory.recallPolicy.hasRevokedContent(id, text)));
+      return checkedEntries.get(text);
+    };
     for (const { profileId, items } of snapshots) for (const item of items) {
       const receipt = { profileId, oldId: item.id, hash: sha256(item.content) };
       migration.sources.push(receipt);
-      if (!this.memory.recallPolicy.isMemoryVisible(profileId, item) ||
+      if (!eligibleEntry(item) || !this.memory.recallPolicy.isMemoryVisible(profileId, item) ||
         ids.some(id => this.memory.recallPolicy.hasRevokedContent(id, item.content)) ||
         !this.enabled(profileId) || item.memoryPath !== "USER.md" && item.sourceRefs.some(ref => ref.startsWith("workspace:"))) {
         migration.excluded++; continue;
@@ -104,10 +142,11 @@ class UserCognition extends ProfileLedger {
     });
   }
   enabled(profileId) {
-    return !!this.memory.profiles().find(p => p.id === profileId && p.enabled !== false)
-      && !this.memory.blockedProfiles.has(profileId) && this.memory.memoryOptions(profileId).enabled !== false;
+    if (this.memory.blockedProfiles.has(profileId) || !this.memory.profiles().some(p => p.id === profileId && p.enabled !== false)) return false;
+    const options = this.memory.memoryOptions(profileId);
+    return options.enabled !== false && options.search?.enabled !== false;
   }
-  evidence(item, input) {
+  evidence(item, input, correctionEvent) {
     const refs = item.sourceRefs;
     const manual = refs.length === 1 && refs[0].startsWith("user-edit:");
     const origin = { profileId: item.profileId, refs, manual, at: null };
@@ -120,21 +159,30 @@ class UserCognition extends ProfileLedger {
       if (session.profileId !== item.profileId || this.memory.sessionCapture.isInternalSession(session.sessionKey)) continue;
       if (session.cronOrigin) continue;
       const matches = this.memory.transcriptStore.matchRecallSourceRefs(item.profileId, session.id, new Set(refs));
-      for (const event of matches.events) {
+      for (const raw of matches.events) {
+        const event = userEvent(this.memory, item.profileId, session.id, raw);
+        if (!event || !refs.includes(event.runId)) continue;
         const text = event.content?.text, quote = input.sourceQuote || item.content;
-        if (event.kind !== "user" || !refs.includes(event.runId) || isBorrowedMemoryDerived(event)
-          || !this.memory.recallPolicy.isMemorySourceEventVisible(item.profileId, event)) continue;
         // A dated answer without its preceding question loses the subject.
         if (datedConfirmation(text) && (quote !== text || item.content !== text || !verifiedException(text))
           && (datedConfirmation(quote) || !/[。！.!]\s*$/u.test(quote)
             || !datedConfirmation(text.slice(text.indexOf(quote) + quote.length)))) continue;
-        const start = evidenceStart(text, quote, item.content);
+        // A Host edit quotes both values. Validate the entire bound command
+        // and the exact replacement independently, retaining the user event.
+        if (correctionEvent && (event.id !== correctionEvent.id || text !== quote
+          || evidenceStart(text, quote, quote) !== 0 || !text.startsWith(item.content, correctionEvent.start)
+          || evidenceStart(item.content, item.content, item.content) !== 0)) continue;
+        const start = correctionEvent?.start ?? evidenceStart(text, quote, item.content);
         if (start < 0) continue;
+        const citation = correctionEvent ? item.content : quote;
+        const renewed = input.classification === "explicit" && !input.migrating && !input.review
+          && this.memory.recallPolicy.hasRevokedContent(item.profileId, item.content) ? contentHash(item.content) : null;
+        if (!this.memory.recallPolicy.isMemorySourceEventVisible(item.profileId, event, renewed)) continue;
         const run = this.memory.resolveRun?.(event.runId);
         if (/^shoggoth:chat-send:(?:federation-(?:send|message)|group-(?:turn|task))-/u.test(run?.idempotencyKey || "")) denied();
         return {
           ...origin, event: event.id, session: session.id, at: event.occurredAt, hash: sha256(text),
-          quoteHash: sha256(quote), start, end: start + quote.length
+          quoteHash: sha256(citation), start, end: start + citation.length, ...(renewed && { renewed })
         };
       }
     }
@@ -183,10 +231,10 @@ class UserCognition extends ProfileLedger {
     this.boundaryCache = { at, value, revision: this.revision };
     return value;
   }
-  make(item, input) {
+  make(item, input, correctionEvent) {
     if (!eligibleText(item.content) || !active(item) || item.scope !== "user" ||
       item.sensitivity !== "normal" || input.classification !== "explicit") denied();
-    const origin = this.evidence(item, input);
+    const origin = this.evidence(item, input, correctionEvent);
     const day = origin.at == null ? null : item.profileId ? this.memory.sessionCapture.day(item.profileId, origin.at)
       : this.localDay(origin.at);
     const time = constraints(item.content, day?.day, origin.at);
@@ -243,12 +291,58 @@ class UserCognition extends ProfileLedger {
     if (this.memory.blockedProfiles.has(id) || !this.memory.recallPolicy.isSourceVisible(id, origin.refs)) return false;
     if (origin.manual) return true;
     try {
-      const event = this.memory.transcriptStore.getEvent(id, origin.session, origin.event);
+      const event = userEvent(this.memory, id, origin.session, this.memory.transcriptStore.getEvent(id, origin.session, origin.event));
       return !!event && event.kind === "user" && event.occurredAt === origin.at && sha256(event.content.text) === origin.hash &&
         (origin.excerptHash ? this.memory.recallPolicy.isRetainedProfileCitationVisible(id, event)
-          : this.memory.recallPolicy.isMemorySourceEventVisible(id, event))
+          : this.memory.recallPolicy.isMemorySourceEventVisible(id, event, origin.renewed))
         && this.memory.chatSessionStore.listSessions().some(s => s.profileId === id && s.id === origin.session)
         && !this.memory.host(id).database.tombstones(id, [origin.session]).length;
+    } catch { return false; }
+  }
+  // Voice has no workspace or question yet. Only forward plain preferences
+  // with a current citation belonging to this Agent, never the editable file.
+  voicePreferences(profileId) {
+    this.assertCurrent();
+    if (!this.enabled(profileId) || process.env.SHOGGOTH_PROFILE_SELECTION === "0"
+      || this.memory.memoryOptions(profileId).textModel?.source === "local") return "";
+    const lines = [], now = this.memory.now();
+    let remaining = 900;
+    for (const r of this.records) {
+      if (!active(r) || r.content.length > remaining || !this.inScope(r, null) || this.stateAt(r, now) !== "current"
+        || this.ineligible?.has(r.id) || !r.origins.some(o => o.profileId === profileId && this.liveOrigin(o))
+        || !this.memory.visible(this.row(profileId, r), { maxSensitivity: "normal" }) || !eligibleText(r.content)) continue;
+      lines.push(r.content);
+      remaining -= r.content.length + 2;
+      if (remaining <= 0) break;
+    }
+    return lines.join("\n\n");
+  }
+  reviewOrigin(origin) {
+    // Retiring an Agent preserves the fact for local reading. Its former
+    // auxiliary-model policy can no longer be verified.
+    if (origin.profileId === null) return !origin.detached || Boolean(origin.directHash);
+    return this.enabled(origin.profileId) && this.memory.memoryOptions(origin.profileId).textModel?.source !== "local";
+  }
+  reviewReference(item) {
+    const r = this.byId.get(item.id);
+    return r?.hash === item.contentHash && r.origins.some(o => this.reviewOrigin(o) && this.liveOrigin(o));
+  }
+  historyEvidence(record, origin) {
+    if (!this.liveOrigin(origin)) return false;
+    if (origin.manual || origin.quoteHash === record.hash || origin.excerptHash === record.hash) return true;
+    // Some older citations include "please remember". Keep the original
+    // attestation, but verify that the saved fact is itself a unique, complete
+    // verbatim citation before offering it for classification.
+    if (!origin.event || origin.detached || origin.excerptHash) return false;
+    try {
+      const { profileId, session, start, end } = origin;
+      const raw = this.memory.transcriptStore.getEvent(profileId, session, origin.event);
+      const text = userEvent(this.memory, profileId, session, raw)?.content.text;
+      if (!text || sha256(text) !== origin.hash) return false;
+      const quote = text.slice(start, end);
+      return sha256(quote) === origin.quoteHash && quote.includes(record.content)
+        && evidenceStart(text, quote, record.content) === start
+        && evidenceStart(text, record.content, record.content) >= 0;
     } catch { return false; }
   }
   inScope(r, workspace) {
@@ -377,10 +471,11 @@ class UserCognition extends ProfileLedger {
       items: selected.map(r => this.row(input.profileId, r))
     };
   }
-  checkRevision(id, expected) {
+  checkRevision(id, expected, proof) {
     this.assertCurrent();
     if (!this.enabled(id)) denied();
-    if (this.memory.store.getRevision(id) !== expected) conflict();
+    const actual = proof ? proof.read(view => view.getRevisions().revision) : this.memory.store.getRevision(id);
+    if (actual !== expected) conflict();
   }
   // Strictly bounded to an existing, visible, unambiguous belief from this
   // direct conversation. Never infer scope from a proposed replacement ID.
@@ -413,8 +508,9 @@ class UserCognition extends ProfileLedger {
           || this.memory.sharing.borrowedRefsForRun(run.id).length) denied();
       } });
   }
-  save(item, input, revision) {
-    const r = this.make(item, input);
+  save(item, input, revision, proof) {
+    const correctionEvent = hostCorrectionEvent(input, item, this.byId.get(item.supersedes));
+    const r = this.make(item, input, correctionEvent);
     if (r.origins.some(o => o.event && this.retiredSources.get(o.profileId)?.has(o.event))) withdrawn();
     const records = structuredClone(this.records);
     const prior = item.supersedes && records.find(p => p.id === item.supersedes && active(p));
@@ -433,7 +529,7 @@ class UserCognition extends ProfileLedger {
     if (dated && prior) {
       if (!this.visible(prior)) conflict();
       if (same(prior, r) && prior.origins.some(o => o.event && o.event === r.origins[0].event && o.profileId === item.profileId)) {
-        this.checkRevision(item.profileId, revision);
+        this.checkRevision(item.profileId, revision, proof);
         return this.row(item.profileId, prior);
       }
       if (prior.time.single || recurringBelief(prior.content) !== r.time.slot
@@ -447,7 +543,7 @@ class UserCognition extends ProfileLedger {
       const evidence = JSON.stringify([duplicate.origins, duplicate.labels]);
       this.mergeEvidence(duplicate, r);
       if (JSON.stringify([duplicate.origins, duplicate.labels]) === evidence) {
-        this.checkRevision(item.profileId, revision);
+        this.checkRevision(item.profileId, revision, proof);
         return this.row(item.profileId, duplicate);
       }
     } else {
@@ -457,17 +553,18 @@ class UserCognition extends ProfileLedger {
         const differentScene = String(prior.time.subject) !== String(r.time.subject)
           || prior.time.conditionKey !== r.time.conditionKey || prior.time.partition !== r.time.partition
           || prior.workspaceRef !== r.workspaceRef;
-        // A choice key hashes the object itself. A manual edit targeting an
+        // A choice key hashes the object itself. A direct user edit targeting an
         // exact prior id can change that object without changing the field.
         // Independent additions, inferred edits and different scopes stay separate.
-        const editedChoice = r.origins[0].manual && prior.time.slot?.startsWith("choice:") &&
-          r.time.slot?.startsWith("choice:") && !r.time.unresolved;
+        const directEdit = r.origins[0].manual || !!correctionEvent;
+        const editedChoice = prior.time.slot?.startsWith("choice:") && r.time.slot?.startsWith("choice:") && !r.time.unresolved
+          && (directEdit || (!input.review && input.sourceQuote === r.content && retractsChoice(r.content, prior.time)));
         const differentSlot = !editedChoice && prior.time.slot && r.time.slot && prior.time.slot !== r.time.slot;
         const future = r.time.from != null && r.time.recorded && r.time.from > civilDay(r.time.recorded);
         // A proposed replacement alone is not proof that the original rule
         // ceased to apply. A new scene or temporary exception stands alone.
         const scoped = r.time.single || future || differentSlot || differentScene;
-        if (!r.origins[0].manual && !scoped) {
+        if (!directEdit && !scoped) {
           const words = lexicalTerms(prior.content);
           if (!r.time.change || !r.time.slot && ![...lexicalTerms(r.content)].some(term => term.length > 1 && words.has(term))) {
             throw serviceError("MEMORY_CONFLICT_INVALID", "缺少针对同一事项的更正依据");
@@ -488,13 +585,13 @@ class UserCognition extends ProfileLedger {
     }
     this.commit(records, {
       actor: item.profileId, reason: duplicate ? "support" : prior ? "correct" : "save", check: () => {
-        input.signal?.throwIfAborted(); input.assertCurrent?.(); this.checkRevision(item.profileId, revision);
+        input.signal?.throwIfAborted(); input.assertCurrent?.(); this.checkRevision(item.profileId, revision, proof);
         if (!this.visible(r)) withdrawn();
       }
     });
     return this.row(item.profileId, this.byId.get(duplicate?.id ?? r.id));
   }
-  remove(profileId, ids, revision, input, recordReason) {
+  remove(profileId, ids, revision, input, recordReason, proof) {
     const records = structuredClone(this.records);
     const targets = records.filter(r => ids.has(r.id));
     const expiry = input.reason === "expired";
@@ -508,7 +605,7 @@ class UserCognition extends ProfileLedger {
     }
     this.commit(records, {
       actor: profileId, reason: expiry ? "expiry" : "forget", operation: input.operationId, check: () => {
-        input.signal?.throwIfAborted(); input.assertCurrent?.(); this.checkRevision(profileId, revision); recordReason?.();
+        input.signal?.throwIfAborted(); input.assertCurrent?.(); this.checkRevision(profileId, revision, proof); recordReason?.();
       }
     });
     return targets.map(r => ({ ...this.row(profileId, r), status: "deleted" }));
