@@ -30,6 +30,100 @@ async function serviceFixture(t) {
   return { root, paths, open, close, isStopped: () => !service, profileId: DEFAULT_AGENT_PROFILE_ID };
 }
 
+test("shared UI provenance is local, stable across Service restarts and auditable after deletion", async t => {
+  const { requestService, readClientToken } = require("../app/agent-service/client");
+  const { PROTOCOL_VERSION } = require("../app/agent-service/server");
+  const { randomUUID } = require("node:crypto");
+  const f = await serviceFixture(t), profileId = f.profileId;
+  const options = { runtimeStorageHomedir: () => f.root, parentEnv: { HOME: f.root, TMPDIR: f.root },
+    memoryCoreConfig: { memory: { search: { provider: "none" }, textModel: { source: "local" } } } };
+  let service = await f.open(true, options);
+  const ipc = (method, params) => requestService(f.paths, {
+    id: randomUUID(), token: readClientToken(f.paths), version: PROTOCOL_VERSION, method, params });
+  const write = (action, params) => ipc("harness.memory." + action,
+    { ...params, profileId, expectedRevision: service.memoryStore.getRevision(profileId) });
+  const create = content => write("create", { scope: "user", content });
+  const explain = (id, owner = profileId) => ipc("harness.memory.explain", { profileId: owner, id });
+  await ipc("agent.create", { operationId: "memory-provenance-peer", backendId: "shoggoth",
+    name: "Provenance peer", defaultCwd: null, createdAt: Date.now() });
+  const peer = service.productStore.listAgentProfiles().find(p => p.id !== profileId).id;
+  const session = service.chatSessionStore.listSessions().find(s => s.profileId === profileId);
+  const fact = "I prefer a pocket notebook.";
+  const { run } = await service.workRunCoordinator.send({ sessionKey: session.sessionKey,
+    operationId: "remember-pocket-notebook", prompt: "Remember: " + fact });
+  await service.workRunCoordinator.waitForIdle(run.id);
+  const saved = service.memoryStore.list(profileId, { status: "active" }).find(item => item.content === fact);
+  assert.equal((await explain(saved.id)).evidence.origin, "conversation");
+  assert.equal((await create(fact)).item.id, saved.id);
+  assert.equal((await explain(saved.id)).evidence.origin, "conversation", "a duplicate cannot invent UI provenance");
+  assert.equal(service.memoryProvenanceStore.getByOperation(profileId, "ui-" + saved.id), null);
+  const replacement = "I prefer a pocket journal.";
+  const correction = await service.workRunCoordinator.send({ sessionKey: session.sessionKey,
+    operationId: "correct-pocket-notebook", prompt: `Correct memory: "${fact}" to "${replacement}"` });
+  await service.workRunCoordinator.waitForIdle(correction.run.id);
+  const revised = service.memoryStore.list(profileId, { status: "active" }).find(row => row.supersedes === saved.id);
+  assert.equal((await explain(revised.id)).evidence.reason, "session_unavailable");
+  service.chatSessionStore.requestBinding(session.sessionKey, "provenance-binding", Date.now());
+  service.chatSessionStore.completeBinding(session.sessionKey, "provenance-binding", "provenance-session");
+  assert.equal((await explain(revised.id)).evidence.quote, replacement);
+  assert.equal((await explain(revised.id, peer)).evidence.origin, undefined);
+  const valid = service.memoryProvenanceStore.getByOperation(profileId, revised.id);
+  const offset = 'Correct memory: "'.length;
+  const wrongValue = t.mock.method(service.memoryProvenanceStore, "findForItem", () => ({
+    ...valid, quoteHash: sha256(fact), quoteStartUtf16: offset, quoteEndUtf16: offset + fact.length,
+  }));
+  try { assert.equal((await explain(revised.id)).evidence.status, "unavailable"); }
+  finally { wrongValue.mock.restore(); }
+  assert.ok(!JSON.stringify(await explain(saved.id)).includes(fact));
+  const forged = await service.memoryEngine.propose({ profileId, scope: "user", classification: "explicit",
+    uiOrigin: "ui_create", content: "I prefer paper maps.", sourceRefs: ["user-edit:untrusted"] });
+  assert.equal(service.memoryProvenanceService.recordUiWrite({ profileId, item: forged, origin: "ui_create",
+    sourceRef: forged.sourceRefs[0], operationId: "ui-" + forged.id }), null);
+  assert.equal((await explain(forged.id)).evidence.origin, undefined);
+  const { item } = await create("My preferred lamp is amber.");
+  const initial = await explain(item.id);
+  assert.equal(initial.evidence.origin, "ui_create"); assert.equal(initial.evidence.status, "verified_origin");
+  for (let index = 0; index < 12; index++) await create(item.content);
+  const repeated = await explain(item.id);
+  assert.equal(repeated.item.sourceRefs.length, 12);
+  assert.ok(!repeated.item.sourceRefs.includes(item.sourceRefs[0]));
+  assert.deepEqual(repeated.evidence, initial.evidence);
+  const old = (await create("I prefer red tea.")).item;
+  const edited = (await write("update", { id: old.id, content: "I prefer green tea.", confidence: 1, validUntil: null })).item;
+  assert.equal(edited.supersedes, old.id);
+  assert.equal((await explain(edited.id)).evidence.origin, "ui_edit");
+  const prior = await explain(old.id);
+  assert.equal(prior.item.content, "[removed]");
+  assert.equal(prior.evidence.origin, "ui_create"); assert.equal(prior.evidence.quote, null);
+  assert.deepEqual((await explain(item.id)).evidence, initial.evidence);
+  const other = await explain(item.id, peer);
+  assert.equal(other.evidence.origin, undefined);
+  assert.ok(!JSON.stringify(other).includes(item.sourceRefs[0]));
+
+  await f.close(); service = await f.open(true, options);
+  assert.deepEqual((await explain(item.id)).evidence, initial.evidence);
+  assert.equal((await write("delete", { id: item.id })).item.status, "deleted");
+  await service.memoryEngine.delete({ profileId, id: revised.id, reason: "forgotten", operationId: "forget-notebook" });
+  await f.close(); service = await f.open(true, options);
+  const audit = await explain(item.id), forgotten = await explain(revised.id);
+  assert.equal(audit.item.status, "deleted"); assert.equal(audit.item.content, "[removed]");
+  assert.equal(audit.withdrawalReason, "user_deleted"); assert.deepEqual(audit.evidence, initial.evidence);
+  assert.equal(forgotten.item.status, "deleted"); assert.equal(forgotten.withdrawalReason, "forgotten");
+  assert.ok(!JSON.stringify(forgotten).includes(replacement)); assert.equal(forgotten.evidence.quote, undefined);
+  assert.ok(!JSON.stringify(await explain(saved.id)).includes(fact));
+  assert.equal((await explain(item.id, peer)).evidence.origin, undefined);
+  assert.throws(() => service.memoryProvenanceService.explain({ profileId, id: item.id, viewer: "agent" }),
+    { code: "MEMORY_NOT_FOUND" });
+  const store = service.memoryProvenanceStore;
+  const receipt = store.getByOperation(profileId, "ui-" + item.id);
+  for (const invalid of [null, { profileId: peer }, { memoryId: old.id }, { operationId: "ui-" + old.id }, { origin: "ui_edit" },
+    { contentHash: sha256("[removed]") }, { memoryRevision: receipt.memoryRevision + 1 }]) {
+    const mock = t.mock.method(store, "getByOperation", () => invalid && { ...receipt, ...invalid });
+    try { assert.equal((await explain(item.id)).evidence.origin, undefined); }
+    finally { mock.mock.restore(); }
+  }
+});
+
 test("foreground own-memory ranking and publication use the worker, including after an external edit", async t => {
   const fixture = await serviceFixture(t), profileId = fixture.profileId;
   const service = await fixture.open(true, { memoryCoreConfig: { memory: { search: { provider: "none" } } } });

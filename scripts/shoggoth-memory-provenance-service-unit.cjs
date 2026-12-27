@@ -191,6 +191,27 @@ try {
   assert.equal(service.explain({ profileId: "profile-1", id: legacyLongItem.id,
     workspace: f.run.workspace }).evidence.status, "verified_quote",
   "旧版长消息前缀记录的 journal hash 仍应核对到受校验全文");
+  // Match a journal and receipt pair against the independently verified body.
+  // Even a self-consistent pair must use an exact, known excerpt format.
+  const readEvent = f.transcripts.getEvent, findReceipt = store.findForItem;
+  try {
+    for (const [kib, suffix, expected] of [[24, "", "verified_quote"], [21, "", "unavailable"], [20, "!", "unavailable"]]) {
+      const excerpt = Buffer.from(longText).subarray(0, kib * 1024).toString("utf8").toWellFormed() + suffix;
+      f.transcripts.getEvent = function(...args) {
+        const event = readEvent.apply(this, args);
+        return event?.id === "source-long" ? { ...event, content: { ...event.content, text: excerpt } } : event;
+      };
+      store.findForItem = function(...args) {
+        const receipt = findReceipt.apply(this, args);
+        return { ...receipt, eventTextHash: crypto.createHash("sha256").update(excerpt).digest("hex") };
+      };
+      assert.equal(service.explain({ profileId: "profile-1", id: legacyLongItem.id,
+        workspace: f.run.workspace }).evidence.status, expected);
+    }
+  } finally {
+    f.transcripts.getEvent = readEvent;
+    store.findForItem = findReceipt;
+  }
   const contextFile = path.join(f.transcripts._sessionDir("profile-1", f.transcriptSessionId),
     "context-content", `${journalEvent.content.contextRef.hash}.json`);
   const contextBytes = fs.readFileSync(contextFile);
