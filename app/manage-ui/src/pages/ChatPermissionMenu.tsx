@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useComposerMenuPortal } from "../lib/useComposerPopupPosition";
+import { navigateComposerMenu } from "../lib/composerMenuKeyboard";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { ChatPermissionModeOption } from "../types";
@@ -39,7 +40,7 @@ export default function ChatPermissionMenu({
       if (!triggerRef.current?.contains(target) && !popupRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
         if (host) event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
@@ -86,7 +87,7 @@ export default function ChatPermissionMenu({
       </button>
       {open && createPortal(
         <div ref={popupRef} className={`permission-menu ui-floating-surface${appearance === "dark" ? " permission-menu--dark" : ""}`}
-          style={popupStyle} role="menu" aria-label={t("chat.permissionMode")}>
+          style={popupStyle} role="menu" aria-label={t("chat.permissionMode")} onKeyDown={navigateComposerMenu}>
           <div className="permission-menu__title">{t("chat.permissionMode")}</div>
           {options.map((option) => (
             <button

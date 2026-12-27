@@ -32,6 +32,7 @@ const { requestService, readClientToken } = fromApp("agent-service/client.js");
 const { resolveServicePaths } = fromApp("agent-service/paths.js");
 const { CodexRuntimeHost } = fromApp("agent-service/codex-runtime-host.js");
 const { CodexRuntimePool } = fromApp("agent-service/codex-runtime-pool.js");
+const { providerConfigAlias } = fromApp("agent-service/codex-runtime-config.js");
 const { resolveCodexRuntimeLayout, CODEX_APP_SERVER_ARGS } = fromApp("agent-service/codex-runtime-paths.js");
 const root = fs.realpathSync(fs.mkdtempSync("/tmp/sgcmm-"));
 const home = path.join(root, "codex");
@@ -136,10 +137,16 @@ async function main() {
       return host;
     } });
   service = createAgentService({ paths, safeStorage, prewarmMcpAuth: false,
+    modelSecretRequest: () => assert.fail("memory fixture must only use its loopback provider"),
     runtimePool: pool, parentEnv: {}, repoRoot: repo, packaged, resourcesPath,
     version: "codex-memory-tool-fixture" });
   await service.start();
-  const profile = service.productStore.listAgentProfiles().find(item => item.enabled);
+  const route = service.productStore.putModelProvider({ id: "memory-loopback", kind: "custom-responses", name: "Memory fixture",
+    baseUrl: `http://127.0.0.1:${provider.address().port}/v1`, model: "gpt-4.1", models: ["gpt-4.1"],
+    credentialRef: null, headers: null, awsRegion: null, awsProfile: null, validationStatus: "protocol_valid" });
+  const profile = service.productStore.putAgentProfile({ ...service.productStore.listAgentProfiles().find(item => item.enabled),
+    providerRef: route.id, defaultModel: route.model });
+  const alias = providerConfigAlias(route);
   const helper = path.join(root, "helper.cjs");
   fs.writeFileSync(helper, `"use strict";const {startShoggothMcpHelper}=require(${JSON.stringify(path.join(appRoot, "shoggoth-mcp-helper.js"))});
 startShoggothMcpHelper({paths:${JSON.stringify(paths)},electronApp:{whenReady:async()=>{},quit(){}},runtimeProfileId:${JSON.stringify(profile.runtimeProfileId)},
@@ -147,8 +154,10 @@ runtimeAccountId:${JSON.stringify(profile.runtimeAccountId)},safeStorage:{isEncr
 encryptString:s=>Buffer.from(s).reverse(),decryptString:b=>Buffer.from(b).reverse().toString()},serviceVersion:"fixture"})
 .catch(e=>{console.error(e.code);process.exitCode=1});\n`, { mode: 0o600 });
   fs.writeFileSync(path.join(home, "config.toml"), `model = "gpt-4.1"
-model_provider = "fixture"
-[model_providers.fixture]
+check_for_update_on_startup = false
+web_search = "disabled"
+model_provider = "${alias}"
+[model_providers.${alias}]
 name = "Local fixture"
 base_url = "http://127.0.0.1:${provider.address().port}/v1"
 wire_api = "responses"
@@ -226,7 +235,7 @@ ${packaged ? '[mcp_servers.shoggoth.env]\nELECTRON_RUN_AS_NODE = "1"\n' : ''}
     assert.equal(run.sourceId, idea.id);
     assert.equal(stored?.inputSource === "chat", false);
     assert.equal(session?.status, "ready");
-    return { idea, session };
+    return { idea, session, bootstrapRunId: run.id };
   };
   const warmIndex = async () => {
     const deadline = Date.now() + 10_000;
@@ -238,7 +247,7 @@ ${packaged ? '[mcp_servers.shoggoth.env]\nELECTRON_RUN_AS_NODE = "1"\n' : ''}
   const marker = `SGMEM${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
   const quote = `我喜欢代号 ${marker} 的蓝色番茄计划`;
   const saved = await runStage("memory_save", { expectedRevision: service.memoryStore.getRevision(profile.id),
-    content: `用户偏好代号 ${marker} 的蓝色番茄计划`, scope: "user",
+    content: quote, scope: "user",
     classification: "explicit", sourceQuote: quote }, `${quote}。`);
   assert.equal(saved.toolResult.saved, true, saved.output);
   const memory = service.memoryStore.list(profile.id, { status: "active" })
@@ -281,7 +290,7 @@ ${packaged ? '[mcp_servers.shoggoth.env]\nELECTRON_RUN_AS_NODE = "1"\n' : ''}
   const inspirationQuote = `我喜欢代号 ${inspirationMarker} 的蓝色番茄计划`;
   const inspirationSaved = await runStage("memory_save", {
     expectedRevision: service.memoryStore.getRevision(profile.id),
-    content: `用户偏好代号 ${inspirationMarker} 的蓝色番茄计划`,
+    content: inspirationQuote,
     scope: "user", classification: "explicit", sourceQuote: inspirationQuote,
   }, `${inspirationQuote}。`, inspirationFirst);
   assert.equal(inspirationSaved.toolResult.saved, true, inspirationSaved.output);
@@ -305,13 +314,13 @@ ${packaged ? '[mcp_servers.shoggoth.env]\nELECTRON_RUN_AS_NODE = "1"\n' : ''}
   }, "请精确读取上一段灵感对话的原话。", inspirationSecond);
   assert.deepEqual(inspirationFound.toolResult.events.map(item => item.text), [`${inspirationQuote}。`]);
 
-  const correctedQuote = `我现在偏好代号 ${inspirationMarker} 的绿色番茄计划`;
+  const correctedQuote = `我现在偏好代号 ${inspirationMarker} 的绿色番茄计划，旧的代号 ${inspirationMarker} 的蓝色番茄计划不再有效`;
   const corrected = await runStage("memory_save", {
     expectedRevision: service.memoryStore.getRevision(profile.id),
-    content: `用户偏好代号 ${inspirationMarker} 的绿色番茄计划`,
+    content: correctedQuote,
     scope: "user", classification: "explicit", sourceQuote: correctedQuote,
     supersedes: inspirationMemory.id,
-  }, `${correctedQuote}，旧的蓝色计划不再有效。`, inspirationSecond);
+  }, `${correctedQuote}。`, inspirationSecond);
   assert.equal(corrected.toolResult.saved, true, corrected.output);
   const correctedMemory = service.memoryStore.get(profile.id, corrected.toolResult.item.id);
   assert.equal(correctedMemory.supersedes, inspirationMemory.id);
@@ -346,11 +355,28 @@ ${packaged ? '[mcp_servers.shoggoth.env]\nELECTRON_RUN_AS_NODE = "1"\n' : ''}
     sessionId: inspirationFirst.session.id, eventId: inspirationSaved.user.id, window: 0,
   }, "请尝试读取已忘记的旧灵感原话。", inspirationThird);
   assert.equal(inspirationDenied.toolResult.error?.code, "MCP_TOOL_NOT_FOUND", inspirationDenied.output);
-  const correctedHidden = await runStage("conversation_search", {
-    sessionId: inspirationSecond.session.id, query: "绿色番茄", limit: 10,
-  }, "请复查已忘记的绿色番茄更正原话。", inspirationThird);
+  const correctionSearch = { sessionId: inspirationSecond.session.id, query: "绿色番茄", limit: 10 };
+  const correctedHidden = await runStage("conversation_search", correctionSearch,
+    "请复查已忘记的绿色番茄更正原话。", inspirationThird);
   assert.equal(correctedHidden.toolResult.status, "ready", correctedHidden.output);
-  assert.deepEqual(correctedHidden.toolResult.results, [], correctedHidden.output);
+  // Check exact retrieval independently from E5. This session also contains
+  // two unrelated lookup turns. Every semantic hit must be attributable to
+  // a known, unrevoked event and contain none of the withdrawn material.
+  const lexical = service.conversationRecallService.search({ profileId: profile.id, run: correctedHidden.run,
+    args: { ...correctionSearch, source: "inspiration", sourceId: inspirationThird.idea.id } });
+  assert.equal(lexical.status, "ready");
+  assert.deepEqual(lexical.results, []);
+  const unrelated = new Set([inspirationSecond.bootstrapRunId, inspirationSearched.run.id, inspirationFound.run.id]);
+  for (const hit of correctedHidden.toolResult.results) {
+    const event = audit.items.find(row => row.id === hit.eventId);
+    assert.equal(hit.sessionId, inspirationSecond.session.id);
+    assert.ok(event && unrelated.has(event.runId), "unexpected semantic source " + JSON.stringify({
+      kind: hit.kind, correction: event?.runId === corrected.run.id, forget: event?.runId === inspirationForgotten.run.id
+    }));
+    assert.ok(hit.semanticEvidence && hit.semanticScore > 0);
+    assert.equal(hit.snippet, event.content.text);
+    assert.ok(!JSON.stringify(hit).includes(inspirationMarker) && !hit.snippet.includes("绿色番茄"));
+  }
   const correctedDenied = await runStage("conversation_get", {
     sessionId: inspirationSecond.session.id, eventId: corrected.user.id, window: 0,
   }, "请尝试读取已忘记的绿色番茄更正原话。", inspirationThird);

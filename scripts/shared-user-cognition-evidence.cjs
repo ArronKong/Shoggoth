@@ -7,13 +7,16 @@ const { UserCognition } = require("../app/agent-service/shoggoth-memory/user-cog
 const { eligibleText } = require("../app/agent-service/shoggoth-memory/profile-evidence.cjs");
 const { sha256 } = require("../app/agent-service/shoggoth-memory/migration.cjs");
 
-function evidence(text, quote, { content = quote, visible = true, event = {}, run, refs = ["run"] } = {}) {
+function evidence(text, quote, { content = quote, visible = true, event = {}, fullText, run, refs = ["run"] } = {}) {
   const memory = {
     chatSessionStore: { listSessions: () => [{ id: "session", profileId: "author" }] },
     sessionCapture: { isInternalSession: () => false },
     transcriptStore: { matchRecallSourceRefs: () => ({ events: [
       { runId: "run", id: "event", kind: "user", content: { text }, ...event }
-    ] }) },
+    ] }), contextEventView(_id, _session, raw) {
+      if (fullText === undefined) throw new Error("missing body");
+      return { ...raw, content: { text: fullText } };
+    } },
     recallPolicy: { isMemorySourceEventVisible: () => visible },
     resolveRun: () => run
   };
@@ -92,6 +95,16 @@ test("an independent sentence never bypasses source restrictions or revocation",
   for (const options of [{ visible: false }, { event: { kind: "assistant" } }, { refs: ["another-run"] },
     { refs: ["run", "untrusted:quote-unsupported"] }, { event: { borrowedMemoryDerived: true } },
     { run: { idempotencyKey: "shoggoth:chat-send:group-turn-1" } }]) reject(statement + other, statement, options);
+});
+
+test("migration checks the full original even if a display excerpt omits the private tail", () => {
+  const event = { content: { text: statement, contextRef: "body" } };
+  reject(statement, statement, { event: { contextExcluded: true } });
+  reject(statement, statement, { event });
+  reject(statement, statement, { event, fullText: statement + "请保密。" });
+  const fullText = statement + other;
+  assert.equal(evidence(statement, statement, { event, fullText }).hash, sha256(fullText));
+  assert.equal(eligibleText(statement + "请保密。"), false);
 });
 
 test("one scheduled review stores only the cited sentence and withdrawing the event removes it", async t => {

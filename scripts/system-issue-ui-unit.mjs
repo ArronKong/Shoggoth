@@ -114,6 +114,10 @@ for (const locale of ["zh-CN", "en"]) {
     assert.equal(f.manager.notices.length, 2);
     f.toast.error("An unrelated failure");
     assert.equal(f.manager.notices.at(-1).timeout, 4200);
+    f.toast.error(f.t("common.agentServiceRecovering"), { persistentId: "outage" });
+    assert.deepEqual(f.manager.notices.at(-1), { id: "outage", title: f.t("common.agentServiceRecovering"), type: "error", timeout: 0 });
+    f.toast.close("outage");
+    assert.ok(f.manager.closed.includes("outage"));
     act(() => tree.unmount()); assert.equal(f.subscriptions(), 0);
   });
 }

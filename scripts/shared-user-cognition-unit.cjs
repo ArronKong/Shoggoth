@@ -22,6 +22,25 @@ test("an explicit edit in a different condition cannot erase a standing preferen
   assert.deepEqual(ask(f, A, "跑步时听什么音乐？"), [second.content]);
   assert.deepEqual(ask(f, A, "周末计划怎么安排？"), []);
 });
+test("a new choice only replaces another Agent's preference if the user explicitly retires the exact choice", async t => {
+  const f = await user(t), m = f.owner;
+  const old = await save(f, f.B, "我喜欢蓝色封面。");
+  const session = f.session();
+  const propose = async text => {
+    const input = f.turn(text, session);
+    const next = await save(f, A, text, { supersedes: old.id, sourceQuote: text,
+      expectedRevision: m.store.getRevision(A), sourceRefs: [input.event.id, input.run.id] });
+    f.service.workDispatcher.transition(input.run.id, "completed");
+    return next;
+  };
+  for (const text of ["我也喜欢绿色插图。", "我现在偏好红色封面，旧的红色插图不再有效。"]) {
+    assert.equal((await propose(text)).supersedes, null);
+    assert.equal(m.store.get(f.B, old.id).status, "active");
+  }
+  const change = await propose("我现在偏好绿色封面，旧的蓝色封面不再有效。");
+  assert.equal(change.supersedes, old.id);
+  assert.equal(m.store.get(f.B, old.id).status, "superseded");
+});
 test("one profile across native Agents, guarded writes, lookup, editing and withdrawal", async t => {
   const f = await user(t), { owner: m, B } = f;
   const a = await save(f, A, "做产品插图时，我喜欢浅色背景。");

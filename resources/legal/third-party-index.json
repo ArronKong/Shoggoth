@@ -424,17 +424,17 @@
     },
     {
       "name": "cron-parser",
-      "version": "5.4.0",
+      "version": "5.10.1",
       "license": "MIT",
-      "integrity": "sha512-HxYB8vTvnQFx4dLsZpGRa0uHp6X3qIzS3ZJgJ9v6l/5TJMgeWQbLkR5yiJ5hOxGbc9+jCADDnydIe15ReLZnJA==",
+      "integrity": "sha512-pKRrRagItwk9rGIStcUyMxFX34x56zoX3KDf9HJ4ttwkXIK1qxK63EvXvEDmlxI9AdPJ+Y7TEKRftRlW5eSS7A==",
       "distributed": true,
       "scopes": [
         "desktop"
       ],
       "licenseFiles": [
-        "licenses/npm/cron-parser@5.4.0/LICENSE"
+        "licenses/npm/cron-parser@5.10.1/LICENSE"
       ],
-      "source": "https://registry.npmjs.org/cron-parser/-/cron-parser-5.4.0.tgz"
+      "source": "https://registry.npmjs.org/cron-parser/-/cron-parser-5.10.1.tgz"
     },
     {
       "name": "cross-spawn",

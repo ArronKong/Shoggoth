@@ -9,6 +9,7 @@ import FusionLoader from "../components/FusionLoader";
 import pickerStyles from "../components/Picker.module.css";
 import { IconModel, IconSearch } from "./chatIcons";
 import { useComposerPopupPosition } from "../lib/useComposerPopupPosition";
+import { navigateComposerMenu } from "../lib/composerMenuKeyboard";
 import { useScrollFade } from "../lib/useScrollFade";
 import "./ChatModelMenu.css";
 
@@ -164,7 +165,7 @@ export default function ChatModelMenu({
       if (rootRef.current && !rootRef.current.contains(target) && !popupRef.current?.contains(target)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
       if (portalInDialog) e.stopPropagation();
       e.preventDefault();
       setOpen(false);
@@ -338,6 +339,7 @@ export default function ChatModelMenu({
         <div
           className={`model-menu model-menu--catalog chat-composer-menu-surface ui-floating-surface${popupHost ? " model-menu--portal" : ""}`}
           role="listbox"
+          onKeyDown={navigateComposerMenu}
           data-filtered={providerFilter !== null || undefined}
           aria-label={labelledBy ? undefined : t("chat.switchModel")}
           aria-labelledby={labelledBy}
@@ -388,9 +390,10 @@ export default function ChatModelMenu({
                 role="option"
                 aria-selected={!activeModel}
                 className={!activeModel ? "model-menu__item is-active" : "model-menu__item"}
-                onClick={() => {
+                onClick={(event) => {
                   onSelect("", undefined);
                   setOpen(false);
+                  if (event.detail === 0) triggerRef.current?.focus({ preventScroll: true });
                 }}
               >
                 <span className="model-menu__name">{emptyLabel}</span>
@@ -430,12 +433,12 @@ export default function ChatModelMenu({
                       aria-selected={isActive}
                       disabled={disabled || m.disabled || m.available === false}
                       className={isActive ? "model-menu__item is-active" : "model-menu__item"}
-                      onClick={() => {
+                      onClick={(event) => {
                         if (m.bindingId) onSelect(m.id, m.provider, m.bindingId, m.modelProviderRef);
                         else onSelect(m.id, m.provider);
                         if (!multi) {
                           setOpen(false); // 多选:留着菜单继续挑
-                          if (portalSelector) triggerRef.current?.focus({ preventScroll: true });
+                          if (portalSelector || event.detail === 0) triggerRef.current?.focus({ preventScroll: true });
                         }
                       }}
                       title={m.id}

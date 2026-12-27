@@ -1274,15 +1274,16 @@ if (!gotLock) {
       setManagedMode: () => configStore.write({ openclawPluginHostMode: "managed" }),
       createClient: () => {
         const input = resolveManagedOpenClawProductInputs({ openclawBin: resolveOpenclawBin() });
+        const adapterResourcesRoot = app.isPackaged ? path.join(process.resourcesPath, "external-plugin-adapters")
+          : path.join(__dirname, "..", "resources", "external-plugin-adapters");
         require("./agent-service/external-host-pairing").ensureCredential(shoggothServicePaths, "openclaw");
         return require("./managed-openclaw-host-client").createManagedOpenClawHostClient({
           ...input, stateDir: shoggothServicePaths.stateDir,
           serviceUserDataRoot: shoggothServicePaths.userDataRoot,
           resourcesRoot: app.isPackaged ? path.join(process.resourcesPath, "external-plugin-host-patches")
             : path.join(__dirname, "..", "resources", "external-plugin-host-patches"),
-          adapterResourcesRoot: app.isPackaged ? path.join(process.resourcesPath, "external-plugin-adapters")
-            : path.join(__dirname, "..", "resources", "external-plugin-adapters"),
-          gatewayConfiguration: { tools: { alsoAllow: [...require("../resources/external-plugin-adapters/openclaw/mcp-tools.json").tools.map(tool=>tool.name),
+          adapterResourcesRoot,
+          gatewayConfiguration: { tools: { alsoAllow: [...require(path.join(adapterResourcesRoot, "openclaw", "mcp-tools.json")).tools.map(tool => tool.name),
             "shoggoth_capability_search", "shoggoth_skill_read", "shoggoth_skill_file_read"] } },
         });
       },

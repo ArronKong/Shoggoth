@@ -110,6 +110,10 @@ test("stored-memory removal keeps a pending choice but blocks paraphrased resavi
     expectedRevision: service.memoryStore.getRevision(profileId), sourceQuote: "请从 USER.md 移除该条目。", mode: "memory_only" };
   await memory.write("memory_forget", profileId, args, { binding: memory.bind("memory_forget", args, run(remove.runId)),
     operationId: "remove-observatory-memory" });
+  const removed = owner.store.get(profileId, saved.id);
+  assert.equal(removed.content, "[removed]");
+  assert.equal(owner.recallPolicy.getMemoryReason(profileId, removed), "memory_removed");
+  assert.equal(owner.recallPolicy.getMemoryReason(profileId, { ...removed, contentHash: "different" }), null);
   const answer = append("pending-options", remove.runId, "assistant", { text: "检查示例观测站公告：A 每周，B 高频每 3 或 8 小时。",
     ownMemoryProvenance: { version: 1, profileId, runId: remove.runId, complete: true,
       refs: [{ id: saved.id, hash: require("../app/agent-service/recall-policy-store").hashContent(saved.content) }] } });
@@ -230,6 +234,7 @@ test("explicit reauthorization recalls only the new fact while old copies, impor
   const oldWrapped = await owner.propose({ profileId, scope: "agent", type: "semantic",
     content: `An imported note: ${content}`, sourceRefs: ["codex-memory:reauthorize-old-note"], classification: "imported" });
   await owner.delete({ profileId, id: first.id, reason: "forgotten", operationId: "reauthorize-forget-first" });
+  assert.equal(policy.getMemoryReason(profileId, owner.store.get(profileId, first.id)), "forgotten");
   assert.equal(owner.store.get(profileId, oldCopy.id).status, "active");
   assert.equal(policy.isMemoryVisible(profileId, oldCopy), false, "the content cutoff hides independent older copies");
   const rewritten = await save(oldSource, "agent");
@@ -1622,6 +1627,11 @@ test("new owner works through REST file view, MCP file/search/save, and actual C
   } finally { replayWalk.restore(); slowScan.mock.restore(); }
 
   const input = { profile: service.productStore.resolveAgentRuntimeProfile(profileId), run: { ...run, workspace }, transcriptSessionId: session.id, query: "hello" };
+  await service.contextCompiler.prepareRelated(input);
+  const greeting = service.contextCompiler.compile(input);
+  assert.match(greeting.dynamicContext, /Nightly amber telescope/);
+  assert.doesNotMatch(greeting.dynamicContext, /I prefer amber telescope/);
+  input.query = "When do I prefer amber telescope calibration?";
   await service.contextCompiler.prepareRelated(input);
   const snapshot = service.contextCompiler.compile(input);
   assert.match(snapshot.dynamicContext, /Nightly amber telescope/); assert.match(snapshot.dynamicContext, /I prefer amber telescope/);

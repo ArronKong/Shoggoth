@@ -10,12 +10,12 @@ const { documentKind, canonicalSharedPath } = require("../app/agent-service/shog
 const { sha256 } = require("../app/agent-service/shoggoth-memory/migration.cjs");
 const { core } = require("../app/agent-service/shoggoth-memory/host.cjs");
 
-async function fixture(t) {
+async function fixture(t, sharedUserProfile) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "sor-")); fs.chmodSync(root, 0o700);
   const paths = resolveServicePaths({ trustedRoot: root, stateRoot: path.join(root, "s"), profileRoot: path.join(root, "p"), cacheRoot: path.join(root, "c") });
   const config = { memory: { search: { provider: "none", rememberAcrossConversations: false, sync: { watchDebounceMs: 10 } } },
     agents: { defaults: { compaction: { memoryFlush: { enabled: false } } } } };
-  const service = createAgentService({ paths, prewarmMcpAuth: false, memoryCoreConfig: config,
+  const service = createAgentService({ paths, sharedUserProfile, prewarmMcpAuth: false, memoryCoreConfig: config,
     safeStorage: { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString() } });
   t.after(async () => { await service.stop({ notify: false }); fs.rmSync(root, { recursive: true, force: true }); });
   await service.start();
@@ -49,8 +49,24 @@ test("shared path whitelist and inline fragment kinds are exact", () => {
   assert.equal(documentKind("memory/2026-10-09.md", text, 5, 5), "daily");
 });
 
-test("real Service searches every report type at its owner without chat calls, foreign copies or promotion receipts", async t => {
+test("a new installation selects shared USER.md only on the requester's own search, alongside borrowable notes", async t => {
   const f = await fixture(t);
+  assert.ok(f.owner.cognition);
+  const fact = "I prefer amber telescope calibration every evening.";
+  await f.save(fact, { scope: "user" });
+  await f.save("The telescope uses a sapphire calibration plate.");
+  const query = "When do I prefer amber telescope calibration?";
+  const own = await f.owner.searchMemory({ profileId: f.input.requesterProfileId, query,
+    workspace: f.input.workspace, maxSensitivity: "private", lexicalOnly: true });
+  assert.deepEqual(own.results.filter(row => row.path === "USER.md").map(row => row.snippet), [fact]);
+  const borrowed = await f.reader.search({ ...f.input, query });
+  assert.ok(borrowed.results.some(row => row.path === "MEMORY.md" && row.snippet.includes("sapphire")));
+  assert.ok(borrowed.results.every(row => row.path !== "USER.md" && !row.snippet.includes(fact)));
+  assert.equal(f.modelCalls(), 0);
+});
+
+for (const mode of [false, undefined]) test("real Service searches every report type at its owner without chat calls, foreign copies or promotion receipts " + (mode === false ? "(legacy)" : "(default)"), async t => {
+  const f = await fixture(t, mode);
   const item = await f.save("The telescope uses a sapphire calibration plate.");
   await f.save("The telescope observer prefers Chinese.", { scope: "user" });
   const host = f.owner.host("source-b"), source = { path: item.memoryPath, startLine: item.startLine, endLine: item.endLine,
@@ -65,7 +81,8 @@ test("real Service searches every report type at its owner without chat calls, f
   const before = inventory();
   const result = await f.reader.search(f.input);
   const paths = new Set(result.results.map(row => row.path));
-  for (const relative of ["USER.md", "MEMORY.md", "DREAMS.md", "dreams.md", "memory/2026-10-09.md", "memory/dreaming/light/2026-10-09.md", "memory/dreaming/rem/2026-10-09.md", "memory/dreaming/deep/2026-10-09.md"]) if (relative !== "dreams.md" || fs.realpathSync.native(path.join(host.workspaceDir, relative)) === path.join(host.workspaceDir, relative)) assert.ok(paths.has(relative), relative);
+  assert.equal(paths.has("USER.md"), mode === false);
+  for (const relative of ["MEMORY.md", "DREAMS.md", "dreams.md", "memory/2026-10-09.md", "memory/dreaming/light/2026-10-09.md", "memory/dreaming/rem/2026-10-09.md", "memory/dreaming/deep/2026-10-09.md"]) if (relative !== "dreams.md" || fs.realpathSync.native(path.join(host.workspaceDir, relative)) === path.join(host.workspaceDir, relative)) assert.ok(paths.has(relative), relative);
   assert.ok(result.results.filter(row => /DREAMS|dreams|dreaming/u.test(row.path)).every(row => row.documentKind === "reflection_report"));
   assert.equal(f.modelCalls(), 0);
   assert.deepEqual(inventory(), before);
@@ -144,12 +161,13 @@ test("root DREAMS discovery and watcher observe newly created report files witho
   }
 });
 
-test("private/restricted source entries and report origins use the reader's current sensitivity and exact workspace", async t => {
-  const f = await fixture(t);
+for (const mode of [false, undefined]) test("private/restricted source entries and report origins use the reader's current sensitivity and exact workspace " + (mode === false ? "(legacy)" : "(default)"), async t => {
+  const f = await fixture(t, mode);
   await f.save("The private telescope code name is opal.", { sensitivity: "private" });
   await assert.rejects(f.save("The restricted telescope rejected save.", { sensitivity: "restricted" }), { code: "MEMORY_RESTRICTED" });
-  const restricted = await f.save("The restricted telescope route must never appear.", { scope: "user" });
-  f.owner.database.db.prepare("UPDATE memory_file_records SET data=json_set(data,'$.sensitivity','restricted') WHERE profile_id=? AND id=?").run("source-b", restricted.id);
+  const restricted = await f.save("The restricted telescope route must never appear.", { scope: mode === false ? "user" : "agent" });
+  const updated = f.owner.database.db.prepare("UPDATE memory_file_records SET data=json_set(data,'$.sensitivity','restricted') WHERE profile_id=? AND id=?").run("source-b", restricted.id);
+  assert.equal(updated.changes, 1);
   assert.ok((await f.reader.search(f.input)).results.some(row => row.snippet.includes("opal")));
   assert.ok((await f.reader.search(f.input)).results.every(row => !row.snippet.includes("must never appear")));
   assert.deepEqual((await f.reader.search({ ...f.input, maxSensitivity: "normal" })).results, []);
@@ -189,10 +207,12 @@ test("reader forgetting rejects a forgotten fact inside larger owner entries and
   assert.deepEqual((await f.reader.search(f.input)).results, []);
 });
 
-test("reflection citations cannot grant non-whitelisted files, mixed restricted origins or malformed ranges", async t => {
-  const f = await fixture(t), fact = await f.save("The telescope public origin is a sapphire observation.");
+for (const mode of [false, undefined]) test("reflection citations cannot grant non-whitelisted files, mixed restricted origins or malformed ranges " + (mode === false ? "(legacy)" : "(default)"), async t => {
+  const f = await fixture(t, mode), fact = await f.save("The telescope public origin is a sapphire observation.");
   const restricted = await f.save("The telescope restricted origin is an opal observation.", { scope: "user" });
-  f.owner.database.db.prepare("UPDATE memory_file_records SET data=json_set(data,'$.sensitivity','restricted') WHERE profile_id=? AND id=?").run("source-b", restricted.id);
+  if (mode === false) {
+    assert.equal(f.owner.database.db.prepare("UPDATE memory_file_records SET data=json_set(data,'$.sensitivity','restricted') WHERE profile_id=? AND id=?").run("source-b", restricted.id).changes, 1);
+  } else assert.equal(restricted.sharedUser, true);
   f.write("memory/private-notes.md", "Hidden telescope mercury observation.\n");
   f.write("SOUL.md", "Hidden telescope mercury observation.\n");
   const valid = `MEMORY.md:${fact.startLine}-${fact.endLine}`;

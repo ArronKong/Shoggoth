@@ -270,6 +270,7 @@ function NavActiveBlob({ pinCount }: { pinCount: number }) {
 // 复核那一整组周期。
 const SPIN_MS = 1200;
 const AGENT_SERVICE_STATUS_POLL_MS = 5_000;
+const SERVICE_OUTAGE_NOTICE = "agent-service-outage";
 
 // 统一渲染图标按钮，避免导航项之间的尺寸和可访问性属性漂移。
 // 再点一次已选中的那颗 = 刷新本页数据（R361：全站唯一刷新入口，页面上不再各摆
@@ -519,6 +520,14 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     let inFlight = false;
+    const report = (observed: ReturnType<typeof observeAgentService>) => {
+      const previous = agentServiceRestartState.current;
+      agentServiceRestartState.current = observed.state;
+      if (previous.recoveringNotified && !observed.state.recoveringNotified) toast.close(SERVICE_OUTAGE_NOTICE);
+      if (observed.notice === "recovering") {
+        toast.error(t("common.agentServiceRecovering"), { persistentId: SERVICE_OUTAGE_NOTICE });
+      } else if (observed.notice === "restarted") toast.info(t("common.agentServiceRestarted"));
+    };
     const sample = async () => {
       if (inFlight || document.visibilityState !== "visible") return;
       inFlight = true;
@@ -527,15 +536,10 @@ export default function App() {
         if (cancelled) return;
         setServiceNeedsApplicationsFolder(status.service?.healthy === false && status.background?.supported === false
           && status.background.reason === "unstable-install-location");
-        const observed = observeAgentService(agentServiceRestartState.current, status.service, status.background);
-        agentServiceRestartState.current = observed.state;
-        if (observed.notice === "recovering") toast.error(t("common.agentServiceRecovering"));
-        else if (observed.notice === "restarted") toast.info(t("common.agentServiceRestarted"));
+        report(observeAgentService(agentServiceRestartState.current, status.service, status.background));
       } catch {
         if (cancelled) return;
-        const observed = observeAgentService(agentServiceRestartState.current, null);
-        agentServiceRestartState.current = observed.state;
-        if (observed.notice === "recovering") toast.error(t("common.agentServiceRecovering"));
+        report(observeAgentService(agentServiceRestartState.current, null));
       } finally {
         inFlight = false;
       }

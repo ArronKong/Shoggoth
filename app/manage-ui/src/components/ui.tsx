@@ -47,7 +47,8 @@ interface PromptOpts {
 interface UiApi {
   toast: {
     success: (text: string) => void;
-    error: (text: string) => void;
+    error: (text: string, options?: { persistentId: string }) => void;
+    close: (id: string) => void;
     info: (text: string) => void;
   };
   confirm: (opts: ConfirmOpts) => Promise<boolean>;
@@ -133,7 +134,12 @@ function UiInner({ children }: { children: ReactNode }) {
   const toast = useMemo(
     () => ({
       success: (text: string) => manager.add({ title: text, type: "success", timeout: 4200 }),
-      error: (text: string) => {
+      close: (id: string) => manager.close(id),
+      error: (text: string, options?: { persistentId: string }) => {
+        if (options?.persistentId) {
+          manager.add({ id: options.persistentId, title: text, type: "error", timeout: 0 });
+          return;
+        }
         // The IPC notice and the failed request can reach UI together. Give
         // known system issues one toast and enough time to read its next step.
         const issue = Object.entries(SYSTEM_ISSUE_KEYS).find(([, key]) => text.includes(t(key)));

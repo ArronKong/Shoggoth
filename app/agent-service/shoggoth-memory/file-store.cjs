@@ -1067,6 +1067,7 @@ class FileMemoryStore {
     try { this.onChanged(profileId); } catch {}
   }
   recover(profileId) {
+    require("./profile-ledger.cjs").recoverUserRetirement(this, profileId);
     const row = this.database.db.prepare("SELECT data FROM memory_file_pending WHERE profile_id=?").get(profileId);
     if (!row) return;
     const plan = JSON.parse(row.data);

@@ -53,7 +53,7 @@ const fail = (code, message) => { throw serviceError(code, message); };
 
 class ShoggothMemoryService {
   constructor({ paths, profiles, definitionStore, transcriptStore, chatSessionStore, candidateStore, productStore,
-    now = Date.now, randomUUID = crypto.randomUUID, getConfig = () => ({}), logger = console, remoteProviderResources, projectEmbeddingInput, projectProviderMetadata, sharingConfig, resolveRun, sharedUserProfile = false, initialization = "fresh", getDocumentLocale = () => "en" }) {
+    now = Date.now, randomUUID = crypto.randomUUID, getConfig = () => ({}), logger = console, remoteProviderResources, projectEmbeddingInput, projectProviderMetadata, sharingConfig, resolveRun, initialization = "fresh", sharedUserProfile = initialization === "fresh", getDocumentLocale = () => "en" }) {
     this.paths = paths; this.profiles = profiles; this.definitionStore = definitionStore;
     this.transcriptStore = transcriptStore; this.chatSessionStore = chatSessionStore;
     this.now = now; this.randomUUID = randomUUID; this.getConfig = getConfig; this.logger = logger;
@@ -66,7 +66,10 @@ class ShoggothMemoryService {
     this.remoteProviderResourcesInput = remoteProviderResources;
     this.remoteEmbeddingResources = this.createRemoteProviderResources();
     this.database = new MemoryDatabase({ paths, now });
-    this.sharedUserProfile = sharedUserProfile;
+    // Both desktop update paths use the native file owner ("fresh"). Keep the
+    // separate offline legacy importer at its original rollback checkpoint.
+    this.sharedUserProfile = sharedUserProfile === "shadow" ? "shadow"
+      : sharedUserProfile === true || sharedUserProfile === "1";
     this.getDocumentLocale = getDocumentLocale;
     this.recallPolicy = new RecallPolicyStore({ paths, memoryStore: {}, transcriptStore, chatSessionStore,
       now, randomUUID, strictSourceResolution: true, requireOwnMemoryProvenance: true });
@@ -204,22 +207,33 @@ class ShoggothMemoryService {
         const width = Math.min(2, items.length);
         await Promise.all(Array.from({ length: width }, worker));
       };
-      await mapTwo(profileIds, async id => {
-        try { await this.ensureProfile(id); }
+      const prepareProfile = async (id, prepare) => {
+        try { await prepare(id); }
         catch (error) { if (error.code !== "RECALL_POLICY_UNAVAILABLE") throw error; this.blockedProfiles.add(id); }
-      });
+      };
+      await mapTwo(profileIds, id => prepareProfile(id, profile => this.ensureProfile(profile)));
       this.recallPolicy.memoryStore = this.store;
+      await mapTwo(profileIds.filter(id => !this.blockedProfiles.has(id)), id =>
+        prepareProfile(id, profile => this.withAsyncMemoryReadView(profile, undefined, () => this.recallPolicy.assertReady(profile))));
       const unblocked = profileIds.filter(id => !this.blockedProfiles.has(id));
-      await mapTwo(unblocked, id => this.withAsyncMemoryReadView(id, undefined, () => this.recallPolicy.assertReady(id)));
       // Storage selection is sticky. Disabling experiments never returns a
       // converted user to the archived per-Agent files.
-      const converted = this.database.db.prepare("SELECT 1 FROM sqlite_master WHERE name='profile_owner'").get();
+      // An interrupted backup can leave only the empty bootstrap row. Honor
+      // opt-out until the first durable intent, but always recover real writes.
+      const db = this.database.db;
+      const converted = db.prepare("SELECT 1 FROM sqlite_master WHERE name='profile_owner'").get()
+        && !db.prepare("SELECT 1 FROM profile_owner WHERE singleton=1 AND format=1 AND revision=0 AND digest IS NULL AND pending IS NULL AND metadata='{}'").get();
       const protectedUser = fs.existsSync(require("./profile-ledger.cjs").watermarkPath(this));
-      if (this.sharedUserProfile === true || converted || protectedUser) {
+      // Never merge a subset if another Agent's withdrawal ledger cannot be
+      // verified. Keep unaffected original owners usable and retry on startup.
+      // A pending or committed shared owner must still go through recovery.
+      if (converted || protectedUser || (this.sharedUserProfile === true && !this.blockedProfiles.size)) {
         const { UserCognition } = require("./user-cognition.cjs");
         const cognition = new UserCognition(this);
         cognition.open(unblocked);
         this.store.cognition = this.cognition = cognition;
+      } else if (this.sharedUserProfile === true) {
+        this.logger.warn?.("memory: shared profile migration deferred [RECALL_POLICY_UNAVAILABLE]");
       }
       await mapTwo(unblocked, id => this.store.upgradeDocumentTemplates(id, this.getDocumentLocale));
       this.maintenance.open();
@@ -720,7 +734,8 @@ class ShoggothMemoryService {
   }
   memoryOptions(profileId) {
     const cfg = this.getConfig();
-    return { ...cfg.memory, ...cfg.agents?.entries?.[profileId]?.memory };
+    const local = cfg.agents?.entries?.[profileId]?.memory;
+    return { ...cfg.memory, ...local, search: { ...cfg.memory?.search, ...local?.search } };
   }
   recallPlan(profileId, query, at) {
     const options = this.memoryOptions(profileId);
@@ -809,7 +824,9 @@ class ShoggothMemoryService {
       // The scan runs asynchronously after native ranking. Validate the final
       // source files/settings again at the owning Service before disclosure.
       results = this.searchScope.run(input, () => host.searchIndex.currentCandidates(results, identities));
-      if (this.cognition && (!input.sources || input.sources.includes("memory")) && !input.triggerRead) {
+      // Unified facts are selected once as the requester's own profile. They
+      // have no per-Agent file that a borrower can cite or revalidate.
+      if (this.cognition && (!input.sources || input.sources.includes("memory")) && !input.triggerRead && !input.borrowedRead) {
         const userHits = this.cognition.choose(input).map(r => ({
           path: "USER.md", source: "memory", score: 1, startLine: r.startLine, endLine: r.endLine,
           snippet: r.content, memoryNature: natureLabel(r) || undefined, memoryPeriod: rangeLabel(r) || undefined,
@@ -1092,7 +1109,7 @@ class ShoggothMemoryService {
       validFrom: input.validFrom ?? now, validUntil: input.validUntil ?? null, supersedes: input.supersedes ?? null,
       createdAt: now, updatedAt: now });
     if (item.sensitivity === "restricted") fail("MEMORY_RESTRICTED", "不可保存受限记忆");
-    const { revision, duplicate, prior } = await this.withMemoryWritePreparation(input.profileId, input.signal, () => {
+    const { revision, duplicate, prior, proof } = await this.withMemoryWritePreparation(input.profileId, input.signal, () => {
       check();
       const revision = input.expectedRevision ?? this.store.getRevision(input.profileId);
       const hash = contentHash(item.content);
@@ -1103,7 +1120,8 @@ class ShoggothMemoryService {
           && this.recallPolicy.isMemoryVisible(input.profileId, old));
       const previous = item.supersedes ? this.store.get(input.profileId, item.supersedes) : null;
       const prior = previous && this.recallPolicy.isMemoryVisible(input.profileId, previous) ? previous : null;
-      return { revision, duplicate, prior };
+      const proof = this.cognition && item.scope === "user" ? this.memoryViewFor(input.profileId)?.retainProof?.() : undefined;
+      return { revision, duplicate, prior, proof };
     });
     input.signal?.throwIfAborted(); input.assertCurrent?.();
     if (duplicate && !item.supersedes && !(this.cognition && item.scope === "user")) return duplicate;
@@ -1119,7 +1137,7 @@ class ShoggothMemoryService {
     if (this.cognition && item.scope === "user") {
       check();
       if (input.dailyNotePath !== undefined) fail("MEMORY_INVALID", "用户记忆不写入每日工作笔记");
-      return this.cognition.save(item, input, revision);
+      return this.cognition.save(item, input, revision, proof);
     }
     const daily = relative => typeof relative === "string" && /^memory\/\d{4}-\d{2}-\d{2}\.md$/u.test(relative);
     if (input.dailyNotePath !== undefined && (item.scope !== "agent" || !daily(input.dailyNotePath)
@@ -1154,6 +1172,9 @@ class ShoggothMemoryService {
           || !this.recallPolicy.isSourceVisible(profileId, item.sourceRefs)) fail("MEMORY_SOURCE_REVOKED", "导入内容不再可用");
       }
     };
+    // Shared USER.md rejects bulk writes before acquiring its write lock.
+    // Report revoked input consistently even on this early return path.
+    if (this.cognition && records.some(item => item.scope === "user")) check();
     return this.store.upsertMany(records, { expectedRevision, assertCurrent: check, signal });
   }
   async delete(input) {
@@ -1175,7 +1196,8 @@ class ShoggothMemoryService {
         }
       }
       const lineage = all.filter(record => ids.has(record.id));
-      return { item, lineage, revision };
+      const proof = item.sharedUser ? this.memoryViewFor(input.profileId)?.retainProof?.() : undefined;
+      return { item, lineage, revision, proof };
     });
     if (!prepared) return null;
     const { item, lineage, revision } = prepared;
@@ -1184,9 +1206,9 @@ class ShoggothMemoryService {
     const recordReason = () => this.recallPolicy.recordReason({ profileId: input.profileId, item,
       relatedItems: lineage.filter(record => record.id !== item.id),
       reason: input.reason || "user_deleted", revocationSourceRefs: input.revocationSourceRefs || [],
-      ...(input.operationId ? { operationId: input.operationId } : {}) });
+      ...(input.operationId ? { operationId: input.operationId } : {}) }, prepared.proof ? revision : undefined);
     const deleted = this.cognition && item.sharedUser
-      ? this.cognition.remove(input.profileId, new Set(lineage.map(r => r.id)), revision, input, recordReason)
+      ? this.cognition.remove(input.profileId, new Set(lineage.map(r => r.id)), revision, input, recordReason, prepared.proof)
       : await this.store.upsertMany(lineage.map(record => ({ ...record, status: "deleted", updatedAt: Math.max(record.updatedAt, this.now()) })),
       { assertCurrent: input.assertCurrent, expectedRevision: revision, beforeIntent: recordReason, signal: input.signal });
     this.sharing.withdraw(input.profileId, lineage);

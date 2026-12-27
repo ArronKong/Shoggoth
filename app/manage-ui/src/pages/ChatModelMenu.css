@@ -261,6 +261,7 @@
   color: var(--model-menu-selected-text);
 }
 .model-menu--catalog .model-menu__item:disabled { opacity: 0.5; cursor: not-allowed; }
+.model-menu--catalog .model-menu__item:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
 :is(.model-menu--catalog, .chat-mention-menu) .model-menu__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-menu--catalog .model-menu__tag {
   flex: 0 0 auto;

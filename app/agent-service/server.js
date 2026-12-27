@@ -1687,7 +1687,8 @@ function createAgentService(options) {
   const shoggothMemory = options.memoryCore !== false && !options.memoryStore && !options.memoryEngine
     ? new (require("./shoggoth-memory/service.cjs").ShoggothMemoryService)({
       paths, getDocumentLocale, definitionStore: agentDefinitionStore, productStore, transcriptStore, chatSessionStore, sharingConfig: nativeMemorySharingConfig, resolveRun: id => workDispatcher.getRun(id),
-      initialization: options.memoryCoreInitialization ?? "fresh", sharedUserProfile: options.sharedUserProfile === "shadow" ? "shadow" : options.sharedUserProfile === true,
+      initialization: options.memoryCoreInitialization ?? "fresh",
+      sharedUserProfile: options.sharedUserProfile ?? process.env.SHOGGOTH_SHARED_USER_PROFILE,
       candidateStore: memoryCandidateStore, now: options.now, randomUUID: options.randomUUID,
       remoteProviderResources: options.memoryRemoteProviderResources || { secretStore,
         resolveOwner: packet => memoryProviderOwnerRpc.resolveOwner(packet) },

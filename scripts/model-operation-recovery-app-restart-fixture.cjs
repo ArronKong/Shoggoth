@@ -15,7 +15,8 @@ const repo = fs.realpathSync(path.resolve(option("repo") || path.join(__dirname,
 if (option("scenario") === "connector-twelve-pages") throw Object.assign(new Error("OPEN_CONNECTOR_RETIRED: use test:mcp-connectors:app and the MCP UI acceptance fixture"), { code: "OPEN_CONNECTOR_RETIRED" });
 const connectorPages = false;
 const dailyReview = option("scenario") === "daily-review";
-const ninePages = connectorPages || dailyReview || option("scenario") === "group-nine-pages";
+const heifChat = option("scenario") === "chat-heif";
+const ninePages = connectorPages || dailyReview || heifChat || option("scenario") === "group-nine-pages";
 const sourceDriver = path.join(repo, ninePages ? "scripts/fixtures/group-nine-page-app-driver.cjs" : "scripts/fixtures/model-operation-recovery-app-restart-driver.cjs");
 const output = path.resolve(option("output") || `/private/tmp/model-operation-recovery-app-restart-${process.pid}-${Date.now()}.json`);
 const sha = value => crypto.createHash("sha256").update(value).digest("hex");
@@ -169,6 +170,7 @@ async function run() {
       const proxyPort = await freePort();
       const env = { ...cleanEnv, SHOGGOTH_DEV_GATEWAY_PROXY_PORT: String(proxyPort),
         SHOGGOTH_APP_RECOVERY_FIXTURE_ROOT: root, SHOGGOTH_APP_RECOVERY_GENERATION: String(generation),
+        ...(heifChat ? { SHOGGOTH_HEIF_CHAT_ACCEPTANCE: "1" } : {}),
         ...(dailyReview ? { SHOGGOTH_DAILY_REVIEW_APP_ACCEPTANCE: "1" } : {}),
         ...(connectorPages ? { SHOGGOTH_CONNECTOR_APP_ACCEPTANCE: "1" } : {}) };
       const electron = require(path.join(repo, "node_modules/electron"));
@@ -200,6 +202,11 @@ async function run() {
       assert(first.pages.length >= 9); assert(first.pages.every(page => page.rendered && !page.resourceError));
       assert.equal(first.chat.sent, true); assert.equal(first.chat.received, true); assert.equal(first.chat.workRuns, 1);
       assert.equal(first.chat.userMessages, 1); assert.equal(first.chat.nativeResponses, 1); assert.equal(first.externalModelCalls, 0);
+      if (heifChat) {
+        assert.equal(first.chat.heifOriginalVerified, true);
+        assert.equal(first.group.heifSent, true);
+        assert.equal(first.group.received, true);
+      }
       assert.deepEqual(first.prewarm, { rest: true, runtimeReady: true, workRunsBeforeSend: 0 });
       if (dailyReview) assert.deepEqual(first.dailyReview, { hidden: true, backendRulesPreserved: true, heartbeatVisible: false, narrow: true });
       assert.equal(first.conditionWatchUiRemoved, true);

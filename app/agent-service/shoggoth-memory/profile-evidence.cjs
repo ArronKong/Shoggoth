@@ -46,7 +46,7 @@ function containsCredential(value) {
 // short citation must never be a way around a restriction elsewhere in it.
 function shareableSource(value) {
   return typeof value === "string" && value.trim() && !containsCredential(value) && !hasPii(value)
-    && !memoryThreatPattern(value) && !restricted.test(value)
+    && !memoryThreatPattern(value) && !restricted.test(value) && !noStorage.test(value)
     && !/<!--|[\0\u202a-\u202e]/u.test(value);
 }
 const attributed = text => rules.attributed(text) && !speculative.test(text);
@@ -67,7 +67,7 @@ function wholeEvidence(quote, content) {
 const singleSentence = text => !/[。！？.!?；;\n]\s*\S/u.test(text.trim());
 const boundary = /[。！？!?\n]|\.(?=\s|$)/u;
 const omittedQualifier = /例如|举例|引用|只在|仅在|除非|不|没说|并非|别|但|除了|如果|只有|例外|unless|except|never|\b(?:not|only|if)\b/iu;
-const noStorage = /(?:别(?!的|人)|不要|不用|不许|不必|请勿|禁止)[^。！？.!?\n]{0,16}(?:记入|记到|记下|记住|记录|保存|留存|记忆)|(?:不要|别)记(?:了|这|我|[，。！\s]|$)|(?:请|要)保密|\b(?:never|don’t|do not) (?:record|store|save|remember)\b/iu;
+const noStorage = /(?:别(?!的|人)|不要|不用|不许|不必|请勿|禁止)[^。！？.!?\n]{0,16}(?:记入|记到|记下|记住|记录|保存|留存|记忆)|(?:不要|别)记(?:了|这|我|[，。！\s]|$)|(?:请|要|务必|记得|需要)(?:替我|帮我|为我|严格)?保密|(?:替我|帮我|为我)保密|\b(?:never|don’t|do not) (?:record|store|save|remember)\b/iu;
 // A preceding example or quotation can still govern later sentences, even
 // across newlines. A later correction can qualify an otherwise complete fact.
 const framing = /举例|举个例|例子|例如|比如|示例|引用|引述|转述|原话|假装|假定|如果|想象|模拟|虚构|只在|仅在|除非|(?:说|表示|写道|台词)[：:，,。\s]|[“「『"`]|(?:^|\n)\s*>|\b(?:if|imagine|pretend|for example|quoted?|said|says)\b/iu;
@@ -80,7 +80,7 @@ const disclaimer = /(?:刚才|前面|上面|以上|上述|[前上](?:一)?句|�
 const omittedScope = /(?:仅限|限定|仅供|只供|只限|仅对|只对|仅适用|只适用|适用范围|只给|仅给|仅用于|只用于|只在|仅在|仅向|只向)|(?:项目|工作区|仓库)(?:范围内|中|内|里|适用|专用|[：:。！\n]|$)|\b(?:only (?:for|in|to|within)|limited to|for .{1,40} only|(?:project|workspace|repository)[ :]+[\w.-]+\s*[:.\n])\b/iu;
 const firstPerson = /我(?!们|的?(?:客户|同事|朋友|家人|团队|老板))|本人|\b(?:I|my (?!friend|client|colleague|team))\b/iu;
 function evidenceStart(text, quote, content) {
-  if (!shareableSource(text) || noStorage.test(text) || !wholeEvidence(quote, content)) return -1;
+  if (!shareableSource(text) || !wholeEvidence(quote, content)) return -1;
   const start = text.indexOf(quote);
   if (start < 0 || start !== text.lastIndexOf(quote)) return -1;
   const before = text.slice(0, start), after = text.slice(start + quote.length);

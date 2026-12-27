@@ -39,7 +39,7 @@ Electron's original LICENSE and LICENSES.chromium.html must also remain in the a
 | boolean | 3.2.0 | MIT | [LICENSE.txt](licenses/npm/boolean@3.2.0/LICENSE.txt) |
 | builder-util-runtime | 9.7.0 | MIT | [LICENSE](licenses/npm/builder-util-runtime@9.7.0/LICENSE) |
 | cookie | 1.1.1 | MIT | [LICENSE](licenses/npm/cookie@1.1.1/LICENSE) |
-| cron-parser | 5.4.0 | MIT | [LICENSE](licenses/npm/cron-parser@5.4.0/LICENSE) |
+| cron-parser | 5.10.1 | MIT | [LICENSE](licenses/npm/cron-parser@5.10.1/LICENSE) |
 | cross-spawn | 7.1.2 | MIT | [LICENSE](licenses/npm/cross-spawn@7.1.2/LICENSE) |
 | csstype | 3.2.3 | MIT | [LICENSE](licenses/npm/csstype@3.2.3/LICENSE) |
 | debug | 4.4.3 | MIT | [LICENSE](licenses/npm/debug@4.4.3/LICENSE) |

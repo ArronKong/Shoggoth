@@ -1105,6 +1105,7 @@ async function resolveResourceBackend(registry, kind, id) {
 //   POST   /__api/host/openclaw/start             代跑网关启动 {mode:"start"|"install"}
 //   POST   /__api/host/open-path                  用系统默认程序打开文件/目录
 //   POST   /__api/host/reveal-attachment?name=     在文件管理器中定位附件字节的私有副本
+//   POST   /__api/host/heif-preview               从草稿原始字节生成临时 JPEG，不接受文件路径
 //   POST   /__api/host/reveal-path                在系统文件管理器中定位文件
 //   POST   /__api/host/terminal                   在系统终端里跑 provider 的登录/断开命令
 //                                                 {backend,provider,kind:"cli"|"disconnect"} —— **不收命令串**
@@ -3484,6 +3485,20 @@ async function handleApiRequest(req, res, pathname, registry, deps = {}) {
         return sendJson(res, 501, { error: "reveal unavailable (non-Electron host)" });
       }
       return sendJson(res, 200, { ok: hostOps.reveal(body.path) !== false });
+    }
+    if (segs[0] === "host" && segs[1] === "heif-preview" && segs.length === 2) {
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      if (!hasShoggothMutationOrigin(req)) return sendJson(res, 403, { error: "Forbidden" });
+      const mime = req.headers["content-type"];
+      if (mime !== "image/heic" && mime !== "image/heif") return sendJson(res, 415, { error: "expected HEIF image" });
+      const { MAX_CHAT_MEDIA_BYTES, matchesMediaType } = require("./agent-service/inspiration-media");
+      const bytes = await readRawBody(req, MAX_CHAT_MEDIA_BYTES);
+      if (!matchesMediaType(bytes, mime)) return sendJson(res, 400, { error: "invalid HEIF image" });
+      const { previewHeifDraft } = require("./agent-service/inspiration-media-preview");
+      const jpeg = await previewHeifDraft(bytes).catch(() => null);
+      if (!jpeg) return sendJson(res, 422, { error: "HEIF preview unavailable" });
+      res.writeHead(200, sandboxedMediaHeaders({ "Content-Type": "image/jpeg", "Cache-Control": "no-store" }));
+      return res.end(jpeg);
     }
     // Older renderers may still use open-attachment; both routes only reveal.
     if (segs[0] === "host" && (segs[1] === "reveal-attachment" || segs[1] === "open-attachment") && segs.length === 2) {

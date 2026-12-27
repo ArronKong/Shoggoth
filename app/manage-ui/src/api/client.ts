@@ -1857,6 +1857,14 @@ export async function openPath(path: string): Promise<void> {
   });
 }
 
+export async function previewHeifDraft(file: File, mimeType: string): Promise<Blob> {
+  const response = await fetch("/__api/host/heif-preview", {
+    method: "POST", headers: { "Content-Type": mimeType }, body: file,
+  });
+  if (!response.ok || response.headers.get("Content-Type") !== "image/jpeg") throw new Error("HEIF preview unavailable");
+  return response.blob();
+}
+
 export async function revealAttachment(name: string, src: string): Promise<void> {
   if (!src.startsWith("data:") && !/^\/(?:__api\/inspirations\/media|__media)\?/.test(src)) {
     throw new Error("Invalid attachment source");

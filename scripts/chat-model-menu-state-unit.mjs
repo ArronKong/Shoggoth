@@ -9,6 +9,10 @@ import test from "node:test";
 const root = path.resolve(import.meta.dirname, "..");
 const require = createRequire(path.join(root, "app/manage-ui/package.json"));
 const ts = require("typescript");
+const keyboard = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, "app/manage-ui/src/lib/composerMenuKeyboard.ts"), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: keyboard.exports });
 const React = require("react");
 const { act, create } = require("react-test-renderer");
 const FilterTabs = () => null;
@@ -28,6 +32,7 @@ vm.runInNewContext(`(function(require, module, exports) { ${compiled}\n})(requir
     : name === "react-dom" ? { createPortal: node => node }
     : name === "react-i18next" ? { useTranslation: () => ({ t: key => key }) }
     : name === "../lib/useComposerPopupPosition" ? { useComposerPopupPosition: () => ({}) }
+    : name === "../lib/composerMenuKeyboard" ? keyboard.exports
     : name === "../lib/useScrollFade" ? { useScrollFade: () => ({ ref() {} }) }
     : name === "../components/BackendTabIcon" ? BackendTabIcon
     : name === "../components/FilterTabs" ? FilterTabs
@@ -44,6 +49,36 @@ const trigger = renderer => renderer.root.findByProps({ "aria-haspopup": "listbo
 const triggerLabel = renderer => trigger(renderer).findByProps({ className: "chat-pill__label" }).children.join("");
 const contents = renderer => JSON.stringify(renderer.toJSON());
 const choice = { id: "native-default", name: "Native Default", provider: "native" };
+
+test("keyboard focus moves only among options, leaving IME, search editing and tabs alone", () => {
+  let focus, handled;
+  const element = () => ({
+    focus() { focus = this; }, closest: () => null, getBoundingClientRect: () => ({ top: 0, bottom: 20 }),
+  });
+  const search = { ...element(), value: "模型" };
+  const items = [element(), element()];
+  const menu = { ...element(), querySelector: () => search, querySelectorAll: () => items };
+  const key = (target, key, isComposing = false) => {
+    focus = target;
+    handled = false;
+    keyboard.exports.navigateComposerMenu({ currentTarget: menu, target, key, nativeEvent: { isComposing },
+      preventDefault() { handled = true; }, stopPropagation() {} });
+    return handled;
+  };
+  assert.equal(key(search, "Home"), false);
+  assert.equal(key(search, "End"), false);
+  assert.equal(key(search, "ArrowDown", true), false);
+  assert.equal(key(element(), "ArrowDown"), false);
+  assert.equal(key(search, "ArrowDown"), true);
+  assert.equal(focus, items[0]);
+  key(focus, "End"); assert.equal(focus, items[1]);
+  key(focus, "Home"); assert.equal(focus, items[0]);
+  key(focus, "ArrowUp"); assert.equal(focus, search);
+  menu.querySelector = () => null;
+  key(items[0], "ArrowUp"); assert.equal(focus, items[1]);
+  key(focus, "ArrowDown"); assert.equal(focus, items[0]);
+  assert.equal(key(focus, "Enter"), false);
+});
 
 test("native tabs show runtime icons and section titles appear only in All", () => {
   const runtimeGroups = [
@@ -137,7 +172,7 @@ test("failed refresh preserves the current model and cached choices remain selec
     assert.equal(renderer.root.findAllByProps({ role: "alert" }).length, 1);
     const option = renderer.root.findByProps({ role: "option" });
     assert.equal(option.props["aria-selected"], true);
-    act(() => { option.props.onClick(); });
+    act(() => { option.props.onClick({ detail: 1 }); });
     assert.deepEqual(selected, [choice.id, choice.provider]);
     assert.equal(renderer.root.findAllByProps({ role: "listbox" }).length, 0);
   } finally { act(() => renderer.unmount()); }

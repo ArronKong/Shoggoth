@@ -184,7 +184,7 @@ export interface ImmersiveBundle {
   onAttachClick: () => void;
   supportsAttachments: boolean;
   // 发送前可见状态：附件预览（可移除）+ 引用条（可取消）——否则发送时会带上看不见的内容
-  attachments: { id: string; dataUrl: string; name: string; kind?: string }[];
+  attachments: { id: string; dataUrl: string; previewUrl?: string; name: string; kind?: string }[];
   removeAttachment: (id: string) => void;
   quoteText: string | null;
   quoteImages?: ReactNode;
@@ -1077,7 +1077,7 @@ export default function ImmersiveChat(props: ImmersiveBundle) {
                     onClick={() => revealAttachmentFile?.({ name: a.name, src: a.dataUrl })} />
                 ) : a.kind === "video" ? (
                   <video src={a.dataUrl} title={a.name} preload="metadata" muted playsInline />
-                ) : <img src={a.dataUrl} alt={a.name} />}
+                ) : <img src={a.previewUrl ?? a.dataUrl} alt={a.name} />}
                 <button type="button" className="chat-att-x" onClick={() => removeAttachment(a.id)}
                   title={t("common.remove")} aria-label={`${t("common.remove")} ${a.name}`}>
                   <IconRemoveAttachment />

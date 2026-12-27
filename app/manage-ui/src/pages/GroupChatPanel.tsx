@@ -34,7 +34,7 @@ import ChatPromptCard, { type ChatPromptResponse } from "./ChatPromptCard";
 import { IconClip, IconRemoveAttachment, IconSend, IconStop } from "./chatIcons";
 import groupFilesTrigger from "../assets/figma/group-chat/group-files-trigger.svg";
 import {
-  chatMediaLimit, inspirationMediaUrl, MAX_INSPIRATION_ATTACHMENTS, normalizeMediaType, uploadInspirationMedia,
+  chatMediaLimit, inspirationMediaUrl, isHeifImage, MAX_INSPIRATION_ATTACHMENTS, normalizeMediaType, uploadInspirationMedia,
 } from "./inspiration-media";
 import { onGroupChanged, GROUP_MIN_MEMBERS, type GroupCandidateAgent } from "../lib/groupChat";
 import { createGroupPanelObserver } from "../lib/groupPanelObserver";
@@ -741,8 +741,11 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
       const local = file && file.size > limit ? desktopChatClipboard()?.referenceChatLocalFile?.(file, mimeType) : null;
       if (file && file.size > limit && !local) { tooLarge(); continue; }
       const id = crypto.randomUUID();
+      // HEIF object URLs cannot be decoded by Chromium. The group upload
+      // already provides a compatible preview once the last chunk is stored.
+      const needsPreview = isHeifImage(mimeType);
       const pending: PendingFile = { id, name: input.name, status: "uploading", attachment: null,
-        preview: mimeType.startsWith("image/") ? file ? URL.createObjectURL(file) : inspirationMediaUrl(reference!.id, true) : null };
+        preview: mimeType.startsWith("image/") && !needsPreview ? file ? URL.createObjectURL(file) : inspirationMediaUrl(reference!.id, true) : null };
       holdTarget();
       filesRef.current = [...filesRef.current, pending];
       setFiles(filesRef.current);
@@ -751,7 +754,8 @@ export default function GroupChatPanel({ groupId, agents = [], backends = [], on
         && filesRef.current.some((item) => item.id === id);
       const upload = reference ? Promise.resolve(reference) : local ?? uploadInspirationMedia(file!, id, alive, mimeType);
       void upload.then((attachment) => {
-        if (attachment && alive()) setFiles((prev) => prev.map((item) => item.id === id ? { ...item, status: "ready", attachment } : item));
+        if (attachment && alive()) setFiles((prev) => prev.map((item) => item.id === id ? { ...item, status: "ready", attachment,
+          preview: needsPreview ? inspirationMediaUrl(attachment.id, true, attachment.local) : item.preview } : item));
       }, (cause) => {
         if (!alive()) return;
         setFiles((prev) => prev.map((item) => item.id === id ? { ...item, status: "error" } : item));

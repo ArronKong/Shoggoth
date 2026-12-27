@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Shoggoth",
-      "version": "0.8.445",
+      "version": "0.8.446",
       "licenses": [
         {
           "license": {
@@ -14,8 +14,8 @@
           }
         }
       ],
-      "bom-ref": "pkg:generic/shoggoth@0.8.445",
-      "purl": "pkg:generic/shoggoth@0.8.445",
+      "bom-ref": "pkg:generic/shoggoth@0.8.446",
+      "purl": "pkg:generic/shoggoth@0.8.446",
       "properties": [
         {
           "name": "shoggoth:release-metadata",
@@ -5878,13 +5878,13 @@
     {
       "type": "library",
       "name": "cron-parser",
-      "version": "5.4.0",
-      "bom-ref": "pkg:npm/cron-parser@5.4.0",
-      "purl": "pkg:npm/cron-parser@5.4.0",
+      "version": "5.10.1",
+      "bom-ref": "pkg:npm/cron-parser@5.10.1",
+      "purl": "pkg:npm/cron-parser@5.10.1",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "1f1601f2f4ef9d0171e1d2ec6691916b4b87a7a5f7a88cd2dd926027dbfa97fe5324c81e5906cb911e72889e613b119b73dfa30800c39f27487b5e5178b66724"
+          "content": "a4a46b45a808b7093dac6212b5c532331157df8c79eb3a17dca0dff47278b6dc245c82b5ab12badc4bd7bc40e697123d01d3c9f98ed310a45fb51956e5e492ec"
         }
       ],
       "licenses": [
@@ -8466,13 +8466,13 @@
     {
       "type": "library",
       "name": "hono",
-      "version": "4.13.20",
-      "bom-ref": "pkg:npm/hono@4.13.20",
-      "purl": "pkg:npm/hono@4.13.20",
+      "version": "4.13.26",
+      "bom-ref": "pkg:npm/hono@4.13.26",
+      "purl": "pkg:npm/hono@4.13.26",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "c68ea079c10943e0a34ed39451b70b1c4f0275128c785e2a2137be0d3f8e8459d2526651fd905af576af01f8868781e5ba49a568715d68ae1dcf9b644d814d98"
+          "content": "54716b41f03af616b72746e9c59d0fd06828295bfabcc1fa9268580b98e659f46b0eddf3e46b2947b52b092c8301ceb7ade23d56fb1f756bcf5178f3354df161"
         }
       ],
       "licenses": [
@@ -15953,7 +15953,7 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:generic/shoggoth@0.8.445",
+      "ref": "pkg:generic/shoggoth@0.8.446",
       "dependsOn": [
         "pkg:generic/cua-driver@0.22.0",
         "pkg:generic/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3",
@@ -16148,7 +16148,7 @@
         "pkg:npm/cookie@1.1.1",
         "pkg:npm/core-util-is@1.0.3",
         "pkg:npm/cors@2.8.6",
-        "pkg:npm/cron-parser@5.4.0",
+        "pkg:npm/cron-parser@5.10.1",
         "pkg:npm/cross-dirname@0.1.0",
         "pkg:npm/cross-spawn@7.1.2",
         "pkg:npm/csstype@3.2.3",
@@ -16234,7 +16234,7 @@
         "pkg:npm/has-tostringtag@1.0.2",
         "pkg:npm/hasown@2.0.4",
         "pkg:npm/highlight.js@11.11.1",
-        "pkg:npm/hono@4.13.20",
+        "pkg:npm/hono@4.13.26",
         "pkg:npm/hosted-git-info@4.1.0",
         "pkg:npm/html-parse-stringify@3.0.1",
         "pkg:npm/http-cache-semantics@4.3.0",
@@ -16511,7 +16511,7 @@
       ]
     },
     {
-      "ref": "pkg:npm/cron-parser@5.4.0",
+      "ref": "pkg:npm/cron-parser@5.10.1",
       "dependsOn": [
         "pkg:npm/luxon@3.7.2"
       ]
