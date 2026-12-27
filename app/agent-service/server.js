@@ -2945,7 +2945,7 @@ function createAgentService(options) {
     computer: computerUseController, system: systemHostController, webService,
   });
   const screenCompanion = companionProtocol.createScreenCompanion({ products: productStore,
-    actions: companionActions,
+    actions: companionActions, memory: memoryEngine,
     sessions: chatSessionStore, transcripts: transcriptStore, getMediaStore: () => inspirationStore.media,
     getCoordinator: () => workRunCoordinator, media: secretMedia, secrets: temporarySecrets });
   const pageController = options.pageController || new PageController({

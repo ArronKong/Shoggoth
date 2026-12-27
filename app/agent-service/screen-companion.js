@@ -10,7 +10,7 @@ const { SECRET_REFERENCE_PATTERN } = require("../core/chat-secret-contract");
 // Only the desktop host may select public text from this display projection
 // for an opted-in realtime voice session. Image references stay on the host.
 const direct = require("./companion-direct");
-const METHODS = new Set([...direct.methods, "companion.agents", "companion.session", "companion.voiceSession", "companion.recordVoice",
+const METHODS = new Set([...direct.methods, "companion.agents", "companion.session", "companion.voiceSession", "companion.voicePreferences", "companion.recordVoice",
   "companion.frame", "companion.prepare", "companion.discard"]);
 const ERRORS = ["COMPANION_STALE", "COMPANION_SENSITIVE", "COMPANION_UNAVAILABLE", "COMPANION_BUSY", "COMPANION_INVALID",
   "WEB_RATE_LIMITED", "WEB_QUOTA_EXCEEDED", "COMPANION_AUTH", "COMPANION_TIMEOUT", "COMPANION_MEDIA", "COMPANION_MODEL", "COMPANION_VERIFY", "COMPANION_CANCELED"];
@@ -30,6 +30,7 @@ const validTarget = row => fields(row, ["profileId","agentId","name","runtime","
   && hash(row.fingerprint);
 function validateResult(method, value) {
   if (direct.validResponse(method, value)) return value;
+  if (method === "companion.voicePreferences" && fields(value, ["content"]) && text(value.content, MAX_TEXT)) return value;
   if (method === "companion.agents" && Array.isArray(value) && value.every(validTarget)) return value;
   if ((method === "companion.session" || method === "companion.voiceSession")
     && (value === null || (fields(value, ["sessionKey","target","history"])
@@ -54,7 +55,7 @@ function publicCode(error) {
   return "COMPANION_MODEL";
 }
 
-function createScreenCompanion({ products, getCoordinator, getMediaStore, media, secrets, sessions, transcripts, actions }) {
+function createScreenCompanion({ products, getCoordinator, getMediaStore, media, secrets, sessions, transcripts, actions, memory }) {
   const pending = new Map();
   function conversation(profileId, forVoice) {
     const session = sessions.getCompanionSession(profileId);
@@ -113,6 +114,21 @@ function createScreenCompanion({ products, getCoordinator, getMediaStore, media,
       const current = conversation(params.profileId, voice);
       if (voice && current && !signal?.aborted) actions?.warm?.(params.profileId);
       return current;
+    }
+    if (method === "companion.voicePreferences") {
+      if (!fields(params, ["profileId", "agentId", "sessionKey"]) ||
+        !text(params.profileId, 256) || !text(params.agentId, 256) || !text(params.sessionKey, 128)) fail();
+      const { profileId, agentId, sessionKey } = params;
+      signal?.throwIfAborted();
+      assertCurrent?.();
+      if (sessions.getCompanionSession(profileId)?.sessionKey !== sessionKey
+        || getCoordinator().companionTarget(profileId, sessionKey).agentId !== agentId) fail("COMPANION_STALE");
+      const content = memory?.cognition
+        ? memory.cognition.voicePreferences(profileId)
+        : memory?.readCanonical?.(profileId, "USER")?.content ?? "";
+      if (!text(content, MAX_TEXT) || secrets.projectText({ profileId, sessionId: sessionKey }, content) !== content
+        || content.match(SECRET_REFERENCE_PATTERN)) return { content: "" };
+      return { content };
     }
     if (method === "companion.recordVoice") {
       if (!fields(params, ["profileId", "agentId", "sessionKey", "turnId", "question", "answer"])) fail();

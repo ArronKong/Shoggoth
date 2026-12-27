@@ -292,6 +292,24 @@ class UserCognition extends ProfileLedger {
         && !this.memory.host(id).database.tombstones(id, [origin.session]).length;
     } catch { return false; }
   }
+  // Voice has no workspace or question yet. Only forward plain preferences
+  // with a current citation belonging to this Agent, never the editable file.
+  voicePreferences(profileId) {
+    this.assertCurrent();
+    if (!this.enabled(profileId) || process.env.SHOGGOTH_PROFILE_SELECTION === "0"
+      || this.memory.memoryOptions(profileId).textModel?.source === "local") return "";
+    const lines = [], now = this.memory.now();
+    let remaining = 900;
+    for (const r of this.records) {
+      if (!active(r) || r.content.length > remaining || !this.inScope(r, null) || this.stateAt(r, now) !== "current"
+        || this.ineligible?.has(r.id) || !r.origins.some(o => o.profileId === profileId && this.liveOrigin(o))
+        || !this.memory.visible(this.row(profileId, r), { maxSensitivity: "normal" }) || !eligibleText(r.content)) continue;
+      lines.push(r.content);
+      remaining -= r.content.length + 2;
+      if (remaining <= 0) break;
+    }
+    return lines.join("\n\n");
+  }
   reviewOrigin(origin) {
     // Retiring an Agent preserves the fact for local reading. Its former
     // auxiliary-model policy can no longer be verified.
