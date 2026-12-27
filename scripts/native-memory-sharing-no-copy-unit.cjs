@@ -113,20 +113,30 @@ test("memory_search reads only the Agent's own memory by default; an explicit sh
   const f = await fixture();
   try {
     const prompt = "From now on, start every answer about the telescope with a one-sentence conclusion.";
-    const paraphrase = { content: "Prefers every telescope answer to start with the conclusion.", scope: "user",
+    // The shared user profile requires the original quote even without a
+    // borrowed read. An Agent note isolates the additional borrowing rule.
+    const paraphrase = { content: "Prefers every telescope answer to start with the conclusion.", scope: "agent",
       classification: "explicit", sourceQuote: prompt };
     const ownRun = await f.send(f.createSession().sessionKey, "default-scope-check", prompt);
     const own = await callFor(f, ownRun)("memory_search", { query: "telescope", minScore: 0, maxResults: 20 });
     assert.equal(own.results.some(value => value.borrowed || value.ownerProfileId === f.B), false, "the default search reads no other Agent");
     assert.equal(f.owner.sharing.borrowedRefsForRun(ownRun.id).length, 0, "a default search borrows nothing");
     const saved = await callFor(f, ownRun)("memory_save", paraphrase);
-    assert.equal(saved.saved, true, "a paraphrase of the user's own words is saved after a default search");
+    assert.equal(saved.saved, true, "an Agent note may paraphrase the user's words after a default search");
+    assert.equal(saved.item.content, paraphrase.content);
+    const preference = await callFor(f, ownRun)("memory_save", { ...paraphrase, scope: "user", content: prompt });
+    assert.equal(preference.saved, true);
+    assert.equal(preference.item.content, prompt, "the shared user profile keeps the original words");
+    assert.equal(f.owner.store.get(f.B, preference.item.id)?.content, prompt, "the other Agent sees the shared preference");
+    assert.ok(!f.owner.store.get(f.B, saved.item.id), "the paraphrased Agent note stays local");
     await f.complete(ownRun, "Saved the preference");
     const sharedRun = await f.send(f.createSession().sessionKey, "shared-scope-check", prompt);
     const shared = await callFor(f, sharedRun)("memory_search", { query: "telescope", memoryScope: "all", minScore: 0, maxResults: 20 });
     assert.ok(shared.results.some(value => value.ownerProfileId === f.B && value.borrowed), "memoryScope=all reads the other Agent");
-    await assert.rejects(callFor(f, sharedRun)("memory_save", { ...paraphrase, content: "Wants telescope answers to open with the conclusion." }),
-      { code: "MEMORY_BORROWED_READ_ONLY" }, "after borrowing, the same kind of paraphrase is refused");
+    for (const scope of ["agent", "user"]) {
+      await assert.rejects(callFor(f, sharedRun)("memory_save", { ...paraphrase, scope, content: "Wants telescope answers to open with the conclusion." }),
+        { code: "MEMORY_BORROWED_READ_ONLY" }, `after borrowing, a paraphrase is refused for scope=${scope}`);
+    }
     assertNoReaderBody(f);
     await f.complete(sharedRun, "Explained the refusal");
   } finally { await f.close(); }

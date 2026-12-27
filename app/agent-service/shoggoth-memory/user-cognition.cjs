@@ -3,6 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const { workspaceMemoryRef } = require("../memory-workspace");
 const { serviceError } = require("../security");
+const { hostCorrectionEvent } = require("../host-memory-commands");
 const { contentHash, normalizeContent, lexicalTerms } = require("../memory-content");
 const { isBorrowedMemoryDerived } = require("./borrowed-memory-provenance.cjs");
 const { sha256 } = require("./migration.cjs");
@@ -145,7 +146,7 @@ class UserCognition extends ProfileLedger {
     const options = this.memory.memoryOptions(profileId);
     return options.enabled !== false && options.search?.enabled !== false;
   }
-  evidence(item, input) {
+  evidence(item, input, correctionEvent) {
     const refs = item.sourceRefs;
     const manual = refs.length === 1 && refs[0].startsWith("user-edit:");
     const origin = { profileId: item.profileId, refs, manual, at: null };
@@ -166,8 +167,14 @@ class UserCognition extends ProfileLedger {
         if (datedConfirmation(text) && (quote !== text || item.content !== text || !verifiedException(text))
           && (datedConfirmation(quote) || !/[。！.!]\s*$/u.test(quote)
             || !datedConfirmation(text.slice(text.indexOf(quote) + quote.length)))) continue;
-        const start = evidenceStart(text, quote, item.content);
+        // A Host edit quotes both values. Validate the entire bound command
+        // and the exact replacement independently, retaining the user event.
+        if (correctionEvent && (event.id !== correctionEvent.id || text !== quote
+          || evidenceStart(text, quote, quote) !== 0 || !text.startsWith(item.content, correctionEvent.start)
+          || evidenceStart(item.content, item.content, item.content) !== 0)) continue;
+        const start = correctionEvent?.start ?? evidenceStart(text, quote, item.content);
         if (start < 0) continue;
+        const citation = correctionEvent ? item.content : quote;
         const renewed = input.classification === "explicit" && !input.migrating && !input.review
           && this.memory.recallPolicy.hasRevokedContent(item.profileId, item.content) ? contentHash(item.content) : null;
         if (!this.memory.recallPolicy.isMemorySourceEventVisible(item.profileId, event, renewed)) continue;
@@ -175,7 +182,7 @@ class UserCognition extends ProfileLedger {
         if (/^shoggoth:chat-send:(?:federation-(?:send|message)|group-(?:turn|task))-/u.test(run?.idempotencyKey || "")) denied();
         return {
           ...origin, event: event.id, session: session.id, at: event.occurredAt, hash: sha256(text),
-          quoteHash: sha256(quote), start, end: start + quote.length, ...(renewed && { renewed })
+          quoteHash: sha256(citation), start, end: start + citation.length, ...(renewed && { renewed })
         };
       }
     }
@@ -224,10 +231,10 @@ class UserCognition extends ProfileLedger {
     this.boundaryCache = { at, value, revision: this.revision };
     return value;
   }
-  make(item, input) {
+  make(item, input, correctionEvent) {
     if (!eligibleText(item.content) || !active(item) || item.scope !== "user" ||
       item.sensitivity !== "normal" || input.classification !== "explicit") denied();
-    const origin = this.evidence(item, input);
+    const origin = this.evidence(item, input, correctionEvent);
     const day = origin.at == null ? null : item.profileId ? this.memory.sessionCapture.day(item.profileId, origin.at)
       : this.localDay(origin.at);
     const time = constraints(item.content, day?.day, origin.at);
@@ -502,7 +509,8 @@ class UserCognition extends ProfileLedger {
       } });
   }
   save(item, input, revision, proof) {
-    const r = this.make(item, input);
+    const correctionEvent = hostCorrectionEvent(input, item, this.byId.get(item.supersedes));
+    const r = this.make(item, input, correctionEvent);
     if (r.origins.some(o => o.event && this.retiredSources.get(o.profileId)?.has(o.event))) withdrawn();
     const records = structuredClone(this.records);
     const prior = item.supersedes && records.find(p => p.id === item.supersedes && active(p));
@@ -545,17 +553,18 @@ class UserCognition extends ProfileLedger {
         const differentScene = String(prior.time.subject) !== String(r.time.subject)
           || prior.time.conditionKey !== r.time.conditionKey || prior.time.partition !== r.time.partition
           || prior.workspaceRef !== r.workspaceRef;
-        // A choice key hashes the object itself. A manual edit targeting an
+        // A choice key hashes the object itself. A direct user edit targeting an
         // exact prior id can change that object without changing the field.
         // Independent additions, inferred edits and different scopes stay separate.
+        const directEdit = r.origins[0].manual || !!correctionEvent;
         const editedChoice = prior.time.slot?.startsWith("choice:") && r.time.slot?.startsWith("choice:") && !r.time.unresolved
-          && (r.origins[0].manual || (!input.review && input.sourceQuote === r.content && retractsChoice(r.content, prior.time)));
+          && (directEdit || (!input.review && input.sourceQuote === r.content && retractsChoice(r.content, prior.time)));
         const differentSlot = !editedChoice && prior.time.slot && r.time.slot && prior.time.slot !== r.time.slot;
         const future = r.time.from != null && r.time.recorded && r.time.from > civilDay(r.time.recorded);
         // A proposed replacement alone is not proof that the original rule
         // ceased to apply. A new scene or temporary exception stands alone.
         const scoped = r.time.single || future || differentSlot || differentScene;
-        if (!r.origins[0].manual && !scoped) {
+        if (!directEdit && !scoped) {
           const words = lexicalTerms(prior.content);
           if (!r.time.change || !r.time.slot && ![...lexicalTerms(r.content)].some(term => term.length > 1 && words.has(term))) {
             throw serviceError("MEMORY_CONFLICT_INVALID", "缺少针对同一事项的更正依据");

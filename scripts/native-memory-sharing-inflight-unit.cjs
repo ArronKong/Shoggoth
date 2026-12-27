@@ -2,6 +2,7 @@
 // Real Service/Coordinator/store lifecycle with a controlled native transport.
 // This proves local interruption/publication/session renewal, not a live provider.
 const test = require("node:test");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -55,10 +56,14 @@ for (const mode of ["available", "withdrawn", "worker unavailable", "edited duri
       assert.ok(transcriptStore.listEvents(old.profileId, old.id).some(event => event.content?.borrowedMemoryRefs?.length));
       if (mode === "withdrawn") f.service.nativeMemorySharingConfig.apply({ revision: 1,
         config: { enabled: true, excludedProfiles: [f.B] } });
+      // The owner's RecallTagIndex can refresh on its own timer during a handoff.
+      // Measure and inject faults only in reads descended from this switch.
+      const handoff = new AsyncLocalStorage();
+      const switchRuntime = () => handoff.run(true, () => f.switch(old.sessionKey, "pi"));
       let scans = 0, synchronous = 0, compiled = null, edited = false;
       const readAsync = f.owner.withAsyncMemoryReadView.bind(f.owner);
       f.owner.withAsyncMemoryReadView = (id, ...args) => {
-        if (id === f.B) {
+        if (id === f.B && handoff.getStore()) {
           scans++;
           if (mode === "worker unavailable") return Promise.reject(Object.assign(new Error("controlled worker outage"),
             { code: "MEMORY_SCAN_UNAVAILABLE" }));
@@ -67,7 +72,7 @@ for (const mode of ["available", "withdrawn", "worker unavailable", "edited duri
       };
       const readSync = f.owner.withMemoryReadView.bind(f.owner);
       f.owner.withMemoryReadView = (id, read) => {
-        if (id === f.B && !f.owner.memoryViewFor(id)) synchronous++;
+        if (id === f.B && handoff.getStore() && !f.owner.memoryViewFor(id)) synchronous++;
         return readSync(id, read);
       };
       const compiler = coordinator.contextCompiler, compile = compiler.compile.bind(compiler);
@@ -84,11 +89,11 @@ for (const mode of ["available", "withdrawn", "worker unavailable", "edited duri
         return snapshot;
       };
       if (mode === "edited during handoff") {
-        await assert.rejects(f.switch(old.sessionKey, "pi"), { code: "CONTEXT_SOURCE_STALE" });
+        await assert.rejects(switchRuntime(), { code: "CONTEXT_SOURCE_STALE" });
         assert.equal(edited, true);
         assert.deepEqual(chatSessionStore.getSession(old.sessionKey), old);
       } else {
-        await f.switch(old.sessionKey, "pi");
+        await switchRuntime();
         const switched = chatSessionStore.getSession(old.sessionKey);
         assert.equal(switched.runtimeSessionId, null);
         assert.notEqual(switched.runtimeBindingId, old.runtimeBindingId);
