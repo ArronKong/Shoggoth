@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { pathToFileURL } = require("node:url");
-const { browserError } = require("./browser-use-protocol");
+const { execFile } = require("node:child_process");
+const { browserError, BROWSER_PREVIEW_MAX_BYTES } = require("./browser-use-protocol");
 
 // Playwright reads and executes package assets using physical paths in packaged Apps.
 function loadPlaywrightMcp() {
@@ -86,9 +87,65 @@ async function createPlaywrightMcpClient({ settings, workspace, profileDirectory
     client.setRequestHandler("roots/list", async () => ({ roots: [{ uri: pathToFileURL(workspace).href, name: "workspace" }] }));
     await server.connect(remote);
     await client.connect(local);
+    const activePage = () => {
+      const pages = typeof context?.pages === "function" ? context.pages().filter(page => !page.isClosed?.()) : [];
+      return pages.length ? pages[pages.length - 1] : null;
+    };
+    const capturePreview = async ({ maxBytes = BROWSER_PREVIEW_MAX_BYTES } = {}) => {
+      assertCurrent();
+      const page = activePage();
+      if (!page) {
+        return { url: "", title: "", mimeType: null, imageBase64: null, width: 1280, height: 800 };
+      }
+      const url = typeof page.url === "function" ? String(page.url() || "").slice(0, 2048) : "";
+      let title = "";
+      try { title = String((await page.title()) || "").slice(0, 512); } catch {}
+      const viewport = typeof page.viewportSize === "function" ? page.viewportSize() : null;
+      const width = Number.isSafeInteger(viewport?.width) ? viewport.width : 1280;
+      const height = Number.isSafeInteger(viewport?.height) ? viewport.height : 800;
+      let imageBuffer = null;
+      for (const quality of [70, 50, 32, 20]) {
+        assertCurrent();
+        try {
+          const shot = await page.screenshot({ type: "jpeg", quality, timeout: 4_000 });
+          if (Buffer.isBuffer(shot) && shot.length <= maxBytes) {
+            imageBuffer = shot;
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+      return {
+        url,
+        title,
+        mimeType: imageBuffer ? "image/jpeg" : null,
+        imageBase64: imageBuffer ? imageBuffer.toString("base64") : null,
+        width,
+        height,
+      };
+    };
+    const focusWindow = async () => {
+      const page = activePage();
+      let focused = false;
+      if (page && typeof page.bringToFront === "function") {
+        try { await page.bringToFront(); focused = true; } catch {}
+      }
+      if (process.platform === "darwin" && !settings.headless) {
+        await new Promise(resolve => {
+          execFile("osascript", ["-e", 'tell application "Google Chrome" to activate'], { timeout: 2_000 }, (err) => {
+            if (!err) focused = true;
+            resolve();
+          });
+        });
+      }
+      return focused;
+    };
     return {
       listTools: async () => (await client.listTools(undefined, { timeout: 15_000, cacheMode: "refresh" })).tools,
       setSecrets,
+      capturePreview,
+      focusWindow,
       callTool: async (name, args) => {
         if (secretValues.size && Object.hasOwn(args, "filename")) { args = { ...args }; delete args.filename; }
         const result = await client.callTool({ name, arguments: args }, { timeout: 150_000 });

@@ -36,7 +36,13 @@ async function main() {
     const missing = await rpc();
     assert.equal(missing.browser, "chrome"); assert.equal(missing.reason, "BROWSER_EXECUTABLE_UNAVAILABLE");
     assert.equal(launches, 0); assert.deepEqual(missing.sessions, []);
-    console.log("PASS Browser Use Service: authenticated global status, exact params, live shared config, no browser launch");
+    const callMethod = (method, params, token = readClientToken(paths)) => requestService(paths,
+      { token, version: SERVICE_PROTOCOL_VERSION, method, params }, { timeoutMs: 10_000 });
+    await assert.rejects(callMethod("browser.close", {}), { code: "INVALID_PARAMS" });
+    await assert.rejects(callMethod("browser.takeover", { sessionId: "bad id!" }), { code: "INVALID_PARAMS" });
+    await assert.rejects(callMethod("browser.preview", { sessionId: "missing-session" }), { code: "BROWSER_SESSION_NOT_FOUND" });
+    assert.deepEqual(await callMethod("browser.close", { sessionId: "missing-session" }), { closed: true, sessionId: "missing-session" });
+    console.log("PASS Browser Use Service: authenticated global status and session control RPCs, exact params, live shared config, no browser launch");
   } finally {
     await service.stop({ notify: false });
     fs.rmSync(root, { recursive: true, force: true });

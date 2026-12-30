@@ -14,6 +14,7 @@ const {
 
 const { executionTimeoutMs, isExecutionTimeoutMs } = require("../execution-timeout");
 const { INSPIRATION_HISTORY_MAX_RESPONSE_BYTES } = require("./service-protocol-version");
+const { BROWSER_PREVIEW_MAX_RESPONSE_BYTES } = require("./browser-use-protocol");
 const { attachMcpArgumentValidation } = require("./mcp-argument-error");
 const DEFAULT_TIMEOUT_MS = 2000;
 const PROACTIVE_VERIFY_TIMEOUT_MS = 120_000;
@@ -93,11 +94,16 @@ function requestService(paths, request, options = {}) {
   // metadata endpoints before replying; it does not submit a model turn.
   const runtimeVerification = request.method === "proactive.runtime.verify";
   const permissionRequest = request.method === "computer.permissions.request";
+  const browserReopen = request.method === "browser.reopen_headed";
+  const browserControl = ["browser.close", "browser.takeover", "browser.resume", "computer.session.close"].includes(request.method);
+  const browserPreview = request.method === "browser.preview";
   const timeoutMs = executionTimeoutMs(options.timeoutMs, migration ? 65_000 : runtimeVerification ? PROACTIVE_VERIFY_TIMEOUT_MS
-    : permissionRequest ? 30_000 : authRead ? 20_000 : pageCompile ? 15_000 : DEFAULT_TIMEOUT_MS);
+    : browserReopen ? 60_000 : permissionRequest ? 30_000 : (authRead || browserControl) ? 20_000
+    : (pageCompile || browserPreview) ? 15_000 : DEFAULT_TIMEOUT_MS);
   if (!isExecutionTimeoutMs(timeoutMs)) return Promise.reject(serviceError("REQUEST_TIMEOUT_INVALID", "Invalid request timeout"));
   const maxResponseBytes = request.method === "inspiration.executions"
-    ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES : CLIENT_MAX_RESPONSE_BYTES;
+    ? INSPIRATION_HISTORY_MAX_RESPONSE_BYTES
+    : request.method === "browser.preview" ? BROWSER_PREVIEW_MAX_RESPONSE_BYTES : CLIENT_MAX_RESPONSE_BYTES;
   const payload = {
     ...request,
     id: request.id || randomUUID(),
