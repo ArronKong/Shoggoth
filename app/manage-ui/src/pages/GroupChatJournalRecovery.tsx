@@ -29,7 +29,7 @@ export default function GroupChatJournalRecovery({ ownerScope, groupId, onClose 
   useEffect(() => { void read(); return () => { generation.current++; }; }, [scope]); // Explicitly opened recovery only.
   const shown = page?.ownerScope === ownerScope && page.groupId === groupId ? page : null;
   return <Modal open width={760} title={t('groupChat.sendJournal.recoveryTitle')} onClose={onClose}
-    footer={<button type="button" className="btn" onClick={onClose}>{t('common.close')}</button>}>
+    footer={<button type="button" className="btn-secondary btn-sm" onClick={onClose}>{t('common.close')}</button>}>
     <div className={styles.root} data-group-journal-recovery>
       <p role="status">{t('groupChat.sendJournal.recoveryHint')}</p>
       <button type="button" className="btn-sm" disabled={loading} onClick={() => void read()}>{t('groupChat.sendJournal.recoveryRefresh')}</button>

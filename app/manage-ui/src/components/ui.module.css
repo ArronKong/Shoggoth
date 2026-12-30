@@ -131,8 +131,8 @@
 .toast:hover {
   box-shadow: var(--ui-shadow-hover);
 }
-.success { background: #5CD757; }
-.error { background: #FA5B5B; }
+.success { background: #047857; }
+.error { background: #b91c1c; }
 /* 中性 info 是纯黑实底，深色画布 (#18181b) 上会整颗隐形——按「中性色深色取反」
    的既有先例（--ui-switch-on: light-dark(#000,#fff)）翻白配墨字；两颗语义色
    照旧固定不动。color 写在这里靠源序压过 .toast 的恒白字。 */
@@ -191,9 +191,9 @@
 }
 
 .toastPositioner .info {
-  --toast-ink: #1a1a1a;
-  background: #ffffff;
-  color: var(--toast-ink);
+  --toast-ink: var(--ui-text-1);
+  background: var(--ui-surface-1);
+  color: var(--ui-text-1);
 }
 
 @keyframes toastFromAnchor {

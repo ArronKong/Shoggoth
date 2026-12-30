@@ -88,11 +88,6 @@
   font-size: 0.82rem;
 }
 
-:global(.field-error) {
-  color: var(--ui-danger, #dc2626);
-  font-size: 0.76rem;
-}
-
 @media (max-width: 640px) {
   .twoColumns {
     grid-template-columns: 1fr;

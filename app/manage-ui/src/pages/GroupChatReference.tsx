@@ -41,14 +41,14 @@ export default function GroupChatReference({ onClose, onInsert }: { onClose(): v
     session: t('groupChat.reference.session'), message: t('groupChat.reference.message'), time: t('groupChat.reference.time'), unknown: t('groupChat.reference.unknown'),
   }) : null;
   return <Modal open width={760} title={t('groupChat.reference.title')} onClose={onClose}
-    footer={<><button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
-      <button type="button" className="btn" disabled={!excerpt || loading} onClick={() => { if (excerpt && onInsert(excerpt)) onClose(); }}>{t('groupChat.reference.insert')}</button></>}>
+    footer={<><button type="button" className="btn-secondary btn-sm" onClick={onClose}>{t('common.cancel')}</button>
+      <button type="button" className="btn-primary btn-sm" disabled={!excerpt || loading} onClick={() => { if (excerpt && onInsert(excerpt)) onClose(); }}>{t('groupChat.reference.insert')}</button></>}>
     <p>{t('groupChat.reference.hint')}</p>
     <form className={styles.search} onSubmit={event => { event.preventDefault(); void search(); }}>
       <input aria-label={t('groupChat.reference.query')} value={query} maxLength={200} onChange={event => {
         controller.current?.abort(); generation.current++; setLoading(false); setQuery(event.target.value); setPage(null); setSelected(null); setText(''); setError(null);
       }} />
-      <button type="submit" className="btn" disabled={!query.trim() || loading}>{t(loading ? 'groupChat.reference.searching' : 'groupChat.reference.search')}</button>
+      <button type="submit" className="btn-primary btn-sm" disabled={!query.trim() || loading}>{t(loading ? 'groupChat.reference.searching' : 'groupChat.reference.search')}</button>
     </form>
     {error && <p role="alert">{error}</p>}
     {page && (page.failedAgents > 0 || page.unsupportedAgents > 0 || page.truncated) && <p role="status">{t('groupChat.reference.partial')}</p>}
