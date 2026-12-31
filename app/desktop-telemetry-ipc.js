@@ -1,16 +1,20 @@
 "use strict";
 
+const fs = require("node:fs");
 const { getUtcDay, validateTelemetrySignal } = require("./core/product-telemetry-schema");
 const { writeDesktopExport } = require("./desktop-export-file");
+const { appendRotatingLog, ensureLogsDir, resolveSafeLogPath } = require("./core/rotating-log");
 
 const CHANNELS = Object.freeze({
   signal: "shoggoth:telemetry:signal",
   getSettings: "shoggoth:telemetry:get-settings",
   setEnabled: "shoggoth:telemetry:set-enabled",
   saveDiagnosticFile: "shoggoth:telemetry:save-diagnostic-file",
+  openLogsFolder: "shoggoth:telemetry:open-logs-folder",
+  recordUiCrash: "shoggoth:telemetry:record-ui-crash",
 });
 
-function registerDesktopTelemetryIpc({ ipcMain, getMainWindow, getUiOrigin, powerMonitor, telemetry, dialog, diagnosticSummary, now = Date.now }) {
+function registerDesktopTelemetryIpc({ ipcMain, getMainWindow, getUiOrigin, powerMonitor, telemetry, dialog, diagnosticSummary, shell, getLogsDir, now = Date.now }) {
   let disposed = false;
   let locked = false;
   let suspended = false;
@@ -129,11 +133,62 @@ function registerDesktopTelemetryIpc({ ipcMain, getMainWindow, getUiOrigin, powe
     } catch { return "failed"; }
     finally { savingDiagnostic = false; }
   });
+  ipcMain.handle(CHANNELS.openLogsFolder, async (event, ...args) => {
+    if (args.length > 1) return "failed";
+    try {
+      const owner = trustedWindow(event);
+      if (!owner || !foreground(owner)) return "failed";
+      const logsDir = typeof getLogsDir === "function" ? getLogsDir() : null;
+      if (!logsDir || !shell) return "failed";
+      const relativeFile = args[0];
+      if (relativeFile === undefined || relativeFile === null || relativeFile === "") {
+        if (!ensureLogsDir(logsDir)) return "failed";
+        const err = await shell.openPath(logsDir);
+        return err ? "failed" : "opened";
+      }
+      if (typeof relativeFile !== "string") return "failed";
+      const targetPath = resolveSafeLogPath(logsDir, relativeFile);
+      if (!targetPath) return "failed";
+      if (!ensureLogsDir(logsDir)) return "failed";
+      if (fs.existsSync(targetPath) && typeof shell.showItemInFolder === "function") {
+        shell.showItemInFolder(targetPath);
+        return "opened";
+      }
+      const err = await shell.openPath(logsDir);
+      return err ? "failed" : "opened";
+    } catch { return "failed"; }
+  });
+  ipcMain.handle(CHANNELS.recordUiCrash, (event, ...args) => {
+    if (args.length !== 1 || !args[0] || typeof args[0] !== "object") return false;
+    try {
+      const owner = trustedWindow(event);
+      if (!owner) return false;
+      const logsDir = typeof getLogsDir === "function" ? getLogsDir() : null;
+      if (!logsDir) return false;
+      const payload = args[0];
+      const route = typeof payload.route === "string" ? payload.route.slice(0, 256) : "";
+      const message = typeof payload.message === "string" ? payload.message.slice(0, 2048) : "UI render error";
+      const stack = typeof payload.stack === "string" ? payload.stack.slice(0, 8192) : "";
+      const componentStack = typeof payload.componentStack === "string" ? payload.componentStack.slice(0, 4096) : "";
+      const parts = [
+        `[ui-crash]${route ? ` route=${route}` : ""} ${message}`,
+        stack ? `Stack:\n${stack}` : "",
+        componentStack ? `ComponentStack:\n${componentStack}` : "",
+      ].filter(Boolean);
+      return appendRotatingLog(logsDir, "ui.log", parts.join("\n"), { now });
+    } catch { return false; }
+  });
   function dispose() {
     if (disposed) return;
     disposed = true;
     ipcMain.removeListener(CHANNELS.signal, onSignal);
-    for (const channel of [CHANNELS.getSettings, CHANNELS.setEnabled, CHANNELS.saveDiagnosticFile]) ipcMain.removeHandler(channel);
+    for (const channel of [
+      CHANNELS.getSettings,
+      CHANNELS.setEnabled,
+      CHANNELS.saveDiagnosticFile,
+      CHANNELS.openLogsFolder,
+      CHANNELS.recordUiCrash,
+    ]) ipcMain.removeHandler(channel);
     for (const [name, handler] of Object.entries(powerHandlers)) powerMonitor.removeListener(name, handler);
   }
   return { observeWindow, dispose };

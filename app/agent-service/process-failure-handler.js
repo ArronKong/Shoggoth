@@ -1,6 +1,16 @@
 "use strict";
 
 const { recordServiceProcessFailure } = require("../bootstrap-diagnostics");
+const { appendRotatingLog } = require("../core/rotating-log");
+
+function formatProcessFailure(error, origin) {
+  const header = `[${origin || "uncaughtException"}]`;
+  if (error instanceof Error) {
+    const detail = error.stack || `${error.name}: ${error.message}`;
+    return `${header} ${detail}`;
+  }
+  return `${header} ${String(error ?? "Unknown service process failure")}`;
+}
 
 function installServiceProcessFailureHandler(options = {}) {
   const emitter = options.emitter || process;
@@ -14,6 +24,12 @@ function installServiceProcessFailureHandler(options = {}) {
       record(error, { paths: options.paths, origin });
     } catch {
       // Diagnostics must never prevent the fatal exit (including disk-full).
+    }
+    try {
+      const logsDir = options.paths?.logsDir;
+      if (logsDir) appendRotatingLog(logsDir, "agent-service.log", formatProcessFailure(error, origin));
+    } catch {
+      // Never block fatal exit on log write failure.
     } finally {
       // Electron's default handler opens a blocking error dialog when it is
       // the only uncaughtException listener. A background Service must exit
